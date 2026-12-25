@@ -998,7 +998,7 @@ The `route` tool is not dropped on a cancel like other tools: it stops its own s
 
 ## D-314: replay reads, a rerun executes, and the comparison is worded in Rust (#314, B3.1)
 
-Replay is the projection of a run's first N events. `busfactory-trace` keeps at most 16 snapshots of the projector and replays from the nearest one, so seeking never needs anything but the recorded events, and the crate has no provider, process or network to call. Playing follows the recorded gaps over the chosen speed, held between 100 ms and 2 s a frame. A fresh execution is a rerun: a new run, marked with `execution.rerun_of` in its `run-manifest.json` (`busfactory route manifest --rerun-of`). Provenance is that manifest and nothing else, with one added per-runtime field, `extension_version`. The comparison is #294's, handed to the UI as cells that are either a value or "missing" with the reason, so a zero and a hole never look alike.
+Replay is the projection of a run's first N events. `busfactory-trace` keeps at most 16 snapshots of the projector and replays from the nearest one, so seeking never needs anything but the recorded events, and the crate has no provider, process or network to call. Playing follows the recorded gaps over the chosen speed, held between 100 ms and 2 s a frame. A fresh execution is a rerun: a new run, marked with `execution.rerun_of` in its `journey-manifest.json` (`busfactory route manifest --rerun-of`). Provenance is that manifest and nothing else, with one added per-runtime field, `extension_version`. The comparison is #294's, handed to the UI as cells that are either a value or "missing" with the reason, so a zero and a hole never look alike.
 
 **Alternatives.** Snapshots written beside the trace would make the first seek cheap, but they are a second file format to version and to keep from going stale. Shipping `Comparison` to React and formatting it there would put the unknown-versus-zero rule in two languages.
 
@@ -1281,7 +1281,7 @@ MARS runs Docker 26.1.5, below what depot needs; upgrading it is a host change a
 From measured or recorded gaps. Proposals only, no issues filed.
 
 1. **Native confirmation outside the page** for starting and approving runs, dropping approvals, importing drivers and opening files (#317, D6).
-2. **Close the loop in diagnostics:** write `run-manifest.json` and `evaluation.json` beside a trace, propose a diff, apply it to a copy and run it (#314, #315).
+2. **Close the loop in diagnostics:** write `journey-manifest.json` and `evaluation.json` beside a trace, propose a diff, apply it to a copy and run it (#314, #315).
 3. **Finish the controls:** deny, retry, cancel of any run, worktree review and merge (#290, #312).
 4. **Ask before a retry** that reruns a stop with side effects, `on_fail = "retry:N:ask"` (#427).
 5. **Hosts for the libraries** nothing runs: evaluation runner, OTLP destination, parallel steps (#292, #293).

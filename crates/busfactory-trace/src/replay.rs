@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::Path;
 
 use busfactory_core::persist::fs::version_refusal;
-use busfactory_core::route::manifest::RUN_MANIFEST_VERSION;
+use busfactory_core::route::manifest::JOURNEY_MANIFEST_VERSION;
 use serde_json::Value;
 
 use crate::compare::Known;
@@ -106,7 +106,7 @@ impl Replay {
     }
 }
 
-/// What `run-manifest.json` (#283) next to a trace says about where the run came from, one row per
+/// What `journey-manifest.json` (#283) next to a trace says about where the run came from, one row per
 /// fact and always in the same order. A fact nobody recorded is a gap with the reason.
 pub fn provenance(dir: &Path) -> Vec<(String, Known<String>)> {
     const NAMES: [&str; 10] = [
@@ -121,25 +121,25 @@ pub fn provenance(dir: &Path) -> Vec<(String, Known<String>)> {
         "repository_revision",
         "environment",
     ];
-    let path = dir.join("run-manifest.json");
+    let path = dir.join("journey-manifest.json");
     let read = if fs::symlink_metadata(&path).is_err() {
-        Err("no run-manifest.json next to the trace".to_owned())
+        Err("no journey-manifest.json next to the trace".to_owned())
     } else {
         open_regular(&path)
             .and_then(|f| {
                 let mut b = Vec::new();
                 f.take(4 << 20).read_to_end(&mut b).map(|_| b)
             })
-            .map_err(|e| format!("run-manifest.json: {e}"))
+            .map_err(|e| format!("journey-manifest.json: {e}"))
             .and_then(|b| {
                 serde_json::from_slice::<Value>(&b)
-                    .map_err(|e| format!("run-manifest.json is not JSON: {e}"))
+                    .map_err(|e| format!("journey-manifest.json is not JSON: {e}"))
             })
             .and_then(|m| {
                 match version_refusal(
-                    Path::new("run-manifest.json"),
+                    Path::new("journey-manifest.json"),
                     m["manifest_version"].as_u64().unwrap_or(0),
-                    u64::from(RUN_MANIFEST_VERSION),
+                    u64::from(JOURNEY_MANIFEST_VERSION),
                 ) {
                     Some(said) => Err(said),
                     None => Ok(m),
@@ -156,7 +156,7 @@ pub fn provenance(dir: &Path) -> Vec<(String, Known<String>)> {
                 .collect();
         }
     };
-    let absent = || Known::Gap("run-manifest.json does not record it".to_owned());
+    let absent = || Known::Gap("journey-manifest.json does not record it".to_owned());
     // The manifest words every fact as `value`, `unknown` or `not_applicable`.
     let fact = |v: &Value| -> Known<String> {
         if let Some(why) = v["unknown"].as_str() {

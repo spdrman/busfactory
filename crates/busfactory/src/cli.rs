@@ -908,7 +908,7 @@ pub enum RouteCmd {
     },
     /// Compare two routes or saved plans (names, .toml paths or .json plans)
     Diff { a: String, b: String },
-    /// Print the run-manifest.json a run of the route starts from
+    /// Print the journey-manifest.json a run of the route starts from
     Manifest {
         target: String,
         /// The task input, or - to read it from stdin; only its hash and length are kept

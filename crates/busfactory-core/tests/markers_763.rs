@@ -160,7 +160,7 @@ fn plan() -> Value {
     compile(&wf, ONE_READ, &drivers(), &Redactor::new()).unwrap()
 }
 
-fn started_run(root: &Path) -> uuid::Uuid {
+fn started_journey(root: &Path) -> uuid::Uuid {
     let mut run = Run::create(root, &plan()).unwrap();
     run.apply(Input::Advance).unwrap();
     run.journey_id()
@@ -186,7 +186,7 @@ fn rewrite_journal(path: &Path, edit: impl Fn(&mut Value)) {
 #[test]
 fn an_older_journal_is_refused_with_one_sentence_and_left_as_it_was_763() {
     let tmp = tempfile::tempdir().unwrap();
-    let id = started_run(tmp.path());
+    let id = started_journey(tmp.path());
     let journal = journal_of(tmp.path(), id);
     rewrite_journal(&journal, |v| {
         v.as_object_mut().unwrap().remove("version");
@@ -205,7 +205,7 @@ fn an_older_journal_is_refused_with_one_sentence_and_left_as_it_was_763() {
 #[test]
 fn a_fresh_journal_opens_and_a_newer_one_still_says_it_is_newer_763() {
     let tmp = tempfile::tempdir().unwrap();
-    let id = started_run(tmp.path());
+    let id = started_journey(tmp.path());
     let journal = journal_of(tmp.path(), id);
     let first: Value = serde_json::from_str(
         std::fs::read_to_string(&journal)
@@ -232,7 +232,7 @@ fn a_fresh_journal_opens_and_a_newer_one_still_says_it_is_newer_763() {
 #[test]
 fn an_older_plan_is_refused_with_one_sentence_and_left_as_it_was_763() {
     let tmp = tempfile::tempdir().unwrap();
-    let id = started_run(tmp.path());
+    let id = started_journey(tmp.path());
     let plan_path = tmp.path().join(id.to_string()).join("plan.json");
     let mut old: Value = serde_json::from_slice(&std::fs::read(&plan_path).unwrap()).unwrap();
     old["manifest_version"] = json!(1);
@@ -257,7 +257,7 @@ fn a_fresh_plan_says_version_2_and_a_newer_one_still_says_it_is_newer_763() {
     assert_eq!(plan["compiler"], "busfactory-route-compiler/2");
 
     let tmp = tempfile::tempdir().unwrap();
-    let id = started_run(tmp.path());
+    let id = started_journey(tmp.path());
     let plan_path = tmp.path().join(id.to_string()).join("plan.json");
     let mut newer: Value = serde_json::from_slice(&std::fs::read(&plan_path).unwrap()).unwrap();
     newer["manifest_version"] = json!(3);
@@ -405,7 +405,7 @@ fn a_consent_from_an_older_release_is_refused_and_a_fresh_one_delivers_763() {
 }
 
 #[test]
-fn a_run_manifest_says_version_2_763() {
+fn a_journey_manifest_says_version_2_763() {
     let facts = JourneyFacts {
         input: Some("x".into()),
         busfactory_version: "0.4.1".into(),
@@ -418,6 +418,6 @@ fn a_run_manifest_says_version_2_763() {
         rerun_of: None,
     };
     let manifest = journey_manifest(&plan(), &facts);
-    assert_eq!(manifest["kind"], "busfactory.run-manifest");
+    assert_eq!(manifest["kind"], "busfactory.journey-manifest");
     assert_eq!(manifest["manifest_version"], 2);
 }

@@ -71,7 +71,7 @@ pub(crate) const CMDS: [Cmd; 17] = [
         about: "Compare two routes or saved plans (busfactory route diff)." },
     Cmd { tool: "route_manifest", cap: "route-manifest", argv: &["route", "manifest"], writes: true, destructive: false,
         args: &[("input", Kind::Stdin("--input"), false), ("rerun_of", Kind::Opt("--rerun-of"), false), ("target", Kind::Pos, true)],
-        about: "Print the run-manifest.json a run of the route starts from; the task input is sent on stdin (busfactory route manifest)." },
+        about: "Print the journey-manifest.json a run of the route starts from; the task input is sent on stdin (busfactory route manifest)." },
     Cmd { tool: "route_export", cap: "route-export", argv: &["route", "export"], writes: true, destructive: true,
         args: &[("dir", Kind::PathOpt("--dir"), false), ("apply", Kind::Opt("--apply"), false), ("target", Kind::Pos, true)],
         about: "Preview, or with apply (the hash the preview printed) write, the route's drivers as driver files (busfactory route export)." },

@@ -3,7 +3,7 @@
 Date: 2026-12-08. Reviewed with the live graph (#310), the timeline and artifacts (#311), the
 route designer (#309), the runtime controls (#312), recorded replay and comparison (#314),
 diagnostics (#315) and the scale work (#316) in. Replay, compare and diagnostics are read only requests
-of the `bridge` command. They also read `run-manifest.json` and `evaluation.json` from a run's
+of the `bridge` command. They also read `journey-manifest.json` and `evaluation.json` from a run's
 directory, and `clean_317` covers their replies.
 
 ## What the webview can do

@@ -288,7 +288,7 @@ fn what_the_designer_shows_is_clean_and_names_no_directory_317() {
     clean(&refused);
 }
 
-/// Replay, compare and diagnostics read two more files of a run, `run-manifest.json` and
+/// Replay, compare and diagnostics read two more files of a run, `journey-manifest.json` and
 /// `evaluation.json`, and word tool and driver names into their own sentences (#314, #315).
 #[test]
 fn replay_compare_and_diagnostics_replies_are_clean_317() {
@@ -311,7 +311,7 @@ fn replay_compare_and_diagnostics_replies_are_clean_317() {
     fs::write(dir.join("events.jsonl"), events).unwrap();
     let fact = |s: &str| json!({ "value": hostile(s) });
     fs::write(
-        dir.join("run-manifest.json"),
+        dir.join("journey-manifest.json"),
         json!({
             "manifest_version": 2,
             "execution": { "rerun_of": fact("run-0") },

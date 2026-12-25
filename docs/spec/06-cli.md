@@ -119,7 +119,7 @@ Stdin after the prompt is a control channel when `--json` is set: lines like `{"
 | `route validate` | `{ok, errors:[{path, stop, field, message}], warnings:[..]}` |
 | `route plan --dry-run` | the compiled plan, `docs/schemas/route/plan-v1.json` (or the validate shape with `ok: false` and exit 12) |
 | `route diff` | `{same, a, b, changes:[{path, a, b}]}`, `a` and `b` the two plan hashes |
-| `route manifest` | `run-manifest.json`, `docs/schemas/route/run-manifest-v1.json` (always JSON) |
+| `route manifest` | `journey-manifest.json`, `docs/schemas/route/journey-manifest-v1.json` (always JSON) |
 | `route export` | `{dir, files, diff, hash}`, or `{written}` with `--apply` |
 | `account list` | `[{name, provider, label, auth:"keyring|env|file|none", default_model, status}]` |
 | `account test` | `{name, ok, label, org, models:[..], latency_ms}` or `{name, ok:false, error:{kind, message}}` |
@@ -223,7 +223,7 @@ A bundled route with a `gate` is listed but does not run (`route run`, `run --ro
 
 `busfactory route diff <a> <b>` compares two routes or saved plans (`.json`). Stops are matched by key and connections by their ends, so moving a stop in the file is not a change. It always exits 0.
 
-`busfactory route manifest <target> [--input <text>|-]` prints the `run-manifest.json` a run of the plan starts from (spec section 4.3): the plan hash and every prompt and driver hash, the task input as a hash and a length (`-` reads it from stdin), the busfactory version, OS and architecture, the runtimes, configured models, the routing decisions, the repository's commit and whether it is dirty (git runs with the repository's hooks and filesystem monitor off), and environment variable names, never values. What only a started run can know is `{"unknown": "<why>"}`; what does not apply is `{"not_applicable": "<why>"}`. Writing one per attempt lands with the attempt store (#282).
+`busfactory route manifest <target> [--input <text>|-]` prints the `journey-manifest.json` a run of the plan starts from (spec section 4.3): the plan hash and every prompt and driver hash, the task input as a hash and a length (`-` reads it from stdin), the busfactory version, OS and architecture, the runtimes, configured models, the routing decisions, the repository's commit and whether it is dirty (git runs with the repository's hooks and filesystem monitor off), and environment variable names, never values. What only a started run can know is `{"unknown": "<why>"}`; what does not apply is `{"not_applicable": "<why>"}`. Writing one per attempt lands with the attempt store (#282).
 
 `busfactory route export <target>` shows the Claude Code driver files (`.claude/agents/<key>.md`, or `--dir`) the route's native drivers would become, as a diff against what is there, and writes nothing. `--apply <hash>` writes them only when `<hash>` is the hash of the diff that preview printed and the files are still what it showed; a symlink or anything not a plain file is refused. A plan needs none of this: the invocation passes native drivers inline with `--drivers`, which writes no file.
 

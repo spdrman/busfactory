@@ -346,7 +346,7 @@ The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those
 
 ## #314 recorded replay and comparison
 
-* **Writing `run-manifest.json` beside a trace.** Replay and Compare read it from the run directory, but nothing writes it there yet, so their provenance rows say "missing". The route host (#427) is where a run starts and should write it.
+* **Writing `journey-manifest.json` beside a trace.** Replay and Compare read it from the run directory, but nothing writes it there yet, so their provenance rows say "missing". The route host (#427) is where a run starts and should write it.
 * **Rerunning from the app.** There is no rerun command; `--rerun-of` only records one in the manifest.
 * **Evaluation results** are not picked up by the desktop comparison, so its evaluation row is "missing" for every run.
 * **Inspector, timeline and waterfall at a cursor.** Replay shows the graph and the last 100 events at the cursor; the other views follow the live run only.

@@ -154,7 +154,7 @@ fn replaying_has_no_side_effect_and_nothing_to_have_one_with_314() {
 }
 
 #[test]
-fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
+fn provenance_comes_from_the_journey_manifest_and_a_hole_is_named_314() {
     let dir = tempfile::tempdir().unwrap();
     let value = |rows: &[(String, Known<String>)], name: &str| {
         rows.iter().find(|r| r.0 == name).unwrap().1.clone()
@@ -162,12 +162,12 @@ fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
     let none = provenance(dir.path());
     assert!(
         none.iter()
-            .all(|r| matches!(&r.1, Known::Gap(w) if w.contains("run-manifest.json"))),
+            .all(|r| matches!(&r.1, Known::Gap(w) if w.contains("journey-manifest.json"))),
         "{none:?}"
     );
 
     let manifest = json!({
-        "kind": "busfactory.run-manifest",
+        "kind": "busfactory.journey-manifest",
         "manifest_version": 2,
         "route": { "name": "review", "revision": { "value": "1.2.0" }, "plan_hash": "sha256:ab" },
         "busfactory": { "version": { "value": "0.2.1" } },
@@ -181,7 +181,7 @@ fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
         "environment": { "variable_names": ["HOME", "PATH"], "fingerprint": "sha256:cd" },
         "execution": { "rerun_of": { "value": "run-before" } }
     });
-    fs::write(dir.path().join("run-manifest.json"), manifest.to_string()).unwrap();
+    fs::write(dir.path().join("journey-manifest.json"), manifest.to_string()).unwrap();
     let rows = provenance(dir.path());
     let text = |name: &str| match value(&rows, name) {
         Known::Value(v) => v,
@@ -202,7 +202,7 @@ fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
         "rerun of run-before: a new run, and its outcome may differ"
     );
 
-    fs::write(dir.path().join("run-manifest.json"), "{not json").unwrap();
+    fs::write(dir.path().join("journey-manifest.json"), "{not json").unwrap();
     assert!(matches!(
         value(&provenance(dir.path()), "route"),
         Known::Gap(w) if w.contains("not JSON")

@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 
 use super::compile::content_hash;
 
-pub const RUN_MANIFEST_VERSION: u32 = 2;
+pub const JOURNEY_MANIFEST_VERSION: u32 = 2;
 
 /// What the caller knows about the journey that is about to start. Each `Err` says why a value is
 /// not known.
@@ -122,7 +122,7 @@ pub fn journey_manifest(plan: &Value, facts: &JourneyFacts) -> Value {
     let worktree = stops.iter().any(|s| s["isolation"] == "git_worktree");
     json!({
         "kind": "busfactory.journey-manifest",
-        "manifest_version": RUN_MANIFEST_VERSION,
+        "manifest_version": JOURNEY_MANIFEST_VERSION,
         "trace_schema_version": unknown("the trace store (#282) sets it when the journey is recorded"),
         "route": {
             "name": plan["route"]["name"],

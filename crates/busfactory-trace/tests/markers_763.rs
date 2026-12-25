@@ -106,12 +106,12 @@ fn a_fresh_trace_is_written_as_version_3_and_a_newer_one_is_not_read_763() {
 
 fn manifest_at(dir: &Path, version: u64) {
     let manifest = json!({
-        "kind": "busfactory.run-manifest",
+        "kind": "busfactory.journey-manifest",
         "manifest_version": version,
         "route": { "name": "review", "revision": { "value": "1.2.0" }, "plan_hash": "sha256:ab" },
         "busfactory": { "version": { "value": "0.4.1" } },
     });
-    fs::write(dir.join("run-manifest.json"), manifest.to_string()).unwrap();
+    fs::write(dir.join("journey-manifest.json"), manifest.to_string()).unwrap();
 }
 
 fn gaps(dir: &Path) -> Vec<String> {
@@ -125,11 +125,11 @@ fn gaps(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn an_older_run_manifest_is_named_in_every_row_and_a_fresh_one_is_read_763() {
+fn an_older_journey_manifest_is_named_in_every_row_and_a_fresh_one_is_read_763() {
     let tmp = tempfile::tempdir().unwrap();
     manifest_at(tmp.path(), 1);
-    let before = fs::read(tmp.path().join("run-manifest.json")).unwrap();
-    let sentence = format!("run-manifest.json {OLDER}");
+    let before = fs::read(tmp.path().join("journey-manifest.json")).unwrap();
+    let sentence = format!("journey-manifest.json {OLDER}");
     let rows = provenance(tmp.path());
     assert_eq!(rows.len(), 10);
     assert!(
@@ -137,7 +137,7 @@ fn an_older_run_manifest_is_named_in_every_row_and_a_fresh_one_is_read_763() {
         "{rows:?}"
     );
     assert_eq!(
-        fs::read(tmp.path().join("run-manifest.json")).unwrap(),
+        fs::read(tmp.path().join("journey-manifest.json")).unwrap(),
         before
     );
 

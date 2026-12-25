@@ -262,7 +262,7 @@ fn route_manifest_pins_the_input_by_hash_and_marks_what_is_unknown() {
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let m = json_of(&out);
-    assert_eq!(m["kind"], "busfactory.run-manifest");
+    assert_eq!(m["kind"], "busfactory.journey-manifest");
     assert_eq!(m["task_input"]["bytes"]["value"], 31);
     assert!(!stdout(&out).contains("secret plan"));
     assert!(m["busfactory"]["version"]["value"].as_str().is_some());
