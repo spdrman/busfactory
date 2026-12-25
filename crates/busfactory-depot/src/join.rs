@@ -217,17 +217,41 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     run.passed("guard running");
 
     let proof = format!("depot-proof-{name}");
-    let proved = run
-        .ask(
+    let proved = async {
+        run.ask(
             "proof passenger",
             manager,
             &format!(
-                "docker service create --name {proof} --mode replicated-job --constraint node.hostname=={name} --detach=false {} true",
+                "docker service create --detach --name {proof} --mode replicated-job --constraint node.hostname=={name} {} true",
                 spec.helper_image
             ),
             None,
         )
-        .await;
+        .await?;
+        let mut last = String::new();
+        for _ in 0..spec.wait_tries {
+            last = run
+                .ask(
+                    "proof passenger",
+                    manager,
+                    &format!("docker service ps {proof} --no-trunc --format '{{{{.CurrentState}}}} {{{{.Error}}}}' | head -n 1"),
+                    None,
+                )
+                .await?;
+            if last.starts_with("Complete") {
+                return Ok(());
+            }
+            if last.starts_with("Failed") || last.starts_with("Rejected") {
+                break;
+            }
+            tokio::time::sleep(delay).await;
+        }
+        Err(run.fail(
+            "proof passenger",
+            format!("{proof} did not complete: {}", last.trim()),
+        ))
+    }
+    .await;
     let _ = shell
         .run(manager, &format!("docker service rm {proof}"))
         .await;

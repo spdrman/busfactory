@@ -32,10 +32,12 @@ docker node update --label-add depot.enabled=true <bus>  # on the manager, per b
 To keep some of a bus back for other work, reserve it with a guard service. What it reserves comes off the capacity depot offers:
 
 ```sh
-docker service create --name depot-guard-<bus> --label depot.guard=true \
+docker service create --detach --name depot-guard-<bus> --label depot.guard=true \
   --constraint node.hostname==<node> --reserve-cpu 1 --reserve-memory 4g \
   alpine:3.20 sleep infinity
 ```
+
+With `--detach` the command returns at once, also when the machine cannot pull the image (without it Docker waits for the service to settle with no limit). Look at `docker service ps depot-guard-<bus> --no-trunc` for the task's error, and remove the service with `docker service rm` before you try again with another image.
 
 A guard from `alpine:3.20 sleep infinity` holds capacity but never reports load, so the pressure limits in OPERATIONS.md do not apply to its bus and `doctor --depot` fails for an eligible bus that has no fresh load report (setup and connect do not count that one, so a fleet with the placeholder guard still sets up and connects). To make the guard report, set `guard_image` in `setup.toml` to an image that has the `busfactory` binary and run `join` for the bus again: it updates the guard to run `busfactory depot probe --bus "$BUS_ID"`.
 

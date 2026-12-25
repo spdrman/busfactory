@@ -46,10 +46,12 @@ The label is the opt-in. A bus without it never gets a passenger (change the key
 Swarm places passengers by what they reserve, not by how busy the machine is. Anything else on a bus is invisible to it, so hold capacity back with a guard service per bus:
 
 ```sh
-docker service create --name depot-guard-bus --label depot.guard=true \
+docker service create --detach --name depot-guard-bus --label depot.guard=true \
   --constraint node.hostname==<bus-hostname> --reserve-cpu 1 --reserve-memory 4g \
   alpine:3.20 sleep infinity
 ```
+
+`--detach` makes the command return at once; without it Docker waits for the service to settle with no limit, which never happens when the bus cannot pull the image (`docker service ps depot-guard-bus --no-trunc` shows why).
 
 The manager runs the coordinator and the registry as well, so give its guard more. Check the guards are running before you label a bus. A passenger that only fits without the guard is `unschedulable`. Dedicated buses (or dedicated VMs) are the way to get predictable results; a guard doesn't stop other processes using the machine.
 

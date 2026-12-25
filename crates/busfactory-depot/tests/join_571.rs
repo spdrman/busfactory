@@ -129,15 +129,6 @@ fn world(w: World) -> Script {
                 w.buses
             }
             .into(),
-            ("higara", c) if c.starts_with("docker service ps") => {
-                let mut n = polls.lock().unwrap();
-                *n += 1;
-                if *n >= w.running_after {
-                    "Running 2 seconds ago\n".into()
-                } else {
-                    "Pending 1 second ago\n".into()
-                }
-            }
             ("higara", c)
                 if c.starts_with("docker service ps") && c.contains("depot-proof-mars") =>
             {
@@ -145,6 +136,15 @@ fn world(w: World) -> Script {
                     "Complete 1 second ago \n".into()
                 } else {
                     "Failed 1 second ago \"task failed\"\n".into()
+                }
+            }
+            ("higara", c) if c.starts_with("docker service ps") => {
+                let mut n = polls.lock().unwrap();
+                *n += 1;
+                if *n >= w.running_after {
+                    "Running 2 seconds ago\n".into()
+                } else {
+                    "Pending 1 second ago\n".into()
                 }
             }
             _ => String::new(),
