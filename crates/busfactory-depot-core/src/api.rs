@@ -492,6 +492,8 @@ pub struct FleetStatus {
     pub pass_duration_ms_p95: Option<u64>,
     #[serde(default)]
     pub stale_reads: Vec<String>,
+    #[serde(default)]
+    pub placement_wait: Option<String>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub buses: Vec<BusUse>,
     #[serde(default)]
@@ -558,6 +560,9 @@ impl FleetStatus {
         ];
         if !self.stale_reads.is_empty() {
             lines.push(format!("stale reads {}", self.stale_reads.join(", ")));
+        }
+        if let Some(wait) = &self.placement_wait {
+            lines.push(format!("nothing is placed: {wait}"));
         }
         for w in &self.buses {
             lines.push(format!(

@@ -287,6 +287,10 @@ pub trait Backend: Send + Sync {
         Vec::new()
     }
 
+    fn placement_wait(&self) -> Option<String> {
+        (!self.stale_reads().is_empty()).then(|| "waiting for an answer from the manager".into())
+    }
+
     async fn settle_work_volumes(&self) -> Result<(), BackendError> {
         Ok(())
     }

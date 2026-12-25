@@ -99,6 +99,7 @@ fn a_finished_passenger_gets_a_one_line_outcome_596() {
 
 fn busy_fleet() -> FleetStatus {
     FleetStatus {
+        placement_wait: None,
         observed_at_ms: 1,
         queue: [("queued".to_string(), 2), ("running".to_string(), 3)].into(),
         oldest_pending_age_ms: Some(125_000),

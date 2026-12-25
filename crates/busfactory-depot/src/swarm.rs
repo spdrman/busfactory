@@ -69,20 +69,49 @@ pub struct SwarmBackend {
     stale_limit: Duration,
     slots: Arc<Mutex<HashMap<&'static str, Slot>>>,
     stale: Mutex<HashMap<&'static str, (String, std::time::Instant)>>,
-    pass_info: Mutex<Option<(models::SystemInfo, std::time::Instant)>>,
+    writes: Arc<Mutex<HashMap<String, Writing>>>,
+    unsure: Arc<Mutex<HashSet<String>>>,
+    last_write: Arc<Mutex<Option<std::time::Instant>>>,
+    removed_at: Mutex<HashMap<String, std::time::Instant>>,
+    placement_wait: Mutex<Option<String>>,
+}
+
+type Writing = tokio::sync::watch::Receiver<Option<Result<(), Arc<Error>>>>;
+type Fetching<T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, Error>> + Send>>;
+type Fetch<T> = fn(Docker) -> Fetching<T>;
+
+const WRITE_LIMIT: Duration = Duration::from_secs(120);
+
+fn fetch_nodes(docker: Docker) -> Fetching<Vec<models::Node>> {
+    Box::pin(async move { docker.list_nodes(None).await })
+}
+
+fn fetch_services(docker: Docker) -> Fetching<Vec<Service>> {
+    Box::pin(async move { docker.list_services(None).await })
+}
+
+fn fetch_tasks(docker: Docker) -> Fetching<Vec<Task>> {
+    Box::pin(async move { docker.list_tasks(None::<ListTasksOptions>).await })
+}
+
+fn fetch_info(docker: Docker) -> Fetching<models::SystemInfo> {
+    Box::pin(async move { docker.info().await })
 }
 
 #[derive(Default)]
 struct Slot {
     answer: Option<Landed>,
-    flight: Option<tokio::sync::watch::Receiver<Option<Outcome>>>,
+    flight: Option<Flight>,
+    wanted: bool,
 }
 
 struct Landed {
     value: Box<dyn std::any::Any + Send + Sync>,
     started: std::time::Instant,
-    landed: std::time::Instant,
-    seen: bool,
+}
+
+struct Flight {
+    outcome: tokio::sync::watch::Receiver<Option<Outcome>>,
 }
 
 #[derive(Clone)]
@@ -93,13 +122,15 @@ enum Outcome {
 }
 
 impl Slot {
-    fn unseen<T: Clone + 'static>(&mut self, within: Duration) -> Option<T> {
-        let answer = self
-            .answer
-            .as_mut()
-            .filter(|a| !a.seen && a.landed.elapsed() <= within)?;
-        answer.seen = true;
-        answer.value.downcast_ref::<T>().cloned()
+    fn running(&self) -> bool {
+        self.flight
+            .as_ref()
+            .is_some_and(|flight| flight.outcome.has_changed().is_ok())
+    }
+
+    fn latest<T: Clone + 'static>(&self) -> Option<(T, std::time::Instant)> {
+        let answer = self.answer.as_ref()?;
+        Some((answer.value.downcast_ref::<T>()?.clone(), answer.started))
     }
 }
 
@@ -383,7 +414,11 @@ impl SwarmBackend {
             stale_limit: Duration::from_secs(30),
             slots: Arc::default(),
             stale: Mutex::default(),
-            pass_info: Mutex::default(),
+            writes: Arc::default(),
+            unsure: Arc::default(),
+            last_write: Arc::default(),
+            removed_at: Mutex::default(),
+            placement_wait: Mutex::default(),
         }
     }
 
@@ -489,114 +524,192 @@ impl SwarmBackend {
         answer
     }
 
+    fn judge_placement(&self, lists_started: std::time::Instant) {
+        let behind_a_change = self
+            .last_write
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|written| lists_started < written);
+        let writing = !self
+            .writes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty();
+        *self
+            .placement_wait
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = match (writing, behind_a_change) {
+            (true, _) => Some("a change to the manager is still being made".to_string()),
+            (false, true) => {
+                Some("the service and task lists were read before the last change here".into())
+            }
+            (false, false) => None,
+        };
+    }
+
     fn flight_limit(&self) -> Duration {
         (self.stale_limit / 2).max(self.call_timeout)
     }
 
-    async fn read<T, Fut>(
+    fn launch<T>(
+        &self,
+        slot: &mut Slot,
+        key: &'static str,
+        docker: &Docker,
+        fetch: Fetch<T>,
+    ) -> tokio::sync::watch::Receiver<Option<Outcome>>
+    where
+        T: Clone + Send + Sync + 'static,
+    {
+        let (sender, receiver) = tokio::sync::watch::channel(None);
+        let started = std::time::Instant::now();
+        slot.flight = Some(Flight {
+            outcome: receiver.clone(),
+        });
+        slot.wanted = false;
+        let slots = Arc::clone(&self.slots);
+        let docker = docker.clone();
+        let limit = self.flight_limit();
+        tokio::spawn(async move {
+            let (mut sender, mut started) = (sender, started);
+            loop {
+                let finished = tokio::time::timeout(limit, fetch(docker.clone())).await;
+                let (outcome, next) = {
+                    let mut slots = slots.lock().unwrap_or_else(PoisonError::into_inner);
+                    let slot = slots.entry(key).or_default();
+                    slot.flight = None;
+                    let outcome = match finished {
+                        Ok(Ok(value)) => {
+                            slot.answer = Some(Landed {
+                                value: Box::new(value),
+                                started,
+                            });
+                            Outcome::Landed
+                        }
+                        Ok(Err(e)) => Outcome::Failed(e.to_string()),
+                        Err(_) => Outcome::TimedOut,
+                    };
+                    let again =
+                        std::mem::take(&mut slot.wanted) && !matches!(outcome, Outcome::Failed(_));
+                    let next = again.then(|| {
+                        let (sender, receiver) = tokio::sync::watch::channel(None);
+                        let started = std::time::Instant::now();
+                        slot.flight = Some(Flight { outcome: receiver });
+                        (sender, started)
+                    });
+                    (outcome, next)
+                };
+                let _ = sender.send(Some(outcome));
+                match next {
+                    Some((next_sender, next_started)) => {
+                        sender = next_sender;
+                        started = next_started;
+                    }
+                    None => break,
+                }
+            }
+        });
+        receiver
+    }
+
+    fn kick<T>(&self, key: &'static str, docker: &Docker, fetch: Fetch<T>)
+    where
+        T: Clone + Send + Sync + 'static,
+    {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = slots.entry(key).or_default();
+        if !slot.running() {
+            self.launch(slot, key, docker, fetch);
+        }
+    }
+
+    async fn read<T>(
         &self,
         key: &'static str,
         call: &str,
         docker: &Docker,
-        start: impl FnOnce(Docker) -> Fut,
-    ) -> Result<T, Error>
+        fetch: Fetch<T>,
+        not_before: Option<std::time::Instant>,
+    ) -> Result<(T, std::time::Instant), Error>
     where
         T: Clone + Send + Sync + 'static,
-        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
     {
         let began = std::time::Instant::now();
-        let mut flight = {
-            let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            let slot = slots.entry(key).or_default();
-            match &slot.flight {
-                Some(flight) => flight.clone(),
-                None => {
-                    if let Some(unseen) = slot.unseen::<T>(self.call_timeout * 2) {
-                        self.stale
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .remove(key);
-                        return Ok(unseen);
-                    }
-                    let (sender, receiver) = tokio::sync::watch::channel(None);
-                    slot.flight = Some(receiver.clone());
-                    let running = start(docker.clone());
-                    let slots = Arc::clone(&self.slots);
-                    let limit = self.flight_limit();
-                    let started = std::time::Instant::now();
-                    tokio::spawn(async move {
-                        let finished = tokio::time::timeout(limit, running).await;
-                        let outcome = {
-                            let mut slots = slots.lock().unwrap_or_else(PoisonError::into_inner);
-                            let slot = slots.entry(key).or_default();
-                            slot.flight = None;
-                            match finished {
-                                Ok(Ok(value)) => {
-                                    slot.answer = Some(Landed {
-                                        value: Box::new(value),
-                                        started,
-                                        landed: std::time::Instant::now(),
-                                        seen: false,
-                                    });
-                                    Outcome::Landed
-                                }
-                                Ok(Err(e)) => Outcome::Failed(e.to_string()),
-                                Err(_) => Outcome::TimedOut,
-                            }
-                        };
-                        let _ = sender.send(Some(outcome));
-                    });
-                    receiver
+        let deadline = tokio::time::Instant::now() + self.call_timeout;
+        let mut cut_off = false;
+        let mut dead_flights = 0;
+        let answered = loop {
+            let mut flight = {
+                let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+                let slot = slots.entry(key).or_default();
+                if let Some(found) =
+                    not_before.and_then(|since| slot.latest::<T>().filter(|(_, at)| *at >= since))
+                {
+                    break Some(found);
                 }
-            }
-        };
-        let outcome =
-            match tokio::time::timeout(self.call_timeout, flight.wait_for(Option::is_some)).await {
-                Ok(Ok(done)) => done.clone(),
-                Ok(Err(_)) => Some(Outcome::TimedOut),
-                Err(_) => None,
+                match slot.flight.as_ref().filter(|_| slot.running()) {
+                    Some(flight) => {
+                        let outcome = flight.outcome.clone();
+                        slot.wanted = true;
+                        outcome
+                    }
+                    None => self.launch(slot, key, docker, fetch),
+                }
             };
-        self.note_call(call, began);
-        match outcome {
-            Some(Outcome::Landed) => {
-                let fresh = self
-                    .slots
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get_mut(key)
-                    .and_then(|slot| slot.answer.as_mut())
-                    .and_then(|answer| {
-                        answer.seen = true;
-                        answer.value.downcast_ref::<T>().cloned()
-                    });
-                if let Some(fresh) = fresh {
-                    self.stale
+            let outcome =
+                match tokio::time::timeout_at(deadline, flight.wait_for(Option::is_some)).await {
+                    Ok(Ok(done)) => done.clone(),
+                    Ok(Err(_)) => {
+                        dead_flights += 1;
+                        if dead_flights < 2 {
+                            continue;
+                        }
+                        None
+                    }
+                    Err(_) => None,
+                };
+            match outcome {
+                Some(Outcome::Landed) if not_before.is_none() => {
+                    break self
+                        .slots
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .remove(key);
-                    return Ok(fresh);
+                        .get(key)
+                        .and_then(Slot::latest::<T>);
                 }
+                Some(Outcome::Landed) => {}
+                Some(Outcome::Failed(why)) => {
+                    return Err(Error::IOError {
+                        err: std::io::Error::other(why),
+                    })
+                }
+                Some(Outcome::TimedOut) => {
+                    cut_off = true;
+                    break None;
+                }
+                None => break None,
             }
-            Some(Outcome::Failed(why)) => {
-                return Err(Error::IOError {
-                    err: std::io::Error::other(why),
-                })
-            }
-            Some(Outcome::TimedOut) | None => {}
-        }
-        let limit = match outcome {
-            None => self.call_timeout,
-            Some(_) => self.flight_limit(),
         };
-        let err = self.timed_out(limit);
+        self.note_call(call, began);
+        if let Some(found) = answered {
+            self.stale
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(key);
+            return Ok(found);
+        }
+        let err = self.timed_out(if cut_off {
+            self.flight_limit()
+        } else {
+            self.call_timeout
+        });
         let kept = self
             .slots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(key)
-            .and_then(|slot| slot.answer.as_ref())
-            .and_then(|a| Some((a.value.downcast_ref::<T>()?.clone(), a.started)))
-            .filter(|(_, at)| at.elapsed() <= self.stale_limit);
+            .and_then(Slot::latest::<T>)
+            .filter(|(_, at)| not_before.is_none() && at.elapsed() <= self.stale_limit);
         let Some((old, at)) = kept else {
             return Err(err);
         };
@@ -610,7 +723,62 @@ impl SwarmBackend {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key, (call.to_string(), at));
-        Ok(old)
+        Ok((old, at))
+    }
+
+    async fn write(
+        &self,
+        key: String,
+        call: &str,
+        running: impl std::future::Future<Output = Result<(), Error>> + Send + 'static,
+    ) -> Result<(), Arc<Error>> {
+        let began = std::time::Instant::now();
+        let mut waiting = {
+            let mut writes = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+            match writes.get(&key).filter(|w| w.has_changed().is_ok()) {
+                Some(writing) => writing.clone(),
+                None => {
+                    let (sender, receiver) = tokio::sync::watch::channel(None);
+                    writes.insert(key.clone(), receiver.clone());
+                    let writes = Arc::clone(&self.writes);
+                    let unsure = Arc::clone(&self.unsure);
+                    let last_write = Arc::clone(&self.last_write);
+                    let timed_out = self.timed_out(WRITE_LIMIT);
+                    tokio::spawn(async move {
+                        let (done, may_have_changed) =
+                            match tokio::time::timeout(WRITE_LIMIT, running).await {
+                                Ok(Ok(())) => (Ok(()), true),
+                                Ok(Err(e)) => (Err(Arc::new(e)), false),
+                                Err(_) => {
+                                    unsure
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner)
+                                        .insert(key.clone());
+                                    (Err(Arc::new(timed_out)), true)
+                                }
+                            };
+                        if may_have_changed {
+                            *last_write.lock().unwrap_or_else(PoisonError::into_inner) =
+                                Some(std::time::Instant::now());
+                        }
+                        writes
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(&key);
+                        let _ = sender.send(Some(done));
+                    });
+                    receiver
+                }
+            }
+        };
+        let done = match tokio::time::timeout(self.call_timeout, waiting.wait_for(Option::is_some))
+            .await
+        {
+            Ok(Ok(done)) => done.clone(),
+            _ => None,
+        };
+        self.note_call(call, began);
+        done.unwrap_or_else(|| Err(Arc::new(self.timed_out(self.call_timeout))))
     }
 
     fn ours(&self, labels: Option<&HashMap<String, String>>) -> bool {
@@ -649,15 +817,13 @@ impl SwarmBackend {
         Ok(self.with_cards(tasks, service_id).await)
     }
 
-    async fn observed_tasks(&self) -> Result<Vec<Task>, BackendError> {
+    async fn observed_tasks(&self) -> Result<(Vec<Task>, std::time::Instant), BackendError> {
         let docker = self.docker().await?;
-        let tasks = self
-            .read("tasks", "list tasks", docker, |docker| async move {
-                docker.list_tasks(None::<ListTasksOptions>).await
-            })
+        let (tasks, started) = self
+            .read("tasks", "list tasks", docker, fetch_tasks, None)
             .await
             .map_err(unavailable("list tasks"))?;
-        Ok(self.with_cards(tasks, None).await)
+        Ok((self.with_cards(tasks, None).await, started))
     }
 
     async fn with_cards(&self, mut tasks: Vec<Task>, service_id: Option<&str>) -> Vec<Task> {
@@ -722,7 +888,19 @@ impl SwarmBackend {
     /// This fleet's task records for a service name, which outlive the service until the
     /// container is really gone.
     async fn lingering(&self, name: &str) -> Result<Vec<Task>, BackendError> {
-        let mut tasks = self.tasks(None).await?;
+        let not_before = self
+            .removed_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .copied()
+            .unwrap_or_else(std::time::Instant::now);
+        let docker = self.docker().await?;
+        let (tasks, _) = self
+            .read("tasks", "list tasks", docker, fetch_tasks, Some(not_before))
+            .await
+            .map_err(unavailable("list tasks"))?;
+        let mut tasks = self.with_cards(tasks, None).await;
         tasks.retain(|t| {
             let labels = container_labels(t);
             self.ours(labels)
@@ -856,8 +1034,13 @@ impl SwarmBackend {
                 labels: Some(labels),
                 ..Default::default()
             };
+            let docker = self.docker().await?.clone();
             if let Err(e) = self
-                .timed("create secret", self.docker().await?.create_secret(secret))
+                .write(
+                    format!("create secret {}", mount.secret),
+                    "create secret",
+                    async move { docker.create_secret(secret).await.map(drop) },
+                )
                 .await
             {
                 let kind = match status_code(&e) {
@@ -1044,10 +1227,8 @@ impl SwarmBackend {
     /// eligible, for `doctor` (#414).
     pub async fn explained_buses(&self) -> Result<Vec<(BusInfo, Vec<String>)>, BackendError> {
         let docker = self.docker().await?;
-        let buses = self
-            .read("nodes", "list buses", docker, |docker| async move {
-                docker.list_nodes(None).await
-            })
+        let (buses, _) = self
+            .read("nodes", "list buses", docker, fetch_nodes, None)
             .await
             .map_err(unavailable("list buses"))?;
         let filters = HashMap::from([("label", vec!["depot.guard=true"])]);
@@ -1060,14 +1241,13 @@ impl SwarmBackend {
             .filter_map(|s| s.id)
             .collect();
         let local_bus = self
-            .read("info", "docker info", docker, |docker| async move {
-                docker.info().await
-            })
+            .read("info", "docker info", docker, fetch_info, None)
             .await
             .map_err(unavailable("docker info"))?
+            .0
             .swarm
             .and_then(|s| s.node_id);
-        let tasks = self.observed_tasks().await?;
+        let (tasks, _) = self.observed_tasks().await?;
         Ok(self.describe(buses, &guards, &tasks, local_bus.as_ref()))
     }
 
@@ -1343,9 +1523,12 @@ impl SwarmBackend {
         let options = bollard::query_parameters::UpdateNodeOptionsBuilder::new()
             .version(i64::try_from(version).unwrap_or_default())
             .build();
-        self.timed("update node", docker.update_node(&id, spec, options))
-            .await
-            .map_err(unavailable("update node"))
+        let docker = docker.clone();
+        self.write(format!("label {hostname}"), "update node", async move {
+            docker.update_node(&id, spec, options).await
+        })
+        .await
+        .map_err(|e| failed(BackendErrorKind::Unavailable, "update node", &e))
     }
 
     pub async fn drop_label(&self, hostname: &str) -> Result<(), BackendError> {
@@ -1456,17 +1639,13 @@ impl Backend for SwarmBackend {
 
     async fn health(&self) -> Result<String, BackendError> {
         let docker = self.docker().await?;
-        let info = self
-            .read("info", "docker info", docker, |docker| async move {
-                docker.info().await
-            })
+        self.kick("nodes", docker, fetch_nodes);
+        self.kick("services", docker, fetch_services);
+        self.kick("tasks", docker, fetch_tasks);
+        let (info, _) = self
+            .read("info", "docker info", docker, fetch_info, None)
             .await
             .map_err(unavailable("docker info"))?;
-        *self
-            .pass_info
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) =
-            Some((info.clone(), std::time::Instant::now()));
         let version = info.server_version.unwrap_or_default();
         let manager = info.swarm.is_some_and(|s| {
             s.local_node_state == Some(models::LocalNodeState::ACTIVE)
@@ -1521,40 +1700,21 @@ impl Backend for SwarmBackend {
     async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
         let docker = self.docker().await?;
         self.calls.fetch_add(1, Ordering::Relaxed);
-        let handed = self
-            .pass_info
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .filter(|(_, at)| at.elapsed() <= self.call_timeout)
-            .map(|(info, _)| info);
         let (buses, services, info, tasks) = tokio::join!(
-            self.read("nodes", "list buses", docker, |docker| async move {
-                docker.list_nodes(None).await
-            }),
-            self.read("services", "list services", docker, |docker| async move {
-                docker.list_services(None).await
-            }),
-            async {
-                match handed {
-                    Some(info) => Ok(info),
-                    None => {
-                        self.read("info", "docker info", docker, |docker| async move {
-                            docker.info().await
-                        })
-                        .await
-                    }
-                }
-            },
+            self.read("nodes", "list buses", docker, fetch_nodes, None),
+            self.read("services", "list services", docker, fetch_services, None),
+            self.read("info", "docker info", docker, fetch_info, None),
             self.observed_tasks(),
         );
-        let buses = buses.map_err(unavailable("list buses"))?;
-        let services = services.map_err(unavailable("list services"))?;
+        let (buses, _) = buses.map_err(unavailable("list buses"))?;
+        let (services, services_started) = services.map_err(unavailable("list services"))?;
         let local_bus = info
             .map_err(unavailable("docker info"))?
+            .0
             .swarm
             .and_then(|s| s.node_id);
-        let tasks = tasks?;
+        let (tasks, tasks_started) = tasks?;
+        self.judge_placement(services_started.min(tasks_started));
         let ready: HashSet<String> = buses
             .iter()
             .filter(|n| n.status.as_ref().and_then(|s| s.state) == Some(NodeState::READY))
@@ -1609,6 +1769,13 @@ impl Backend for SwarmBackend {
 
     fn calls(&self) -> u64 {
         self.calls.load(Ordering::Relaxed)
+    }
+
+    fn placement_wait(&self) -> Option<String> {
+        self.placement_wait
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn stale_reads(&self) -> Vec<(String, u64)> {
@@ -1792,11 +1959,23 @@ impl Backend for SwarmBackend {
             }),
             ..Default::default()
         };
+        let key = format!("create service {name}");
+        let unsure = self
+            .unsure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&key);
+        if unsure && self.service(&name).await?.is_some() {
+            return Err(BackendError::new(
+                BackendErrorKind::AlreadyExists,
+                format!("create {name}: it was made by the earlier create"),
+            ));
+        }
+        let docker = self.docker().await?.clone();
         let Err(e) = self
-            .timed(
-                "create service",
-                self.docker().await?.create_service(service, None),
-            )
+            .write(key, "create service", async move {
+                docker.create_service(service, None).await.map(drop)
+            })
             .await
         else {
             return Ok(());
@@ -2182,8 +2361,14 @@ impl Backend for SwarmBackend {
                         containers,
                     });
             }
+            let docker = self.docker().await?.clone();
+            let owned = name.to_string();
             let deleted = self
-                .timed("remove service", self.docker().await?.delete_service(name))
+                .write(
+                    format!("remove service {name}"),
+                    "remove service",
+                    async move { docker.delete_service(&owned).await },
+                )
                 .await;
             if let Err(e) = deleted {
                 if status_code(&e) != Some(404) {
@@ -2194,6 +2379,10 @@ impl Backend for SwarmBackend {
                     ));
                 }
             }
+            self.removed_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.to_string(), std::time::Instant::now());
             // Now, not only once the task record goes: a passenger already journalled as over is not
             // asked about again, and its token would stay. The last step below tries once more.
             if let Err(e) = self.drop_secrets(name).await {
@@ -2206,6 +2395,10 @@ impl Backend for SwarmBackend {
                 format!("{name} is removed but its task is not confirmed stopped"),
             ));
         }
+        self.removed_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
         self.engines_confirm(name).await?;
         let ready = self.ready_buses().await?;
         {
@@ -2230,6 +2423,18 @@ impl Backend for SwarmBackend {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_flight_whose_task_died_counts_as_no_flight_793() {
+        let (sender, receiver) = tokio::sync::watch::channel(None);
+        let slot = super::Slot {
+            flight: Some(super::Flight { outcome: receiver }),
+            ..Default::default()
+        };
+        assert!(slot.running());
+        drop(sender);
+        assert!(!slot.running());
+    }
+
     use super::*;
 
     #[test]
