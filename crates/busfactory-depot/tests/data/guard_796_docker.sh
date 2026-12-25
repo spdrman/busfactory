@@ -4,9 +4,12 @@ echo "$*" >> "$d/calls"
 [ "$1" = secret ] && exit 0
 [ "$1" = config ] && exit 0
 [ "$1 $2" = "service ls" ] && { echo depot-guard-mars; exit 0; }
+if [ "$1 $2" = "node inspect" ]; then echo "$(cat "$d/avail") $(cat "$d/nodestate")"; exit 0; fi
 [ "$1" = service ] || exit 0
 if [ -e "$d/gone" ]; then echo "Error: No such service: $*" >&2; exit 1; fi
+if [ -e "$d/transient" ] && [ "$2" = inspect ]; then rm "$d/transient"; echo "Error response from daemon: rpc error: code = DeadlineExceeded desc = context deadline exceeded" >&2; exit 1; fi
 outcome=$(cat "$d/outcome")
+image=$(grep '^image ' "$d/spec" | cut -d' ' -f2)
 if [ "$2" = inspect ]; then
   touch "$d/seen"
   case "$*" in
@@ -20,15 +23,23 @@ if [ "$2" = inspect ]; then
       esac;;
     *UpdateStatus.StartedAt*) echo started-0;;
     *UpdateStatus.Message*) echo "update paused due to failure or early termination of task t1";;
-    *) grep -E '^(secret|config|mount) ' "$d/spec";;
+    *ContainerSpec.Image*) echo "$image";;
+    *Placement.Constraints*) echo "node.hostname==mars";;
+    *) grep -E '^(secret|config|mount|env) ' "$d/spec";;
   esac
   exit 0
 fi
 if [ "$2" = ps ]; then
   case "$outcome" in
-    pending) echo "Pending 3 seconds ago";;
-    paused) echo "Failed 2 seconds ago task: non-zero exit (201)";;
-    *) echo "Running 5 seconds ago";;
+    pending|noroom) state="Pending 3 seconds ago"; error="no suitable node (insufficient resources on 1 node)";;
+    paused) state="Failed 2 seconds ago"; error="task: non-zero exit (201)";;
+    *) state="Running 5 seconds ago"; error="";;
+  esac
+  case "$*" in
+    *.Error*) echo "$state $error";;
+    *.Node*) case "$outcome" in pending|noroom) echo;; *) echo mars;; esac;;
+    *.Image*) echo "$state|$image";;
+    *) echo "$state";;
   esac
   exit 0
 fi
@@ -38,8 +49,10 @@ if [ ! -e "$d/seen" ]; then echo "Error response from daemon: rpc error: code = 
 shift 2
 cp "$d/spec" "$d/new"
 removed=""
+envtouched=""
 fail() { echo "Error response from daemon: rpc error: code = InvalidArgument desc = $1" >&2; exit 1; }
 drop() { grep -v "$1" "$d/new" > "$d/t"; mv "$d/t" "$d/new"; }
+norm() { grep -v '^env ' "$1" | sort; grep '^env ' "$1"; }
 while [ $# -gt 1 ]; do
   flag="$1"; shift
   case "$flag" in
@@ -52,7 +65,7 @@ while [ $# -gt 1 ]; do
     --reserve-cpu) drop '^reserve-cpu '; echo "reserve-cpu $value" >> "$d/new";;
     --reserve-memory) drop '^reserve-memory '; echo "reserve-memory $value" >> "$d/new";;
     --args) drop '^args '; echo "args $value" >> "$d/new";;
-    --env-add) echo "env $value" >> "$d/new";;
+    --env-add) key=${value%%=*}; drop "^env $key="; echo "env $value" >> "$d/new"; envtouched=1;;
     --secret-rm) removed="$removed secret:$value"; drop "^secret $value ";;
     --config-rm) removed="$removed config:$value"; drop "^config $value ";;
     --secret-add|--config-add)
@@ -70,8 +83,17 @@ while [ $# -gt 1 ]; do
     *) fail "unknown flag $flag";;
   esac
 done
-mv "$d/new" "$d/spec"
+if [ -n "$envtouched" ]; then
+  grep -v '^env ' "$d/new" > "$d/t"
+  grep '^env ' "$d/new" | sort -r >> "$d/t"
+  mv "$d/t" "$d/new"
+fi
 rm -f "$d/seen"
+if [ "$(norm "$d/spec")" = "$(norm "$d/new")" ]; then
+  rm -f "$d/updated" "$d/new"
+  exit 0
+fi
+mv "$d/new" "$d/spec"
 touch "$d/updated"
 echo 0 > "$d/polls"
 exit 0

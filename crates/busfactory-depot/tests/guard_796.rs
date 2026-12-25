@@ -32,6 +32,8 @@ impl Service {
         std::fs::write(dir.path().join("spec"), spec.replace("OLD", OLD)).unwrap();
         std::fs::write(dir.path().join("outcome"), outcome).unwrap();
         std::fs::write(dir.path().join("seen"), "").unwrap();
+        std::fs::write(dir.path().join("avail"), "active").unwrap();
+        std::fs::write(dir.path().join("nodestate"), "ready").unwrap();
         Self { dir }
     }
 
@@ -40,12 +42,16 @@ impl Service {
     }
 
     fn run(&self, command: &str) -> (bool, String) {
+        self.run_in("sh", command)
+    }
+
+    fn run_in(&self, shell: &str, command: &str) -> (bool, String) {
         let path = format!(
             "{}:{}",
             self.dir.path().display(),
             std::env::var("PATH").unwrap()
         );
-        let out = Command::new("sh")
+        let out = Command::new(shell)
             .args(["-c", command])
             .env("PATH", path)
             .env("STUB_DIR", self.dir.path())
@@ -250,6 +256,7 @@ fn issue_796_a_guard_that_never_comes_up_is_given_up_on_after_a_limit() {
 #[test]
 fn issue_796_a_paused_bus_returns_at_once_and_says_the_guard_starts_on_resume() {
     let service = Service::with(FULL, "pending");
+    service.mark("avail", "pause");
     let (ok, said) = service.run(&mars());
     assert!(ok, "{said}");
     assert!(service.polls() <= 5, "{}", service.polls());
@@ -316,4 +323,140 @@ fn issue_796_join_updates_a_guard_that_exists_quietly_and_creates_one_that_does_
     assert!(ok, "{said}");
     assert!(said.contains("created"), "{said}");
     assert!(gone.updates().is_empty());
+}
+
+fn current() -> String {
+    format!(
+        "{}args sh -c 'busfactory depot probe --bus \"$BUS_ID\"'\nenv BUS_ID={{{{.Node.ID}}}}\nenv DEPOT_CONFIG=/etc/depot/config.toml\n",
+        FULL.replace("image OLD", &format!("image {NEW}"))
+    )
+}
+
+#[test]
+fn issue_796_updating_to_the_image_the_guard_already_runs_is_done_when_swarm_clears_the_status() {
+    let spec = current();
+    let service = Service::with(&spec, "completed");
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    assert!(said.contains("is running"), "{said}");
+    let updates = service.updates();
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert!(!updates[0].contains("--env-add"), "{}", updates[0]);
+    assert_eq!(service.spec(), spec.replace("OLD", OLD));
+    assert!(service.polls() <= 6, "{}", service.polls());
+}
+
+#[test]
+fn issue_796_only_the_env_the_guard_lacks_is_added_so_a_repeat_is_a_no_op() {
+    let service = Service::with(
+        &current().replace("env DEPOT_CONFIG=/etc/depot/config.toml\n", ""),
+        "completed",
+    );
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    let updates = service.updates();
+    assert!(
+        updates[0].contains("--env-add DEPOT_CONFIG=/etc/depot/config.toml"),
+        "{}",
+        updates[0]
+    );
+    assert!(!updates[0].contains("--env-add BUS_ID"), "{}", updates[0]);
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    assert!(
+        !service.updates()[1].contains("--env-add"),
+        "{}",
+        service.updates()[1]
+    );
+}
+
+#[test]
+fn issue_796_an_active_bus_with_no_room_is_not_called_paused_and_ends_with_the_tasks_error() {
+    let service = Service::with(FULL, "noroom");
+    let (ok, said) = service.run(&mars());
+    assert!(!ok, "{said}");
+    assert!(said.contains("no suitable node"), "{said}");
+    assert!(
+        !said.contains("paused") && !said.contains("is running"),
+        "{said}"
+    );
+}
+
+#[test]
+fn issue_796_a_drained_bus_returns_at_once_like_a_paused_one() {
+    let service = Service::with(FULL, "pending");
+    service.mark("avail", "drain");
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("the bus is paused") && said.contains("resumed"),
+        "{said}"
+    );
+    assert!(service.polls() <= 5, "{}", service.polls());
+}
+
+#[test]
+fn issue_796_a_bus_that_is_down_fails_and_says_so() {
+    let service = Service::with(FULL, "pending");
+    service.mark("nodestate", "down");
+    let (ok, said) = service.run(&mars());
+    assert!(!ok, "{said}");
+    assert!(said.contains("is down"), "{said}");
+    assert!(!said.contains("the bus is paused"), "{said}");
+}
+
+fn stripped_guard_is_healed_by(shell: &str) {
+    let service = Service::with(
+        "image OLD\nreserve-cpu 1\nreserve-memory 4GiB\nlabel depot.guard=true\n",
+        "completed",
+    );
+    let command = format!(
+        "{} || echo created",
+        update_command("depot-guard-mars", "", NEW, true, None)
+    );
+    let (ok, said) = service.run_in(shell, &command);
+    assert!(ok, "{shell}: {said}");
+    assert!(!said.contains("created"), "{shell}: {said}");
+    assert_eq!(
+        service.updates().len(),
+        1,
+        "{shell}: {:?}",
+        service.updates()
+    );
+    attached(&service.spec());
+    kept(&service.spec());
+}
+
+#[test]
+fn issue_796_a_stripped_guard_is_healed_under_sh_bash_and_zsh() {
+    for shell in ["sh", "bash", "zsh"] {
+        stripped_guard_is_healed_by(shell);
+    }
+}
+
+#[test]
+fn issue_796_the_guard_update_text_also_runs_under_bash_and_zsh() {
+    for shell in ["bash", "zsh"] {
+        let service = Service::with(FULL, "completed");
+        let (ok, said) = service.run_in(shell, &mars());
+        assert!(ok, "{shell}: {said}");
+        assert!(said.contains("is running"), "{shell}: {said}");
+    }
+}
+
+#[test]
+fn issue_796_join_shows_an_inspect_error_that_is_not_a_missing_service() {
+    let command = format!(
+        "{} || echo created",
+        update_command("depot-guard-mars", "", NEW, true, None)
+    );
+    let service = Service::with(FULL, "completed");
+    service.mark("transient", "");
+    let (_, said) = service.run(&command);
+    assert!(said.contains("DeadlineExceeded"), "{said}");
+    assert!(service.updates().is_empty());
+    let gone = Service::with(FULL, "completed");
+    gone.mark("gone", "");
+    let (_, said) = gone.run(&command);
+    assert!(!said.contains("No such service"), "{said}");
 }
