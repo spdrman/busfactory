@@ -5,14 +5,6 @@ use busfactory_core::mcp_tools::{by_name, Confirmation, Needs, TABLE};
 
 use crate::{cmd, every_tool, listing, Caps};
 
-fn everything() -> Caps {
-    let mut caps = Caps::default();
-    for cap in ALL {
-        caps.allow(cap).unwrap();
-    }
-    caps
-}
-
 #[test]
 fn every_listed_tool_has_a_row_and_every_row_is_listed() {
     let listed: BTreeSet<String> = every_tool().iter().map(|t| t.name.to_string()).collect();
