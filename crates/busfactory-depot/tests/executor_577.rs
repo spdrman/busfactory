@@ -496,7 +496,7 @@ async fn a_failed_join_stops_there_without_the_join_token_and_a_second_apply_res
 }
 
 #[tokio::test]
-async fn a_proof_passenger_that_failed_stops_setup_at_its_join_with_the_tasks_own_state_and_error() {
+async fn a_failed_proof_passenger_stops_setup_at_its_join_with_the_tasks_own_error() {
     let rig = rig(None);
     let plan = plan(&reports(), &defaults()).unwrap();
     *rig.lab.proof_state.lock().unwrap() =
