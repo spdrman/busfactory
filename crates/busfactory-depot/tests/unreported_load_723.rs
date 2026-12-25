@@ -1,10 +1,10 @@
 #[path = "common/runner_rig.rs"]
 mod rig;
 
-use busfactory_depot_core::PassengerState;
-use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::bus::BusLoad;
-use rig::{Rig, request, rig_with};
+use busfactory_depot_core::config::DepotConfig;
+use busfactory_depot_core::PassengerState;
+use rig::{request, rig_with, Rig};
 
 const CALM: BusLoad = BusLoad {
     cpu_pct: 3,

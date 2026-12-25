@@ -13,7 +13,7 @@ use busfactory_depot_core::backend::{
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::{
-    Arch, TripId, TicketId, PassengerRequest, PassengerState, Platform, ResourceRequest, BusInfo,
+    Arch, BusInfo, PassengerRequest, PassengerState, Platform, ResourceRequest, TicketId, TripId,
 };
 use serde_json::json;
 
@@ -349,16 +349,32 @@ async fn one_observation_agrees_with_each_call_and_costs_three() {
     for spec in [&running, &failing, &stubborn] {
         backend.create(spec).await.unwrap();
     }
-    until(&backend, &running.name(), "running", |s| s.task == TaskState::Running).await;
-    until(&backend, &stubborn.name(), "running", |s| s.task == TaskState::Running).await;
-    until(&backend, &failing.name(), "finished", |s| s.task == TaskState::Failed).await;
+    until(&backend, &running.name(), "running", |s| {
+        s.task == TaskState::Running
+    })
+    .await;
+    until(&backend, &stubborn.name(), "running", |s| {
+        s.task == TaskState::Running
+    })
+    .await;
+    until(&backend, &failing.name(), "finished", |s| {
+        s.task == TaskState::Failed
+    })
+    .await;
     backend.remove(&stubborn.name()).await.unwrap_err();
 
     let before = backend.calls();
     let fleet_observation = backend.fleet_observation().await.unwrap();
     assert_eq!(backend.calls() - before, 3);
 
-    assert_eq!(fleet_observation.buses.iter().filter(|w| w.eligible).count(), 2);
+    assert_eq!(
+        fleet_observation
+            .buses
+            .iter()
+            .filter(|w| w.eligible)
+            .count(),
+        2
+    );
     for spec in [&running, &failing] {
         let seen = fleet_observation
             .services
@@ -389,7 +405,10 @@ async fn removing_a_stubborn_service_does_not_wait_inside_the_call() {
     let backend = backend("lab");
     let spec = small("trap '' TERM; while :; do sleep 1; done");
     backend.create(&spec).await.unwrap();
-    until(&backend, &spec.name(), "running", |s| s.task == TaskState::Running).await;
+    until(&backend, &spec.name(), "running", |s| {
+        s.task == TaskState::Running
+    })
+    .await;
     let started = Instant::now();
     let refused = backend.remove(&spec.name()).await.unwrap_err();
     let took = started.elapsed();
@@ -430,13 +449,24 @@ async fn a_removed_service_whose_container_still_runs_is_named_as_a_leftover() {
     let backend = backend("lab");
     let spec = small("trap '' TERM; while :; do sleep 1; done");
     backend.create(&spec).await.unwrap();
-    until(&backend, &spec.name(), "running", |s| s.task == TaskState::Running).await;
+    until(&backend, &spec.name(), "running", |s| {
+        s.task == TaskState::Running
+    })
+    .await;
     backend.remove(&spec.name()).await.unwrap_err();
     let left = backend.leftovers().await.unwrap();
     println!("{left:?}");
-    let ours = left.iter().find(|l| l.service == spec.name()).expect("it is listed");
+    let ours = left
+        .iter()
+        .find(|l| l.service == spec.name())
+        .expect("it is listed");
     assert!(ours.bus.starts_with("bf-lab-"), "{ours:?}");
     assert!(!ours.container.is_empty());
     removed(&backend, &spec.name()).await;
-    assert!(backend.leftovers().await.unwrap().iter().all(|l| l.service != spec.name()));
+    assert!(backend
+        .leftovers()
+        .await
+        .unwrap()
+        .iter()
+        .all(|l| l.service != spec.name()));
 }

@@ -9,7 +9,9 @@ use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{ErrorCode, TicketId, PassengerRequest, PassengerState, OutcomeKind, ResourceRequest};
+use busfactory_depot_core::{
+    ErrorCode, OutcomeKind, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 const ALICE: &str = "alice-token-0123456789";
@@ -167,9 +169,17 @@ async fn a_forced_cancel_is_for_the_owner_and_leaves_a_finished_passenger_alone(
         name: "bob".into(),
         operator: false,
     };
-    let denied = fleet.coordinator.cancel_force(&bob, passenger).await.unwrap_err();
+    let denied = fleet
+        .coordinator
+        .cancel_force(&bob, passenger)
+        .await
+        .unwrap_err();
     assert_eq!(denied.code, ErrorCode::PermissionDenied);
-    let reply = fleet.coordinator.cancel_force(&alice(), passenger).await.unwrap();
+    let reply = fleet
+        .coordinator
+        .cancel_force(&alice(), passenger)
+        .await
+        .unwrap();
     assert_eq!(reply.state, PassengerState::Succeeded);
 }
 
@@ -178,7 +188,8 @@ async fn a_passenger_stuck_in_cancel_requested_can_be_retried() {
     let fleet = fleet();
     let never_started = fleet.stuck_cancel("a", false).await;
     let first = fleet.coordinator.status(&alice(), never_started).unwrap();
-    fleet.coordinator
+    fleet
+        .coordinator
         .release_cancel(&alice(), never_started)
         .await
         .unwrap();
@@ -191,7 +202,8 @@ async fn a_passenger_stuck_in_cancel_requested_can_be_retried() {
     assert_eq!(fleet.state(never_started), PassengerState::Queued);
 
     let started = fleet.stuck_cancel("b", true).await;
-    fleet.coordinator
+    fleet
+        .coordinator
         .release_cancel(&alice(), started)
         .await
         .unwrap();
@@ -201,7 +213,10 @@ async fn a_passenger_stuck_in_cancel_requested_can_be_retried() {
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::RetryNeedsAcknowledge);
     let reply = fleet.coordinator.retry(&alice(), started, true).unwrap();
-    assert_eq!((reply.trip_number, reply.previous_outcome_unknown), (2, true));
+    assert_eq!(
+        (reply.trip_number, reply.previous_outcome_unknown),
+        (2, true)
+    );
 }
 
 #[tokio::test]

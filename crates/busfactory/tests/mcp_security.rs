@@ -213,7 +213,10 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
             .to_owned();
         for _ in 0..120 {
             let r = c
-                .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
+                .call(
+                    "execution_status",
+                    json!({ "execution": run, "wait_ms": 5000 }),
+                )
                 .expect("execution_status");
             if !r["structuredContent"]["exit_code"].is_null() {
                 break;
@@ -236,7 +239,10 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
             "{p:?}"
         );
         let unknown = c
-            .call("execution_status", json!({ "execution": format!("execution-{KEY}") }))
+            .call(
+                "execution_status",
+                json!({ "execution": format!("execution-{KEY}") }),
+            )
             .expect("a tool error");
         assert_eq!(unknown["isError"], true);
         let (done, lines) = c.finish();
@@ -391,7 +397,10 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
         note(Ok(started));
         for _ in 0..120 {
             let r = c
-                .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
+                .call(
+                    "execution_status",
+                    json!({ "execution": run, "wait_ms": 5000 }),
+                )
                 .expect("execution_status");
             let finished = !r["structuredContent"]["exit_code"].is_null();
             note(Ok(r));
@@ -767,7 +776,10 @@ fn the_tripwires_trip_when_the_flags_are_on() {
         .to_owned();
     for _ in 0..120 {
         let r = c
-            .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
+            .call(
+                "execution_status",
+                json!({ "execution": run, "wait_ms": 5000 }),
+            )
             .expect("execution_status");
         if !r["structuredContent"]["exit_code"].is_null() {
             break;

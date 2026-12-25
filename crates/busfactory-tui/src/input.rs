@@ -895,7 +895,11 @@ impl Input {
         out.msgs
             .push(ui(UiIntent::Select(pane, Selection::Index(i as i64))));
         match run {
-            Some(run) => out.msgs.push(ui(UiIntent::OpenMenu { shift: run, col, row })),
+            Some(run) => out.msgs.push(ui(UiIntent::OpenMenu {
+                shift: run,
+                col,
+                row,
+            })),
             None if cx.menu.is_some() => out.msgs.push(ui(UiIntent::CloseMenu)),
             None => {}
         }
@@ -1785,7 +1789,8 @@ impl Input {
                 let target = match a {
                     Scr::ModelSeat(seat) => seat,
                     Scr::ModelThisRun if !matches!(opened, ModelTarget::Run(_)) => {
-                        self.note = "open the picker with /model @driver to change one shift".into();
+                        self.note =
+                            "open the picker with /model @driver to change one shift".into();
                         return;
                     }
                     _ => opened,
@@ -1931,9 +1936,9 @@ impl Input {
                     }
                 }
             }
-            EntryKind::Message(run) if !text.is_empty() => {
-                out.msgs.push(cmd(Command::SendMessage { shift: run, text }))
-            }
+            EntryKind::Message(run) if !text.is_empty() => out
+                .msgs
+                .push(cmd(Command::SendMessage { shift: run, text })),
             EntryKind::Resume(run) if !text.is_empty() => out.msgs.push(cmd(Command::Resume {
                 shift: run,
                 message: text,

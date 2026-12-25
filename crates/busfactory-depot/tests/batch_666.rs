@@ -5,7 +5,7 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 
@@ -62,7 +62,10 @@ impl Fleet {
             "idempotency_key": key,
         }))
         .unwrap();
-        self.coordinator.submit(&alice(), &request).unwrap().ticket_id
+        self.coordinator
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id
     }
 
     fn state(&self, passenger: TicketId) -> PassengerState {
@@ -82,7 +85,9 @@ async fn a_pass_that_moves_many_passengers_commits_once_666() {
     let passengers: Vec<TicketId> = (0..8).map(|i| fleet.submit(&format!("j{i}"))).collect();
     fleet.commits_in_a_pass().await;
     let commits = fleet.commits_in_a_pass().await;
-    assert!(passengers.iter().all(|j| fleet.state(*j) == PassengerState::Running));
+    assert!(passengers
+        .iter()
+        .all(|j| fleet.state(*j) == PassengerState::Running));
     assert!(commits <= 1, "{commits} commits to follow 8 passengers");
 }
 
@@ -95,7 +100,10 @@ async fn a_pass_that_changes_nothing_commits_nothing_666() {
     fleet.commits_in_a_pass().await;
     fleet.commits_in_a_pass().await;
     let commits = fleet.commits_in_a_pass().await;
-    assert_eq!(commits, 0, "{commits} commits in a pass with nothing to record");
+    assert_eq!(
+        commits, 0,
+        "{commits} commits in a pass with nothing to record"
+    );
 }
 
 #[tokio::test]
@@ -111,7 +119,10 @@ async fn passengers_that_waited_too_long_expire_in_one_commit_666() {
         .filter(|j| fleet.state(**j) == PassengerState::TimedOut)
         .count();
     assert_eq!(expired, 5);
-    assert!(commits <= 1, "{commits} commits to expire {expired} passengers");
+    assert!(
+        commits <= 1,
+        "{commits} commits to expire {expired} passengers"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -119,7 +130,10 @@ async fn waiters_woken_by_a_pass_read_the_committed_state_666() {
     let fleet = fleet(64);
     let passengers: Vec<TicketId> = (0..48).map(|i| fleet.submit(&format!("j{i}"))).collect();
     fleet.commits_in_a_pass().await;
-    let seen: Vec<PassengerState> = passengers.iter().map(|passenger| fleet.state(*passenger)).collect();
+    let seen: Vec<PassengerState> = passengers
+        .iter()
+        .map(|passenger| fleet.state(*passenger))
+        .collect();
     let waiting: Vec<_> = passengers
         .iter()
         .map(|passenger| {
@@ -136,13 +150,19 @@ async fn waiters_woken_by_a_pass_read_the_committed_state_666() {
         let moved = fleet.state(*passenger) != *before;
         match tokio::time::timeout(std::time::Duration::from_secs(3), waiter).await {
             Ok(done) => {
-                assert_eq!(done.unwrap().unwrap().passenger.state, fleet.state(*passenger));
+                assert_eq!(
+                    done.unwrap().unwrap().passenger.state,
+                    fleet.state(*passenger)
+                );
                 woke += 1;
             }
             Err(_) if moved => slept_though_moved += 1,
             Err(_) => {}
         }
     }
-    assert_eq!(slept_though_moved, 0, "{slept_though_moved} waiters slept through a change");
+    assert_eq!(
+        slept_though_moved, 0,
+        "{slept_though_moved} waiters slept through a change"
+    );
     assert!(woke >= 32, "only {woke} waiters woke");
 }

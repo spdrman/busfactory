@@ -36,11 +36,18 @@ fn client(fleet: &fleet_rig::Fleet, address: SocketAddr, who: &str) -> HttpClien
 async fn the_audit_is_for_operators_only_663() {
     let fleet = fleet(&[]);
     let address = fleet.serve().await;
-    assert!(send(address, "GET", "/v1/audit?since_ms=0", "alice", "").await.starts_with("HTTP/1.1 403"));
+    assert!(send(address, "GET", "/v1/audit?since_ms=0", "alice", "")
+        .await
+        .starts_with("HTTP/1.1 403"));
     let allowed = send(address, "GET", "/v1/audit?since_ms=0", "op", "").await;
-    assert!(allowed.starts_with("HTTP/1.1 200") && allowed.contains("\"start\""), "{allowed}");
+    assert!(
+        allowed.starts_with("HTTP/1.1 200") && allowed.contains("\"start\""),
+        "{allowed}"
+    );
     let body = r#"{"kind":"bus_remove","subject":"MARS","detail":{}}"#;
-    assert!(send(address, "POST", "/v1/audit", "alice", body).await.starts_with("HTTP/1.1 403"));
+    assert!(send(address, "POST", "/v1/audit", "alice", body)
+        .await
+        .starts_with("HTTP/1.1 403"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -48,10 +55,23 @@ async fn a_bus_change_posted_by_the_client_is_read_back_with_the_operator_as_act
     let fleet = fleet(&[]);
     let address = fleet.serve().await;
     let op = client(&fleet, address, "op");
-    op.post_audit(&Posted { kind: "bus_remove".into(), subject: "MARS".into(), detail: json!({"dropped_from_expected": false}) }).await.unwrap();
+    op.post_audit(&Posted {
+        kind: "bus_remove".into(),
+        subject: "MARS".into(),
+        detail: json!({"dropped_from_expected": false}),
+    })
+    .await
+    .unwrap();
     let all: Vec<Entry> = op.audit(0).await.unwrap();
     let last = all.last().unwrap();
-    assert_eq!((last.kind.as_str(), last.subject.as_str(), last.actor.as_str()), ("bus_remove", "MARS", "op"));
+    assert_eq!(
+        (
+            last.kind.as_str(),
+            last.subject.as_str(),
+            last.actor.as_str()
+        ),
+        ("bus_remove", "MARS", "op")
+    );
     let later = op.audit(last.at_ms + 1).await.unwrap();
     assert!(later.iter().all(|e| e.at_ms > last.at_ms));
 }

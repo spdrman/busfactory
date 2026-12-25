@@ -2,10 +2,8 @@ use busfactory_depot_core::config::DepotConfig;
 
 #[test]
 fn the_backup_section_reads_with_the_issue_defaults() {
-    let config: DepotConfig = toml::from_str(
-        "[server.backup]\nto = \"/mnt/mars/depot-backups\"\n",
-    )
-    .unwrap();
+    let config: DepotConfig =
+        toml::from_str("[server.backup]\nto = \"/mnt/mars/depot-backups\"\n").unwrap();
     let backup = config.server.backup.unwrap();
     assert_eq!(backup.to.to_str(), Some("/mnt/mars/depot-backups"));
     assert_eq!(backup.every, "15m");

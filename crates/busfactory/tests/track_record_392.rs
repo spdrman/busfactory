@@ -229,7 +229,7 @@ fn driver_stats_match_the_runs_on_disk_including_partial_and_failed() {
     let s = json_out(&out);
     assert_eq!(
         s,
-        json!({"driver": "auditor", "runs": 4, "completed": 1, "partial": 1, "failed": 1, "other": 1, "turns": 12, "cost_usd": 1.0})
+        json!({"driver": "auditor", "shifts": 4, "completed": 1, "partial": 1, "failed": 1, "other": 1, "turns": 12, "cost_usd": 1.0})
     );
     let two = json_out(&busfactory(
         h,
@@ -237,7 +237,7 @@ fn driver_stats_match_the_runs_on_disk_including_partial_and_failed() {
     ));
     assert_eq!(
         (
-            two["runs"].as_u64(),
+            two["shifts"].as_u64(),
             two["failed"].as_u64(),
             two["partial"].as_u64()
         ),
@@ -250,7 +250,7 @@ fn driver_stats_match_the_runs_on_disk_including_partial_and_failed() {
     let line = String::from_utf8_lossy(&text.stdout).into_owned();
     assert_eq!(
         line.trim(),
-        "auditor: 4 runs: 1 completed, 1 partial, 1 failed; 12 turns, $1.0000"
+        "auditor: 4 shifts: 1 completed, 1 partial, 1 failed; 12 turns, $1.0000"
     );
     assert!(!line.contains("IGNORE") && !s.to_string().contains("IGNORE"));
 
@@ -281,7 +281,7 @@ fn driver_stats_see_a_run_the_fake_provider_just_made() {
     let s = json_out(&busfactory(h, &["driver", "stats", "scribe", "--json"]));
     assert_eq!(
         (
-            s["runs"].as_u64(),
+            s["shifts"].as_u64(),
             s["completed"].as_u64(),
             s["failed"].as_u64()
         ),

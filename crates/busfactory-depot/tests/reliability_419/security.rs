@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 
 use busfactory_depot_core::backend::{Backend, LABEL_TRIP};
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::report::{TRIP_ENV, RUNNER_API};
-use busfactory_depot_core::{TripId, TicketId, PassengerState};
+use busfactory_depot_core::report::{RUNNER_API, TRIP_ENV};
+use busfactory_depot_core::{PassengerState, TicketId, TripId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::chaos::Call;
@@ -51,7 +51,10 @@ fn routes(passenger: TicketId) -> Vec<(&'static str, String)> {
         ("PUT", format!("/v1/luggage/{digest}")),
         ("HEAD", format!("/v1/luggage/{digest}")),
         ("GET", format!("/v1/passengers/{passenger}")),
-        ("GET", format!("/v1/passengers/{passenger}/wait?timeout_ms=0")),
+        (
+            "GET",
+            format!("/v1/passengers/{passenger}/wait?timeout_ms=0"),
+        ),
         ("GET", format!("/v1/passengers/{passenger}/logs")),
         ("POST", format!("/v1/passengers/{passenger}/cancel")),
         ("POST", format!("/v1/passengers/{passenger}/retry")),
@@ -158,10 +161,7 @@ async fn a_forged_or_borrowed_runner_credential_stores_nothing() {
     let (status, _) = raw(address, "PUT", &upload, Some(&own), b"x").await;
     assert_eq!(status, 409);
     // Nothing of the upload that came too late either.
-    assert_eq!(
-        std::fs::read_dir(state.join("parcels")).unwrap().count(),
-        0
-    );
+    assert_eq!(std::fs::read_dir(state.join("parcels")).unwrap().count(), 0);
 }
 
 #[tokio::test]
@@ -171,7 +171,10 @@ async fn only_an_operator_may_report_a_gpu_probe_with_the_load() {
     let body = br#"{"cpu_pct":1,"io_pct":1,"memory_pct":1,"load1_x100":10,"gpu":{"cards":[],"error":"driver gone"}}"#;
     let unhealthy = || async {
         fleet.coordinator.reconcile().await.unwrap();
-        fleet.coordinator.buses().await.buses[0].gpus.unhealthy.clone()
+        fleet.coordinator.buses().await.buses[0]
+            .gpus
+            .unhealthy
+            .clone()
     };
     for who in ["alice", "bob"] {
         let (status, _) = raw(address, "POST", "/v1/buses/a/load", Some(&token(who)), body).await;
@@ -180,7 +183,14 @@ async fn only_an_operator_may_report_a_gpu_probe_with_the_load() {
     let (status, _) = raw(address, "POST", "/v1/buses/a/load", None, body).await;
     assert_eq!(status, 401);
     assert_eq!(unhealthy().await, None);
-    let (status, _) = raw(address, "POST", "/v1/buses/a/load", Some(&token("op")), body).await;
+    let (status, _) = raw(
+        address,
+        "POST",
+        "/v1/buses/a/load",
+        Some(&token("op")),
+        body,
+    )
+    .await;
     assert_eq!(status, 200);
     assert_eq!(unhealthy().await.as_deref(), Some("driver gone"));
 }
@@ -211,14 +221,7 @@ async fn paths_that_climb_get_nothing_and_leave_nothing() {
             "{target}"
         );
     }
-    let (status, _) = raw(
-        address,
-        "PUT",
-        "/v1/luggage/..%2Fescaped",
-        Some(&op),
-        b"x",
-    )
-    .await;
+    let (status, _) = raw(address, "PUT", "/v1/luggage/..%2Fescaped", Some(&op), b"x").await;
     assert_eq!(status, 400);
     assert!(!fleet.dir.path().join("state/escaped").exists());
 
@@ -230,7 +233,14 @@ async fn paths_that_climb_get_nothing_and_leave_nothing() {
         let mut body = serde_json::to_value(request("climb")).unwrap();
         body[field] = value.clone();
         let body = body.to_string();
-        let (status, _) = raw(address, "POST", "/v1/passengers", Some(&op), body.as_bytes()).await;
+        let (status, _) = raw(
+            address,
+            "POST",
+            "/v1/passengers",
+            Some(&op),
+            body.as_bytes(),
+        )
+        .await;
         assert_eq!(status, 400, "{field} {value}");
     }
     let huge = vec![b' '; 2 * 1024 * 1024];
@@ -270,11 +280,21 @@ async fn a_service_with_a_trip_nobody_made_is_left_alone() {
     fleet.fake.create(&squatter).await.unwrap();
     fleet.tick(4).await;
     assert_eq!(fleet.state(passenger), PassengerState::InfrastructureFailed);
-    assert!(fleet.fake.inspect(&squatter.name()).await.unwrap().is_some());
+    assert!(fleet
+        .fake
+        .inspect(&squatter.name())
+        .await
+        .unwrap()
+        .is_some());
     let days = u64::from(fleet.coordinator.config().limits.retention_days);
     fleet.clock.advance((days + 1) * 86_400_000);
     fleet.tick(3).await;
-    assert!(fleet.fake.inspect(&squatter.name()).await.unwrap().is_some());
+    assert!(fleet
+        .fake
+        .inspect(&squatter.name())
+        .await
+        .unwrap()
+        .is_some());
     assert!(!fleet
         .chaos
         .journal()

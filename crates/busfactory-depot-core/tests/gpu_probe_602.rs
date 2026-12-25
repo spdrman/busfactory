@@ -37,7 +37,10 @@ fn a_bus_that_lists_fewer_cards_than_expected_is_not() {
 #[test]
 fn a_failed_query_is_unhealthy_and_keeps_the_reason() {
     let probe = GpuProbe::from_query(
-        Err("the card query failed: Failed to initialize NVML: Driver/library version mismatch".into()),
+        Err(
+            "the card query failed: Failed to initialize NVML: Driver/library version mismatch"
+                .into(),
+        ),
         1,
     );
     assert!(probe.cards.is_empty());

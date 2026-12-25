@@ -45,9 +45,18 @@ fn a_branch_key_is_a_plain_name_that_keeps_branches_and_repositories_apart_697()
     let key = branch_key("git@github.com:spdrman/busfactory.git", "Feature/X_1");
     assert!(is_name(&key), "{key}");
     assert!(key.contains("feature-x_1"), "{key}");
-    assert_eq!(key, branch_key("git@github.com:spdrman/busfactory.git", "Feature/X_1"));
-    assert_ne!(key, branch_key("git@github.com:spdrman/busfactory.git", "feature/x-1"));
-    assert_ne!(key, branch_key("git@github.com:other/busfactory.git", "Feature/X_1"));
+    assert_eq!(
+        key,
+        branch_key("git@github.com:spdrman/busfactory.git", "Feature/X_1")
+    );
+    assert_ne!(
+        key,
+        branch_key("git@github.com:spdrman/busfactory.git", "feature/x-1")
+    );
+    assert_ne!(
+        key,
+        branch_key("git@github.com:other/busfactory.git", "Feature/X_1")
+    );
     for branch in ["", "///", &"a".repeat(300), "\u{e9}\u{e9}"] {
         assert!(is_name(&branch_key("repo", branch)), "{branch:?}");
     }

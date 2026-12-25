@@ -23,8 +23,8 @@ use sha2::Sha256;
 
 use crate::api::ParcelInfo;
 use crate::error::{DepotError, ErrorCode};
-use crate::id::{TripId, TicketId};
-use crate::outcome::{PassengerOutcome, OomEvidence, OutcomeKind};
+use crate::id::{TicketId, TripId};
+use crate::outcome::{OomEvidence, OutcomeKind, PassengerOutcome};
 use crate::request::ParcelPattern;
 
 /// Where the runner finds its passenger-scoped credential (a Swarm secret, never argv or env).
@@ -250,7 +250,9 @@ impl FinalReport {
             ),
             Termination::SpawnFailed => (OutcomeKind::CommandFailed, Some(ErrorCode::InvalidArgv)),
             Termination::TimedOut => (OutcomeKind::TimedOut, Some(ErrorCode::ExecutionTimeout)),
-            Termination::MemoryStarved => (OutcomeKind::CommandFailed, Some(ErrorCode::OutOfMemory)),
+            Termination::MemoryStarved => {
+                (OutcomeKind::CommandFailed, Some(ErrorCode::OutOfMemory))
+            }
             Termination::Cancelled => (OutcomeKind::Cancelled, None),
             Termination::LuggageInvalid => (
                 OutcomeKind::InfrastructureFailed,

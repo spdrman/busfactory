@@ -71,7 +71,10 @@ impl Rig {
             .unwrap()
             .to_owned();
         for _ in 0..100 {
-            let r = self.call("execution_status", json!({ "execution": run, "wait_ms": 2000 }));
+            let r = self.call(
+                "execution_status",
+                json!({ "execution": run, "wait_ms": 2000 }),
+            );
             if !r["structuredContent"]["exit_code"].is_null() {
                 return r["structuredContent"].clone();
             }

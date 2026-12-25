@@ -6,7 +6,9 @@ use busfactory_depot_core::backend::{service_name, TaskState};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{ErrorCode, TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{
+    ErrorCode, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 
@@ -104,7 +106,11 @@ async fn a_retry_of_a_stuck_cancel_has_the_old_service_asked_to_go_first() {
     let fleet = fleet();
     let passenger = fleet.stuck_cancel("a", true).await;
     let before = fleet.backend.removals();
-    fleet.coordinator.release_cancel(&alice(), passenger).await.unwrap();
+    fleet
+        .coordinator
+        .release_cancel(&alice(), passenger)
+        .await
+        .unwrap();
     assert!(fleet.backend.removals() > before);
     let reply = fleet.coordinator.retry(&alice(), passenger, true).unwrap();
     assert_eq!(reply.trip_number, 2);
@@ -115,7 +121,11 @@ async fn the_old_service_is_gone_before_the_new_trip_exists() {
     let fleet = fleet();
     let passenger = fleet.stuck_cancel("a", false).await;
     fleet.backend.unstick_removal(&fleet.name(passenger));
-    fleet.coordinator.release_cancel(&alice(), passenger).await.unwrap();
+    fleet
+        .coordinator
+        .release_cancel(&alice(), passenger)
+        .await
+        .unwrap();
     assert!(!fleet.backend.has_service(&fleet.name(passenger)));
     fleet.coordinator.retry(&alice(), passenger, false).unwrap();
 }
@@ -125,8 +135,15 @@ async fn a_retry_is_refused_while_the_backend_cannot_be_asked() {
     let fleet = fleet();
     let passenger = fleet.stuck_cancel("a", false).await;
     fleet.backend.set_unavailable(true);
-    assert!(fleet.coordinator.release_cancel(&alice(), passenger).await.is_err());
-    let refused = fleet.coordinator.retry(&alice(), passenger, false).unwrap_err();
+    assert!(fleet
+        .coordinator
+        .release_cancel(&alice(), passenger)
+        .await
+        .is_err());
+    let refused = fleet
+        .coordinator
+        .retry(&alice(), passenger, false)
+        .unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidState);
     assert_eq!(fleet.state(passenger), PassengerState::CancelRequested);
 }

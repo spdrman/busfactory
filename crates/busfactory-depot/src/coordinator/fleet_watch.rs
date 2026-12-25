@@ -28,7 +28,12 @@ impl Coordinator {
             match event {
                 BusEvent::Out { hostname, reasons } => {
                     tracing::warn!(bus = %hostname, why = %reasons.join("; "), "a bus left the fleet");
-                    self.audit("coordinator", "bus_out", &hostname, serde_json::json!({ "why": reasons }));
+                    self.audit(
+                        "coordinator",
+                        "bus_out",
+                        &hostname,
+                        serde_json::json!({ "why": reasons }),
+                    );
                 }
                 BusEvent::StillOut { hostname, reasons } => {
                     tracing::warn!(bus = %hostname, why = %reasons.join("; "), "a bus is still out of the fleet");
@@ -40,13 +45,19 @@ impl Coordinator {
             }
         }
         if let Some(host) = buses.iter().find(|w| w.hosts_coordinator) {
-            if !self.host_named.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if !self
+                .host_named
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+            {
                 if let Err(e) = crate::audit::set_start_host(&lock(&self.db), &host.hostname) {
                     tracing::warn!(error = %e, "could not name the bus in the start entry");
                 }
             }
         }
-        let held_out: Vec<String> = self.readers.get().and_then(|db| roster::all(&db))
+        let held_out: Vec<String> = self
+            .readers
+            .get()
+            .and_then(|db| roster::all(&db))
             .unwrap_or_default()
             .into_iter()
             .filter(|m| m.standing != Standing::In)
@@ -54,7 +65,8 @@ impl Coordinator {
             .collect();
         let config = self.config();
         self.backend.set_bus_roles(config.bus_roles().collect());
-        let (control, rest): (Vec<BusInfo>, Vec<BusInfo>) = buses.iter().cloned().partition(|w| config.is_control(w));
+        let (control, rest): (Vec<BusInfo>, Vec<BusInfo>) =
+            buses.iter().cloned().partition(|w| config.is_control(w));
         let mut drifting: Vec<(String, bool, bool)> = labels_to_restore(&self.expected(), &rest)
             .into_iter()
             .map(|hostname| (hostname, true, false))
@@ -62,18 +74,31 @@ impl Coordinator {
         drifting.extend(
             rest.iter()
                 .filter(|w| w.eligible && w.availability == Availability::Ready)
-                .filter(|w| held_out.iter().any(|name| name.eq_ignore_ascii_case(&w.hostname)))
+                .filter(|w| {
+                    held_out
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(&w.hostname))
+                })
                 .map(|w| (w.hostname.clone(), false, false)),
         );
         drifting.extend(
             control
                 .iter()
                 .filter(|w| w.availability == Availability::Ready)
-                .filter(|w| !w.ineligible_reasons.iter().any(|r| r.starts_with("no bus label")))
+                .filter(|w| {
+                    !w.ineligible_reasons
+                        .iter()
+                        .any(|r| r.starts_with("no bus label"))
+                })
                 .map(|w| (w.hostname.clone(), false, true)),
         );
-        lock(&self.drift_since).retain(|hostname, _| drifting.iter().any(|(name, _, _)| name == hostname));
-        let grace_ms = self.config().fleet.label_drift_grace_seconds.saturating_mul(1000);
+        lock(&self.drift_since)
+            .retain(|hostname, _| drifting.iter().any(|(name, _, _)| name == hostname));
+        let grace_ms = self
+            .config()
+            .fleet
+            .label_drift_grace_seconds
+            .saturating_mul(1000);
         for (hostname, lost, is_control) in drifting {
             let (first, new) = {
                 let mut since = lock(&self.drift_since);
@@ -97,7 +122,10 @@ impl Coordinator {
             }
             let due = |key: String| {
                 let mut tried = lock(&self.last_restore_ms);
-                if tried.get(&key).is_some_and(|at| now.saturating_sub(*at) < RESTORE_EVERY_MS) {
+                if tried
+                    .get(&key)
+                    .is_some_and(|at| now.saturating_sub(*at) < RESTORE_EVERY_MS)
+                {
                     return false;
                 }
                 tried.insert(key, now);
@@ -106,20 +134,33 @@ impl Coordinator {
             if due(format!("drift:{hostname}")) {
                 tracing::warn!(bus = %hostname, label = %self.config().fleet.node_label, lost, "the bus label changed without a roster change: {command}");
             }
-            if !self.config().fleet.restore_label || now.saturating_sub(first) < grace_ms || !due(hostname.clone()) {
+            if !self.config().fleet.restore_label
+                || now.saturating_sub(first) < grace_ms
+                || !due(hostname.clone())
+            {
                 continue;
             }
             let (applied, kind) = if lost {
-                (self.backend.restore_node_label(&hostname).await, "label_restore")
+                (
+                    self.backend.restore_node_label(&hostname).await,
+                    "label_restore",
+                )
             } else {
                 (self.backend.drop_node_label(&hostname).await, "label_drop")
             };
             match applied {
                 Ok(()) => {
                     tracing::warn!(bus = %hostname, label = %self.config().fleet.node_label, kind, "put the bus label back in line with the roster");
-                    self.audit("coordinator", kind, &hostname, serde_json::json!({ "label": self.config().fleet.node_label }));
+                    self.audit(
+                        "coordinator",
+                        kind,
+                        &hostname,
+                        serde_json::json!({ "label": self.config().fleet.node_label }),
+                    );
                 }
-                Err(e) => tracing::warn!(bus = %hostname, error = %e, kind, "could not change the bus label"),
+                Err(e) => {
+                    tracing::warn!(bus = %hostname, error = %e, kind, "could not change the bus label")
+                }
             }
         }
     }

@@ -1,22 +1,22 @@
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use busfactory_depot_core::api::{
-    ParcelInfo, ParcelList, CancelResponse, DiscoveryResponse, ImagesResponse, ListPage,
-    ListQuery, LogPage, FleetStatus, QueueResponse, RetryRequest, RetryResponse, StageResponse,
-    SubmitResponse, WaitManyResponse, WaitResponse, BusesResponse, MAX_WAIT_MS,
+    BusesResponse, CancelResponse, DiscoveryResponse, FleetStatus, ImagesResponse, ListPage,
+    ListQuery, LogPage, ParcelInfo, ParcelList, QueueResponse, RetryRequest, RetryResponse,
+    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, MAX_WAIT_MS,
 };
+use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
+use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_depot_core::report::{PROTOCOL_HEADER, PROTOCOL_VERSION};
 use busfactory_depot_core::request::is_safe_relative;
-use busfactory_depot_core::luggage::LuggageManifest;
-use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::{
-    TripId, DepotError, ErrorCode, GpuProbe, TicketId, PassengerRequest, PassengerStatus, LoadReport,
+    DepotError, ErrorCode, GpuProbe, LoadReport, PassengerRequest, PassengerStatus, TicketId,
+    TripId,
 };
 use reqwest::{header, Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
@@ -151,17 +151,18 @@ impl HttpClient {
         let Ok(Ok(pointer)) = tokio::time::timeout(PROBE, home.pointer()).await else {
             return Ok(home);
         };
-        let Some(moved) = pointer
-            .url
-            .filter(|moved| moved.trim_end_matches('/') != home.base.as_str().trim_end_matches('/'))
-        else {
+        let Some(moved) = pointer.url.filter(|moved| {
+            moved.trim_end_matches('/') != home.base.as_str().trim_end_matches('/')
+        }) else {
             return Ok(home);
         };
         let there = Self::to(config, &moved, "the published address", true)
             .ok()
             .filter(|_| config.client.ca_file.is_some() && moved.starts_with("https://"));
         match there {
-            Some(there) if matches!(tokio::time::timeout(PROBE, there.buses()).await, Ok(Ok(_))) => {
+            Some(there)
+                if matches!(tokio::time::timeout(PROBE, there.buses()).await, Ok(Ok(_))) =>
+            {
                 eprintln!(
                     "depot: the coordinator at {} says it moved to {moved}, so I am using that; to keep it, run: busfactory depot config set client.url {moved}",
                     home.base
@@ -239,7 +240,18 @@ impl HttpClient {
         load: &BusLoad,
         gpu: Option<GpuProbe>,
     ) -> Result<(), DepotError> {
-        self.send_report(bus, &LoadReport { load: *load, mem_available_bytes: None, gpu, hardware: None, io_top: None }).await.map(drop)
+        self.send_report(
+            bus,
+            &LoadReport {
+                load: *load,
+                mem_available_bytes: None,
+                gpu,
+                hardware: None,
+                io_top: None,
+            },
+        )
+        .await
+        .map(drop)
     }
 
     pub async fn send_report(&self, bus: &str, report: &LoadReport) -> Result<bool, DepotError> {
@@ -257,35 +269,62 @@ impl HttpClient {
     }
 
     pub async fn audit(&self, from_ms: u64) -> Result<Vec<crate::audit::Entry>, DepotError> {
-        Self::json(self.call(Method::GET, &["audit"]).query(&[("since_ms", from_ms.to_string())])).await
+        Self::json(
+            self.call(Method::GET, &["audit"])
+                .query(&[("since_ms", from_ms.to_string())]),
+        )
+        .await
     }
 
     pub async fn post_audit(&self, posted: &crate::audit::Posted) -> Result<(), DepotError> {
         let body = serde_json::to_vec(posted)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("audit: {e}")))?;
-        Self::send(self.call(Method::POST, &["audit"]).body(body)).await.map(drop)
+        Self::send(self.call(Method::POST, &["audit"]).body(body))
+            .await
+            .map(drop)
     }
 
     pub async fn roster(&self) -> Result<Vec<crate::roster::Member>, DepotError> {
         Self::json(self.call(Method::GET, &["roster"])).await
     }
 
-    pub async fn set_bus(&self, name: &str, change: &crate::roster::BusChange) -> Result<(), DepotError> {
+    pub async fn set_bus(
+        &self,
+        name: &str,
+        change: &crate::roster::BusChange,
+    ) -> Result<(), DepotError> {
         let body = serde_json::to_vec(change)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("bus: {e}")))?;
-        Self::send(self.call(Method::POST, &["buses", name]).body(body)).await.map(drop)
+        Self::send(self.call(Method::POST, &["buses", name]).body(body))
+            .await
+            .map(drop)
     }
 
-    pub async fn set_role(&self, name: &str, change: &crate::roster::RoleChange) -> Result<(), DepotError> {
+    pub async fn set_role(
+        &self,
+        name: &str,
+        change: &crate::roster::RoleChange,
+    ) -> Result<(), DepotError> {
         let body = serde_json::to_vec(change)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("bus: {e}")))?;
-        Self::send(self.call(Method::POST, &["buses", name, "role"]).body(body)).await.map(drop)
+        Self::send(self.call(Method::POST, &["buses", name, "role"]).body(body))
+            .await
+            .map(drop)
     }
 
-    pub async fn lease_role(&self, name: &str, lease: &crate::role_lease::RoleLeaseChange) -> Result<(), DepotError> {
+    pub async fn lease_role(
+        &self,
+        name: &str,
+        lease: &crate::role_lease::RoleLeaseChange,
+    ) -> Result<(), DepotError> {
         let body = serde_json::to_vec(lease)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("bus: {e}")))?;
-        Self::send(self.call(Method::POST, &["buses", name, "role-lease"]).body(body)).await.map(drop)
+        Self::send(
+            self.call(Method::POST, &["buses", name, "role-lease"])
+                .body(body),
+        )
+        .await
+        .map(drop)
     }
 
     pub async fn pending_reload(&self) -> Result<crate::restart::ConfigChanges, DepotError> {
@@ -408,11 +447,18 @@ impl DepotClient for HttpClient {
         Self::json(request).await
     }
 
-    async fn wait_change(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+    async fn wait_change(
+        &self,
+        passenger: TicketId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DepotError> {
         let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
         let request = self
             .call(Method::GET, &["passengers", &passenger.to_string(), "wait"])
-            .query(&[("timeout_ms", timeout_ms.to_string()), ("until", "change".into())])
+            .query(&[
+                ("timeout_ms", timeout_ms.to_string()),
+                ("until", "change".into()),
+            ])
             .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
         Self::json(request).await
     }
@@ -436,7 +482,12 @@ impl DepotClient for HttpClient {
         Self::json(request).await
     }
 
-    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
+    async fn logs(
+        &self,
+        passenger: TicketId,
+        cursor: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DepotError> {
         let request = self
             .call(Method::GET, &["passengers", &passenger.to_string(), "logs"])
             .query(&[("cursor", cursor), ("max_bytes", u64::from(max_bytes))]);
@@ -444,12 +495,19 @@ impl DepotClient for HttpClient {
     }
 
     async fn cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
-        Self::json(self.call(Method::POST, &["passengers", &passenger.to_string(), "cancel"])).await
+        Self::json(self.call(
+            Method::POST,
+            &["passengers", &passenger.to_string(), "cancel"],
+        ))
+        .await
     }
 
     async fn force_cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
         let request = self
-            .call(Method::POST, &["passengers", &passenger.to_string(), "cancel"])
+            .call(
+                Method::POST,
+                &["passengers", &passenger.to_string(), "cancel"],
+            )
             .query(&[("force", "true")]);
         Self::json(request).await
     }
@@ -464,8 +522,11 @@ impl DepotClient for HttpClient {
         })
         .map_err(|e| DepotError::new(ErrorCode::Internal, format!("request: {e}")))?;
         Self::json(
-            self.call(Method::POST, &["passengers", &passenger.to_string(), "retry"])
-                .body(body),
+            self.call(
+                Method::POST,
+                &["passengers", &passenger.to_string(), "retry"],
+            )
+            .body(body),
         )
         .await
     }
@@ -511,7 +572,11 @@ impl DepotClient for HttpClient {
     }
 
     async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError> {
-        Self::json(self.call(Method::GET, &["passengers", &passenger.to_string(), "parcels"])).await
+        Self::json(self.call(
+            Method::GET,
+            &["passengers", &passenger.to_string(), "parcels"],
+        ))
+        .await
     }
 
     async fn fetch_parcel(

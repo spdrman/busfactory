@@ -9,7 +9,9 @@ use busfactory_depot_core::fake::FakeBackend;
 #[path = "common/runner_rig.rs"]
 mod rig;
 
-use busfactory_depot_core::{ErrorCode, TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{
+    ErrorCode, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 
@@ -94,8 +96,11 @@ impl Fleet {
     async fn lose(&self, passenger: TicketId) {
         self.tick().await;
         let number = self.status(passenger).trip.number;
-        self.backend
-            .set_task(&service_name("local", passenger, number), TaskState::Rejected, None);
+        self.backend.set_task(
+            &service_name("local", passenger, number),
+            TaskState::Rejected,
+            None,
+        );
         self.tick().await;
     }
 
@@ -167,7 +172,8 @@ async fn an_unknown_outcome_and_a_cancel_are_never_retried() {
     let fleet = fleet(quiet());
     let lost = fleet.submit("lost", 2);
     fleet.tick().await;
-    fleet.backend
+    fleet
+        .backend
         .set_task(&service_name("local", lost, 1), TaskState::Orphaned, None);
     fleet.tick().await;
     fleet.wait_out(10 * 60_000).await;
@@ -190,7 +196,11 @@ async fn a_request_over_the_ceiling_is_refused_not_clamped() {
         .submit(&alice(), &request("a", 3))
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidArgument);
-    assert!(refused.message.contains("max_auto_retries"), "{}", refused.message);
+    assert!(
+        refused.message.contains("max_auto_retries"),
+        "{}",
+        refused.message
+    );
     assert!(fleet.coordinator.submit(&alice(), &request("b", 2)).is_ok());
 }
 
@@ -263,7 +273,11 @@ async fn an_execution_timeout_is_retried_only_when_the_passenger_asked_for_it() 
     let fleet = fleet(quiet());
     let mut asked = request("asked", 2);
     asked.retry_on_timeout = true;
-    let asked = fleet.coordinator.submit(&alice(), &asked).unwrap().ticket_id;
+    let asked = fleet
+        .coordinator
+        .submit(&alice(), &asked)
+        .unwrap()
+        .ticket_id;
     let plain = fleet.submit("plain", 2);
     fleet.run_past_its_execution_timeout(asked).await;
     let retried = fleet.status(asked);
@@ -279,10 +293,17 @@ async fn a_start_timeout_requeue_is_not_an_automatic_retry() {
     let fleet = fleet(quiet());
     let mut asked = request("asked", 2);
     asked.retry_on_timeout = true;
-    let passenger = fleet.coordinator.submit(&alice(), &asked).unwrap().ticket_id;
+    let passenger = fleet
+        .coordinator
+        .submit(&alice(), &asked)
+        .unwrap()
+        .ticket_id;
     fleet.tick().await;
-    fleet.backend
-        .set_task(&service_name("local", passenger, 1), TaskState::Starting, None);
+    fleet.backend.set_task(
+        &service_name("local", passenger, 1),
+        TaskState::Starting,
+        None,
+    );
     fleet.tick().await;
     fleet.wait_out(601_000).await;
     fleet.tick().await;
@@ -318,5 +339,8 @@ async fn a_retry_says_why_it_exists_in_the_status() {
     let passenger = fleet.submit("a", 2);
     fleet.lose(passenger).await;
     let reason = fleet.status(passenger).reason.unwrap_or_default();
-    assert!(reason.contains("automatic retry after infrastructure_failed"), "{reason}");
+    assert!(
+        reason.contains("automatic retry after infrastructure_failed"),
+        "{reason}"
+    );
 }

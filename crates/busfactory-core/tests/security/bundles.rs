@@ -482,8 +482,7 @@ fn text_a_redactor_would_change_is_refused_and_never_echoed() {
         b'0',
         format!("token {key}").as_bytes(),
     )));
-    let m =
-        format!("format = 2\nname = \"kit\"\ndescription = \"{key}\"\nroutes = [\"review\"]\n");
+    let m = format!("format = 2\nname = \"kit\"\ndescription = \"{key}\"\nroutes = [\"review\"]\n");
     assert!(matches!(
         refused(&tar(&[
             entry("manifest.toml", b'0', m.as_bytes()),

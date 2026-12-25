@@ -1,11 +1,17 @@
-use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::bus::BusLoad;
+use busfactory_depot_core::config::DepotConfig;
 
 const BEFORE: &str = "cpu  1000 0 500 8000 500 0 0 0 0 0\ncpu0 500 0 250 4000 250 0 0 0 0 0\ncpu1 500 0 250 4000 250 0 0 0 0 0\nintr 1\n";
 const AFTER: &str = "cpu  1200 0 600 8800 600 0 0 0 0 0\ncpu0 600 0 300 4400 300 0 0 0 0 0\ncpu1 600 0 300 4400 300 0 0 0 0 0\nintr 2\n";
 
 fn load(cpu_pct: u32, busy: Option<u32>, load1_x100: u32) -> BusLoad {
-    BusLoad { cpu_pct, io_pct: 0, memory_pct: 0, load1_x100, cpu_busy_pct: busy }
+    BusLoad {
+        cpu_pct,
+        io_pct: 0,
+        memory_pct: 0,
+        load1_x100,
+        cpu_busy_pct: busy,
+    }
 }
 
 #[test]
@@ -15,7 +21,10 @@ fn the_busy_share_leaves_out_idle_and_iowait() {
 
 #[test]
 fn guest_time_is_not_counted_twice() {
-    let with_guest = AFTER.replace("cpu  1200 0 600 8800 600 0 0 0 0 0", "cpu  1200 0 600 8800 600 0 0 0 150 0");
+    let with_guest = AFTER.replace(
+        "cpu  1200 0 600 8800 600 0 0 0 0 0",
+        "cpu  1200 0 600 8800 600 0 0 0 150 0",
+    );
     assert_eq!(BusLoad::busy_between(BEFORE, &with_guest), Some(25));
 }
 
@@ -41,7 +50,8 @@ fn an_iowait_counter_that_drops_on_a_full_machine_still_gives_a_figure() {
 #[test]
 fn an_old_report_without_the_busy_figure_still_parses() {
     let old: BusLoad =
-        serde_json::from_str(r#"{"cpu_pct":92,"io_pct":0,"memory_pct":0,"load1_x100":700}"#).unwrap();
+        serde_json::from_str(r#"{"cpu_pct":92,"io_pct":0,"memory_pct":0,"load1_x100":700}"#)
+            .unwrap();
     assert_eq!(old, load(92, None, 700));
     let text = serde_json::to_string(&old).unwrap();
     assert!(!text.contains("cpu_busy_pct"), "{text}");
@@ -64,7 +74,9 @@ fn a_throttled_but_mostly_idle_bus_is_not_held_back() {
 fn a_bus_that_is_really_busy_is_held_back_and_the_reason_has_both_numbers() {
     let fleet = DepotConfig::default().fleet;
     assert_eq!(
-        fleet.holds_back(&load(92, Some(95), 700), Some(28)).as_deref(),
+        fleet
+            .holds_back(&load(92, Some(95), 700), Some(28))
+            .as_deref(),
         Some("cpu 95% busy, pressure 92%")
     );
 }

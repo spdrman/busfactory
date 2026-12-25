@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{DepotError, ErrorCode};
-use busfactory_depot_core::{TicketId, PassengerState, Priority};
+use busfactory_depot_core::{PassengerState, Priority, TicketId};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -116,16 +116,23 @@ pub enum Action {
     },
     /// Buses, their capacity and their seat reservations
     Buses,
-    #[command(about = "Make the running coordinator re-read its config file (run on the manager; --config is a path inside the container, default /depot/config.toml)")]
+    #[command(
+        about = "Make the running coordinator re-read its config file (run on the manager; --config is a path inside the container, default /depot/config.toml)"
+    )]
     Reload,
-    #[command(about = "Restart the coordinator and record why (run on the manager, with an operator token in the client config)")]
+    #[command(
+        about = "Restart the coordinator and record why (run on the manager, with an operator token in the client config)"
+    )]
     Restart {
         #[arg(long, value_name = "WHY")]
         reason: String,
     },
     #[command(about = "A bus of the fleet", subcommand)]
     Bus(BusAction),
-    #[command(about = "The maintenance yard: buses kept out of placement", subcommand)]
+    #[command(
+        about = "The maintenance yard: buses kept out of placement",
+        subcommand
+    )]
     Yard(YardAction),
     #[command(about = "The saved build caches per cache key", subcommand)]
     Cache(CacheAction),
@@ -133,14 +140,23 @@ pub enum Action {
     State(StateAction),
     #[command(about = "A bus's guard service", subcommand)]
     Guard(GuardAction),
-    #[command(about = "What the coordinator and the buses did, from the journal: starts, stops, label changes, bus removals")]
+    #[command(
+        about = "What the coordinator and the buses did, from the journal: starts, stops, label changes, bus removals"
+    )]
     Audit {
-        #[arg(long, value_name = "DURATION", default_value = "1h", help = "How far back: 90s, 30m, 24h")]
+        #[arg(
+            long,
+            value_name = "DURATION",
+            default_value = "1h",
+            help = "How far back: 90s, 30m, 24h"
+        )]
         since: String,
     },
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
-    #[command(about = "One document for the periodic audit: reserved against measured per bus, slow passes, leftovers, pending removals, waits against run times, passengers per arch, and what looks wrong (use --json)")]
+    #[command(
+        about = "One document for the periodic audit: reserved against measured per bus, slow passes, leftovers, pending removals, waits against run times, passengers per arch, and what looks wrong (use --json)"
+    )]
     Report,
     /// Change the config file
     #[command(subcommand)]
@@ -220,58 +236,107 @@ pub enum Action {
         #[arg(long, value_name = "PATH")]
         iscsi_config: Option<PathBuf>,
     },
-    #[command(about = "Report this bus's pressure and load to the coordinator, for the guard service to run")]
+    #[command(
+        about = "Report this bus's pressure and load to the coordinator, for the guard service to run"
+    )]
     Probe {
         #[arg(long, value_name = "ID", help = "The Swarm node id this runs on")]
         bus: String,
-        #[arg(long, value_name = "SECONDS", default_value_t = 10, help = "Seconds between reports")]
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            default_value_t = 10,
+            help = "Seconds between reports"
+        )]
         interval: u64,
         #[arg(long, help = "Report once and exit")]
         once: bool,
-        #[arg(long, value_name = "IMAGE", help = "An image on this bus with nvidia-smi: also ask it which cards the bus still sees. Use the image of the gpu-amd64 alias, so the probe and the passengers run the same one")]
+        #[arg(
+            long,
+            value_name = "IMAGE",
+            help = "An image on this bus with nvidia-smi: also ask it which cards the bus still sees. Use the image of the gpu-amd64 alias, so the probe and the passengers run the same one"
+        )]
         gpu_image: Option<String>,
-        #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the bus should list")]
+        #[arg(
+            long,
+            value_name = "N",
+            default_value_t = 1,
+            help = "How many cards the bus should list"
+        )]
         gpu_expect: u32,
     },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum StateAction {
-    #[command(about = "Copy the journal and its files to another directory, check the counts, point the config at it and keep the old one as .superseded (stop the coordinator first)")]
+    #[command(
+        about = "Copy the journal and its files to another directory, check the counts, point the config at it and keep the old one as .superseded (stop the coordinator first)"
+    )]
     Move {
         #[arg(long, value_name = "DIR")]
         to: PathBuf,
-        #[arg(long, value_name = "DIR", help = "Put luggage, parcels, staging and passenger output here, apart from the journal")]
+        #[arg(
+            long,
+            value_name = "DIR",
+            help = "Put luggage, parcels, staging and passenger output here, apart from the journal"
+        )]
         blobs: Option<PathBuf>,
     },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum GuardAction {
-    #[command(about = "Update a bus's guard service in place to the guard image (run on the manager; needs no coordinator restart)")]
+    #[command(
+        about = "Update a bus's guard service in place to the guard image (run on the manager; needs no coordinator restart)"
+    )]
     Update {
         bus: String,
-        #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the bus's architecture in setup.toml next to the config, else guard_image")]
+        #[arg(
+            long,
+            value_name = "IMAGE",
+            help = "Default: guard_images for the bus's architecture in setup.toml next to the config, else guard_image"
+        )]
         image: Option<String>,
-        #[arg(long, value_name = "IMAGE", help = "Also run the card probe from this guard: an image on the bus with nvidia-smi (gives the guard the engine socket and root)")]
+        #[arg(
+            long,
+            value_name = "IMAGE",
+            help = "Also run the card probe from this guard: an image on the bus with nvidia-smi (gives the guard the engine socket and root)"
+        )]
         gpu_image: Option<String>,
-        #[arg(long, value_name = "N", default_value_t = 1, help = "With --gpu-image, how many cards the bus should list")]
+        #[arg(
+            long,
+            value_name = "N",
+            default_value_t = 1,
+            help = "With --gpu-image, how many cards the bus should list"
+        )]
         gpu_expect: u32,
     },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum CacheAction {
-    #[command(about = "Every cache key you can see: pull request, state, generation, buses and sizes")]
+    #[command(
+        about = "Every cache key you can see: pull request, state, generation, buses and sizes"
+    )]
     List,
     #[command(about = "One cache key in detail")]
     Status { key: String },
-    #[command(about = "Remove a key's volumes on every bus, by key or by pull request (refused while a passenger holds the key)")]
+    #[command(
+        about = "Remove a key's volumes on every bus, by key or by pull request (refused while a passenger holds the key)"
+    )]
     Drop {
         key: Option<String>,
-        #[arg(long, value_name = "N", help = "The pull request number instead of the key")]
+        #[arg(
+            long,
+            value_name = "N",
+            help = "The pull request number instead of the key"
+        )]
         pr: Option<u64>,
-        #[arg(long, value_name = "OWNER/NAME", help = "With --pr, when several repositories use the fleet")]
+        #[arg(
+            long,
+            value_name = "OWNER/NAME",
+            help = "With --pr, when several repositories use the fleet"
+        )]
         repo: Option<String>,
         #[arg(
             long,
@@ -280,31 +345,58 @@ pub enum CacheAction {
             help = "Why, kept in the audit; merged or closed destroys the key at once, cancelling its passengers"
         )]
         reason: String,
-        #[arg(long, value_name = "BUS", help = "Forget the cache copies a bus held without asking it (operators; for a bus gone for good)")]
+        #[arg(
+            long,
+            value_name = "BUS",
+            help = "Forget the cache copies a bus held without asking it (operators; for a bus gone for good)"
+        )]
         forget_bus: Option<String>,
     },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum BusAction {
-    #[command(name = "check-out", about = "Take a bus out of the fleet on purpose: drop its label and its name in fleet.expected_buses")]
+    #[command(
+        name = "check-out",
+        about = "Take a bus out of the fleet on purpose: drop its label and its name in fleet.expected_buses"
+    )]
     CheckOut {
         name: String,
-        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "by hand",
+            help = "Why, kept in the roster and the audit"
+        )]
         why: String,
     },
-    #[command(name = "check-in", about = "Put a bus in the fleet: roster entry in, label on")]
+    #[command(
+        name = "check-in",
+        about = "Put a bus in the fleet: roster entry in, label on"
+    )]
     CheckIn {
         name: String,
-        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "by hand",
+            help = "Why, kept in the roster and the audit"
+        )]
         why: String,
     },
-    #[command(about = "Set a bus's role in the roster: control keeps passengers off it, bus lets it take them")]
+    #[command(
+        about = "Set a bus's role in the roster: control keeps passengers off it, bus lets it take them"
+    )]
     Role {
         name: String,
         #[arg(value_parser = parse_role, help = "control or bus")]
         role: busfactory_depot_core::config::Role,
-        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "by hand",
+            help = "Why, kept in the roster and the audit"
+        )]
         why: String,
         #[arg(
             long = "for",
@@ -318,16 +410,25 @@ pub enum BusAction {
 
 #[derive(Subcommand, Debug)]
 pub enum YardAction {
-    #[command(about = "Keep a bus in the roster but out of placement until bus check-in: label off")]
+    #[command(
+        about = "Keep a bus in the roster but out of placement until bus check-in: label off"
+    )]
     Maintain {
         name: String,
-        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "by hand",
+            help = "Why, kept in the roster and the audit"
+        )]
         why: String,
     },
 }
 
 fn parse_lease(text: &str) -> Result<String, String> {
-    busfactory_depot_core::config::parse_duration_seconds(text).map(|_| text.to_owned()).map_err(|e| e.message)
+    busfactory_depot_core::config::parse_duration_seconds(text)
+        .map(|_| text.to_owned())
+        .map_err(|e| e.message)
 }
 
 fn parse_role(text: &str) -> Result<busfactory_depot_core::config::Role, String> {
@@ -449,9 +550,16 @@ pub struct PassengerArgs {
         help = "Pull request number: keeps the cache under a key made from --repo and N, and records both for the merge"
     )]
     pub pr: Option<u64>,
-    #[arg(long, value_name = "OWNER/NAME", help = "Repository of --pr; needed with it, so one number in two repositories never shares a cache")]
+    #[arg(
+        long,
+        value_name = "OWNER/NAME",
+        help = "Repository of --pr; needed with it, so one number in two repositories never shares a cache"
+    )]
     pub repo: Option<String>,
-    #[arg(long, help = "Throw the saved build cache of the key away before this passenger starts")]
+    #[arg(
+        long,
+        help = "Throw the saved build cache of the key away before this passenger starts"
+    )]
     pub cache_reset: bool,
     #[arg(
         long,
@@ -571,7 +679,10 @@ pub fn run(cli: DepotCli) -> u8 {
             crate::state_move::run(cli.config.as_deref(), &to, blobs.as_deref(), cli.json)
         }
         Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
-        Some(Action::Tune { seat_reservations: false, .. }) => crate::tuning::run(cli.config.as_deref(), cli.json),
+        Some(Action::Tune {
+            seat_reservations: false,
+            ..
+        }) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,
             privileged_ok,
@@ -602,7 +713,12 @@ pub fn run(cli: DepotCli) -> u8 {
 }
 
 /// `busfactory doctor --depot`.
-pub fn doctor(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Option<&str>) -> u8 {
+pub fn doctor(
+    config: Option<&Path>,
+    coordinator: Option<&str>,
+    json: bool,
+    fix: Option<&str>,
+) -> u8 {
     crate::doctor::run(config, coordinator, json, fix)
 }
 

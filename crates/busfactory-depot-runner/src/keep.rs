@@ -3,8 +3,8 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use busfactory_depot_core::report::{KeepReport, KeepStart};
 use busfactory_depot_core::luggage::{EntryKind, LuggageManifest};
+use busfactory_depot_core::report::{KeepReport, KeepStart};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -88,12 +88,18 @@ pub fn begin(work: &Path, settings: &Settings) -> Result<KeepReport, String> {
     let busy = marker.as_ref().is_some_and(|m| m.state != "clean");
     let (start, generation, strikes) = match &marker {
         None => (KeepStart::Cold, settings.generation, 0),
-        Some(m) if settings.reset || m.image != settings.image => {
-            (KeepStart::Wiped, m.generation.max(settings.generation) + 1, 0)
-        }
+        Some(m) if settings.reset || m.image != settings.image => (
+            KeepStart::Wiped,
+            m.generation.max(settings.generation) + 1,
+            0,
+        ),
         Some(m) if settings.dirty || busy => {
             if settings.strikes >= 2 || (busy && m.strikes >= 1) {
-                (KeepStart::Wiped, m.generation.max(settings.generation) + 1, 0)
+                (
+                    KeepStart::Wiped,
+                    m.generation.max(settings.generation) + 1,
+                    0,
+                )
             } else {
                 (KeepStart::Repaired, m.generation, m.strikes + 1)
             }
@@ -121,7 +127,11 @@ pub fn begin(work: &Path, settings: &Settings) -> Result<KeepReport, String> {
             strikes,
         },
     )?;
-    Ok(KeepReport { start, generation, bytes: 0 })
+    Ok(KeepReport {
+        start,
+        generation,
+        bytes: 0,
+    })
 }
 
 fn size_of(dir: &Path) -> u64 {
@@ -232,8 +242,9 @@ pub fn sync(staged: &Path, manifest: &LuggageManifest, work: &Path) -> Result<()
                     kept.is_some()
                         && kept == stamp(&dest)
                         && (kept.is_some_and(|(_, secs, _)| secs < racy_from)
-                            || fs::read(&dest)
-                                .is_ok_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == *sha256))
+                            || fs::read(&dest).is_ok_and(|bytes| {
+                                format!("{:x}", Sha256::digest(bytes)) == *sha256
+                            }))
                 }
                 EntryKind::Symlink { target } => {
                     fs::read_link(&dest).is_ok_and(|now| now == Path::new(target))

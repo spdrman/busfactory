@@ -1,4 +1,3 @@
-
 #[path = "common/runner_rig.rs"]
 mod rig;
 
@@ -10,7 +9,7 @@ use busfactory_depot::commands::run_with;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::luggage::{pack, PackOptions, LuggageManifest};
+use busfactory_depot_core::luggage::{pack, LuggageManifest, PackOptions};
 use busfactory_depot_core::{ErrorCode, PassengerState};
 use reqwest::StatusCode;
 use rig::{request, rig, Rig};
@@ -35,7 +34,14 @@ async fn staged(rig: &Rig, name: &str, content: &str) -> (String, PathBuf) {
 }
 
 async fn get(rig: &Rig, url: &str, token: &str) -> (StatusCode, Vec<u8>) {
-    let response = rig.http.get(url).bearer_auth(token).header("depot-protocol", "3").send().await.unwrap();
+    let response = rig
+        .http
+        .get(url)
+        .bearer_auth(token)
+        .header("depot-protocol", "3")
+        .send()
+        .await
+        .unwrap();
     (response.status(), response.bytes().await.unwrap().to_vec())
 }
 
@@ -176,11 +182,7 @@ async fn submit(
         dir,
     )
     .await;
-    let passengers = fake
-        .list(&Default::default())
-        .await
-        .unwrap()
-        .passengers;
+    let passengers = fake.list(&Default::default()).await.unwrap().passengers;
     (code, fake, passengers)
 }
 

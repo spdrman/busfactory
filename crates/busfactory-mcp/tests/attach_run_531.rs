@@ -45,15 +45,20 @@ impl SessionLink for Fake {
         match request["op"].as_str() {
             Some("next_stop") => Ok(json!({"stop": self.stop.lock().unwrap().take()})),
             Some("attached_route_run") => Ok(json!({"journey": "run-01A", "state": "running"})),
-            Some("attached_journey_status") => Ok(json!({"journeys": [{"journey": "run-01A", "stops": [
+            Some("attached_journey_status") => {
+                Ok(json!({"journeys": [{"journey": "run-01A", "stops": [
                 {"stop": "plan", "state": "done", "summary": format!("found {KEY}")},
-                {"stop": "build", "state": "running"}]}]})),
+                {"stop": "build", "state": "running"}]}]}))
+            }
             _ => Ok(json!({"ok": true})),
         }
     }
 }
 
-fn server(flags: &[&str], redactor: Redactor) -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<Fake>) {
+fn server(
+    flags: &[&str],
+    redactor: Redactor,
+) -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<Fake>) {
     let fake = Arc::new(Fake::default());
     let mut caps = Caps::default();
     for f in flags {
@@ -63,7 +68,11 @@ fn server(flags: &[&str], redactor: Redactor) -> (busfactory_mcp::Server, busfac
     (s.with_session(fake.clone()), home, fake)
 }
 
-fn call(s: &busfactory_mcp::Server, tool: &str, a: Value) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+fn call(
+    s: &busfactory_mcp::Server,
+    tool: &str,
+    a: Value,
+) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     s.call(None, tool, a.as_object().cloned(), Instant::now())
 }
 
@@ -76,7 +85,10 @@ fn text(r: &rmcp::model::CallToolResult) -> String {
 }
 
 fn tool(s: &busfactory_mcp::Server, name: &str) -> rmcp::model::Tool {
-    s.tools().into_iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name} is not listed"))
+    s.tools()
+        .into_iter()
+        .find(|t| t.name == name)
+        .unwrap_or_else(|| panic!("{name} is not listed"))
 }
 
 #[test]
@@ -84,13 +96,23 @@ fn j531_the_four_tools_are_listed_only_with_attach_run() {
     let (on, ..) = server(&["attach-run"], Redactor::new());
     let n = names(&on);
     for t in TOOLS {
-        assert!(n.contains(&t.to_owned()), "{t} with --allow attach-run: {n:?}");
+        assert!(
+            n.contains(&t.to_owned()),
+            "{t} with --allow attach-run: {n:?}"
+        );
     }
     // attach alone is the pull leg: it does not start a run.
     let (attach, ..) = server(&["attach", "run", "session-status"], Redactor::new());
     for t in TOOLS {
-        assert!(!names(&attach).contains(&t.to_owned()), "{t} without attach-run");
-        assert_eq!(call(&attach, t, json!({"name": "x"})).unwrap_err().code.0, -32602, "{t}");
+        assert!(
+            !names(&attach).contains(&t.to_owned()),
+            "{t} without attach-run"
+        );
+        assert_eq!(
+            call(&attach, t, json!({"name": "x"})).unwrap_err().code.0,
+            -32602,
+            "{t}"
+        );
     }
     // The tools need a live session to talk to, like every attach tool.
     let (s, _home) = common::server(
@@ -110,18 +132,41 @@ fn j531_the_schemas_are_closed_and_say_what_each_tool_needs() {
     let schema = |t: &str| Value::Object((*tool(&s, t).input_schema).clone());
     let run = schema("attached_route_run");
     assert_eq!(run["required"], json!(["name"]));
-    assert_eq!(run["properties"]["name"]["pattern"], "^[a-z0-9][a-z0-9_-]{0,63}$");
+    assert_eq!(
+        run["properties"]["name"]["pattern"],
+        "^[a-z0-9][a-z0-9_-]{0,63}$"
+    );
     assert_eq!(run["properties"]["input"]["type"], "string");
     assert_eq!(run["additionalProperties"], false);
     let status = schema("attached_journey_status");
     assert_eq!(status["required"], json!([]));
     assert_eq!(status["properties"]["journey"]["type"], "string");
     assert_eq!(status["additionalProperties"], false);
-    assert_eq!(schema("attached_journey_cancel")["required"], json!(["journey"]));
-    assert_eq!(schema("attached_journey_resume")["required"], json!(["journey_id"]));
-    assert!(tool(&s, "attached_journey_status").annotations.unwrap().read_only_hint == Some(true));
-    for t in ["attached_route_run", "attached_journey_cancel", "attached_journey_resume"] {
-        assert_eq!(tool(&s, t).annotations.unwrap().read_only_hint, Some(false), "{t}");
+    assert_eq!(
+        schema("attached_journey_cancel")["required"],
+        json!(["journey"])
+    );
+    assert_eq!(
+        schema("attached_journey_resume")["required"],
+        json!(["journey_id"])
+    );
+    assert!(
+        tool(&s, "attached_journey_status")
+            .annotations
+            .unwrap()
+            .read_only_hint
+            == Some(true)
+    );
+    for t in [
+        "attached_route_run",
+        "attached_journey_cancel",
+        "attached_journey_resume",
+    ] {
+        assert_eq!(
+            tool(&s, t).annotations.unwrap().read_only_hint,
+            Some(false),
+            "{t}"
+        );
     }
 }
 
@@ -130,11 +175,19 @@ fn j531_run_goes_down_as_one_request_with_the_input_redacted() {
     let redactor = Redactor::new();
     redactor.register(&AccountName("work".into()), KEY);
     let (s, _home, fake) = server(&["attach-run"], redactor);
-    let r = call(&s, "attached_route_run", json!({"name": "xldatagrid-attached", "input": format!("ship it {KEY}")})).unwrap();
+    let r = call(
+        &s,
+        "attached_route_run",
+        json!({"name": "xldatagrid-attached", "input": format!("ship it {KEY}")}),
+    )
+    .unwrap();
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert_eq!(r.structured_content.as_ref().unwrap()["journey"], "run-01A");
     let sent = fake.sent.lock().unwrap();
-    let ask = sent.iter().find(|q| q["op"] == "attached_route_run").expect("an attached_route_run request");
+    let ask = sent
+        .iter()
+        .find(|q| q["op"] == "attached_route_run")
+        .expect("an attached_route_run request");
     assert_eq!(ask["name"], "xldatagrid-attached");
     assert!(ask["input"].as_str().unwrap().starts_with("ship it "));
     assert!(!ask.to_string().contains(KEY), "the key went down: {ask}");
@@ -150,15 +203,28 @@ fn j531_a_bad_call_is_refused_before_anything_goes_down() {
         ("attached_journey_resume", json!({})),
         ("attached_journey_status", json!({"nope": 1})),
     ] {
-        assert_eq!(call(&s, t, a.clone()).unwrap_err().code.0, -32602, "{t} {a}");
+        assert_eq!(
+            call(&s, t, a.clone()).unwrap_err().code.0,
+            -32602,
+            "{t} {a}"
+        );
     }
     // A name that is not a name is a failed call, as for route_run, and nothing is sent either.
     for name in ["Bad Name", "../x", ""] {
         let r = call(&s, "attached_route_run", json!({"name": name})).unwrap();
         assert_eq!(r.is_error, Some(true), "{name:?}");
-        assert!(text(&r).contains("^[a-z0-9][a-z0-9_-]{0,63}$"), "{}", text(&r));
+        assert!(
+            text(&r).contains("^[a-z0-9][a-z0-9_-]{0,63}$"),
+            "{}",
+            text(&r)
+        );
     }
-    assert!(fake.sent.lock().unwrap().iter().all(|q| !q["op"].as_str().unwrap().starts_with("attached_")));
+    assert!(fake
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|q| !q["op"].as_str().unwrap().starts_with("attached_")));
 }
 
 #[test]
@@ -168,38 +234,96 @@ fn j531_status_cancel_and_resume_are_one_request_each_and_the_answer_is_redacted
     let (s, _home, fake) = server(&["attach-run"], redactor);
     let r = call(&s, "attached_journey_status", json!({"journey": "run-01A"})).unwrap();
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
-    assert!(!text(&r).contains(KEY), "a stop summary carried the key: {}", text(&r));
-    assert_eq!(r.structured_content.as_ref().unwrap()["journeys"][0]["stops"][1]["state"], "running");
+    assert!(
+        !text(&r).contains(KEY),
+        "a stop summary carried the key: {}",
+        text(&r)
+    );
+    assert_eq!(
+        r.structured_content.as_ref().unwrap()["journeys"][0]["stops"][1]["state"],
+        "running"
+    );
     call(&s, "attached_journey_status", json!({})).unwrap();
     call(&s, "attached_journey_cancel", json!({"journey": "run-01A"})).unwrap();
-    call(&s, "attached_journey_resume", json!({"journey_id": "01JCRUN0000000000000000001"})).unwrap();
+    call(
+        &s,
+        "attached_journey_resume",
+        json!({"journey_id": "01JCRUN0000000000000000001"}),
+    )
+    .unwrap();
     let sent = fake.sent.lock().unwrap();
-    let ops: Vec<_> = sent.iter().map(|q| q["op"].as_str().unwrap().to_owned()).filter(|o| o.starts_with("attached_")).collect();
-    assert_eq!(ops, ["attached_journey_status", "attached_journey_status", "attached_journey_cancel", "attached_journey_resume"]);
-    let status: Vec<_> = sent.iter().filter(|q| q["op"] == "attached_journey_status").collect();
+    let ops: Vec<_> = sent
+        .iter()
+        .map(|q| q["op"].as_str().unwrap().to_owned())
+        .filter(|o| o.starts_with("attached_"))
+        .collect();
+    assert_eq!(
+        ops,
+        [
+            "attached_journey_status",
+            "attached_journey_status",
+            "attached_journey_cancel",
+            "attached_journey_resume"
+        ]
+    );
+    let status: Vec<_> = sent
+        .iter()
+        .filter(|q| q["op"] == "attached_journey_status")
+        .collect();
     assert_eq!(status[0]["journey"], "run-01A");
     assert!(status[1].get("journey").is_none_or(Value::is_null));
-    assert_eq!(sent.iter().find(|q| q["op"] == "attached_journey_cancel").unwrap()["journey"], "run-01A");
-    assert_eq!(sent.iter().find(|q| q["op"] == "attached_journey_resume").unwrap()["journey_id"], "01JCRUN0000000000000000001");
+    assert_eq!(
+        sent.iter()
+            .find(|q| q["op"] == "attached_journey_cancel")
+            .unwrap()["journey"],
+        "run-01A"
+    );
+    assert_eq!(
+        sent.iter()
+            .find(|q| q["op"] == "attached_journey_resume")
+            .unwrap()["journey_id"],
+        "01JCRUN0000000000000000001"
+    );
 }
 
 #[test]
-fn j531_while_a_stop_is_in_flight_starting_or_resuming_is_a_loop_but_watching_and_cancelling_are_not() {
+fn j531_while_a_stop_is_in_flight_starting_or_resuming_is_a_loop_but_watching_and_cancelling_are_not(
+) {
     let (s, _home, fake) = server(&["attach", "attach-run"], Redactor::new());
-    *fake.stop.lock().unwrap() = Some(json!({"token": "st-01A", "name": "review", "prompt": "do it", "deadline_secs": 600, "lineage": []}));
+    *fake.stop.lock().unwrap() = Some(
+        json!({"token": "st-01A", "name": "review", "prompt": "do it", "deadline_secs": 600, "lineage": []}),
+    );
     call(&s, "next_stop", json!({})).unwrap();
     let before = fake.sent.lock().unwrap().len();
     for (t, a) in [
         ("attached_route_run", json!({"name": "x"})),
-        ("attached_journey_resume", json!({"journey_id": "01JCRUN0000000000000000001"})),
+        (
+            "attached_journey_resume",
+            json!({"journey_id": "01JCRUN0000000000000000001"}),
+        ),
     ] {
         let r = call(&s, t, a).unwrap();
         assert_eq!(r.is_error, Some(true), "{t}");
-        assert!(text(&r).contains("would loop (stop st-01A is in flight on this attachment)"), "{t}: {}", text(&r));
+        assert!(
+            text(&r).contains("would loop (stop st-01A is in flight on this attachment)"),
+            "{t}: {}",
+            text(&r)
+        );
     }
-    assert_eq!(fake.sent.lock().unwrap().len(), before, "a refused call sends nothing");
-    for (t, a) in [("attached_journey_status", json!({})), ("attached_journey_cancel", json!({"journey": "run-01A"}))] {
-        assert_ne!(call(&s, t, a).unwrap().is_error, Some(true), "{t} is not a loop");
+    assert_eq!(
+        fake.sent.lock().unwrap().len(),
+        before,
+        "a refused call sends nothing"
+    );
+    for (t, a) in [
+        ("attached_journey_status", json!({})),
+        ("attached_journey_cancel", json!({"journey": "run-01A"})),
+    ] {
+        assert_ne!(
+            call(&s, t, a).unwrap().is_error,
+            Some(true),
+            "{t} is not a loop"
+        );
     }
 }
 
@@ -210,20 +334,39 @@ fn j531_a_start_and_a_resume_count_as_session_changes_and_status_does_not() {
         call(&s, "attached_journey_status", json!({})).unwrap();
     }
     let r = call(&s, "attached_route_run", json!({"name": "x"})).unwrap();
-    assert_ne!(r.is_error, Some(true), "status polling used up the change budget: {}", text(&r));
+    assert_ne!(
+        r.is_error,
+        Some(true),
+        "status polling used up the change budget: {}",
+        text(&r)
+    );
 }
 
 #[test]
 fn j531_start_and_resume_ask_the_user_and_status_does_not() {
     let (s, _home, _fake) = server(&["attach-run"], Redactor::new());
     let s = s.with_confirm(ConfirmConfig::default());
-    let form = s.confirmation_form("attached_route_run", &json!({"name": "ship"})).expect("a form for a start");
+    let form = s
+        .confirmation_form("attached_route_run", &json!({"name": "ship"}))
+        .expect("a form for a start");
     let schema = serde_json::to_value(&form).unwrap()["requestedSchema"].clone();
     assert_eq!(schema["properties"]["name"]["minLength"], 4);
-    assert!(schema["properties"].get("max_cost_usd").is_none(), "an attached stop has no cost cap (docs/MCP.md)");
-    assert!(s.confirmation_form("attached_journey_resume", &json!({"journey_id": "01JCRUN0000000000000000001"})).is_some());
-    assert!(s.confirmation_form("attached_journey_cancel", &json!({"journey": "run-01A"})).is_some());
-    assert!(s.confirmation_form("attached_journey_status", &json!({})).is_none());
+    assert!(
+        schema["properties"].get("max_cost_usd").is_none(),
+        "an attached stop has no cost cap (docs/MCP.md)"
+    );
+    assert!(s
+        .confirmation_form(
+            "attached_journey_resume",
+            &json!({"journey_id": "01JCRUN0000000000000000001"})
+        )
+        .is_some());
+    assert!(s
+        .confirmation_form("attached_journey_cancel", &json!({"journey": "run-01A"}))
+        .is_some());
+    assert!(s
+        .confirmation_form("attached_journey_status", &json!({}))
+        .is_none());
 }
 
 #[test]
@@ -239,15 +382,55 @@ fn j531_resume_carries_the_reconcile_list_and_cancel_and_resume_say_cancel_is_fi
     let (s, _home, fake) = server(&["attach-run"], Redactor::new());
     call(&s, "attached_journey_resume", json!({"journey_id": "01JCRUN0000000000000000001", "reconcile": [{"stop": "find", "applied": true}, {"stop": "say", "applied": false}]})).unwrap();
     let sent = fake.sent.lock().unwrap();
-    let ask = sent.iter().find(|q| q["op"] == "attached_journey_resume").unwrap();
-    assert_eq!(ask["reconcile"], json!([{"stop": "find", "applied": true}, {"stop": "say", "applied": false}]));
+    let ask = sent
+        .iter()
+        .find(|q| q["op"] == "attached_journey_resume")
+        .unwrap();
+    assert_eq!(
+        ask["reconcile"],
+        json!([{"stop": "find", "applied": true}, {"stop": "say", "applied": false}])
+    );
     drop(sent);
-    for bad in [json!([{"stop": "x"}]), json!([{"applied": true}]), json!("x")] {
-        assert_eq!(call(&s, "attached_journey_resume", json!({"journey_id": "r", "reconcile": bad})).unwrap_err().code.0, -32602);
+    for bad in [
+        json!([{"stop": "x"}]),
+        json!([{"applied": true}]),
+        json!("x"),
+    ] {
+        assert_eq!(
+            call(
+                &s,
+                "attached_journey_resume",
+                json!({"journey_id": "r", "reconcile": bad})
+            )
+            .unwrap_err()
+            .code
+            .0,
+            -32602
+        );
     }
-    let too_many: Vec<Value> = (0..65).map(|i| json!({"stop": format!("s{i}"), "applied": true})).collect();
-    assert_eq!(call(&s, "attached_journey_resume", json!({"journey_id": "r", "reconcile": too_many})).unwrap_err().code.0, -32602);
+    let too_many: Vec<Value> = (0..65)
+        .map(|i| json!({"stop": format!("s{i}"), "applied": true}))
+        .collect();
+    assert_eq!(
+        call(
+            &s,
+            "attached_journey_resume",
+            json!({"journey_id": "r", "reconcile": too_many})
+        )
+        .unwrap_err()
+        .code
+        .0,
+        -32602
+    );
     let about = |t: &str| tool(&s, t).description.unwrap().to_string();
-    assert!(about("attached_journey_cancel").contains("final"), "{}", about("attached_journey_cancel"));
-    assert!(about("attached_journey_resume").contains("went down"), "{}", about("attached_journey_resume"));
+    assert!(
+        about("attached_journey_cancel").contains("final"),
+        "{}",
+        about("attached_journey_cancel")
+    );
+    assert!(
+        about("attached_journey_resume").contains("went down"),
+        "{}",
+        about("attached_journey_resume")
+    );
 }

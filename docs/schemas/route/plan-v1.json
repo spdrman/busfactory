@@ -14,7 +14,7 @@
     "runnable_now",
     "plan_only_because",
     "stops",
-    "edges",
+    "connections",
     "fan_out",
     "envelope",
     "approvals",
@@ -240,7 +240,7 @@
         }
       }
     },
-    "edges": {
+    "connections": {
       "type": "array",
       "items": {
         "type": "object",

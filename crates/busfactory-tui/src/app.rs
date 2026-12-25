@@ -11,12 +11,13 @@ use busfactory_core::state::store::Store;
 use busfactory_core::state::value::{as_str, get};
 use busfactory_core::state::{shift_key, ANIMATING, MODAL};
 use busfactory_core::{
-    App, BusfactoryError, ClientEvent, Command, KeyCode, KeyEvent, Msg, ShiftId, Screen, Ticker,
+    App, BusfactoryError, ClientEvent, Command, KeyCode, KeyEvent, Msg, Screen, ShiftId, Ticker,
     UiIntent, MSG_CAPACITY,
 };
 use busfactory_graph::{Graph, Value};
 use crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, MouseButton, MouseEventKind,
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, MouseButton,
+    MouseEventKind,
 };
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -90,7 +91,10 @@ pub struct Options {
     pub sessions: Option<crate::sessions::Setup>,
     /// The route tool and the token that ends the runs it starts without a lead (#531): the
     /// attached driver's start, status, cancel and resume go through it.
-    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunRoute>, tokio_util::sync::CancellationToken)>,
+    pub leadless: Option<(
+        std::sync::Arc<busfactory_core::tools::RunRoute>,
+        tokio_util::sync::CancellationToken,
+    )>,
     /// The fleet behind the depot screen (#421). Without it the screen says it has no fleet.
     pub depot: Option<crate::depot::Setup>,
     /// What a client of `busfactory mcp` sends through the session's control socket (#274). Its
@@ -444,7 +448,8 @@ pub fn terminal_events<G: Graph>(
                     let cleared = ui.depot.take_cleared();
                     if !cleared.is_empty() {
                         ui.depot_passengers.retain(|passenger, _| {
-                            !passenger.parse::<busfactory_depot_core::TicketId>()
+                            !passenger
+                                .parse::<busfactory_depot_core::TicketId>()
                                 .is_ok_and(|id| cleared.contains(&id))
                         });
                     }
@@ -640,8 +645,9 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     });
 
     let mut ui = Ui::new(opts.theme);
-    ui.attach = busfactory_core::attach::Attachments::new(opts.remote_attach.0, opts.remote_attach.1)
-        .with_traces(opts.recorded.clone());
+    ui.attach =
+        busfactory_core::attach::Attachments::new(opts.remote_attach.0, opts.remote_attach.1)
+            .with_traces(opts.recorded.clone());
     if let Some(pool) = opts.attach_pool.take() {
         ui.attach.set_pool(pool);
     }
@@ -675,7 +681,10 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let mut mode = MouseMode::Off;
     let mut runs = opts.msgs.take();
     let baseline_file = crate::telemetry_screen::baseline_file();
-    if let Some(text) = baseline_file.as_deref().and_then(|p| std::fs::read_to_string(p).ok()) {
+    if let Some(text) = baseline_file
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+    {
         ui.telemetry.t.set_baseline_text(&text);
     }
     ui.telemetry.tick(crate::telemetry_host::now_ms());

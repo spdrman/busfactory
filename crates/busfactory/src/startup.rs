@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use busfactory_core::driver::discover::{discover, scope_dirs, Discovered};
 use busfactory_core::assist::Seat;
 use busfactory_core::config::{self, Loaded};
 use busfactory_core::continuity::{transfer, Layout};
+use busfactory_core::driver::discover::{discover, scope_dirs, Discovered};
 use busfactory_core::permission::bypass_allowed;
 use busfactory_core::persist::fs::create_private_dir;
 use busfactory_core::persist::index::Index;
@@ -26,7 +26,7 @@ use busfactory_core::route::host::{Grants, RouteSchedule};
 use busfactory_core::{
     expand, parse_mentions, AccountName, AccountRegistry, AccountView, App, AssignDriver,
     AutoTransfer, Bash, Budgets, BusfactoryError, Compactor, CreateTransfer, CredentialStore,
-    DriverName, Effects, Gate, HookEvent, HookInput, HookRunner, Fork, Limits, LogbookUpdate,
+    DriverName, Effects, Fork, Gate, HookEvent, HookInput, HookRunner, Limits, LogbookUpdate,
     MemoryAppend, MemoryRead, MemoryWrite, ModelCompactor, ModelDefaults, ModelId, Msg,
     Orchestrator, PermissionMode, Recall, Redactor, ResumeShift, Roster, RunRoute, Sandbox,
     SelectHints, SendMessage, SessionId, ShiftConfig, ShiftDeps, ShiftHandle, ShiftResult, Start,
@@ -775,7 +775,7 @@ impl Step for EnterLoop {
             // A headless run has no attached session to hand the stop to, so nothing starts.
             if wf.uses_attached() {
                 return Err(BusfactoryError::Usage(format!(
-                    "route {name} has an attached step, which runs from the interactive session started with --control-attach (/route run {name}); nothing was started"
+                    "route {name} has an attached stop, which runs from the interactive session started with --control-attach (/route run {name}); nothing was started"
                 )));
             }
             forced = vec![(
@@ -981,7 +981,7 @@ impl Step for EnterLoop {
             let (to, from) = mpsc::channel(8);
             ctx.attached_stops = Some(from);
             to_attached = Some(to);
-            // The pool's cap is the run cap: attached steps count like any other run.
+            // The pool's cap is the run cap: attached stops count like any other shift.
             ctx.attach_pool = Some(Arc::new(busfactory_core::attach_pool::Shared::new(
                 limits.max_concurrent_shifts as usize,
             )));

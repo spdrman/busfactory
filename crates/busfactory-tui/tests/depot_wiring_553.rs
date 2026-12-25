@@ -30,7 +30,10 @@ fn call(r: &mut Rig, ask: Ask) -> Result<Json, String> {
         ask,
         reply: tx,
     };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        app.step(m)
+    })
+    .unwrap();
     rx.try_recv().expect("every call is answered at once")
 }
 
@@ -69,7 +72,9 @@ fn j553_status_lists_the_registered_passengers_tagged_depot() {
     let mut r = rig();
     call(&mut r, register(PASSENGER, TRIP, "claude-a")).unwrap();
     let out = call(&mut r, Ask::Status).unwrap();
-    let passengers = out["depot_passengers"].as_array().expect("status has depot_passengers");
+    let passengers = out["depot_passengers"]
+        .as_array()
+        .expect("status has depot_passengers");
     assert_eq!(passengers.len(), 1, "{out}");
     assert_eq!(passengers[0]["tag"], "depot");
     assert_eq!(passengers[0]["ticket"], PASSENGER);

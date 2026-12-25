@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use busfactory_depot_core::luggage::{
-    unpack, EntryKind, ManifestEntry, LuggageLimits, LuggageManifest,
+    unpack, EntryKind, LuggageLimits, LuggageManifest, ManifestEntry,
 };
 use busfactory_depot_core::{DepotError, ErrorCode};
 use sha2::{Digest, Sha256};
@@ -244,8 +244,7 @@ fn a_truncated_or_garbled_archive_is_refused() {
     let content = vec![7u8; 100_000];
     let m = manifest(vec![file("a", &content)]);
     let good = archive(tmp.path(), &[(EntryType::Regular, "a", &content)]);
-    unpack(&good, &m, &m.digest(), None, &LuggageLimits::default())
-        .expect("the good one verifies");
+    unpack(&good, &m, &m.digest(), None, &LuggageLimits::default()).expect("the good one verifies");
 
     let bytes = fs::read(&good).unwrap();
     for broken in [&bytes[..bytes.len() / 2], b"not zstd at all"] {

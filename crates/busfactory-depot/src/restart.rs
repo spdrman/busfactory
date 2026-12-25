@@ -19,7 +19,8 @@ pub fn config_command(path: Option<&Path>) -> Vec<String> {
     let mut command = ["exec", CONTAINER].map(str::to_owned).to_vec();
     match path {
         Some(p) => command.extend(["cat".to_owned(), p.display().to_string()]),
-        None => command.extend(["sh", "-c", "cat \"${DEPOT_CONFIG:-/depot/config.toml}\""].map(str::to_owned)),
+        None => command
+            .extend(["sh", "-c", "cat \"${DEPOT_CONFIG:-/depot/config.toml}\""].map(str::to_owned)),
     }
     command
 }
@@ -30,7 +31,10 @@ fn container_config(path: Option<&Path>) -> Result<DepotConfig, String> {
         .output()
         .map_err(|e| format!("cannot run docker: {e}"))?;
     if !out.status.success() {
-        return Err(format!("could not read the config in {CONTAINER}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "could not read the config in {CONTAINER}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     DepotConfig::parse(&String::from_utf8_lossy(&out.stdout)).map_err(|e| e.message)
 }
@@ -40,7 +44,10 @@ pub fn reload(config: Option<&Path>) -> u8 {
         eprintln!("depot: {e}");
         return exit::VALIDATION;
     }
-    match std::process::Command::new("docker").args(["kill", "--signal=HUP", CONTAINER]).status() {
+    match std::process::Command::new("docker")
+        .args(["kill", "--signal=HUP", CONTAINER])
+        .status()
+    {
         Ok(status) if status.success() => {
             println!("asked {CONTAINER} to reload its config; the changed keys are in its log");
             0
@@ -71,9 +78,18 @@ pub async fn restart(client: &HttpClient, reason: &str) -> Result<u8, DepotError
     if let Some(warning) = record_intent(client, reason).await {
         eprintln!("depot: warning: {warning}");
     }
-    match std::process::Command::new("docker").args(["restart", CONTAINER]).status() {
+    match std::process::Command::new("docker")
+        .args(["restart", CONTAINER])
+        .status()
+    {
         Ok(status) if status.success() => Ok(0),
-        Ok(status) => Err(DepotError::new(ErrorCode::Internal, format!("docker restart {CONTAINER} exited with {status}"))),
-        Err(e) => Err(DepotError::new(ErrorCode::Internal, format!("cannot run docker: {e}"))),
+        Ok(status) => Err(DepotError::new(
+            ErrorCode::Internal,
+            format!("docker restart {CONTAINER} exited with {status}"),
+        )),
+        Err(e) => Err(DepotError::new(
+            ErrorCode::Internal,
+            format!("cannot run docker: {e}"),
+        )),
     }
 }

@@ -17,12 +17,12 @@ use crate::hooks::HookRunner;
 use crate::ids::{DriverName, ShiftId};
 use crate::msg::{Command, Msg};
 use crate::orchestrator::{Orchestrator, Waited};
-use crate::run::{result, ShiftStatus};
-use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 use crate::route::host::{self, RouteSchedule};
 use crate::route::sched::JourneyState;
 use crate::route::Runtime;
 use crate::route::{self, GateCall, GateVerdict, HostError, StopHost, StopOutcome};
+use crate::run::{result, ShiftStatus};
+use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 
 pub struct RunRoute {
     orch: Arc<Orchestrator>,
@@ -105,7 +105,16 @@ impl RunRoute {
             let tx = me.orch.sender();
             let mut ended = None;
             let result = me
-                .start(None, journey, &tx, &cancel, name.clone(), input, &mut ended, own)
+                .start(
+                    None,
+                    journey,
+                    &tx,
+                    &cancel,
+                    name.clone(),
+                    input,
+                    &mut ended,
+                    own,
+                )
                 .await;
             let (state, said) = match result {
                 Ok(out) => (
@@ -153,7 +162,8 @@ impl RunRoute {
             .journeys
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        journeys.iter()
+        journeys
+            .iter()
             .find(|(r, _)| r.journey == journey && r.state == "running")
             .is_some_and(|(_, cancel)| {
                 cancel.cancel();
@@ -375,7 +385,8 @@ impl StopHost for Host<'_> {
         model: Option<&str>,
         prompt: String,
     ) -> Result<StopOutcome, HostError> {
-        self.assign_driver(driver, model, prompt, Isolation::None).await
+        self.assign_driver(driver, model, prompt, Isolation::None)
+            .await
     }
 
     async fn run_isolated(
@@ -428,7 +439,10 @@ impl StopHost for Host<'_> {
                         .any(|r| r.slot == slot && r.state == crate::attach_pool::State::Queued)
                 })
             };
-            let end = match self.ask(Some(session.clone()), driver, key, prompt.clone()).await {
+            let end = match self
+                .ask(Some(session.clone()), driver, key, prompt.clone())
+                .await
+            {
                 Ok(end) => end,
                 Err(e) => {
                     // The session went away between being picked and getting the stop: the registry
@@ -512,8 +526,17 @@ impl Tool for RunRoute {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: RouteInput = input(v)?;
-        self.start(Some(cx.shift), cx.shift, &cx.tx, &cx.cancel, i.name, i.input, &mut None, None)
-            .await
+        self.start(
+            Some(cx.shift),
+            cx.shift,
+            &cx.tx,
+            &cx.cancel,
+            i.name,
+            i.input,
+            &mut None,
+            None,
+        )
+        .await
     }
 }
 

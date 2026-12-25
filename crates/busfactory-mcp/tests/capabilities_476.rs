@@ -234,7 +234,13 @@ fn j476_the_keyboard_turns_every_capability_on_and_off() {
 }
 
 /// The keyboard alone holds these: a client cannot switch them on, for itself or anyone.
-const KEYBOARD_ONLY: [&str; 5] = ["permission", "attach", "present", "attach-run", "depot-control"];
+const KEYBOARD_ONLY: [&str; 5] = [
+    "permission",
+    "attach",
+    "present",
+    "attach-run",
+    "depot-control",
+];
 
 fn client_caps() -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
     CAPS.into_iter()

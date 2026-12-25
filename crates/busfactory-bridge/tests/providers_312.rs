@@ -152,7 +152,11 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
     let tmp = tempfile::tempdir().unwrap();
     let d = dirs(tmp.path());
     let mut run = Run::create(&d.runs, &plan()).unwrap();
-    let keys: Vec<String> = run.route_scheduler().stops().map(|(k, _)| k.to_owned()).collect();
+    let keys: Vec<String> = run
+        .route_scheduler()
+        .stops()
+        .map(|(k, _)| k.to_owned())
+        .collect();
     for (key, provider) in keys.iter().zip(["anthropic", "openai"]) {
         run.apply(Input::SetAccount {
             stop: key.clone(),

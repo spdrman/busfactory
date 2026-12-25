@@ -36,7 +36,16 @@ fn depot_usage_errors_are_exit_2() {
     let (code, help, _) = run(&["depot", "--help"]);
     assert_eq!(code, Some(0));
     for action in [
-        "serve", "run", "submit", "passengers", "status", "wait", "logs", "parcels", "cancel", "retry",
+        "serve",
+        "run",
+        "submit",
+        "passengers",
+        "status",
+        "wait",
+        "logs",
+        "parcels",
+        "cancel",
+        "retry",
         "buses",
     ] {
         assert!(

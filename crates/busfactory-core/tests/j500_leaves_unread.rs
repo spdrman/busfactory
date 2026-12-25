@@ -6,9 +6,7 @@ use serde_json::json;
 
 #[test]
 fn j500_a_stop_with_output_none_is_not_counted_among_the_leaves_nobody_reads() {
-    let stop = |key: &str, output: Output| {
-        json!({ "key": key, "driver": "plan", "runtime": "busfactory", "output": output })
-    };
+    let stop = |key: &str, output: Output| json!({ "key": key, "driver": "plan", "runtime": "busfactory", "output": output });
     let plan = json!({
         "stops": [stop("a", Output::Summary), stop("b", Output::None), stop("c", Output::Summary)],
         "connections": [
@@ -17,5 +15,9 @@ fn j500_a_stop_with_output_none_is_not_counted_among_the_leaves_nobody_reads() {
         ],
     });
     let d = distribution(&plan);
-    assert_eq!(d["leaves_unread"], json!({ "count": 1, "stops": ["c"] }), "{d}");
+    assert_eq!(
+        d["leaves_unread"],
+        json!({ "count": 1, "stops": ["c"] }),
+        "{d}"
+    );
 }

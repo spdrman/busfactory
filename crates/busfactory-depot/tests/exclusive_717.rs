@@ -7,7 +7,7 @@ use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 
@@ -38,7 +38,8 @@ fn fleet(buses: &[&str]) -> Fleet {
         );
     }
     let mut config =
-        DepotConfig::parse("[buses.colima]\nlabels = [\"bench\"]\nexclusive = [\"bench\"]\n").unwrap();
+        DepotConfig::parse("[buses.colima]\nlabels = [\"bench\"]\nexclusive = [\"bench\"]\n")
+            .unwrap();
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
         "rust".into(),
@@ -69,7 +70,10 @@ impl Fleet {
             wanted["requires"] = serde_json::json!(requires);
         }
         let request: PassengerRequest = serde_json::from_value(wanted).unwrap();
-        self.coordinator.submit(&alice(), &request).unwrap().ticket_id
+        self.coordinator
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id
     }
 
     fn state(&self, passenger: TicketId) -> PassengerState {
@@ -94,8 +98,11 @@ impl Fleet {
     }
 
     fn lands_on(&self, passenger: TicketId, bus: &str) -> bool {
-        self.placed_on(passenger)
-            .is_some_and(|spec| spec.constraints.iter().any(|c| c == &format!("node.id=={bus}")))
+        self.placed_on(passenger).is_some_and(|spec| {
+            spec.constraints
+                .iter()
+                .any(|c| c == &format!("node.id=={bus}"))
+        })
     }
 }
 
@@ -110,7 +117,10 @@ async fn a_passenger_that_does_not_require_bench_waits_instead_of_taking_the_ben
     assert_eq!(fleet.state(second), PassengerState::Queued);
     assert!(fleet.placed_on(second).is_none());
     let reason = fleet.reason(second);
-    assert!(reason.contains("colima takes only passengers that require bench"), "{reason}");
+    assert!(
+        reason.contains("colima takes only passengers that require bench"),
+        "{reason}"
+    );
 }
 
 #[tokio::test]
@@ -131,7 +141,10 @@ async fn a_passenger_only_the_bench_bus_could_hold_is_unschedulable_with_the_rea
     assert!(fleet.placed_on(passenger).is_none());
     let reason = fleet.reason(passenger);
     assert!(reason.contains("colima"), "{reason}");
-    assert!(reason.contains("only passengers that require bench"), "{reason}");
+    assert!(
+        reason.contains("only passengers that require bench"),
+        "{reason}"
+    );
 }
 
 #[tokio::test]

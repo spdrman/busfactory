@@ -156,7 +156,10 @@ fn j552_a_submit_with_register_tells_the_session_what_it_submitted() {
     assert_eq!(seen[0]["argv"], json!(["cargo", "test"]));
     assert!(!seen[0]["ticket"].as_str().unwrap().is_empty());
     assert!(!seen[0]["trip"].as_str().unwrap().is_empty());
-    assert!(seen[0]["workspace"].as_str().unwrap().contains(rig.source.path().file_name().unwrap().to_str().unwrap()));
+    assert!(seen[0]["workspace"]
+        .as_str()
+        .unwrap()
+        .contains(rig.source.path().file_name().unwrap().to_str().unwrap()));
 }
 
 #[test]
@@ -180,7 +183,8 @@ fn j552_no_live_session_stops_before_anything_is_submitted_with_its_own_code() {
 fn j552_a_session_held_by_another_client_stops_before_anything_is_submitted_with_its_own_code() {
     let rig = rig(true);
     let other = Link::new(rig.dir.clone(), None);
-    busfactory_mcp::SessionLink::call(&other, "editor", json!({"op": "transcript", "limit": 1})).unwrap();
+    busfactory_mcp::SessionLink::call(&other, "editor", json!({"op": "transcript", "limit": 1}))
+        .unwrap();
     let (code, fake) = submit(&rig, Some(RegisterMode::Required), false);
     assert_eq!(code, busfactory_depot_core::outcome::exit::SESSION_BUSY);
     assert_eq!(passengers(&fake), 0);
@@ -241,8 +245,16 @@ fn j552_json_carries_a_registered_field_next_to_the_reply() {
 fn j552_register_and_session_parse_on_run_and_submit() {
     for verb in ["run", "submit"] {
         let cli = busfactory_depot::cli::parse(
-            ["--json", verb, "--register", "--session", "abc", "--", "true"]
-                .map(std::ffi::OsString::from),
+            [
+                "--json",
+                verb,
+                "--register",
+                "--session",
+                "abc",
+                "--",
+                "true",
+            ]
+            .map(std::ffi::OsString::from),
         );
         let passenger = match cli.action.unwrap() {
             Action::Run { passenger, .. } | Action::Submit(passenger) => passenger,
@@ -264,7 +276,12 @@ fn j552_register_and_session_parse_on_run_and_submit() {
 fn free_for(rig: &Rig, client: &str) -> bool {
     (0..60).any(|_| {
         let other = Link::new(rig.dir.clone(), None);
-        let taken = busfactory_mcp::SessionLink::call(&other, client, json!({"op": "transcript", "limit": 1})).is_ok();
+        let taken = busfactory_mcp::SessionLink::call(
+            &other,
+            client,
+            json!({"op": "transcript", "limit": 1}),
+        )
+        .is_ok();
         if !taken {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -275,15 +292,26 @@ fn free_for(rig: &Rig, client: &str) -> bool {
 #[test]
 fn j552_the_check_before_the_submit_leaves_the_session_free_for_other_clients() {
     let rig = rig(true);
-    let pending = busfactory_depot::register::before(&passenger(&rig, Some(RegisterMode::Required)), &rig.dir).unwrap();
-    assert!(free_for(&rig, "claude-b"), "the check still holds the session");
+    let pending = busfactory_depot::register::before(
+        &passenger(&rig, Some(RegisterMode::Required)),
+        &rig.dir,
+    )
+    .unwrap();
+    assert!(
+        free_for(&rig, "claude-b"),
+        "the check still holds the session"
+    );
     drop(pending);
 }
 
 #[test]
 fn j552_a_register_leaves_the_session_free_while_the_passenger_goes_on() {
     let rig = rig(true);
-    let pending = busfactory_depot::register::before(&passenger(&rig, Some(RegisterMode::Required)), &rig.dir).unwrap();
+    let pending = busfactory_depot::register::before(
+        &passenger(&rig, Some(RegisterMode::Required)),
+        &rig.dir,
+    )
+    .unwrap();
     let reply: busfactory_depot_core::api::SubmitResponse = serde_json::from_value(json!({
         "ticket_id": "019a0000-0000-7000-8000-000000000001",
         "trip_id": "019b0000-0000-7000-8000-000000000001",
@@ -294,14 +322,22 @@ fn j552_a_register_leaves_the_session_free_while_the_passenger_goes_on() {
     .unwrap();
     assert_eq!(pending.after(&reply, "/work/app"), Ok(true));
     assert_eq!(rig.seen.lock().unwrap().len(), 1);
-    assert!(free_for(&rig, "claude-b"), "the register still holds the session");
+    assert!(
+        free_for(&rig, "claude-b"),
+        "the register still holds the session"
+    );
 }
 
 #[test]
 fn j552_a_session_with_another_register_in_flight_is_busy() {
     let rig = rig(true);
     let other = Link::new(rig.dir.clone(), None);
-    busfactory_mcp::SessionLink::call(&other, "busfactory-depot", json!({"op": "transcript", "limit": 1})).unwrap();
+    busfactory_mcp::SessionLink::call(
+        &other,
+        "busfactory-depot",
+        json!({"op": "transcript", "limit": 1}),
+    )
+    .unwrap();
     let (code, fake) = submit(&rig, Some(RegisterMode::Required), false);
     assert_eq!(code, busfactory_depot_core::outcome::exit::SESSION_BUSY);
     assert_eq!(passengers(&fake), 0);
@@ -320,9 +356,21 @@ fn j552_the_help_of_each_flag_is_its_own() {
                 .map(ToString::to_string)
                 .unwrap_or_default()
         };
-        assert!(help("argv").contains("The command, after"), "{verb} argv: {}", help("argv"));
-        assert!(help("register").contains("busfactory session"), "{verb} register: {}", help("register"));
-        assert!(help("session").contains("--register"), "{verb} session: {}", help("session"));
+        assert!(
+            help("argv").contains("The command, after"),
+            "{verb} argv: {}",
+            help("argv")
+        );
+        assert!(
+            help("register").contains("busfactory session"),
+            "{verb} register: {}",
+            help("register")
+        );
+        assert!(
+            help("session").contains("--register"),
+            "{verb} session: {}",
+            help("session")
+        );
     }
 }
 
@@ -344,12 +392,21 @@ fn printed(rig: &Rig, action: Action) -> (u8, String) {
 #[test]
 fn j552_submit_json_after_a_failed_register_is_still_json_with_registered_false() {
     let rig = rig_with(true, true);
-    let (code, out) = printed(&rig, Action::Submit(passenger(&rig, Some(RegisterMode::Required))));
+    let (code, out) = printed(
+        &rig,
+        Action::Submit(passenger(&rig, Some(RegisterMode::Required))),
+    );
     assert_eq!(code, busfactory_depot_core::outcome::exit::SESSION_REFUSED);
-    let line = out.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no json on stdout: {out:?}"));
+    let line = out
+        .lines()
+        .find(|l| l.starts_with('{'))
+        .unwrap_or_else(|| panic!("no json on stdout: {out:?}"));
     let body: serde_json::Value = serde_json::from_str(line).unwrap();
     assert_eq!(body["registered"], false, "{body}");
-    assert!(body["ticket_id"].as_str().is_some_and(|id| !id.is_empty()), "{body}");
+    assert!(
+        body["ticket_id"].as_str().is_some_and(|id| !id.is_empty()),
+        "{body}"
+    );
 }
 
 #[test]
@@ -361,8 +418,14 @@ fn j552_run_json_after_a_failed_register_is_still_json_with_registered_false() {
     };
     let (code, out) = printed(&rig, action);
     assert_eq!(code, busfactory_depot_core::outcome::exit::SESSION_REFUSED);
-    let line = out.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no json on stdout: {out:?}"));
+    let line = out
+        .lines()
+        .find(|l| l.starts_with('{'))
+        .unwrap_or_else(|| panic!("no json on stdout: {out:?}"));
     let body: serde_json::Value = serde_json::from_str(line).unwrap();
     assert_eq!(body["registered"], false, "{body}");
-    assert!(body["ticket_id"].as_str().is_some_and(|id| !id.is_empty()), "{body}");
+    assert!(
+        body["ticket_id"].as_str().is_some_and(|id| !id.is_empty()),
+        "{body}"
+    );
 }

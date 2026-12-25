@@ -21,7 +21,7 @@ fn fake_claude(dir: &Path) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     let script = format!(
         "#!/bin/sh\nif [ \"$1 $2\" = 'agents --json' ]; then cat '{}'; exit 0; fi\nexit 99\n",
-        fixture("drivers.json").display()
+        fixture("agents.json").display()
     );
     let p = bin.join("claude");
     fs::write(&p, script).unwrap();

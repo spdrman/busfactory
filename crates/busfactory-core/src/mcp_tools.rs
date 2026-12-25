@@ -225,7 +225,11 @@ pub static TABLE: [Row; 96] = [
         loop_guard: LoopGuard::Guarded,
         ..row(ToolId::DriverRun, "driver_run", Needs::Cap("run"))
     },
-    row(ToolId::ExecutionStatus, "execution_status", Needs::Cap("run")),
+    row(
+        ToolId::ExecutionStatus,
+        "execution_status",
+        Needs::Cap("run"),
+    ),
     row(
         ToolId::ExecutionCancel,
         "execution_cancel",

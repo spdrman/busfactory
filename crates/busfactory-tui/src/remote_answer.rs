@@ -4,7 +4,7 @@
 
 use busfactory_core::state::value::as_list;
 use busfactory_core::state::{ACCOUNTS, DRIVERS_DEFS, ROUTES};
-use busfactory_core::{App, Command, Msg, Screen, RouteFile};
+use busfactory_core::{App, Command, Msg, RouteFile, Screen};
 use busfactory_graph::{Graph, Value};
 use serde_json::{json, Value as Json};
 
@@ -60,7 +60,15 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
             let found = rows(
                 app,
                 ROUTES,
-                &["name", "scope", "description", "drivers", "error", "runner", "bundle"],
+                &[
+                    "name",
+                    "scope",
+                    "description",
+                    "drivers",
+                    "error",
+                    "runner",
+                    "bundle",
+                ],
             )
             .into_iter()
             .find(|w| w["name"] == name.as_str());
@@ -91,7 +99,12 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
             json!({"accounts": rows(app, ACCOUNTS, &["name", "provider", "default_model", "models"])})
         }
         Command::OpenTranscript(run) => {
-            return Some(crate::remote::transcript(app, Some(&run.to_string()), None, None))
+            return Some(crate::remote::transcript(
+                app,
+                Some(&run.to_string()),
+                None,
+                None,
+            ))
         }
         _ => return None,
     };

@@ -185,13 +185,18 @@ async fn a_client_stays_put_when_the_published_address_does_not_answer() {
         config.server.public_url = Some("https://127.0.0.1:1".into());
     })
     .await;
-    let client = HttpClient::connect_following(&client_config(&old)).await.unwrap();
+    let client = HttpClient::connect_following(&client_config(&old))
+        .await
+        .unwrap();
     assert_eq!(client.buses().await.unwrap().buses.len(), 1);
 }
 
 fn certified(dir: &std::path::Path, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let pair = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-    let (cert, key) = (dir.join(format!("{name}.pem")), dir.join(format!("{name}.key")));
+    let (cert, key) = (
+        dir.join(format!("{name}.pem")),
+        dir.join(format!("{name}.key")),
+    );
     std::fs::write(&cert, pair.cert.pem()).unwrap();
     std::fs::write(&key, pair.key_pair.serialize_pem()).unwrap();
     (cert, key)
@@ -224,7 +229,15 @@ async fn a_client_follows_over_tls_only_to_a_certificate_from_its_own_ca() {
 
 fn config_set(path: &std::path::Path, key: &str, value: &str) -> u8 {
     cli::run(cli::parse(
-        ["config", "set", key, value, "--config", path.to_str().unwrap()].map(Into::into),
+        [
+            "config",
+            "set",
+            key,
+            value,
+            "--config",
+            path.to_str().unwrap(),
+        ]
+        .map(Into::into),
     ))
 }
 
@@ -233,17 +246,26 @@ fn config_set_writes_the_client_url_and_keeps_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(&path, "[client]\ntoken_file = \"/tokens/me\"\n").unwrap();
-    assert_eq!(config_set(&path, "client.url", "https://nas.example:8787"), 0);
+    assert_eq!(
+        config_set(&path, "client.url", "https://nas.example:8787"),
+        0
+    );
     let config = DepotConfig::load(Some(&path)).unwrap();
     assert_eq!(config.client.url, "https://nas.example:8787");
-    assert_eq!(config.client.token_file.unwrap().to_str(), Some("/tokens/me"));
+    assert_eq!(
+        config.client.token_file.unwrap().to_str(),
+        Some("/tokens/me")
+    );
 }
 
 #[test]
 fn config_set_makes_the_file_when_there_is_none() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("depot").join("config.toml");
-    assert_eq!(config_set(&path, "client.url", "https://nas.example:8787"), 0);
+    assert_eq!(
+        config_set(&path, "client.url", "https://nas.example:8787"),
+        0
+    );
     assert_eq!(
         DepotConfig::load(Some(&path)).unwrap().client.url,
         "https://nas.example:8787"
@@ -258,6 +280,9 @@ fn config_set_refuses_what_it_does_not_manage_and_leaves_the_file_alone() {
     std::fs::write(&path, before).unwrap();
     assert_ne!(config_set(&path, "fleet.name", "other"), 0);
     assert_ne!(config_set(&path, "client.nope", "x"), 0);
-    assert_ne!(config_set(&path, "client.url", "http://nas.example:8787"), 0);
+    assert_ne!(
+        config_set(&path, "client.url", "http://nas.example:8787"),
+        0
+    );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
 }

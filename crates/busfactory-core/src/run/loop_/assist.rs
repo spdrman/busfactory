@@ -16,9 +16,9 @@ use serde_json::{json, Map};
 use smol_str::SmolStr;
 
 use super::{last_text, Task};
-use crate::instructor::Triggers;
-use crate::driver::{PermissionMode, Role};
 use crate::assist::{complete, Assist};
+use crate::driver::{PermissionMode, Role};
+use crate::instructor::Triggers;
 use crate::msg::{Checkpoint, Decision, HookEvent, Msg, NavigatorKind, NavigatorQuestion, Verdict};
 use crate::navigator::{self, RETRY_CHOICES};
 use crate::run::Conversation;
@@ -48,7 +48,12 @@ fn head(text: &str, max: usize) -> &str {
 impl Task<'_> {
     /// The shift starts: it gets its place in the shift log.
     pub(super) fn logbook_begin(&self, conv: &Conversation) {
-        if let Some(a) = self.deps.assist.as_deref().filter(|a| a.instructor.is_some()) {
+        if let Some(a) = self
+            .deps
+            .assist
+            .as_deref()
+            .filter(|a| a.instructor.is_some())
+        {
             let c = self.cfg;
             a.shift_log.begin(
                 c.shift,
@@ -62,7 +67,12 @@ impl Task<'_> {
 
     /// Takes in what the conversation gained.
     pub(super) fn sync(&self, conv: &Conversation) {
-        if let Some(a) = self.deps.assist.as_deref().filter(|a| a.instructor.is_some()) {
+        if let Some(a) = self
+            .deps
+            .assist
+            .as_deref()
+            .filter(|a| a.instructor.is_some())
+        {
             a.shift_log.sync(self.cfg.shift, &conv.messages);
         }
     }
@@ -247,7 +257,12 @@ impl<'a> LeadAssist<'a> {
     }
 
     /// A tool call failed. Sharp `retry once` and `stop + ask` are for the loop to carry out.
-    pub(super) async fn retry_or_stop(&mut self, t: &Task<'_>, tool: &str, error: &str) -> RetryDecision {
+    pub(super) async fn retry_or_stop(
+        &mut self,
+        t: &Task<'_>,
+        tool: &str,
+        error: &str,
+    ) -> RetryDecision {
         let q = NavigatorQuestion {
             kind: NavigatorKind::RetryOrStop,
             context: format!("The tool `{tool}` failed with:\n{}", head(error, 300)),

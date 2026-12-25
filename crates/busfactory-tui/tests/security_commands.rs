@@ -147,9 +147,9 @@ fn cancel_lead_asks() {
     // And nothing typed ever cancels the lead in one step.
     for line in ["/cancel", "/cancel @lead", "/cancel   @lead"] {
         assert!(
-            !msgs(line)
-                .iter()
-                .any(|m| matches!(m, Msg::Command(Command::Cancel { shift: r }) if *r == run(LEAD))),
+            !msgs(line).iter().any(
+                |m| matches!(m, Msg::Command(Command::Cancel { shift: r }) if *r == run(LEAD))
+            ),
             "{line}"
         );
     }

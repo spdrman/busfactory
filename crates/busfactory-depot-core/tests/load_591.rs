@@ -1,5 +1,5 @@
-use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::bus::BusLoad;
+use busfactory_depot_core::config::DepotConfig;
 
 fn fleet(extra: &str) -> DepotConfig {
     DepotConfig::parse(&format!("[fleet]\n{extra}")).unwrap()
@@ -36,7 +36,10 @@ fn io_pressure_over_the_limit_holds_a_bus_back_in_words() {
         io_pct: 52,
         ..BusLoad::default()
     };
-    assert_eq!(fleet.holds_back(&load, None).as_deref(), Some("io pressure 52%"));
+    assert_eq!(
+        fleet.holds_back(&load, None).as_deref(),
+        Some("io pressure 52%")
+    );
 }
 
 #[test]
@@ -51,8 +54,14 @@ fn cpu_and_memory_pressure_hold_a_bus_back_too() {
         memory_pct: 45,
         ..BusLoad::default()
     };
-    assert_eq!(fleet.holds_back(&cpu, None).as_deref(), Some("cpu 91% busy, pressure 91%"));
-    assert_eq!(fleet.holds_back(&memory, None).as_deref(), Some("memory pressure 45%"));
+    assert_eq!(
+        fleet.holds_back(&cpu, None).as_deref(),
+        Some("cpu 91% busy, pressure 91%")
+    );
+    assert_eq!(
+        fleet.holds_back(&memory, None).as_deref(),
+        Some("memory pressure 45%")
+    );
 }
 
 #[test]
@@ -76,5 +85,8 @@ fn the_limits_come_from_the_fleet_table() {
         io_pct: 11,
         ..BusLoad::default()
     };
-    assert_eq!(config.fleet.holds_back(&load, None).as_deref(), Some("io pressure 11%"));
+    assert_eq!(
+        config.fleet.holds_back(&load, None).as_deref(),
+        Some("io pressure 11%")
+    );
 }

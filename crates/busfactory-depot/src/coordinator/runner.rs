@@ -8,16 +8,16 @@ use std::path::{Path, PathBuf};
 
 use busfactory_depot_core::api::{ParcelInfo, ParcelList};
 use busfactory_depot_core::backend::{SecretMount, ServiceObservation, ServiceSpec, TaskState};
+use busfactory_depot_core::luggage::is_digest;
 use busfactory_depot_core::report::{
-    parcel_matcher, FinalReport, LogAck, LogChunk, PassengerManifest, TRIP_ENV,
-    MAX_PARCEL_FILES, RUNNER_PATH, URL_ENV,
+    parcel_matcher, FinalReport, LogAck, LogChunk, PassengerManifest, MAX_PARCEL_FILES,
+    RUNNER_PATH, TRIP_ENV, URL_ENV,
 };
 use busfactory_depot_core::request::is_safe_relative;
 use busfactory_depot_core::resources::parse_bytes;
-use busfactory_depot_core::luggage::is_digest;
 use busfactory_depot_core::{
-    TripId, DepotError, ErrorCode, TicketId, PassengerOutcome, PassengerState, PassengerStatus, OomEvidence,
-    OutcomeKind,
+    DepotError, ErrorCode, OomEvidence, OutcomeKind, PassengerOutcome, PassengerState,
+    PassengerStatus, TicketId, TripId,
 };
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -127,7 +127,11 @@ impl Coordinator {
             .passenger;
         let past_grace = passenger.state == PassengerState::OutcomeUnknown
             && self.clock.now_ms().saturating_sub(passenger.updated_at_ms)
-                >= self.config().limits.report_grace_seconds.saturating_mul(1000);
+                >= self
+                    .config()
+                    .limits
+                    .report_grace_seconds
+                    .saturating_mul(1000);
         if passenger.trip.id != trip || passenger.state.is_terminal() || past_grace {
             return Err(DepotError::new(
                 ErrorCode::InvalidState,
@@ -137,7 +141,10 @@ impl Coordinator {
         Ok(passenger)
     }
 
-    pub fn runner_manifest(&self, passenger: &PassengerStatus) -> Result<PassengerManifest, DepotError> {
+    pub fn runner_manifest(
+        &self,
+        passenger: &PassengerStatus,
+    ) -> Result<PassengerManifest, DepotError> {
         let request = &passenger.request;
         let (_, cache_env) = self.cache_plan(passenger);
         Ok(PassengerManifest {
@@ -158,12 +165,15 @@ impl Coordinator {
         })
     }
 
-    pub fn runner_luggage(&self, passenger: &PassengerStatus, suffix: &str) -> Result<PathBuf, DepotError> {
-        let digest = passenger
-            .request
-            .luggage
-            .as_ref()
-            .ok_or_else(|| DepotError::new(ErrorCode::NotFound, "this passenger has no luggage"))?;
+    pub fn runner_luggage(
+        &self,
+        passenger: &PassengerStatus,
+        suffix: &str,
+    ) -> Result<PathBuf, DepotError> {
+        let digest =
+            passenger.request.luggage.as_ref().ok_or_else(|| {
+                DepotError::new(ErrorCode::NotFound, "this passenger has no luggage")
+            })?;
         Ok(self.luggage_file(digest, suffix))
     }
 
@@ -173,11 +183,12 @@ impl Coordinator {
         name: &str,
         suffix: &str,
     ) -> Result<PathBuf, DepotError> {
-        let digest = passenger
-            .request
-            .extra_luggage
-            .get(name)
-            .ok_or_else(|| DepotError::new(ErrorCode::NotFound, "this passenger has no such extra luggage"))?;
+        let digest = passenger.request.extra_luggage.get(name).ok_or_else(|| {
+            DepotError::new(
+                ErrorCode::NotFound,
+                "this passenger has no such extra luggage",
+            )
+        })?;
         Ok(self.luggage_file(digest, suffix))
     }
 
@@ -189,7 +200,11 @@ impl Coordinator {
             .join(format!("{digest}.{suffix}"))
     }
 
-    pub fn runner_logs(&self, passenger: &PassengerStatus, chunks: &[LogChunk]) -> Result<LogAck, DepotError> {
+    pub fn runner_logs(
+        &self,
+        passenger: &PassengerStatus,
+        chunks: &[LogChunk],
+    ) -> Result<LogAck, DepotError> {
         let limit = parse_bytes(&self.config().limits.max_log_per_passenger)?;
         let most = (limit / 64).max(1024);
         let id = passenger.trip.id.to_string();
@@ -283,7 +298,11 @@ impl Coordinator {
 
     /// Stores the one final report. Only parcels whose bytes are here, under a safe name, are
     /// listed; anything else the report claims is noted as not collected.
-    pub fn runner_report(&self, passenger: &PassengerStatus, report: &FinalReport) -> Result<(), DepotError> {
+    pub fn runner_report(
+        &self,
+        passenger: &PassengerStatus,
+        report: &FinalReport,
+    ) -> Result<(), DepotError> {
         if report.ticket_id != passenger.id || report.trip_id != passenger.trip.id {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,

@@ -23,7 +23,10 @@ pub fn is_timeout(error: &str) -> bool {
 }
 
 fn first_line(said: &str) -> &str {
-    said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no output")
+    said.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("no output")
 }
 
 impl DockerCards {
@@ -47,7 +50,12 @@ impl DockerCards {
             .map_err(|e| format!("the card query failed: {}", first_line(&e.to_string())))?;
         let outcome = tokio::time::timeout(QUERY_TIMEOUT, self.finish(docker, &made.id))
             .await
-            .unwrap_or_else(|_| Err(format!("the card query failed: no answer in {}s", QUERY_TIMEOUT.as_secs())));
+            .unwrap_or_else(|_| {
+                Err(format!(
+                    "the card query failed: no answer in {}s",
+                    QUERY_TIMEOUT.as_secs()
+                ))
+            });
         let gone = RemoveContainerOptionsBuilder::new().force(true).build();
         let _ = docker.remove_container(&made.id, Some(gone)).await;
         outcome
@@ -61,8 +69,18 @@ impl DockerCards {
         let code = match docker.wait_container(id, None).next().await {
             Some(Ok(done)) => done.status_code,
             Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
-            Some(Err(e)) => return Err(format!("the card query failed: {}", first_line(&e.to_string()))),
-            None => return Err("the card query failed: the container's wait ended without an answer".to_owned()),
+            Some(Err(e)) => {
+                return Err(format!(
+                    "the card query failed: {}",
+                    first_line(&e.to_string())
+                ))
+            }
+            None => {
+                return Err(
+                    "the card query failed: the container's wait ended without an answer"
+                        .to_owned(),
+                )
+            }
         };
         let mut stdout = String::new();
         let mut stderr = String::new();
@@ -70,14 +88,20 @@ impl DockerCards {
         let mut logs = docker.logs(id, Some(options));
         while let Some(Ok(chunk)) = logs.next().await {
             match chunk {
-                LogOutput::StdErr { message } => stderr.push_str(&String::from_utf8_lossy(&message)),
+                LogOutput::StdErr { message } => {
+                    stderr.push_str(&String::from_utf8_lossy(&message))
+                }
                 other => stdout.push_str(&String::from_utf8_lossy(&other.into_bytes())),
             }
         }
         if code == 0 {
             return Ok(stdout);
         }
-        let said = if stderr.trim().is_empty() { &stdout } else { &stderr };
+        let said = if stderr.trim().is_empty() {
+            &stdout
+        } else {
+            &stderr
+        };
         Err(format!("the card query failed: {}", first_line(said)))
     }
 }
@@ -85,7 +109,8 @@ impl DockerCards {
 #[async_trait]
 impl CardQuery for DockerCards {
     async fn list(&self) -> Result<String, String> {
-        let docker = Docker::connect_with_defaults().map_err(|e| format!("cannot reach docker: {e}"))?;
+        let docker =
+            Docker::connect_with_defaults().map_err(|e| format!("cannot reach docker: {e}"))?;
         self.run(&docker).await
     }
 }

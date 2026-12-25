@@ -84,7 +84,12 @@ impl BusLoad {
                 .take(8)
                 .map(|field| field.parse::<u64>().ok())
                 .collect::<Option<Vec<_>>>()?;
-            (ticks.len() >= 4).then(|| (ticks.iter().sum(), ticks[3] + ticks.get(4).copied().unwrap_or(0)))
+            (ticks.len() >= 4).then(|| {
+                (
+                    ticks.iter().sum(),
+                    ticks[3] + ticks.get(4).copied().unwrap_or(0),
+                )
+            })
         };
         let (total_before, idle_before) = totals(before)?;
         let (total_after, idle_after) = totals(after)?;
@@ -361,9 +366,8 @@ impl GpuProbe {
             },
             Ok(text) => {
                 let cards = parse_cards(&text);
-                let error = (cards.len() < expected as usize).then(|| {
-                    format!("the card query listed {} of {expected} cards", cards.len())
-                });
+                let error = (cards.len() < expected as usize)
+                    .then(|| format!("the card query listed {} of {expected} cards", cards.len()));
                 Self { cards, error }
             }
         }

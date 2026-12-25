@@ -10,23 +10,22 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ParcelInfo, ParcelList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
-    FleetStatus, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
-    WaitResponse,
-    BusesResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_PASSENGERS,
+    BusesResponse, CancelResponse, FleetStatus, ImagesResponse, ListPage, ListQuery, LogPage,
+    ParcelInfo, ParcelList, QueueResponse, RetryResponse, StageResponse, SubmitResponse,
+    WaitManyResponse, WaitResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_PASSENGERS,
 };
+use crate::bus::BusInfo;
 use crate::client::DepotClient;
 use crate::clock::{Clock, FakeClock};
 use crate::config::{DepotConfig, Image};
 use crate::error::{DepotError, ErrorCode};
-use crate::id::{TripId, TicketId};
-use crate::passenger::{TripStatus, PassengerStatus};
+use crate::id::{TicketId, TripId};
+use crate::luggage::LuggageManifest;
 use crate::outcome::PassengerOutcome;
+use crate::passenger::{PassengerStatus, TripStatus};
 use crate::report::{LogChunk, LogStream};
 use crate::request::PassengerRequest;
-use crate::luggage::LuggageManifest;
 use crate::state::PassengerState;
-use crate::bus::BusInfo;
 
 pub struct FakeClient {
     pub clock: FakeClock,
@@ -98,10 +97,17 @@ impl FakeClient {
         Ok(state)
     }
 
-    fn change<T>(&self, passenger: TicketId, f: impl FnOnce(&mut Passenger, u64) -> T) -> Result<T, DepotError> {
+    fn change<T>(
+        &self,
+        passenger: TicketId,
+        f: impl FnOnce(&mut Passenger, u64) -> T,
+    ) -> Result<T, DepotError> {
         let now = self.clock.now_ms();
         let mut state = self.lock();
-        let j = state.passengers.get_mut(&passenger).ok_or_else(|| not_found(passenger))?;
+        let j = state
+            .passengers
+            .get_mut(&passenger)
+            .ok_or_else(|| not_found(passenger))?;
         Ok(f(j, now))
     }
 
@@ -167,11 +173,20 @@ impl FakeClient {
         self.change(passenger, |j, _| j.status.trip.bus_id = Some(bus.into()))
     }
 
-    pub fn set_outcome(&self, passenger: TicketId, outcome: PassengerOutcome) -> Result<(), DepotError> {
+    pub fn set_outcome(
+        &self,
+        passenger: TicketId,
+        outcome: PassengerOutcome,
+    ) -> Result<(), DepotError> {
         self.change(passenger, |j, _| j.status.trip.outcome = Some(outcome))
     }
 
-    pub fn push_log(&self, passenger: TicketId, stream: LogStream, data: &str) -> Result<(), DepotError> {
+    pub fn push_log(
+        &self,
+        passenger: TicketId,
+        stream: LogStream,
+        data: &str,
+    ) -> Result<(), DepotError> {
         self.change(passenger, |j, now| {
             let seq = j.logs.len() as u64 + 1;
             j.logs.push(LogChunk {
@@ -183,7 +198,12 @@ impl FakeClient {
         })
     }
 
-    pub fn add_parcel(&self, passenger: TicketId, name: &str, bytes: &[u8]) -> Result<(), DepotError> {
+    pub fn add_parcel(
+        &self,
+        passenger: TicketId,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(), DepotError> {
         use sha2::{Digest, Sha256};
         self.change(passenger, |j, _| {
             let info = ParcelInfo {
@@ -345,7 +365,11 @@ impl DepotClient for FakeClient {
         })
     }
 
-    async fn wait(&self, passenger: TicketId, _timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+    async fn wait(
+        &self,
+        passenger: TicketId,
+        _timeout_ms: u64,
+    ) -> Result<WaitResponse, DepotError> {
         let passenger = self.status(passenger).await?;
         Ok(WaitResponse {
             terminal: passenger.state.is_settled(),
@@ -353,7 +377,11 @@ impl DepotClient for FakeClient {
         })
     }
 
-    async fn wait_change(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+    async fn wait_change(
+        &self,
+        passenger: TicketId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DepotError> {
         self.wait(passenger, timeout_ms).await
     }
 
@@ -382,12 +410,23 @@ impl DepotClient for FakeClient {
         } else {
             waits.iter().any(|w| w.terminal)
         };
-        Ok(WaitManyResponse { passengers: waits, done })
+        Ok(WaitManyResponse {
+            passengers: waits,
+            done,
+        })
     }
 
-    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
+    async fn logs(
+        &self,
+        passenger: TicketId,
+        cursor: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DepotError> {
         let state = self.up()?;
-        let j = state.passengers.get(&passenger).ok_or_else(|| not_found(passenger))?;
+        let j = state
+            .passengers
+            .get(&passenger)
+            .ok_or_else(|| not_found(passenger))?;
         let mut left = max_bytes as usize;
         let mut chunks = Vec::new();
         let mut next_cursor = cursor;
@@ -479,32 +518,51 @@ impl DepotClient for FakeClient {
         drop(self.answer("status")?);
         Ok(FleetStatus {
             observed_at_ms: self.clock.now_ms(),
-            report_fields: crate::api::REPORT_FIELDS.iter().map(|f| (*f).to_string()).collect(),
+            report_fields: crate::api::REPORT_FIELDS
+                .iter()
+                .map(|f| (*f).to_string())
+                .collect(),
             ..FleetStatus::default()
         })
     }
 
     async fn cache_status(&self) -> Result<crate::api::CacheStatus, DepotError> {
-        Ok(self.answer("cache")?.cache.clone().unwrap_or(crate::api::CacheStatus {
-            keys: Vec::new(),
-            leftovers: Vec::new(),
-            over_budget: Vec::new(),
-            idle_days: 7,
-            max_bytes_per_bus: 0,
-            engine_buses: None,
-        }))
+        Ok(self
+            .answer("cache")?
+            .cache
+            .clone()
+            .unwrap_or(crate::api::CacheStatus {
+                keys: Vec::new(),
+                leftovers: Vec::new(),
+                over_budget: Vec::new(),
+                idle_days: 7,
+                max_bytes_per_bus: 0,
+                engine_buses: None,
+            }))
     }
 
-    async fn cache_drop(&self, drop: &crate::api::CacheDrop) -> Result<crate::api::CacheDropped, DepotError> {
+    async fn cache_drop(
+        &self,
+        drop: &crate::api::CacheDrop,
+    ) -> Result<crate::api::CacheDropped, DepotError> {
         let mut state = self.up()?;
         let known = state.cache.as_ref().is_some_and(|c| {
-            c.keys.iter().any(|k| drop.key.as_ref().is_none_or(|key| &k.key == key) && drop.pr.is_none_or(|pr| k.pr == Some(pr)))
+            c.keys.iter().any(|k| {
+                drop.key.as_ref().is_none_or(|key| &k.key == key)
+                    && drop.pr.is_none_or(|pr| k.pr == Some(pr))
+            })
         });
         if !known {
             return Err(DepotError::new(ErrorCode::NotFound, "no such cache key"));
         }
         state.dropped.push(drop.clone());
-        Ok(crate::api::CacheDropped { keys: drop.key.iter().cloned().collect(), volumes: 0, bytes: 0, passengers_cancelled: 0, destroying: Vec::new() })
+        Ok(crate::api::CacheDropped {
+            keys: drop.key.iter().cloned().collect(),
+            volumes: 0,
+            bytes: 0,
+            passengers_cancelled: 0,
+            destroying: Vec::new(),
+        })
     }
 
     async fn queue(&self) -> Result<QueueResponse, DepotError> {
@@ -539,7 +597,10 @@ impl DepotClient for FakeClient {
 
     async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError> {
         let state = self.up()?;
-        let j = state.passengers.get(&passenger).ok_or_else(|| not_found(passenger))?;
+        let j = state
+            .passengers
+            .get(&passenger)
+            .ok_or_else(|| not_found(passenger))?;
         Ok(ParcelList {
             parcels: j.parcels.iter().map(|a| a.0.clone()).collect(),
         })
@@ -553,7 +614,10 @@ impl DepotClient for FakeClient {
     ) -> Result<(), DepotError> {
         let bytes = {
             let state = self.up()?;
-            let j = state.passengers.get(&passenger).ok_or_else(|| not_found(passenger))?;
+            let j = state
+                .passengers
+                .get(&passenger)
+                .ok_or_else(|| not_found(passenger))?;
             j.parcels
                 .iter()
                 .find(|a| a.0.id == parcel)

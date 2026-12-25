@@ -2,9 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_depot::setup_config::{ConfiguredSetup, SetupSettings};
+use busfactory_depot_core::bus::Arch;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::probe::{Daemon, HostReport, HostShell, HostSpec, Runtime, SwarmRole};
-use busfactory_depot_core::bus::Arch;
 use busfactory_mcp::Setup;
 
 const SETTINGS: &str = "address = \"10.0.0.1\"\ncoordinator_image = \"10.0.0.1:5000/busfactory:lab\"\nbuild_root = \"/src/busfactory\"\n";
@@ -17,7 +17,10 @@ struct Recording {
 #[async_trait]
 impl HostShell for Recording {
     async fn run(&self, host: &HostSpec, command: &str) -> Result<String, String> {
-        self.seen.lock().unwrap().push((command.to_owned(), host.ssh.clone()));
+        self.seen
+            .lock()
+            .unwrap()
+            .push((command.to_owned(), host.ssh.clone()));
         Err("no route to host".into())
     }
 
@@ -41,7 +44,11 @@ fn report(name: &str, ssh: &str, arch: Arch, swarm: SwarmRole) -> HostReport {
         runtime: Some(Runtime::Native),
         swarm: Some(swarm),
         ports: Vec::new(),
-        spec: Some(HostSpec { name: name.into(), ssh: Some(ssh.into()), address: None }),
+        spec: Some(HostSpec {
+            name: name.into(),
+            ssh: Some(ssh.into()),
+            address: None,
+        }),
     }
 }
 
@@ -53,10 +60,23 @@ fn reports() -> Vec<HostReport> {
     ]
 }
 
-fn configured(dir: &tempfile::TempDir, shell: Arc<dyn HostShell>) -> Result<ConfiguredSetup, String> {
+fn configured(
+    dir: &tempfile::TempDir,
+    shell: Arc<dyn HostShell>,
+) -> Result<ConfiguredSetup, String> {
     let path = dir.path().join("depot.toml");
     std::fs::write(&path, "").unwrap();
-    ConfiguredSetup::from_files(&path, DepotConfig::default(), shell, Arc::new(|_| Err(busfactory_depot_core::error::DepotError::new(busfactory_depot_core::error::ErrorCode::Internal, "no coordinator in this test"))))
+    ConfiguredSetup::from_files(
+        &path,
+        DepotConfig::default(),
+        shell,
+        Arc::new(|_| {
+            Err(busfactory_depot_core::error::DepotError::new(
+                busfactory_depot_core::error::ErrorCode::Internal,
+                "no coordinator in this test",
+            ))
+        }),
+    )
 }
 
 #[test]
@@ -67,7 +87,9 @@ fn the_settings_need_an_address_an_image_and_a_build_root_and_default_the_rest()
     assert_eq!(settings.scratch, "/srv/depot");
     assert_eq!(settings.helper_image, "alpine:3.20");
     assert!(settings.queue.is_none());
-    assert!(SetupSettings::parse("address = \"x\"\n").unwrap_err().contains("coordinator_image"));
+    assert!(SetupSettings::parse("address = \"x\"\n")
+        .unwrap_err()
+        .contains("coordinator_image"));
 }
 
 #[test]
@@ -79,7 +101,9 @@ fn a_key_that_is_not_a_setting_is_refused_instead_of_ignored() {
 #[test]
 fn setup_settings_sit_beside_the_depot_config_and_their_absence_says_where_to_put_them() {
     let dir = tempfile::tempdir().unwrap();
-    let why = configured(&dir, Arc::new(Recording::default())).err().unwrap();
+    let why = configured(&dir, Arc::new(Recording::default()))
+        .err()
+        .unwrap();
     assert!(why.contains("setup.toml"), "{why}");
     assert!(why.contains(&dir.path().display().to_string()), "{why}");
     std::fs::write(dir.path().join("setup.toml"), SETTINGS).unwrap();
@@ -99,28 +123,51 @@ async fn plan_names_the_manager_and_touches_no_host() {
 }
 
 #[tokio::test]
-async fn apply_reaches_each_host_by_the_ssh_target_the_caller_gave_and_stops_in_words_when_it_cannot() {
+async fn apply_reaches_each_host_by_the_ssh_target_the_caller_gave_and_stops_in_words_when_it_cannot(
+) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("setup.toml"), SETTINGS).unwrap();
     let shell = Arc::new(Recording::default());
     let setup = configured(&dir, shell.clone()).unwrap();
     let answer = setup.apply(&reports()).await;
     assert_eq!(answer["applied"], false, "{answer}");
-    assert!(answer["stopped_at"].as_str().unwrap().starts_with("bootstrap:"), "{answer}");
+    assert!(
+        answer["stopped_at"]
+            .as_str()
+            .unwrap()
+            .starts_with("bootstrap:"),
+        "{answer}"
+    );
     let seen = shell.seen.lock().unwrap().clone();
     assert!(!seen.is_empty());
-    assert!(seen.iter().all(|(_, ssh)| ssh.as_deref() == Some("rom@higara")), "{seen:?}");
-    assert!(!seen.iter().any(|(_, ssh)| ssh.as_deref() == Some("higara")), "{seen:?}");
+    assert!(
+        seen.iter()
+            .all(|(_, ssh)| ssh.as_deref() == Some("rom@higara")),
+        "{seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|(_, ssh)| ssh.as_deref() == Some("higara")),
+        "{seen:?}"
+    );
 }
 
 #[tokio::test]
 async fn verify_against_a_fleet_that_is_not_there_fails_and_rolls_the_config_back() {
     let dir = tempfile::tempdir().unwrap();
-    let own = format!("{SETTINGS}busfactory_config = \"{}\"\n", dir.path().join("busfactory.toml").display());
+    let own = format!(
+        "{SETTINGS}busfactory_config = \"{}\"\n",
+        dir.path().join("busfactory.toml").display()
+    );
     std::fs::write(dir.path().join("setup.toml"), own).unwrap();
     let setup = configured(&dir, Arc::new(Recording::default())).unwrap();
     let answer = setup.verify().await;
     assert_eq!(answer["ok"], false, "{answer}");
     assert_eq!(answer["rolled_back"], true, "{answer}");
-    assert!(answer["why"].as_str().unwrap().contains("doctor --depot failed"), "{answer}");
+    assert!(
+        answer["why"]
+            .as_str()
+            .unwrap()
+            .contains("doctor --depot failed"),
+        "{answer}"
+    );
 }

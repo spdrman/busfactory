@@ -1,4 +1,3 @@
-
 use std::collections::BTreeMap;
 
 use busfactory_depot_core::{ErrorCode, PassengerRequest};
@@ -38,7 +37,9 @@ fn j588_a_request_without_extras_serialises_as_before() {
 #[test]
 fn j588_extras_named_by_a_plain_variable_with_a_digest_pass() {
     let d = digest();
-    request(&[("APP_DIR", &d), ("_DOCS2", &d)], &[]).check().unwrap();
+    request(&[("APP_DIR", &d), ("_DOCS2", &d)], &[])
+        .check()
+        .unwrap();
 }
 
 #[test]

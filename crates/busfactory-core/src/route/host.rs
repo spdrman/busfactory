@@ -22,12 +22,12 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use super::driver_handoff::{self, Context, Decision, DriverTransfer, Party};
 use super::durable::{DurableError, Input, Run};
-use super::driver_handoff::{self, Context, Decision, Party, DriverTransfer};
-use super::sched::{Action, EventKind, Outcome, JourneyState, Status};
+use super::sched::{Action, EventKind, JourneyState, Outcome, Status};
 use super::{
-    compile, render, tail, Attempt, Ending, GateCall, GateVerdict, HostError, Report, Runtime,
-    Scope, StopHost, StopIsolation, StopOutcome, Route, REASON_BYTES,
+    compile, render, tail, Attempt, Ending, GateCall, GateVerdict, HostError, Report, Route,
+    Runtime, Scope, StopHost, StopIsolation, StopOutcome, REASON_BYTES,
 };
 use crate::driver::DriverDef;
 use crate::ids::{DriverName, ShiftId};
@@ -127,10 +127,7 @@ pub fn unhosted(wf: &Route) -> Option<String> {
     } else {
         return None;
     };
-    Some(format!(
-        "route {} uses {why}; nothing was started",
-        wf.name
-    ))
+    Some(format!("route {} uses {why}; nothing was started", wf.name))
 }
 
 /// The journey id, the route's input and the route's name of a journey in `root`, for a resume.
@@ -228,12 +225,13 @@ pub async fn run(
         .map_err(io)?;
     }
     for (stop, applied) in &grants.reconcile {
-        journey.apply(Input::Reconcile {
-            stop: stop.clone(),
-            applied: *applied,
-            by: schedule.by.clone(),
-        })
-        .map_err(says)?;
+        journey
+            .apply(Input::Reconcile {
+                stop: stop.clone(),
+                applied: *applied,
+                by: schedule.by.clone(),
+            })
+            .map_err(says)?;
     }
 
     // The stops the route scheduler holds, by key, with their place in the file.
@@ -261,12 +259,13 @@ pub async fn run(
     // which busfactory never reads, so it is one name per vendor.
     for (key, i) in &scheduled {
         let p = party(*i);
-        journey.apply(Input::SetAccount {
-            stop: key.clone(),
-            provider: p.provider,
-            account: p.account,
-        })
-        .map_err(says)?;
+        journey
+            .apply(Input::SetAccount {
+                stop: key.clone(),
+                provider: p.provider,
+                account: p.account,
+            })
+            .map_err(says)?;
     }
 
     // Summaries by every name a template may use, and what an earlier process finished.
@@ -313,10 +312,11 @@ pub async fn run(
     let started = Instant::now();
     let mut cancelled = false;
     'journey: loop {
-        journey.apply(Input::Elapsed {
-            seconds: started.elapsed().as_secs(),
-        })
-        .map_err(says)?;
+        journey
+            .apply(Input::Elapsed {
+                seconds: started.elapsed().as_secs(),
+            })
+            .map_err(says)?;
         let actions = journey.apply(Input::Advance).map_err(says)?;
         let starting: Vec<String> = actions
             .into_iter()
@@ -343,11 +343,12 @@ pub async fn run(
                         consented.insert((to.to_owned(), from.to_owned()));
                     }
                 }
-                journey.apply(Input::Approve {
-                    stop: key.clone(),
-                    by: schedule.by.clone(),
-                })
-                .map_err(says)?;
+                journey
+                    .apply(Input::Approve {
+                        stop: key.clone(),
+                        by: schedule.by.clone(),
+                    })
+                    .map_err(says)?;
                 granted = true;
             }
             if granted {
@@ -375,7 +376,12 @@ pub async fn run(
                     let prompt = prompt_for(*i, &summaries, &note);
                     let ran: Ran<'_> = Box::pin(async move {
                         stops
-                            .run_attached(&stop.driver, &stop.key, stop.attach_to.as_deref(), prompt)
+                            .run_attached(
+                                &stop.driver,
+                                &stop.key,
+                                stop.attach_to.as_deref(),
+                                prompt,
+                            )
                             .await
                     });
                     ran
@@ -434,7 +440,8 @@ pub async fn run(
                 let by = Decision::Granted { by: &schedule.by };
                 let record = driver_handoff::record(transfer, by, &shown, &id, at)
                     .map_err(|e| format!("driver_handoff {from} -> {key}: {e}"))?;
-                journey.deliver(&record, &now, vec![(from.clone(), bytes)])
+                journey
+                    .deliver(&record, &now, vec![(from.clone(), bytes)])
                     .map_err(says)?;
                 write_private(
                     dir.join(format!("driver_handoff-{id}.json")),
@@ -551,10 +558,11 @@ pub async fn run(
             attempt.failure.clone_from(&failure);
             attempts.push(attempt);
             if cancelled {
-                journey.apply(Input::Cancel {
-                    by: schedule.by.clone(),
-                })
-                .map_err(says)?;
+                journey
+                    .apply(Input::Cancel {
+                        by: schedule.by.clone(),
+                    })
+                    .map_err(says)?;
                 break 'journey;
             }
             let outcome = match &failure {
@@ -576,7 +584,8 @@ pub async fn run(
                     }
                 }
             };
-            journey.apply(Input::Report { stop: key, outcome })
+            journey
+                .apply(Input::Report { stop: key, outcome })
                 .map_err(says)?;
         }
     }

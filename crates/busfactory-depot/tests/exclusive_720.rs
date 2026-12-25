@@ -3,11 +3,11 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::commands::bus_lines;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{ServiceSpec, service_name};
+use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 

@@ -38,7 +38,10 @@ async fn rig(engine_known: bool, containers: Vec<Value>) -> (SwarmBackend, Share
         tasks: vec![running_task()],
         ..Api::default()
     }));
-    let engine: Shared = Arc::new(Mutex::new(Api { containers, ..Api::default() }));
+    let engine: Shared = Arc::new(Mutex::new(Api {
+        containers,
+        ..Api::default()
+    }));
     let manager_at = docker_api::serve(manager.clone()).await;
     let engine_at = docker_api::serve(engine.clone()).await;
     let mut backend = SwarmBackend::new(Some(manager_at), "local", "depot.enabled=true");
@@ -90,7 +93,10 @@ async fn a_bus_without_an_engine_address_says_so_and_holds_for_a_grace_before_th
     let (backend, _manager, _engine) = rig(false, Vec::new()).await;
     let held = backend.remove(SERVICE).await.unwrap_err();
     assert_eq!(held.kind, BackendErrorKind::Ambiguous, "{held}");
-    assert!(held.message.contains("stop not confirmed on the bus"), "{held}");
+    assert!(
+        held.message.contains("stop not confirmed on the bus"),
+        "{held}"
+    );
     tokio::time::advance(Duration::from_secs(60)).await;
     backend.remove(SERVICE).await.unwrap_err();
     tokio::time::advance(Duration::from_secs(70)).await;

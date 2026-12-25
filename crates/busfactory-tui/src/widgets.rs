@@ -1214,7 +1214,11 @@ pub fn status_bar(
         ),
         (
             Segment::Drivers,
-            format!("sub-drivers [{}/{}]", int(sub, "running"), int(sub, "total")),
+            format!(
+                "sub-drivers [{}/{}]",
+                int(sub, "running"),
+                int(sub, "total")
+            ),
             th.fg,
         ),
         (

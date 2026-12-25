@@ -18,7 +18,10 @@ pub(super) fn shape(plan: &Value) -> (Vec<&str>, Vec<Vec<usize>>, Vec<usize>) {
     let at = |k: &str| keys.iter().position(|x| *x == k);
     let mut next = vec![Vec::new(); keys.len()];
     let mut waits = vec![0; keys.len()];
-    for e in plan["connections"].as_array().map_or(&[][..], Vec::as_slice) {
+    for e in plan["connections"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+    {
         if !matches!(e["kind"].as_str(), Some("sequence" | "connection")) {
             continue;
         }
@@ -204,7 +207,8 @@ pub(super) fn lanes(plan: &Value) -> Vec<Vec<Vec<usize>>> {
 pub fn flow(plan: &Value, journey: Option<&Value>) -> Value {
     let stops = plan["stops"].as_array().map_or(&[][..], Vec::as_slice);
     let live = |key: &Value, field: &str| {
-        journey.and_then(|r| r["stops"].as_array())
+        journey
+            .and_then(|r| r["stops"].as_array())
             .and_then(|all| all.iter().find(|s| s["stop"] == *key))
             .map_or(Value::Null, |s| s[field].clone())
     };
@@ -264,9 +268,8 @@ pub fn place_sessions(rows: &mut [Value], plan: &Value, queue: Vec<Value>) {
             .and_then(|all| all.iter().find(|p| p["key"] == row["stop"]))
             .is_some_and(|p| p["runtime"] == "attached")
     };
-    let (mut held, mut waiting): (Vec<Value>, Vec<Value>) = queue
-        .into_iter()
-        .partition(|q| q["state"] == "running");
+    let (mut held, mut waiting): (Vec<Value>, Vec<Value>) =
+        queue.into_iter().partition(|q| q["state"] == "running");
     waiting.retain(|q| q["state"] == "queued");
     for row in rows.iter_mut().filter(|r| r["status"] == "running") {
         if !attached(row) {
@@ -292,7 +295,10 @@ pub fn plan_with_roster(text: &str, stem: &str, roster: &[crate::DriverName]) ->
     let drivers = roster
         .iter()
         .filter_map(|n| {
-            let source = DefSource { path: None, scope: Scope::Builtin };
+            let source = DefSource {
+                path: None,
+                scope: Scope::Builtin,
+            };
             let (stand_in, _) =
                 def::parse(&format!("---\nname: {n}\ndescription: {n}\n---\n"), source).ok()?;
             Some((n.clone(), stand_in))
@@ -321,7 +327,8 @@ pub fn panel(plan: &Value, journey: Option<&Value>) -> Value {
         .flat_map(|(g, lanes)| lanes.iter().flatten().map(move |&i| (i, g)))
         .collect();
     let state_of = |k: &str| {
-        journey.and_then(|r| r["stops"].as_array())
+        journey
+            .and_then(|r| r["stops"].as_array())
             .and_then(|all| all.iter().find(|s| s["stop"] == k))
             .and_then(|s| s["status"].as_str())
             .unwrap_or("-")
@@ -436,7 +443,11 @@ pub fn panel(plan: &Value, journey: Option<&Value>) -> Value {
     };
     let w = &d["widest_level"];
     let mut message = vec![
-        format!("{} stops. Per driver: {}.", d["stops"], pairs(&d["drivers"])),
+        format!(
+            "{} stops. Per driver: {}.",
+            d["stops"],
+            pairs(&d["drivers"])
+        ),
         format!(
             "Per model: {}. Per runtime: {}.",
             pairs(&d["models"]),

@@ -5,16 +5,16 @@ use std::fmt::Debug;
 use std::path::PathBuf;
 
 use busfactory_depot_core::api::{
-    ParcelInfo, ListPage, LogPage, RetryResponse, SubmitResponse, WaitResponse, BusesResponse,
+    BusesResponse, ListPage, LogPage, ParcelInfo, RetryResponse, SubmitResponse, WaitResponse,
 };
+use busfactory_depot_core::luggage::{EntryKind, LuggageManifest, ManifestEntry};
 use busfactory_depot_core::report::{
     FinalReport, LogAck, LogChunk, LogStream, PassengerManifest, Termination,
 };
-use busfactory_depot_core::luggage::{EntryKind, ManifestEntry, LuggageManifest};
 use busfactory_depot_core::{
-    Arch, ParcelPattern, TripId, TripStatus, Availability, DepotError, ErrorCode, TicketId,
-    PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus, OomEvidence, OutcomeKind, Platform, Priority,
-    ResourceRequest, BusInfo,
+    Arch, Availability, BusInfo, DepotError, ErrorCode, OomEvidence, OutcomeKind, ParcelPattern,
+    PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus, Platform, Priority,
+    ResourceRequest, TicketId, TripId, TripStatus,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;

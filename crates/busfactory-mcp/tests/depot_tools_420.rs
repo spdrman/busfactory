@@ -12,9 +12,9 @@ use busfactory_core::Redactor;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::luggage::LuggageManifest;
-use busfactory_depot_core::{TicketId, PassengerState};
+use busfactory_depot_core::report::LogStream;
+use busfactory_depot_core::{PassengerState, TicketId};
 use busfactory_mcp::{Depot, Server, DEPOT_LOG_MAX_BYTES};
 use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
@@ -63,7 +63,8 @@ fn rig_with(allow: &[&str]) -> Rig {
         stage: Box::new(move |_root| {
             let fleet = staging.clone();
             Box::pin(async move {
-                fleet.stage(&LuggageManifest::new(Vec::new()), Path::new("unused"))
+                fleet
+                    .stage(&LuggageManifest::new(Vec::new()), Path::new("unused"))
                     .await
                     .map(|s| s.digest)
             })
@@ -202,7 +203,10 @@ fn the_start_line_of_the_audit_log_says_whether_control_is_on() {
         let r = rig_with(allow);
         let lines = common::audit_lines(&r.home);
         let start = lines[0].to_string();
-        assert!(start.contains(&format!("\"depot_control\":{on}")), "{start}");
+        assert!(
+            start.contains(&format!("\"depot_control\":{on}")),
+            "{start}"
+        );
     }
 }
 
@@ -268,7 +272,10 @@ fn a_passenger_made_by_another_client_is_the_same_passenger_here() {
         .to_string();
     let listed = r.ok("depot_passengers", json!({"state": "queued", "limit": 5}));
     assert_eq!(
-        listed["passengers"][0]["id"].as_str().unwrap().parse::<TicketId>(),
+        listed["passengers"][0]["id"]
+            .as_str()
+            .unwrap()
+            .parse::<TicketId>(),
         theirs.parse::<TicketId>()
     );
     assert_eq!(
@@ -386,7 +393,10 @@ fn refusals_carry_the_stable_depot_code() {
         "invalid_argument"
     );
     assert_eq!(
-        r.code("depot_status", json!({"ticket_id": TicketId::new().to_string()})),
+        r.code(
+            "depot_status",
+            json!({"ticket_id": TicketId::new().to_string()})
+        ),
         "not_found"
     );
     let base = json!({"workspace": ".", "argv": ["true"], "profile": "lint", "image": "rust"});
@@ -405,7 +415,10 @@ fn refusals_carry_the_stable_depot_code() {
         assert_eq!(r.code("depot_submit", args), code);
     }
     r.fleet.set_unavailable(true);
-    assert_eq!(r.code("depot_passengers", json!({})), "coordinator_unavailable");
+    assert_eq!(
+        r.code("depot_passengers", json!({})),
+        "coordinator_unavailable"
+    );
 }
 
 #[test]
@@ -463,8 +476,7 @@ fn buses_can_be_filtered() {
         }))
         .unwrap()
     };
-    r.fleet
-        .set_buses(vec![bus("a", true), bus("b", false)]);
+    r.fleet.set_buses(vec![bus("a", true), bus("b", false)]);
     assert_eq!(
         r.ok("depot_buses", json!({}))["buses"]
             .as_array()
@@ -518,7 +530,13 @@ fn the_cache_list_tool_shows_the_keys_and_takes_no_arguments_697() {
             last_used_ms: 5,
             busy: false,
             destroy_started_ms: None,
-            copies: vec![CacheCopy { bus: "mars".into(), volume: "depot-keep-x".into(), bytes: 9, doomed: false, last_used_ms: 5 }],
+            copies: vec![CacheCopy {
+                bus: "mars".into(),
+                volume: "depot-keep-x".into(),
+                bytes: 9,
+                doomed: false,
+                last_used_ms: 5,
+            }],
         }],
         leftovers: Vec::new(),
         over_budget: Vec::new(),
@@ -529,9 +547,20 @@ fn the_cache_list_tool_shows_the_keys_and_takes_no_arguments_697() {
     let listed = r.ok("depot_cache_list", json!({}));
     assert_eq!(listed["keys"][0]["key"], "pr-42", "{listed}");
     assert_eq!(listed["keys"][0]["copies"][0]["bytes"], 9, "{listed}");
-    let tool = r.server.tools().into_iter().find(|t| t.name == "depot_cache_list").unwrap();
+    let tool = r
+        .server
+        .tools()
+        .into_iter()
+        .find(|t| t.name == "depot_cache_list")
+        .unwrap();
     assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
-    assert_eq!(r.raw("depot_cache_list", json!({"x": 1})).unwrap_err().code.0, -32602);
+    assert_eq!(
+        r.raw("depot_cache_list", json!({"x": 1}))
+            .unwrap_err()
+            .code
+            .0,
+        -32602
+    );
 }
 
 #[test]
@@ -683,7 +712,10 @@ fn submit_takes_a_cache_key_or_a_pr_and_the_status_shows_it_697() {
     let tools = r.server.tools();
     let submit = tools.iter().find(|t| t.name == "depot_submit").unwrap();
     for field in ["cache_key", "pr", "repo"] {
-        assert!(submit.input_schema["properties"].get(field).is_some(), "{field}");
+        assert!(
+            submit.input_schema["properties"].get(field).is_some(),
+            "{field}"
+        );
     }
     assert_eq!(submit.input_schema["properties"]["pr"]["type"], "integer");
 }
@@ -698,10 +730,16 @@ fn submit_refuses_a_bad_cache_key_or_a_pr_that_clashes_with_it_697() {
         json!({"pr": "twelve"}),
         json!({"repo": "spdrman/busfactory"}),
     ] {
-        let mut args = json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "image": "rust"});
-        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let mut args =
+            json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "image": "rust"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         let refused = r.raw("depot_submit", args);
-        assert!(refused.map_or(true, |res| res.is_error == Some(true)), "{extra}");
+        assert!(
+            refused.map_or(true, |res| res.is_error == Some(true)),
+            "{extra}"
+        );
     }
 }
 
@@ -716,7 +754,10 @@ fn submit_takes_a_cache_reset_with_a_key_697() {
     assert_eq!(status["request"]["cache_reset"], true);
     let tools = r.server.tools();
     let submit = tools.iter().find(|t| t.name == "depot_submit").unwrap();
-    assert_eq!(submit.input_schema["properties"]["cache_reset"]["type"], "boolean");
+    assert_eq!(
+        submit.input_schema["properties"]["cache_reset"]["type"],
+        "boolean"
+    );
     let refused = r.raw(
         "depot_submit",
         json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "image": "rust", "cache_reset": true}),

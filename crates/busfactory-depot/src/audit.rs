@@ -74,7 +74,11 @@ pub fn record_start(
     fleet: &str,
 ) -> Result<Entry, DepotError> {
     let started_before: bool = db
-        .query_row("SELECT EXISTS (SELECT 1 FROM audit WHERE kind = 'start')", [], |r| r.get(0))
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM audit WHERE kind = 'start')",
+            [],
+            |r| r.get(0),
+        )
         .map_err(internal)?;
     let intent: Option<serde_json::Value> = db
         .query_row(
@@ -110,7 +114,14 @@ pub fn record_start(
         }),
     };
     set_meta(db, "clean_stop", "0")?;
-    record(db, now_ms, &started.actor, &started.kind, &started.subject, started.detail.clone())?;
+    record(
+        db,
+        now_ms,
+        &started.actor,
+        &started.kind,
+        &started.subject,
+        started.detail.clone(),
+    )?;
     Ok(started)
 }
 
@@ -131,12 +142,31 @@ pub fn set_start_host(db: &Connection, host: &str) -> Result<(), DepotError> {
     .map_err(internal)
 }
 
-pub fn record_intent(db: &Connection, now_ms: u64, actor: &str, reason: &str) -> Result<(), DepotError> {
-    record(db, now_ms, actor, "restart_intent", "coordinator", serde_json::json!({ "reason": reason }))
+pub fn record_intent(
+    db: &Connection,
+    now_ms: u64,
+    actor: &str,
+    reason: &str,
+) -> Result<(), DepotError> {
+    record(
+        db,
+        now_ms,
+        actor,
+        "restart_intent",
+        "coordinator",
+        serde_json::json!({ "reason": reason }),
+    )
 }
 
 pub fn record_stop(db: &Connection, now_ms: u64, signal: &str) -> Result<(), DepotError> {
-    record(db, now_ms, "coordinator", "stop", "coordinator", serde_json::json!({ "signal": signal }))?;
+    record(
+        db,
+        now_ms,
+        "coordinator",
+        "stop",
+        "coordinator",
+        serde_json::json!({ "signal": signal }),
+    )?;
     set_meta(db, "clean_stop", "1")
 }
 
@@ -214,10 +244,24 @@ mod tests {
     #[test]
     fn an_audit_entry_keeps_who_what_which_and_its_detail() {
         let (_dir, db) = journal();
-        record(&db, 5_000, "rom", "bus_remove", "HIGARA", json!({"label_removed": true})).unwrap();
+        record(
+            &db,
+            5_000,
+            "rom",
+            "bus_remove",
+            "HIGARA",
+            json!({"label_removed": true}),
+        )
+        .unwrap();
         assert_eq!(
             since(&db, 0).unwrap(),
-            [Entry { at_ms: 5_000, actor: "rom".into(), kind: "bus_remove".into(), subject: "HIGARA".into(), detail: json!({"label_removed": true}) }]
+            [Entry {
+                at_ms: 5_000,
+                actor: "rom".into(),
+                kind: "bus_remove".into(),
+                subject: "HIGARA".into(),
+                detail: json!({"label_removed": true})
+            }]
         );
     }
 
@@ -233,10 +277,14 @@ mod tests {
     }
 
     #[test]
-    fn a_start_records_version_config_hash_fleet_and_how_the_last_run_ended_and_the_host_is_named_later() {
+    fn a_start_records_version_config_hash_fleet_and_how_the_last_run_ended_and_the_host_is_named_later(
+    ) {
         let (_dir, db) = journal();
         let first = record_start(&db, 1_000, "0.9.1", "abc123", "depot").unwrap();
-        assert_eq!((first.kind.as_str(), first.actor.as_str()), ("start", "coordinator"));
+        assert_eq!(
+            (first.kind.as_str(), first.actor.as_str()),
+            ("start", "coordinator")
+        );
         assert_eq!(first.detail["version"], "0.9.1");
         assert_eq!(first.detail["config_hash"], "abc123");
         assert_eq!(first.detail["fleet"], "depot");

@@ -25,7 +25,10 @@ fn fresh(files: &[(&str, &str)]) -> Rig {
     for (name, text) in files {
         std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
     }
-    let dirs = route::dirs(&root.path().join("project"), Some(&root.path().join("config")));
+    let dirs = route::dirs(
+        &root.path().join("project"),
+        Some(&root.path().join("config")),
+    );
     let mut app = App::new(MiniGraph::new(), || busfactory_testkit::tui::NOW);
     let keys = busfactory_tui::register(&mut app.graph, app.store.clone());
     app.keys.extend(keys);
@@ -62,8 +65,9 @@ fn all_attached_route_runs_with_only_the_fake_account() {
         let notice = r.ui.prompt.notice.clone().unwrap_or_default();
         assert!(!notice.contains("needs a lead"), "{text}: {notice:?}");
         assert!(
-            names(&sent).iter().any(|m| m
-                == "Command(Route { name: \"xl\", input: \"check it\" })"),
+            names(&sent)
+                .iter()
+                .any(|m| m == "Command(Route { name: \"xl\", input: \"check it\" })"),
             "{text}: {sent:?}"
         );
     }
@@ -87,7 +91,11 @@ fn a_route_with_one_attached_stop_still_needs_a_lead() {
     let sent = line(&mut r, "/route run mixed go");
     let notice = r.ui.prompt.notice.clone().unwrap_or_default();
     assert!(notice.contains("busfactory account add"), "{notice:?}");
-    assert!(sent.iter().all(|m| !matches!(m, Msg::Command(Command::Route { .. }))), "{sent:?}");
+    assert!(
+        sent.iter()
+            .all(|m| !matches!(m, Msg::Command(Command::Route { .. }))),
+        "{sent:?}"
+    );
 }
 
 #[test]
@@ -96,5 +104,9 @@ fn an_unknown_name_still_needs_a_lead() {
     let sent = line(&mut r, "/route run nothere go");
     let notice = r.ui.prompt.notice.clone().unwrap_or_default();
     assert!(notice.contains("busfactory account add"), "{notice:?}");
-    assert!(sent.iter().all(|m| !matches!(m, Msg::Command(Command::Route { .. }))), "{sent:?}");
+    assert!(
+        sent.iter()
+            .all(|m| !matches!(m, Msg::Command(Command::Route { .. }))),
+        "{sent:?}"
+    );
 }

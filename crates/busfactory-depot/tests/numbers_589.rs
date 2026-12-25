@@ -1,7 +1,7 @@
 #[path = "common/runner_rig.rs"]
 mod rig;
 
-use busfactory_depot_core::{ErrorCode, TicketId, PassengerRequest, PassengerState};
+use busfactory_depot_core::{ErrorCode, PassengerRequest, PassengerState, TicketId};
 use rig::{operator, request, rig, rig_with, Rig, GIB};
 
 const MIB: u64 = 1 << 20;
@@ -57,7 +57,8 @@ async fn a_new_passenger_is_told_how_far_under_its_seat_reservation_passengers_l
     let mut wanted = request("6", &[]);
     wanted.profile = Some("p".into());
     let submitted = rig.coordinator.submit(&operator(), &wanted).unwrap();
-    let expected = "passengers like this peaked at 600MiB over the last 5 runs, the request reserves 1GiB";
+    let expected =
+        "passengers like this peaked at 600MiB over the last 5 runs, the request reserves 1GiB";
     assert_eq!(submitted.hint.as_deref(), Some(expected));
     assert_eq!(
         rig.status(submitted.ticket_id).hint.as_deref(),
@@ -180,5 +181,8 @@ async fn a_fleet_that_does_not_overcommit_keeps_reserving_the_whole_limit() {
     let mut wanted = request("next", &[]);
     wanted.profile = Some("p".into());
     let submitted = rig.coordinator.submit(&operator(), &wanted).unwrap();
-    assert_eq!(rig.status(submitted.ticket_id).request.reserve_memory_bytes, None);
+    assert_eq!(
+        rig.status(submitted.ticket_id).request.reserve_memory_bytes,
+        None
+    );
 }

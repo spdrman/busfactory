@@ -1,29 +1,27 @@
-
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use busfactory_depot_core::api::{
-    ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, BusesResponse,
-    MAX_LOG_PAGE_BYTES,
-    MAX_WAIT_MS,
+    BusesResponse, ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse,
+    MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
+use busfactory_depot_core::bus::{BusLoad, DiskInfo, LoadReport};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{
     discover, parse_duration_seconds, unknown_image_alias, DepotConfig, PassengerSpec,
 };
+use busfactory_depot_core::io_attribution::IoTop;
+use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::request::{is_env_name, MAX_EXTRA_LUGGAGE};
 use busfactory_depot_core::resources::{format_bytes, format_memory, parse_bytes};
-use busfactory_depot_core::luggage::{pack, PackOptions, LuggageLimits};
-use busfactory_depot_core::io_attribution::IoTop;
-use busfactory_depot_core::bus::{DiskInfo, LoadReport, BusLoad};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
-    Arch, ParcelPattern, Blocker, DepotError, ErrorCode, TicketId, PassengerState, PassengerStatus, Placement,
-    Platform, ResourceRequest,
+    Arch, Blocker, DepotError, ErrorCode, ParcelPattern, PassengerState, PassengerStatus,
+    Placement, Platform, ResourceRequest, TicketId,
 };
 use serde::Serialize;
 
@@ -95,7 +93,12 @@ pub fn audit_line(entry: &crate::audit::Entry) -> String {
     )
 }
 
-fn show_audit(since: &str, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+fn show_audit(
+    since: &str,
+    config_path: Option<&Path>,
+    coordinator: Option<&str>,
+    json: bool,
+) -> u8 {
     let done = DepotConfig::load(discover(config_path).as_deref())
         .and_then(|config| match coordinator {
             Some(name) => config.select(name),
@@ -131,7 +134,13 @@ fn show_audit(since: &str, config_path: Option<&Path>, coordinator: Option<&str>
     }
 }
 
-fn change_bus(name: &str, standing: crate::roster::Standing, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
+fn change_bus(
+    name: &str,
+    standing: crate::roster::Standing,
+    why: &str,
+    config_path: Option<&Path>,
+    json: bool,
+) -> u8 {
     use crate::roster::Standing;
     let path = discover(config_path);
     let done = DepotConfig::load(path.as_deref()).and_then(|config| {
@@ -139,8 +148,16 @@ fn change_bus(name: &str, standing: crate::roster::Standing, why: &str, config_p
             .enable_all()
             .build()
             .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?;
-        let change = crate::roster::BusChange { standing, why: why.to_owned() };
-        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_bus(name, &change).await })?;
+        let change = crate::roster::BusChange {
+            standing,
+            why: why.to_owned(),
+        };
+        runtime.block_on(async {
+            HttpClient::connect_following(&config)
+                .await?
+                .set_bus(name, &change)
+                .await
+        })?;
         match (&path, standing) {
             (Some(file), Standing::Out) => crate::buses::remove_from_config(file, name),
             _ => Ok(false),
@@ -159,7 +176,9 @@ fn change_bus(name: &str, standing: crate::roster::Standing, why: &str, config_p
                 ),
             };
             if json {
-                say_json(&serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed }));
+                say_json(
+                    &serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed }),
+                );
             } else {
                 say(&said);
             }
@@ -169,7 +188,14 @@ fn change_bus(name: &str, standing: crate::roster::Standing, why: &str, config_p
     }
 }
 
-fn guard_update(bus: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+fn guard_update(
+    bus: &str,
+    flag: Option<&str>,
+    gpu: Option<(&str, u32)>,
+    config_path: Option<&Path>,
+    coordinator: Option<&str>,
+    json: bool,
+) -> u8 {
     let path = discover(config_path);
     let done = DepotConfig::load(path.as_deref()).and_then(|config| {
         let invalid = |message: String| DepotError::new(ErrorCode::InvalidArgument, message);
@@ -232,18 +258,41 @@ fn guard_update(bus: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config_
     }
 }
 
-fn change_role(name: &str, role: busfactory_depot_core::config::Role, why: &str, lease: Option<&str>, config_path: Option<&Path>, json: bool) -> u8 {
+fn change_role(
+    name: &str,
+    role: busfactory_depot_core::config::Role,
+    why: &str,
+    lease: Option<&str>,
+    config_path: Option<&Path>,
+    json: bool,
+) -> u8 {
     let done = DepotConfig::load(discover(config_path).as_deref()).and_then(|config| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?;
-        let change = crate::roster::RoleChange { role, why: why.to_owned() };
-        let for_seconds = lease.map(busfactory_depot_core::config::parse_duration_seconds).transpose()?;
+        let change = crate::roster::RoleChange {
+            role,
+            why: why.to_owned(),
+        };
+        let for_seconds = lease
+            .map(busfactory_depot_core::config::parse_duration_seconds)
+            .transpose()?;
         runtime.block_on(async {
             let client = HttpClient::connect_following(&config).await?;
             match for_seconds {
-                Some(for_seconds) => client.lease_role(name, &crate::role_lease::RoleLeaseChange { role, why: why.to_owned(), for_seconds }).await,
+                Some(for_seconds) => {
+                    client
+                        .lease_role(
+                            name,
+                            &crate::role_lease::RoleLeaseChange {
+                                role,
+                                why: why.to_owned(),
+                                for_seconds,
+                            },
+                        )
+                        .await
+                }
                 None => client.set_role(name, &change).await,
             }
         })
@@ -253,7 +302,10 @@ fn change_role(name: &str, role: busfactory_depot_core::config::Role, why: &str,
             if json {
                 say_json(&serde_json::json!({ "bus": name, "role": role, "why": why }));
             } else {
-                let role_name = serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+                let role_name = serde_json::to_value(role)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default();
                 match lease {
                     Some(lease) => say(&format!("{name} is a {role_name} bus for {lease}, then it goes back to the role it had")),
                     None => say(&format!("{name} is now a {role_name} bus in the roster")),
@@ -266,14 +318,32 @@ fn change_role(name: &str, role: busfactory_depot_core::config::Role, why: &str,
 }
 
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
-    if let Action::Guard(crate::cli::GuardAction::Update { bus, image, gpu_image, gpu_expect }) = &action {
-        return guard_update(bus, image.as_deref(), gpu_image.as_deref().map(|g| (g, *gpu_expect)), config, coordinator, json);
+    if let Action::Guard(crate::cli::GuardAction::Update {
+        bus,
+        image,
+        gpu_image,
+        gpu_expect,
+    }) = &action
+    {
+        return guard_update(
+            bus,
+            image.as_deref(),
+            gpu_image.as_deref().map(|g| (g, *gpu_expect)),
+            config,
+            coordinator,
+            json,
+        );
     }
     if let Action::Bus(_) | Action::Yard(_) = &action {
         use crate::cli::{BusAction, YardAction};
         use crate::roster::Standing;
         let (name, standing, why) = match &action {
-            Action::Bus(BusAction::Role { name, role, why, lease }) => return change_role(name, *role, why, lease.as_deref(), config, json),
+            Action::Bus(BusAction::Role {
+                name,
+                role,
+                why,
+                lease,
+            }) => return change_role(name, *role, why, lease.as_deref(), config, json),
             Action::Bus(BusAction::CheckIn { name, why }) => (name, Standing::In, why),
             Action::Bus(BusAction::CheckOut { name, why }) => (name, Standing::Out, why),
             Action::Yard(YardAction::Maintain { name, why }) => (name, Standing::Maintenance, why),
@@ -342,7 +412,17 @@ async fn act(
         Action::Run {
             passenger,
             cancel_on_interrupt,
-        } => return run_passenger(passenger, cancel_on_interrupt, config, client, json, sessions).await,
+        } => {
+            return run_passenger(
+                passenger,
+                cancel_on_interrupt,
+                config,
+                client,
+                json,
+                sessions,
+            )
+            .await
+        }
         Action::Submit(passenger) => {
             let pending = match register::before(&passenger, sessions) {
                 Ok(pending) => pending,
@@ -461,10 +541,7 @@ async fn act(
             if json {
                 say_json(&reply);
             } else {
-                say(&format!(
-                    "{}  trip {}",
-                    reply.ticket_id, reply.trip_number
-                ));
+                say(&format!("{}  trip {}", reply.ticket_id, reply.trip_number));
             }
         }
         Action::Passengers {
@@ -494,7 +571,10 @@ async fn act(
                 }
             }
         }
-        Action::Tune { days, seat_reservations: true } => {
+        Action::Tune {
+            days,
+            seat_reservations: true,
+        } => {
             let report = client.seat_reservations(days).await?;
             if json {
                 say_json(&report);
@@ -512,7 +592,9 @@ async fn act(
                 say(&plain(&fleet.render()));
             }
         }
-        Action::Status { passenger: Some(passenger) } => {
+        Action::Status {
+            passenger: Some(passenger),
+        } => {
             let status = client.status(passenger).await?;
             if json {
                 say_json(&status);
@@ -520,7 +602,12 @@ async fn act(
                 describe(&status);
             }
         }
-        Action::Wait { passengers, any, timeout, .. } => {
+        Action::Wait {
+            passengers,
+            any,
+            timeout,
+            ..
+        } => {
             let limit = timeout
                 .as_deref()
                 .map(parse_duration_seconds)
@@ -534,7 +621,10 @@ async fn act(
                         describe(&waited.passenger);
                     }
                     if !waited.terminal {
-                        eprintln!("depot: gave up waiting; passenger {} goes on", waited.passenger.id);
+                        eprintln!(
+                            "depot: gave up waiting; passenger {} goes on",
+                            waited.passenger.id
+                        );
                         return exit::WAIT_EXPIRED;
                     }
                     let outcome = waited.passenger.trip.outcome.as_ref();
@@ -596,10 +686,16 @@ async fn act(
             }
         }
         Action::Audit { .. } => {
-            return Err(DepotError::new(ErrorCode::NotImplemented, "audit reads the journal on the coordinator's host"))
+            return Err(DepotError::new(
+                ErrorCode::NotImplemented,
+                "audit reads the journal on the coordinator's host",
+            ))
         }
         Action::Bus(_) | Action::Yard(_) | Action::Guard(_) => {
-            return Err(DepotError::new(ErrorCode::NotImplemented, "bus commands run on the manager"))
+            return Err(DepotError::new(
+                ErrorCode::NotImplemented,
+                "bus commands run on the manager",
+            ))
         }
         Action::Cache(action) => {
             use crate::cli::CacheAction;
@@ -609,7 +705,10 @@ async fn act(
                     if let CacheAction::Status { key } = &action {
                         reply.keys.retain(|k| &k.key == key);
                         if reply.keys.is_empty() {
-                            return Err(DepotError::new(ErrorCode::NotFound, format!("no cache key {key}; nothing is held for it")));
+                            return Err(DepotError::new(
+                                ErrorCode::NotFound,
+                                format!("no cache key {key}; nothing is held for it"),
+                            ));
                         }
                     }
                     if json {
@@ -620,7 +719,13 @@ async fn act(
                         }
                     }
                 }
-                CacheAction::Drop { key, pr, repo, reason, forget_bus } => {
+                CacheAction::Drop {
+                    key,
+                    pr,
+                    repo,
+                    reason,
+                    forget_bus,
+                } => {
                     let drop = busfactory_depot_core::api::CacheDrop {
                         key: key.clone(),
                         pr: *pr,
@@ -702,7 +807,10 @@ async fn act(
         Action::Serve
         | Action::State(_)
         | Action::Config(_)
-        | Action::Tune { seat_reservations: false, .. }
+        | Action::Tune {
+            seat_reservations: false,
+            ..
+        }
         | Action::LabHost { .. }
         | Action::DiskProbe { .. }
         | Action::BackupDrill { .. }
@@ -831,14 +939,22 @@ pub async fn probe(
     let mut sample_io = false;
     let mut io_before = None;
     let started = std::time::Instant::now();
-    let sys_root = proc_root.parent().map_or_else(|| Path::new("/sys").to_path_buf(), |p| p.join("sys"));
-    let cgroup_root = proc_root.parent().map_or_else(|| PathBuf::from("/host"), |p| p.join("host")).join("cgroup");
+    let sys_root = proc_root
+        .parent()
+        .map_or_else(|| Path::new("/sys").to_path_buf(), |p| p.join("sys"));
+    let cgroup_root = proc_root
+        .parent()
+        .map_or_else(|| PathBuf::from("/host"), |p| p.join("host"))
+        .join("cgroup");
     let mut hardware = busfactory_depot_core::hardware::read(proc_root, &sys_root);
     let gpu_names = |answer: &Result<String, String>| {
         answer.as_ref().ok().map(|text| {
             busfactory_depot_core::hardware::gpu_names(text)
                 .into_iter()
-                .map(|model| busfactory_depot_core::bus::GpuCard { model: Some(model), vram_bytes: None })
+                .map(|model| busfactory_depot_core::bus::GpuCard {
+                    model: Some(model),
+                    vram_bytes: None,
+                })
                 .collect::<Vec<_>>()
         })
     };
@@ -852,10 +968,16 @@ pub async fn probe(
             if once {
                 return Err(DepotError::new(
                     ErrorCode::Internal,
-                    format!("cannot read pressure and load under {}", proc_root.display()),
+                    format!(
+                        "cannot read pressure and load under {}",
+                        proc_root.display()
+                    ),
                 ));
             }
-            eprintln!("depot probe: cannot read pressure and load under {}", proc_root.display());
+            eprintln!(
+                "depot probe: cannot read pressure and load under {}",
+                proc_root.display()
+            );
             tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
             continue;
         };
@@ -883,7 +1005,13 @@ pub async fn probe(
                 }
                 None => None,
             };
-            let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu, hardware: Some(hardware), io_top: None };
+            let report = LoadReport {
+                load,
+                mem_available_bytes: read_mem_available(proc_root),
+                gpu,
+                hardware: Some(hardware),
+                io_top: None,
+            };
             return client.send_report(bus, &report).await.map(|_| 0);
         }
         let io_top = if sample_io {
@@ -893,14 +1021,23 @@ pub async fn probe(
                 &sys_root,
                 &cgroup_root,
             );
-            let top = io_before.as_ref().zip(after.as_ref()).and_then(|(b, a)| IoTop::between(b, a));
+            let top = io_before
+                .as_ref()
+                .zip(after.as_ref())
+                .and_then(|(b, a)| IoTop::between(b, a));
             io_before = after;
             top
         } else {
             io_before = None;
             None
         };
-        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: None, hardware: Some(hardware.clone()), io_top };
+        let report = LoadReport {
+            load,
+            mem_available_bytes: read_mem_available(proc_root),
+            gpu: None,
+            hardware: Some(hardware.clone()),
+            io_top,
+        };
         sample_io = match client.send_report(bus, &report).await {
             Ok(asked) => asked,
             Err(e) => {
@@ -965,20 +1102,39 @@ pub fn cache_lines(status: &busfactory_depot_core::api::CacheStatus) -> Vec<Stri
     for key in &status.keys {
         let pr = key.pr.map_or(String::new(), |pr| format!("  PR #{pr}"));
         let busy = if key.busy { "  busy" } else { "" };
-        lines.push(format!("{}{pr}  {}  generation {}{busy}", plain(&key.key), key.state, key.generation));
+        lines.push(format!(
+            "{}{pr}  {}  generation {}{busy}",
+            plain(&key.key),
+            key.state,
+            key.generation
+        ));
         for copy in &key.copies {
             let doomed = if copy.doomed { "  going" } else { "" };
-            lines.push(format!("    {}  {}  {}{doomed}", plain(&copy.bus), plain(&copy.volume), format_bytes(copy.bytes)));
+            lines.push(format!(
+                "    {}  {}  {}{doomed}",
+                plain(&copy.bus),
+                plain(&copy.volume),
+                format_bytes(copy.bytes)
+            ));
         }
     }
     if status.keys.is_empty() {
         lines.push("no cache keys".to_string());
     }
     for left in &status.leftovers {
-        lines.push(format!("leftover: {} on {} has no key", plain(&left.volume), plain(&left.bus)));
+        lines.push(format!(
+            "leftover: {} on {} has no key",
+            plain(&left.volume),
+            plain(&left.bus)
+        ));
     }
     for over in &status.over_budget {
-        lines.push(format!("over budget: {} holds {} of {}", plain(&over.bus), format_bytes(over.bytes), format_bytes(over.max_bytes)));
+        lines.push(format!(
+            "over budget: {} holds {} of {}",
+            plain(&over.bus),
+            format_bytes(over.bytes),
+            format_bytes(over.max_bytes)
+        ));
     }
     lines
 }
@@ -988,26 +1144,26 @@ fn placement_lines(placement: &Placement) -> Vec<String> {
         .buses
         .iter()
         .map(|bus| {
-        let why = if bus.blockers.is_empty() {
-            "has room now".to_string()
-        } else {
-            bus.blockers
-                .iter()
-                .map(blocker)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let scored = bus.score.map_or_else(String::new, |s| {
-            let mut parts = vec![format!("room {}", s.room_permille)];
-            parts.extend(s.io_pct.map(|p| format!("io {p}%")));
-            parts.extend(match (s.cpu_busy_pct, s.cpu_pct) {
-                (Some(busy), Some(p)) => Some(format!("cpu {busy}% busy, pressure {p}%")),
-                (None, Some(p)) => Some(format!("cpu pressure {p}%")),
-                _ => None,
+            let why = if bus.blockers.is_empty() {
+                "has room now".to_string()
+            } else {
+                bus.blockers
+                    .iter()
+                    .map(blocker)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let scored = bus.score.map_or_else(String::new, |s| {
+                let mut parts = vec![format!("room {}", s.room_permille)];
+                parts.extend(s.io_pct.map(|p| format!("io {p}%")));
+                parts.extend(match (s.cpu_busy_pct, s.cpu_pct) {
+                    (Some(busy), Some(p)) => Some(format!("cpu {busy}% busy, pressure {p}%")),
+                    (None, Some(p)) => Some(format!("cpu pressure {p}%")),
+                    _ => None,
+                });
+                format!(" (score {}: {})", s.total_permille, parts.join(", "))
             });
-            format!(" (score {}: {})", s.total_permille, parts.join(", "))
-        });
-        format!("bus     {}: {why}{scored}", plain(&bus.bus))
+            format!("bus     {}: {why}{scored}", plain(&bus.bus))
         })
         .collect()
 }
@@ -1062,12 +1218,14 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
             passenger.state.as_str(),
             plain(&passenger.principal),
             plain(
-                &passenger.trip
+                &passenger
+                    .trip
                     .outcome
                     .as_ref()
                     .map_or_else(String::new, |o| o.summary())
             ),
-            passenger.trip
+            passenger
+                .trip
                 .peak_memory_bytes
                 .map_or_else(|| "-".into(), format_bytes),
             passenger.trip.cache_start.map_or("-", |s| s.as_str()),
@@ -1099,7 +1257,10 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     if let Some(reason) = &passenger.reason {
         say(&format!("reason   {}", plain(reason)));
     }
-    say(&format!("command  {}", plain(&passenger.request.argv.join(" "))));
+    say(&format!(
+        "command  {}",
+        plain(&passenger.request.argv.join(" "))
+    ));
     say(&format!("wants    {}", size(&passenger.request.resources)));
     say(&format!("trip  {}", passenger.trip.number));
     if let Some(peak) = passenger.trip.peak_memory_bytes {
@@ -1274,9 +1435,9 @@ async fn send(
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &passenger.env {
-        let (key, value) = pair.split_once('=').ok_or_else(|| {
-            DepotError::new(ErrorCode::InvalidArgument, "--env takes KEY=VALUE")
-        })?;
+        let (key, value) = pair
+            .split_once('=')
+            .ok_or_else(|| DepotError::new(ErrorCode::InvalidArgument, "--env takes KEY=VALUE"))?;
         env.insert(key.to_string(), value.to_string());
     }
     let here = std::env::current_dir()
@@ -1331,7 +1492,8 @@ async fn send(
     let branch = root
         .as_deref()
         .filter(|_| {
-            passenger.profile
+            passenger
+                .profile
                 .as_deref()
                 .and_then(|name| config.profile(name).ok())
                 .is_some_and(|p| p.cache_key.as_deref() == Some("branch"))
@@ -1353,7 +1515,9 @@ async fn send(
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default()
             });
-            Some(busfactory_depot_core::request::branch_key(&repo_id, &branch))
+            Some(busfactory_depot_core::request::branch_key(
+                &repo_id, &branch,
+            ))
         });
     let spec = PassengerSpec {
         argv: passenger.argv,
@@ -1389,15 +1553,17 @@ async fn send(
         driver: passenger.driver,
         ..PassengerSpec::default()
     };
-    let known = config.with_fleet_images(spec.profile.as_deref(), any, client).await;
+    let known = config
+        .with_fleet_images(spec.profile.as_deref(), any, client)
+        .await;
     let mut request = if any {
         known.any_arch(spec)?
     } else {
         known.request(spec)?
     };
     if let Ok(fleet) = client.images().await {
-        let wanted = std::iter::once(&request.image)
-            .chain(request.alternatives.iter().map(|a| &a.image));
+        let wanted =
+            std::iter::once(&request.image).chain(request.alternatives.iter().map(|a| &a.image));
         for image in wanted {
             if !fleet.images.contains_key(image) {
                 return Err(unknown_image_alias(image, &fleet.images));

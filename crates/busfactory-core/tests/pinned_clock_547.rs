@@ -22,7 +22,13 @@ fn a_pinned_clock_gives_every_journal_record_the_same_time() {
     let plan = compile(&wf, ONE, &drivers, &Redactor::new()).unwrap();
     let root = tempfile::tempdir().unwrap();
     let mut journey = Run::create(root.path(), &plan).unwrap();
-    journey.apply(Input::SetAccount { stop: "a".into(), provider: "anthropic".into(), account: "main".into() }).unwrap();
+    journey
+        .apply(Input::SetAccount {
+            stop: "a".into(),
+            provider: "anthropic".into(),
+            account: "main".into(),
+        })
+        .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5));
     journey.apply(Input::Advance).unwrap();
     let seen = peek(root.path(), journey.journey_id()).unwrap();

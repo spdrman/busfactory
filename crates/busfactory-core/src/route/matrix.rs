@@ -131,7 +131,8 @@ pub fn routing(
         let Some(attempt) = attempts.get_mut(&key).and_then(|all| all.get_mut(i)) else {
             continue;
         };
-        attempt.report = crate::attach::pick_report(&mut unclaimed, route, &key, &attempt.driver).cloned();
+        attempt.report =
+            crate::attach::pick_report(&mut unclaimed, route, &key, &attempt.driver).cloned();
     }
 
     let keys = shape(plan).0;
@@ -159,8 +160,16 @@ pub fn routing(
                     let calls = report.and_then(|r| r["tool_calls"].as_u64());
                     let tokens = report.map(|r| &r["tokens"]);
                     cell.tool_calls = add(first, cell.tool_calls, calls);
-                    cell.input_tokens = add(first, cell.input_tokens, tokens.and_then(|t| t["input"].as_u64()));
-                    cell.output_tokens = add(first, cell.output_tokens, tokens.and_then(|t| t["output"].as_u64()));
+                    cell.input_tokens = add(
+                        first,
+                        cell.input_tokens,
+                        tokens.and_then(|t| t["input"].as_u64()),
+                    );
+                    cell.output_tokens = add(
+                        first,
+                        cell.output_tokens,
+                        tokens.and_then(|t| t["output"].as_u64()),
+                    );
                 }
                 if let Some(end) = a.ended {
                     cell.finished += 1;
@@ -204,7 +213,10 @@ pub fn routing(
         })
         .collect();
     Matrix {
-        name: plan["route"]["name"].as_str().unwrap_or_default().to_owned(),
+        name: plan["route"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         state: serde_json::to_value(peek.route_scheduler.state())
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
@@ -230,7 +242,9 @@ fn telemetry(cell: &Cell) -> String {
     }
     let calls = cell
         .tool_calls
-        .map_or("tool calls not reported".to_owned(), |n| format!("tool calls {n}"));
+        .map_or("tool calls not reported".to_owned(), |n| {
+            format!("tool calls {n}")
+        });
     let tokens = match (cell.input_tokens, cell.output_tokens) {
         (None, None) => "tokens not reported".to_owned(),
         (i, o) => format!(
@@ -298,7 +312,8 @@ impl Matrix {
                                 sum.attached = true;
                                 sum.tool_calls = add(first, sum.tool_calls, cell.tool_calls);
                                 sum.input_tokens = add(first, sum.input_tokens, cell.input_tokens);
-                                sum.output_tokens = add(first, sum.output_tokens, cell.output_tokens);
+                                sum.output_tokens =
+                                    add(first, sum.output_tokens, cell.output_tokens);
                             }
                         }
                     }

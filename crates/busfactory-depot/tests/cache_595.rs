@@ -12,7 +12,7 @@ use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, Profile};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TripId, TicketId, PassengerRequest, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, ResourceRequest, TicketId, TripId};
 use docker_api::{bus, Api, Shared};
 use serde_json::json;
 
@@ -63,10 +63,10 @@ fn fleet(bus_url: Option<&str>) -> Fleet {
             reserve_memory: None,
             requires: Vec::new(),
             gpus: 0,
-        retries: 0,
-        cache_key: None,
-        platform: None,
-        disk_use: Default::default(),
+            retries: 0,
+            cache_key: None,
+            platform: None,
+            disk_use: Default::default(),
             disk: None,
             caches: vec!["cargo-registry".into(), "sccache".into()],
         },
@@ -201,6 +201,9 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
     assert_eq!(mounts[0]["Source"], "depot-cache-local-alice-sccache");
     assert_eq!(mounts[0]["Target"], "/home/depot/.sccache");
     assert_eq!(mounts[0]["ReadOnly"], false);
-    assert_eq!(mounts[0]["VolumeOptions"]["Labels"]["depot.managed"], "true");
+    assert_eq!(
+        mounts[0]["VolumeOptions"]["Labels"]["depot.managed"],
+        "true"
+    );
     assert_eq!(mounts[0]["VolumeOptions"]["Labels"]["depot.fleet"], "local");
 }

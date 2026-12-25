@@ -22,14 +22,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::bus::{Arch, Availability, BusInfo, Platform};
 use crate::config::{DepotConfig, Image};
-use crate::id::{TripId, TicketId};
+use crate::id::{TicketId, TripId};
 use crate::passenger::{PassengerStatus, Placement};
 use crate::report::LogChunk;
 use crate::request::PassengerRequest;
 use crate::resources::ResourceRequest;
 use crate::state::PassengerState;
-use crate::bus::{Arch, Availability, Platform, BusInfo};
 
 pub const API_VERSION: &str = "v1";
 pub const REPORT_FIELDS: [&str; 4] = ["slow_pass", "io_top", "reapable", "peak_anon_bytes"];
@@ -108,9 +108,16 @@ pub struct WaitManyResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PassengerEvent {
-    State { passenger: Box<PassengerStatus> },
-    Log { passenger: TicketId, chunk: LogChunk },
-    End { passenger: TicketId },
+    State {
+        passenger: Box<PassengerStatus>,
+    },
+    Log {
+        passenger: TicketId,
+        chunk: LogChunk,
+    },
+    End {
+        passenger: TicketId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -219,7 +226,11 @@ impl CacheChain {
         format!(
             "cache key {} ({}) has {} waiting passenger(s), the oldest for {}",
             self.cache_key,
-            self.arches.iter().map(|a| a.as_str()).collect::<Vec<_>>().join(", "),
+            self.arches
+                .iter()
+                .map(|a| a.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             self.waiting,
             span(self.oldest_wait_ms)
         )
@@ -283,8 +294,7 @@ impl QueueResponse {
             cache_chains.push(chain);
         }
         cache_chains.sort_by(|a, b| {
-            (&a.cache_key, &a.principal, &a.arches)
-                .cmp(&(&b.cache_key, &b.principal, &b.arches))
+            (&a.cache_key, &a.principal, &a.arches).cmp(&(&b.cache_key, &b.principal, &b.arches))
         });
         let timeout = config.limits.queue_timeout_seconds;
         let startable = if queued.is_empty() {
@@ -508,7 +518,11 @@ impl FleetStatus {
                 self.oldest_pending_age_ms
                     .map_or_else(|| "none".to_string(), span)
             ),
-            timed("queue wait", &self.queue_wait_ms_hour, &self.queue_wait_ms_day),
+            timed(
+                "queue wait",
+                &self.queue_wait_ms_hour,
+                &self.queue_wait_ms_day,
+            ),
             timed("run time", &self.run_time_ms_hour, &self.run_time_ms_day),
             format!(
                 "cancelled before start (24h) {}",
@@ -550,7 +564,10 @@ impl FleetStatus {
     pub fn prometheus(&self) -> String {
         let mut out = Vec::new();
         for (state, n) in &self.queue {
-            out.push(format!("depot_queue_passengers{{state=\"{}\"}} {n}", label(state)));
+            out.push(format!(
+                "depot_queue_passengers{{state=\"{}\"}} {n}",
+                label(state)
+            ));
         }
         if let Some(age) = self.oldest_pending_age_ms {
             out.push(format!("depot_oldest_pending_age_seconds {}", age / 1000));
@@ -574,7 +591,10 @@ impl FleetStatus {
         ));
         out.push(format!("depot_stuck_removals {}", self.stuck_removals));
         if let Some(ms) = self.pass_duration_ms {
-            out.push(format!("depot_pass_duration_seconds {}", ms as f64 / 1000.0));
+            out.push(format!(
+                "depot_pass_duration_seconds {}",
+                ms as f64 / 1000.0
+            ));
         }
         for (quantile, percent) in [
             ("0.5", self.memory_peak_percent_of_reserved_day.p50),

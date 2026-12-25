@@ -3,11 +3,11 @@ mod rig;
 
 use std::time::Duration;
 
-use busfactory_depot::commands::{probe, bus_lines};
+use busfactory_depot::commands::{bus_lines, probe};
+use busfactory_depot_core::bus::{BusLoad, LoadReport};
 use busfactory_depot_core::clock::Clock;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::io_attribution::{IoTop, IoUser};
-use busfactory_depot_core::bus::{LoadReport, BusLoad};
 use rig::{rig, rig_with, Rig};
 
 const MIN: u64 = 60_000;
@@ -124,7 +124,10 @@ async fn issue_735_a_bus_that_stops_reporting_mid_plateau_gets_an_end_entry_sayi
     assert_eq!(found[1]["state"], "ended");
     assert_eq!(found[1]["reason"], "reports_stopped");
     assert_eq!(found[1]["ended_ms"], last_report);
-    assert_eq!(found[1]["io_top"]["users"][0]["name"], "system.slice/docker-ab12cd34ef56.scope");
+    assert_eq!(
+        found[1]["io_top"]["users"][0]["name"],
+        "system.slice/docker-ab12cd34ef56.scope"
+    );
     assert!(!rig.coordinator.sampling_io("w1"));
 }
 
@@ -166,10 +169,11 @@ async fn issue_735_a_bus_back_after_silence_needs_a_whole_new_plateau() {
 #[tokio::test]
 async fn issue_735_the_thresholds_come_from_the_fleet_settings() {
     let rig = rig_with(|config, _| {
-        config.fleet =
-            DepotConfig::parse("[fleet]\nio_attribution_percent = 50\nio_attribution_minutes = 1\n")
-                .unwrap()
-                .fleet;
+        config.fleet = DepotConfig::parse(
+            "[fleet]\nio_attribution_percent = 50\nio_attribution_minutes = 1\n",
+        )
+        .unwrap()
+        .fleet;
     })
     .await;
     rig.tick().await;
@@ -266,7 +270,10 @@ async fn issue_735_the_slow_pass_warning_names_the_top_io_users_of_a_bus_under_a
     rig.coordinator.report_io_top("w1", top(Some(writer())));
     rig.tick().await;
     let line = rig.coordinator.queue().await.unwrap().slow_passes.unwrap();
-    assert!(line.contains("io 42.0 MB/s, top: system.slice/docker-ab12cd34ef56.scope"), "{line}");
+    assert!(
+        line.contains("io 42.0 MB/s, top: system.slice/docker-ab12cd34ef56.scope"),
+        "{line}"
+    );
 }
 
 #[tokio::test]

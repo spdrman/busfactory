@@ -8,7 +8,7 @@ use busfactory_depot_core::backend::{service_name, TaskState};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 
@@ -69,7 +69,10 @@ fn request(key: &str) -> PassengerRequest {
 
 impl Fleet {
     fn submit(&self, key: &str) -> TicketId {
-        self.coordinator.submit(&alice(), &request(key)).unwrap().ticket_id
+        self.coordinator
+            .submit(&alice(), &request(key))
+            .unwrap()
+            .ticket_id
     }
 
     fn state(&self, passenger: TicketId) -> PassengerState {

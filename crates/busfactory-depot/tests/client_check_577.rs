@@ -3,13 +3,13 @@ use std::time::Duration;
 
 use busfactory_depot::connect::Check;
 use busfactory_depot::executor::ClientCheck;
+use busfactory_depot_core::api::ListQuery;
+use busfactory_depot_core::bus::{Arch, Availability, BusInfo, Platform};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::defaults::ImageAlias;
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::api::ListQuery;
 use busfactory_depot_core::state::PassengerState;
-use busfactory_depot_core::bus::{Arch, Availability, Platform, BusInfo};
 use busfactory_depot_core::ResourceRequest;
 
 const CONFIG: &str = r#"
@@ -26,7 +26,10 @@ fn bus(id: &str, host: &str, arch: Arch, eligible: bool, availability: Availabil
         platform: Platform { arch },
         eligible,
         availability,
-        total: ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 << 30 },
+        total: ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 << 30,
+        },
         ineligible_reasons: Vec::new(),
         reserved: None,
         observed_at_ms: 0,
@@ -47,13 +50,24 @@ fn bus(id: &str, host: &str, arch: Arch, eligible: bool, availability: Availabil
 }
 
 fn images() -> std::collections::BTreeMap<String, ImageAlias> {
-    std::collections::BTreeMap::from([("lab-arm64".to_owned(), ImageAlias { arch: Arch::Arm64, build_on: Arch::Arm64, dockerfile: "Dockerfile".into() })])
+    std::collections::BTreeMap::from([(
+        "lab-arm64".to_owned(),
+        ImageAlias {
+            arch: Arch::Arm64,
+            build_on: Arch::Arm64,
+            dockerfile: "Dockerfile".into(),
+        },
+    )])
 }
 
 fn check(dir: &tempfile::TempDir, fake: Arc<FakeClient>) -> ClientCheck {
     let path = dir.path().join("depot.toml");
     std::fs::write(&path, CONFIG).unwrap();
-    ClientCheck { config: path, images: images(), connect: Box::new(move |_| Ok(fake.clone() as Arc<dyn DepotClient>)) }
+    ClientCheck {
+        config: path,
+        images: images(),
+        connect: Box::new(move |_| Ok(fake.clone() as Arc<dyn DepotClient>)),
+    }
 }
 
 fn fake() -> Arc<FakeClient> {
@@ -72,11 +86,18 @@ fn fake() -> Arc<FakeClient> {
 async fn the_buses_it_offers_are_the_ready_eligible_ones_with_their_architecture() {
     let dir = tempfile::tempdir().unwrap();
     let got = check(&dir, fake()).buses().await.unwrap();
-    assert_eq!(got, [("bus-a".to_owned(), Arch::Arm64), ("bus-b".to_owned(), Arch::Arm64)]);
+    assert_eq!(
+        got,
+        [
+            ("bus-a".to_owned(), Arch::Arm64),
+            ("bus-b".to_owned(), Arch::Arm64)
+        ]
+    );
 }
 
 #[tokio::test]
-async fn a_throw_away_passenger_is_submitted_on_the_approved_image_and_the_answer_is_the_bus_it_ran_on() {
+async fn a_throw_away_passenger_is_submitted_on_the_approved_image_and_the_answer_is_the_bus_it_ran_on(
+) {
     let dir = tempfile::tempdir().unwrap();
     let fake = fake();
     let runner = fake.clone();
@@ -86,7 +107,13 @@ async fn a_throw_away_passenger_is_submitted_on_the_approved_image_and_the_answe
             if let Some(passenger) = page.passengers.first() {
                 let id = passenger.id;
                 runner.set_bus(id, "w2").unwrap();
-                for next in [PassengerState::Submitted, PassengerState::Starting, PassengerState::Running, PassengerState::Collecting, PassengerState::Succeeded] {
+                for next in [
+                    PassengerState::Submitted,
+                    PassengerState::Starting,
+                    PassengerState::Running,
+                    PassengerState::Collecting,
+                    PassengerState::Succeeded,
+                ] {
                     runner.set_state(id, next, None).unwrap();
                 }
                 return id;
@@ -94,7 +121,10 @@ async fn a_throw_away_passenger_is_submitted_on_the_approved_image_and_the_answe
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     });
-    let bus = check(&dir, fake.clone()).probe(Arch::Arm64, "connect-test-1").await.unwrap();
+    let bus = check(&dir, fake.clone())
+        .probe(Arch::Arm64, "connect-test-1")
+        .await
+        .unwrap();
     assert_eq!(bus, "bus-b");
     let id = finisher.await.unwrap();
     let sent = fake.status(id).await.unwrap().request;
@@ -108,9 +138,17 @@ async fn a_throw_away_passenger_is_submitted_on_the_approved_image_and_the_answe
 async fn an_architecture_with_no_approved_image_is_said_in_words_and_nothing_is_submitted() {
     let dir = tempfile::tempdir().unwrap();
     let fake = fake();
-    let why = check(&dir, fake.clone()).probe(Arch::Amd64, "k").await.unwrap_err();
+    let why = check(&dir, fake.clone())
+        .probe(Arch::Amd64, "k")
+        .await
+        .unwrap_err();
     assert!(why.contains("amd64"), "{why}");
-    assert!(fake.list(&ListQuery::default()).await.unwrap().passengers.is_empty());
+    assert!(fake
+        .list(&ListQuery::default())
+        .await
+        .unwrap()
+        .passengers
+        .is_empty());
 }
 
 #[tokio::test]
@@ -123,7 +161,9 @@ async fn a_passenger_that_does_not_succeed_is_an_error_naming_how_it_ended() {
             let page = runner.list(&ListQuery::default()).await.unwrap();
             if let Some(passenger) = page.passengers.first() {
                 runner.cancel(passenger.id).await.unwrap();
-                runner.set_state(passenger.id, PassengerState::Cancelled, None).unwrap();
+                runner
+                    .set_state(passenger.id, PassengerState::Cancelled, None)
+                    .unwrap();
                 return;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -148,7 +188,12 @@ async fn a_coordinator_that_cannot_be_connected_to_is_an_error_not_a_panic() {
     let broken = ClientCheck {
         config: path,
         images: images(),
-        connect: Box::new(|_| Err(busfactory_depot_core::DepotError::new(busfactory_depot_core::ErrorCode::ManagerUnavailable, "no route"))),
+        connect: Box::new(|_| {
+            Err(busfactory_depot_core::DepotError::new(
+                busfactory_depot_core::ErrorCode::ManagerUnavailable,
+                "no route",
+            ))
+        }),
     };
     assert!(broken.buses().await.unwrap_err().contains("no route"));
 }
@@ -168,8 +213,16 @@ async fn passengers_that_together_fill_the_fleet_reach_every_bus_of_the_architec
             let page = runner.list(&ListQuery::default()).await.unwrap();
             if page.passengers.len() >= 8 {
                 for (n, passenger) in page.passengers.iter().enumerate() {
-                    runner.set_bus(passenger.id, if n % 2 == 0 { "w1" } else { "w2" }).unwrap();
-                    for next in [PassengerState::Submitted, PassengerState::Starting, PassengerState::Running, PassengerState::Collecting, PassengerState::Succeeded] {
+                    runner
+                        .set_bus(passenger.id, if n % 2 == 0 { "w1" } else { "w2" })
+                        .unwrap();
+                    for next in [
+                        PassengerState::Submitted,
+                        PassengerState::Starting,
+                        PassengerState::Running,
+                        PassengerState::Collecting,
+                        PassengerState::Succeeded,
+                    ] {
                         runner.set_state(passenger.id, next, None).unwrap();
                     }
                     done += 1;
@@ -180,13 +233,19 @@ async fn passengers_that_together_fill_the_fleet_reach_every_bus_of_the_architec
         }
     });
     let buses = ["bus-a".to_owned(), "bus-b".to_owned()];
-    let (seen, why) = check(&dir, fake.clone()).spread(Arch::Arm64, &buses, "spread").await;
+    let (seen, why) = check(&dir, fake.clone())
+        .spread(Arch::Arm64, &buses, "spread")
+        .await;
     assert_eq!(why, "");
     assert_eq!(seen.into_iter().collect::<Vec<_>>(), buses);
     assert_eq!(finisher.await.unwrap(), 8);
     let sent: Vec<_> = fake.list(&ListQuery::default()).await.unwrap().passengers;
-    assert!(sent.iter().all(|j| j.request.argv == ["sleep", "15"] && j.request.resources.nano_cpus == 1_000_000_000));
-    assert!(sent.iter().all(|j| j.request.idempotency_key.starts_with("spread-")));
+    assert!(sent.iter().all(
+        |j| j.request.argv == ["sleep", "15"] && j.request.resources.nano_cpus == 1_000_000_000
+    ));
+    assert!(sent
+        .iter()
+        .all(|j| j.request.idempotency_key.starts_with("spread-")));
 }
 
 #[tokio::test]
@@ -195,10 +254,20 @@ async fn a_fleet_with_no_room_beside_its_guards_says_so_and_submits_nothing() {
     let fake = fake();
     let mut tight = bus("w1", "bus-a", Arch::Arm64, true, Availability::Ready);
     tight.total.nano_cpus = 1_000_000_000;
-    tight.reserved = Some(ResourceRequest { nano_cpus: 950_000_000, memory_bytes: 0 });
+    tight.reserved = Some(ResourceRequest {
+        nano_cpus: 950_000_000,
+        memory_bytes: 0,
+    });
     fake.set_buses(vec![tight]);
-    let (seen, why) = check(&dir, fake.clone()).spread(Arch::Arm64, &["bus-a".to_owned()], "k").await;
+    let (seen, why) = check(&dir, fake.clone())
+        .spread(Arch::Arm64, &["bus-a".to_owned()], "k")
+        .await;
     assert!(seen.is_empty());
     assert!(why.contains("0.1 CPU"), "{why}");
-    assert!(fake.list(&ListQuery::default()).await.unwrap().passengers.is_empty());
+    assert!(fake
+        .list(&ListQuery::default())
+        .await
+        .unwrap()
+        .passengers
+        .is_empty());
 }

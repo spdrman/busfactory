@@ -13,11 +13,11 @@ use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::{
-    Arch, TripStatus, Availability, DepotError, ErrorCode, PassengerState, PassengerStatus, Platform,
-    ResourceRequest, BusInfo,
+    Arch, Availability, BusInfo, DepotError, ErrorCode, PassengerState, PassengerStatus, Platform,
+    ResourceRequest, TripStatus,
 };
 use busfactory_tui::app::{terminal_events, CtrlC};
-use busfactory_tui::depot::{fetch, spawn, Depot, Effect, DepotView, Update};
+use busfactory_tui::depot::{fetch, spawn, Depot, DepotView, Effect, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
@@ -342,9 +342,10 @@ fn filter_sort_and_show_change_the_table_and_the_selection_follows_the_passenger
 
     // A refresh that adds a newer passenger does not move the selection onto it.
     let mut newer = fleet();
-    newer
-        .passengers
-        .insert(0, passenger(9, PassengerState::Queued, &["true"], None, None));
+    newer.passengers.insert(
+        0,
+        passenger(9, PassengerState::Queued, &["true"], None, None),
+    );
     d.apply(Update::Fleet(Ok(newer)));
     assert_eq!(d.selected(), Some(chosen));
 
@@ -498,12 +499,18 @@ fn an_ineligible_bus_shows_why_next_to_the_word_and_a_degraded_fleet_shows_in_th
     let mut p = fleet();
     p.buses.buses[1].eligible = false;
     p.buses.buses[1].ineligible_reasons = vec!["no bus label depot.enabled=true".into()];
-    p.buses.degraded = vec![busfactory_depot_core::fleet_watch::Degraded { hostname: "nas".into(), why: vec!["no bus label depot.enabled=true".into()] }];
+    p.buses.degraded = vec![busfactory_depot_core::fleet_watch::Degraded {
+        hostname: "nas".into(),
+        why: vec!["no bus label depot.enabled=true".into()],
+    }];
     show(&mut r, p);
     let text = r.text();
     assert!(text.contains("FLEET DEGRADED"), "{text}");
     assert!(text.contains("nas"), "{text}");
-    let row = text.lines().find(|l| l.contains("nas") && l.contains("ineligible")).expect("a row for nas");
+    let row = text
+        .lines()
+        .find(|l| l.contains("nas") && l.contains("ineligible"))
+        .expect("a row for nas");
     assert!(row.contains("no bus label"), "{row}");
 }
 

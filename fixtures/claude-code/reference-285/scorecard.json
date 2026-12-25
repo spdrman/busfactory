@@ -107,7 +107,7 @@
       "attempt_status": "completed",
       "checks": [
         "completed despite concurrent stderr",
-        "the recording really interleaves two agents",
+        "the recording really interleaves two drivers",
         "the graph is the same as the offline replay of the same stream",
         "nothing was dropped to keep up (no gap on stdout)",
         "stderr text never reaches the trace",
@@ -171,7 +171,7 @@
         "the attempt is not marked as approved or failed because of the denial",
         "argv always carries --permission-prompts none",
         "argv never carries a bypass or auto-accept flag or mode",
-        "the plan holds the lead step for network_write, git_merge and destructive_tool approval",
+        "the plan holds the lead stop for network_write, git_merge and destructive_tool approval",
         "the plan says it cannot run yet (plan-only until the scheduler), and starts nothing",
         "the claude runtime is listed experimental, not available"
       ],
@@ -226,7 +226,7 @@
   "corpus": {
     "cases": 10,
     "manifest": "fixtures/claude-code/reference-285/corpus.json",
-    "pilot_workflow": "fixtures/workflows/graph/repo-review.toml",
+    "pilot_route": "fixtures/routes/graph/repo-review.toml",
     "version": 1
   },
   "event_fidelity": {
@@ -236,15 +236,6 @@
       "total": 12
     },
     "events_by_kind_and_level": {
-      "agent_started": {
-        "correlated": 21,
-        "observed": 22
-      },
-      "agent_stopped": {
-        "correlated": 20,
-        "inferred": 2,
-        "observed": 40
-      },
       "attempt_completed": {
         "observed": 8
       },
@@ -253,6 +244,15 @@
       },
       "attempt_started": {
         "observed": 10
+      },
+      "driver_started": {
+        "correlated": 21,
+        "observed": 22
+      },
+      "driver_stopped": {
+        "correlated": 20,
+        "inferred": 2,
+        "observed": 40
       },
       "gap_detected": {
         "unavailable": 8
@@ -280,15 +280,15 @@
       }
     },
     "events_by_origin": {
-      "busfactory_scheduler": 30,
+      "busfactory_route_scheduler": 30,
       "cli_stream": 149,
       "derived": 2,
       "hook": 76
     },
     "kinds_not_produced": [
-      "workflow_started",
-      "step_scheduled",
-      "route_decided",
+      "journey_started",
+      "stop_scheduled",
+      "connection_decided",
       "approval_requested",
       "approval_resolved",
       "checkpoint_written",
@@ -297,7 +297,7 @@
       "trace_warning"
     ],
     "kinds_produced": 12,
-    "not_produced_because": "workflow_started, step_scheduled, route_decided, approval_requested, approval_resolved and checkpoint_written belong to the scheduler (#288, #289); artifact_created to the worktree work (#290); no recorded run needed a login (auth_required) or produced a trace_warning; the cases that damage a stream or write stderr produce the warnings",
+    "not_produced_because": "journey_started, stop_scheduled, connection_decided, approval_requested, approval_resolved and checkpoint_written belong to the scheduler (#288, #289); artifact_created to the worktree work (#290); no recorded run needed a login (auth_required) or produced a trace_warning; the cases that damage a stream or write stderr produce the warnings",
     "spec_kinds": 21,
     "stream_event_types_without_a_trace_event": "hook_started, hook_response, task_progress, task_updated and rate_limit_event are counted by the normaliser and carry no trace event of their own"
   },

@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{DepotError, ErrorCode};
 use crate::bus::{Arch, Availability, BusInfo};
+use crate::error::{DepotError, ErrorCode};
 
 pub const REPEAT_WARN_MS: u64 = 1_800_000;
 
@@ -17,9 +17,17 @@ pub struct Degraded {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BusEvent {
-    Out { hostname: String, reasons: Vec<String> },
-    StillOut { hostname: String, reasons: Vec<String> },
-    Back { hostname: String },
+    Out {
+        hostname: String,
+        reasons: Vec<String>,
+    },
+    StillOut {
+        hostname: String,
+        reasons: Vec<String>,
+    },
+    Back {
+        hostname: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -47,7 +55,10 @@ impl BusWatch {
                 Some((true, _)) if bus.eligible => {}
                 None | Some((true, _)) => {
                     self.seen.insert(hostname.clone(), (false, now_ms));
-                    events.push(BusEvent::Out { hostname, reasons: reasons_of(bus) });
+                    events.push(BusEvent::Out {
+                        hostname,
+                        reasons: reasons_of(bus),
+                    });
                 }
                 Some((false, said)) if bus.eligible => {
                     let _ = said;
@@ -57,7 +68,10 @@ impl BusWatch {
                 Some((false, said)) => {
                     if now_ms.saturating_sub(said) >= REPEAT_WARN_MS {
                         self.seen.insert(hostname.clone(), (false, now_ms));
-                        events.push(BusEvent::StillOut { hostname, reasons: reasons_of(bus) });
+                        events.push(BusEvent::StillOut {
+                            hostname,
+                            reasons: reasons_of(bus),
+                        });
                     }
                 }
             }
@@ -74,7 +88,11 @@ pub fn degraded(expected: &[String], buses: &[BusInfo]) -> Vec<Degraded> {
             let why = match found {
                 None => vec!["not in the swarm".to_owned()],
                 Some(w) => {
-                    let mut why = if w.eligible { Vec::new() } else { reasons_of(w) };
+                    let mut why = if w.eligible {
+                        Vec::new()
+                    } else {
+                        reasons_of(w)
+                    };
                     match w.availability {
                         Availability::Ready => {}
                         Availability::Draining => why.push("drained or paused".into()),
@@ -84,7 +102,10 @@ pub fn degraded(expected: &[String], buses: &[BusInfo]) -> Vec<Degraded> {
                     why
                 }
             };
-            (!why.is_empty()).then(|| Degraded { hostname: name.clone(), why })
+            (!why.is_empty()).then(|| Degraded {
+                hostname: name.clone(),
+                why,
+            })
         })
         .collect()
 }
@@ -92,9 +113,15 @@ pub fn degraded(expected: &[String], buses: &[BusInfo]) -> Vec<Degraded> {
 pub fn labels_to_restore(expected: &[String], buses: &[BusInfo]) -> Vec<String> {
     buses
         .iter()
-        .filter(|w| expected.iter().any(|name| w.hostname.eq_ignore_ascii_case(name)))
+        .filter(|w| {
+            expected
+                .iter()
+                .any(|name| w.hostname.eq_ignore_ascii_case(name))
+        })
         .filter(|w| w.availability == Availability::Ready && !w.eligible)
-        .filter(|w| w.ineligible_reasons.len() == 1 && w.ineligible_reasons[0].starts_with(NO_LABEL))
+        .filter(|w| {
+            w.ineligible_reasons.len() == 1 && w.ineligible_reasons[0].starts_with(NO_LABEL)
+        })
         .map(|w| w.hostname.clone())
         .collect()
 }

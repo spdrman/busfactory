@@ -4,11 +4,11 @@ use std::time::Duration;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::backend::{service_name, PendingReason, TaskState};
+use busfactory_depot_core::bus::Availability;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::bus::Availability;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 const PAST_START_TIMEOUT: u64 = 601_000;
@@ -32,7 +32,10 @@ fn fleet(buses: &[&str]) -> Fleet {
     for id in buses {
         backend.add_bus(
             id,
-            ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB },
+            ResourceRequest {
+                nano_cpus: 4_000_000_000,
+                memory_bytes: 8 * GIB,
+            },
         );
     }
     let mut config = DepotConfig::default();
@@ -45,12 +48,22 @@ fn fleet(buses: &[&str]) -> Fleet {
             toolchains: Vec::new(),
         },
     );
-    let coordinator = Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
-    Fleet { config, _dir: dir, clock, backend, coordinator: Some(coordinator) }
+    let coordinator =
+        Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
+    Fleet {
+        config,
+        _dir: dir,
+        clock,
+        backend,
+        coordinator: Some(coordinator),
+    }
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 impl Fleet {
@@ -76,7 +89,10 @@ impl Fleet {
             "idempotency_key": key,
         }))
         .unwrap();
-        self.coordinator().submit(&alice(), &request).unwrap().ticket_id
+        self.coordinator()
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id
     }
 
     fn status(&self, passenger: TicketId) -> busfactory_depot_core::PassengerStatus {
@@ -109,7 +125,13 @@ impl Fleet {
         self.backend.forget_doubtful();
         self.coordinator = None;
         self.coordinator = Some(
-            Coordinator::open(self.config.clone(), None, self.backend.clone(), self.clock.clone()).unwrap(),
+            Coordinator::open(
+                self.config.clone(),
+                None,
+                self.backend.clone(),
+                self.clock.clone(),
+            )
+            .unwrap(),
         );
     }
 
@@ -130,7 +152,9 @@ impl Fleet {
             }
             Kill::AfterTheRemoval => {
                 self.backend.halt_after_removing(name);
-                let pass = tokio::time::timeout(Duration::from_secs(2), self.coordinator().reconcile()).await;
+                let pass =
+                    tokio::time::timeout(Duration::from_secs(2), self.coordinator().reconcile())
+                        .await;
                 assert!(pass.is_err(), "the pass did not reach the removal");
                 assert!(!self.backend.has_service(name));
                 self.backend.resume_removals();
@@ -173,7 +197,9 @@ async fn a_requeue_decided_before_a_restart_is_finished_after_it() {
     let mut fleet = fleet(&["w1", "w2"]);
     let passenger = fleet.submit();
     fleet.tick().await;
-    fleet.backend.set_task(&fleet.name(passenger), TaskState::Starting, None);
+    fleet
+        .backend
+        .set_task(&fleet.name(passenger), TaskState::Starting, None);
     fleet.tick().await;
     assert_eq!(fleet.status(passenger).state, PassengerState::Starting);
     let name = fleet.name(passenger);
@@ -195,7 +221,9 @@ async fn a_queue_timeout_decided_before_a_restart_is_finished_after_it() {
     let mut fleet = fleet(&["w1"]);
     let passenger = fleet.submit_waiting_at_most("k", SHORT_QUEUE_TIMEOUT);
     fleet.tick().await;
-    fleet.backend.set_task(&fleet.name(passenger), TaskState::Starting, None);
+    fleet
+        .backend
+        .set_task(&fleet.name(passenger), TaskState::Starting, None);
     fleet.tick().await;
     assert_eq!(fleet.status(passenger).state, PassengerState::Starting);
     let name = fleet.name(passenger);
@@ -206,7 +234,10 @@ async fn a_queue_timeout_decided_before_a_restart_is_finished_after_it() {
     fleet.ticks().await;
     let now = fleet.status(passenger);
     assert_eq!(now.state, PassengerState::TimedOut, "{:?}", now.reason);
-    assert_eq!(now.reason.as_deref(), Some("did not start within its queue timeout"));
+    assert_eq!(
+        now.reason.as_deref(),
+        Some("did not start within its queue timeout")
+    );
 }
 
 #[tokio::test]
@@ -230,7 +261,9 @@ async fn a_bus_that_is_cooling_down_still_cools_after_a_restart() {
     let mut fleet = fleet(&["w1"]);
     let passenger = fleet.submit();
     fleet.tick().await;
-    fleet.backend.set_task(&fleet.name(passenger), TaskState::Starting, None);
+    fleet
+        .backend
+        .set_task(&fleet.name(passenger), TaskState::Starting, None);
     fleet.tick().await;
     let name = fleet.name(passenger);
     fleet.clock.advance(PAST_START_TIMEOUT);
@@ -260,7 +293,12 @@ async fn a_removal_that_was_doubtful_stays_open_after_a_restart_until_the_bus_an
     fleet.restart_after_the_service_was_removed(&name).await;
     fleet.ticks().await;
     let waiting = fleet.status(passenger);
-    assert!(!waiting.state.is_settled(), "{:?} {:?}", waiting.state, waiting.reason);
+    assert!(
+        !waiting.state.is_settled(),
+        "{:?} {:?}",
+        waiting.state,
+        waiting.reason
+    );
     fleet.backend.set_availability("w1", Availability::Ready);
     fleet.ticks().await;
     assert_eq!(fleet.status(passenger).state, PassengerState::TimedOut);
@@ -275,7 +313,11 @@ async fn a_requeue_killed_at_any_point_of_its_stop_is_finished_after_the_restart
         fleet.clock.advance(61_000);
         fleet.ticks().await;
         let now = fleet.status(passenger);
-        assert_eq!(now.trip.number, 2, "{kill:?}: {:?} {:?}", now.state, now.reason);
+        assert_eq!(
+            now.trip.number, 2,
+            "{kill:?}: {:?} {:?}",
+            now.state, now.reason
+        );
         assert_eq!(now.state, PassengerState::Running, "{kill:?}");
         assert_eq!(fleet.backend.creates(), 2, "{kill:?}");
     }
@@ -289,8 +331,17 @@ async fn a_queue_timeout_killed_at_any_point_of_its_stop_is_finished_after_the_r
         fleet.killed(&name, kill).await;
         fleet.ticks().await;
         let now = fleet.status(passenger);
-        assert_eq!(now.state, PassengerState::TimedOut, "{kill:?}: {:?}", now.reason);
-        assert_eq!(now.reason.as_deref(), Some("did not start within its queue timeout"), "{kill:?}");
+        assert_eq!(
+            now.state,
+            PassengerState::TimedOut,
+            "{kill:?}: {:?}",
+            now.reason
+        );
+        assert_eq!(
+            now.reason.as_deref(),
+            Some("did not start within its queue timeout"),
+            "{kill:?}"
+        );
         assert_eq!(now.trip.number, 1, "{kill:?}");
     }
 }
@@ -303,7 +354,12 @@ async fn an_execution_timeout_killed_at_any_point_of_its_stop_is_finished_after_
         fleet.killed(&name, kill).await;
         fleet.ticks().await;
         let now = fleet.status(passenger);
-        assert_eq!(now.state, PassengerState::TimedOut, "{kill:?}: {:?}", now.reason);
+        assert_eq!(
+            now.state,
+            PassengerState::TimedOut,
+            "{kill:?}: {:?}",
+            now.reason
+        );
     }
 }
 
@@ -317,14 +373,25 @@ async fn an_unschedulable_stop_killed_at_any_point_is_finished_after_the_restart
         fleet.backend.remove_bus("w1");
         fleet.backend.add_bus(
             "w1",
-            ResourceRequest { nano_cpus: 500_000_000, memory_bytes: GIB / 2 },
+            ResourceRequest {
+                nano_cpus: 500_000_000,
+                memory_bytes: GIB / 2,
+            },
         );
-        fleet.backend
-            .set_task(&name, TaskState::Pending(PendingReason::InsufficientResources), None);
+        fleet.backend.set_task(
+            &name,
+            TaskState::Pending(PendingReason::InsufficientResources),
+            None,
+        );
         fleet.killed(&name, kill).await;
         fleet.ticks().await;
         let now = fleet.status(passenger);
-        assert_eq!(now.state, PassengerState::Unschedulable, "{kill:?}: {:?}", now.reason);
+        assert_eq!(
+            now.state,
+            PassengerState::Unschedulable,
+            "{kill:?}: {:?}",
+            now.reason
+        );
     }
 }
 
@@ -336,7 +403,12 @@ async fn a_task_the_bus_refused_killed_at_any_point_of_its_stop_stays_an_infrast
         fleet.killed(&name, kill).await;
         fleet.ticks().await;
         let now = fleet.status(passenger);
-        assert_eq!(now.state, PassengerState::InfrastructureFailed, "{kill:?}: {:?}", now.reason);
+        assert_eq!(
+            now.state,
+            PassengerState::InfrastructureFailed,
+            "{kill:?}: {:?}",
+            now.reason
+        );
     }
 }
 
@@ -348,7 +420,12 @@ async fn a_cancel_killed_at_any_point_of_its_stop_is_finished_after_the_restart(
         fleet.killed(&name, kill).await;
         fleet.ticks().await;
         let now = fleet.status(passenger);
-        assert_eq!(now.state, PassengerState::Cancelled, "{kill:?}: {:?}", now.reason);
+        assert_eq!(
+            now.state,
+            PassengerState::Cancelled,
+            "{kill:?}: {:?}",
+            now.reason
+        );
     }
 }
 
@@ -386,10 +463,20 @@ async fn a_draining_bus_does_not_hold_a_doubtful_removal_open() {
 async fn commits_to_stop_past_the_deadline(passengers: usize) -> u64 {
     let fleet = fleet(&["w1"]);
     fleet.backend.remove_bus("w1");
-    fleet.backend.add_bus("w1", ResourceRequest { nano_cpus: 64_000_000_000, memory_bytes: 128 * GIB });
-    let ids: Vec<TicketId> = (0..passengers).map(|i| fleet.submit_as(&format!("j{i}"))).collect();
+    fleet.backend.add_bus(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 64_000_000_000,
+            memory_bytes: 128 * GIB,
+        },
+    );
+    let ids: Vec<TicketId> = (0..passengers)
+        .map(|i| fleet.submit_as(&format!("j{i}")))
+        .collect();
     fleet.ticks().await;
-    assert!(ids.iter().all(|passenger| fleet.status(*passenger).state == PassengerState::Running));
+    assert!(ids
+        .iter()
+        .all(|passenger| fleet.status(*passenger).state == PassengerState::Running));
     fleet.clock.advance(PAST_EXECUTION_TIMEOUT);
     let commits = fleet.commits_in_a_pass().await;
     for passenger in ids {
@@ -401,18 +488,33 @@ async fn commits_to_stop_past_the_deadline(passengers: usize) -> u64 {
 async fn commits_to_requeue(passengers: usize) -> u64 {
     let fleet = fleet(&["w1"]);
     fleet.backend.remove_bus("w1");
-    fleet.backend.add_bus("w1", ResourceRequest { nano_cpus: 64_000_000_000, memory_bytes: 128 * GIB });
-    let ids: Vec<TicketId> = (0..passengers).map(|i| fleet.submit_as(&format!("j{i}"))).collect();
+    fleet.backend.add_bus(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 64_000_000_000,
+            memory_bytes: 128 * GIB,
+        },
+    );
+    let ids: Vec<TicketId> = (0..passengers)
+        .map(|i| fleet.submit_as(&format!("j{i}")))
+        .collect();
     fleet.tick().await;
     for passenger in &ids {
-        fleet.backend.set_task(&fleet.name(*passenger), TaskState::Starting, None);
+        fleet
+            .backend
+            .set_task(&fleet.name(*passenger), TaskState::Starting, None);
     }
     fleet.tick().await;
     fleet.clock.advance(PAST_START_TIMEOUT);
     let commits = fleet.commits_in_a_pass().await;
     for passenger in ids {
         let now = fleet.status(passenger);
-        assert_eq!((now.trip.number, now.state), (2, PassengerState::Queued), "{:?}", now.reason);
+        assert_eq!(
+            (now.trip.number, now.state),
+            (2, PassengerState::Queued),
+            "{:?}",
+            now.reason
+        );
     }
     commits
 }
@@ -421,7 +523,10 @@ async fn commits_to_requeue(passengers: usize) -> u64 {
 async fn stopping_passengers_past_their_deadline_costs_the_same_commits_however_many_there_are() {
     let one = commits_to_stop_past_the_deadline(1).await;
     let eight = commits_to_stop_past_the_deadline(8).await;
-    assert_eq!(eight, one, "stopping 8 passengers costs more commits than stopping 1");
+    assert_eq!(
+        eight, one,
+        "stopping 8 passengers costs more commits than stopping 1"
+    );
     assert!(eight <= 3, "{eight} commits to stop 8 passengers");
 }
 
@@ -429,11 +534,16 @@ async fn stopping_passengers_past_their_deadline_costs_the_same_commits_however_
 async fn requeueing_passengers_that_never_started_costs_the_same_commits_however_many_there_are() {
     let one = commits_to_requeue(1).await;
     let eight = commits_to_requeue(8).await;
-    assert_eq!(eight, one, "requeueing 8 passengers costs more commits than requeueing 1");
+    assert_eq!(
+        eight, one,
+        "requeueing 8 passengers costs more commits than requeueing 1"
+    );
     assert!(eight <= 4, "{eight} commits to requeue 8 passengers");
 }
 
-async fn racing_a_requeue(cancel: impl AsyncFnOnce(&Fleet, TicketId)) -> busfactory_depot_core::PassengerStatus {
+async fn racing_a_requeue(
+    cancel: impl AsyncFnOnce(&Fleet, TicketId),
+) -> busfactory_depot_core::PassengerStatus {
     let (fleet, passenger, name) = starting(&["w1", "w2"], QUEUE_TIMEOUT).await;
     fleet.clock.advance(PAST_START_TIMEOUT);
     fleet.backend.halt_after_removing(&name);
@@ -455,14 +565,28 @@ async fn a_cancel_that_arrives_while_a_requeue_is_stopped_is_not_brought_back() 
         fleet.coordinator().cancel(&alice(), passenger).unwrap();
     })
     .await;
-    assert_eq!((now.trip.number, now.state), (1, PassengerState::Cancelled), "{:?}", now.reason);
+    assert_eq!(
+        (now.trip.number, now.state),
+        (1, PassengerState::Cancelled),
+        "{:?}",
+        now.reason
+    );
 }
 
 #[tokio::test]
 async fn a_forced_cancel_that_finishes_a_requeue_first_is_not_brought_back() {
     let now = racing_a_requeue(async |fleet, passenger| {
-        fleet.coordinator().cancel_force(&alice(), passenger).await.unwrap();
+        fleet
+            .coordinator()
+            .cancel_force(&alice(), passenger)
+            .await
+            .unwrap();
     })
     .await;
-    assert_eq!((now.trip.number, now.state), (1, PassengerState::Cancelled), "{:?}", now.reason);
+    assert_eq!(
+        (now.trip.number, now.state),
+        (1, PassengerState::Cancelled),
+        "{:?}",
+        now.reason
+    );
 }

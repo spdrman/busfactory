@@ -52,11 +52,7 @@ mod tests {
 
     #[test]
     fn deferred_phases_run_oldest_first_670() {
-        let last_ran = [
-            (Phase::Gc, 900),
-            (Phase::Prepull, 100),
-            (Phase::Sweep, 500),
-        ];
+        let last_ran = [(Phase::Gc, 900), (Phase::Prepull, 100), (Phase::Sweep, 500)];
         let order = oldest_deferred_first(&last_ran);
         let never: Vec<Phase> = Phase::DEFERRABLE
             .into_iter()

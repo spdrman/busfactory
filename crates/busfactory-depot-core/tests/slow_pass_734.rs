@@ -29,11 +29,17 @@ fn the_ten_second_io_pressure_is_read_from_the_some_line_734() {
 #[test]
 fn the_line_names_the_phase_the_split_the_call_and_the_io_pressure_734() {
     let line = slow().detail();
-    assert!(line.contains("slowest phase was health (5300 ms)"), "{line}");
+    assert!(
+        line.contains("slowest phase was health (5300 ms)"),
+        "{line}"
+    );
     assert!(line.contains("tick lock 3 ms"), "{line}");
     assert!(line.contains("health 5300 ms"), "{line}");
     assert!(line.contains("luggage 34 ms"), "{line}");
-    assert!(line.contains("slowest call docker info (5290 ms)"), "{line}");
+    assert!(
+        line.contains("slowest call docker info (5290 ms)"),
+        "{line}"
+    );
     assert!(line.contains("io pressure 17.5%"), "{line}");
 }
 

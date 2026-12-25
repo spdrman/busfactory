@@ -4,11 +4,11 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::roster::{BusChange, Standing};
 use busfactory_depot_core::backend::{service_name, Backend};
+use busfactory_depot_core::bus::{BusInfo, BusLoad};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::bus::{BusLoad, BusInfo};
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 
@@ -130,7 +130,11 @@ impl Fleet {
             .unwrap();
         self.backend.remove_bus(id);
         bus.eligible = eligible;
-        bus.ineligible_reasons = if eligible { Vec::new() } else { vec![why.to_string()] };
+        bus.ineligible_reasons = if eligible {
+            Vec::new()
+        } else {
+            vec![why.to_string()]
+        };
         self.backend.add_bus_info(bus);
     }
 
@@ -148,7 +152,10 @@ async fn a_small_passenger_goes_to_the_bus_with_the_most_room_left() {
     let fleet = fleet(&[("roomy", size(8, 16)), ("snug", size(2, 8))], &[]);
     let passenger = fleet.submit("a", 1);
     fleet.tick().await;
-    assert!(fleet.backend.spec(&service_name("local", passenger, 1)).is_some());
+    assert!(fleet
+        .backend
+        .spec(&service_name("local", passenger, 1))
+        .is_some());
     assert_eq!(fleet.placed_on(passenger).as_deref(), Some("roomy"));
 }
 
@@ -220,7 +227,9 @@ async fn a_passenger_that_only_fits_on_a_bus_that_is_out_waits_and_names_it() {
         &[("small", size(5, 16)), ("mars", size(27, 64))],
         &["small", "mars"],
     );
-    fleet.take_out("mars", "no bus label depot.enabled=true").await;
+    fleet
+        .take_out("mars", "no bus label depot.enabled=true")
+        .await;
     let passenger = fleet.submit("big", 10);
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Queued);
@@ -240,7 +249,9 @@ async fn a_passenger_too_big_for_every_bus_in_the_roster_is_still_unschedulable(
         &[("small", size(5, 16)), ("mars", size(12, 64))],
         &["small", "mars"],
     );
-    fleet.take_out("mars", "no bus label depot.enabled=true").await;
+    fleet
+        .take_out("mars", "no bus label depot.enabled=true")
+        .await;
     let passenger = fleet.submit("huge", 16);
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);
@@ -248,8 +259,13 @@ async fn a_passenger_too_big_for_every_bus_in_the_roster_is_still_unschedulable(
 
 #[tokio::test]
 async fn a_bus_outside_the_roster_does_not_keep_a_big_passenger_waiting() {
-    let fleet = fleet(&[("small", size(5, 16)), ("mars", size(27, 64))], &["small"]);
-    fleet.take_out("mars", "no bus label depot.enabled=true").await;
+    let fleet = fleet(
+        &[("small", size(5, 16)), ("mars", size(27, 64))],
+        &["small"],
+    );
+    fleet
+        .take_out("mars", "no bus label depot.enabled=true")
+        .await;
     let passenger = fleet.submit("big", 10);
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);
@@ -261,11 +277,17 @@ async fn a_roster_name_in_another_case_still_holds_a_big_passenger() {
         &[("small", size(5, 16)), ("mars", size(27, 64))],
         &["small", "MARS"],
     );
-    fleet.take_out("mars", "no bus label depot.enabled=true").await;
+    fleet
+        .take_out("mars", "no bus label depot.enabled=true")
+        .await;
     let passenger = fleet.submit("big", 10);
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Queued);
-    assert!(fleet.reason(passenger).contains("waits for mars"), "{}", fleet.reason(passenger));
+    assert!(
+        fleet.reason(passenger).contains("waits for mars"),
+        "{}",
+        fleet.reason(passenger)
+    );
 }
 
 #[tokio::test]
@@ -274,7 +296,9 @@ async fn a_bus_removed_on_purpose_does_not_keep_a_big_passenger_waiting() {
         &[("small", size(5, 16)), ("mars", size(27, 64))],
         &["small", "mars"],
     );
-    fleet.take_out("mars", "no bus label depot.enabled=true").await;
+    fleet
+        .take_out("mars", "no bus label depot.enabled=true")
+        .await;
     let operator = Principal {
         name: "root".into(),
         operator: true,
@@ -283,7 +307,11 @@ async fn a_bus_removed_on_purpose_does_not_keep_a_big_passenger_waiting() {
         standing: Standing::Out,
         why: "test".into(),
     };
-    fleet.coordinator.set_bus(&operator, "mars", &out).await.unwrap();
+    fleet
+        .coordinator
+        .set_bus(&operator, "mars", &out)
+        .await
+        .unwrap();
     let passenger = fleet.submit("big", 10);
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);

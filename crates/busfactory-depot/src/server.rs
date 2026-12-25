@@ -6,18 +6,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use busfactory_depot_core::api::{
-    DiscoveryResponse, ImagesResponse, PassengerEvent, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES,
+    DiscoveryResponse, ImagesResponse, ListQuery, PassengerEvent, RetryRequest, MAX_LOG_PAGE_BYTES,
     MAX_WAIT_MS,
 };
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::error::RETRY_AFTER_SECONDS;
+use busfactory_depot_core::luggage::{is_digest, LuggageManifest};
 use busfactory_depot_core::report::{
     FinalReport, LogChunk, PROTOCOL_HEADER, PROTOCOL_VERSION, RUNNER_API,
 };
 use busfactory_depot_core::resources::parse_bytes;
-use busfactory_depot_core::luggage::{is_digest, LuggageManifest};
 use busfactory_depot_core::{
-    TripId, DepotError, ErrorCode, TicketId, PassengerRequest, PassengerStatus, LoadReport,
+    DepotError, ErrorCode, LoadReport, PassengerRequest, PassengerStatus, TicketId, TripId,
 };
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -209,7 +209,11 @@ fn check_protocol(request: &Request<Incoming>) -> Result<(), DepotError> {
         .and_then(|v| v.trim().parse().ok())
         .ok_or_else(|| bad(format!("{PROTOCOL_HEADER} must be a number")))?;
     if version != PROTOCOL_VERSION {
-        let side = if version < PROTOCOL_VERSION { "older" } else { "newer" };
+        let side = if version < PROTOCOL_VERSION {
+            "older"
+        } else {
+            "newer"
+        };
         return Err(DepotError::new(
             ErrorCode::UnsupportedProtocol,
             format!("this coordinator speaks protocol {PROTOCOL_VERSION}, and the caller speaks {version}, which is {side}: update the caller"),
@@ -236,10 +240,9 @@ fn status_of(code: ErrorCode) -> StatusCode {
         E::Unauthenticated => StatusCode::UNAUTHORIZED,
         E::PermissionDenied => StatusCode::FORBIDDEN,
         E::NotFound => StatusCode::NOT_FOUND,
-        E::IdempotencyConflict
-        | E::InvalidState
-        | E::RetryNeedsAcknowledge
-        | E::LuggageExpired => StatusCode::CONFLICT,
+        E::IdempotencyConflict | E::InvalidState | E::RetryNeedsAcknowledge | E::LuggageExpired => {
+            StatusCode::CONFLICT
+        }
         E::QuotaExceeded => StatusCode::TOO_MANY_REQUESTS,
         E::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         E::CoordinatorUnavailable | E::ManagerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -402,40 +405,58 @@ impl Api {
             }
             (&Method::GET, ["v1", "cache"]) => ok(&c.cache_status(&who).await?),
             (&Method::POST, ["v1", "cache", "drop"]) => {
-                let drop: busfactory_depot_core::api::CacheDrop = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                let drop: busfactory_depot_core::api::CacheDrop =
+                    read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 ok(&c.cache_drop(&who, &drop).await?)
             }
             (&Method::GET, ["v1", "roster"]) => ok(&c.roster()?),
             (&Method::POST, ["v1", "buses", name]) => {
-                let change: crate::roster::BusChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                let change: crate::roster::BusChange =
+                    read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.set_bus(&who, name, &change).await?;
                 Ok(bytes(Bytes::new()))
             }
             (&Method::POST, ["v1", "buses", name, "role"]) => {
-                let change: crate::roster::RoleChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                let change: crate::roster::RoleChange =
+                    read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.set_role(&who, name, &change).await?;
                 Ok(bytes(Bytes::new()))
             }
             (&Method::POST, ["v1", "buses", name, "role-lease"]) => {
-                let lease: crate::role_lease::RoleLeaseChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                let lease: crate::role_lease::RoleLeaseChange =
+                    read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.lease_role(&who, name, &lease).await?;
                 Ok(bytes(Bytes::new()))
             }
             (&Method::GET | &Method::POST, ["v1", "reload"]) => {
                 if !who.operator {
-                    return Err(DepotError::new(ErrorCode::PermissionDenied, "only an operator token reloads the coordinator's config"));
+                    return Err(DepotError::new(
+                        ErrorCode::PermissionDenied,
+                        "only an operator token reloads the coordinator's config",
+                    ));
                 }
-                let reloaded = if method == Method::POST { c.reload(&who.name)? } else { c.pending_reload()? };
-                ok(&crate::restart::ConfigChanges { changed: reloaded.changed, restart_needed: reloaded.restart_needed })
+                let reloaded = if method == Method::POST {
+                    c.reload(&who.name)?
+                } else {
+                    c.pending_reload()?
+                };
+                ok(&crate::restart::ConfigChanges {
+                    changed: reloaded.changed,
+                    restart_needed: reloaded.restart_needed,
+                })
             }
             (&Method::GET, ["v1", "audit"]) => {
                 if !who.operator {
-                    return Err(DepotError::new(ErrorCode::PermissionDenied, "the audit is for operators"));
+                    return Err(DepotError::new(
+                        ErrorCode::PermissionDenied,
+                        "the audit is for operators",
+                    ));
                 }
                 ok(&c.audit_since(number("since_ms")?.unwrap_or(0))?)
             }
             (&Method::POST, ["v1", "audit"]) => {
-                let posted: crate::audit::Posted = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                let posted: crate::audit::Posted =
+                    read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.post_audit(&who, &posted)?;
                 Ok(bytes(Bytes::new()))
             }
@@ -445,7 +466,10 @@ impl Api {
             )),
             (&Method::GET, ["v1", "fleet"]) => ok(&c.fleet_status().await),
             (&Method::GET, ["v1", "seat_reservations"]) => {
-                let days = number("days")?.map_or(busfactory_depot_core::seat_reservations::DEFAULT_DAYS, |n| u32::try_from(n).unwrap_or(u32::MAX));
+                let days = number("days")?.map_or(
+                    busfactory_depot_core::seat_reservations::DEFAULT_DAYS,
+                    |n| u32::try_from(n).unwrap_or(u32::MAX),
+                );
                 ok(&c.seat_reservations(&who, days)?)
             }
             (&Method::GET, ["metrics"]) => {
@@ -490,7 +514,8 @@ impl Api {
                     .split(',')
                     .map(&passenger)
                     .collect::<Result<Vec<_>, _>>()?;
-                self.events(who, passengers, number("since")?.unwrap_or(0)).await
+                self.events(who, passengers, number("since")?.unwrap_or(0))
+                    .await
             }
             (&Method::GET, ["v1", "passengers", "wait"]) => {
                 let timeout = number("timeout_ms")?.unwrap_or(MAX_WAIT_MS);
@@ -539,7 +564,9 @@ impl Api {
                         .await?,
                 )
             }
-            (&Method::GET, ["v1", "passengers", id, "parcels"]) => ok(&c.parcels(&who, passenger(id)?)?),
+            (&Method::GET, ["v1", "passengers", id, "parcels"]) => {
+                ok(&c.parcels(&who, passenger(id)?)?)
+            }
             (&Method::GET, ["v1", "passengers", id, "parcels", parcel]) => {
                 let (_, path) = c.parcel(&who, passenger(id)?, parcel)?;
                 stream(&path).await
@@ -684,7 +711,8 @@ impl Api {
             return Err(bad("the bytes do not have that digest"));
         }
         file.sync_all().await.map_err(io)?;
-        self.coordinator.runner_parcel(passenger, digest, &temp.0, size)
+        self.coordinator
+            .runner_parcel(passenger, digest, &temp.0, size)
     }
 
     async fn events(

@@ -11,13 +11,13 @@ mod cmd;
 mod confirm;
 mod depot;
 mod hosts;
-mod setup;
 mod limits;
 pub mod prompts;
 mod read;
 pub mod resources;
 mod run;
 mod session;
+mod setup;
 #[cfg(test)]
 mod table_tests;
 mod tools_cap;
@@ -47,13 +47,13 @@ use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
 pub use hosts::SshShell;
-pub use setup::Setup;
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,
 };
 pub use run::ShiftConfig;
 pub use session::SessionLink;
+pub use setup::Setup;
 
 /// Tools per `tools/list` page.
 const PAGE: usize = 50;
@@ -639,12 +639,8 @@ impl Server {
             n if n.starts_with("depot_") => {
                 Ok(self.fail(format!("{n} is answered through call_async only")))
             }
-            "route_create" => {
-                self.route_write(false, args, now, self.shared.merged(client).gates)
-            }
-            "route_update" => {
-                self.route_write(true, args, now, self.shared.merged(client).gates)
-            }
+            "route_create" => self.route_write(false, args, now, self.shared.merged(client).gates),
+            "route_update" => self.route_write(true, args, now, self.shared.merged(client).gates),
             n if n.starts_with("capability_") => self.capability_tool(n, args, client),
             "route_run" => self.route_run(args, now, run),
             "driver_run" => self.driver_run(args, now, run),

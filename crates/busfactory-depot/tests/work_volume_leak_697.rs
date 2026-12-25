@@ -10,7 +10,7 @@ use busfactory_depot_core::backend::Backend;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TripId, PassengerRequest, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, ResourceRequest, TripId};
 use docker_api::{bus, service, task, Api, Shared};
 use serde_json::{json, Value};
 
@@ -32,7 +32,10 @@ fn labels(trip: TripId) -> Value {
 }
 
 async fn engine_with(volumes: Vec<Value>) -> (Shared, String) {
-    let engine: Shared = Arc::new(Mutex::new(Api { volumes, ..Api::default() }));
+    let engine: Shared = Arc::new(Mutex::new(Api {
+        volumes,
+        ..Api::default()
+    }));
     let address = docker_api::serve(engine.clone()).await;
     (engine, address)
 }
@@ -60,7 +63,10 @@ async fn a_removal_that_stopped_on_the_task_record_drops_the_work_volume_on_a_la
 
     api.lock().unwrap().tasks.clear();
     backend.settle_work_volumes().await.unwrap();
-    assert_eq!(engine.lock().unwrap().removed_volumes, [format!("depot-work-{trip}")]);
+    assert_eq!(
+        engine.lock().unwrap().removed_volumes,
+        [format!("depot-work-{trip}")]
+    );
 }
 
 #[tokio::test]
@@ -84,7 +90,10 @@ async fn a_restarted_coordinator_finds_the_work_volume_of_a_finished_passenger_a
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.settle_work_volumes().await.unwrap();
-    assert_eq!(engine.lock().unwrap().removed_volumes, [format!("depot-work-{gone}")]);
+    assert_eq!(
+        engine.lock().unwrap().removed_volumes,
+        [format!("depot-work-{gone}")]
+    );
 }
 
 #[tokio::test]
@@ -106,11 +115,15 @@ async fn a_finished_volume_of_another_fleet_is_left_alone_697() {
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.settle_work_volumes().await.unwrap();
-    assert_eq!(engine.lock().unwrap().removed_volumes, [format!("depot-work-{ours}")]);
+    assert_eq!(
+        engine.lock().unwrap().removed_volumes,
+        [format!("depot-work-{ours}")]
+    );
 }
 
 #[tokio::test]
-async fn the_volumes_are_listed_before_the_services_so_a_passenger_starting_in_between_is_seen_697() {
+async fn the_volumes_are_listed_before_the_services_so_a_passenger_starting_in_between_is_seen_697()
+{
     let gone = TripId::new().to_string();
     let both: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
@@ -123,8 +136,14 @@ async fn the_volumes_are_listed_before_the_services_so_a_passenger_starting_in_b
         .with_bus_engines([("n1".to_string(), address)]);
     backend.settle_work_volumes().await.unwrap();
     let calls = both.lock().unwrap().calls.clone();
-    let volumes = calls.iter().position(|c| c.starts_with("GET /volumes")).expect("volumes were listed");
-    let services = calls.iter().position(|c| c.starts_with("GET /services")).expect("services were listed");
+    let volumes = calls
+        .iter()
+        .position(|c| c.starts_with("GET /volumes"))
+        .expect("volumes were listed");
+    let services = calls
+        .iter()
+        .position(|c| c.starts_with("GET /services"))
+        .expect("services were listed");
     assert!(volumes < services, "{calls:?}");
 }
 
@@ -161,10 +180,19 @@ async fn a_pass_with_nothing_pending_asks_the_engines_nothing_after_the_first_lo
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
         .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.settle_work_volumes().await.unwrap();
-    let asked = (api.lock().unwrap().calls.len(), engine.lock().unwrap().calls.len());
+    let asked = (
+        api.lock().unwrap().calls.len(),
+        engine.lock().unwrap().calls.len(),
+    );
     backend.settle_work_volumes().await.unwrap();
     backend.settle_work_volumes().await.unwrap();
-    assert_eq!((api.lock().unwrap().calls.len(), engine.lock().unwrap().calls.len()), asked);
+    assert_eq!(
+        (
+            api.lock().unwrap().calls.len(),
+            engine.lock().unwrap().calls.len()
+        ),
+        asked
+    );
 }
 
 #[tokio::test]
@@ -172,7 +200,13 @@ async fn the_coordinator_settles_pending_work_volumes_on_its_passes_697() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_bus("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 << 30 });
+    backend.add_bus(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 << 30,
+        },
+    );
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
@@ -193,7 +227,13 @@ async fn the_coordinator_settles_pending_work_volumes_on_its_passes_697() {
     }))
     .unwrap();
     coordinator
-        .submit(&Principal { name: "alice".into(), operator: false }, &request)
+        .submit(
+            &Principal {
+                name: "alice".into(),
+                operator: false,
+            },
+            &request,
+        )
         .unwrap();
     for _ in 0..12 {
         coordinator.reconcile().await.unwrap();

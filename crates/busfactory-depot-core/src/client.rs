@@ -7,15 +7,15 @@ use std::path::Path;
 use async_trait::async_trait;
 
 use crate::api::{
-    ParcelList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, FleetStatus,
-    QueueResponse,
-    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, BusesResponse,
+    BusesResponse, CancelResponse, FleetStatus, ImagesResponse, ListPage, ListQuery, LogPage,
+    ParcelList, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
+    WaitResponse,
 };
 use crate::error::DepotError;
 use crate::id::TicketId;
+use crate::luggage::LuggageManifest;
 use crate::passenger::PassengerStatus;
 use crate::request::PassengerRequest;
-use crate::luggage::LuggageManifest;
 
 #[async_trait]
 pub trait DepotClient: Send + Sync {
@@ -36,7 +36,11 @@ pub trait DepotClient: Send + Sync {
     /// dropping the future, never cancels the passenger.
     async fn wait(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError>;
 
-    async fn wait_change(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError>;
+    async fn wait_change(
+        &self,
+        passenger: TicketId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DepotError>;
 
     async fn wait_many(
         &self,
@@ -46,7 +50,12 @@ pub trait DepotClient: Send + Sync {
     ) -> Result<WaitManyResponse, DepotError>;
 
     /// Output of the latest trip after `cursor`.
-    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError>;
+    async fn logs(
+        &self,
+        passenger: TicketId,
+        cursor: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DepotError>;
 
     async fn cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError>;
 
@@ -63,19 +72,34 @@ pub trait DepotClient: Send + Sync {
     async fn queue(&self) -> Result<QueueResponse, DepotError>;
 
     async fn cache_status(&self) -> Result<crate::api::CacheStatus, DepotError> {
-        Err(DepotError::new(crate::ErrorCode::NotImplemented, "this client cannot list cache keys"))
+        Err(DepotError::new(
+            crate::ErrorCode::NotImplemented,
+            "this client cannot list cache keys",
+        ))
     }
 
-    async fn cache_drop(&self, _drop: &crate::api::CacheDrop) -> Result<crate::api::CacheDropped, DepotError> {
-        Err(DepotError::new(crate::ErrorCode::NotImplemented, "this client cannot drop cache keys"))
+    async fn cache_drop(
+        &self,
+        _drop: &crate::api::CacheDrop,
+    ) -> Result<crate::api::CacheDropped, DepotError> {
+        Err(DepotError::new(
+            crate::ErrorCode::NotImplemented,
+            "this client cannot drop cache keys",
+        ))
     }
 
     async fn images(&self) -> Result<ImagesResponse, DepotError>;
 
     async fn fleet_status(&self) -> Result<FleetStatus, DepotError>;
 
-    async fn seat_reservations(&self, _days: u32) -> Result<crate::seat_reservations::SeatReservationReport, DepotError> {
-        Err(DepotError::new(crate::ErrorCode::NotImplemented, "this client cannot report seat_reservations"))
+    async fn seat_reservations(
+        &self,
+        _days: u32,
+    ) -> Result<crate::seat_reservations::SeatReservationReport, DepotError> {
+        Err(DepotError::new(
+            crate::ErrorCode::NotImplemented,
+            "this client cannot report seat_reservations",
+        ))
     }
 
     async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError>;

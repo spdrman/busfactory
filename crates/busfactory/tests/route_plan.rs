@@ -212,11 +212,7 @@ fn route_diff_names_what_changed_between_two_revisions() {
 fn a_saved_plan_from_an_older_release_is_refused_and_left_as_it_was_763() {
     let home = xdg_temp();
     let h = home.path();
-    install(
-        h,
-        "fixtures/routes/graph/repo-review.toml",
-        "repo-review",
-    );
+    install(h, "fixtures/routes/graph/repo-review.toml", "repo-review");
     let mut plan = json_of(&busfactory(
         h,
         &["--json", "route", "plan", "repo-review", "--dry-run"],
@@ -525,7 +521,7 @@ fn the_text_dry_run_shows_the_schedule_288() {
         "timetable (policy ",
         "connections: code when plan.completed && plan.artifact_valid",
         "asks: approval:repo_write, approval:shell",
-        "transfers: transfer:code->build, transfer:tests->build",
+        "driver handoffs: driver_handoff:code->build, driver_handoff:tests->build",
         "artifact: json",
         "waves (max_parallel 2): [plan] [code, tests] [build]",
     ] {

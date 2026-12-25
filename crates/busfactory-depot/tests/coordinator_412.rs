@@ -13,10 +13,11 @@ use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::luggage::{
-    pack, EntryKind, ManifestEntry, PackOptions, LuggageManifest,
+    pack, EntryKind, LuggageManifest, ManifestEntry, PackOptions,
 };
 use busfactory_depot_core::{
-    ErrorCode, TicketId, PassengerRequest, PassengerState, OomEvidence, OutcomeKind, ResourceRequest,
+    ErrorCode, OomEvidence, OutcomeKind, PassengerRequest, PassengerState, ResourceRequest,
+    TicketId,
 };
 
 const GIB: u64 = 1 << 30;
@@ -221,7 +222,10 @@ async fn a_service_that_vanishes_is_unknown_and_only_an_acknowledged_retry_runs_
     rig.tick().await;
     assert_eq!(rig.state(passenger), PassengerState::OutcomeUnknown);
     assert_eq!(rig.backend.creates(), 1);
-    let refused = rig.coordinator.retry(&alice(), passenger, false).unwrap_err();
+    let refused = rig
+        .coordinator
+        .retry(&alice(), passenger, false)
+        .unwrap_err();
     assert_eq!(refused.code, ErrorCode::RetryNeedsAcknowledge);
     let retried = rig.coordinator.retry(&alice(), passenger, true).unwrap();
     assert_eq!(
@@ -281,13 +285,20 @@ async fn ownership_is_enforced() {
     for code in [
         rig.coordinator.status(&bob, passenger).unwrap_err().code,
         rig.coordinator.cancel(&bob, passenger).unwrap_err().code,
-        rig.coordinator.retry(&bob, passenger, true).unwrap_err().code,
+        rig.coordinator
+            .retry(&bob, passenger, true)
+            .unwrap_err()
+            .code,
         rig.coordinator
             .logs(&bob, passenger, 0, 10)
             .await
             .unwrap_err()
             .code,
-        rig.coordinator.wait(&bob, passenger, 0).await.unwrap_err().code,
+        rig.coordinator
+            .wait(&bob, passenger, 0)
+            .await
+            .unwrap_err()
+            .code,
     ] {
         assert_eq!(code, ErrorCode::PermissionDenied);
     }
@@ -363,7 +374,10 @@ async fn list_pages_newest_first_and_filters() {
         ..Default::default()
     };
     let rest = rig.coordinator.list(&alice(), &query).unwrap();
-    assert_eq!((rest.passengers[0].id, rest.next_cursor), (passengers[0], None));
+    assert_eq!(
+        (rest.passengers[0].id, rest.next_cursor),
+        (passengers[0], None)
+    );
     let query = ListQuery {
         state: Some(PassengerState::Running),
         ..Default::default()
@@ -380,7 +394,11 @@ async fn list_pages_newest_first_and_filters() {
 async fn wait_is_bounded_and_leaves_the_passenger_alone() {
     let rig = rig();
     let passenger = rig.submit("a", 1);
-    let expired = rig.coordinator.wait(&alice(), passenger, 5_000).await.unwrap();
+    let expired = rig
+        .coordinator
+        .wait(&alice(), passenger, 5_000)
+        .await
+        .unwrap();
     assert!(!expired.terminal);
     assert_eq!(expired.passenger.state, PassengerState::Queued);
     let coordinator = rig.coordinator.clone();
@@ -393,7 +411,10 @@ async fn wait_is_bounded_and_leaves_the_passenger_alone() {
     rig.tick().await;
     let done = waiter.await.unwrap();
     assert!(done.terminal);
-    assert_eq!(done.passenger.trip.outcome.unwrap().command_exit_code, Some(7));
+    assert_eq!(
+        done.passenger.trip.outcome.unwrap().command_exit_code,
+        Some(7)
+    );
 }
 
 #[tokio::test]
@@ -449,11 +470,7 @@ async fn an_unhealthy_backend_shows_and_nothing_runs_anywhere() {
     assert!(health.backend_error.unwrap().contains("unavailable"));
     let buses = rig.coordinator.buses().await;
     assert!(!buses.backend_healthy);
-    assert_eq!(
-        buses.buses.len(),
-        1,
-        "the last list is kept, marked stale"
-    );
+    assert_eq!(buses.buses.len(), 1, "the last list is kept, marked stale");
     assert_eq!(rig.state(passenger), PassengerState::Queued);
     assert_eq!(rig.backend.creates(), 0);
 }
@@ -499,7 +516,11 @@ async fn deadlines_follow_the_clock() {
     rig.tick().await;
     let mut waiting = request("b", 4);
     waiting.queue_timeout_seconds = Some(30);
-    let waiting = rig.coordinator.submit(&alice(), &waiting).unwrap().ticket_id;
+    let waiting = rig
+        .coordinator
+        .submit(&alice(), &waiting)
+        .unwrap()
+        .ticket_id;
     rig.tick().await;
     rig.clock.advance(29_000);
     rig.tick().await;
@@ -569,7 +590,11 @@ async fn output_past_the_log_limit_is_cut_and_says_so() {
     }
     rig.backend.finish(&rig.name(passenger), 0);
     rig.tick().await;
-    let page = rig.coordinator.logs(&alice(), passenger, 0, 1024).await.unwrap();
+    let page = rig
+        .coordinator
+        .logs(&alice(), passenger, 0, 1024)
+        .await
+        .unwrap();
     assert_eq!(page.chunks.len(), 1);
     assert!(page.truncated && page.eof);
 }
@@ -633,7 +658,10 @@ async fn the_http_api_authenticates_and_carries_the_contract() {
         state: Some(PassengerState::Queued),
         ..Default::default()
     };
-    assert_eq!(alice.list(&query).await.unwrap().passengers[0].id, passenger);
+    assert_eq!(
+        alice.list(&query).await.unwrap().passengers[0].id,
+        passenger
+    );
     let denied = bob.status(passenger).await.unwrap_err();
     assert_eq!(denied.code, ErrorCode::PermissionDenied);
     assert!(denied.correlation_id.is_some());

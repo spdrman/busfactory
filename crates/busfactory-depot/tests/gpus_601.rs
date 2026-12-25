@@ -4,9 +4,11 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::config::{DepotConfig, Image, Bus};
+use busfactory_depot_core::config::{Bus, DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{GpuProbe, TicketId, PassengerRequest, PassengerState, ResourceRequest, BusInfo};
+use busfactory_depot_core::{
+    BusInfo, GpuProbe, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 
@@ -212,10 +214,15 @@ async fn status_says_which_gpu_the_passenger_got() {
     let fleet = fleet(&[("mars", 1, 1)]);
     let passenger = fleet.submit("a", 1);
     fleet.tick().await;
-    fleet.backend
+    fleet
+        .backend
         .assign_gpus(&service_name("local", passenger, 1), &["GPU-4f2a"]);
     fleet.tick().await;
-    assert!(fleet.reason(passenger).contains("GPU-4f2a"), "{}", fleet.reason(passenger));
+    assert!(
+        fleet.reason(passenger).contains("GPU-4f2a"),
+        "{}",
+        fleet.reason(passenger)
+    );
 }
 
 fn failing(why: &str) -> GpuProbe {
@@ -243,7 +250,10 @@ async fn a_failed_probe_stops_gpu_passengers_going_to_the_bus_and_says_why() {
     assert_eq!(fleet.state(gpu_passenger), PassengerState::Queued);
     assert!(fleet.handed_over(gpu_passenger).is_none());
     let reason = fleet.reason(gpu_passenger);
-    assert!(reason.contains(&format!("mars gpu probe failed: {why}")), "{reason}");
+    assert!(
+        reason.contains(&format!("mars gpu probe failed: {why}")),
+        "{reason}"
+    );
     assert_eq!(fleet.state(cpu_passenger), PassengerState::Running);
     assert_eq!(fleet.bus("mars").await.gpus.unhealthy.as_deref(), Some(why));
 }

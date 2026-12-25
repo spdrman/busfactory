@@ -8,15 +8,15 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::remote::{Ask, Remote};
+use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
+use busfactory_core::route::{distribution, HostError, StopOutcome};
 use busfactory_core::tool::Tool;
 use busfactory_core::tools::RunRoute;
-use busfactory_core::route::host::{RouteSchedule, RoutePort, VendorStop};
-use busfactory_core::route::{distribution, HostError, StopOutcome};
 use busfactory_core::*;
 use busfactory_testkit::assert_frame;
 use busfactory_tui::app::{sync, terminal_events, CtrlC};
@@ -581,7 +581,10 @@ fn pin_539_an_unpinned_show_in_session_opens_above_the_pinned_pane() {
     command(&mut r, "/route pin planviewer", &files);
     assert_eq!(panes(&r), (1, 0), "{}", r.text());
     assert_eq!(show_call(&mut r, false)["status"], "shown");
-    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "the show replaced the pinned pane");
+    assert!(
+        r.ui.flow.as_ref().is_some_and(|f| f.pinned),
+        "the show replaced the pinned pane"
+    );
     // The panel's diagram and the pinned pane are both on the screen.
     assert_eq!(panes(&r), (1, 1), "{}", r.text());
     assert!(r.text().contains("pinned"), "{}", r.text());
@@ -598,7 +601,10 @@ fn pin_539_esc_closes_the_shown_diagram_and_leaves_the_pinned_pane() {
     show_call(&mut r, false);
     press(&mut r, K::Esc, M::NONE, None);
     assert!(r.ui.presented.is_none());
-    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "Esc took the pinned pane");
+    assert!(
+        r.ui.flow.as_ref().is_some_and(|f| f.pinned),
+        "Esc took the pinned pane"
+    );
     assert_eq!(panes(&r), (1, 0), "{}", r.text());
     assert!(r.text().contains(GROUP), "{}", r.text());
 }
@@ -615,7 +621,9 @@ fn pin_539_a_client_leaving_takes_its_diagram_and_not_the_pinned_pane() {
     busfactory_tui::remote::handle(
         &mut r.app,
         &mut r.ui,
-        Remote::Disconnected { client: "editor".into() },
+        Remote::Disconnected {
+            client: "editor".into(),
+        },
         false,
         &mut |app, m| app.step(m),
     )
@@ -631,7 +639,10 @@ fn pin_539_the_keyboards_route_show_does_not_replace_the_pinned_pane_either() {
     command(&mut r, "/route show planviewer", &files);
     // The text screen of the file is the first Esc's.
     press(&mut r, K::Esc, M::NONE, None);
-    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "show replaced the pinned pane");
+    assert!(
+        r.ui.flow.as_ref().is_some_and(|f| f.pinned),
+        "show replaced the pinned pane"
+    );
     assert_eq!(panes(&r), (1, 1), "{}", r.text());
     press(&mut r, K::Esc, M::NONE, None);
     assert_eq!(panes(&r), (1, 0), "{}", r.text());
@@ -657,7 +668,10 @@ fn pin_539_unpin_removes_the_pane_and_keeps_the_shown_diagram() {
     command(&mut r, "/route show planviewer", &files);
     press(&mut r, K::Esc, M::NONE, None);
     command(&mut r, "/route unpin", &files);
-    assert!(r.ui.flow.as_ref().is_some_and(|f| !f.pinned), "the shown diagram went with the pane");
+    assert!(
+        r.ui.flow.as_ref().is_some_and(|f| !f.pinned),
+        "the shown diagram went with the pane"
+    );
     assert!(!r.text().contains("pinned"), "{}", r.text());
     assert_eq!(panes(&r), (0, 1), "{}", r.text());
 }

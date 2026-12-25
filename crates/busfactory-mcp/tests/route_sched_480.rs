@@ -135,7 +135,10 @@ impl Rig {
     fn status_until(&self, run: &str, done: impl Fn(&Value) -> bool) -> Value {
         let until = Instant::now() + Duration::from_secs(10);
         loop {
-            let r = self.call("execution_status", json!({ "execution": run, "wait_ms": 300 }));
+            let r = self.call(
+                "execution_status",
+                json!({ "execution": run, "wait_ms": 300 }),
+            );
             let body = r["structuredContent"].clone();
             if done(&body) {
                 return body;
@@ -182,7 +185,10 @@ fn message(r: &Value) -> String {
 
 fn handle(r: &Value) -> String {
     assert!(!is_error(r), "{r}");
-    r["structuredContent"]["execution"].as_str().unwrap().to_owned()
+    r["structuredContent"]["execution"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 fn accounts(run: &mut Run, keys: &[&str]) {
@@ -406,7 +412,11 @@ fn j480_max_runs_counts_the_worst_case_driver_runs_of_a_scheduler_route() {
     let chain = handle(&r.run_flow("chain", json!({})));
     let last = r.run_flow("chain", json!({}));
     assert!(is_error(&last), "{last}");
-    assert!(message(&last).contains("--max-executions"), "{}", message(&last));
+    assert!(
+        message(&last).contains("--max-executions"),
+        "{}",
+        message(&last)
+    );
     r.cancel(&first);
     r.cancel(&chain);
 }
@@ -661,7 +671,8 @@ fn j480_run_status_ignores_a_journal_whose_pid_file_is_older_than_the_child() {
     let stale = claimed_journal(&r, &pid, Duration::from_secs(3600));
     // Nothing else tells this journal from the child's but the age of its pid file.
     std::thread::sleep(Duration::from_millis(500));
-    let status = r.call("execution_status", json!({ "execution": run }))["structuredContent"].clone();
+    let status =
+        r.call("execution_status", json!({ "execution": run }))["structuredContent"].clone();
     assert!(
         status.get("route_scheduler").is_none_or(Value::is_null),
         "{status}"
@@ -688,8 +699,10 @@ fn j480_run_status_of_a_driver_run_never_looks_for_a_journal() {
     let pid = child_pid(&r);
     let _journal = claimed_journal(&r, &pid, Duration::ZERO);
     for _ in 0..3 {
-        let status = r.call("execution_status", json!({ "execution": run, "wait_ms": 200 }))
-            ["structuredContent"]
+        let status = r.call(
+            "execution_status",
+            json!({ "execution": run, "wait_ms": 200 }),
+        )["structuredContent"]
             .clone();
         assert!(
             status.get("route_scheduler").is_none_or(Value::is_null),

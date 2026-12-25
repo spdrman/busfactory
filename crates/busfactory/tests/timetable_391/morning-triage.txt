@@ -74,7 +74,7 @@
 
 ==> ~/.config/systemd/user/busfactory-morning-triage.service <==
 [Unit]
-Description=busfactory scheduled run morning-triage
+Description=busfactory scheduled shift morning-triage
 
 [Service]
 Type=oneshot

@@ -33,7 +33,9 @@ async fn a_one_shot_probe_takes_two_stat_readings_and_reports_the_busy_share() {
         std::thread::sleep(Duration::from_millis(300));
         std::fs::write(stat, AFTER).unwrap();
     });
-    let code = probe(&rig.client(), "w1", proc.path(), 10, true, None).await.unwrap();
+    let code = probe(&rig.client(), "w1", proc.path(), 10, true, None)
+        .await
+        .unwrap();
     mover.join().unwrap();
     rig.tick().await;
     assert_eq!(code, 0);
@@ -46,7 +48,9 @@ async fn a_one_shot_probe_whose_counters_do_not_move_reports_no_figure() {
     let rig = rig().await;
     rig.tick().await;
     let proc = proc_dir(Some(BEFORE));
-    probe(&rig.client(), "w1", proc.path(), 10, true, None).await.unwrap();
+    probe(&rig.client(), "w1", proc.path(), 10, true, None)
+        .await
+        .unwrap();
     rig.tick().await;
     let buses = rig.coordinator.buses().await.buses;
     let load = buses[0].load.expect("the report still arrives");
@@ -59,8 +63,12 @@ async fn a_bus_without_a_stat_file_still_reports_pressure_and_load() {
     let rig = rig().await;
     rig.tick().await;
     let proc = proc_dir(None);
-    probe(&rig.client(), "w1", proc.path(), 10, true, None).await.unwrap();
+    probe(&rig.client(), "w1", proc.path(), 10, true, None)
+        .await
+        .unwrap();
     rig.tick().await;
-    let load = rig.coordinator.buses().await.buses[0].load.expect("reported");
+    let load = rig.coordinator.buses().await.buses[0]
+        .load
+        .expect("reported");
     assert_eq!(load.cpu_busy_pct, None);
 }

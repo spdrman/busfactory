@@ -9,15 +9,15 @@ use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::api::ParcelInfo;
-use busfactory_depot_core::backend::{ServiceSpec, service_name};
+use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::report::{
-    TRIP_ENV, FinalReport, LogChunk, LogStream, RUNNER_API, Termination,
+    FinalReport, LogChunk, LogStream, Termination, RUNNER_API, TRIP_ENV,
 };
 use busfactory_depot_core::{
-    ParcelPattern, TicketId, PassengerRequest, PassengerState, PassengerStatus, ResourceRequest,
+    ParcelPattern, PassengerRequest, PassengerState, PassengerStatus, ResourceRequest, TicketId,
 };
 use reqwest::{Method, StatusCode};
 use sha2::{Digest, Sha256};
@@ -195,7 +195,8 @@ impl Rig {
     ) -> StatusCode {
         self.http
             .request(method, url)
-            .bearer_auth(token).header("depot-protocol", "3")
+            .bearer_auth(token)
+            .header("depot-protocol", "3")
             .body(body)
             .send()
             .await

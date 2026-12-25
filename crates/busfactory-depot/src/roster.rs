@@ -82,7 +82,14 @@ pub fn all(db: &Connection) -> Result<Vec<Member>, DepotError> {
     rows.collect::<Result<_, _>>().map_err(internal)
 }
 
-fn upsert(db: &Connection, now_ms: u64, hostname: &str, standing: Standing, why: &str, actor: &str) -> Result<(), DepotError> {
+fn upsert(
+    db: &Connection,
+    now_ms: u64,
+    hostname: &str,
+    standing: Standing,
+    why: &str,
+    actor: &str,
+) -> Result<(), DepotError> {
     db.execute(
         "INSERT INTO roster (hostname, standing, why, actor, at_ms) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(hostname) DO UPDATE SET standing = excluded.standing, why = excluded.why,
@@ -93,7 +100,12 @@ fn upsert(db: &Connection, now_ms: u64, hostname: &str, standing: Standing, why:
     .map_err(internal)
 }
 
-pub fn seed(db: &Connection, now_ms: u64, expected: &[String], removed: &[String]) -> Result<bool, DepotError> {
+pub fn seed(
+    db: &Connection,
+    now_ms: u64,
+    expected: &[String],
+    removed: &[String],
+) -> Result<bool, DepotError> {
     let empty: bool = db
         .query_row("SELECT NOT EXISTS (SELECT 1 FROM roster)", [], |r| r.get(0))
         .map_err(internal)?;
@@ -101,10 +113,24 @@ pub fn seed(db: &Connection, now_ms: u64, expected: &[String], removed: &[String
         return Ok(false);
     }
     for name in expected {
-        upsert(db, now_ms, name, Standing::In, "seeded from fleet.expected_buses", "coordinator")?;
+        upsert(
+            db,
+            now_ms,
+            name,
+            Standing::In,
+            "seeded from fleet.expected_buses",
+            "coordinator",
+        )?;
     }
     for name in removed {
-        upsert(db, now_ms, name, Standing::Out, "taken out before the roster existed", "coordinator")?;
+        upsert(
+            db,
+            now_ms,
+            name,
+            Standing::Out,
+            "taken out before the roster existed",
+            "coordinator",
+        )?;
     }
     Ok(!expected.is_empty() || !removed.is_empty())
 }
@@ -128,7 +154,13 @@ pub fn set(
     )
 }
 
-pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChange, actor: &str) -> Result<(), DepotError> {
+pub fn set_role(
+    db: &Connection,
+    now_ms: u64,
+    hostname: &str,
+    change: &RoleChange,
+    actor: &str,
+) -> Result<(), DepotError> {
     let role = match change.role {
         Role::Control => "control",
         Role::Bus => "bus",
@@ -139,7 +171,11 @@ pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChang
         None
     };
     let was_in = db
-        .query_row("SELECT standing = 'in' FROM roster WHERE hostname = ?1", [hostname], |r| r.get::<_, bool>(0))
+        .query_row(
+            "SELECT standing = 'in' FROM roster WHERE hostname = ?1",
+            [hostname],
+            |r| r.get::<_, bool>(0),
+        )
         .unwrap_or(false);
     db.execute(
         "INSERT INTO roster (hostname, standing, why, actor, at_ms, role) VALUES (?1, 'out', ?2, ?3, ?4, ?5)
@@ -147,9 +183,23 @@ pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChang
         params![hostname, change.why, actor, int(now_ms), role],
     )
     .map_err(internal)?;
-    audit::record(db, now_ms, actor, "bus_role", hostname, serde_json::json!({ "role": role, "why": change.why }))?;
+    audit::record(
+        db,
+        now_ms,
+        actor,
+        "bus_role",
+        hostname,
+        serde_json::json!({ "role": role, "why": change.why }),
+    )?;
     if change.role == Role::Control && was_in {
-        set(db, now_ms, hostname, Standing::Out, &format!("became a control bus: {}", change.why), actor)?;
+        set(
+            db,
+            now_ms,
+            hostname,
+            Standing::Out,
+            &format!("became a control bus: {}", change.why),
+            actor,
+        )?;
     }
     own.map_or(Ok(()), |tx| tx.commit().map_err(internal))
 }
@@ -182,17 +232,26 @@ impl std::fmt::Display for Difference<'_> {
     }
 }
 
-pub fn config_differences<'a>(members: &'a [Member], expected: &'a [String]) -> Vec<Difference<'a>> {
+pub fn config_differences<'a>(
+    members: &'a [Member],
+    expected: &'a [String],
+) -> Vec<Difference<'a>> {
     let mut found = Vec::new();
     for name in expected {
-        match members.iter().find(|m| m.hostname.eq_ignore_ascii_case(name)) {
+        match members
+            .iter()
+            .find(|m| m.hostname.eq_ignore_ascii_case(name))
+        {
             Some(m) if m.standing == Standing::In => {}
             Some(m) => found.push(Difference::NotIn(name, m)),
             None => found.push(Difference::Unknown(name)),
         }
     }
     for m in members.iter().filter(|m| m.standing == Standing::In) {
-        if !expected.iter().any(|name| name.eq_ignore_ascii_case(&m.hostname)) {
+        if !expected
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&m.hostname))
+        {
             found.push(Difference::Unlisted(m));
         }
     }
@@ -211,7 +270,11 @@ mod tests {
     }
 
     fn names(members: &[Member], standing: Standing) -> Vec<String> {
-        members.iter().filter(|m| m.standing == standing).map(|m| m.hostname.clone()).collect()
+        members
+            .iter()
+            .filter(|m| m.standing == standing)
+            .map(|m| m.hostname.clone())
+            .collect()
     }
 
     fn strings(items: &[&str]) -> Vec<String> {
@@ -242,18 +305,45 @@ mod tests {
     fn a_change_keeps_who_when_and_why_and_writes_an_audit_entry_of_the_matching_kind() {
         let (_dir, db) = journal();
         seed(&db, 1_000, &strings(&["HIGARA", "MARS"]), &[]).unwrap();
-        set(&db, 5_000, "higara", Standing::Maintenance, "disk swap", "rom").unwrap();
+        set(
+            &db,
+            5_000,
+            "higara",
+            Standing::Maintenance,
+            "disk swap",
+            "rom",
+        )
+        .unwrap();
         set(&db, 6_000, "MARS", Standing::Out, "retired", "rom").unwrap();
         set(&db, 7_000, "HIGARA", Standing::In, "back", "rom").unwrap();
         let members = all(&db).unwrap();
         assert_eq!(members.len(), 2);
-        let higara = members.iter().find(|m| m.hostname.eq_ignore_ascii_case("HIGARA")).unwrap();
-        assert_eq!((higara.standing, higara.why.as_str(), higara.actor.as_str(), higara.at_ms), (Standing::In, "back", "rom", 7_000));
-        let trail: Vec<(String, String, String)> = audit::since(&db, 0).unwrap().into_iter().map(|e| (e.kind, e.subject, e.actor)).collect();
+        let higara = members
+            .iter()
+            .find(|m| m.hostname.eq_ignore_ascii_case("HIGARA"))
+            .unwrap();
+        assert_eq!(
+            (
+                higara.standing,
+                higara.why.as_str(),
+                higara.actor.as_str(),
+                higara.at_ms
+            ),
+            (Standing::In, "back", "rom", 7_000)
+        );
+        let trail: Vec<(String, String, String)> = audit::since(&db, 0)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.kind, e.subject, e.actor))
+            .collect();
         assert_eq!(
             trail,
             [
-                ("bus_maintain".to_owned(), "higara".to_owned(), "rom".to_owned()),
+                (
+                    "bus_maintain".to_owned(),
+                    "higara".to_owned(),
+                    "rom".to_owned()
+                ),
                 ("bus_remove".to_owned(), "MARS".to_owned(), "rom".to_owned()),
                 ("bus_add".to_owned(), "HIGARA".to_owned(), "rom".to_owned()),
             ]
@@ -270,11 +360,20 @@ mod tests {
         let members = all(&db).unwrap();
         assert!(config_differences(&members, &strings(&["MARS"])).is_empty());
         let expected = strings(&["HIGARA", "MARS"]);
-        let differences: Vec<String> = config_differences(&members, &expected).iter().map(ToString::to_string).collect();
+        let differences: Vec<String> = config_differences(&members, &expected)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         assert_eq!(differences.len(), 1);
-        assert!(differences[0].contains("HIGARA") && differences[0].contains("out"), "{differences:?}");
+        assert!(
+            differences[0].contains("HIGARA") && differences[0].contains("out"),
+            "{differences:?}"
+        );
         let more = strings(&["MARS", "NAS"]);
-        let added: Vec<String> = config_differences(&members, &more).iter().map(ToString::to_string).collect();
+        let added: Vec<String> = config_differences(&members, &more)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         assert_eq!(added.len(), 1);
         assert!(added[0].contains("NAS"), "{added:?}");
     }
@@ -284,7 +383,10 @@ mod tests {
         let (_dir, db) = journal();
         seed(&db, 1_000, &strings(&["HIGARA"]), &[]).unwrap();
         db.execute("DROP TABLE audit", []).unwrap();
-        let change = RoleChange { role: Role::Control, why: "registry".into() };
+        let change = RoleChange {
+            role: Role::Control,
+            why: "registry".into(),
+        };
         assert!(set_role(&db, 2_000, "HIGARA", &change, "rom").is_err());
         let members = all(&db).unwrap();
         assert_eq!((members[0].role, members[0].standing), (None, Standing::In));

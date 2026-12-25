@@ -25,12 +25,12 @@ use crate::screens::{self, Entry, Placed};
 use crate::theme::{Interact, Theme};
 use crate::transcript::{self, Cells, Geom};
 use crate::view::{
-    CARDS, ASSIGN_ROW, DIRTY, JUNCTION_LAYER, HEADER, LEAD_BOX, LOG_LINES, MENU_VIEW, RAIL,
+    ASSIGN_ROW, CARDS, DIRTY, HEADER, JUNCTION_LAYER, LEAD_BOX, LOG_LINES, MENU_VIEW, RAIL,
     RETURN_BOX, RUN_TIPS, STATUS_BAR,
 };
 use crate::views::{
-    ACCOUNTS_VIEW, DRIVERS, COST, MODELS, PALETTE, PERMISSION, PROVIDERS, RUN_STATUS, TRANSCRIPT,
-    ROUTES_VIEW,
+    ACCOUNTS_VIEW, COST, DRIVERS, MODELS, PALETTE, PERMISSION, PROVIDERS, ROUTES_VIEW, RUN_STATUS,
+    TRANSCRIPT,
 };
 pub use crate::widgets::Prompt;
 use crate::widgets::{self, panel, put};
@@ -580,11 +580,13 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
         // A pinned pane folded by F7, or in a column too narrow for the boxes: one line over the
         // usual diagram (#528).
         Some(flow) if flow.pinned && (flow.collapsed || a.centre.width < 60) => {
-            let line = Rect {
-                height: 1,
-                ..pane
+            let line = Rect { height: 1, ..pane };
+            let stops = |s: &str| {
+                flow.stops
+                    .iter()
+                    .filter(|x| x.status.as_deref() == Some(s))
+                    .count()
             };
-            let stops = |s: &str| flow.stops.iter().filter(|x| x.status.as_deref() == Some(s)).count();
             let mut about = format!(" {} {} stops", th.g("·"), flow.stops.len());
             if let Some(state) = &flow.state {
                 about.push_str(&format!(" {} {state}", th.g("·")));
@@ -656,7 +658,12 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
     }
     hits.add(a.centre, HitId::Pane(Pane::Cards), HitKind::Pane, z::PANE);
     hits.add(a.log, HitId::Pane(Pane::Log), HitKind::Pane, z::PANE);
-    hits.add(a.rail, HitId::Pane(Pane::Instructor), HitKind::Pane, z::PANE);
+    hits.add(
+        a.rail,
+        HitId::Pane(Pane::Instructor),
+        HitKind::Pane,
+        z::PANE,
+    );
     if strip {
         hits.add(a.rail, HitId::RailStrip, HitKind::Item, z::ITEM);
     }
@@ -992,7 +999,10 @@ pub struct Ui {
     /// The driver session attached to this one, and what it may do (#322).
     pub attach: busfactory_core::attach::Attachments,
     /// The route tool that runs routes without a lead, and the token that ends them (#531).
-    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunRoute>, tokio_util::sync::CancellationToken)>,
+    pub leadless: Option<(
+        std::sync::Arc<busfactory_core::tools::RunRoute>,
+        tokio_util::sync::CancellationToken,
+    )>,
     /// How many prompts clients have sent through `session_send`, and those still waiting on a
     /// busy lead, for `session_status` (#494).
     pub sends: u64,

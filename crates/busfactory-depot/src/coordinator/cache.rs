@@ -4,16 +4,16 @@ use std::sync::atomic::Ordering;
 use busfactory_depot_core::api::{
     CacheDrop, CacheDropped, CacheKeyInfo, CacheLeftover, CacheOverBudget, CacheStatus,
 };
-use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::bus::Availability;
+use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::{DepotError, ErrorCode, PassengerState};
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::{lock, Coordinator};
-use crate::cleanup::BusDocker;
 use crate::auth::Principal;
+use crate::cleanup::BusDocker;
 use crate::store;
 
 const DAY_MS: u64 = 86_400_000;
@@ -21,7 +21,9 @@ const SWEEP_EVERY_MS: u64 = 60_000;
 const UNVERIFIED_AFTER_MS: u64 = 600_000;
 const BUS_CALL: Duration = Duration::from_secs(15);
 
-async fn within<T>(call: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+async fn within<T>(
+    call: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
     tokio::time::timeout(BUS_CALL, call)
         .await
         .unwrap_or_else(|_| Err(format!("no answer within {}s", BUS_CALL.as_secs())))
@@ -49,7 +51,11 @@ impl Coordinator {
                         .arches()
                         .into_iter()
                         .map(move |arch| {
-                            (r.passenger.principal.clone(), arch.as_str().to_string(), key.clone())
+                            (
+                                r.passenger.principal.clone(),
+                                arch.as_str().to_string(),
+                                key.clone(),
+                            )
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -356,7 +362,11 @@ impl Coordinator {
             .filter(|r| {
                 r.passenger.principal == key.principal
                     && r.passenger.request.cache_key.as_deref() == Some(key.key.as_str())
-                    && r.passenger.request.arches().iter().any(|a| a.as_str() == key.platform)
+                    && r.passenger
+                        .request
+                        .arches()
+                        .iter()
+                        .any(|a| a.as_str() == key.platform)
             })
             .map(|r| (r.passenger.id, r.passenger.state))
             .collect())
@@ -507,7 +517,10 @@ impl Coordinator {
                     let marked = forgotten.contains(&id) || forgotten.contains(&hostname);
                     let back = buses.iter().any(|w| {
                         w.hostname == hostname
-                            && matches!(w.availability, Availability::Ready | Availability::Draining)
+                            && matches!(
+                                w.availability,
+                                Availability::Ready | Availability::Draining
+                            )
                     });
                     if marked && back {
                         store::unforget_buses(&lock(&self.db), &[id.clone(), hostname.clone()])?;

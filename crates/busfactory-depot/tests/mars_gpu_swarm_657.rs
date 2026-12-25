@@ -23,9 +23,19 @@ impl Host {
             fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
             Command::new("chmod").arg("+x").arg(&path).status().unwrap();
         };
-        fake("nvidia-smi", &format!("echo 'GPU 0: NVIDIA GeForce RTX 4060 (UUID: {UUID})'"));
-        fake("systemctl", &format!("echo \"systemctl $*\" >> {}/calls", dir.display()));
-        let ps = if busy { "echo depot-home-passenger-1" } else { "true" };
+        fake(
+            "nvidia-smi",
+            &format!("echo 'GPU 0: NVIDIA GeForce RTX 4060 (UUID: {UUID})'"),
+        );
+        fake(
+            "systemctl",
+            &format!("echo \"systemctl $*\" >> {}/calls", dir.display()),
+        );
+        let ps = if busy {
+            "echo depot-home-passenger-1"
+        } else {
+            "true"
+        };
         fake(
             "docker",
             &format!(
@@ -41,7 +51,11 @@ impl Host {
     }
 
     fn run(&self, phase: &str, extra: &[(&str, &str)]) -> Output {
-        let path = format!("{}:{}", self.dir.join("bin").display(), std::env::var("PATH").unwrap());
+        let path = format!(
+            "{}:{}",
+            self.dir.join("bin").display(),
+            std::env::var("PATH").unwrap()
+        );
         let mut cmd = Command::new("bash");
         cmd.arg(Self::script())
             .arg(phase)
@@ -58,7 +72,11 @@ impl Host {
     }
 
     fn run_unprivileged(&self, phase: &str, drop_root: bool) -> Output {
-        let path = format!("{}:{}", self.dir.join("bin").display(), std::env::var("PATH").unwrap());
+        let path = format!(
+            "{}:{}",
+            self.dir.join("bin").display(),
+            std::env::var("PATH").unwrap()
+        );
         let mut cmd = if drop_root {
             let mut c = Command::new("setpriv");
             c.args(["--reuid=65534", "--regid=65534", "--clear-groups", "bash"]);
@@ -88,7 +106,11 @@ impl Drop for Host {
 }
 
 fn text(out: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
 }
 
 #[test]
@@ -111,15 +133,30 @@ fn apply_advertises_the_card_by_uuid_and_turns_on_the_swarm_resource() {
     let out = host.run("apply", &[]);
     assert!(out.status.success(), "{}", text(&out));
     let daemon: serde_json::Value = serde_json::from_str(&host.read("daemon.json")).unwrap();
-    assert_eq!(daemon["bus-generic-resources"], serde_json::json!([format!("NVIDIA-GPU={UUID}")]));
+    assert_eq!(
+        daemon["bus-generic-resources"],
+        serde_json::json!([format!("NVIDIA-GPU={UUID}")])
+    );
     assert_eq!(daemon["default-runtime"], "nvidia");
-    assert_eq!(daemon["runtimes"]["nvidia"]["path"], "nvidia-container-runtime");
+    assert_eq!(
+        daemon["runtimes"]["nvidia"]["path"],
+        "nvidia-container-runtime"
+    );
     let toml = host.read("config.toml");
-    assert!(toml.lines().any(|l| l == "swarm-resource = \"DOCKER_RESOURCE_NVIDIA-GPU\""), "{toml}");
+    assert!(
+        toml.lines()
+            .any(|l| l == "swarm-resource = \"DOCKER_RESOURCE_NVIDIA-GPU\""),
+        "{toml}"
+    );
     assert!(!toml.contains("#swarm-resource"), "{toml}");
-    assert!(toml.contains("disable-require = false") && toml.contains("supported-driver-capabilities"), "{toml}");
+    assert!(
+        toml.contains("disable-require = false") && toml.contains("supported-driver-capabilities"),
+        "{toml}"
+    );
     assert!(host.read("calls").contains("systemctl restart docker"));
-    assert!(host.read("calls").contains("--gpus all registry.test/depot-rust:1 nvidia-smi -L"));
+    assert!(host
+        .read("calls")
+        .contains("--gpus all registry.test/depot-rust:1 nvidia-smi -L"));
 }
 
 #[test]
@@ -160,7 +197,12 @@ fn rollback_puts_both_files_back_exactly_and_restarts_docker() {
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(host.read("daemon.json"), DAEMON);
     assert_eq!(host.read("config.toml"), TOML);
-    assert_eq!(host.read("calls").matches("systemctl restart docker").count(), 2);
+    assert_eq!(
+        host.read("calls")
+            .matches("systemctl restart docker")
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -175,9 +217,16 @@ fn rollback_without_a_backup_fails_and_changes_nothing() {
 #[test]
 fn without_root_apply_and_rollback_stop_before_touching_anything() {
     let host = Host::new("notroot", false);
-    let is_root = String::from_utf8_lossy(&Command::new("id").arg("-u").output().unwrap().stdout).trim() == "0";
+    let is_root = String::from_utf8_lossy(&Command::new("id").arg("-u").output().unwrap().stdout)
+        .trim()
+        == "0";
     if is_root {
-        Command::new("chmod").arg("-R").arg("a+rwX").arg(&host.dir).status().unwrap();
+        Command::new("chmod")
+            .arg("-R")
+            .arg("a+rwX")
+            .arg(&host.dir)
+            .status()
+            .unwrap();
     }
     for phase in ["apply", "rollback"] {
         let out = host.run_unprivileged(phase, is_root);
@@ -192,7 +241,10 @@ fn without_root_apply_and_rollback_stop_before_touching_anything() {
 #[test]
 fn the_default_runtime_can_be_left_out_when_the_real_run_shows_it_is_not_needed() {
     let host = Host::new("nodefault", false);
-    assert!(host.run("apply", &[("GPU_DEFAULT_RUNTIME", "0")]).status.success());
+    assert!(host
+        .run("apply", &[("GPU_DEFAULT_RUNTIME", "0")])
+        .status
+        .success());
     let daemon: serde_json::Value = serde_json::from_str(&host.read("daemon.json")).unwrap();
     assert!(daemon.get("default-runtime").is_none());
     assert!(daemon.get("bus-generic-resources").is_some());

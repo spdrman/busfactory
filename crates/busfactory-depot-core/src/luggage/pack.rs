@@ -15,7 +15,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::WalkBuilder;
 use sha2::{Digest, Sha256};
 
-use super::{invalid, EntryKind, ManifestEntry, LuggageLimits, LuggageManifest};
+use super::{invalid, EntryKind, LuggageLimits, LuggageManifest, ManifestEntry};
 use crate::error::{DepotError, ErrorCode};
 
 /// Gitignore lines that always apply. `client.exclude` is read after them, so a `!pattern` there

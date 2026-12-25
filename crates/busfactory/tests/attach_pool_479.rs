@@ -66,14 +66,14 @@ fn j479_plan_reports_needed_and_available_sessions() {
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::{Shared, State};
 use busfactory_core::config::Hooks;
+use busfactory_core::driver::discover::discover;
+use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
+use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::tool::Tool;
 use busfactory_core::tools::RunRoute;
-use busfactory_core::route::host::{RouteSchedule, RoutePort, VendorStop};
-use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::{
     DriverDef, DriverName, HookRunner, Limits, Orchestrator, Redactor, Roster, ShiftId, ToolCx,
     ToolLimits,
@@ -170,7 +170,15 @@ impl RoutePort for Port {
 fn accept(att: &mut Attachments, client: &str, cwd: &str) {
     let now = Instant::now();
     let asked = att
-        .request_attach(client, None, &[], (Some(4242), Some(cwd), None, None), &[], None, now)
+        .request_attach(
+            client,
+            None,
+            &[],
+            (Some(4242), Some(cwd), None, None),
+            &[],
+            None,
+            now,
+        )
         .unwrap();
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
 }
@@ -551,10 +559,7 @@ fn j479_plan_needed_is_capped_by_max_parallel() {
     let h = home.path();
     install(h);
     // The fixture has no [limits], so the run takes one lane at a time: one session is enough.
-    let json = busfactory(
-        h,
-        &["--json", "route", "plan", "pool-fanout", "--dry-run"],
-    );
+    let json = busfactory(h, &["--json", "route", "plan", "pool-fanout", "--dry-run"]);
     let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(v["attached_sessions"]["needed"], 1, "{v}");
     assert_eq!(v["attached_sessions"]["widest"], 4, "{v}");
@@ -568,10 +573,7 @@ fn j479_plan_needed_is_capped_by_max_parallel() {
     let mut body = std::fs::read_to_string(&wf).unwrap();
     body.push_str("\n[limits]\nmax_parallel = 4\n");
     std::fs::write(&wf, body).unwrap();
-    let json = busfactory(
-        h,
-        &["--json", "route", "plan", "pool-fanout", "--dry-run"],
-    );
+    let json = busfactory(h, &["--json", "route", "plan", "pool-fanout", "--dry-run"]);
     let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(v["attached_sessions"]["needed"], 4, "{v}");
 }
@@ -601,7 +603,9 @@ fn j479_plan_reads_the_attached_count_from_a_live_session() {
                 ..
             } = event
             {
-                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 2, "attached_capacity": 2})));
+                let _ = reply.send(Ok(
+                    serde_json::json!({"attached_sessions": 2, "attached_capacity": 2}),
+                ));
             }
         }
     });
@@ -659,7 +663,9 @@ fn j532_plan_counts_the_capacity_of_the_attached_sessions_not_their_number() {
                 ..
             } = event
             {
-                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 1, "attached_capacity": 4})));
+                let _ = reply.send(Ok(
+                    serde_json::json!({"attached_sessions": 1, "attached_capacity": 4}),
+                ));
             }
         }
     });
@@ -672,5 +678,8 @@ fn j532_plan_counts_the_capacity_of_the_attached_sessions_not_their_number() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(text.contains("4 attached now"), "{text}");
-    assert!(!text.contains("short"), "one session that holds four stops is enough: {text}");
+    assert!(
+        !text.contains("short"),
+        "one session that holds four stops is enough: {text}"
+    );
 }

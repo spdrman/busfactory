@@ -62,7 +62,11 @@ async fn a_client_can_ask_for_the_fleet_status_596() {
     let mut config = DepotConfig::default();
     config.client.url = format!("http://{address}");
     config.client.token_file = Some(file);
-    let status = HttpClient::connect(&config).unwrap().fleet_status().await.unwrap();
+    let status = HttpClient::connect(&config)
+        .unwrap()
+        .fleet_status()
+        .await
+        .unwrap();
     assert_eq!(status.queue.get("running"), Some(&1));
     assert_eq!(status.buses.len(), 1);
 }
@@ -90,8 +94,14 @@ async fn metrics_are_prometheus_text_for_operators_only_596() {
     let allowed = send(address, "GET", "/metrics", "op", "").await;
     assert!(allowed.starts_with("HTTP/1.1 200"), "{allowed}");
     assert!(allowed.contains("text/plain"), "{allowed}");
-    assert!(allowed.contains("depot_queue_passengers{state=\"running\"} 1"), "{allowed}");
-    assert!(allowed.contains("depot_bus_capacity_cpus{bus=\"w1\"} 4"), "{allowed}");
+    assert!(
+        allowed.contains("depot_queue_passengers{state=\"running\"} 1"),
+        "{allowed}"
+    );
+    assert!(
+        allowed.contains("depot_bus_capacity_cpus{bus=\"w1\"} 4"),
+        "{allowed}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -99,7 +109,14 @@ async fn a_refused_request_is_logged_with_what_was_wrong_596() {
     logged();
     let fleet = fleet(&[("w1", size(4, 8))]);
     let address = fleet.serve().await;
-    let reply = send(address, "POST", "/v1/passengers", "alice", "{\"nonsense_field_596\": 1}").await;
+    let reply = send(
+        address,
+        "POST",
+        "/v1/passengers",
+        "alice",
+        "{\"nonsense_field_596\": 1}",
+    )
+    .await;
     assert!(reply.starts_with("HTTP/1.1 400"), "{reply}");
     let text = logged();
     let line = text

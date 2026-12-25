@@ -1,4 +1,3 @@
-
 mod common;
 
 use busfactory_testkit::xdg_temp;

@@ -19,7 +19,10 @@ fn rig() -> Rig {
 }
 
 fn deliver(r: &mut Rig, event: Remote) {
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        app.step(m)
+    })
+    .unwrap();
     r.settle();
 }
 
@@ -30,11 +33,16 @@ fn client_log(r: &mut Rig) -> Vec<String> {
         r,
         Remote::Call {
             client: "editor".into(),
-            ask: Ask::Command { line: "/log".into() },
+            ask: Ask::Command {
+                line: "/log".into(),
+            },
             reply: tx,
         },
     );
-    let out: Json = rx.try_recv().expect("answered at once").expect("log answers");
+    let out: Json = rx
+        .try_recv()
+        .expect("answered at once")
+        .expect("log answers");
     out["log"]
         .as_array()
         .expect("log rows")
@@ -56,16 +64,34 @@ fn strings(v: &Json) -> Vec<String> {
 #[test]
 fn j498_a_connect_row_keeps_its_word() {
     let mut r = rig();
-    deliver(&mut r, Remote::Connected { client: CLIENT.into() });
+    deliver(
+        &mut r,
+        Remote::Connected {
+            client: CLIENT.into(),
+        },
+    );
     let log = client_log(&mut r);
-    assert!(log.iter().any(|t| t.contains("claude-code connected")), "{log:?}");
+    assert!(
+        log.iter().any(|t| t.contains("claude-code connected")),
+        "{log:?}"
+    );
 }
 
 #[test]
 fn j498_a_disconnect_row_keeps_its_word() {
     let mut r = rig();
-    deliver(&mut r, Remote::Connected { client: CLIENT.into() });
-    deliver(&mut r, Remote::Disconnected { client: CLIENT.into() });
+    deliver(
+        &mut r,
+        Remote::Connected {
+            client: CLIENT.into(),
+        },
+    );
+    deliver(
+        &mut r,
+        Remote::Disconnected {
+            client: CLIENT.into(),
+        },
+    );
     let log = client_log(&mut r);
     assert!(
         log.iter().any(|t| t.contains("claude-code disconnected")),
@@ -76,7 +102,12 @@ fn j498_a_disconnect_row_keeps_its_word() {
 #[test]
 fn j498_a_panel_request_masks_only_the_code() {
     let mut r = rig();
-    deliver(&mut r, Remote::Connected { client: CLIENT.into() });
+    deliver(
+        &mut r,
+        Remote::Connected {
+            client: CLIENT.into(),
+        },
+    );
     let (tx, _rx) = tokio::sync::oneshot::channel();
     deliver(
         &mut r,
@@ -98,15 +129,36 @@ fn j498_a_panel_request_masks_only_the_code() {
         .iter()
         .find(|t| t.contains("show a panel"))
         .unwrap_or_else(|| panic!("a panel row: {log:?}"));
-    assert!(row.contains("claude-code wants to show a panel, code ****: type /attach accept **** to allow"), "{row}");
+    assert!(
+        row.contains(
+            "claude-code wants to show a panel, code ****: type /attach accept **** to allow"
+        ),
+        "{row}"
+    );
 }
 
 #[test]
 fn j498_a_word_that_merely_ends_in_code_is_not_a_code_prefix() {
     let mut r = rig();
-    deliver(&mut r, Remote::Connected { client: "my-code".into() });
-    deliver(&mut r, Remote::Connected { client: "decode".into() });
+    deliver(
+        &mut r,
+        Remote::Connected {
+            client: "my-code".into(),
+        },
+    );
+    deliver(
+        &mut r,
+        Remote::Connected {
+            client: "decode".into(),
+        },
+    );
     let log = client_log(&mut r);
-    assert!(log.iter().any(|t| t.contains("my-code connected")), "{log:?}");
-    assert!(log.iter().any(|t| t.contains("decode connected")), "{log:?}");
+    assert!(
+        log.iter().any(|t| t.contains("my-code connected")),
+        "{log:?}"
+    );
+    assert!(
+        log.iter().any(|t| t.contains("decode connected")),
+        "{log:?}"
+    );
 }

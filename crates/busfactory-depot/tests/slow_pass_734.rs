@@ -67,7 +67,9 @@ async fn a_slow_health_call_is_named_in_the_warning_734() {
 #[tokio::test]
 async fn a_slow_observation_is_named_apart_from_health_734() {
     let fleet = fleet(20);
-    fleet.backend.delay("fleet_observation", Duration::from_millis(120));
+    fleet
+        .backend
+        .delay("fleet_observation", Duration::from_millis(120));
     let queue = fleet.slow_for_five_minutes().await;
     let slow = queue.slow_pass.clone().unwrap();
     assert!(slow.observation_ms >= 120, "{slow:?}");
@@ -83,7 +85,10 @@ async fn the_warning_carries_the_pass_duration_and_every_timed_part_734() {
     fleet.backend.delay("health", Duration::from_millis(120));
     let slow = fleet.slow_for_five_minutes().await.slow_pass.unwrap();
     assert!(slow.duration_ms >= slow.health_ms, "{slow:?}");
-    assert!(slow.duration_ms >= slow.lock_ms + slow.health_ms + slow.observation_ms, "{slow:?}");
+    assert!(
+        slow.duration_ms >= slow.lock_ms + slow.health_ms + slow.observation_ms,
+        "{slow:?}"
+    );
 }
 
 #[tokio::test]
@@ -112,9 +117,15 @@ async fn a_call_that_was_slow_in_an_earlier_pass_is_not_blamed_on_a_later_one_73
     fleet.backend.delay("health", Duration::from_millis(120));
     fleet.coordinator.reconcile().await.unwrap();
     fleet.backend.delay("health", Duration::ZERO);
-    fleet.backend.delay("fleet_observation", Duration::from_millis(60));
+    fleet
+        .backend
+        .delay("fleet_observation", Duration::from_millis(60));
     let slow = fleet.slow_for_five_minutes().await.slow_pass.unwrap();
-    assert_eq!(slow.slowest_call.as_deref(), Some("fleet_observation"), "{slow:?}");
+    assert_eq!(
+        slow.slowest_call.as_deref(),
+        Some("fleet_observation"),
+        "{slow:?}"
+    );
 }
 
 #[tokio::test]
@@ -123,7 +134,10 @@ async fn the_detail_is_part_of_the_queue_json_734() {
     fleet.backend.delay("health", Duration::from_millis(120));
     let queue = fleet.slow_for_five_minutes().await;
     let json = serde_json::to_value(&queue).unwrap();
-    assert!(json["slow_pass"]["health_ms"].as_u64().unwrap() >= 120, "{json}");
+    assert!(
+        json["slow_pass"]["health_ms"].as_u64().unwrap() >= 120,
+        "{json}"
+    );
     assert_eq!(json["slow_pass"]["slowest_call"], "health");
     let back: QueueResponse = serde_json::from_value(json).unwrap();
     assert_eq!(back, queue);
@@ -134,7 +148,9 @@ async fn a_slow_call_made_between_two_passes_is_not_blamed_on_the_next_one_734()
     let fleet = fleet(20);
     fleet.coordinator.reconcile().await.unwrap();
     fleet.clock.advance(FIVE_MINUTES_AND_A_BIT_MS);
-    fleet.backend.delay("fleet_observation", Duration::from_millis(60));
+    fleet
+        .backend
+        .delay("fleet_observation", Duration::from_millis(60));
     fleet.coordinator.reconcile().await.unwrap();
     fleet.clock.advance(FIVE_MINUTES_AND_A_BIT_MS);
     fleet.backend.delay("health", Duration::from_millis(120));
@@ -142,7 +158,11 @@ async fn a_slow_call_made_between_two_passes_is_not_blamed_on_the_next_one_734()
     fleet.backend.delay("health", Duration::ZERO);
     fleet.coordinator.reconcile().await.unwrap();
     let slow = fleet.coordinator.queue().await.unwrap().slow_pass.unwrap();
-    assert_eq!(slow.slowest_call.as_deref(), Some("fleet_observation"), "{slow:?}");
+    assert_eq!(
+        slow.slowest_call.as_deref(),
+        Some("fleet_observation"),
+        "{slow:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

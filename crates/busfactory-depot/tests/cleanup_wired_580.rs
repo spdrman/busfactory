@@ -3,13 +3,15 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_depot::auth::Principal;
-use busfactory_depot::cleanup::{ImageInfo, Janitor, BusDocker, Policy, Resource};
+use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{Availability, TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{
+    Availability, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 const REPO: &str = "registry.local/depot-rust";
@@ -31,7 +33,10 @@ impl BusDocker for Disk {
     async fn remove_image(&self, id: &str) -> Result<(), String> {
         self.removed.lock().unwrap().push(id.to_owned());
         let mut images = self.images.lock().unwrap();
-        let at = images.iter().position(|i| i.id == id).ok_or("no such image")?;
+        let at = images
+            .iter()
+            .position(|i| i.id == id)
+            .ok_or("no such image")?;
         images.remove(at);
         Ok(())
     }
@@ -64,7 +69,10 @@ struct Rig {
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 fn old_image(digest: &str, size: u64) -> ImageInfo {
@@ -83,14 +91,24 @@ fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_bus("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB });
+    backend.add_bus(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 * GIB,
+        },
+    );
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.limits.disk_floor_percent = 20;
     config.limits.disk_floor_bytes = "1B".into();
     config.images.insert(
         "rust".into(),
-        Image { reference: format!("{REPO}@sha256:{}", "a".repeat(64)), platform: Default::default(), toolchains: Vec::new() },
+        Image {
+            reference: format!("{REPO}@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     let disk = Arc::new(Disk::default());
@@ -98,9 +116,19 @@ fn rig() -> Rig {
     buses.insert("w1".into(), disk.clone());
     coordinator.set_janitor(Janitor {
         buses,
-        policy: Policy { approved: vec!["a".repeat(64)], keep_last: 5, fleet_repos: vec![REPO.into()] },
+        policy: Policy {
+            approved: vec!["a".repeat(64)],
+            keep_last: 5,
+            fleet_repos: vec![REPO.into()],
+        },
     });
-    Rig { _dir: dir, clock, backend, coordinator, disk }
+    Rig {
+        _dir: dir,
+        clock,
+        backend,
+        coordinator,
+        disk,
+    }
 }
 
 fn request() -> PassengerRequest {
@@ -119,29 +147,62 @@ impl Rig {
     }
 
     async fn run_one_passenger(&self) -> TicketId {
-        let passenger = self.coordinator.submit(&alice(), &request()).unwrap().ticket_id;
+        let passenger = self
+            .coordinator
+            .submit(&alice(), &request())
+            .unwrap()
+            .ticket_id;
         self.tick().await;
         self.backend.finish(&service_name("local", passenger, 1), 0);
         self.tick().await;
-        assert_eq!(self.coordinator.status(&alice(), passenger).unwrap().state, PassengerState::Succeeded);
+        assert_eq!(
+            self.coordinator.status(&alice(), passenger).unwrap().state,
+            PassengerState::Succeeded
+        );
         passenger
     }
 }
 
 #[tokio::test]
-async fn after_a_task_the_bus_is_asked_what_it_left_and_the_bytes_freed_are_in_the_passenger_record() {
+async fn after_a_task_the_bus_is_asked_what_it_left_and_the_bytes_freed_are_in_the_passenger_record(
+) {
     let rig = rig();
-    *rig.disk.leftovers.lock().unwrap() = vec![Resource { id: "c1".into(), name: "c1".into(), bytes: 4096, volume: false, service: None }];
+    *rig.disk.leftovers.lock().unwrap() = vec![Resource {
+        id: "c1".into(),
+        name: "c1".into(),
+        bytes: 4096,
+        volume: false,
+        service: None,
+    }];
     let passenger = rig.run_one_passenger().await;
-    assert!(rig.disk.asked.lock().unwrap().contains(&service_name("local", passenger, 1)));
-    assert_eq!(rig.coordinator.status(&alice(), passenger).unwrap().trip.freed_bytes, Some(4096));
+    assert!(rig
+        .disk
+        .asked
+        .lock()
+        .unwrap()
+        .contains(&service_name("local", passenger, 1)));
+    assert_eq!(
+        rig.coordinator
+            .status(&alice(), passenger)
+            .unwrap()
+            .trip
+            .freed_bytes,
+        Some(4096)
+    );
 }
 
 #[tokio::test]
 async fn a_bus_with_nothing_left_records_zero_freed() {
     let rig = rig();
     let passenger = rig.run_one_passenger().await;
-    assert_eq!(rig.coordinator.status(&alice(), passenger).unwrap().trip.freed_bytes, Some(0));
+    assert_eq!(
+        rig.coordinator
+            .status(&alice(), passenger)
+            .unwrap()
+            .trip
+            .freed_bytes,
+        Some(0)
+    );
 }
 
 #[tokio::test]
@@ -149,9 +210,23 @@ async fn a_bus_the_janitor_cannot_reach_does_not_stop_the_passenger_from_finishi
     let rig = rig();
     let mut buses: BTreeMap<String, Arc<dyn BusDocker>> = BTreeMap::new();
     buses.insert("other".into(), rig.disk.clone());
-    rig.coordinator.set_janitor(Janitor { buses, policy: Policy { approved: Vec::new(), keep_last: 1, fleet_repos: vec![REPO.into()] } });
+    rig.coordinator.set_janitor(Janitor {
+        buses,
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 1,
+            fleet_repos: vec![REPO.into()],
+        },
+    });
     let passenger = rig.run_one_passenger().await;
-    assert_eq!(rig.coordinator.status(&alice(), passenger).unwrap().trip.freed_bytes, None);
+    assert_eq!(
+        rig.coordinator
+            .status(&alice(), passenger)
+            .unwrap()
+            .trip
+            .freed_bytes,
+        None
+    );
 }
 
 #[tokio::test]
@@ -162,9 +237,16 @@ async fn a_bus_below_the_floor_that_k13_already_reports_draining_is_swept_with_t
     rig.tick().await;
     let bus = rig.coordinator.buses().await.buses.remove(0);
     assert_eq!(bus.availability, Availability::Draining);
-    assert!(bus.availability_reason.unwrap().contains("below the free-space floor"));
+    assert!(bus
+        .availability_reason
+        .unwrap()
+        .contains("below the free-space floor"));
     rig.coordinator.cleanup_pass().await;
-    assert_eq!(rig.disk.removed.lock().unwrap().len(), 1, "10 GiB short of 20 GiB, one 30 GiB image is enough");
+    assert_eq!(
+        rig.disk.removed.lock().unwrap().len(),
+        1,
+        "10 GiB short of 20 GiB, one 30 GiB image is enough"
+    );
 }
 
 #[tokio::test]
@@ -231,10 +313,21 @@ async fn a_bus_that_never_answers_does_not_hold_up_the_pass() {
     let rig = rig();
     let mut buses: BTreeMap<String, Arc<dyn BusDocker>> = BTreeMap::new();
     buses.insert("w1".into(), Arc::new(Stuck));
-    rig.coordinator.set_janitor(Janitor { buses, policy: Policy { approved: Vec::new(), keep_last: 1, fleet_repos: vec![REPO.into()] } });
+    rig.coordinator.set_janitor(Janitor {
+        buses,
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 1,
+            fleet_repos: vec![REPO.into()],
+        },
+    });
     let one_hour = std::time::Duration::from_secs(3600);
-    tokio::time::timeout(one_hour, rig.coordinator.cleanup_pass()).await.expect("the pass waited on a bus for an hour");
-    tokio::time::timeout(one_hour, rig.run_one_passenger()).await.expect("a finished passenger waited on a bus for an hour");
+    tokio::time::timeout(one_hour, rig.coordinator.cleanup_pass())
+        .await
+        .expect("the pass waited on a bus for an hour");
+    tokio::time::timeout(one_hour, rig.run_one_passenger())
+        .await
+        .expect("a finished passenger waited on a bus for an hour");
 }
 
 #[tokio::test]
@@ -246,6 +339,13 @@ async fn the_buses_list_shows_the_last_sweep_of_each_bus() {
     rig.coordinator.cleanup_pass().await;
     let sweeps = rig.coordinator.buses().await.sweeps;
     assert_eq!(sweeps.len(), 1, "{sweeps:?}");
-    assert_eq!((sweeps[0].bus.as_str(), sweeps[0].removed, sweeps[0].freed_bytes), ("w1", 1, 30 * GIB));
+    assert_eq!(
+        (
+            sweeps[0].bus.as_str(),
+            sweeps[0].removed,
+            sweeps[0].freed_bytes
+        ),
+        ("w1", 1, 30 * GIB)
+    );
     assert_eq!(sweeps[0].shortfall_bytes, 10 * GIB);
 }

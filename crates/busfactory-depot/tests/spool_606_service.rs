@@ -10,13 +10,18 @@ use busfactory_depot_core::{PassengerRequest, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
-fn rig(change: impl FnOnce(&mut DepotConfig)) -> (tempfile::TempDir, Arc<FakeBackend>, Arc<Coordinator>) {
+fn rig(
+    change: impl FnOnce(&mut DepotConfig),
+) -> (tempfile::TempDir, Arc<FakeBackend>, Arc<Coordinator>) {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     backend.add_bus(
         "w1",
-        ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB },
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 * GIB,
+        },
     );
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
@@ -51,7 +56,10 @@ async fn every_runner_gets_only_its_own_subdirectory_of_the_spool() {
     let spool = tempfile::tempdir().unwrap();
     let parent = spool.path().to_path_buf();
     let (_dir, backend, coordinator) = rig(|c| c.server.spool_dir = Some(parent.clone()));
-    let who = Principal { name: "alice".into(), operator: false };
+    let who = Principal {
+        name: "alice".into(),
+        operator: false,
+    };
     let mut seen = Vec::new();
     for key in ["k1", "k2"] {
         let mut wanted = request();
@@ -61,10 +69,19 @@ async fn every_runner_gets_only_its_own_subdirectory_of_the_spool() {
         let spec = backend.spec(&service_name("local", passenger, 1)).unwrap();
         let trip = spec.trip_id.to_string();
         let source = parent.join(&trip);
-        assert_eq!(spec.binds, [(source.display().to_string(), "/spool".to_string())]);
+        assert_eq!(
+            spec.binds,
+            [(source.display().to_string(), "/spool".to_string())]
+        );
         assert_eq!(spec.env["DEPOT_SPOOL_DIR"], "/spool");
-        assert!(source.is_dir(), "the passenger's own directory is made before it starts");
-        assert_eq!(std::fs::metadata(&source).unwrap().permissions().mode() & 0o777, 0o777);
+        assert!(
+            source.is_dir(),
+            "the passenger's own directory is made before it starts"
+        );
+        assert_eq!(
+            std::fs::metadata(&source).unwrap().permissions().mode() & 0o777,
+            0o777
+        );
         seen.push(source);
     }
     assert_ne!(seen[0], seen[1]);
@@ -73,7 +90,10 @@ async fn every_runner_gets_only_its_own_subdirectory_of_the_spool() {
 #[tokio::test]
 async fn without_one_nothing_is_mounted() {
     let (_dir, backend, coordinator) = rig(|_| {});
-    let who = Principal { name: "alice".into(), operator: false };
+    let who = Principal {
+        name: "alice".into(),
+        operator: false,
+    };
     let passenger = coordinator.submit(&who, &request()).unwrap().ticket_id;
     coordinator.reconcile().await.unwrap();
     let spec = backend.spec(&service_name("local", passenger, 1)).unwrap();

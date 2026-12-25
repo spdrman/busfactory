@@ -742,7 +742,12 @@ async fn a_shift_that_cannot_be_built_ends_failed_and_the_waiting_parent_hears_i
     while let Ok(msg) = rig.rx.try_recv() {
         rig.app.step(msg).unwrap();
     }
-    let order = rig.app.graph.read_key("model:shifts:order").cloned().unwrap();
+    let order = rig
+        .app
+        .graph
+        .read_key("model:shifts:order")
+        .cloned()
+        .unwrap();
     let busfactory_graph::Value::List(order) = order else {
         panic!("no shift order")
     };

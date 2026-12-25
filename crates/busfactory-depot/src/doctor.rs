@@ -11,7 +11,7 @@ use busfactory_depot_core::config::{discover, DepotConfig, RETRY_BRAKE_REASON};
 use busfactory_depot_core::journal_disk;
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{
-    Availability, DepotError, ErrorCode, PassengerState, PassengerStatus, Platform, BusInfo,
+    Availability, BusInfo, DepotError, ErrorCode, PassengerState, PassengerStatus, Platform,
 };
 use serde::Serialize;
 
@@ -108,7 +108,12 @@ fn slug(name: &str) -> String {
 fn fix_text(id: &str) -> &'static str {
     CHECKS
         .iter()
-        .find(|(key, _, _)| id == *key || id.strip_prefix(key).is_some_and(|rest| rest.starts_with('-')))
+        .find(|(key, _, _)| {
+            id == *key
+                || id
+                    .strip_prefix(key)
+                    .is_some_and(|rest| rest.starts_with('-'))
+        })
         .map_or("", |(_, _, fix)| fix)
 }
 
@@ -131,8 +136,7 @@ fn gpu_checks(buses: &[BusInfo]) -> Vec<Check> {
     buses
         .iter()
         .flat_map(|bus| {
-            bus
-                .gpus
+            bus.gpus
                 .problem
                 .iter()
                 .chain(&bus.gpus.unhealthy)
@@ -164,15 +168,25 @@ fn unapplied_check(answer: &Result<crate::restart::ConfigChanges, DepotError>) -
     let mut said = Vec::new();
     let mut fixes = Vec::new();
     if reloadable {
-        said.push(format!("the coordinator's config file changes {} and the coordinator has not reloaded it", changes.changed.join(", ")));
+        said.push(format!(
+            "the coordinator's config file changes {} and the coordinator has not reloaded it",
+            changes.changed.join(", ")
+        ));
         fixes.push("busfactory doctor --depot --fix config-unapplied has the coordinator reload its file through its API and records it in the audit".to_owned());
     }
     if pinned {
         let keys = changes.restart_needed.join(", ");
-        said.push(format!("the file also changes {keys}, which only a restart applies"));
-        fixes.push(format!("{keys} take busfactory depot restart --reason \"<why>\" on the manager"));
+        said.push(format!(
+            "the file also changes {keys}, which only a restart applies"
+        ));
+        fixes.push(format!(
+            "{keys} take busfactory depot restart --reason \"<why>\" on the manager"
+        ));
     }
-    let mut found = with_fix(check("config unapplied", Verdict::Warn, said.join("; ")), fixes.join("; "));
+    let mut found = with_fix(
+        check("config unapplied", Verdict::Warn, said.join("; ")),
+        fixes.join("; "),
+    );
     found.auto = reloadable.then_some(Auto::Reload);
     Some(found)
 }
@@ -186,10 +200,17 @@ pub async fn fix_reload(config: &DepotConfig) -> Result<(String, Option<DepotErr
     };
     let fix = format!(
         "busfactory depot reload through the coordinator's API (changed {}{restart})",
-        if done.changed.is_empty() { "nothing".to_owned() } else { done.changed.join(", ") }
+        if done.changed.is_empty() {
+            "nothing".to_owned()
+        } else {
+            done.changed.join(", ")
+        }
     );
-    let detail = serde_json::json!({"changed": done.changed, "restart_needed": done.restart_needed});
-    let audit = record_fix(config, "config-unapplied", &fix, detail).await.err();
+    let detail =
+        serde_json::json!({"changed": done.changed, "restart_needed": done.restart_needed});
+    let audit = record_fix(config, "config-unapplied", &fix, detail)
+        .await
+        .err();
     Ok((fix, audit))
 }
 
@@ -200,7 +221,11 @@ fn roster_checks(members: &[crate::roster::Member], expected: &[String]) -> Vec<
         return if members.is_empty() {
             Vec::new()
         } else {
-            vec![check("roster", Verdict::Ok, "fleet.expected_buses and the roster agree")]
+            vec![check(
+                "roster",
+                Verdict::Ok,
+                "fleet.expected_buses and the roster agree",
+            )]
         };
     }
     differences
@@ -220,15 +245,21 @@ fn roster_checks(members: &[crate::roster::Member], expected: &[String]) -> Vec<
         .collect()
 }
 
-fn load_report_checks(buses: &[BusInfo], reported: &[BusInfo], guards: Option<&[String]>) -> Vec<Check> {
-    let on = buses
-        .iter()
-        .find(|w| w.hosts_coordinator)
-        .map_or_else(|| "on the manager".to_owned(), |w| format!("on {}, the manager,", w.hostname));
+fn load_report_checks(
+    buses: &[BusInfo],
+    reported: &[BusInfo],
+    guards: Option<&[String]>,
+) -> Vec<Check> {
+    let on = buses.iter().find(|w| w.hosts_coordinator).map_or_else(
+        || "on the manager".to_owned(),
+        |w| format!("on {}, the manager,", w.hostname),
+    );
     let with_reported_load: Vec<BusInfo> = buses
         .iter()
         .map(|w| BusInfo {
-            load: w.load.or_else(|| reported.iter().find(|r| r.id == w.id).and_then(|r| r.load)),
+            load: w
+                .load
+                .or_else(|| reported.iter().find(|r| r.id == w.id).and_then(|r| r.load)),
             ..w.clone()
         })
         .collect();
@@ -263,7 +294,10 @@ fn load_report_checks(buses: &[BusInfo], reported: &[BusInfo], guards: Option<&[
         .collect()
 }
 
-fn io_attribution_checks(buses: &[BusInfo], io_top: &BTreeMap<String, busfactory_depot_core::io_attribution::IoTop>) -> Vec<Check> {
+fn io_attribution_checks(
+    buses: &[BusInfo],
+    io_top: &BTreeMap<String, busfactory_depot_core::io_attribution::IoTop>,
+) -> Vec<Check> {
     buses
         .iter()
         .filter_map(|w| {
@@ -316,7 +350,10 @@ const DESTROY_PENDING_MS: u64 = 600_000;
 fn cache_checks(status: &busfactory_depot_core::api::CacheStatus, now_ms: u64) -> Vec<Check> {
     let mut found = Vec::new();
     for key in &status.keys {
-        let Some(since) = key.destroy_started_ms.filter(|since| now_ms.saturating_sub(*since) > DESTROY_PENDING_MS) else {
+        let Some(since) = key
+            .destroy_started_ms
+            .filter(|since| now_ms.saturating_sub(*since) > DESTROY_PENDING_MS)
+        else {
             continue;
         };
         let buses: Vec<&str> = key.copies.iter().map(|c| c.bus.as_str()).collect();
@@ -332,24 +369,41 @@ fn cache_checks(status: &busfactory_depot_core::api::CacheStatus, now_ms: u64) -
         ));
     }
     if !status.leftovers.is_empty() {
-        let named: Vec<String> = status.leftovers.iter().take(3).map(|l| format!("{} on {}", l.volume, l.bus)).collect();
+        let named: Vec<String> = status
+            .leftovers
+            .iter()
+            .take(3)
+            .map(|l| format!("{} on {}", l.volume, l.bus))
+            .collect();
         found.push(check(
             "cache-leftovers",
             Verdict::Warn,
-            format!("{} saved cache volume(s) have no cache key: {}", status.leftovers.len(), named.join(", ")),
+            format!(
+                "{} saved cache volume(s) have no cache key: {}",
+                status.leftovers.len(),
+                named.join(", ")
+            ),
         ));
     }
     for over in &status.over_budget {
         found.push(check(
             "cache-over-budget",
             Verdict::Warn,
-            format!("{} holds {} bytes of saved cache, the budget is {}", over.bus, over.bytes, over.max_bytes),
+            format!(
+                "{} holds {} bytes of saved cache, the budget is {}",
+                over.bus, over.bytes, over.max_bytes
+            ),
         ));
     }
     found
 }
 
-fn cache_engine_checks(config: &DepotConfig, keys_in_use: bool, engines: Option<&[String]>, buses: &[BusInfo]) -> Vec<Check> {
+fn cache_engine_checks(
+    config: &DepotConfig,
+    keys_in_use: bool,
+    engines: Option<&[String]>,
+    buses: &[BusInfo],
+) -> Vec<Check> {
     if !keys_in_use {
         return Vec::new();
     }
@@ -410,12 +464,19 @@ fn queue_checks(queue: &busfactory_depot_core::api::QueueResponse) -> Vec<Check>
 const UNCONFIRMED_STOP: &str = "not confirmed";
 
 fn unconfirmed_stop_limit_ms(config: &DepotConfig) -> u64 {
-    config.limits.cancel_confirm_seconds.saturating_mul(500).max(1)
+    config
+        .limits
+        .cancel_confirm_seconds
+        .saturating_mul(500)
+        .max(1)
 }
 
 fn is_unconfirmed_stop(passenger: &PassengerStatus) -> bool {
     passenger.state == PassengerState::CancelRequested
-        && passenger.reason.as_deref().is_some_and(|reason| reason.contains(UNCONFIRMED_STOP))
+        && passenger
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains(UNCONFIRMED_STOP))
 }
 
 fn unconfirmed_stops(passengers: &[PassengerStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
@@ -441,7 +502,17 @@ fn unconfirmed_stops(passengers: &[PassengerStatus], now_ms: u64, limit_ms: u64)
 }
 
 fn docker_root_network(mounts: &str, root: &Path) -> Option<String> {
-    const NETWORK: [&str; 9] = ["nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "glusterfs", "fuse.sshfs", "9p"];
+    const NETWORK: [&str; 9] = [
+        "nfs",
+        "nfs4",
+        "cifs",
+        "smb3",
+        "smbfs",
+        "ceph",
+        "glusterfs",
+        "fuse.sshfs",
+        "9p",
+    ];
     let (device, mount, kind) = mounts
         .lines()
         .filter_map(|line| {
@@ -451,7 +522,10 @@ fn docker_root_network(mounts: &str, root: &Path) -> Option<String> {
         .filter(|(_, mount, _)| root.starts_with(mount))
         .max_by_key(|(_, mount, _)| mount.len())?;
     (NETWORK.contains(&kind) || device.contains("iscsi")).then(|| {
-        format!("{} is on {device} ({kind}) mounted at {mount}, a disk behind the network", root.display())
+        format!(
+            "{} is on {device} ({kind}) mounted at {mount}, a disk behind the network",
+            root.display()
+        )
     })
 }
 
@@ -495,12 +569,23 @@ pub async fn fix_bus(
     let refused = |message: String| DepotError::new(ErrorCode::InvalidArgument, message);
     let (fix, bus) = match id {
         "control-eligible" => {
-            let change = crate::roster::RoleChange { role: busfactory_depot_core::config::Role::Control, why };
+            let change = crate::roster::RoleChange {
+                role: busfactory_depot_core::config::Role::Control,
+                why,
+            };
             client.set_role(bus, &change).await?;
-            (format!("busfactory depot bus role {bus} control"), bus.to_owned())
+            (
+                format!("busfactory depot bus role {bus} control"),
+                bus.to_owned(),
+            )
         }
         "roster-config-diff" => {
-            if let Some(member) = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(bus)) {
+            if let Some(member) = client
+                .roster()
+                .await?
+                .into_iter()
+                .find(|m| m.hostname.eq_ignore_ascii_case(bus))
+            {
                 return Err(refused(format!(
                     "the roster has {} {} ({}), so doctor leaves it; change [fleet] expected_buses or run busfactory depot bus check-in {} yourself",
                     member.hostname,
@@ -516,24 +601,52 @@ pub async fn fix_bus(
                 )));
             };
             let hostname = bus.hostname.clone();
-            client.set_bus(&hostname, &crate::roster::BusChange { standing: crate::roster::Standing::In, why }).await?;
-            (format!("busfactory depot bus check-in {hostname}"), hostname)
+            client
+                .set_bus(
+                    &hostname,
+                    &crate::roster::BusChange {
+                        standing: crate::roster::Standing::In,
+                        why,
+                    },
+                )
+                .await?;
+            (
+                format!("busfactory depot bus check-in {hostname}"),
+                hostname,
+            )
         }
         "label-drift" => {
-            let member = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(bus));
+            let member = client
+                .roster()
+                .await?
+                .into_iter()
+                .find(|m| m.hostname.eq_ignore_ascii_case(bus));
             if !member.is_some_and(|m| m.standing == crate::roster::Standing::In) {
                 return Err(DepotError::new(
                     ErrorCode::InvalidArgument,
                     format!("{bus} is not in the roster as in, so its missing label may be on purpose; run busfactory depot bus check-in {bus} yourself if it should take passengers"),
                 ));
             }
-            let change = crate::roster::BusChange { standing: crate::roster::Standing::In, why };
+            let change = crate::roster::BusChange {
+                standing: crate::roster::Standing::In,
+                why,
+            };
             client.set_bus(bus, &change).await?;
-            (format!("busfactory depot bus check-in {bus}"), bus.to_owned())
+            (
+                format!("busfactory depot bus check-in {bus}"),
+                bus.to_owned(),
+            )
         }
-        _ => return Err(DepotError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
+        _ => {
+            return Err(DepotError::new(
+                ErrorCode::Internal,
+                format!("{id} has no automatic fix"),
+            ))
+        }
     };
-    let audit = record_fix(config, id, &fix, serde_json::json!({"bus": bus})).await.err();
+    let audit = record_fix(config, id, &fix, serde_json::json!({"bus": bus}))
+        .await
+        .err();
     Ok((fix, audit))
 }
 
@@ -541,7 +654,9 @@ fn label_drift_checks(buses: &[BusInfo], guards: &[String]) -> Vec<Check> {
     busfactory_depot_core::fleet_watch::guard_without_label(buses, guards)
         .into_iter()
         .map(|warning| {
-            let bus = buses.iter().find(|w| warning.starts_with(&format!("{} ", w.hostname)));
+            let bus = buses
+                .iter()
+                .find(|w| warning.starts_with(&format!("{} ", w.hostname)));
             let mut found = check("guard without label", Verdict::Fail, warning.clone());
             found.auto = bus.map(|w| Auto::Bus(w.hostname.clone()));
             found
@@ -561,7 +676,10 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
         Some((id, bus)) => (id, Some(bus)),
         None => (request, None),
     };
-    let failing: Vec<&Check> = checks.iter().filter(|c| c.id == id && c.verdict != Verdict::Ok).collect();
+    let failing: Vec<&Check> = checks
+        .iter()
+        .filter(|c| c.id == id && c.verdict != Verdict::Ok)
+        .collect();
     let bus_of = |c: &Check| match &c.auto {
         Some(Auto::Bus(n)) => Some(n.clone()),
         _ => None,
@@ -578,7 +696,11 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
             let names: Vec<String> = many.iter().filter_map(|c| bus_of(c)).collect();
             if names.is_empty() {
                 let fixes: Vec<&str> = many.iter().map(|c| c.fix.as_str()).collect();
-                Err(format!("{id} fails {} times and is not fixed by doctor, run these yourself:\n  {}", many.len(), fixes.join("\n  ")))
+                Err(format!(
+                    "{id} fails {} times and is not fixed by doctor, run these yourself:\n  {}",
+                    many.len(),
+                    fixes.join("\n  ")
+                ))
             } else {
                 Err(format!(
                     "{id} fails on {}: name one with --fix {id}={}",
@@ -606,7 +728,11 @@ fn reapable_checks(reapable: &[busfactory_depot_core::api::Reapable]) -> Vec<Che
                 check(
                     "reapable container",
                     Verdict::Warn,
-                    format!("{} exited containers of finished trips could be removed on {bus}: {}", lines.len(), lines.join("; ")),
+                    format!(
+                        "{} exited containers of finished trips could be removed on {bus}: {}",
+                        lines.len(),
+                        lines.join("; ")
+                    ),
                 ),
                 lines.join("; "),
             )
@@ -661,7 +787,11 @@ fn held_retries(passengers: &[PassengerStatus]) -> Option<Check> {
     let held: Vec<String> = passengers
         .iter()
         .filter(|j| j.state == PassengerState::Queued)
-        .filter(|j| j.reason.as_deref().is_some_and(|r| r.contains(RETRY_BRAKE_REASON)))
+        .filter(|j| {
+            j.reason
+                .as_deref()
+                .is_some_and(|r| r.contains(RETRY_BRAKE_REASON))
+        })
         .map(|j| j.id.to_string())
         .collect();
     (!held.is_empty()).then(|| {
@@ -713,9 +843,16 @@ fn expected_check(expected: &[String], buses: &[BusInfo]) -> Option<Check> {
     }
     let out = busfactory_depot_core::fleet_watch::degraded(expected, buses);
     Some(if out.is_empty() {
-        check("expected buses", Verdict::Ok, format!("all {} expected buses are in the fleet", expected.len()))
+        check(
+            "expected buses",
+            Verdict::Ok,
+            format!("all {} expected buses are in the fleet", expected.len()),
+        )
     } else {
-        let said: Vec<String> = out.iter().map(|d| format!("{}: {}", d.hostname, d.why.join(", "))).collect();
+        let said: Vec<String> = out
+            .iter()
+            .map(|d| format!("{}: {}", d.hostname, d.why.join(", ")))
+            .collect();
         check("expected buses", Verdict::Fail, said.join("; "))
     })
 }
@@ -729,7 +866,13 @@ fn services_check(services: &[FleetService]) -> Check {
     let shaky: Vec<String> = services
         .iter()
         .filter(|s| s.running > 0 && !s.failed.is_empty())
-        .map(|s| format!("{} has failed tasks behind it ({})", s.name, s.failed.join("; ")))
+        .map(|s| {
+            format!(
+                "{} has failed tasks behind it ({})",
+                s.name,
+                s.failed.join("; ")
+            )
+        })
         .collect();
     if !down.is_empty() {
         check("fleet services", Verdict::Fail, down.join("; "))
@@ -814,7 +957,8 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     if let Ok(answer) = tokio::time::timeout(PROBE, client.pending_reload()).await {
                         checks.extend(unapplied_check(&answer));
                     }
-                    if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
+                    if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await
+                    {
                         cache_in_use = !cache.keys.is_empty();
                         cache_engines = cache.engine_buses.clone();
                         checks.extend(cache_checks(
@@ -851,7 +995,11 @@ pub async fn examine(config: &DepotConfig) -> Report {
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
                     let limit_ms = Duration::from_secs(600).as_millis() as u64;
                     checks.extend(stuck(&passengers, now_ms, limit_ms));
-                    checks.extend(unconfirmed_stops(&passengers, now_ms, unconfirmed_stop_limit_ms(config)));
+                    checks.extend(unconfirmed_stops(
+                        &passengers,
+                        now_ms,
+                        unconfirmed_stop_limit_ms(config),
+                    ));
                     checks.extend(held_retries(&passengers));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
@@ -923,7 +1071,9 @@ pub async fn examine(config: &DepotConfig) -> Report {
         Err(_) => None,
     };
     let reported: Vec<BusInfo> = seen.iter().flat_map(|s| s.buses.clone()).collect();
-    checks.extend(reapable_checks(seen.as_ref().map_or(&[], |s| s.reapable.as_slice())));
+    checks.extend(reapable_checks(
+        seen.as_ref().map_or(&[], |s| s.reapable.as_slice()),
+    ));
     checks.extend(gpu_checks(&reported));
     let mut takers = Vec::new();
     let mut seen_buses = Vec::new();
@@ -956,9 +1106,18 @@ pub async fn examine(config: &DepotConfig) -> Report {
     }
     checks.extend(expected_check(&config.fleet.expected_buses, &every_bus));
     checks.extend(cache_bus_checks(config));
-    checks.extend(cache_engine_checks(config, cache_in_use, cache_engines.as_deref(), &every_bus));
+    checks.extend(cache_engine_checks(
+        config,
+        cache_in_use,
+        cache_engines.as_deref(),
+        &every_bus,
+    ));
     checks.extend(label_drift_checks(&every_bus, &guard_names));
-    checks.extend(load_report_checks(&every_bus, &reported, local.is_ok().then_some(guard_names.as_slice())));
+    checks.extend(load_report_checks(
+        &every_bus,
+        &reported,
+        local.is_ok().then_some(guard_names.as_slice()),
+    ));
     checks.extend(io_attribution_checks(&every_bus, &io_top));
     if !buses.is_empty() {
         let verdict = if takers.is_empty() {
@@ -974,7 +1133,11 @@ pub async fn examine(config: &DepotConfig) -> Report {
     }
 
     if let Some(failure) = config.coordinator_eligible_failure(&seen_buses) {
-        let verdict = if local.is_ok() { Verdict::Fail } else { Verdict::Warn };
+        let verdict = if local.is_ok() {
+            Verdict::Fail
+        } else {
+            Verdict::Warn
+        };
         let mut found = check("control bus", verdict, failure);
         found.auto = control_bus(config, &seen_buses).map(Auto::Bus);
         checks.push(found);
@@ -1099,9 +1262,10 @@ pub async fn examine(config: &DepotConfig) -> Report {
                 checks.push(check("docker root network", Verdict::Warn, found));
             }
         }
-        if let Some(found) =
-            blob_on_journal(same_volume(state_dir, config.server.blob_dir()), journal_slow)
-        {
+        if let Some(found) = blob_on_journal(
+            same_volume(state_dir, config.server.blob_dir()),
+            journal_slow,
+        ) {
             checks.push(check("blob on journal", Verdict::Warn, found));
         }
     }
@@ -1218,7 +1382,10 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Op
             let why = if n.not_taking_passengers.is_empty() {
                 "takes passengers".to_string()
             } else {
-                format!("takes no passengers: {}", n.not_taking_passengers.join("; "))
+                format!(
+                    "takes no passengers: {}",
+                    n.not_taking_passengers.join("; ")
+                )
             };
             let _ = writeln!(out, "      bus {}  {}", plain(&n.hostname), plain(&why));
         }
@@ -1241,7 +1408,10 @@ fn apply_fix(
     let id = request.split_once('=').map_or(request, |(id, _)| id);
     let say = |applied: bool, fix: &str, message: String| {
         if json {
-            println!("{}", serde_json::json!({"id": id, "applied": applied, "fix": fix, "message": message}));
+            println!(
+                "{}",
+                serde_json::json!({"id": id, "applied": applied, "fix": fix, "message": message})
+            );
         } else if applied {
             println!("{message}");
         } else {
@@ -1259,7 +1429,10 @@ fn apply_fix(
         say(
             false,
             &found.fix,
-            format!("{id} is not fixed by doctor, run this yourself: {}", found.fix),
+            format!(
+                "{id} is not fixed by doctor, run this yourself: {}",
+                found.fix
+            ),
         );
         return exit::VALIDATION;
     };
@@ -1274,7 +1447,10 @@ fn apply_fix(
                 Ok((ran, audit)) => {
                     say(true, &ran, format!("ran {ran}"));
                     if let Some(e) = audit {
-                        eprintln!("depot: the fix is applied but the audit trail did not take it ({})", e.message);
+                        eprintln!(
+                            "depot: the fix is applied but the audit trail did not take it ({})",
+                            e.message
+                        );
                     }
                     0
                 }
@@ -1287,7 +1463,11 @@ fn apply_fix(
     };
     match crate::cli::set_client_setting(config, key, value) {
         Ok(path) => {
-            say(true, &found.fix, format!("{key} is set in {}", path.display()));
+            say(
+                true,
+                &found.fix,
+                format!("{key} is set in {}", path.display()),
+            );
             let audited = runtime.block_on(record_fix(
                 loaded,
                 id,
@@ -1303,7 +1483,9 @@ fn apply_fix(
                     .create(true)
                     .append(true)
                     .open(&log)
-                    .and_then(|mut f| f.write_all(format!("{at} {id} config set {key} {value}\n").as_bytes()));
+                    .and_then(|mut f| {
+                        f.write_all(format!("{at} {id} config set {key} {value}\n").as_bytes())
+                    });
                 eprintln!(
                     "depot: the fix is applied but the audit trail did not take it ({}); {}",
                     e.message,
@@ -1330,11 +1512,13 @@ mod tests {
     fn runbook_table() -> String {
         let mut table = String::from("| Symptom | Check | Fix |\n|---|---|---|\n");
         for (id, symptom, fix) in CHECKS.iter().filter(|(id, _, _)| *id != "register") {
-            table.push_str(&format!("| {symptom} | `{id}` | {} |\n", fix.replace('|', "\\|")));
+            table.push_str(&format!(
+                "| {symptom} | `{id}` | {} |\n",
+                fix.replace('|', "\\|")
+            ));
         }
         table
     }
-
 
     fn bus(eligible: bool, reasons: &[&str]) -> BusInfo {
         BusInfo {
@@ -1364,7 +1548,11 @@ mod tests {
     }
 
     fn drift(bus: &str) -> Check {
-        let mut c = check("guard without label", Verdict::Fail, format!("{bus} has a guard service but no bus label"));
+        let mut c = check(
+            "guard without label",
+            Verdict::Fail,
+            format!("{bus} has a guard service but no bus label"),
+        );
         c.auto = Some(Auto::Bus(bus.into()));
         c
     }
@@ -1380,27 +1568,42 @@ mod tests {
     fn a_fix_with_several_buses_failing_asks_which_one_674() {
         let checks = [drift("MARS"), drift("NAS")];
         let said = choose(&checks, "label-drift").unwrap_err();
-        assert!(said.contains("MARS") && said.contains("NAS") && said.contains("label-drift=MARS"), "{said}");
+        assert!(
+            said.contains("MARS") && said.contains("NAS") && said.contains("label-drift=MARS"),
+            "{said}"
+        );
     }
 
     #[test]
     fn a_fix_doctor_does_not_run_lists_every_failing_bus_s_command_674() {
         let checks = load_report_checks(&[silent("MARS"), silent("NAS")], &[], None);
         let said = choose(&checks, "no-load-report").unwrap_err();
-        assert!(said.contains("guard update MARS") && said.contains("guard update NAS"), "{said}");
+        assert!(
+            said.contains("guard update MARS") && said.contains("guard update NAS"),
+            "{said}"
+        );
     }
 
     #[test]
     fn a_named_bus_picks_its_own_check_674() {
         let checks = [drift("MARS"), drift("NAS")];
-        assert_eq!(bus_of(choose(&checks, "label-drift=NAS").unwrap()), Some("NAS"));
-        assert_eq!(bus_of(choose(&[drift("MARS")], "label-drift").unwrap()), Some("MARS"));
+        assert_eq!(
+            bus_of(choose(&checks, "label-drift=NAS").unwrap()),
+            Some("NAS")
+        );
+        assert_eq!(
+            bus_of(choose(&[drift("MARS")], "label-drift").unwrap()),
+            Some("MARS")
+        );
     }
 
     #[test]
     fn a_bus_name_matches_without_regard_to_case_674() {
         let checks = [drift("MARS"), drift("NAS")];
-        assert_eq!(bus_of(choose(&checks, "label-drift=nas").unwrap()), Some("NAS"));
+        assert_eq!(
+            bus_of(choose(&checks, "label-drift=nas").unwrap()),
+            Some("NAS")
+        );
     }
 
     #[test]
@@ -1416,10 +1619,16 @@ mod tests {
         lost.hostname = "MARS".into();
         let mut fine = bus(true, &[]);
         fine.hostname = "NAS".into();
-        let guards = vec!["depot-guard-MARS".to_string(), "depot-guard-NAS".to_string()];
+        let guards = vec![
+            "depot-guard-MARS".to_string(),
+            "depot-guard-NAS".to_string(),
+        ];
         let found = label_drift_checks(&[lost, fine], &guards);
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].id.as_str(), bus_of(&found[0])), ("label-drift", Some("MARS")));
+        assert_eq!(
+            (found[0].id.as_str(), bus_of(&found[0])),
+            ("label-drift", Some("MARS"))
+        );
     }
 
     #[test]
@@ -1429,7 +1638,10 @@ mod tests {
         let mut host = bus(true, &[]);
         host.hostname = "HIGARA".into();
         host.hosts_coordinator = true;
-        assert_eq!(control_bus(&DepotConfig::default(), &[other.clone(), host]), Some("HIGARA".into()));
+        assert_eq!(
+            control_bus(&DepotConfig::default(), &[other.clone(), host]),
+            Some("HIGARA".into())
+        );
         assert_eq!(control_bus(&DepotConfig::default(), &[other]), None);
     }
 
@@ -1437,7 +1649,8 @@ mod tests {
     fn a_failed_card_probe_and_a_missing_declared_card_are_each_a_warning_naming_the_bus() {
         let mut broken = bus(true, &[]);
         broken.hostname = "MARS".into();
-        broken.gpus.unhealthy = Some("the card query failed: Driver/library version mismatch".into());
+        broken.gpus.unhealthy =
+            Some("the card query failed: Driver/library version mismatch".into());
         let mut short = bus(true, &[]);
         short.hostname = "OTHER".into();
         short.gpus.problem = Some("declared 1, Swarm advertises 0".into());
@@ -1446,9 +1659,17 @@ mod tests {
         assert_eq!(checks.len(), 2);
         assert!(checks.iter().all(|c| c.verdict == Verdict::Warn));
         assert_eq!(checks[0].check, "gpu MARS");
-        assert!(checks[0].detail.contains("Driver/library version mismatch"), "{}", checks[0].detail);
+        assert!(
+            checks[0].detail.contains("Driver/library version mismatch"),
+            "{}",
+            checks[0].detail
+        );
         assert_eq!(checks[1].check, "gpu OTHER");
-        assert!(checks[1].detail.contains("declared 1"), "{}", checks[1].detail);
+        assert!(
+            checks[1].detail.contains("declared 1"),
+            "{}",
+            checks[1].detail
+        );
     }
 
     #[test]
@@ -1478,9 +1699,22 @@ mod tests {
         let mut silent = bus(true, &[]);
         silent.id = "srgpvq".into();
         silent.hostname = "docker-desktop".into();
-        let checks = load_report_checks(&[from_manager, silent.clone()], &[from_coordinator, silent], None);
-        assert_eq!(checks.len(), 1, "{:?}", checks.iter().map(|c| &c.detail).collect::<Vec<_>>());
-        assert!(checks[0].fix.contains("guard update docker-desktop"), "{}", checks[0].fix);
+        let checks = load_report_checks(
+            &[from_manager, silent.clone()],
+            &[from_coordinator, silent],
+            None,
+        );
+        assert_eq!(
+            checks.len(),
+            1,
+            "{:?}",
+            checks.iter().map(|c| &c.detail).collect::<Vec<_>>()
+        );
+        assert!(
+            checks[0].fix.contains("guard update docker-desktop"),
+            "{}",
+            checks[0].fix
+        );
     }
 
     #[test]
@@ -1488,11 +1722,19 @@ mod tests {
         let mut silent = bus(true, &[]);
         silent.hostname = "MARS".into();
         let checks = load_report_checks(&[silent], &[], None);
-        let report = Report { ok: false, checks, buses: Vec::new() };
+        let report = Report {
+            ok: false,
+            checks,
+            buses: Vec::new(),
+        };
         assert!(gate(&report).is_ok());
         let mut broken = report;
-        broken.checks.push(check("buses", Verdict::Fail, "0 of 1 take passengers"));
-        assert!(gate(&broken).unwrap_err().contains("0 of 1 take passengers"));
+        broken
+            .checks
+            .push(check("buses", Verdict::Fail, "0 of 1 take passengers"));
+        assert!(gate(&broken)
+            .unwrap_err()
+            .contains("0 of 1 take passengers"));
     }
 
     #[test]
@@ -1500,10 +1742,15 @@ mod tests {
         let lost = bus(false, &["no bus label depot.enabled=true"]);
         let mut named = lost.clone();
         named.hostname = "HIGARA".into();
-        let c = expected_check(&["HIGARA".to_owned(), "MARS".to_owned()], &[named]).expect("a check");
+        let c =
+            expected_check(&["HIGARA".to_owned(), "MARS".to_owned()], &[named]).expect("a check");
         assert!(c.verdict == Verdict::Fail);
         assert!(c.detail.contains("HIGARA"), "{}", c.detail);
-        assert!(c.detail.contains("no bus label depot.enabled=true"), "{}", c.detail);
+        assert!(
+            c.detail.contains("no bus label depot.enabled=true"),
+            "{}",
+            c.detail
+        );
         assert!(c.detail.contains("MARS"), "{}", c.detail);
     }
 
@@ -1540,9 +1787,16 @@ mod tests {
 
     #[test]
     fn fleet_services_that_run_are_ok_596() {
-        let c = services_check(&[service("depot-registry", 1, &[]), service("depot-guard", 1, &[])]);
+        let c = services_check(&[
+            service("depot-registry", 1, &[]),
+            service("depot-guard", 1, &[]),
+        ]);
         assert!(c.verdict == Verdict::Ok);
-        assert!(c.detail.contains("depot-registry") && c.detail.contains("depot-guard"), "{}", c.detail);
+        assert!(
+            c.detail.contains("depot-registry") && c.detail.contains("depot-guard"),
+            "{}",
+            c.detail
+        );
     }
 
     #[test]
@@ -1552,7 +1806,11 @@ mod tests {
             service("depot-guard", 1, &[]),
         ]);
         assert!(c.verdict == Verdict::Fail);
-        assert!(c.detail.contains("depot-registry") && c.detail.contains("exited (2)"), "{}", c.detail);
+        assert!(
+            c.detail.contains("depot-registry") && c.detail.contains("exited (2)"),
+            "{}",
+            c.detail
+        );
     }
 
     #[test]
@@ -1562,8 +1820,7 @@ mod tests {
         assert!(c.detail.contains("no space left"), "{}", c.detail);
     }
 
-    use busfactory_depot_core::{TripId, TripStatus, TicketId, PassengerRequest};
-
+    use busfactory_depot_core::{PassengerRequest, TicketId, TripId, TripStatus};
 
     fn passenger(state: PassengerState, updated_at_ms: u64) -> PassengerStatus {
         let request: PassengerRequest = serde_json::from_value(serde_json::json!({
@@ -1593,7 +1850,7 @@ mod tests {
                 freed_bytes: None,
                 leftover_note: None,
                 cache_start: None,
-            reserved_memory_bytes: None,
+                reserved_memory_bytes: None,
             },
             request,
             principal: "alice".into(),
@@ -1614,16 +1871,23 @@ mod tests {
         let waiting = passenger(PassengerState::PendingCapacity, now - 3_600_000);
         let running = passenger(PassengerState::Running, now - 3_600_000);
         let found = stuck(
-            &[stuck_cancel.clone(), stuck_starting.clone(), fresh, waiting, running],
+            &[
+                stuck_cancel.clone(),
+                stuck_starting.clone(),
+                fresh,
+                waiting,
+                running,
+            ],
             now,
             limit,
         );
         assert_eq!(found.len(), 2);
         assert!(found.iter().all(|c| c.verdict == Verdict::Warn));
         assert!(found[0].detail.contains(&stuck_cancel.id.to_string()));
-        assert!(found[0]
-            .detail
-            .contains(&format!("busfactory depot cancel --force {}", stuck_cancel.id)));
+        assert!(found[0].detail.contains(&format!(
+            "busfactory depot cancel --force {}",
+            stuck_cancel.id
+        )));
         assert!(found[1].detail.contains(&stuck_starting.id.to_string()));
         assert!(found[1].detail.contains("starting"));
     }
@@ -1636,7 +1900,9 @@ mod tests {
         for part in production.split("check(").skip(1) {
             let rest = part.trim_start();
             let rest = rest.strip_prefix("format!(").map_or(rest, str::trim_start);
-            let Some(rest) = rest.strip_prefix('"') else { continue };
+            let Some(rest) = rest.strip_prefix('"') else {
+                continue;
+            };
             let name = rest.split(['"', '{']).next().unwrap().trim();
             ids.push(slug(name));
         }
@@ -1650,7 +1916,10 @@ mod tests {
     fn a_dynamic_check_name_takes_the_fix_of_its_family_674() {
         assert_eq!(fix_text("gpu-mars"), fix_text("gpu"));
         assert_eq!(fix_text("image-rust"), fix_text("image"));
-        assert_eq!(fix_text("images-drift"), CHECKS.iter().find(|f| f.0 == "images-drift").unwrap().2);
+        assert_eq!(
+            fix_text("images-drift"),
+            CHECKS.iter().find(|f| f.0 == "images-drift").unwrap().2
+        );
         assert_eq!(fix_text("unknown-check"), "");
     }
 
@@ -1660,7 +1929,11 @@ mod tests {
         let j = passenger(PassengerState::Starting, now - 3_600_000);
         let found = stuck(std::slice::from_ref(&j), now, 600_000);
         assert_eq!(found[0].id, "stuck-passenger");
-        assert!(found[0].fix.contains(&format!("cancel --force {}", j.id)), "{}", found[0].fix);
+        assert!(
+            found[0].fix.contains(&format!("cancel --force {}", j.id)),
+            "{}",
+            found[0].fix
+        );
     }
 
     #[test]
@@ -1705,7 +1978,11 @@ mod tests {
         let c = check("blob on journal", Verdict::Warn, "x");
         assert_eq!(c.id, "blob-on-journal");
         assert!(c.fix.contains("state move --to"), "{}", c.fix);
-        assert!(fix_text("journal-slow").contains("state move --to"), "{}", fix_text("journal-slow"));
+        assert!(
+            fix_text("journal-slow").contains("state move --to"),
+            "{}",
+            fix_text("journal-slow")
+        );
     }
 
     #[test]
@@ -1722,13 +1999,19 @@ mod tests {
         assert!(fix.contains("busfactory depot guard update <bus>"), "{fix}");
         let c = check("automatic retries", Verdict::Warn, "x");
         assert_eq!(c.id, "automatic-retries");
-        assert!(c.fix.contains("limits.max_auto_retries_per_hour"), "{}", c.fix);
+        assert!(
+            c.fix.contains("limits.max_auto_retries_per_hour"),
+            "{}",
+            c.fix
+        );
     }
 
     #[test]
     fn a_tripped_retry_brake_is_a_warning_662() {
         let mut held = passenger(PassengerState::Queued, 0);
-        held.reason = Some(format!("trip 2 of 3; {RETRY_BRAKE_REASON} 20 automatic retries an hour"));
+        held.reason = Some(format!(
+            "trip 2 of 3; {RETRY_BRAKE_REASON} 20 automatic retries an hour"
+        ));
         let plain = passenger(PassengerState::Queued, 0);
         let warning = held_retries(&[held.clone(), plain.clone()]).unwrap();
         assert!(warning.verdict == Verdict::Warn);
@@ -1737,7 +2020,10 @@ mod tests {
         assert!(held_retries(&[plain]).is_none());
     }
 
-    fn queue_with(slow: Option<&str>, held: Option<&str>) -> busfactory_depot_core::api::QueueResponse {
+    fn queue_with(
+        slow: Option<&str>,
+        held: Option<&str>,
+    ) -> busfactory_depot_core::api::QueueResponse {
         busfactory_depot_core::api::QueueResponse {
             slow_passes: slow.map(str::to_string),
             held: held.map(str::to_string),
@@ -1747,8 +2033,14 @@ mod tests {
 
     #[test]
     fn slow_reconcile_passes_are_their_own_check_with_the_budget_as_the_fix_674() {
-        let found = queue_checks(&queue_with(Some("reconcile passes have been over limits.pass_budget_ms (5000 ms)"), None));
-        let slow = found.iter().find(|c| c.id == "pass-over-budget").expect("pass-over-budget");
+        let found = queue_checks(&queue_with(
+            Some("reconcile passes have been over limits.pass_budget_ms (5000 ms)"),
+            None,
+        ));
+        let slow = found
+            .iter()
+            .find(|c| c.id == "pass-over-budget")
+            .expect("pass-over-budget");
         assert!(slow.verdict == Verdict::Warn);
         assert!(slow.detail.contains("pass_budget_ms"), "{}", slow.detail);
         assert!(slow.fix.contains("limits.pass_budget_ms"), "{}", slow.fix);
@@ -1759,7 +2051,9 @@ mod tests {
     #[test]
     fn a_held_queue_still_warns_under_its_own_id_and_a_quiet_one_has_no_pass_check_674() {
         let held = queue_checks(&queue_with(None, Some("held back")));
-        assert!(held.iter().any(|c| c.id == "queue" && c.verdict == Verdict::Warn));
+        assert!(held
+            .iter()
+            .any(|c| c.id == "queue" && c.verdict == Verdict::Warn));
         assert!(held.iter().all(|c| c.id != "pass-over-budget"));
         let quiet = queue_checks(&queue_with(None, None));
         assert!(quiet.iter().all(|c| c.id != "pass-over-budget"));
@@ -1785,18 +2079,30 @@ mod tests {
     fn a_stop_the_bus_never_confirmed_is_its_own_check_and_not_a_stuck_passenger_674() {
         let now = 10_000_000;
         let mut unconfirmed = passenger(PassengerState::CancelRequested, now - 3_600_000);
-        unconfirmed.reason = Some("depot-x is removed but its stop not confirmed on the bus: c1 is still running on mars".into());
+        unconfirmed.reason = Some(
+            "depot-x is removed but its stop not confirmed on the bus: c1 is still running on mars"
+                .into(),
+        );
         let plain = passenger(PassengerState::CancelRequested, now - 3_600_000);
         let found = unconfirmed_stops(&[unconfirmed.clone(), plain.clone()], now, 600_000);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "stop-unconfirmed");
         assert!(found[0].verdict == Verdict::Warn);
         assert!(found[0].detail.contains(&unconfirmed.id.to_string()));
-        assert!(found[0].fix.contains("docker rm -f") && found[0].fix.contains("cancel --force"), "{}", found[0].fix);
+        assert!(
+            found[0].fix.contains("docker rm -f") && found[0].fix.contains("cancel --force"),
+            "{}",
+            found[0].fix
+        );
         let listed = stuck(&[unconfirmed, plain.clone()], now, 600_000);
         assert_eq!(listed.len(), 1);
         assert!(listed[0].detail.contains(&plain.id.to_string()));
-        assert!(unconfirmed_stops(&[passenger(PassengerState::CancelRequested, now - 1_000)], now, 600_000).is_empty());
+        assert!(unconfirmed_stops(
+            &[passenger(PassengerState::CancelRequested, now - 1_000)],
+            now,
+            600_000
+        )
+        .is_empty());
     }
 
     #[test]
@@ -1814,7 +2120,10 @@ mod tests {
     fn a_docker_root_on_a_network_mount_is_named_and_a_local_one_is_not_674() {
         let mounts = "/dev/sda1 / ext4 rw 0 0\n/dev/disk/by-path/ip-10.0.0.5:3260-iscsi-iqn.x-lun-1 /var/lib/docker ext4 rw 0 0\n";
         let found = docker_root_network(mounts, Path::new("/var/lib/docker")).expect("iscsi");
-        assert!(found.contains("/var/lib/docker") && found.contains("iscsi"), "{found}");
+        assert!(
+            found.contains("/var/lib/docker") && found.contains("iscsi"),
+            "{found}"
+        );
         let nfs = "nas:/export /var/lib/docker nfs4 rw 0 0\n";
         assert!(docker_root_network(nfs, Path::new("/var/lib/docker")).is_some());
         let nested = "/dev/sda1 / ext4 rw 0 0\nnas:/export /var/lib nfs4 rw 0 0\n";
@@ -1826,21 +2135,41 @@ mod tests {
     #[test]
     fn the_issue_s_check_ids_all_have_a_symptom_and_a_fix_674() {
         for id in [
-            "control-eligible", "label-drift", "roster-config-diff", "journal-slow", "blob-on-journal",
-            "no-load-report", "pass-over-budget", "restart-unexplained", "docker-root-network", "stop-unconfirmed",
+            "control-eligible",
+            "label-drift",
+            "roster-config-diff",
+            "journal-slow",
+            "blob-on-journal",
+            "no-load-report",
+            "pass-over-budget",
+            "restart-unexplained",
+            "docker-root-network",
+            "stop-unconfirmed",
         ] {
             assert!(!fix_text(id).is_empty(), "{id} has no fix text");
-            assert!(runbook_table().contains(&format!("`{id}`")), "{id} is not in the generated table");
+            assert!(
+                runbook_table().contains(&format!("`{id}`")),
+                "{id} is not in the generated table"
+            );
         }
     }
 
     #[test]
     fn the_runbook_holds_the_generated_symptom_table_674() {
         let runbook = include_str!("../../../docs/depot/RUNBOOK.md");
-        let begin = runbook.find("<!-- doctor-checks:begin -->").expect("begin marker");
-        let end = runbook.find("<!-- doctor-checks:end -->").expect("end marker");
+        let begin = runbook
+            .find("<!-- doctor-checks:begin -->")
+            .expect("begin marker");
+        let end = runbook
+            .find("<!-- doctor-checks:end -->")
+            .expect("end marker");
         let held = runbook[begin + "<!-- doctor-checks:begin -->".len()..end].trim();
-        assert_eq!(held, runbook_table().trim(), "put this table between the markers in docs/depot/RUNBOOK.md:\n{}", runbook_table());
+        assert_eq!(
+            held,
+            runbook_table().trim(),
+            "put this table between the markers in docs/depot/RUNBOOK.md:\n{}",
+            runbook_table()
+        );
     }
 
     #[test]
@@ -1856,8 +2185,15 @@ mod tests {
         assert_eq!(checks.len(), 2);
         assert_eq!(checks[0].id, "reapable-container");
         assert_eq!(checks[0].verdict, Verdict::Warn);
-        assert_eq!(checks[0].fix, "ssh MARS docker rm c1; ssh MARS docker rm c2");
-        assert!(checks[1].detail.contains("ssh NAS docker rm c3"), "{}", checks[1].detail);
+        assert_eq!(
+            checks[0].fix,
+            "ssh MARS docker rm c1; ssh MARS docker rm c2"
+        );
+        assert!(
+            checks[1].detail.contains("ssh NAS docker rm c3"),
+            "{}",
+            checks[1].detail
+        );
         assert!(reapable_checks(&[]).is_empty());
     }
 
@@ -1869,31 +2205,57 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_file_the_coordinator_has_not_reloaded_is_a_warning_with_the_reload_as_its_fix_674() {
+    fn a_changed_file_the_coordinator_has_not_reloaded_is_a_warning_with_the_reload_as_its_fix_674()
+    {
         assert!(unapplied_check(&Ok(changes(&[], &[]))).is_none());
         let found = unapplied_check(&Ok(changes(&["limits.retention_days"], &[]))).unwrap();
         assert_eq!(found.id, "config-unapplied");
         assert!(found.verdict == Verdict::Warn);
-        assert!(found.detail.contains("limits.retention_days"), "{}", found.detail);
+        assert!(
+            found.detail.contains("limits.retention_days"),
+            "{}",
+            found.detail
+        );
         assert!(matches!(found.auto, Some(Auto::Reload)));
-        assert!(found.fix.contains("busfactory doctor --depot --fix config-unapplied"), "{}", found.fix);
+        assert!(
+            found
+                .fix
+                .contains("busfactory doctor --depot --fix config-unapplied"),
+            "{}",
+            found.fix
+        );
         assert!(!found.fix.contains("restart"), "{}", found.fix);
     }
 
     #[test]
     fn a_config_file_the_coordinator_cannot_load_is_a_warning_and_not_a_reload_674() {
-        let broken = Err(DepotError::new(ErrorCode::InvalidConfig, "depot config: TOML parse error at line 3"));
+        let broken = Err(DepotError::new(
+            ErrorCode::InvalidConfig,
+            "depot config: TOML parse error at line 3",
+        ));
         let found = unapplied_check(&broken).unwrap();
         assert_eq!(found.id, "config-unapplied");
         assert!(found.verdict == Verdict::Warn);
         assert!(found.auto.is_none());
-        assert!(found.detail.contains("TOML parse error at line 3"), "{}", found.detail);
-        assert!(found.fix.contains("busfactory depot reload"), "{}", found.fix);
+        assert!(
+            found.detail.contains("TOML parse error at line 3"),
+            "{}",
+            found.detail
+        );
+        assert!(
+            found.fix.contains("busfactory depot reload"),
+            "{}",
+            found.fix
+        );
     }
 
     #[test]
     fn an_older_coordinator_or_a_token_that_may_not_ask_says_nothing_674() {
-        for code in [ErrorCode::NotFound, ErrorCode::PermissionDenied, ErrorCode::InvalidState] {
+        for code in [
+            ErrorCode::NotFound,
+            ErrorCode::PermissionDenied,
+            ErrorCode::InvalidState,
+        ] {
             assert!(unapplied_check(&Err(DepotError::new(code, "x"))).is_none());
         }
     }
@@ -1903,10 +2265,22 @@ mod tests {
         let found = unapplied_check(&Ok(changes(&[], &["server.listen"]))).unwrap();
         assert!(found.auto.is_none());
         assert!(found.detail.contains("server.listen"), "{}", found.detail);
-        assert!(found.fix.contains("busfactory depot restart --reason"), "{}", found.fix);
-        let both = unapplied_check(&Ok(changes(&["fleet.max_cpu_pressure"], &["server.listen"]))).unwrap();
+        assert!(
+            found.fix.contains("busfactory depot restart --reason"),
+            "{}",
+            found.fix
+        );
+        let both = unapplied_check(&Ok(changes(
+            &["fleet.max_cpu_pressure"],
+            &["server.listen"],
+        )))
+        .unwrap();
         assert!(matches!(both.auto, Some(Auto::Reload)));
-        assert!(both.fix.contains("--fix config-unapplied") && both.fix.contains("restart --reason"), "{}", both.fix);
+        assert!(
+            both.fix.contains("--fix config-unapplied") && both.fix.contains("restart --reason"),
+            "{}",
+            both.fix
+        );
     }
 
     fn silent(hostname: &str) -> BusInfo {
@@ -1916,7 +2290,10 @@ mod tests {
     }
 
     fn manager() -> BusInfo {
-        let mut w = bus(false, &["fleet.manager_takes_passengers is false and the coordinator runs here"]);
+        let mut w = bus(
+            false,
+            &["fleet.manager_takes_passengers is false and the coordinator runs here"],
+        );
         w.hostname = "HIGARA".into();
         w.hosts_coordinator = true;
         w
@@ -1924,10 +2301,17 @@ mod tests {
 
     #[test]
     fn a_silent_bus_s_fix_names_its_guard_service_spelling_and_who_runs_it_674() {
-        let guards = ["depot-guard-mars".to_owned(), "depot-guard-higara".to_owned()];
+        let guards = [
+            "depot-guard-mars".to_owned(),
+            "depot-guard-higara".to_owned(),
+        ];
         let checks = load_report_checks(&[silent("MARS"), manager()], &[], Some(&guards));
         assert_eq!(checks.len(), 1);
-        assert!(checks[0].fix.contains("busfactory depot guard update mars"), "{}", checks[0].fix);
+        assert!(
+            checks[0].fix.contains("busfactory depot guard update mars"),
+            "{}",
+            checks[0].fix
+        );
         assert!(checks[0].fix.contains("on HIGARA"), "{}", checks[0].fix);
         assert!(checks[0].fix.contains("operator"), "{}", checks[0].fix);
         assert!(checks[0].auto.is_none());
@@ -1939,15 +2323,27 @@ mod tests {
         let checks = load_report_checks(&[silent("docker-desktop"), manager()], &[], Some(&guards));
         assert_eq!(checks.len(), 1);
         assert!(!checks[0].fix.contains("guard update"), "{}", checks[0].fix);
-        assert!(checks[0].fix.contains("depot-guard-docker-desktop"), "{}", checks[0].fix);
+        assert!(
+            checks[0].fix.contains("depot-guard-docker-desktop"),
+            "{}",
+            checks[0].fix
+        );
         assert!(checks[0].fix.contains("INSTALL.md"), "{}", checks[0].fix);
     }
 
     #[test]
     fn a_client_that_cannot_see_the_guard_services_still_prints_a_runnable_command_674() {
         let checks = load_report_checks(&[silent("MARS")], &[], None);
-        assert!(checks[0].fix.contains("busfactory depot guard update MARS"), "{}", checks[0].fix);
-        assert!(checks[0].fix.contains("on the manager"), "{}", checks[0].fix);
+        assert!(
+            checks[0].fix.contains("busfactory depot guard update MARS"),
+            "{}",
+            checks[0].fix
+        );
+        assert!(
+            checks[0].fix.contains("on the manager"),
+            "{}",
+            checks[0].fix
+        );
         assert!(!checks[0].fix.contains("<bus>"), "{}", checks[0].fix);
     }
 
@@ -1957,11 +2353,30 @@ mod tests {
         colima.platform.arch = busfactory_depot_core::Arch::Arm64;
         colima.host = Some("mercury".into());
         let guards = ["depot-guard-mercury".to_owned()];
-        for checks in [load_report_checks(&[colima.clone(), manager()], &[], None), load_report_checks(&[colima, manager()], &[], Some(&guards))] {
+        for checks in [
+            load_report_checks(&[colima.clone(), manager()], &[], None),
+            load_report_checks(&[colima, manager()], &[], Some(&guards)),
+        ] {
             assert_eq!(checks.len(), 1);
-            assert!(checks[0].fix.contains("tools/depot-guard-image.sh --push arm64 <registry>"), "{}", checks[0].fix);
-            assert!(checks[0].fix.contains("[guard_images] arm64"), "{}", checks[0].fix);
-            assert!(checks[0].fix.contains("busfactory depot guard update mercury"), "{}", checks[0].fix);
+            assert!(
+                checks[0]
+                    .fix
+                    .contains("tools/depot-guard-image.sh --push arm64 <registry>"),
+                "{}",
+                checks[0].fix
+            );
+            assert!(
+                checks[0].fix.contains("[guard_images] arm64"),
+                "{}",
+                checks[0].fix
+            );
+            assert!(
+                checks[0]
+                    .fix
+                    .contains("busfactory depot guard update mercury"),
+                "{}",
+                checks[0].fix
+            );
         }
     }
 
@@ -1969,10 +2384,21 @@ mod tests {
     fn a_guard_named_after_the_hostname_wins_over_one_named_after_the_label_722() {
         let mut colima = silent("colima");
         colima.host = Some("mercury".into());
-        let guards = ["depot-guard-mercury".to_owned(), "depot-guard-colima".to_owned()];
+        let guards = [
+            "depot-guard-mercury".to_owned(),
+            "depot-guard-colima".to_owned(),
+        ];
         let checks = load_report_checks(&[colima, manager()], &[], Some(&guards));
-        assert!(checks[0].fix.contains("guard update colima"), "{}", checks[0].fix);
-        assert!(!checks[0].fix.contains("guard update mercury"), "{}", checks[0].fix);
+        assert!(
+            checks[0].fix.contains("guard update colima"),
+            "{}",
+            checks[0].fix
+        );
+        assert!(
+            !checks[0].fix.contains("guard update mercury"),
+            "{}",
+            checks[0].fix
+        );
     }
 
     #[test]
@@ -1988,7 +2414,11 @@ mod tests {
         assert_eq!(checks.len(), 2);
         for (check, host) in checks.iter().zip(["a", "b"]) {
             assert!(!check.fix.contains("guard update shared"), "{}", check.fix);
-            assert!(check.fix.contains(&format!("depot-guard-{host} ")), "{}", check.fix);
+            assert!(
+                check.fix.contains(&format!("depot-guard-{host} ")),
+                "{}",
+                check.fix
+            );
         }
     }
 
@@ -1998,8 +2428,16 @@ mod tests {
         colima.host = Some("mercury".into());
         let guards = ["depot-guard-mars".to_owned()];
         let checks = load_report_checks(&[colima, manager()], &[], Some(&guards));
-        assert!(checks[0].fix.contains("depot-guard-mercury"), "{}", checks[0].fix);
-        assert!(!checks[0].fix.contains("depot-guard-colima"), "{}", checks[0].fix);
+        assert!(
+            checks[0].fix.contains("depot-guard-mercury"),
+            "{}",
+            checks[0].fix
+        );
+        assert!(
+            !checks[0].fix.contains("depot-guard-colima"),
+            "{}",
+            checks[0].fix
+        );
     }
 
     fn member(hostname: &str, standing: crate::roster::Standing) -> crate::roster::Member {
@@ -2016,7 +2454,11 @@ mod tests {
     #[test]
     fn roster_differences_carry_their_own_fix_and_only_an_unknown_bus_is_fixed_by_doctor_674() {
         use crate::roster::Standing;
-        let members = [member("MARS", Standing::In), member("OLD", Standing::Maintenance), member("EXTRA", Standing::In)];
+        let members = [
+            member("MARS", Standing::In),
+            member("OLD", Standing::Maintenance),
+            member("EXTRA", Standing::In),
+        ];
         let expected = ["MARS".to_owned(), "OLD".to_owned(), "NAS".to_owned()];
         let checks = roster_checks(&members, &expected);
         assert_eq!(checks.len(), 3, "{checks:?}");
@@ -2024,13 +2466,26 @@ mod tests {
         let about = |name: &str| checks.iter().find(|c| c.detail.contains(name)).unwrap();
         let nas = about("NAS");
         assert_eq!(bus_of(nas), Some("NAS"));
-        assert!(nas.fix.contains("busfactory doctor --depot --fix roster-config-diff=NAS"), "{}", nas.fix);
+        assert!(
+            nas.fix
+                .contains("busfactory doctor --depot --fix roster-config-diff=NAS"),
+            "{}",
+            nas.fix
+        );
         let old = about("OLD");
         assert!(old.auto.is_none());
-        assert!(old.fix.contains("maintenance") && old.fix.contains("busfactory depot reload"), "{}", old.fix);
+        assert!(
+            old.fix.contains("maintenance") && old.fix.contains("busfactory depot reload"),
+            "{}",
+            old.fix
+        );
         let extra = about("EXTRA");
         assert!(extra.auto.is_none());
-        assert!(extra.fix.contains("expected_buses") && extra.fix.contains("busfactory depot reload"), "{}", extra.fix);
+        assert!(
+            extra.fix.contains("expected_buses") && extra.fix.contains("busfactory depot reload"),
+            "{}",
+            extra.fix
+        );
     }
 
     #[test]
@@ -2039,26 +2494,45 @@ mod tests {
         let root = crate::cli::DepotCli::command();
         for (id, _, fix) in CHECKS {
             for part in fix.split("busfactory depot ").skip(1) {
-                let words: Vec<&str> = part.split_whitespace().map(|w| w.trim_end_matches([',', ';', ')', '.'])).collect();
-                let sub = root.find_subcommand(words[0]).unwrap_or_else(|| panic!("{id}: busfactory depot {} is not a command", words[0]));
+                let words: Vec<&str> = part
+                    .split_whitespace()
+                    .map(|w| w.trim_end_matches([',', ';', ')', '.']))
+                    .collect();
+                let sub = root.find_subcommand(words[0]).unwrap_or_else(|| {
+                    panic!("{id}: busfactory depot {} is not a command", words[0])
+                });
                 if sub.has_subcommands() {
                     let next = words.get(1).copied().unwrap_or_default();
-                    assert!(sub.find_subcommand(next).is_some(), "{id}: busfactory depot {} {next} is not a command", words[0]);
+                    assert!(
+                        sub.find_subcommand(next).is_some(),
+                        "{id}: busfactory depot {} {next} is not a command",
+                        words[0]
+                    );
                 }
             }
         }
     }
 
-    fn cache_status(leftovers: &[(&str, &str)], over: &[(&str, u64)]) -> busfactory_depot_core::api::CacheStatus {
+    fn cache_status(
+        leftovers: &[(&str, &str)],
+        over: &[(&str, u64)],
+    ) -> busfactory_depot_core::api::CacheStatus {
         busfactory_depot_core::api::CacheStatus {
             keys: Vec::new(),
             leftovers: leftovers
                 .iter()
-                .map(|(bus, volume)| busfactory_depot_core::api::CacheLeftover { bus: bus.to_string(), volume: volume.to_string() })
+                .map(|(bus, volume)| busfactory_depot_core::api::CacheLeftover {
+                    bus: bus.to_string(),
+                    volume: volume.to_string(),
+                })
                 .collect(),
             over_budget: over
                 .iter()
-                .map(|(bus, bytes)| busfactory_depot_core::api::CacheOverBudget { bus: bus.to_string(), bytes: *bytes, max_bytes: 1000 })
+                .map(|(bus, bytes)| busfactory_depot_core::api::CacheOverBudget {
+                    bus: bus.to_string(),
+                    bytes: *bytes,
+                    max_bytes: 1000,
+                })
                 .collect(),
             idle_days: 7,
             max_bytes_per_bus: 1000,
@@ -2068,18 +2542,35 @@ mod tests {
 
     #[test]
     fn a_cache_volume_with_no_key_is_a_leftover_check_with_its_fix_697() {
-        let found = cache_checks(&cache_status(&[("mars", "depot-keep-alice-0123456789ab")], &[]), 0);
-        let left = found.iter().find(|c| c.id == "cache-leftovers").expect("cache-leftovers");
+        let found = cache_checks(
+            &cache_status(&[("mars", "depot-keep-alice-0123456789ab")], &[]),
+            0,
+        );
+        let left = found
+            .iter()
+            .find(|c| c.id == "cache-leftovers")
+            .expect("cache-leftovers");
         assert!(left.verdict == Verdict::Warn);
-        assert!(left.detail.contains("depot-keep-alice-0123456789ab") && left.detail.contains("mars"), "{}", left.detail);
+        assert!(
+            left.detail.contains("depot-keep-alice-0123456789ab") && left.detail.contains("mars"),
+            "{}",
+            left.detail
+        );
         assert!(left.fix.contains("cache list"), "{}", left.fix);
     }
 
     #[test]
     fn a_bus_over_its_cache_budget_is_its_own_check_and_a_quiet_fleet_has_none_697() {
         let found = cache_checks(&cache_status(&[], &[("mars", 5000)]), 0);
-        let over = found.iter().find(|c| c.id == "cache-over-budget").expect("cache-over-budget");
-        assert!(over.detail.contains("mars") && over.detail.contains("5000"), "{}", over.detail);
+        let over = found
+            .iter()
+            .find(|c| c.id == "cache-over-budget")
+            .expect("cache-over-budget");
+        assert!(
+            over.detail.contains("mars") && over.detail.contains("5000"),
+            "{}",
+            over.detail
+        );
         assert!(over.fix.contains("max_bytes_per_bus"), "{}", over.fix);
         assert!(cache_checks(&cache_status(&[], &[]), 0).is_empty());
     }
@@ -2108,9 +2599,18 @@ mod tests {
         let mut status = cache_status(&[], &[]);
         status.keys = vec![key(Some(1_000))];
         let found = cache_checks(&status, 1_000 + 20 * 60_000);
-        let pending = found.iter().find(|c| c.id == "cache-destroy-pending").expect("cache-destroy-pending");
+        let pending = found
+            .iter()
+            .find(|c| c.id == "cache-destroy-pending")
+            .expect("cache-destroy-pending");
         assert!(pending.verdict == Verdict::Warn);
-        assert!(pending.detail.contains("pr-42") && pending.detail.contains("mars") && pending.detail.contains("20 minutes"), "{}", pending.detail);
+        assert!(
+            pending.detail.contains("pr-42")
+                && pending.detail.contains("mars")
+                && pending.detail.contains("20 minutes"),
+            "{}",
+            pending.detail
+        );
         assert!(pending.fix.contains("--forget-bus"), "{}", pending.fix);
         assert!(cache_checks(&status, 1_000 + 60_000).is_empty());
         status.keys = vec![key(None)];
@@ -2124,10 +2624,19 @@ mod tests {
         )
         .unwrap();
         let found = cache_bus_checks(&config);
-        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert_eq!(
+            found.len(),
+            1,
+            "{:?}",
+            found.iter().map(|c| &c.detail).collect::<Vec<_>>()
+        );
         assert_eq!(found[0].id, "cache-shared-volume");
         assert!(found[0].verdict == Verdict::Warn);
-        assert!(found[0].detail.contains("mars") && found[0].detail.contains("/dev/sdc1"), "{}", found[0].detail);
+        assert!(
+            found[0].detail.contains("mars") && found[0].detail.contains("/dev/sdc1"),
+            "{}",
+            found[0].detail
+        );
         assert!(found[0].fix.contains("work_volume"), "{}", found[0].fix);
     }
 
@@ -2135,15 +2644,25 @@ mod tests {
     fn keyed_passengers_on_a_bus_with_no_engine_entry_are_a_warning_that_names_the_bus_697() {
         let mut bare = DepotConfig::default();
         let found = cache_engine_checks(&bare, true, None, &[bus(true, &[])]);
-        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert_eq!(
+            found.len(),
+            1,
+            "{:?}",
+            found.iter().map(|c| &c.detail).collect::<Vec<_>>()
+        );
         assert_eq!(found[0].id, "cache-no-engine");
         assert!(found[0].verdict == Verdict::Warn);
         assert!(found[0].detail.contains("bus h"), "{}", found[0].detail);
         assert!(found[0].fix.contains("bus_engines"), "{}", found[0].fix);
-        bare.fleet.bus_engines.insert("h".into(), "tcp://127.0.0.1:2375".into());
+        bare.fleet
+            .bus_engines
+            .insert("h".into(), "tcp://127.0.0.1:2375".into());
         assert!(cache_engine_checks(&bare, true, None, &[bus(true, &[])]).is_empty());
         let mut cleaned = DepotConfig::default();
-        cleaned.cleanup.docker_hosts.insert("h".into(), "unix:///var/run/docker.sock".into());
+        cleaned
+            .cleanup
+            .docker_hosts
+            .insert("h".into(), "unix:///var/run/docker.sock".into());
         assert!(cache_engine_checks(&cleaned, true, None, &[bus(true, &[])]).is_empty());
     }
 
@@ -2160,17 +2679,31 @@ mod tests {
         let named = ["h".to_string()];
         assert!(cache_engine_checks(&client, true, Some(&named), &[bus(true, &[])]).is_empty());
         let found = cache_engine_checks(&client, true, Some(&[]), &[bus(true, &[])]);
-        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert_eq!(
+            found.len(),
+            1,
+            "{:?}",
+            found.iter().map(|c| &c.detail).collect::<Vec<_>>()
+        );
         assert!(found[0].detail.contains("bus h"), "{}", found[0].detail);
         let mut stale = DepotConfig::default();
-        stale.fleet.bus_engines.insert("h".into(), "unix:///run/depot-engines/h.sock".into());
-        assert_eq!(cache_engine_checks(&stale, true, Some(&[]), &[bus(true, &[])]).len(), 1);
+        stale
+            .fleet
+            .bus_engines
+            .insert("h".into(), "unix:///run/depot-engines/h.sock".into());
+        assert_eq!(
+            cache_engine_checks(&stale, true, Some(&[]), &[bus(true, &[])]).len(),
+            1
+        );
     }
 
     #[test]
     fn nothing_stuck_lists_nothing() {
         let now = 10_000_000;
-        let passengers = [passenger(PassengerState::Starting, now - 1_000), passenger(PassengerState::Succeeded, 0)];
+        let passengers = [
+            passenger(PassengerState::Starting, now - 1_000),
+            passenger(PassengerState::Succeeded, 0),
+        ];
         assert!(stuck(&passengers, now, 600_000).is_empty());
     }
 }

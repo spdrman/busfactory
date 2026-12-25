@@ -53,7 +53,11 @@ pub trait Executor: Send + Sync {
 }
 
 fn step(id: String, host: &str, summary: String) -> PlannedStep {
-    PlannedStep { id, host: host.to_owned(), summary }
+    PlannedStep {
+        id,
+        host: host.to_owned(),
+        summary,
+    }
 }
 
 pub fn plan(reports: &[HostReport], defaults: &FleetDefaults) -> Result<Plan, Vec<Question>> {
@@ -62,7 +66,10 @@ pub fn plan(reports: &[HostReport], defaults: &FleetDefaults) -> Result<Plan, Ve
         if !report.reachable {
             questions.push(Question {
                 host: report.name.clone(),
-                problem: report.problem.clone().unwrap_or_else(|| "it did not answer".into()),
+                problem: report
+                    .problem
+                    .clone()
+                    .unwrap_or_else(|| "it did not answer".into()),
             });
         } else if report.docker_supported != Some(true) {
             questions.push(Question {
@@ -87,11 +94,19 @@ pub fn plan(reports: &[HostReport], defaults: &FleetDefaults) -> Result<Plan, Ve
     if managers.len() > 1 {
         return Err(vec![Question {
             host: managers.join(", "),
-            problem: "more than one host is already a Swarm manager, so which one is the fleet's".into(),
+            problem: "more than one host is already a Swarm manager, so which one is the fleet's"
+                .into(),
         }]);
     }
-    let Some(manager) = managers.first().copied().or_else(|| reports.first().map(|r| r.name.as_str())) else {
-        return Err(vec![Question { host: String::new(), problem: "no hosts were given".into() }]);
+    let Some(manager) = managers
+        .first()
+        .copied()
+        .or_else(|| reports.first().map(|r| r.name.as_str()))
+    else {
+        return Err(vec![Question {
+            host: String::new(),
+            problem: "no hosts were given".into(),
+        }]);
     };
 
     let mut steps = vec![step(
@@ -101,7 +116,11 @@ pub fn plan(reports: &[HostReport], defaults: &FleetDefaults) -> Result<Plan, Ve
     )];
     for report in reports {
         let name = &report.name;
-        steps.push(step(format!("trust:{name}"), name, "make the Docker daemon trust the registry CA".into()));
+        steps.push(step(
+            format!("trust:{name}"),
+            name,
+            "make the Docker daemon trust the registry CA".into(),
+        ));
     }
     for report in reports {
         let name = &report.name;
@@ -117,18 +136,34 @@ pub fn plan(reports: &[HostReport], defaults: &FleetDefaults) -> Result<Plan, Ve
 
     let candidates: Vec<(HostSpec, HostReport)> = reports
         .iter()
-        .map(|r| (HostSpec { name: r.name.clone(), ssh: None, address: None }, r.clone()))
+        .map(|r| {
+            (
+                HostSpec {
+                    name: r.name.clone(),
+                    ssh: None,
+                    address: None,
+                },
+                r.clone(),
+            )
+        })
         .collect();
     for (alias, image) in &defaults.images {
         match choose_builder(&candidates, &defaults.benchmark_hosts, image.build_on) {
             Some((builder, _)) => steps.push(step(
                 format!("image:{alias}"),
                 &builder.name,
-                format!("build {alias} natively on {} ({}), push it and approve it by digest", builder.name, image.build_on.as_str()),
+                format!(
+                    "build {alias} natively on {} ({}), push it and approve it by digest",
+                    builder.name,
+                    image.build_on.as_str()
+                ),
             )),
             None => questions.push(Question {
                 host: String::new(),
-                problem: format!("no host of architecture {} to build the image {alias}", image.build_on.as_str()),
+                problem: format!(
+                    "no host of architecture {} to build the image {alias}",
+                    image.build_on.as_str()
+                ),
             }),
         }
     }
@@ -150,7 +185,10 @@ pub fn plan(reports: &[HostReport], defaults: &FleetDefaults) -> Result<Plan, Ve
         manager,
         "write the client config and the switchboard rules, run doctor and one throw-away passenger per bus".into(),
     ));
-    Ok(Plan { manager: manager.to_owned(), steps })
+    Ok(Plan {
+        manager: manager.to_owned(),
+        steps,
+    })
 }
 
 pub fn scrub(text: &str, secrets: &[String]) -> String {
@@ -169,14 +207,28 @@ pub fn scrub(text: &str, secrets: &[String]) -> String {
 
 fn finished(state: &Path, plan: &Plan) -> Vec<String> {
     let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
-    let Some(saved) = std::fs::read_to_string(state).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+    let Some(saved) = std::fs::read_to_string(state)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
         return Vec::new();
     };
-    let same: Vec<&str> = saved["steps"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let same: Vec<&str> = saved["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     if same != ids {
         return Vec::new();
     }
-    saved["done"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+    saved["done"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
 }
 
 fn save(state: &Path, plan: &Plan, done: &[String]) {
@@ -200,7 +252,11 @@ pub async fn apply(plan: &Plan, state: &Path, executor: &dyn Executor) -> Result
         }
         if let Err(why) = executor.execute(planned).await {
             save(state, plan, &done);
-            return Err(Stopped { step: planned.id.clone(), why: scrub(&why, &secrets), done });
+            return Err(Stopped {
+                step: planned.id.clone(),
+                why: scrub(&why, &secrets),
+                done,
+            });
         }
         done.push(planned.id.clone());
         save(state, plan, &done);
@@ -243,8 +299,12 @@ impl busfactory_mcp::Setup for FleetSetup {
             Err(questions) => return asked(&questions),
         };
         match apply(&plan, &self.state, self.executor.as_ref()).await {
-            Ok(applied) => json!({ "applied": true, "done": applied.done, "skipped": applied.skipped }),
-            Err(stopped) => json!({ "applied": false, "stopped_at": stopped.step, "why": stopped.why, "done": stopped.done }),
+            Ok(applied) => {
+                json!({ "applied": true, "done": applied.done, "skipped": applied.skipped })
+            }
+            Err(stopped) => {
+                json!({ "applied": false, "stopped_at": stopped.step, "why": stopped.why, "done": stopped.done })
+            }
         }
     }
 
@@ -254,7 +314,14 @@ impl busfactory_mcp::Setup for FleetSetup {
                 .map(|r| json!({ "bus": r.bus, "arch": r.arch.as_str(), "ran": r.ran, "detail": r.detail }))
                 .collect::<Vec<_>>()
         };
-        match crate::connect::apply(&self.files, &self.defaults, &self.client, self.check.as_ref()).await {
+        match crate::connect::apply(
+            &self.files,
+            &self.defaults,
+            &self.client,
+            self.check.as_ref(),
+        )
+        .await
+        {
             Ok(done) => json!({ "ok": true, "rows": rows(&done) }),
             Err(failure) => json!({
                 "ok": false,

@@ -8,13 +8,11 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use busfactory_depot_core::luggage::{pack, LuggageManifest, PackOptions};
 use busfactory_depot_core::report::{
     FinalReport, PassengerManifest, Termination, TRIP_ENV, URL_ENV,
 };
-use busfactory_depot_core::luggage::{pack, PackOptions, LuggageManifest};
-use busfactory_depot_core::{
-    ParcelPattern, TripId, ErrorCode, TicketId, OomEvidence, OutcomeKind,
-};
+use busfactory_depot_core::{ErrorCode, OomEvidence, OutcomeKind, ParcelPattern, TicketId, TripId};
 use tempfile::TempDir;
 
 const TOKEN: &str = "trip-token-9f2c";
@@ -63,14 +61,7 @@ impl Passenger {
 
     fn edit(&self, change: impl FnOnce(&mut PassengerManifest)) {
         let mut trips = self.stub.trips.lock().unwrap();
-        change(
-            trips
-                .get_mut(&self.id)
-                .unwrap()
-                .manifest
-                .as_mut()
-                .unwrap(),
-        );
+        change(trips.get_mut(&self.id).unwrap().manifest.as_mut().unwrap());
     }
 
     fn luggage(&self, manifest: LuggageManifest, archive: Vec<u8>) {
@@ -81,8 +72,7 @@ impl Passenger {
 
     fn extra(&self, name: &str, manifest: LuggageManifest, archive: Vec<u8>) {
         self.edit(|m| {
-            m.extra_luggage
-                .insert(name.to_string(), manifest.digest());
+            m.extra_luggage.insert(name.to_string(), manifest.digest());
         });
         let mut trips = self.stub.trips.lock().unwrap();
         trips
@@ -230,7 +220,9 @@ fn the_report_has_no_cache_section_when_sccache_is_off() {
     let output = with_fake_sccache(&passenger).output().unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
-        passenger.report(&String::from_utf8_lossy(&output.stderr)).cache,
+        passenger
+            .report(&String::from_utf8_lossy(&output.stderr))
+            .cache,
         None
     );
 }
@@ -292,7 +284,12 @@ fn the_uncommitted_tree_is_what_runs() {
     assert_eq!(code, 0);
     assert_eq!(passenger.output(), "uncommitted\nnever added\n");
     // The private directory is gone with the trip.
-    assert!(!passenger.dir.path().join("work").join(&passenger.id).exists());
+    assert!(!passenger
+        .dir
+        .path()
+        .join("work")
+        .join(&passenger.id)
+        .exists());
 }
 
 #[test]
@@ -313,7 +310,12 @@ fn the_command_gets_an_allowlisted_environment_and_a_private_home() {
     assert!(env.contains("PATH="));
     assert!(env.contains(&format!(
         "HOME={}",
-        passenger.dir.path().join("work").join(&passenger.id).display()
+        passenger
+            .dir
+            .path()
+            .join("work")
+            .join(&passenger.id)
+            .display()
     )));
     for absent in ["HOST_SECRET", "do-not-pass", "DEPOT_", TOKEN] {
         assert!(!env.contains(absent), "{absent} reached the command: {env}");
@@ -369,10 +371,7 @@ fn every_way_of_ending_is_a_different_outcome() {
         (code, report.termination),
         (205, Termination::LuggageInvalid)
     );
-    assert_eq!(
-        report.outcome().error_code,
-        Some(ErrorCode::LuggageInvalid)
-    );
+    assert_eq!(report.outcome().error_code, Some(ErrorCode::LuggageInvalid));
     assert_eq!(report.outcome().outcome, OutcomeKind::InfrastructureFailed);
     assert_eq!(corrupt.output(), "", "the command must not have run");
 }
@@ -393,7 +392,11 @@ fn a_timeout_takes_the_whole_process_group_with_it() {
     let (code, report) = passenger.run();
     assert_eq!((code, report.termination), (204, Termination::TimedOut));
     assert!(started.elapsed() < Duration::from_secs(30));
-    let pid = passenger.output().trim().trim_start_matches("pid=").to_string();
+    let pid = passenger
+        .output()
+        .trim()
+        .trim_start_matches("pid=")
+        .to_string();
     assert!(!alive(&pid), "process {pid} survived the timeout");
 }
 
@@ -404,7 +407,11 @@ fn a_command_that_leaves_a_child_behind_does_not_hang_the_runner() {
     let (code, report) = passenger.run();
     assert_eq!((code, report.termination), (0, Termination::Exited));
     assert!(started.elapsed() < Duration::from_secs(30));
-    let pid = passenger.output().trim().trim_start_matches("pid=").to_string();
+    let pid = passenger
+        .output()
+        .trim()
+        .trim_start_matches("pid=")
+        .to_string();
     assert!(!alive(&pid), "process {pid} was left running");
 }
 
@@ -413,7 +420,11 @@ fn terminating_the_runner_stops_the_command_and_says_cancelled() {
     let passenger = Passenger::new(&["sh", "-c", "echo pid=$$; exec sleep 60"], false);
     let mut child = passenger.command().spawn().unwrap();
     passenger.wait_for_output("pid=", &mut child);
-    let pid = passenger.output().trim().trim_start_matches("pid=").to_string();
+    let pid = passenger
+        .output()
+        .trim()
+        .trim_start_matches("pid=")
+        .to_string();
     let killed = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()
@@ -519,10 +530,7 @@ fn a_required_parcel_is_never_silently_a_success() {
     assert_eq!(code, 0);
     assert_eq!(report.missing_parcels, ["target/app"]);
     assert_eq!(report.outcome().outcome, OutcomeKind::CommandFailed);
-    assert_eq!(
-        report.outcome().error_code,
-        Some(ErrorCode::ParcelMissing)
-    );
+    assert_eq!(report.outcome().error_code, Some(ErrorCode::ParcelMissing));
 }
 
 // #424: the coordinator takes one upload per trip at a time, and may still count a try that
@@ -536,7 +544,8 @@ fn a_busy_coordinator_is_asked_again_for_a_parcel_424() {
             required: true,
         }]
     });
-    passenger.stub
+    passenger
+        .stub
         .trips
         .lock()
         .unwrap()
@@ -547,21 +556,30 @@ fn a_busy_coordinator_is_asked_again_for_a_parcel_424() {
     assert_eq!(code, 0);
     assert_eq!(report.collection_error, None);
     assert_eq!(report.parcels.len(), 1);
-    assert_eq!(passenger.stub.trips.lock().unwrap()[&passenger.id].uploaded.len(), 1);
+    assert_eq!(
+        passenger.stub.trips.lock().unwrap()[&passenger.id]
+            .uploaded
+            .len(),
+        1
+    );
 }
 
 #[test]
 fn a_report_that_cannot_be_delivered_is_not_a_zero_exit() {
     let passenger = Passenger::new(&["true"], false);
     passenger.edit(|m| m.report_retry_seconds = 2);
-    passenger.stub
+    passenger
+        .stub
         .trips
         .lock()
         .unwrap()
         .get_mut(&passenger.id)
         .unwrap()
         .refuse_report = true;
-    assert_eq!(passenger.command().output().unwrap().status.code(), Some(205));
+    assert_eq!(
+        passenger.command().output().unwrap().status.code(),
+        Some(205)
+    );
 }
 
 #[test]
@@ -575,7 +593,10 @@ fn tls_is_checked_against_the_fleet_ca() {
     let passenger = Passenger::new(&["echo", "ran"], true);
     let other = Passenger::new(&["true"], true);
     std::fs::copy(other.dir.path().join("ca"), passenger.dir.path().join("ca")).unwrap();
-    assert_eq!(passenger.command().output().unwrap().status.code(), Some(205));
+    assert_eq!(
+        passenger.command().output().unwrap().status.code(),
+        Some(205)
+    );
     assert_eq!(passenger.output(), "");
     assert!(passenger.stub.trips.lock().unwrap()[&passenger.id]
         .reports
@@ -598,7 +619,10 @@ fn a_token_never_goes_over_plain_http_to_another_machine() {
 fn another_trips_token_gets_nothing() {
     let passenger = Passenger::new(&["echo", "ran"], false);
     std::fs::write(passenger.dir.path().join("token"), "someone-else").unwrap();
-    assert_eq!(passenger.command().output().unwrap().status.code(), Some(205));
+    assert_eq!(
+        passenger.command().output().unwrap().status.code(),
+        Some(205)
+    );
     assert!(passenger.stub.trips.lock().unwrap()[&passenger.id]
         .reports
         .is_empty());
@@ -636,7 +660,12 @@ fn j588_each_extra_tree_is_unpacked_beside_the_source_and_named_by_its_variable(
     assert_eq!(report.termination, Termination::Exited);
     assert_eq!(report.command_exit_code, Some(0));
     assert_eq!(passenger.output(), "main\napp\ndocs\n");
-    assert!(!passenger.dir.path().join("work").join(&passenger.id).exists());
+    assert!(!passenger
+        .dir
+        .path()
+        .join("work")
+        .join(&passenger.id)
+        .exists());
 }
 
 #[test]
@@ -665,7 +694,10 @@ fn j588_a_corrupt_extra_tree_stops_the_passenger_before_the_command_runs() {
     archive[middle] ^= 0xff;
     passenger.extra("APP_DIR", manifest, archive);
     let (code, report) = passenger.run();
-    assert_eq!((code, report.termination), (205, Termination::LuggageInvalid));
+    assert_eq!(
+        (code, report.termination),
+        (205, Termination::LuggageInvalid)
+    );
     assert_eq!(passenger.output(), "", "the command must not have run");
 }
 

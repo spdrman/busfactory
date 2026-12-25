@@ -6,7 +6,7 @@ use busfactory_depot_core::api::ListQuery;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 
@@ -61,7 +61,10 @@ impl Fleet {
             "idempotency_key": key,
         }))
         .unwrap();
-        self.coordinator.submit(&alice(), &request).unwrap().ticket_id
+        self.coordinator
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id
     }
 
     async fn commits_in_a_pass(&self) -> u64 {
@@ -91,9 +94,18 @@ async fn commits_around_a_head_cancel(waiting: usize) -> (u64, u64, u64) {
 async fn a_pass_costs_the_same_commits_however_many_passengers_wait_666() {
     let (first_few, steady_few, cancel_few) = commits_around_a_head_cancel(2).await;
     let (first_many, steady_many, cancel_many) = commits_around_a_head_cancel(9).await;
-    assert!(first_many <= 3, "{first_many} commits in the first pass with 9 passengers waiting");
-    assert_eq!(first_many, first_few, "the first pass costs more with more passengers waiting");
-    assert_eq!(steady_many, 0, "{steady_many} commits in a pass where nothing changed");
+    assert!(
+        first_many <= 3,
+        "{first_many} commits in the first pass with 9 passengers waiting"
+    );
+    assert_eq!(
+        first_many, first_few,
+        "the first pass costs more with more passengers waiting"
+    );
+    assert_eq!(
+        steady_many, 0,
+        "{steady_many} commits in a pass where nothing changed"
+    );
     assert_eq!(steady_few, 0);
     assert_eq!(
         cancel_many, cancel_few,
@@ -108,17 +120,26 @@ async fn the_queue_position_stays_current_without_being_journalled_666() {
     fleet.commits_in_a_pass().await;
     fleet.commits_in_a_pass().await;
     let reason = |passenger: TicketId| {
-        fleet.coordinator
+        fleet
+            .coordinator
             .status(&alice(), passenger)
             .unwrap()
             .reason
             .unwrap_or_default()
     };
-    assert!(reason(passengers[3]).contains("number 3 in the queue"), "{}", reason(passengers[3]));
+    assert!(
+        reason(passengers[3]).contains("number 3 in the queue"),
+        "{}",
+        reason(passengers[3])
+    );
     fleet.coordinator.cancel(&alice(), passengers[0]).unwrap();
     fleet.commits_in_a_pass().await;
     fleet.commits_in_a_pass().await;
-    assert!(reason(passengers[3]).contains("number 2 in the queue"), "{}", reason(passengers[3]));
+    assert!(
+        reason(passengers[3]).contains("number 2 in the queue"),
+        "{}",
+        reason(passengers[3])
+    );
 }
 
 #[tokio::test]
@@ -152,7 +173,10 @@ async fn list_shows_the_live_queue_position_666() {
     let status = fleet.coordinator.status(&alice(), passengers[3]).unwrap();
     assert_eq!(listed.reason, status.reason);
     assert!(
-        listed.reason.unwrap_or_default().contains("number 2 in the queue"),
+        listed
+            .reason
+            .unwrap_or_default()
+            .contains("number 2 in the queue"),
         "list shows a stale position"
     );
 }
@@ -196,7 +220,9 @@ async fn a_passenger_whose_confirm_was_lost_is_not_created_twice_after_a_restart
     coordinator.reconcile().await.unwrap();
     drop(coordinator);
     let journal = rusqlite::Connection::open(state.join("journal.sqlite")).unwrap();
-    journal.execute("UPDATE trips SET confirmed = 0", []).unwrap();
+    journal
+        .execute("UPDATE trips SET confirmed = 0", [])
+        .unwrap();
     drop(journal);
     let coordinator = open();
     for _ in 0..3 {

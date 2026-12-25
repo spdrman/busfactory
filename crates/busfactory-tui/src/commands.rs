@@ -7,8 +7,8 @@
 
 use busfactory_core::route::{valid_name, SaveError};
 use busfactory_core::{
-    AccountName, Command, DriverName, Isolation, ModelTarget, Msg, Pane, RunsQuery,
-    RouteFile, Screen, SessionsQuery, ShiftId, ShiftStatus, UiIntent,
+    AccountName, Command, DriverName, Isolation, ModelTarget, Msg, Pane, RouteFile, RunsQuery,
+    Screen, SessionsQuery, ShiftId, ShiftStatus, UiIntent,
 };
 
 use crate::input::{Clip, Out};

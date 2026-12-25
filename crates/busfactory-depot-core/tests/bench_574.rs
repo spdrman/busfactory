@@ -7,7 +7,12 @@ fn only_a_listed_benchmark_host_pauses_and_only_while_the_default_is_on() {
     assert!(defaults.pauses_during_benchmark("mercury"));
     assert!(!defaults.pauses_during_benchmark("mars"));
 
-    let off = FleetDefaults::layered(SHIPPED, Some("benchmark_hosts = [\"mercury\"]\npause_benchmark_hosts = false\n"), None).unwrap();
+    let off = FleetDefaults::layered(
+        SHIPPED,
+        Some("benchmark_hosts = [\"mercury\"]\npause_benchmark_hosts = false\n"),
+        None,
+    )
+    .unwrap();
     assert!(!off.pauses_during_benchmark("mercury"));
 }
 

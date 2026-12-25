@@ -17,7 +17,7 @@ use busfactory_core::route::durable::{Input, Run};
 use busfactory_core::route::sched::Outcome;
 use busfactory_core::route::Route;
 use busfactory_core::Redactor;
-use busfactory_mcp::{Caps, ShiftConfig, SessionLink};
+use busfactory_mcp::{Caps, SessionLink, ShiftConfig};
 use serde_json::{json, Value};
 
 const SESSION: &str = "01JCABCDEF0123456789XYZABC";
@@ -46,9 +46,9 @@ impl SessionLink for Fake {
             Some("capabilities") => Ok(
                 json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}),
             ),
-            Some("status") => {
-                Ok(json!({"attached_sessions": self.attached, "attached_capacity": self.attached, "attached_queue": self.queue}))
-            }
+            Some("status") => Ok(
+                json!({"attached_sessions": self.attached, "attached_capacity": self.attached, "attached_queue": self.queue}),
+            ),
             Some("attached_journey_status") => Err("no run".into()),
             _ => {
                 self.sent.lock().unwrap().push(request);
@@ -96,11 +96,17 @@ fn call(s: &busfactory_mcp::Server, tool: &str, args: Value) -> Result<Value, rm
 /// structured content against the schema rejects such an answer.
 fn undeclared_in_schema(s: &busfactory_mcp::Server, tool: &str, answer: &Value) {
     let tools = s.tools();
-    let listed = tools.iter().find(|t| t.name == tool).expect("the tool is listed");
+    let listed = tools
+        .iter()
+        .find(|t| t.name == tool)
+        .expect("the tool is listed");
     let schema = serde_json::to_value(listed).unwrap()["outputSchema"].clone();
     let mut out = Vec::new();
     common::undeclared(&schema, answer, "", &mut out);
-    assert!(out.is_empty(), "{tool} returns {answer} but does not declare {out:?}");
+    assert!(
+        out.is_empty(),
+        "{tool} returns {answer} but does not declare {out:?}"
+    );
 }
 
 fn rows(panel: &Value) -> Vec<Vec<String>> {
@@ -171,8 +177,8 @@ fn j500_route_plan_pins_the_distribution_of_the_fan_out_fixture() {
 #[test]
 fn j500_route_plan_counts_the_attached_sessions_it_needs_against_the_ones_attached() {
     let (s, _home) = server(&[], fake(1));
-    let d = call(&s, "route_plan", json!({ "name": "pool-fanout" })).unwrap()["distribution"]
-        .clone();
+    let d =
+        call(&s, "route_plan", json!({ "name": "pool-fanout" })).unwrap()["distribution"].clone();
     assert_eq!(
         d["runtimes"],
         json!({ "attached": 4, "busfactory": 1 }),
@@ -195,12 +201,7 @@ fn j500_route_plan_counts_the_attached_sessions_it_needs_against_the_ones_attach
 fn j500_a_32_stop_route_shows_as_a_tree_with_the_lanes_collapsed_and_the_summary_matches() {
     let link = fake(0);
     let (s, _home) = server(&["present"], link.clone());
-    let answer = call(
-        &s,
-        "route_show_in_session",
-        json!({ "name": "lanes-32" }),
-    )
-    .unwrap();
+    let answer = call(&s, "route_show_in_session", json!({ "name": "lanes-32" })).unwrap();
     let sent = link.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "{sent:?}");
     let panel = &sent[0];
@@ -254,12 +255,7 @@ fn j500_a_32_stop_route_shows_as_a_tree_with_the_lanes_collapsed_and_the_summary
 fn j500_the_call_is_refused_with_the_command_that_switches_panels_on_when_present_is_off() {
     let link = fake(0);
     let (s, _home) = server(&["session-status"], link.clone());
-    let e = call(
-        &s,
-        "route_show_in_session",
-        json!({ "name": "lanes-32" }),
-    )
-    .unwrap_err();
+    let e = call(&s, "route_show_in_session", json!({ "name": "lanes-32" })).unwrap_err();
     assert_eq!(e.code.0, -32602);
     assert!(e.message.contains("/mcp allow present"), "{}", e.message);
     assert!(
@@ -273,10 +269,7 @@ fn j500_the_call_is_refused_with_the_command_that_switches_panels_on_when_presen
     );
     // It is listed, and only listed, with present.
     let (on, _h) = server(&["present"], fake(0));
-    assert!(on
-        .tools()
-        .iter()
-        .any(|t| t.name == "route_show_in_session"));
+    assert!(on.tools().iter().any(|t| t.name == "route_show_in_session"));
 }
 
 #[test]
@@ -396,13 +389,17 @@ fn j500_a_live_run_on_two_attached_sessions_shows_each_stops_state_and_run_statu
     let until = Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {
         let r = rt
-            .block_on(s.call_async(
-                None,
-                None,
-                "execution_status",
-                json!({ "execution": run, "wait_ms": 300 }).as_object().cloned(),
-                Instant::now(),
-            ))
+            .block_on(
+                s.call_async(
+                    None,
+                    None,
+                    "execution_status",
+                    json!({ "execution": run, "wait_ms": 300 })
+                        .as_object()
+                        .cloned(),
+                    Instant::now(),
+                ),
+            )
             .unwrap();
         let body = r.structured_content.unwrap();
         if body["route_scheduler"]["stops"].is_array() || Instant::now() > until {
@@ -504,13 +501,19 @@ fn j518_the_present_request_carries_the_diagram_and_a_runs_states() {
             .unwrap()
     };
     let until = Instant::now() + std::time::Duration::from_secs(10);
-    while !ask("execution_status", json!({ "execution": run, "wait_ms": 300 }))
-        .structured_content
-        .unwrap()["route_scheduler"]["stops"]
+    while !ask(
+        "execution_status",
+        json!({ "execution": run, "wait_ms": 300 }),
+    )
+    .structured_content
+    .unwrap()["route_scheduler"]["stops"]
         .is_array()
         && Instant::now() < until
     {}
-    ask("route_show_in_session", json!({ "name": "pool-fanout", "journey": run }));
+    ask(
+        "route_show_in_session",
+        json!({ "name": "pool-fanout", "journey": run }),
+    );
     let flow = link.sent.lock().unwrap()[0]["flow"].clone();
     assert!(flow["journey"].is_string(), "{flow}");
     let stop = |key: &str| {
@@ -549,9 +552,12 @@ fn j500_a_running_attached_stop_names_the_session_it_is_on_in_run_status_and_on_
     };
     let until = Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {
-        let body = ask("execution_status", json!({ "execution": run, "wait_ms": 300 }))
-            .structured_content
-            .unwrap();
+        let body = ask(
+            "execution_status",
+            json!({ "execution": run, "wait_ms": 300 }),
+        )
+        .structured_content
+        .unwrap();
         if body["route_scheduler"]["stops"].is_array() || Instant::now() > until {
             break body;
         }
@@ -559,8 +565,10 @@ fn j500_a_running_attached_stop_names_the_session_it_is_on_in_run_status_and_on_
     undeclared_in_schema(&s, "execution_status", &status);
     let stops = status["route_scheduler"]["stops"].as_array().unwrap();
     let session = |key: &str| {
-        stops.iter().find(|r| r["stop"] == key).unwrap_or_else(|| panic!("no {key}: {status}"))
-            ["session"]
+        stops
+            .iter()
+            .find(|r| r["stop"] == key)
+            .unwrap_or_else(|| panic!("no {key}: {status}"))["session"]
             .clone()
     };
     assert_eq!(session("lane-a"), "workspace-a", "{status}");
@@ -568,7 +576,10 @@ fn j500_a_running_attached_stop_names_the_session_it_is_on_in_run_status_and_on_
     // A stop that is not running has no session yet, and a stop that is not attached never has one.
     assert!(session("lane-c").is_null(), "{status}");
     assert!(session("split").is_null(), "{status}");
-    let shown = ask("route_show_in_session", json!({ "name": "pool-fanout", "journey": run }));
+    let shown = ask(
+        "route_show_in_session",
+        json!({ "name": "pool-fanout", "journey": run }),
+    );
     assert_ne!(shown.is_error, Some(true), "{shown:?}");
     let sent = link.sent.lock().unwrap().clone();
     let tree = rows(&sent[0]);
@@ -577,7 +588,10 @@ fn j500_a_running_attached_stop_names_the_session_it_is_on_in_run_status_and_on_
     assert_eq!(state("lane-b"), "running on workspace-b");
     assert_eq!(state("lane-c"), "queued");
     let message = sent[0]["message"].as_str().unwrap();
-    assert!(message.contains("not reported by execution_status"), "the host is still said to be unknown: {message}");
+    assert!(
+        message.contains("not reported by execution_status"),
+        "the host is still said to be unknown: {message}"
+    );
 }
 
 /// #528: the pin argument rides on the diagram the screen draws; without it nothing is pinned.
@@ -585,18 +599,40 @@ fn j500_a_running_attached_stop_names_the_session_it_is_on_in_run_status_and_on_
 fn pin_528_the_pin_argument_marks_the_diagram_and_defaults_off() {
     let link = fake(0);
     let (s, _home) = server(&["present"], link.clone());
-    let tool = s.tools().into_iter().find(|t| t.name == "route_show_in_session").unwrap();
+    let tool = s
+        .tools()
+        .into_iter()
+        .find(|t| t.name == "route_show_in_session")
+        .unwrap();
     assert_eq!(tool.input_schema["properties"]["pin"]["type"], "boolean");
-    assert!(!tool.input_schema["required"].as_array().unwrap().iter().any(|r| r == "pin"));
+    assert!(!tool.input_schema["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r == "pin"));
     call(&s, "route_show_in_session", json!({ "name": "lanes-32" })).unwrap();
-    call(&s, "route_show_in_session", json!({ "name": "lanes-32", "pin": false })).unwrap();
-    call(&s, "route_show_in_session", json!({ "name": "lanes-32", "pin": true })).unwrap();
+    call(
+        &s,
+        "route_show_in_session",
+        json!({ "name": "lanes-32", "pin": false }),
+    )
+    .unwrap();
+    call(
+        &s,
+        "route_show_in_session",
+        json!({ "name": "lanes-32", "pin": true }),
+    )
+    .unwrap();
     let sent = link.sent.lock().unwrap().clone();
     assert_ne!(sent[0]["flow"]["pin"], true, "{}", sent[0]["flow"]);
     assert_ne!(sent[1]["flow"]["pin"], true, "{}", sent[1]["flow"]);
     assert_eq!(sent[2]["flow"]["pin"], true, "{}", sent[2]["flow"]);
     // A pin that is not a boolean is refused before anything reaches the screen.
-    let bad = call(&s, "route_show_in_session", json!({ "name": "lanes-32", "pin": "yes" }));
+    let bad = call(
+        &s,
+        "route_show_in_session",
+        json!({ "name": "lanes-32", "pin": "yes" }),
+    );
     assert!(bad.is_err(), "{bad:?}");
     assert_eq!(link.sent.lock().unwrap().len(), 3);
 }

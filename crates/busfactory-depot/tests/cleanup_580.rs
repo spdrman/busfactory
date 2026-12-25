@@ -3,7 +3,8 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use busfactory_depot::cleanup::{
-    after_task, ceiling_entries, repo_of, retention_for_ceiling, sweep, trim_images, ImageInfo, BusDocker, Policy, Resource,
+    after_task, ceiling_entries, repo_of, retention_for_ceiling, sweep, trim_images, BusDocker,
+    ImageInfo, Policy, Resource,
 };
 use busfactory_depot::cleanup_docker::is_fleet_service;
 
@@ -36,7 +37,11 @@ impl BusDocker for Bus {
         if s.fail.iter().any(|f| f == id) {
             return Err("busy".into());
         }
-        let at = s.images.iter().position(|i| i.id == id).ok_or("no such image")?;
+        let at = s
+            .images
+            .iter()
+            .position(|i| i.id == id)
+            .ok_or("no such image")?;
         s.images.remove(at);
         Ok(())
     }
@@ -48,7 +53,11 @@ impl BusDocker for Bus {
     async fn remove_container(&self, id: &str) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
         s.calls.push(format!("container {id}"));
-        let at = s.containers.iter().position(|c| c.id == id).ok_or("no such container")?;
+        let at = s
+            .containers
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or("no such container")?;
         s.containers.remove(at);
         Ok(())
     }
@@ -56,7 +65,11 @@ impl BusDocker for Bus {
     async fn remove_volume(&self, id: &str) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
         s.calls.push(format!("volume {id}"));
-        let at = s.volumes.iter().position(|v| v.id == id).ok_or("no such volume")?;
+        let at = s
+            .volumes
+            .iter()
+            .position(|v| v.id == id)
+            .ok_or("no such volume")?;
         s.volumes.remove(at);
         Ok(())
     }
@@ -81,15 +94,31 @@ fn image(id: &str, repo: &str, digest: &str, size: u64, last_used: u64) -> Image
 }
 
 fn resource(id: &str, bytes: u64) -> Resource {
-    Resource { id: id.into(), name: id.into(), bytes, volume: false, service: None }
+    Resource {
+        id: id.into(),
+        name: id.into(),
+        bytes,
+        volume: false,
+        service: None,
+    }
 }
 
 fn policy() -> Policy {
-    Policy { approved: vec!["aaa".into()], keep_last: 2, fleet_repos: vec!["registry:5000/depot-rust".into()] }
+    Policy {
+        approved: vec!["aaa".into()],
+        keep_last: 2,
+        fleet_repos: vec!["registry:5000/depot-rust".into()],
+    }
 }
 
 fn ids(n: &Bus) -> Vec<String> {
-    n.state.lock().unwrap().images.iter().map(|i| i.id.clone()).collect()
+    n.state
+        .lock()
+        .unwrap()
+        .images
+        .iter()
+        .map(|i| i.id.clone())
+        .collect()
 }
 
 #[tokio::test]
@@ -147,7 +176,8 @@ async fn with_no_shortfall_a_sweep_removes_nothing() {
 }
 
 #[tokio::test]
-async fn a_sweep_takes_the_oldest_unapproved_images_first_and_stops_once_the_shortfall_is_made_up() {
+async fn a_sweep_takes_the_oldest_unapproved_images_first_and_stops_once_the_shortfall_is_made_up()
+{
     let n = Bus::default();
     {
         let mut s = n.state.lock().unwrap();
@@ -193,7 +223,9 @@ async fn a_removal_that_fails_is_reported_and_the_sweep_carries_on() {
         s.containers = vec![resource("c1", 12 * GB)];
         s.fail = vec!["old".into()];
     }
-    let report = sweep(&n, &policy(), 10 * GB, &HashSet::new()).await.unwrap();
+    let report = sweep(&n, &policy(), 10 * GB, &HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(report.failed.len(), 1);
     assert!(report.failed[0].contains("old"));
     assert!(report.removed.iter().any(|r| r.kind == "container"));
@@ -222,9 +254,18 @@ async fn a_task_that_left_nothing_frees_nothing() {
 
 #[test]
 fn a_repository_is_the_reference_without_its_tag_or_digest_and_a_registry_port_is_not_a_tag() {
-    assert_eq!(repo_of("registry:5000/depot-rust@sha256:abc"), "registry:5000/depot-rust");
-    assert_eq!(repo_of("registry:5000/depot-rust:latest"), "registry:5000/depot-rust");
-    assert_eq!(repo_of("registry:5000/depot-rust"), "registry:5000/depot-rust");
+    assert_eq!(
+        repo_of("registry:5000/depot-rust@sha256:abc"),
+        "registry:5000/depot-rust"
+    );
+    assert_eq!(
+        repo_of("registry:5000/depot-rust:latest"),
+        "registry:5000/depot-rust"
+    );
+    assert_eq!(
+        repo_of("registry:5000/depot-rust"),
+        "registry:5000/depot-rust"
+    );
     assert_eq!(repo_of("postgres:17"), "postgres");
 }
 
@@ -255,7 +296,10 @@ fn luggage_count_toward_the_ceiling_along_with_logs_and_parcels() {
     let entries = ceiling_entries(&trips, &luggage, now);
     assert_eq!(entries, [(1, 10), (2, 100), (8, 100)]);
     assert_eq!(retention_for_ceiling(&entries, 120, 10), 7);
-    assert_eq!(retention_for_ceiling(&ceiling_entries(&trips, &[], now), 120, 10), 10);
+    assert_eq!(
+        retention_for_ceiling(&ceiling_entries(&trips, &[], now), 120, 10),
+        10
+    );
 }
 
 #[tokio::test]
@@ -268,7 +312,14 @@ async fn a_stopped_container_whose_service_still_exists_is_left_for_its_logs() {
     n.state.lock().unwrap().containers = vec![live, gone];
     let services = HashSet::from(["depot-lab-j1-1".to_owned()]);
     let report = sweep(&n, &policy(), 10 * GB, &services).await.unwrap();
-    assert_eq!(report.removed.iter().map(|r| r.what.as_str()).collect::<Vec<_>>(), ["gone"]);
+    assert_eq!(
+        report
+            .removed
+            .iter()
+            .map(|r| r.what.as_str())
+            .collect::<Vec<_>>(),
+        ["gone"]
+    );
     assert_eq!(n.state.lock().unwrap().containers.len(), 1);
 }
 
@@ -283,6 +334,10 @@ fn a_public_image_is_never_a_fleet_repository_but_the_fleets_own_registry_is() {
     ];
     assert_eq!(
         busfactory_depot::cleanup::fleet_repos(refs),
-        ["registry.local:5000/depot-rust", "10.0.0.5:5000/depot-bus", "localhost:5000/depot-x"]
+        [
+            "registry.local:5000/depot-rust",
+            "10.0.0.5:5000/depot-bus",
+            "localhost:5000/depot-x"
+        ]
     );
 }

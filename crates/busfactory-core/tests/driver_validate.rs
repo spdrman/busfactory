@@ -97,7 +97,10 @@ fn unknown_tools_in_either_list_are_errors_and_mcp_patterns_of_other_servers_pas
     assert_eq!(
         fields(&r.errors),
         [
-            ("tools", "field `tools`: `teleport` is not a tool busfactory has"),
+            (
+                "tools",
+                "field `tools`: `teleport` is not a tool busfactory has"
+            ),
             (
                 "disallowed_tools",
                 "field `disallowed_tools`: `bogus` is not a tool busfactory has"
@@ -144,7 +147,10 @@ fn checkpoints_only_on_instructors_and_navigator_only_on_navigators() {
         fields(&r.errors),
         [
             ("checkpoints", "checkpoints are only for instructor drivers"),
-            ("navigator", "navigator settings are only for navigator drivers")
+            (
+                "navigator",
+                "navigator settings are only for navigator drivers"
+            )
         ]
     );
     let r = check(

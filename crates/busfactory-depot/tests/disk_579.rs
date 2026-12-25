@@ -3,11 +3,13 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::commands::bus_lines;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec, Bus, Profile};
-use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::bus::{disk_from_labels, DiskInfo};
-use busfactory_depot_core::{Availability, Blocker, ErrorCode, TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::clock::FakeClock;
+use busfactory_depot_core::config::{Bus, DepotConfig, Image, PassengerSpec, Profile};
+use busfactory_depot_core::fake::FakeBackend;
+use busfactory_depot_core::{
+    Availability, Blocker, ErrorCode, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 
@@ -110,8 +112,10 @@ async fn a_buses_disk_budget_is_reserved_by_each_passenger_and_never_oversold() 
         .unwrap()
         .placement
         .unwrap();
-    assert!(placement.buses.iter().any(|n| n.bus == "w1"
-        && n.blockers.iter().any(|b| matches!(b, Blocker::Disk { .. }))));
+    assert!(placement
+        .buses
+        .iter()
+        .any(|n| n.bus == "w1" && n.blockers.iter().any(|b| matches!(b, Blocker::Disk { .. }))));
 
     let name = busfactory_depot_core::backend::service_name("local", passengers[0], 1);
     fleet.backend.finish(&name, 0);
@@ -244,10 +248,10 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_fleet_can_cap_it() {
             requires: Vec::new(),
             caches: Vec::new(),
             gpus: 0,
-        retries: 0,
-        cache_key: None,
-        platform: None,
-        disk_use: Default::default(),
+            retries: 0,
+            cache_key: None,
+            platform: None,
+            disk_use: Default::default(),
         },
     );
     config.images.insert(

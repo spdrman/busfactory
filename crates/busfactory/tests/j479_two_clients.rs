@@ -12,10 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use busfactory_control::{private_dir, runtime_dir, Endpoint, Link};
-use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::{Shared, State};
 use busfactory_core::config::Hooks;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::remote::{Ask, Remote};
 use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
 use busfactory_core::route::{HostError, StopOutcome};

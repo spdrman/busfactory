@@ -18,10 +18,10 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use busfactory_core::ids::DriverName;
-use busfactory_core::run::result::escape_markers;
 use busfactory_core::route;
 use busfactory_core::route::durable;
 use busfactory_core::route::sched::EventKind;
+use busfactory_core::run::result::escape_markers;
 use busfactory_core::Redactor;
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;
@@ -999,12 +999,7 @@ impl Server {
         now: Instant,
         run: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
-        let map = arguments(
-            "route_run",
-            args,
-            &["name", "scope", "input"],
-            &["approve"],
-        )?;
+        let map = arguments("route_run", args, &["name", "scope", "input"], &["approve"])?;
         let (name, scope, input) = (
             text("route_run", map, "name")?,
             text("route_run", map, "scope")?,
@@ -1160,7 +1155,9 @@ impl Server {
             return Ok(self.fail("this server was started without a way to run routes"));
         };
         let Ok(id) = text("journey_resume", map, "journey_id")?.parse::<Uuid>() else {
-            return Ok(self.fail("journey_id is the id of a scheduled journey, as execution_status shows it"));
+            return Ok(self.fail(
+                "journey_id is the id of a scheduled journey, as execution_status shows it",
+            ));
         };
         let Some(sched) = runs.route_scheduler_view(id) else {
             return Ok(self.fail("no scheduled journey with that id on this machine"));
@@ -1330,7 +1327,10 @@ impl Server {
     /// The plan a scheduled run was pinned to (named by the `scheduler` of its `execution_status` `body`), with
     /// how many sessions are attached now. `None` for a run that is not on the scheduler.
     pub(crate) fn pinned_plan(&self, body: &Value, tool: &str) -> Option<Value> {
-        let id = body["route_scheduler"]["journey_id"].as_str()?.parse().ok()?;
+        let id = body["route_scheduler"]["journey_id"]
+            .as_str()?
+            .parse()
+            .ok()?;
         let mut plan = self.runs.as_ref()?.plan_of(id)?;
         self.attached_now(tool, &mut plan);
         Some(plan)
@@ -1345,9 +1345,10 @@ impl Server {
                 .and_then(|all| all.iter().find(|p| p["key"] == row["stop"]))
                 .is_some_and(|p| p["runtime"] == "attached")
         };
-        if !scheduler["stops"].as_array().is_some_and(|rows| {
-            rows.iter().any(|r| r["status"] == "running" && attached(r))
-        }) {
+        if !scheduler["stops"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|r| r["status"] == "running" && attached(r)))
+        {
             return;
         }
         let queue = self

@@ -1,13 +1,13 @@
-
 mod common;
 
 use busfactory_core::*;
 use busfactory_depot_core::api::BusesResponse;
 use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::{
-    Arch, TripStatus, Availability, PassengerState, PassengerStatus, Platform, ResourceRequest, BusInfo,
+    Arch, Availability, BusInfo, PassengerState, PassengerStatus, Platform, ResourceRequest,
+    TripStatus,
 };
-use busfactory_tui::depot::{Depot, Effect, DepotView, Update};
+use busfactory_tui::depot::{Depot, DepotView, Effect, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{KeyCode as K, MouseEventKind};
@@ -131,10 +131,33 @@ const REASON_TAIL: &str = "ENDOFREASON";
 const HOST: &str = "build-host-with-a-very-long-name-for-the-tooltip";
 
 fn long_command() -> Vec<&'static str> {
-    let mut all = vec!["cargo", "test", "--workspace", "--features", "alpha-feature-flag"];
-    all.extend(["--exclude", "some-crate-with-a-long-name", "--", "--nocapture", "--test-threads", "1"]);
-    all.extend(["filler-argument-one", "filler-argument-two", "filler-argument-three", "filler-argument-four"]);
-    all.extend(["filler-argument-five", "filler-argument-six", "filler-argument-seven", "filler-argument-eight"]);
+    let mut all = vec![
+        "cargo",
+        "test",
+        "--workspace",
+        "--features",
+        "alpha-feature-flag",
+    ];
+    all.extend([
+        "--exclude",
+        "some-crate-with-a-long-name",
+        "--",
+        "--nocapture",
+        "--test-threads",
+        "1",
+    ]);
+    all.extend([
+        "filler-argument-one",
+        "filler-argument-two",
+        "filler-argument-three",
+        "filler-argument-four",
+    ]);
+    all.extend([
+        "filler-argument-five",
+        "filler-argument-six",
+        "filler-argument-seven",
+        "filler-argument-eight",
+    ]);
     all.push(COMMAND_TAIL);
     all
 }
@@ -179,7 +202,9 @@ fn shown_with(size: (u16, u16), argv: &[&str]) -> Rig {
 }
 
 fn rest_on(r: &mut Rig, needle: &str) -> String {
-    let (x, y) = r.find(needle).unwrap_or_else(|| panic!("{needle:?} not on screen:\n{}", r.text()));
+    let (x, y) = r
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle:?} not on screen:\n{}", r.text()));
     r.hover(x, y);
     r.advance(500);
     r.text()
@@ -188,18 +213,32 @@ fn rest_on(r: &mut Rig, needle: &str) -> String {
 #[test]
 fn a_cut_command_shows_in_full_on_hover_at_80_columns_610() {
     let mut r = shown((80, 24));
-    assert!(!r.text().contains(COMMAND_TAIL), "the command is cut:\n{}", r.text());
+    assert!(
+        !r.text().contains(COMMAND_TAIL),
+        "the command is cut:\n{}",
+        r.text()
+    );
     let text = rest_on(&mut r, "cargo test");
-    assert!(text.contains(COMMAND_TAIL), "no tooltip with the whole command:\n{text}");
+    assert!(
+        text.contains(COMMAND_TAIL),
+        "no tooltip with the whole command:\n{text}"
+    );
     assert!(text.contains("filler-argument-eight"), "{text}");
 }
 
 #[test]
 fn a_cut_reason_shows_in_full_on_hover_610() {
     let mut r = shown((80, 24));
-    assert!(!r.text().contains(REASON_TAIL), "the reason is cut:\n{}", r.text());
+    assert!(
+        !r.text().contains(REASON_TAIL),
+        "the reason is cut:\n{}",
+        r.text()
+    );
     let text = rest_on(&mut r, "reason:");
-    assert!(text.contains(REASON_TAIL), "no tooltip with the whole reason:\n{text}");
+    assert!(
+        text.contains(REASON_TAIL),
+        "no tooltip with the whole reason:\n{text}"
+    );
     assert!(text.contains("(205)"), "{text}");
 }
 
@@ -207,8 +246,14 @@ fn a_cut_reason_shows_in_full_on_hover_610() {
 fn a_cut_command_and_reason_show_in_full_on_hover_at_120_columns_610() {
     let mut r = shown((120, 40));
     let text = rest_on(&mut r, "cargo test");
-    assert!(text.contains(COMMAND_TAIL), "no tooltip with the whole command:\n{text}");
-    assert!(text.contains(REASON_TAIL), "no tooltip with the reason:\n{text}");
+    assert!(
+        text.contains(COMMAND_TAIL),
+        "no tooltip with the whole command:\n{text}"
+    );
+    assert!(
+        text.contains(REASON_TAIL),
+        "no tooltip with the reason:\n{text}"
+    );
 }
 
 #[test]
@@ -216,7 +261,10 @@ fn a_cut_bus_name_shows_in_full_on_hover_610() {
     let mut r = shown((80, 24));
     assert!(!r.text().contains(HOST), "{}", r.text());
     let text = rest_on(&mut r, "build-host");
-    assert!(text.contains(HOST), "no tooltip with the whole bus name:\n{text}");
+    assert!(
+        text.contains(HOST),
+        "no tooltip with the whole bus name:\n{text}"
+    );
 }
 
 #[test]

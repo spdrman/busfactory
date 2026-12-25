@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use busfactory_depot::guard::{choose_image, target};
 use busfactory_depot_core::bus::Arch;
-use busfactory_depot_core::{Availability, Platform, ResourceRequest, BusInfo};
+use busfactory_depot_core::{Availability, BusInfo, Platform, ResourceRequest};
 
 #[test]
 fn issue_722_the_missing_guard_image_error_names_the_script_that_builds_it() {
@@ -52,23 +52,45 @@ fn bus(hostname: &str, label: Option<&str>, arch: Arch) -> BusInfo {
 
 #[test]
 fn issue_722_guard_update_by_label_or_hostname_takes_the_arm64_image_and_the_labelled_guard() {
-    let buses = [bus("colima", Some("mercury"), Arch::Arm64), bus("MARS", None, Arch::Amd64)];
-    let services = ["depot-guard-mars".to_owned(), "depot-guard-mercury".to_owned()];
-    let images = BTreeMap::from([("arm64".to_owned(), format!("higara:5000/depot-guard@sha256:{}", "b".repeat(64)))]);
+    let buses = [
+        bus("colima", Some("mercury"), Arch::Arm64),
+        bus("MARS", None, Arch::Amd64),
+    ];
+    let services = [
+        "depot-guard-mars".to_owned(),
+        "depot-guard-mercury".to_owned(),
+    ];
+    let images = BTreeMap::from([(
+        "arm64".to_owned(),
+        format!("higara:5000/depot-guard@sha256:{}", "b".repeat(64)),
+    )]);
     let single = format!("higara:5000/depot-guard@sha256:{}", "a".repeat(64));
     for asked in ["mercury", "MERCURY", "colima"] {
         let (guard, arch) = target(asked, &buses, &services);
-        assert_eq!((guard.as_str(), arch), ("mercury", Some(Arch::Arm64)), "{asked}");
+        assert_eq!(
+            (guard.as_str(), arch),
+            ("mercury", Some(Arch::Arm64)),
+            "{asked}"
+        );
         let chosen = choose_image(None, &images, Some(&single), arch).unwrap();
         assert!(chosen.ends_with(&"b".repeat(64)), "{asked}: {chosen}");
     }
-    assert_eq!(target("MARS", &buses, &services), ("mars".to_owned(), Some(Arch::Amd64)));
+    assert_eq!(
+        target("MARS", &buses, &services),
+        ("mars".to_owned(), Some(Arch::Amd64))
+    );
 }
 
 #[test]
 fn issue_722_a_label_two_buses_share_points_guard_update_at_neither() {
-    let buses = [bus("a", Some("shared"), Arch::Arm64), bus("b", Some("shared"), Arch::Arm64)];
+    let buses = [
+        bus("a", Some("shared"), Arch::Arm64),
+        bus("b", Some("shared"), Arch::Arm64),
+    ];
     let services = ["depot-guard-shared".to_owned()];
     assert_eq!(target("shared", &buses, &services).1, None);
-    assert_eq!(target("a", &buses, &services), ("a".to_owned(), Some(Arch::Arm64)));
+    assert_eq!(
+        target("a", &buses, &services),
+        ("a".to_owned(), Some(Arch::Arm64))
+    );
 }

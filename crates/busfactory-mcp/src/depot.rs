@@ -20,7 +20,7 @@ use std::sync::Arc;
 use busfactory_depot_core::api::{ListQuery, MAX_WAIT_MS};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{parse_duration_seconds, DepotConfig, PassengerSpec};
-use busfactory_depot_core::{Arch, ParcelPattern, DepotError, ErrorCode, TicketId, Platform};
+use busfactory_depot_core::{Arch, DepotError, ErrorCode, ParcelPattern, Platform, TicketId};
 use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
@@ -282,9 +282,8 @@ struct Checked {
 
 impl Write for Checked {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.left = (self.left.checked_sub(buf.len() as u64)).ok_or_else(|| {
-            std::io::Error::other("the parcel is longer than its manifest says")
-        })?;
+        self.left = (self.left.checked_sub(buf.len() as u64))
+            .ok_or_else(|| std::io::Error::other("the parcel is longer than its manifest says"))?;
         self.file.write_all(buf)?;
         self.hash.update(buf);
         Ok(buf.len())
@@ -426,7 +425,10 @@ async fn answer(
             }
             let workspace = text(name, m, "workspace")?;
             let profile = owned("profile")?;
-            let known = depot.config.with_fleet_images(profile.as_deref(), false, &*depot.client).await;
+            let known = depot
+                .config
+                .with_fleet_images(profile.as_deref(), false, &*depot.client)
+                .await;
             let mut request = known.request(PassengerSpec {
                 argv: strings(name, m, "argv")?,
                 profile,
@@ -456,14 +458,18 @@ async fn answer(
                 retry_on_timeout: match string(name, m, "retry_on")? {
                     None => false,
                     Some("timed_out") => true,
-                    Some(_) => return Err(bad(format!("{name}: retry_on can only be timed_out")).into()),
+                    Some(_) => {
+                        return Err(bad(format!("{name}: retry_on can only be timed_out")).into())
+                    }
                 },
                 retries: match m.get("retries") {
                     None => None,
                     Some(v) => Some(
                         v.as_u64()
                             .and_then(|n| u32::try_from(n).ok())
-                            .ok_or_else(|| bad(format!("{name}: retries must be a whole number")))?,
+                            .ok_or_else(|| {
+                                bad(format!("{name}: retries must be a whole number"))
+                            })?,
                     ),
                 },
                 parcels: patterns,
@@ -547,7 +553,12 @@ async fn answer(
         "depot_retry" => {
             let m = arguments(name, args, &["ticket_id"], &["acknowledge_unknown"])?;
             let acknowledged = flag(name, m, "acknowledge_unknown")?;
-            json!(depot.client.retry(ticket_id(name, m)?, acknowledged).await?)
+            json!(
+                depot
+                    .client
+                    .retry(ticket_id(name, m)?, acknowledged)
+                    .await?
+            )
         }
         "depot_buses" => {
             let m = arguments(name, args, &[], &["eligible_only", "arch"])?;
@@ -600,7 +611,10 @@ impl Server {
         self
     }
 
-    pub fn with_host_shell(mut self, shell: Arc<dyn busfactory_depot_core::probe::HostShell>) -> Self {
+    pub fn with_host_shell(
+        mut self,
+        shell: Arc<dyn busfactory_depot_core::probe::HostShell>,
+    ) -> Self {
         self.host_shell = Some(shell);
         self.shared
             .hosts
@@ -656,7 +670,10 @@ impl Server {
                     }
                 }
             };
-            return Ok(self.data_result("what the setup flow did on the hosts, in part written by the hosts themselves", answered));
+            return Ok(self.data_result(
+                "what the setup flow did on the hosts, in part written by the hosts themselves",
+                answered,
+            ));
         }
         match answer(depot, &self.project, client, name, args).await {
             Ok(value) => Ok(self.data_result(

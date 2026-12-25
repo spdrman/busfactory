@@ -29,8 +29,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::compile::{content_hash, plan_refusal};
-use super::driver_handoff::{self, TransferRecord, Context, DriverHandoffError};
-use super::sched::{Action, Outcome, JourneyState, RouteScheduler, Status};
+use super::driver_handoff::{self, Context, DriverHandoffError, TransferRecord};
+use super::sched::{Action, JourneyState, Outcome, RouteScheduler, Status};
 use crate::persist::fs::{create_private_dir, version_refusal};
 
 pub const JOURNAL_VERSION: u32 = 2;
@@ -183,11 +183,8 @@ fn records(path: &Path, file: &mut File) -> Result<(Vec<Record>, u64), DurableEr
         }
         let r: Record = serde_json::from_slice(line)
             .map_err(|e| journal_error(path, format!("line {}: {e}", out.len() + 1)))?;
-        if let Some(said) = version_refusal(
-            path,
-            u64::from(r.version),
-            u64::from(JOURNAL_VERSION),
-        ) {
+        if let Some(said) = version_refusal(path, u64::from(r.version), u64::from(JOURNAL_VERSION))
+        {
             return Err(DurableError::Refused(said));
         }
         out.push(r);
@@ -199,8 +196,12 @@ fn records(path: &Path, file: &mut File) -> Result<(Vec<Record>, u64), DurableEr
 /// Applies one input to the route scheduler, the same way live and on replay.
 pub(super) fn stop(s: &mut RouteScheduler, input: &Input) -> Result<Vec<Action>, String> {
     Ok(match input {
-        Input::Begin { spent_driver_handoffs, .. } => {
-            s.spent_driver_handoffs.extend(spent_driver_handoffs.iter().cloned());
+        Input::Begin {
+            spent_driver_handoffs,
+            ..
+        } => {
+            s.spent_driver_handoffs
+                .extend(spent_driver_handoffs.iter().cloned());
             Vec::new()
         }
         Input::Advance => s.advance(),
@@ -236,7 +237,12 @@ pub(super) fn stop(s: &mut RouteScheduler, input: &Input) -> Result<Vec<Action>,
     })
 }
 
-fn chain(previous: &str, r: &Record, s: &RouteScheduler, from: usize) -> Result<String, DurableError> {
+fn chain(
+    previous: &str,
+    r: &Record,
+    s: &RouteScheduler,
+    from: usize,
+) -> Result<String, DurableError> {
     let head = serde_json::to_string(&(r.id, r.seq, r.at_unix_ms, &r.input, r.events))
         .map_err(io::Error::other)?;
     let added = serde_json::to_string(&s.events()[from..]).map_err(io::Error::other)?;
@@ -350,15 +356,23 @@ pub fn peek(root: &Path, journey_id: Uuid) -> Result<Peek, DurableError> {
         }
         let path = dir.join(format!("{attempt_id}.jsonl"));
         let mut since = std::collections::BTreeMap::new();
-        let mut last: std::collections::BTreeMap<String, Status> = std::collections::BTreeMap::new();
-        replay(&path, &records, journey_id, attempt_id, &mut route_scheduler, &mut |sched, r| {
-            for (key, status) in sched.stops() {
-                if last.get(key) != Some(status) {
-                    last.insert(key.to_owned(), status.clone());
-                    since.insert(key.to_owned(), r.at_unix_ms);
+        let mut last: std::collections::BTreeMap<String, Status> =
+            std::collections::BTreeMap::new();
+        replay(
+            &path,
+            &records,
+            journey_id,
+            attempt_id,
+            &mut route_scheduler,
+            &mut |sched, r| {
+                for (key, status) in sched.stops() {
+                    if last.get(key) != Some(status) {
+                        last.insert(key.to_owned(), status.clone());
+                        since.insert(key.to_owned(), r.at_unix_ms);
+                    }
                 }
-            }
-        })?;
+            },
+        )?;
         return Ok(Peek {
             route_scheduler,
             records,
@@ -608,7 +622,14 @@ impl Run {
             journal.set_len(len)?;
             journal.sync_all()?;
         }
-        let chain_now = replay(&path, &recs, journey_id, attempt_id, &mut sched, &mut |_, _| {})?;
+        let chain_now = replay(
+            &path,
+            &recs,
+            journey_id,
+            attempt_id,
+            &mut sched,
+            &mut |_, _| {},
+        )?;
         let mut journey = Run {
             dir,
             journey_id,
@@ -662,7 +683,12 @@ impl Run {
         Ok(actions)
     }
 
-    fn write(&mut self, input: Input, next: RouteScheduler, before: usize) -> Result<(), DurableError> {
+    fn write(
+        &mut self,
+        input: Input,
+        next: RouteScheduler,
+        before: usize,
+    ) -> Result<(), DurableError> {
         if self.broken {
             return Err(journal_error(
                 &self.path,

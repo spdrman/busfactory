@@ -63,7 +63,8 @@ impl SetupSettings {
     pub fn parse(text: &str) -> Result<Self, String> {
         let settings: Self = toml::from_str(text).map_err(|e| e.message().to_owned())?;
         for (arch, image) in &settings.guard_images {
-            arch.parse::<busfactory_depot_core::bus::Arch>().map_err(|e| format!("guard_images.{arch}: {e}"))?;
+            arch.parse::<busfactory_depot_core::bus::Arch>()
+                .map_err(|e| format!("guard_images.{arch}: {e}"))?;
             if !crate::guard::digest_pinned(image) {
                 return Err(format!("guard_images.{arch} must be pinned by digest (name@sha256:<64 hex>), the way a runner image is approved"));
             }
@@ -72,7 +73,8 @@ impl SetupSettings {
     }
 }
 
-pub type Connect = Arc<dyn Fn(&DepotConfig) -> Result<Arc<dyn DepotClient>, DepotError> + Send + Sync>;
+pub type Connect =
+    Arc<dyn Fn(&DepotConfig) -> Result<Arc<dyn DepotClient>, DepotError> + Send + Sync>;
 
 pub struct ConfiguredSetup {
     settings: SetupSettings,
@@ -83,7 +85,11 @@ pub struct ConfiguredSetup {
 }
 
 fn default_busfactory_config() -> Result<PathBuf, String> {
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     var("XDG_CONFIG_HOME")
         .or_else(|| var("HOME").map(|h| h.join(".config")))
         .map(|dir| dir.join("busfactory/config.toml"))
@@ -91,7 +97,12 @@ fn default_busfactory_config() -> Result<PathBuf, String> {
 }
 
 impl ConfiguredSetup {
-    pub fn from_files(depot_path: &Path, depot: DepotConfig, shell: Arc<dyn HostShell>, connect: Connect) -> Result<Self, String> {
+    pub fn from_files(
+        depot_path: &Path,
+        depot: DepotConfig,
+        shell: Arc<dyn HostShell>,
+        connect: Connect,
+    ) -> Result<Self, String> {
         let dir = depot_path.parent().unwrap_or(Path::new("."));
         let path = dir.join("setup.toml");
         let text = std::fs::read_to_string(&path).map_err(|e| {
@@ -100,17 +111,26 @@ impl ConfiguredSetup {
                 path.display()
             )
         })?;
-        let settings = SetupSettings::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self { settings, depot, depot_path: depot_path.to_path_buf(), shell, connect })
+        let settings =
+            SetupSettings::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Self {
+            settings,
+            depot,
+            depot_path: depot_path.to_path_buf(),
+            shell,
+            connect,
+        })
     }
 
     fn fleet_setup(&self, reports: &[HostReport]) -> Result<FleetSetup, String> {
         let settings = &self.settings;
         let defaults = FleetDefaults::layered(SHIPPED, None, None).map_err(|e| e.message)?;
-        let material = settings
-            .material_dir
-            .clone()
-            .unwrap_or_else(|| self.depot_path.parent().unwrap_or(Path::new(".")).join("setup-material"));
+        let material = settings.material_dir.clone().unwrap_or_else(|| {
+            self.depot_path
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join("setup-material")
+        });
         let client = || ClientSetup {
             url: format!("https://{}:8787", settings.address),
             token_file: material.join("token"),
@@ -120,7 +140,10 @@ impl ConfiguredSetup {
             Some(path) => path.clone(),
             None => default_busfactory_config()?,
         };
-        let files = || Files { depot: self.depot_path.clone(), busfactory: busfactory.clone() };
+        let files = || Files {
+            depot: self.depot_path.clone(),
+            busfactory: busfactory.clone(),
+        };
         let connect = self.connect.clone();
         let check = Arc::new(ClientCheck {
             config: self.depot_path.clone(),
@@ -130,10 +153,11 @@ impl ConfiguredSetup {
         let hosts = reports
             .iter()
             .map(|r| {
-                let spec = r
-                    .spec
-                    .clone()
-                    .unwrap_or_else(|| HostSpec { name: r.name.clone(), ssh: Some(r.name.clone()), address: None });
+                let spec = r.spec.clone().unwrap_or_else(|| HostSpec {
+                    name: r.name.clone(),
+                    ssh: Some(r.name.clone()),
+                    address: None,
+                });
                 (spec, r.clone())
             })
             .collect();
@@ -143,7 +167,10 @@ impl ConfiguredSetup {
             defaults: defaults.clone(),
             fleet: self.depot.fleet.name.clone(),
             address: settings.address.clone(),
-            public_name: settings.public_name.clone().unwrap_or_else(|| settings.address.clone()),
+            public_name: settings
+                .public_name
+                .clone()
+                .unwrap_or_else(|| settings.address.clone()),
             material_dir: material.clone(),
             scratch: settings.scratch.clone(),
             coordinator_image: settings.coordinator_image.clone(),
@@ -163,7 +190,14 @@ impl ConfiguredSetup {
             built: Mutex::default(),
             secrets: Mutex::default(),
         };
-        Ok(FleetSetup { defaults, executor: Arc::new(executor), check, state: material.join("setup-state.json"), files: files(), client: client() })
+        Ok(FleetSetup {
+            defaults,
+            executor: Arc::new(executor),
+            check,
+            state: material.join("setup-state.json"),
+            files: files(),
+            client: client(),
+        })
     }
 }
 

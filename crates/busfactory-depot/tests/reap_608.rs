@@ -11,7 +11,7 @@ use busfactory_depot_core::backend::{service_name, Backend, BackendErrorKind, Ta
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 use docker_api::{bus, Api, Shared};
 use serde_json::json;
 
@@ -69,11 +69,20 @@ impl Fleet {
             "idempotency_key": "k",
         }))
         .unwrap();
-        let passenger = self.coordinator.submit(&alice(), &request).unwrap().ticket_id;
+        let passenger = self
+            .coordinator
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id;
         self.coordinator.reconcile().await.unwrap();
         self.coordinator.reconcile().await.unwrap();
-        self.backend.stick_removal(&service_name("local", passenger, 1));
-        self.backend.set_task(&service_name("local", passenger, 1), TaskState::Running, None);
+        self.backend
+            .stick_removal(&service_name("local", passenger, 1));
+        self.backend.set_task(
+            &service_name("local", passenger, 1),
+            TaskState::Running,
+            None,
+        );
         passenger
     }
 }
@@ -82,20 +91,37 @@ impl Fleet {
 async fn a_forced_cancel_has_the_leftover_container_removed_on_its_bus() {
     let fleet = fleet();
     let passenger = fleet.running_passenger_with_a_stuck_stop().await;
-    fleet.backend.set_leftover(&service_name("local", passenger, 1), "w1", "c0ffee");
-    fleet.backend.set_leftover("depot-local-someone-else-a1", "w1", "other");
-    let reply = fleet.coordinator.cancel_force(&alice(), passenger).await.unwrap();
+    fleet
+        .backend
+        .set_leftover(&service_name("local", passenger, 1), "w1", "c0ffee");
+    fleet
+        .backend
+        .set_leftover("depot-local-someone-else-a1", "w1", "other");
+    let reply = fleet
+        .coordinator
+        .cancel_force(&alice(), passenger)
+        .await
+        .unwrap();
     assert_eq!(reply.state, PassengerState::OutcomeUnknown);
-    assert_eq!(fleet.backend.containers_removed(), [("w1".to_string(), "c0ffee".to_string())]);
+    assert_eq!(
+        fleet.backend.containers_removed(),
+        [("w1".to_string(), "c0ffee".to_string())]
+    );
 }
 
 #[tokio::test]
 async fn a_bus_that_refuses_does_not_stop_the_forced_cancel_from_settling() {
     let fleet = fleet();
     let passenger = fleet.running_passenger_with_a_stuck_stop().await;
-    fleet.backend.set_leftover(&service_name("local", passenger, 1), "w1", "c0ffee");
+    fleet
+        .backend
+        .set_leftover(&service_name("local", passenger, 1), "w1", "c0ffee");
     fleet.backend.refuse_container_removal();
-    let reply = fleet.coordinator.cancel_force(&alice(), passenger).await.unwrap();
+    let reply = fleet
+        .coordinator
+        .cancel_force(&alice(), passenger)
+        .await
+        .unwrap();
     assert_eq!(reply.state, PassengerState::OutcomeUnknown);
     assert!(fleet.backend.containers_removed().is_empty());
 }
@@ -131,7 +157,10 @@ async fn a_container_of_this_fleet_is_removed_through_its_buses_engine_with_forc
     backend.remove_container("n1", "abc").await.unwrap();
     let removed = engine.lock().unwrap().removed_containers.clone();
     assert_eq!(removed.len(), 1, "{removed:?}");
-    assert!(removed[0].starts_with("abc?") && removed[0].contains("force=true"), "{removed:?}");
+    assert!(
+        removed[0].starts_with("abc?") && removed[0].contains("force=true"),
+        "{removed:?}"
+    );
 }
 
 #[tokio::test]

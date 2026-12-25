@@ -310,7 +310,8 @@ fn j477_a_step_that_requires_a_capability_a_live_tool_grants_validates() {
     live.run_line("add glab --drivers explore", None).unwrap();
     assert!(capability_problems(&wf, &drivers, &live).is_empty());
 
-    let net = "[[stop]]\ndriver = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";
+    let net =
+        "[[stop]]\ndriver = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";
     let wf = Route::parse("t", net).unwrap();
     assert_eq!(capability_problems(&wf, &drivers, &live).len(), 1);
     live.run_line("add curl --drivers explore --grants network", None)

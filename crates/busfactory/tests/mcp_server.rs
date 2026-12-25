@@ -481,7 +481,10 @@ fn the_create_update_conflict_scenario_matches_its_golden_transcript() {
 fn finished(c: &mut McpClient, run: &str) -> Value {
     for _ in 0..120 {
         let r = c
-            .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
+            .call(
+                "execution_status",
+                json!({ "execution": run, "wait_ms": 5000 }),
+            )
             .expect("execution_status");
         assert_ne!(r["isError"], true, "{r}");
         let body = &r["structuredContent"];
@@ -772,7 +775,10 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
         let mut seen = vec!["starting".to_owned()];
         let done = loop {
             let r = c
-                .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
+                .call(
+                    "execution_status",
+                    json!({ "execution": run, "wait_ms": 5000 }),
+                )
                 .expect("execution_status");
             tools.push("execution_status");
             assert_ne!(r["isError"], true, "{p:?}: {r}");

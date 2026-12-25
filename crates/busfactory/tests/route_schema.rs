@@ -44,7 +44,15 @@ fn schema_errors(text: &str) -> Vec<String> {
 
 fn roster() -> Vec<DriverName> {
     [
-        "lead", "explore", "plan", "general", "instructor", "navigator", "search", "grep", "audit",
+        "lead",
+        "explore",
+        "plan",
+        "general",
+        "instructor",
+        "navigator",
+        "search",
+        "grep",
+        "audit",
     ]
     .map(|n| DriverName::new(n).unwrap())
     .to_vec()
@@ -192,7 +200,8 @@ fn plans_manifests_and_jev_records_fit_their_schemas() {
 /// #496: `output = "none"` marks a stop as a leaf on purpose, and the schema accepts it.
 #[test]
 fn j496_the_schema_accepts_output_none_and_still_refuses_other_words() {
-    let stop = |out: &str| format!("[[stop]]\ndriver = \"explore\"\nprompt = \"p\"\noutput = \"{out}\"\n");
+    let stop =
+        |out: &str| format!("[[stop]]\ndriver = \"explore\"\nprompt = \"p\"\noutput = \"{out}\"\n");
     assert!(schema_errors(&stop("none")).is_empty());
     assert!(!schema_errors(&stop("nothing")).is_empty());
     let v = validate(&stop("none"), "t", &roster());

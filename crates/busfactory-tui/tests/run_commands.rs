@@ -40,7 +40,11 @@ fn usage(r: &mut Rig, seq: u128, input: i64, cost: f64) {
         ("cache_write", n(10)),
         ("cost_usd", Value::F64(cost)),
     ]);
-    poke(&mut r.app, &format!("model:shift:{}:usage", shift_id(seq)), u);
+    poke(
+        &mut r.app,
+        &format!("model:shift:{}:usage", shift_id(seq)),
+        u,
+    );
 }
 
 fn set_status(r: &mut Rig, seq: u128, status: &str) {

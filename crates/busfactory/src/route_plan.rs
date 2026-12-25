@@ -142,7 +142,7 @@ pub fn plan(
             None if plan["plan_only_because"].is_null() => println!("runs now: yes, as a chain"),
             None => println!("runs now: yes, on the scheduler (busfactory route run)"),
         }
-        println!("\nsteps:");
+        println!("\nstops:");
         for s in plan["stops"].as_array().into_iter().flatten() {
             let mode = if s["mode"] == s["mode_requested"] {
                 short(&s["mode"])
@@ -294,7 +294,7 @@ pub fn plan(
                 return;
             }
         };
-        println!("\nschedule (policy {}):", short(&d["policy_revision"]));
+        println!("\ntimetable (policy {}):", short(&d["policy_revision"]));
         for s in d["stops"].as_array().into_iter().flatten() {
             let list = |v: &Value| -> String {
                 let items: Vec<String> = v.as_array().into_iter().flatten().map(short).collect();
@@ -329,9 +329,9 @@ pub fn plan(
                 }
             );
             println!(
-                "      asks: {}; transfers: {}",
+                "      asks: {}; driver handoffs: {}",
                 list(&s["approvals"]),
-                list(&s["transfers"])
+                list(&s["driver_handoffs"])
             );
             let a = &s["artifact"];
             println!(

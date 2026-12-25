@@ -254,10 +254,7 @@ fn choosing_an_item_sends_its_command_and_closes_the_menu() {
         opened(&mut r, 2);
         names(&r.click(HitId::MenuItem(2)))
     };
-    assert!(
-        msgs[0].starts_with("Command(Fork { prompt: "),
-        "{msgs:?}"
-    );
+    assert!(msgs[0].starts_with("Command(Fork { prompt: "), "{msgs:?}");
 }
 
 #[test]

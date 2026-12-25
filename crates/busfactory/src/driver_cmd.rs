@@ -5,10 +5,10 @@ use std::fs;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
+use busfactory_core::config::{self, Config};
 use busfactory_core::driver::def::{model_str, to_json, to_markdown};
 use busfactory_core::driver::discover::{discover, project_root, scope_dirs, Discovered};
 use busfactory_core::driver::validate::{validate_path, Report, ValidateCx};
-use busfactory_core::config::{self, Config};
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::skill::{self, SkillSet};
 use busfactory_core::{AccountName, BusfactoryError, DriverName, ModelRef, Scope};

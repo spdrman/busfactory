@@ -185,14 +185,29 @@ fn the_shift_a_client_names_reaches_the_session_as_it_was_written() {
             home.path(),
             run.path(),
             p,
-            &["--allow", "session-status", "--allow", "session-cancel", "--allow", "session-transcript", "--confirm", "never"],
+            &[
+                "--allow",
+                "session-status",
+                "--allow",
+                "session-cancel",
+                "--allow",
+                "session-transcript",
+                "--confirm",
+                "never",
+            ],
         );
         let cancelled = c
-            .call("session_cancel", json!({"shift": "01JCSHIFT0000000000000000A"}))
+            .call(
+                "session_cancel",
+                json!({"shift": "01JCSHIFT0000000000000000A"}),
+            )
             .expect("session_cancel");
         assert_ne!(cancelled["isError"], true, "{p:?}: {cancelled}");
         let read = c
-            .call("session_transcript", json!({"shift": "01JCSHIFT0000000000000000B", "limit": 3}))
+            .call(
+                "session_transcript",
+                json!({"shift": "01JCSHIFT0000000000000000B", "limit": 3}),
+            )
             .expect("session_transcript");
         assert_ne!(read["isError"], true, "{p:?}: {read}");
         assert!(
@@ -201,7 +216,10 @@ fn the_shift_a_client_names_reaches_the_session_as_it_was_written() {
             seen.lock().unwrap()
         );
         assert!(
-            wait_for(&seen, "Transcript { shift: Some(\"01JCSHIFT0000000000000000B\")"),
+            wait_for(
+                &seen,
+                "Transcript { shift: Some(\"01JCSHIFT0000000000000000B\")"
+            ),
             "{:?}",
             seen.lock().unwrap()
         );

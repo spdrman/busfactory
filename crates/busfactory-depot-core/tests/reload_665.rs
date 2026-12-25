@@ -9,11 +9,18 @@ const BEFORE: &str = "[fleet]\nname = \"home\"\nexpected_buses = [\"MARS\"]\n[se
 #[test]
 fn the_safe_sections_take_the_new_values_and_the_changed_keys_are_listed() {
     let before = parse(BEFORE);
-    let next = parse(&BEFORE.replace("retention_days = 3", "retention_days = 9").replace("[\"MARS\"]", "[\"MARS\", \"NAS\"]"));
+    let next = parse(
+        &BEFORE
+            .replace("retention_days = 3", "retention_days = 9")
+            .replace("[\"MARS\"]", "[\"MARS\", \"NAS\"]"),
+    );
     let reloaded = before.reloaded(next);
     assert_eq!(reloaded.config.limits.retention_days, 9);
     assert_eq!(reloaded.config.fleet.expected_buses, ["MARS", "NAS"]);
-    assert_eq!(reloaded.changed, ["fleet.expected_buses", "limits.retention_days"]);
+    assert_eq!(
+        reloaded.changed,
+        ["fleet.expected_buses", "limits.retention_days"]
+    );
     assert!(reloaded.restart_needed.is_empty());
 }
 
@@ -40,7 +47,10 @@ fn deleting_a_buses_table_keeps_its_role_and_asks_for_a_restart() {
     let with_role = format!("{BEFORE}[buses.HIGARA]\nrole = \"control\"\n");
     let before = parse(&with_role);
     let reloaded = before.reloaded(parse(BEFORE));
-    assert_eq!(reloaded.config.buses["HIGARA"].role, Some(busfactory_depot_core::config::Role::Control));
+    assert_eq!(
+        reloaded.config.buses["HIGARA"].role,
+        Some(busfactory_depot_core::config::Role::Control)
+    );
     assert_eq!(reloaded.restart_needed, ["buses.HIGARA.role"]);
 }
 
@@ -58,5 +68,9 @@ fn buses_images_and_profiles_reload_and_are_named_by_key() {
     let next = parse(&format!("{BEFORE}[buses.MARS]\ngpus = 1\n"));
     let reloaded = before.reloaded(next);
     assert_eq!(reloaded.config.buses["MARS"].gpus, 1);
-    assert!(reloaded.changed.iter().any(|k| k.starts_with("buses.MARS")), "{:?}", reloaded.changed);
+    assert!(
+        reloaded.changed.iter().any(|k| k.starts_with("buses.MARS")),
+        "{:?}",
+        reloaded.changed
+    );
 }

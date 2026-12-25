@@ -32,7 +32,11 @@ fn rig_in(root: &Path) -> (Rig, RouteFiles) {
     with_drivers(&mut app, &["explore", "plan"]);
     let dir = root.join("project/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, text) in [("planviewer", SCHEDULED), ("review", CHAIN), ("hosted", NEITHER)] {
+    for (name, text) in [
+        ("planviewer", SCHEDULED),
+        ("review", CHAIN),
+        ("hosted", NEITHER),
+    ] {
         std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
     }
     let files = RouteFiles {
@@ -58,7 +62,13 @@ fn answer(r: &mut Rig, files: &RouteFiles, line: &str) {
 }
 
 fn row(r: &Rig, name: &str) -> busfactory_graph::Value {
-    let rows = r.app.graph.read_key("model:routes").map(as_list).unwrap_or(&[]).to_vec();
+    let rows = r
+        .app
+        .graph
+        .read_key("model:routes")
+        .map(as_list)
+        .unwrap_or(&[])
+        .to_vec();
     rows.into_iter()
         .find(|w| get(w, "name").and_then(as_str) == Some(name))
         .unwrap_or_else(|| panic!("no row {name}"))
@@ -70,9 +80,20 @@ fn j499_a_scheduler_route_is_a_row_with_its_runner_and_no_error() {
     let (mut r, files) = rig_in(root.path());
     answer(&mut r, &files, "/route list");
     let w = row(&r, "planviewer");
-    assert_eq!(get(&w, "error"), Some(&busfactory_graph::Value::Null), "{w:?}");
-    assert_eq!(get(&w, "runner").and_then(as_str), Some("route_scheduler"), "{w:?}");
-    assert_eq!(get(&row(&r, "review"), "runner").and_then(as_str), Some("chain"));
+    assert_eq!(
+        get(&w, "error"),
+        Some(&busfactory_graph::Value::Null),
+        "{w:?}"
+    );
+    assert_eq!(
+        get(&w, "runner").and_then(as_str),
+        Some("route_scheduler"),
+        "{w:?}"
+    );
+    assert_eq!(
+        get(&row(&r, "review"), "runner").and_then(as_str),
+        Some("chain")
+    );
 }
 
 #[test]
@@ -83,7 +104,11 @@ fn j499_a_route_neither_runner_can_start_keeps_its_error() {
     let w = row(&r, "hosted");
     let why = get(&w, "error").and_then(as_str).unwrap_or_default();
     assert!(why.contains("openrouter"), "{w:?}");
-    assert_eq!(get(&w, "runner"), Some(&busfactory_graph::Value::Null), "{w:?}");
+    assert_eq!(
+        get(&w, "runner"),
+        Some(&busfactory_graph::Value::Null),
+        "{w:?}"
+    );
 }
 
 #[test]
@@ -92,10 +117,19 @@ fn j499_the_routes_screen_shows_the_runner_not_an_error() {
     let (mut r, files) = rig_in(root.path());
     answer(&mut r, &files, "/route list");
     let text = r.text();
-    let line = text.lines().find(|l| l.contains("planviewer")).unwrap_or_else(|| panic!("{text}"));
+    let line = text
+        .lines()
+        .find(|l| l.contains("planviewer"))
+        .unwrap_or_else(|| panic!("{text}"));
     assert!(line.contains("route scheduler"), "{line}");
-    assert!(!line.contains("not runnable") && !line.contains("nothing was started"), "{line}");
-    let hosted = text.lines().find(|l| l.contains("hosted")).unwrap_or_else(|| panic!("{text}"));
+    assert!(
+        !line.contains("not runnable") && !line.contains("nothing was started"),
+        "{line}"
+    );
+    let hosted = text
+        .lines()
+        .find(|l| l.contains("hosted"))
+        .unwrap_or_else(|| panic!("{text}"));
     assert!(hosted.contains("not runnable"), "{hosted}");
 }
 
@@ -116,7 +150,10 @@ fn call(r: &mut Rig, line: &str) -> Result<Json, String> {
         ask: Ask::Command { line: line.into() },
         reply: tx,
     };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        app.step(m)
+    })
+    .unwrap();
     r.settle();
     rx.try_recv().expect("every call is answered at once")
 }

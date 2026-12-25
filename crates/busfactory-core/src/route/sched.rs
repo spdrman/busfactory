@@ -16,8 +16,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::graph::{Cond, Pred};
 use super::driver_handoff::{self, Context, Party};
+use super::graph::{Cond, Pred};
 use super::jev::{self, Request};
 use super::{compile, Mode, Runtime};
 
@@ -359,7 +359,7 @@ impl RouteScheduler {
             data,
             // No `max_parallel`: one stop at a time, as the chain always ran.
             max_parallel: limit("max_parallel").unwrap_or(1).max(1),
-        parallel_cap: None,
+            parallel_cap: None,
             max_shifts: limit("max_driver_shifts"),
             max_wall: limit("max_wall_seconds"),
             started: 0,
@@ -404,7 +404,10 @@ impl RouteScheduler {
     }
 
     pub fn attempts(&self, stop: &str) -> u32 {
-        self.nodes.iter().find(|n| n.key == stop).map_or(0, |n| n.attempts)
+        self.nodes
+            .iter()
+            .find(|n| n.key == stop)
+            .map_or(0, |n| n.attempts)
     }
 
     pub fn status(&self, stop: &str) -> Option<&Status> {
@@ -475,8 +478,11 @@ impl RouteScheduler {
                 if self.nodes[i].status != Status::Pending {
                     continue;
                 }
-                let incoming: Vec<&Connection> =
-                    self.connections.iter().filter(|e| !e.back && e.to == i).collect();
+                let incoming: Vec<&Connection> = self
+                    .connections
+                    .iter()
+                    .filter(|e| !e.back && e.to == i)
+                    .collect();
                 let next = if incoming.is_empty() {
                     Some(Status::Ready)
                 } else if incoming
@@ -584,7 +590,10 @@ impl RouteScheduler {
         let mut out = Vec::new();
         if matches!(
             self.state,
-            JourneyState::Completed | JourneyState::Failed | JourneyState::Cancelled | JourneyState::Interrupted
+            JourneyState::Completed
+                | JourneyState::Failed
+                | JourneyState::Cancelled
+                | JourneyState::Interrupted
         ) {
             return out;
         }
@@ -703,7 +712,10 @@ impl RouteScheduler {
 
     /// Settles the journey's state from its stops.
     fn settle(&mut self) {
-        if matches!(self.state, JourneyState::Cancelled | JourneyState::Interrupted) {
+        if matches!(
+            self.state,
+            JourneyState::Cancelled | JourneyState::Interrupted
+        ) {
             return;
         }
         let any = |f: &dyn Fn(&Status) -> bool| self.nodes.iter().any(|n| f(&n.status));
@@ -768,11 +780,17 @@ impl RouteScheduler {
         );
         let backs: Vec<usize> = (0..self.connections.len())
             .filter(|&k| {
-                self.connections[k].back && self.connections[k].from == i && self.connection_active(&self.connections[k])
+                self.connections[k].back
+                    && self.connections[k].from == i
+                    && self.connection_active(&self.connections[k])
             })
             .collect();
         for k in backs {
-            let (to, max, taken) = (self.connections[k].to, self.connections[k].max, self.connections[k].taken);
+            let (to, max, taken) = (
+                self.connections[k].to,
+                self.connections[k].max,
+                self.connections[k].taken,
+            );
             if taken >= max {
                 if failed {
                     self.escalate_failure(i, "retries_exhausted");
@@ -997,7 +1015,12 @@ impl RouteScheduler {
             }
         }
         self.state = JourneyState::Cancelled;
-        self.log(EventKind::JourneyState, None, "cancelled", json!({ "by": by }));
+        self.log(
+            EventKind::JourneyState,
+            None,
+            "cancelled",
+            json!({ "by": by }),
+        );
         out
     }
 

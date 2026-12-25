@@ -31,9 +31,11 @@ impl SessionLink for Fake {
                 json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}),
             ),
             Some("status") => Ok(json!({"attached_queue": []})),
-            Some("attached_journey_status") if request["journey"] == RUN => Ok(json!({"journeys": [
-                {"journey": RUN, "route": "pool-fanout", "state": "running", "journal": JOURNAL}
-            ]})),
+            Some("attached_journey_status") if request["journey"] == RUN => {
+                Ok(json!({"journeys": [
+                    {"journey": RUN, "route": "pool-fanout", "state": "running", "journal": JOURNAL}
+                ]}))
+            }
             Some("attached_journey_status") => Err("no journey".into()),
             _ => {
                 self.sent.lock().unwrap().push(request);
@@ -50,19 +52,36 @@ fn server() -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<Fake>) {
     let (s, home) = common::server(caps, Redactor::new());
     let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("pool-fanout.toml"), format!("{POOL}\n[limits]\nmax_parallel = 2\n")).unwrap();
-    fs::write(dir.join("other.toml"), include_str!("../../../fixtures/routes/graph/fan-out.toml")).unwrap();
+    fs::write(
+        dir.join("pool-fanout.toml"),
+        format!("{POOL}\n[limits]\nmax_parallel = 2\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("other.toml"),
+        include_str!("../../../fixtures/routes/graph/fan-out.toml"),
+    )
+    .unwrap();
     (s.with_session(link.clone()), home, link)
 }
 
 fn show(s: &busfactory_mcp::Server, args: Value) -> rmcp::model::CallToolResult {
-    s.call(None, "route_show_in_session", args.as_object().cloned(), Instant::now()).unwrap()
+    s.call(
+        None,
+        "route_show_in_session",
+        args.as_object().cloned(),
+        Instant::now(),
+    )
+    .unwrap()
 }
 
 #[test]
 fn j544_an_attached_run_id_is_accepted_and_the_screen_is_told_which_journal_to_follow() {
     let (s, _home, link) = server();
-    let r = show(&s, json!({"name": "pool-fanout", "journey": RUN, "pin": true}));
+    let r = show(
+        &s,
+        json!({"name": "pool-fanout", "journey": RUN, "pin": true}),
+    );
     assert_ne!(r.is_error, Some(true), "{r:?}");
     let sent = link.sent.lock().unwrap().clone();
     let flow = &sent[0]["flow"];

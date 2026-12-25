@@ -1,6 +1,6 @@
+use busfactory_depot_core::bus::{Availability, BusInfo, Platform};
 use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::resources::ResourceRequest;
-use busfactory_depot_core::bus::{Availability, Platform, BusInfo};
 
 const GIB: u64 = 1 << 30;
 
@@ -91,7 +91,14 @@ fn a_reserve_deeper_than_the_fleet_overcommit_allows_is_refused() {
 #[test]
 fn the_built_in_profiles_ask_for_at_most_two_gib_per_cpu() {
     let config = config("").unwrap();
-    for name in ["lint", "unit-test", "build", "integration", "e2e", "release-build"] {
+    for name in [
+        "lint",
+        "unit-test",
+        "build",
+        "integration",
+        "e2e",
+        "release-build",
+    ] {
         let request = config.request(spec(name)).unwrap();
         assert!(
             request.resources.memory_bytes <= 2 * GIB * request.resources.nano_cpus / 1_000_000_000,
@@ -124,15 +131,11 @@ fn a_balanced_or_unknown_bus_is_not_called_bound() {
 
 #[test]
 fn a_profile_far_from_every_buses_shape_is_warned_about() {
-    let config = config(
-        "[profiles.pw]\ncpu = 2\nmemory = \"6GiB\"\nexecution_timeout_seconds = 600\n",
-    )
-    .unwrap();
+    let config =
+        config("[profiles.pw]\ncpu = 2\nmemory = \"6GiB\"\nexecution_timeout_seconds = 600\n")
+            .unwrap();
     let warnings = config.profile_shape_warnings(&[bus(size(27, 27), None)]);
-    assert!(
-        warnings.iter().any(|w| w.contains("pw")),
-        "{warnings:?}"
-    );
+    assert!(warnings.iter().any(|w| w.contains("pw")), "{warnings:?}");
 }
 
 #[test]

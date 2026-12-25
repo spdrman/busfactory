@@ -22,11 +22,22 @@ pub fn draw(buf: &mut Buffer, area: Rect, tl: &Timeline, th: &Theme) {
     if area.height < 2 || area.width < 8 {
         return;
     }
-    let name = tl.rows.iter().map(|r| r.stop.chars().count()).max().unwrap_or(0).min(16);
+    let name = tl
+        .rows
+        .iter()
+        .map(|r| r.stop.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(16);
     let label = (name + 3) as u16;
     let width = area.width.saturating_sub(label);
     let bars = area.x + label;
-    for (i, row) in tl.rows.iter().take(usize::from(area.height - 2)).enumerate() {
+    for (i, row) in tl
+        .rows
+        .iter()
+        .take(usize::from(area.height - 2))
+        .enumerate()
+    {
         let y = area.y + i as u16;
         let shown: String = row.stop.chars().take(16).collect();
         let marker = if row.critical { th.g("◆") } else { " " };
@@ -58,7 +69,11 @@ pub fn draw(buf: &mut Buffer, area: Rect, tl: &Timeline, th: &Theme) {
         if y >= area.bottom() - 2 {
             break;
         }
-        let text = format!("  {}: {}", row.stop, row.telemetry.as_deref().unwrap_or_default());
+        let text = format!(
+            "  {}: {}",
+            row.stop,
+            row.telemetry.as_deref().unwrap_or_default()
+        );
         buf.set_string(area.x, y, text, Style::new().fg(th.dim_text));
         y += 1;
     }
@@ -67,7 +82,12 @@ pub fn draw(buf: &mut Buffer, area: Rect, tl: &Timeline, th: &Theme) {
         "░ queued  ▒ held  █ run  ▓ retry  {} critical path",
         th.g("◆")
     );
-    buf.set_string(area.x, area.bottom() - 2, legend, Style::new().fg(th.dim_text));
+    buf.set_string(
+        area.x,
+        area.bottom() - 2,
+        legend,
+        Style::new().fg(th.dim_text),
+    );
     let totals = format!(
         "wall {}  stops {}  parallel {} of {} wide",
         seconds(t.wall_ms),

@@ -5,12 +5,13 @@
 
 use busfactory_core::driver::discover::discover;
 use busfactory_core::route::compile::compile;
-use busfactory_core::route::durable::{attempts, trace, DurableError, Input, Run};
 use busfactory_core::route::driver_handoff::{
-    item, preview, preview_sha256, record, Context, Decision, DriverHandoffError, Party, DriverTransfer,
+    item, preview, preview_sha256, record, Context, Decision, DriverHandoffError, DriverTransfer,
+    Party,
 };
-use busfactory_core::route::sched::{Action, EventKind, Outcome, JourneyState, Status};
-use busfactory_core::route::{Runtime, Route};
+use busfactory_core::route::durable::{attempts, trace, DurableError, Input, Run};
+use busfactory_core::route::sched::{Action, EventKind, JourneyState, Outcome, Status};
+use busfactory_core::route::{Route, Runtime};
 use busfactory_core::{DriverDef, DriverName, Redactor};
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -147,7 +148,8 @@ max_parallel = 2
 required_for = ["repo_read"]
 "#;
     let reasons = |journey: &Run, stop: &str| -> Vec<String> {
-        journey.route_scheduler()
+        journey
+            .route_scheduler()
             .events()
             .iter()
             .filter(|e| e.stop.as_deref() == Some(stop))
@@ -187,7 +189,10 @@ required_for = ["repo_read"]
             ("scan", &"rom".into())
         ]
     );
-    assert_eq!(back.route_scheduler().status("plan"), Some(&Status::Completed));
+    assert_eq!(
+        back.route_scheduler().status("plan"),
+        Some(&Status::Completed)
+    );
     assert_eq!(back.route_scheduler().state(), JourneyState::Interrupted);
     // Opening it again records nothing more: recovery is idempotent.
     let lines = trace(root.path(), id, back.attempt_id()).unwrap().len();
@@ -241,7 +246,10 @@ fn a_crash_after_an_irreversible_action_requires_reconciliation() {
         back.route_scheduler().status("deploy"),
         Some(&Status::RequiresReconciliation)
     );
-    assert_eq!(back.route_scheduler().state(), JourneyState::RequiresReconciliation);
+    assert_eq!(
+        back.route_scheduler().state(),
+        JourneyState::RequiresReconciliation
+    );
     // It is not run again on its own, not by advancing and not by a retry.
     assert!(started(&advance(&mut back)).is_empty());
     go(&mut back, Input::Cancel { by: "rom".into() });
@@ -276,7 +284,10 @@ fn a_crash_after_an_irreversible_action_requires_reconciliation() {
             by: "rom".into(),
         },
     );
-    assert_eq!(back.route_scheduler().status("deploy"), Some(&Status::Completed));
+    assert_eq!(
+        back.route_scheduler().status("deploy"),
+        Some(&Status::Completed)
+    );
     let answer = back
         .route_scheduler()
         .events()
@@ -442,7 +453,10 @@ fn a_spent_driver_handoff_stays_spent_across_a_restart_and_a_retry() {
     // A refusal does not use it up, and writes nothing.
     let bad = vec![("prev.summary".to_owned(), b"edited".to_vec())];
     assert!(journey.deliver(&a, &t.context, bad).is_err());
-    assert_eq!(journey.deliver(&a, &t.context, contents()).unwrap(), contents());
+    assert_eq!(
+        journey.deliver(&a, &t.context, contents()).unwrap(),
+        contents()
+    );
     drop(journey);
 
     let mut back = Run::open(root.path(), id).unwrap();
@@ -486,7 +500,10 @@ fn an_edited_journal_is_refused_and_a_torn_tail_is_dropped() {
     // Half a record nobody was told about is cut off.
     std::fs::write(&path, format!("{good}{{\"id\":\"0193")).unwrap();
     let back = Run::open(root.path(), id).unwrap();
-    assert_eq!(back.route_scheduler().status("deploy"), Some(&Status::Ready));
+    assert_eq!(
+        back.route_scheduler().status("deploy"),
+        Some(&Status::Ready)
+    );
     drop(back);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), good);
 

@@ -24,8 +24,9 @@ async fn waiting(key: &str, arch: Arch, waited_ms: u64, blocked: bool) -> Passen
     status.request.cache_key = Some(key.into());
     status.request.platform = Platform { arch };
     status.trip.created_at_ms = NOW - waited_ms;
-    status.reason = blocked
-        .then(|| format!("waits for passenger {id} on cache key {key}; submit without the key to run now"));
+    status.reason = blocked.then(|| {
+        format!("waits for passenger {id} on cache key {key}; submit without the key to run now")
+    });
     status
 }
 
@@ -44,7 +45,10 @@ async fn three_passengers_waiting_on_one_cache_key_make_the_queue_warn_741() {
     assert_eq!(queue.cache_chains.len(), 1);
     assert_eq!(queue.cache_chains[0].waiting, 3);
     let warning = queue.warning().expect("a warning");
-    assert!(warning.contains("pr-7") && warning.contains("3 waiting"), "{warning}");
+    assert!(
+        warning.contains("pr-7") && warning.contains("3 waiting"),
+        "{warning}"
+    );
 }
 
 #[tokio::test]
@@ -92,9 +96,18 @@ async fn keys_and_architectures_are_counted_apart_741() {
     let counts: Vec<(&str, &str, u32)> = queue
         .cache_chains
         .iter()
-        .map(|c| (c.cache_key.as_str(), c.arches.first().map_or("", |a| a.as_str()), c.waiting))
+        .map(|c| {
+            (
+                c.cache_key.as_str(),
+                c.arches.first().map_or("", |a| a.as_str()),
+                c.waiting,
+            )
+        })
         .collect();
-    assert_eq!(counts, [("a", "amd64", 2), ("a", "arm64", 1), ("b", "amd64", 1)]);
+    assert_eq!(
+        counts,
+        [("a", "amd64", 2), ("a", "arm64", 1), ("b", "amd64", 1)]
+    );
     assert!(!queue.warning().unwrap_or_default().contains("piling up"));
 }
 
@@ -128,7 +141,10 @@ async fn portable_passengers_and_pinned_ones_behind_one_key_are_one_chain_741() 
     let portable = |mut passenger: PassengerStatus| {
         passenger.request.alternatives = [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]
             .into_iter()
-            .map(|(image, arch)| Alternative { image: image.into(), platform: Platform { arch } })
+            .map(|(image, arch)| Alternative {
+                image: image.into(),
+                platform: Platform { arch },
+            })
             .collect();
         passenger
     };
@@ -146,5 +162,8 @@ async fn portable_passengers_and_pinned_ones_behind_one_key_are_one_chain_741() 
         .collect();
     assert_eq!(counts, [("pr-7", 3, 2 * MINUTE), ("pr-8", 1, MINUTE)]);
     let warning = queue.warning().unwrap_or_default();
-    assert!(warning.contains("pr-7 (amd64, arm64) has 3 waiting"), "{warning}");
+    assert!(
+        warning.contains("pr-7 (amd64, arm64) has 3 waiting"),
+        "{warning}"
+    );
 }

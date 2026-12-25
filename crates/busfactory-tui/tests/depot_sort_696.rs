@@ -5,9 +5,9 @@ use std::time::Instant;
 use busfactory_core::*;
 use busfactory_depot_core::api::BusesResponse;
 use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
-use busfactory_depot_core::{TripStatus, PassengerState, PassengerStatus};
+use busfactory_depot_core::{PassengerState, PassengerStatus, TripStatus};
 use busfactory_tui::app::{terminal_events, CtrlC};
-use busfactory_tui::depot::{Column, Depot, Direction, DepotView, Update};
+use busfactory_tui::depot::{Column, Depot, DepotView, Direction, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{
@@ -345,7 +345,10 @@ fn the_keys_run_the_same_cycle_on_the_focused_column_696() {
     assert_eq!(d.sorted_by(), None);
     key(&mut d, KeyCode::Left);
     key(&mut d, KeyCode::Char('s'));
-    assert_eq!(d.sorted_by(), Some((Column::Passenger, Direction::Descending)));
+    assert_eq!(
+        d.sorted_by(),
+        Some((Column::Passenger, Direction::Descending))
+    );
 }
 
 #[test]
@@ -361,13 +364,33 @@ fn the_title_names_the_sort_696() {
 fn the_column_keys_skip_headings_that_are_not_drawn_696() {
     let mut r = open((50, 24));
     for _ in 0..6 {
-        r.ui.depot.key(busfactory_core::KeyEvent { code: KeyCode::Right, ctrl: false, alt: false, shift: false });
+        r.ui.depot.key(busfactory_core::KeyEvent {
+            code: KeyCode::Right,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        });
     }
-    r.ui.depot.key(busfactory_core::KeyEvent { code: KeyCode::Char('s'), ctrl: false, alt: false, shift: false });
+    r.ui.depot.key(busfactory_core::KeyEvent {
+        code: KeyCode::Char('s'),
+        ctrl: false,
+        alt: false,
+        shift: false,
+    });
     assert_eq!(r.ui.depot.sorted_by().map(|s| s.0), Some(Column::Command));
     for _ in 0..2 {
-        r.ui.depot.key(busfactory_core::KeyEvent { code: KeyCode::Left, ctrl: false, alt: false, shift: false });
+        r.ui.depot.key(busfactory_core::KeyEvent {
+            code: KeyCode::Left,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        });
     }
-    r.ui.depot.key(busfactory_core::KeyEvent { code: KeyCode::Char('s'), ctrl: false, alt: false, shift: false });
+    r.ui.depot.key(busfactory_core::KeyEvent {
+        code: KeyCode::Char('s'),
+        ctrl: false,
+        alt: false,
+        shift: false,
+    });
     assert_eq!(r.ui.depot.sorted_by().map(|s| s.0), Some(Column::State));
 }

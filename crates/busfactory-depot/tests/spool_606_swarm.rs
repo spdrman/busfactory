@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use busfactory_depot::swarm::SwarmBackend;
 use busfactory_depot_core::backend::{Backend, ServiceSpec};
-use busfactory_depot_core::{TripId, TicketId, Platform, ResourceRequest};
+use busfactory_depot_core::{Platform, ResourceRequest, TicketId, TripId};
 use docker_api::{bus, Api, Shared};
 use serde_json::json;
 
@@ -29,7 +29,10 @@ async fn a_bind_becomes_a_bind_mount_on_the_service() {
         image: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
         command: vec!["depot-runner".into()],
         env: Default::default(),
-        resources: ResourceRequest { nano_cpus: 1_000_000_000, memory_bytes: GIB },
+        resources: ResourceRequest {
+            nano_cpus: 1_000_000_000,
+            memory_bytes: GIB,
+        },
         pids_limit: 64,
         platform: Platform::default(),
         constraints: Vec::new(),

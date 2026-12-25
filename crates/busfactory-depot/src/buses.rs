@@ -11,8 +11,12 @@ pub fn remove_from_config(config: &Path, name: &str) -> Result<bool, DepotError>
     if after == before {
         return Ok(false);
     }
-    std::fs::write(config, after)
-        .map_err(|e| DepotError::new(ErrorCode::Internal, format!("cannot write {}: {e}", config.display())))?;
+    std::fs::write(config, after).map_err(|e| {
+        DepotError::new(
+            ErrorCode::Internal,
+            format!("cannot write {}: {e}", config.display()),
+        )
+    })?;
     Ok(true)
 }
 
@@ -22,6 +26,11 @@ fn removed_file(state_dir: &Path) -> PathBuf {
 
 pub fn removed(state_dir: &Path) -> Vec<String> {
     std::fs::read_to_string(removed_file(state_dir))
-        .map(|text| text.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect())
+        .map(|text| {
+            text.lines()
+                .map(str::to_owned)
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }

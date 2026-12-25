@@ -8,10 +8,10 @@ use std::collections::BTreeSet;
 use busfactory_core::driver::discover::discover;
 use busfactory_core::route::compile::compile;
 use busfactory_core::route::driver_handoff::{
-    deliver, item, needs_consent, preview, preview_sha256, record, TransferRecord, Context, Decision,
-    DriverHandoffError, Party, State, DriverTransfer,
+    deliver, item, needs_consent, preview, preview_sha256, record, Context, Decision,
+    DriverHandoffError, DriverTransfer, Party, State, TransferRecord,
 };
-use busfactory_core::route::{Runtime, Route};
+use busfactory_core::route::{Route, Runtime};
 use busfactory_core::Redactor;
 use serde_json::Value;
 
@@ -150,7 +150,8 @@ fn the_preview_names_the_receiver_the_journey_the_items_and_holds_no_content() {
 }
 
 #[test]
-fn a_granted_driver_handoff_records_who_when_and_the_preview_and_delivers_exactly_the_bytes_it_checked() {
+fn a_granted_driver_handoff_records_who_when_and_the_preview_and_delivers_exactly_the_bytes_it_checked(
+) {
     let t = transfer(claude());
     let a = granted(&t);
     assert_eq!(a.kind, "busfactory.route.driver_handoff");
@@ -410,7 +411,8 @@ fn plan_of(text: &str) -> Value {
 }
 
 #[test]
-fn a_plan_lists_every_data_connection_that_can_cross_the_boundary_as_a_driver_handoff_that_needs_consent() {
+fn a_plan_lists_every_data_connection_that_can_cross_the_boundary_as_a_driver_handoff_that_needs_consent(
+) {
     let plan = plan_of(
         "[[stop]]\nid = \"draft\"\ndriver = \"explore\"\nruntime = \"cli.codex\"\nprompt = \"p {{input}}\"\n\n\
          [[stop]]\nid = \"review\"\ndriver = \"explore\"\nruntime = \"cli.claude\"\nprompt = \"q {{prev.summary}}\"\n",

@@ -20,7 +20,13 @@ fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_bus("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 16 * GIB });
+    backend.add_bus(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 16 * GIB,
+        },
+    );
     backend.add_bus_info(
         serde_json::from_value(json!({
             "id": "w2",
@@ -47,7 +53,10 @@ fn fleet() -> Fleet {
         );
     }
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
-    Fleet { _dir: dir, coordinator }
+    Fleet {
+        _dir: dir,
+        coordinator,
+    }
 }
 
 fn keyed(id: &str, key: &str) -> PassengerRequest {
@@ -63,21 +72,44 @@ fn keyed(id: &str, key: &str) -> PassengerRequest {
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 #[tokio::test]
 async fn the_real_coordinators_wait_message_is_what_the_chain_count_reads_741() {
     let fleet = fleet();
-    let first = fleet.coordinator.submit(&alice(), &keyed("a", "pr-7")).unwrap().ticket_id;
-    let second = fleet.coordinator.submit(&alice(), &keyed("b", "pr-7")).unwrap().ticket_id;
-    let third = fleet.coordinator.submit(&alice(), &keyed("c", "pr-7")).unwrap().ticket_id;
+    let first = fleet
+        .coordinator
+        .submit(&alice(), &keyed("a", "pr-7"))
+        .unwrap()
+        .ticket_id;
+    let second = fleet
+        .coordinator
+        .submit(&alice(), &keyed("b", "pr-7"))
+        .unwrap()
+        .ticket_id;
+    let third = fleet
+        .coordinator
+        .submit(&alice(), &keyed("c", "pr-7"))
+        .unwrap()
+        .ticket_id;
     for _ in 0..4 {
         fleet.coordinator.reconcile().await.unwrap();
     }
     for waiter in [second, third] {
-        let reason = fleet.coordinator.status(&alice(), waiter).unwrap().reason.unwrap_or_default();
-        assert!(reason.contains(&format!("waits for passenger {first} on cache key pr-7")), "{reason}");
+        let reason = fleet
+            .coordinator
+            .status(&alice(), waiter)
+            .unwrap()
+            .reason
+            .unwrap_or_default();
+        assert!(
+            reason.contains(&format!("waits for passenger {first} on cache key pr-7")),
+            "{reason}"
+        );
     }
     let queue = fleet.coordinator.queue().await.unwrap();
     assert_eq!(queue.cache_chains.len(), 1, "{:?}", queue.cache_chains);
@@ -89,7 +121,11 @@ async fn the_real_coordinators_wait_message_is_what_the_chain_count_reads_741() 
 async fn the_coordinator_says_which_report_fields_it_sends_741() {
     let status = fleet().coordinator.fleet_status().await;
     for field in REPORT_FIELDS {
-        assert!(status.report_fields.iter().any(|f| f == field), "{field}: {:?}", status.report_fields);
+        assert!(
+            status.report_fields.iter().any(|f| f == field),
+            "{field}: {:?}",
+            status.report_fields
+        );
     }
 }
 
@@ -108,7 +144,10 @@ async fn the_real_coordinator_counts_portable_and_pinned_waiters_of_one_key_toge
     let mut arm = keyed("arm", "pr-7");
     arm.image = "rust-arm64".into();
     arm.platform = Platform { arch: Arch::Arm64 };
-    fleet.coordinator.submit(&alice(), &portable("first")).unwrap();
+    fleet
+        .coordinator
+        .submit(&alice(), &portable("first"))
+        .unwrap();
     for _ in 0..4 {
         fleet.coordinator.reconcile().await.unwrap();
     }

@@ -61,7 +61,7 @@
 
 ==> ~/.config/systemd/user/busfactory-quarter-hour.service <==
 [Unit]
-Description=busfactory scheduled run quarter-hour
+Description=busfactory scheduled shift quarter-hour
 
 [Service]
 Type=oneshot

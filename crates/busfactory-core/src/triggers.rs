@@ -178,7 +178,8 @@ keywords = ["flaky"]
                 .contains("pattern")
         );
         assert!(
-            Triggers::parse("[[trigger]]\ndrivers = [\"a\"]\nkeywords = [\"k\"]\nwhen = 1").is_err()
+            Triggers::parse("[[trigger]]\ndrivers = [\"a\"]\nkeywords = [\"k\"]\nwhen = 1")
+                .is_err()
         );
     }
 

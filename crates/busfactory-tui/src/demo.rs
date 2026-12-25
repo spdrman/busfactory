@@ -96,7 +96,9 @@ fn timetable(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
 
     let lead = msgs.iter().find_map(|m| match m {
         Msg::ShiftStarted {
-            shift: run, parent: None, ..
+            shift: run,
+            parent: None,
+            ..
         } => Some(*run),
         _ => None,
     });

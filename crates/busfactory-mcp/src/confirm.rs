@@ -140,9 +140,7 @@ impl Server {
     /// keyword, so the exact text is enforced here on the answer; the length bounds only stop a
     /// form that cannot match.
     pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
-        if !self.confirm.config.elicit
-            || !gated(tool)
-        {
+        if !self.confirm.config.elicit || !gated(tool) {
             return None;
         }
         let name = self.confirmation_target(tool, args)?;
@@ -157,13 +155,11 @@ impl Server {
             false if crate::cmd::changes(tool) => {
                 ("Name", "Type the name shown above again to confirm.")
             }
-            false if tool == "driver_run" => {
-                ("Driver name", "Type the name of the driver again to confirm.")
-            }
-            false => (
-                "Route name",
-                "Type the name of the route again to confirm.",
+            false if tool == "driver_run" => (
+                "Driver name",
+                "Type the name of the driver again to confirm.",
             ),
+            false => ("Route name", "Type the name of the route again to confirm."),
         };
         let mut properties = json!({
             "name": {

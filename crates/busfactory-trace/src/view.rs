@@ -923,7 +923,8 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                     "  lineage: provider-native, as the CLI's stream and hooks show it\n",
                 ),
             }
-            let drivers: &[&crate::DriverNode] = drivers_of.get(&attempt).map_or(&[], Vec::as_slice);
+            let drivers: &[&crate::DriverNode] =
+                drivers_of.get(&attempt).map_or(&[], Vec::as_slice);
             let edges: &[&Edge] = edges_of.get(&attempt).map_or(&[], Vec::as_slice);
             let known: HashSet<&str> = drivers.iter().map(|n| n.driver_id.as_str()).collect();
             let mut children: HashMap<&str, Vec<&Edge>> = HashMap::new();
@@ -1071,7 +1072,14 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
         s.push_str("attached stops (counts reported by the attached session)\n");
         for row in &rec.attached {
             let text = |k: &str| clean(row[k].as_str().unwrap_or("?"), 160);
-            let _ = writeln!(s, "  {} ({}) {}: {}", text("stop"), text("driver"), text("state"), text("telemetry"));
+            let _ = writeln!(
+                s,
+                "  {} ({}) {}: {}",
+                text("stop"),
+                text("driver"),
+                text("state"),
+                text("telemetry")
+            );
         }
     }
     gaps_section(&mut s, &x.p);

@@ -127,8 +127,7 @@ pub(crate) fn is_tool(tool: &str) -> bool {
 
 /// Whether `tool` is one of these and changes something, so it asks first.
 pub(crate) fn changes(tool: &str) -> bool {
-    find(tool).is_some()
-        && by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
+    find(tool).is_some() && by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
 }
 
 pub(crate) fn tools() -> impl Iterator<Item = Tool> {

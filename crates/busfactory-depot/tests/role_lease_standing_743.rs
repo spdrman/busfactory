@@ -6,7 +6,7 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::role_lease::RoleLeaseChange;
 use busfactory_depot::roster::{BusChange, RoleChange, Standing};
 use busfactory_depot_core::backend::{
-    Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec, FleetObservation,
+    Backend, BackendError, BackendErrorKind, FleetObservation, ServiceObservation, ServiceSpec,
 };
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Role};
@@ -322,8 +322,7 @@ async fn a_lease_that_ran_out_during_a_restart_puts_the_bus_back_in_743() {
 }
 
 #[tokio::test]
-async fn a_bus_that_cannot_be_reached_when_the_lease_ends_is_retried_until_its_label_is_back_743()
-{
+async fn a_bus_that_cannot_be_reached_when_the_lease_ends_is_retried_until_its_label_is_back_743() {
     let rig = rig();
     lease_it(&rig.coordinator, "colima", Role::Control).await;
     forget_labels(&rig);

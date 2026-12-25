@@ -174,10 +174,10 @@ fn j518_on_80_by_24_it_scrolls_and_never_cuts_a_box() {
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
 use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::tool::Tool;

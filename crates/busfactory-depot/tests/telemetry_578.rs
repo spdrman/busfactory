@@ -8,12 +8,12 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::reload::ReloadingClient;
 use busfactory_depot::server;
 use busfactory_depot_core::api::BusesResponse;
+use busfactory_depot_core::bus::availability_reason;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::bus::availability_reason;
-use busfactory_depot_core::{Arch, Availability, ErrorCode, Platform, ResourceRequest, BusInfo};
+use busfactory_depot_core::{Arch, Availability, BusInfo, ErrorCode, Platform, ResourceRequest};
 
 const ALICE: &str = "alice-token-0123456789";
 
@@ -170,10 +170,7 @@ async fn several_coordinators_are_chosen_by_name() {
     );
     let default = ReloadingClient::new(Some(&config), None);
     let named = ReloadingClient::new(Some(&config), Some("lab"));
-    assert_eq!(
-        default.buses().await.unwrap().buses[0].id,
-        "home-bus"
-    );
+    assert_eq!(default.buses().await.unwrap().buses[0].id, "home-bus");
     assert_eq!(named.buses().await.unwrap().buses[0].id, "lab-bus");
 
     let missing = ReloadingClient::new(Some(&config), Some("nas"));
@@ -296,10 +293,23 @@ fn a_named_coordinator_beats_the_environment_and_the_environment_beats_the_clien
 #[test]
 fn buses_shows_the_measured_pressure_next_to_the_seat_reservations_667() {
     let mut busy = bus("n1", "higara", Arch::Amd64);
-    busy.load = Some(busfactory_depot_core::bus::BusLoad { cpu_pct: 12, io_pct: 55, memory_pct: 3, load1_x100: 120, cpu_busy_pct: None });
+    busy.load = Some(busfactory_depot_core::bus::BusLoad {
+        cpu_pct: 12,
+        io_pct: 55,
+        memory_pct: 3,
+        load1_x100: 120,
+        cpu_busy_pct: None,
+    });
     let silent = bus("n2", "mars", Arch::Amd64);
-    let lines = bus_lines(&BusesResponse { buses: vec![busy, silent], ..BusesResponse::default() });
+    let lines = bus_lines(&BusesResponse {
+        buses: vec![busy, silent],
+        ..BusesResponse::default()
+    });
     let row = |name: &str| lines.iter().find(|l| l.starts_with(name)).unwrap().clone();
-    assert!(row("higara").contains("measured cpu pressure 12% io 55% mem 3% load 1.20"), "{}", row("higara"));
+    assert!(
+        row("higara").contains("measured cpu pressure 12% io 55% mem 3% load 1.20"),
+        "{}",
+        row("higara")
+    );
     assert!(!row("mars").contains("measured"), "{}", row("mars"));
 }

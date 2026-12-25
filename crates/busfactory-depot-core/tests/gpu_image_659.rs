@@ -43,14 +43,18 @@ fn the_gpu_image_sits_on_the_rust_image_and_asks_the_runtime_for_graphics() {
         "a passenger without --gpus must not see the card, and swarm-resource has to stay what gates it"
     );
     let after_root = text.rsplit("USER root").next().unwrap();
-    assert!(after_root.contains("USER 10001:10001"), "the passenger runs as the fleet user again");
+    assert!(
+        after_root.contains("USER 10001:10001"),
+        "the passenger runs as the fleet user again"
+    );
 }
 
 #[test]
 fn the_image_carries_the_vulkan_icd_that_points_at_the_nvidia_driver() {
     let text = read("docker/depot-gpu/Dockerfile");
     assert!(text.contains("/etc/vulkan/icd.d/nvidia_icd.json"));
-    let icd: serde_json::Value = serde_json::from_str(&read("docker/depot-gpu/nvidia_icd.json")).unwrap();
+    let icd: serde_json::Value =
+        serde_json::from_str(&read("docker/depot-gpu/nvidia_icd.json")).unwrap();
     assert_eq!(icd["ICD"]["library_path"], "libGLX_nvidia.so.0");
     assert!(icd["file_format_version"].is_string());
 }

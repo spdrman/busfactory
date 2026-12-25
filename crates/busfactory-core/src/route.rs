@@ -35,10 +35,10 @@ const REASON_BYTES: usize = 2048;
 
 pub mod compile;
 pub mod distribution;
+pub mod driver_handoff;
 pub mod durable;
 pub mod edit;
 pub mod graph;
-pub mod driver_handoff;
 pub mod host;
 pub mod jev;
 pub mod manifest;
@@ -301,7 +301,9 @@ fn var(key: &str) -> Option<Var> {
         "prev.summary" => Some(Var::Prev),
         _ => {
             let driver = key.strip_prefix("stops.")?.strip_suffix(".summary")?;
-            DriverName::new(driver).ok().map(|a| Var::Stop(a.to_string()))
+            DriverName::new(driver)
+                .ok()
+                .map(|a| Var::Stop(a.to_string()))
         }
     }
 }
@@ -622,7 +624,14 @@ pub struct Problem {
 
 /// The shapes the lead's transcript uses for its own markers (09 section 6); a prompt that
 /// contains one can be mistaken for the real thing when it comes back in a summary.
-const MARKERS: [&str; 6] = ["[hint]", "[shift ", "[mcp ", "[hook ", "[web ", "[instructor]"];
+const MARKERS: [&str; 6] = [
+    "[hint]",
+    "[shift ",
+    "[mcp ",
+    "[hook ",
+    "[web ",
+    "[instructor]",
+];
 
 /// Everything `parse` rejects, plus the drivers that `roster` does not have, and the warnings:
 /// a gate (it runs a shell command, so the text is quoted), a summary no later stop reads, stops
@@ -768,7 +777,8 @@ pub fn validate(text: &str, stem: &str, roster: &[DriverName]) -> Validation {
     }
     // Several unread stops are one entry that lists them, so a fan-out does not bury the rest.
     if unread.len() > 1 {
-        let is_unread = |p: &Problem| p.field.is_none() && p.stop.is_some_and(|s| unread.contains(&s));
+        let is_unread =
+            |p: &Problem| p.field.is_none() && p.stop.is_some_and(|s| unread.contains(&s));
         let at = warn.iter().position(is_unread).unwrap_or(0);
         warn.retain(|p| !is_unread(p));
         let list: Vec<String> = unread.iter().map(usize::to_string).collect();
@@ -1161,14 +1171,15 @@ pub fn list(dirs: &[PathBuf]) -> Vec<Found> {
 /// The route called `name`, if it may run (`Found::runnable`). `Err` is what to tell the user.
 pub fn load(dirs: &[PathBuf], name: &str) -> Result<Route, String> {
     match list(dirs).into_iter().find(|f| f.name == name) {
-        None => Err(format!(
-            "no route named {name} (busfactory route list)"
-        )),
-        Some(found) => found.runnable().cloned().map_err(|why| match found.runner() {
-            // The route scheduler can start it, only not from here (#499).
-            Ok(_) => format!("{why}; run it with busfactory route journey {name} <input>"),
-            Err(_) => why,
-        }),
+        None => Err(format!("no route named {name} (busfactory route list)")),
+        Some(found) => found
+            .runnable()
+            .cloned()
+            .map_err(|why| match found.runner() {
+                // The route scheduler can start it, only not from here (#499).
+                Ok(_) => format!("{why}; run it with busfactory route journey {name} <input>"),
+                Err(_) => why,
+            }),
     }
 }
 
@@ -1686,7 +1697,10 @@ impl Report {
             Ending::Cancelled => format!("route {}: cancelled", wf.name),
             Ending::Stopped { stop, reason } => {
                 let driver = &wf.stops[stop - 1].driver;
-                let left: Vec<&str> = wf.stops[*stop..].iter().map(|s| s.driver.as_str()).collect();
+                let left: Vec<&str> = wf.stops[*stop..]
+                    .iter()
+                    .map(|s| s.driver.as_str())
+                    .collect();
                 let rest = if left.is_empty() {
                     String::new()
                 } else {
@@ -1755,10 +1769,7 @@ on_fail = "retry:2"
     #[test]
     fn mistakes_are_named_with_the_stop() {
         let bad = |t: &str| Route::parse("x", t).unwrap_err().to_string();
-        assert_eq!(
-            bad("name = \"x\""),
-            "a route needs at least one [[stop]]"
-        );
+        assert_eq!(bad("name = \"x\""), "a route needs at least one [[stop]]");
         assert!(bad("[[stop]]\ndriver = \"A B\"\nprompt = \"p\"")
             .starts_with("stop 1: invalid driver name"));
         assert!(bad("[[stop]]\ndriver = \"a\"\nprompt = \"{{nope}}\"")
@@ -1775,10 +1786,13 @@ on_fail = "retry:2"
                 .contains("retry:N")
         );
         assert!(
-            bad("[[stop]]\ndriver = \"a\"\nprompt = \"p\"\non_fail = \"again\"").contains("retry:N")
+            bad("[[stop]]\ndriver = \"a\"\nprompt = \"p\"\non_fail = \"again\"")
+                .contains("retry:N")
         );
         assert!(bad("[[stop]]\ndriver = \"a\"\nprompt = \"{{input\"").contains("never closed"));
-        assert!(bad("[[stop]]\ndriver = \"a\"\nprompt = \"p\"\nextra = 1").contains("unknown field"));
+        assert!(
+            bad("[[stop]]\ndriver = \"a\"\nprompt = \"p\"\nextra = 1").contains("unknown field")
+        );
     }
 
     #[test]
@@ -1835,10 +1849,7 @@ on_fail = "retry:2"
             lines.next(),
             Some("# written through busfactory, 2023-11-14T22:13:20.000Z")
         );
-        assert_eq!(
-            Route::parse("review", &saved),
-            Route::parse("review", text)
-        );
+        assert_eq!(Route::parse("review", &saved), Route::parse("review", text));
         // Saving what was saved does not stack a second header.
         assert_eq!(
             save(&dirs, false, "review", &saved, false, &roster, at),
@@ -1888,7 +1899,8 @@ on_fail = "retry:2"
         fn new(shifts: Vec<(ShiftStatus, &str)>, gates: Vec<GateVerdict>) -> Self {
             Self {
                 shifts: Mutex::new(
-                    shifts.into_iter()
+                    shifts
+                        .into_iter()
                         .rev()
                         .map(|(s, t)| (s, t.to_owned()))
                         .collect(),
@@ -1911,7 +1923,12 @@ on_fail = "retry:2"
                 .lock()
                 .unwrap()
                 .push((driver.to_string(), prompt));
-            let (status, summary) = self.shifts.lock().unwrap().pop().expect("a scripted journey");
+            let (status, summary) = self
+                .shifts
+                .lock()
+                .unwrap()
+                .pop()
+                .expect("a scripted journey");
             Ok(StopOutcome {
                 wrapped: format!("[{driver}] {summary}"),
                 status,

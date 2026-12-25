@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Reported};
+use busfactory_core::driver::discover::discover;
 use busfactory_core::route::compile::compile;
 use busfactory_core::route::timeline::{Kind, Row, Segment, Timeline, Totals};
 use busfactory_core::route::Route;
@@ -38,12 +38,24 @@ fn chart() -> Timeline {
     let row = |stop: &str| Row {
         stop: stop.into(),
         critical: false,
-        segments: vec![Segment { kind: Kind::Run, attempt: 1, start_ms: 0, end_ms: 100, open: false, failed: false }],
+        segments: vec![Segment {
+            kind: Kind::Run,
+            attempt: 1,
+            start_ms: 0,
+            end_ms: 100,
+            open: false,
+            failed: false,
+        }],
         telemetry: None,
     };
     Timeline {
         rows: vec![row("look"), row("write")],
-        totals: Totals { wall_ms: 100, stop_ms: 100, parallel: 1, widest: 1 },
+        totals: Totals {
+            wall_ms: 100,
+            stop_ms: 100,
+            parallel: 1,
+            widest: 1,
+        },
     }
 }
 
@@ -51,10 +63,20 @@ fn stop_row(reported: Option<Reported>, calls: usize) -> Value {
     let now = Instant::now();
     let mut a = Attachments::new(true, true);
     let out = a
-        .request_attach("claude-a", None, &[], (None, None, None, None), &[], None, now)
+        .request_attach(
+            "claude-a",
+            None,
+            &[],
+            (None, None, None, None),
+            &[],
+            None,
+            now,
+        )
         .unwrap();
     a.accept(out["code"].as_str().unwrap(), now).unwrap();
-    let token = a.dispatch(None, "explore", "go", Duration::from_secs(60), now).unwrap();
+    let token = a
+        .dispatch(None, "explore", "go", Duration::from_secs(60), now)
+        .unwrap();
     a.next_stop("claude-a", now).unwrap();
     for _ in 0..calls {
         a.tool_call("claude-a", &token, "Read", now).unwrap();
@@ -62,14 +84,22 @@ fn stop_row(reported: Option<Reported>, calls: usize) -> Value {
     if let Some(r) = reported {
         a.report_usage("claude-a", &token, &r, now).unwrap();
     }
-    a.stop_result("claude-a", &token, "done", "ok", now).unwrap();
+    a.stop_result("claude-a", &token, "done", "ok", now)
+        .unwrap();
     a.stops().iter().find(|s| s.token == token).unwrap().row()
 }
 
 #[test]
 fn an_attached_row_gets_its_reported_counts_and_a_plain_row_gets_nothing() {
     let mut tl = chart();
-    let row = stop_row(Some(Reported { input_tokens: Some(900), output_tokens: Some(100), model: None }), 3);
+    let row = stop_row(
+        Some(Reported {
+            input_tokens: Some(900),
+            output_tokens: Some(100),
+            model: None,
+        }),
+        3,
+    );
     tl.attach_telemetry(&plan(), &[row]);
     assert_eq!(
         tl.rows[0].telemetry.as_deref(),
@@ -91,8 +121,16 @@ fn rows_are_matched_by_stop_id_so_one_driver_twice_cannot_swap_numbers() {
         r
     });
     tl.attach_telemetry(&plan, &rows);
-    assert!(tl.rows[0].telemetry.as_deref().unwrap().starts_with("tool calls 1,"));
-    assert!(tl.rows[1].telemetry.as_deref().unwrap().starts_with("tool calls 5,"));
+    assert!(tl.rows[0]
+        .telemetry
+        .as_deref()
+        .unwrap()
+        .starts_with("tool calls 1,"));
+    assert!(tl.rows[1]
+        .telemetry
+        .as_deref()
+        .unwrap()
+        .starts_with("tool calls 5,"));
 }
 
 #[test]

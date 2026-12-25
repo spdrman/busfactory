@@ -14,26 +14,27 @@ use base64::Engine as _;
 use bollard::errors::Error;
 use bollard::models::{
     self, Limit, Mount, MountType, MountVolumeOptions, MountVolumeOptionsDriverConfig,
-    NodeSpecAvailabilityEnum, NodeState,
-    ResourceObject, Service, ServiceSpecMode, ServiceSpecModeReplicatedJob, Task, TaskSpec,
-    TaskSpecContainerSpec, TaskSpecContainerSpecFile, TaskSpecContainerSpecPrivileges,
-    TaskSpecContainerSpecSecrets, TaskSpecPlacement, TaskSpecResources, TaskSpecRestartPolicy,
-    TaskSpecRestartPolicyConditionEnum,
+    NodeSpecAvailabilityEnum, NodeState, ResourceObject, Service, ServiceSpecMode,
+    ServiceSpecModeReplicatedJob, Task, TaskSpec, TaskSpecContainerSpec, TaskSpecContainerSpecFile,
+    TaskSpecContainerSpecPrivileges, TaskSpecContainerSpecSecrets, TaskSpecPlacement,
+    TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
-    ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
+    ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+    RemoveVolumeOptionsBuilder,
 };
 use bollard::Docker;
 use busfactory_depot_core::backend::{
-    looks_like_another_coordinator, Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, FleetObservation, TaskState, GPU_RESOURCE, LABEL_TRIP, LABEL_MANAGED, LABEL_FLEET,
+    looks_like_another_coordinator, Backend, BackendError, BackendErrorKind, FleetObservation,
+    Leftover, PendingReason, Pull, ServiceObservation, ServiceSpec, TaskState, GPU_RESOURCE,
+    LABEL_FLEET, LABEL_MANAGED, LABEL_TRIP,
 };
+use busfactory_depot_core::bus::{availability_reason, disk_from_labels, EngineInfo};
 use busfactory_depot_core::clock::{Clock, SystemClock};
 use busfactory_depot_core::config::Role;
 use busfactory_depot_core::report::{LogChunk, LogStream};
-use busfactory_depot_core::bus::{availability_reason, disk_from_labels, EngineInfo};
-use busfactory_depot_core::{Arch, Availability, Gpus, Platform, ResourceRequest, BusInfo};
+use busfactory_depot_core::{Arch, Availability, BusInfo, Gpus, Platform, ResourceRequest};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
 
@@ -231,19 +232,28 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     use http_body_util::BodyExt;
-    let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
-        .await
-        .map_err(|e| e.to_string())?;
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
+            .await
+            .map_err(|e| e.to_string())?;
     tokio::spawn(connection);
     let request = hyper::Request::get(target)
         .header("host", "docker")
         .body(http_body_util::Empty::<bytes::Bytes>::new())
         .map_err(|e| e.to_string())?;
-    let response = sender.send_request(request).await.map_err(|e| e.to_string())?;
+    let response = sender
+        .send_request(request)
+        .await
+        .map_err(|e| e.to_string())?;
     if !response.status().is_success() {
         return Err(format!("the engine answered {}", response.status()));
     }
-    Ok(response.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes())
+    Ok(response
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| e.to_string())?
+        .to_bytes())
 }
 
 /// The one task of a passenger service; the newest if there were ever more.
@@ -286,8 +296,9 @@ fn seat_reservation(task: &Task) -> ResourceRequest {
 }
 
 pub fn not_taking_passengers(manager_takes_passengers: bool, is_local: bool) -> Option<String> {
-    (!manager_takes_passengers && is_local)
-        .then(|| "fleet.manager_takes_passengers is false and the coordinator runs here".to_string())
+    (!manager_takes_passengers && is_local).then(|| {
+        "fleet.manager_takes_passengers is false and the coordinator runs here".to_string()
+    })
 }
 
 pub fn held_back(
@@ -341,12 +352,22 @@ impl SwarmBackend {
     }
 
     pub fn with_bus_roles(mut self, roles: impl IntoIterator<Item = (String, Role)>) -> Self {
-        self.roles = Mutex::new(roles.into_iter().map(|(name, role)| (name.to_ascii_lowercase(), role)).collect());
+        self.roles = Mutex::new(
+            roles
+                .into_iter()
+                .map(|(name, role)| (name.to_ascii_lowercase(), role))
+                .collect(),
+        );
         self
     }
 
     fn role_reason(&self, hostname: &str, is_local: bool) -> Option<String> {
-        let role = self.roles.lock().unwrap_or_else(|e| e.into_inner()).get(&hostname.to_ascii_lowercase()).copied();
+        let role = self
+            .roles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&hostname.to_ascii_lowercase())
+            .copied();
         match (role, is_local) {
             (Some(Role::Control), _) => Some(format!("buses.{hostname}.role is control")),
             (Some(Role::Bus), true) if self.reserve == ResourceRequest::default() => Some(format!(
@@ -403,7 +424,10 @@ impl SwarmBackend {
     async fn service(&self, name: &str) -> Result<Option<Service>, BackendError> {
         // The API also takes an id (prefix) here, so check what came back is the name asked for.
         let docker = self.docker().await?;
-        match self.timed("inspect service", docker.inspect_service(name, None)).await {
+        match self
+            .timed("inspect service", docker.inspect_service(name, None))
+            .await
+        {
             Ok(s) => {
                 Ok(Some(s)
                     .filter(|s| s.spec.as_ref().and_then(|s| s.name.as_deref()) == Some(name)))
@@ -459,10 +483,17 @@ impl SwarmBackend {
             None => "/tasks".to_string(),
         };
         let body = if let Some(path) = host.strip_prefix("unix://") {
-            let stream = tokio::net::UnixStream::connect(path).await.map_err(|e| e.to_string())?;
+            let stream = tokio::net::UnixStream::connect(path)
+                .await
+                .map_err(|e| e.to_string())?;
             engine_get(stream, &target).await?
-        } else if let Some(address) = host.strip_prefix("tcp://").or_else(|| host.strip_prefix("http://")) {
-            let stream = tokio::net::TcpStream::connect(address).await.map_err(|e| e.to_string())?;
+        } else if let Some(address) = host
+            .strip_prefix("tcp://")
+            .or_else(|| host.strip_prefix("http://"))
+        {
+            let stream = tokio::net::TcpStream::connect(address)
+                .await
+                .map_err(|e| e.to_string())?;
             engine_get(stream, &target).await?
         } else {
             return Err(format!("no plain engine address in {host}"));
@@ -489,7 +520,10 @@ impl SwarmBackend {
         Ok(tasks)
     }
 
-    async fn running_containers(&self, tasks: &[Task]) -> Result<Vec<(String, String)>, BackendError> {
+    async fn running_containers(
+        &self,
+        tasks: &[Task],
+    ) -> Result<Vec<(String, String)>, BackendError> {
         let hostnames: HashMap<String, String> = self
             .timed("list buses", self.docker().await?.list_nodes(None))
             .await
@@ -511,9 +545,16 @@ impl SwarmBackend {
                 )
             })
             .filter_map(|t| {
-                let container = t.status.as_ref()?.container_status.as_ref()?.container_id.clone()?;
+                let container = t
+                    .status
+                    .as_ref()?
+                    .container_status
+                    .as_ref()?
+                    .container_id
+                    .clone()?;
                 let bus = t.node_id.clone()?;
-                (!container.is_empty()).then(|| (hostnames.get(&bus).cloned().unwrap_or(bus), container))
+                (!container.is_empty())
+                    .then(|| (hostnames.get(&bus).cloned().unwrap_or(bus), container))
             })
             .collect())
     }
@@ -536,9 +577,20 @@ impl SwarmBackend {
                 }
                 continue;
             };
-            let engine = Docker::connect_with_host(host)
-                .map_err(|e| failed(BackendErrorKind::Ambiguous, "connect to the bus's engine", &e))?;
-            match self.timed("inspect container", engine.inspect_container(&container, None)).await {
+            let engine = Docker::connect_with_host(host).map_err(|e| {
+                failed(
+                    BackendErrorKind::Ambiguous,
+                    "connect to the bus's engine",
+                    &e,
+                )
+            })?;
+            match self
+                .timed(
+                    "inspect container",
+                    engine.inspect_container(&container, None),
+                )
+                .await
+            {
                 Ok(found) if found.state.as_ref().and_then(|s| s.running) == Some(true) => {
                     unconfirmed.push(format!("{container} is still running on {bus}"));
                 }
@@ -550,10 +602,16 @@ impl SwarmBackend {
         if !unconfirmed.is_empty() {
             return Err(BackendError::new(
                 BackendErrorKind::Ambiguous,
-                format!("{name} is removed but its stop not confirmed on the bus: {}", unconfirmed.join("; ")),
+                format!(
+                    "{name} is removed but its stop not confirmed on the bus: {}",
+                    unconfirmed.join("; ")
+                ),
             ));
         }
-        self.stopping.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
+        self.stopping
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
         Ok(())
     }
 
@@ -584,7 +642,10 @@ impl SwarmBackend {
                 labels: Some(labels),
                 ..Default::default()
             };
-            if let Err(e) = self.timed("create secret", self.docker().await?.create_secret(secret)).await {
+            if let Err(e) = self
+                .timed("create secret", self.docker().await?.create_secret(secret))
+                .await
+            {
                 let kind = match status_code(&e) {
                     Some(409) => continue,
                     Some(400) => BackendErrorKind::Rejected,
@@ -606,16 +667,25 @@ impl SwarmBackend {
     }
 
     fn engine_answered(&self, hostname: &str, answered: bool) {
-        let mut backoff = self.engine_backoff.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut backoff = self
+            .engine_backoff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if answered {
             backoff.remove(hostname);
             return;
         }
-        let failures = backoff.get(hostname).map_or(0, |(n, _)| *n).saturating_add(1);
+        let failures = backoff
+            .get(hostname)
+            .map_or(0, |(n, _)| *n)
+            .saturating_add(1);
         let wait = ENGINE_BACKOFF_BASE
             .saturating_mul(1 << failures.min(10))
             .min(ENGINE_BACKOFF_CAP);
-        backoff.insert(hostname.to_string(), (failures, std::time::Instant::now() + wait));
+        backoff.insert(
+            hostname.to_string(),
+            (failures, std::time::Instant::now() + wait),
+        );
     }
 
     async fn drop_work_volume(&self, name: &str) -> Result<(), BackendError> {
@@ -644,9 +714,15 @@ impl SwarmBackend {
             if self.engine_backed_off(hostname) {
                 return Ok(());
             }
-            let engine = Docker::connect_with_host(host).map_err(unavailable("connect to the bus's engine"))?;
+            let engine = Docker::connect_with_host(host)
+                .map_err(unavailable("connect to the bus's engine"))?;
             let options = RemoveVolumeOptionsBuilder::new().force(true).build();
-            match tokio::time::timeout(ENGINE_CALL_TIMEOUT, engine.remove_volume(&volume, Some(options))).await {
+            match tokio::time::timeout(
+                ENGINE_CALL_TIMEOUT,
+                engine.remove_volume(&volume, Some(options)),
+            )
+            .await
+            {
                 Err(_) => {
                     self.engine_answered(hostname, false);
                     return Err(BackendError::new(
@@ -658,7 +734,11 @@ impl SwarmBackend {
                 Ok(Err(e)) if status_code(&e) == Some(404) => self.engine_answered(hostname, true),
                 Ok(Err(e)) => {
                     self.engine_answered(hostname, status_code(&e).is_some());
-                    return Err(failed(BackendErrorKind::Unavailable, "remove the work volume", &e));
+                    return Err(failed(
+                        BackendErrorKind::Unavailable,
+                        "remove the work volume",
+                        &e,
+                    ));
                 }
             }
         }
@@ -711,7 +791,10 @@ impl SwarmBackend {
         let filters = HashMap::from([("name", names)]);
         let options = ListSecretsOptionsBuilder::new().filters(&filters).build();
         let known = self
-            .timed("list secrets", self.docker().await?.list_secrets(Some(options)))
+            .timed(
+                "list secrets",
+                self.docker().await?.list_secrets(Some(options)),
+            )
             .await
             .map_err(unavailable("list secrets"))?;
         spec.secrets
@@ -797,7 +880,10 @@ impl SwarmBackend {
                 };
                 let linux =
                     description.platform.as_ref().and_then(|p| p.os.as_deref()) == Some("linux");
-                let engine_version = description.engine.as_ref().and_then(|e| e.engine_version.clone());
+                let engine_version = description
+                    .engine
+                    .as_ref()
+                    .and_then(|e| e.engine_version.clone());
                 let engine_ok = engine_version
                     .as_deref()
                     .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
@@ -807,16 +893,30 @@ impl SwarmBackend {
                 let engine = EngineInfo {
                     version: engine_version,
                     os: description.platform.as_ref().and_then(|p| p.os.clone()),
-                    arch: description.platform.as_ref().and_then(|p| p.architecture.clone()),
+                    arch: description
+                        .platform
+                        .as_ref()
+                        .and_then(|p| p.architecture.clone()),
                     role: spec.role.as_ref().map(ToString::to_string).and_then(said),
-                    state: status.state.as_ref().map(ToString::to_string).and_then(said),
-                    availability: spec.availability.as_ref().map(ToString::to_string).and_then(said),
+                    state: status
+                        .state
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .and_then(said),
+                    availability: spec
+                        .availability
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .and_then(said),
                     addr: status.addr.clone().and_then(said),
                     manager: bus.manager_status.as_ref().and_then(|m| {
                         if m.leader == Some(true) {
                             Some("leader".to_owned())
                         } else {
-                            m.reachability.as_ref().map(ToString::to_string).and_then(said)
+                            m.reachability
+                                .as_ref()
+                                .map(ToString::to_string)
+                                .and_then(said)
                         }
                     }),
                 };
@@ -892,7 +992,10 @@ impl SwarmBackend {
                 if arch.is_none() {
                     why.push("unsupported CPU architecture".to_string());
                 }
-                why.extend(self.role_reason(description.hostname.as_deref().unwrap_or_default(), is_local));
+                why.extend(self.role_reason(
+                    description.hostname.as_deref().unwrap_or_default(),
+                    is_local,
+                ));
                 let bus = BusInfo {
                     hostname: description.hostname.unwrap_or_default(),
                     platform: Platform {
@@ -986,7 +1089,10 @@ impl SwarmBackend {
 
     async fn change_labels(&self, hostname: &str, add: bool) -> Result<(), BackendError> {
         let docker = self.docker().await?;
-        let buses = docker.list_nodes(None).await.map_err(unavailable("list buses"))?;
+        let buses = docker
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list buses"))?;
         let bus = buses
             .into_iter()
             .filter(|n| {
@@ -999,7 +1105,12 @@ impl SwarmBackend {
                 let ready = n.status.as_ref().and_then(|s| s.state) == Some(NodeState::READY);
                 (ready, n.created_at.clone())
             })
-            .ok_or_else(|| BackendError::new(BackendErrorKind::Rejected, format!("no bus named {hostname}")))?;
+            .ok_or_else(|| {
+                BackendError::new(
+                    BackendErrorKind::Rejected,
+                    format!("no bus named {hostname}"),
+                )
+            })?;
         let id = bus.id.unwrap_or_default();
         let version = bus.version.and_then(|v| v.index).unwrap_or_default();
         let mut spec = bus.spec.unwrap_or_default();
@@ -1011,8 +1122,13 @@ impl SwarmBackend {
             labels.remove(key);
         }
         spec.labels = Some(labels);
-        let options = bollard::query_parameters::UpdateNodeOptionsBuilder::new().version(i64::try_from(version).unwrap_or_default()).build();
-        docker.update_node(&id, spec, options).await.map_err(unavailable("update node"))
+        let options = bollard::query_parameters::UpdateNodeOptionsBuilder::new()
+            .version(i64::try_from(version).unwrap_or_default())
+            .build();
+        docker
+            .update_node(&id, spec, options)
+            .await
+            .map_err(unavailable("update node"))
     }
 
     pub async fn drop_label(&self, hostname: &str) -> Result<(), BackendError> {
@@ -1056,7 +1172,10 @@ impl SwarmBackend {
             let mut left = max_bytes as usize;
             while let Some(item) = stream.next().await {
                 let item = match item {
-                    Err(e) if e.to_string().contains("invalid multiplexed frame header: [3,") => {
+                    Err(e)
+                        if e.to_string()
+                            .contains("invalid multiplexed frame header: [3,") =>
+                    {
                         tracing::warn!(service = %name, error = %e, "the manager ended the output with an error frame, so the output ends there");
                         chunks.push(LogChunk {
                             seq: chunks.len() as u64 + 1,
@@ -1108,7 +1227,10 @@ impl Backend for SwarmBackend {
     }
 
     fn set_bus_roles(&self, roles: Vec<(String, Role)>) {
-        *self.roles.lock().unwrap_or_else(|e| e.into_inner()) = roles.into_iter().map(|(name, role)| (name.to_ascii_lowercase(), role)).collect();
+        *self.roles.lock().unwrap_or_else(|e| e.into_inner()) = roles
+            .into_iter()
+            .map(|(name, role)| (name.to_ascii_lowercase(), role))
+            .collect();
     }
 
     async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
@@ -1136,7 +1258,12 @@ impl Backend for SwarmBackend {
     }
 
     async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
-        Ok(self.explained_buses().await?.into_iter().map(|(w, _)| w).collect())
+        Ok(self
+            .explained_buses()
+            .await?
+            .into_iter()
+            .map(|(w, _)| w)
+            .collect())
     }
 
     async fn other_coordinator_services(&self) -> Result<Vec<String>, BackendError> {
@@ -1157,7 +1284,9 @@ impl Backend for SwarmBackend {
                     .flatten()
                     .filter_map(|secret| secret.file.as_ref()?.name.as_deref());
                 looks_like_another_coordinator(
-                    labels_of(s).into_iter().flat_map(|l| l.keys().map(String::as_str)),
+                    labels_of(s)
+                        .into_iter()
+                        .flat_map(|l| l.keys().map(String::as_str)),
                     targets,
                 )
             })
@@ -1190,7 +1319,11 @@ impl Backend for SwarmBackend {
             .collect();
         let guards: HashSet<String> = services
             .iter()
-            .filter(|s| labels_of(s).and_then(|l| l.get("depot.guard")).is_some_and(|v| v == "true"))
+            .filter(|s| {
+                labels_of(s)
+                    .and_then(|l| l.get("depot.guard"))
+                    .is_some_and(|v| v == "true")
+            })
             .filter_map(|s| s.id.clone())
             .collect();
         let buses = self
@@ -1236,7 +1369,10 @@ impl Backend for SwarmBackend {
     }
 
     fn take_slowest_call(&self) -> Option<(String, u64)> {
-        self.slowest_call.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.slowest_call
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     fn doubtful(&self, name: &str) -> Vec<String> {
@@ -1306,36 +1442,43 @@ impl Backend for SwarmBackend {
                                 target: Some(target.clone()),
                                 ..Default::default()
                             })
-                            .chain(spec.caches.iter().map(|cache| Mount {
-                                typ: Some(MountType::VOLUME),
-                                source: Some(cache.volume.clone()),
-                                target: Some(cache.target.clone()),
-                                read_only: Some(false),
-                                volume_options: Some(MountVolumeOptions {
-                                    labels: Some(HashMap::from([
-                                        (LABEL_MANAGED.to_string(), "true".to_string()),
-                                        (LABEL_FLEET.to_string(), self.fleet.clone()),
-                                        (
-                                            if cache.volume.starts_with(WORK_VOLUME_PREFIX) {
-                                                "depot.work"
-                                            } else if cache.volume.starts_with(KEEP_VOLUME_PREFIX) {
-                                                "depot.keep"
-                                            } else {
-                                                "depot.cache"
+                            .chain(spec.caches.iter().map(|cache| {
+                                Mount {
+                                    typ: Some(MountType::VOLUME),
+                                    source: Some(cache.volume.clone()),
+                                    target: Some(cache.target.clone()),
+                                    read_only: Some(false),
+                                    volume_options: Some(MountVolumeOptions {
+                                        labels: Some(HashMap::from([
+                                            (LABEL_MANAGED.to_string(), "true".to_string()),
+                                            (LABEL_FLEET.to_string(), self.fleet.clone()),
+                                            (
+                                                if cache.volume.starts_with(WORK_VOLUME_PREFIX) {
+                                                    "depot.work"
+                                                } else if cache
+                                                    .volume
+                                                    .starts_with(KEEP_VOLUME_PREFIX)
+                                                {
+                                                    "depot.keep"
+                                                } else {
+                                                    "depot.cache"
+                                                }
+                                                .to_string(),
+                                                "true".to_string(),
+                                            ),
+                                        ])),
+                                        driver_config: cache.options.as_ref().map(|options| {
+                                            MountVolumeOptionsDriverConfig {
+                                                name: Some("local".into()),
+                                                options: Some(
+                                                    options.clone().into_iter().collect(),
+                                                ),
                                             }
-                                            .to_string(),
-                                            "true".to_string(),
-                                        ),
-                                    ])),
-                                    driver_config: cache.options.as_ref().map(|options| {
-                                        MountVolumeOptionsDriverConfig {
-                                            name: Some("local".into()),
-                                            options: Some(options.clone().into_iter().collect()),
-                                        }
+                                        }),
+                                        ..Default::default()
                                     }),
                                     ..Default::default()
-                                }),
-                                ..Default::default()
+                                }
                             }))
                             .collect(),
                     ),
@@ -1388,7 +1531,13 @@ impl Backend for SwarmBackend {
             }),
             ..Default::default()
         };
-        let Err(e) = self.timed("create service", self.docker().await?.create_service(service, None)).await else {
+        let Err(e) = self
+            .timed(
+                "create service",
+                self.docker().await?.create_service(service, None),
+            )
+            .await
+        else {
             return Ok(());
         };
         let kind = match status_code(&e) {
@@ -1517,7 +1666,10 @@ impl Backend for SwarmBackend {
                 }),
                 ..Default::default()
             };
-            return match self.timed("create service", docker.create_service(spec, None)).await {
+            return match self
+                .timed("create service", docker.create_service(spec, None))
+                .await
+            {
                 Ok(_) => Ok(Pull::Pulling),
                 Err(e) if status_code(&e) == Some(409) => Ok(Pull::Pulling),
                 Err(e) => Err(failed(
@@ -1586,7 +1738,9 @@ impl Backend for SwarmBackend {
                 Ok(engine) => {
                     tokio::time::timeout(
                         ENGINE_CALL_TIMEOUT,
-                        engine.list_volumes(Some(ListVolumesOptionsBuilder::new().filters(&filters).build())),
+                        engine.list_volumes(Some(
+                            ListVolumesOptionsBuilder::new().filters(&filters).build(),
+                        )),
                     )
                     .await
                 }
@@ -1605,14 +1759,17 @@ impl Backend for SwarmBackend {
                 .map(|(volume, _)| volume.clone())
                 .collect();
             let ours = |labels: &HashMap<String, String>| {
-                labels.get(LABEL_MANAGED).is_some_and(|v| v == "true") && labels.get(LABEL_FLEET) == Some(&self.fleet)
+                labels.get(LABEL_MANAGED).is_some_and(|v| v == "true")
+                    && labels.get(LABEL_FLEET) == Some(&self.fleet)
             };
             let candidates: Vec<(String, String)> = listed
                 .volumes
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|v| ours(&v.labels) && !known.contains(&v.name))
-                .filter_map(|v| Some((v.name.strip_prefix(WORK_VOLUME_PREFIX)?.to_string(), v.name)))
+                .filter_map(|v| {
+                    Some((v.name.strip_prefix(WORK_VOLUME_PREFIX)?.to_string(), v.name))
+                })
                 .collect();
             if !candidates.is_empty() {
                 let live: HashSet<String> = self
@@ -1628,7 +1785,10 @@ impl Backend for SwarmBackend {
                     self.work_volumes
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .insert(format!("{WORK_VOLUME_PREFIX}{trip}@{hostname}"), (volume, vec![hostname.clone()]));
+                        .insert(
+                            format!("{WORK_VOLUME_PREFIX}{trip}@{hostname}"),
+                            (volume, vec![hostname.clone()]),
+                        );
                 }
             }
             self.work_volumes_scanned
@@ -1662,7 +1822,8 @@ impl Backend for SwarmBackend {
                 format!("fleet.bus_engines has no address for {bus}"),
             ));
         };
-        let engine = Docker::connect_with_host(host).map_err(unavailable("connect to the bus's engine"))?;
+        let engine =
+            Docker::connect_with_host(host).map_err(unavailable("connect to the bus's engine"))?;
         let found = engine
             .inspect_container(container, None)
             .await
@@ -1730,7 +1891,10 @@ impl Backend for SwarmBackend {
                 self.work_volumes
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .insert(name.to_string(), (format!("{WORK_VOLUME_PREFIX}{trip}"), bus_ids));
+                    .insert(
+                        name.to_string(),
+                        (format!("{WORK_VOLUME_PREFIX}{trip}"), bus_ids),
+                    );
             }
             let ready = self.ready_buses().await?;
             let away: Vec<String> = tasks
@@ -1751,9 +1915,14 @@ impl Backend for SwarmBackend {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .entry(name.to_string())
-                    .or_insert_with(|| Stopping { since: tokio::time::Instant::now(), containers });
+                    .or_insert_with(|| Stopping {
+                        since: tokio::time::Instant::now(),
+                        containers,
+                    });
             }
-            let deleted = self.timed("remove service", self.docker().await?.delete_service(name)).await;
+            let deleted = self
+                .timed("remove service", self.docker().await?.delete_service(name))
+                .await;
             if let Err(e) = deleted {
                 if status_code(&e) != Some(404) {
                     return Err(failed(
@@ -1803,7 +1972,14 @@ mod tests {
 
     #[test]
     fn the_default_cancel_limit_outlasts_the_stop_grace_by_a_minute() {
-        let limit = Duration::from_secs(busfactory_depot_core::config::DepotConfig::default().limits.cancel_confirm_seconds);
-        assert!(limit >= STOP_GRACE + Duration::from_secs(60), "{limit:?} against a grace of {STOP_GRACE:?}");
+        let limit = Duration::from_secs(
+            busfactory_depot_core::config::DepotConfig::default()
+                .limits
+                .cancel_confirm_seconds,
+        );
+        assert!(
+            limit >= STOP_GRACE + Duration::from_secs(60),
+            "{limit:?} against a grace of {STOP_GRACE:?}"
+        );
     }
 }

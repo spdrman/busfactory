@@ -26,7 +26,10 @@ fn j500_show_adds_the_distribution_and_the_tree_to_the_file() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("fan.toml"), FAN).unwrap();
     let files = RouteFiles {
-        dirs: route::dirs(&root.path().join("project"), Some(&root.path().join("config"))),
+        dirs: route::dirs(
+            &root.path().join("project"),
+            Some(&root.path().join("config")),
+        ),
         cap: 32_768,
         redactor: Redactor::default(),
     };
@@ -42,7 +45,12 @@ fn j500_show_adds_the_distribution_and_the_tree_to_the_file() {
     }
     r.settle();
     let text = r.text();
-    for want in ["3 stops.", "Per driver: explore 2, plan 1.", "Leaves nobody reads: 1.", "Critical path marked with *."] {
+    for want in [
+        "3 stops.",
+        "Per driver: explore 2, plan 1.",
+        "Leaves nobody reads: 1.",
+        "Critical path marked with *.",
+    ] {
         assert!(text.contains(want), "{want} is not on the screen:\n{text}");
     }
     assert!(text.contains("left") && text.contains("right"), "{text}");

@@ -11,14 +11,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::backend::MAX_FLEET_NAME;
+use crate::bus::{Arch, BusInfo, BusLoad, Platform};
 use crate::client::DepotClient;
 use crate::error::{DepotError, ErrorCode};
 use crate::id::TicketId;
-use crate::request::{is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT};
-use crate::resources::{
-    format_bytes, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
+use crate::request::{
+    is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT,
 };
-use crate::bus::{Arch, BusLoad, Platform, BusInfo};
+use crate::resources::{format_bytes, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU};
 
 pub const CONFIG_ENV: &str = "DEPOT_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -39,7 +39,7 @@ pub struct DepotConfig {
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
     pub coordinators: BTreeMap<String, Client>,
-        #[serde(skip)]
+    #[serde(skip)]
     pub source: Option<PathBuf>,
     #[serde(skip)]
     pub chosen: Option<String>,
@@ -68,7 +68,12 @@ pub struct Reloaded {
     pub restart_needed: Vec<String>,
 }
 
-fn differing(path: String, old: &serde_json::Value, new: &serde_json::Value, out: &mut Vec<String>) {
+fn differing(
+    path: String,
+    old: &serde_json::Value,
+    new: &serde_json::Value,
+    out: &mut Vec<String>,
+) {
     use serde_json::Value;
     if old == new {
         return;
@@ -79,8 +84,17 @@ fn differing(path: String, old: &serde_json::Value, new: &serde_json::Value, out
         let b = new.as_object().unwrap_or(&empty);
         let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
         for key in keys {
-            let child = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
-            differing(child, a.get(key).unwrap_or(&Value::Null), b.get(key).unwrap_or(&Value::Null), out);
+            let child = if path.is_empty() {
+                key.clone()
+            } else {
+                format!("{path}.{key}")
+            };
+            differing(
+                child,
+                a.get(key).unwrap_or(&Value::Null),
+                b.get(key).unwrap_or(&Value::Null),
+                out,
+            );
         }
     } else {
         out.push(path);
@@ -144,7 +158,9 @@ pub struct Fleet {
 
 impl Fleet {
     pub fn holds_back(&self, load: &BusLoad, threads: Option<u32>) -> Option<String> {
-        let pressure = |what: &str, now: u32, limit: u32| (now > limit).then(|| format!("{what} pressure {now}%"));
+        let pressure = |what: &str, now: u32, limit: u32| {
+            (now > limit).then(|| format!("{what} pressure {now}%"))
+        };
         let cpu = match (load.cpu_busy_pct, threads) {
             (Some(busy), _) => (busy > self.max_cpu_pressure)
                 .then(|| format!("cpu {busy}% busy, pressure {}%", load.cpu_pct)),
@@ -345,7 +361,12 @@ pub struct Cache {
 
 impl Default for Cache {
     fn default() -> Self {
-        Self { affinity_wait_seconds: 120, idle_days: 7, max_bytes_per_bus: "50GiB".into(), forge: None }
+        Self {
+            affinity_wait_seconds: 120,
+            idle_days: 7,
+            max_bytes_per_bus: "50GiB".into(),
+            forge: None,
+        }
     }
 }
 
@@ -366,7 +387,10 @@ fn loopback_or_socket(url: &str) -> bool {
     if url.starts_with("unix://") {
         return true;
     }
-    let Some(rest) = url.strip_prefix("tcp://").or_else(|| url.strip_prefix("http://")) else {
+    let Some(rest) = url
+        .strip_prefix("tcp://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
         return false;
     };
     let authority = rest.split('/').next().unwrap_or_default();
@@ -374,7 +398,10 @@ fn loopback_or_socket(url: &str) -> bool {
         Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
         None => authority.split(':').next().unwrap_or_default(),
     };
-    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -750,7 +777,9 @@ impl DepotConfig {
         }
         for (name, bus) in &self.buses {
             if bus.disk_slots == Some(0) {
-                return Err(invalid(format!("buses.{name}.disk_slots must be at least 1")));
+                return Err(invalid(format!(
+                    "buses.{name}.disk_slots must be at least 1"
+                )));
             }
             if let Some(group) = &bus.disk_group {
                 if bus.disk_slots.is_some() {
@@ -767,7 +796,9 @@ impl DepotConfig {
         }
         for (name, group) in &self.disk_groups {
             if group.disk_slots == 0 {
-                return Err(invalid(format!("disk_groups.{name}.disk_slots must be at least 1")));
+                return Err(invalid(format!(
+                    "disk_groups.{name}.disk_slots must be at least 1"
+                )));
             }
         }
         for (bus, url) in &self.cleanup.docker_hosts {
@@ -782,7 +813,9 @@ impl DepotConfig {
         let mut listed = std::collections::BTreeSet::new();
         for name in &self.fleet.expected_buses {
             let plain = !name.is_empty()
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
             if !plain || !listed.insert(name.to_ascii_lowercase()) {
                 return Err(invalid(format!(
                     "fleet.expected_buses entry {name:?} must be a host name (letters, digits, `.`, `_`, `-`) listed once"
@@ -848,7 +881,8 @@ impl DepotConfig {
         let shares = self.fleet.arch_share.values();
         if shares.clone().any(|s| !(0.0..=1.0).contains(s)) || shares.sum::<f64>() > 1.0 {
             return Err(invalid(
-                "fleet.arch_share takes a share from 0 to 1 per arch, adding up to at most 1".into(),
+                "fleet.arch_share takes a share from 0 to 1 per arch, adding up to at most 1"
+                    .into(),
             ));
         }
         if self.fleet.unreported_max_passengers == Some(0) {
@@ -856,7 +890,9 @@ impl DepotConfig {
                 "fleet.unreported_max_passengers must be at least 1; leave it out to not cap a bus that sends no load report".into(),
             ));
         }
-        if !(1..=100).contains(&self.fleet.io_attribution_percent) || self.fleet.io_attribution_minutes == 0 {
+        if !(1..=100).contains(&self.fleet.io_attribution_percent)
+            || self.fleet.io_attribution_minutes == 0
+        {
             return Err(invalid(
                 "fleet.io_attribution_percent must be 1 to 100 and fleet.io_attribution_minutes at least 1".into(),
             ));
@@ -880,7 +916,10 @@ impl DepotConfig {
         for (key, value) in [
             ("max_luggage", &self.limits.max_luggage),
             ("max_log_per_passenger", &self.limits.max_log_per_passenger),
-            ("max_parcels_per_passenger", &self.limits.max_parcels_per_passenger),
+            (
+                "max_parcels_per_passenger",
+                &self.limits.max_parcels_per_passenger,
+            ),
         ] {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
@@ -1058,7 +1097,13 @@ impl DepotConfig {
         }
         for (name, bus) in &self.buses {
             if bus.role.is_some() && !next.buses.contains_key(name) {
-                next.buses.insert(name.clone(), Bus { role: bus.role, ..Bus::default() });
+                next.buses.insert(
+                    name.clone(),
+                    Bus {
+                        role: bus.role,
+                        ..Bus::default()
+                    },
+                );
             }
         }
         let old = serde_json::to_value(self).unwrap_or_default();
@@ -1069,19 +1114,36 @@ impl DepotConfig {
         differing(String::new(), &old, &wanted, &mut asked);
         let pinned = |key: &String| {
             key.starts_with("server.")
-                || matches!(key.as_str(), "fleet.name" | "fleet.node_label" | "fleet.bus_engines" | "fleet.manager_takes_passengers")
+                || matches!(
+                    key.as_str(),
+                    "fleet.name"
+                        | "fleet.node_label"
+                        | "fleet.bus_engines"
+                        | "fleet.manager_takes_passengers"
+                )
                 || (key.starts_with("buses.") && key.ends_with(".role"))
         };
-        Reloaded { config: next, changed, restart_needed: asked.into_iter().filter(pinned).collect() }
+        Reloaded {
+            config: next,
+            changed,
+            restart_needed: asked.into_iter().filter(pinned).collect(),
+        }
     }
 
     pub fn set_bus_role(&mut self, name: &str, role: Role) {
-        let key = self.buses.keys().find(|k| k.eq_ignore_ascii_case(name)).cloned().unwrap_or_else(|| name.to_owned());
+        let key = self
+            .buses
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(name))
+            .cloned()
+            .unwrap_or_else(|| name.to_owned());
         self.buses.entry(key).or_default().role = Some(role);
     }
 
     pub fn bus_roles(&self) -> impl Iterator<Item = (String, Role)> + '_ {
-        self.buses.iter().filter_map(|(name, bus)| Some((name.clone(), bus.role?)))
+        self.buses
+            .iter()
+            .filter_map(|(name, bus)| Some((name.clone(), bus.role?)))
     }
 
     pub fn is_control(&self, bus: &BusInfo) -> bool {
@@ -1242,15 +1304,19 @@ impl DepotConfig {
                 .transpose()?,
         };
         request.check()?;
-        let portable =
-            from_profile == Some(ProfilePlatform::Any) && !flagged && request.gpus == 0;
+        let portable = from_profile == Some(ProfilePlatform::Any) && !flagged && request.gpus == 0;
         if portable {
             return self.with_alternatives(request);
         }
         Ok(request)
     }
 
-    pub async fn with_fleet_images(&self, profile: Option<&str>, any: bool, client: &dyn DepotClient) -> Self {
+    pub async fn with_fleet_images(
+        &self,
+        profile: Option<&str>,
+        any: bool,
+        client: &dyn DepotClient,
+    ) -> Self {
         let mut config = self.clone();
         let portable = any
             || profile
@@ -1269,7 +1335,10 @@ impl DepotConfig {
         self.with_alternatives(request)
     }
 
-    fn with_alternatives(&self, mut request: PassengerRequest) -> Result<PassengerRequest, DepotError> {
+    fn with_alternatives(
+        &self,
+        mut request: PassengerRequest,
+    ) -> Result<PassengerRequest, DepotError> {
         let family = request.image.clone();
         let mut found: Vec<Alternative> = Vec::new();
         for arch in [Arch::Amd64, Arch::Arm64] {
@@ -1278,7 +1347,10 @@ impl DepotConfig {
                 .into_iter()
                 .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
             if let Some(image) = alias.filter(|a| !found.iter().any(|f| f.image == *a)) {
-                found.push(Alternative { image, platform: Platform { arch } });
+                found.push(Alternative {
+                    image,
+                    platform: Platform { arch },
+                });
             }
         }
         if found.len() < 2 {

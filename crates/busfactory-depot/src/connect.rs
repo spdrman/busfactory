@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use busfactory_depot_core::defaults::FleetDefaults;
-use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::error::{DepotError, ErrorCode};
 use busfactory_depot_core::bus::Arch;
+use busfactory_depot_core::config::DepotConfig;
+use busfactory_depot_core::defaults::FleetDefaults;
+use busfactory_depot_core::error::{DepotError, ErrorCode};
 
 pub struct ClientSetup {
     pub url: String,
@@ -78,16 +78,25 @@ pub fn client_config(depot_config: &str, setup: &ClientSetup) -> Result<String, 
     let mut doc = parse(depot_config, "depot config")?;
     let client = section(doc.as_table_mut(), "client");
     client.insert("url", toml_edit::value(setup.url.clone()));
-    client.insert("token_file", toml_edit::value(setup.token_file.to_string_lossy().into_owned()));
+    client.insert(
+        "token_file",
+        toml_edit::value(setup.token_file.to_string_lossy().into_owned()),
+    );
     if let Some(ca) = &setup.ca_file {
-        client.insert("ca_file", toml_edit::value(ca.to_string_lossy().into_owned()));
+        client.insert(
+            "ca_file",
+            toml_edit::value(ca.to_string_lossy().into_owned()),
+        );
     }
     let out = doc.to_string();
     DepotConfig::parse(&out)?;
     Ok(out)
 }
 
-pub fn switchboard_rules_config(busfactory_config: &str, defaults: &FleetDefaults) -> Result<String, DepotError> {
+pub fn switchboard_rules_config(
+    busfactory_config: &str,
+    defaults: &FleetDefaults,
+) -> Result<String, DepotError> {
     let mut doc = parse(busfactory_config, "busfactory config")?;
     let tools = section(doc.as_table_mut(), "tools");
 
@@ -105,8 +114,13 @@ pub fn switchboard_rules_config(busfactory_config: &str, defaults: &FleetDefault
         _ => toml_edit::ArrayOfTables::new(),
     };
     let ours = |switchboard_rule: &toml_edit::Table| {
-        let pattern = switchboard_rule.get("match").and_then(toml_edit::Item::as_str);
-        defaults.switchboard_rules.iter().any(|d| Some(d.pattern.as_str()) == pattern)
+        let pattern = switchboard_rule
+            .get("match")
+            .and_then(toml_edit::Item::as_str);
+        defaults
+            .switchboard_rules
+            .iter()
+            .any(|d| Some(d.pattern.as_str()) == pattern)
     };
     let mut at = 0;
     while at < switchboard_rules.len() {
@@ -119,10 +133,16 @@ pub fn switchboard_rules_config(busfactory_config: &str, defaults: &FleetDefault
     for switchboard_rule in &defaults.switchboard_rules {
         let mut entry = toml_edit::Table::new();
         entry.insert("match", toml_edit::value(switchboard_rule.pattern.clone()));
-        entry.insert("profile", toml_edit::value(switchboard_rule.profile.clone()));
+        entry.insert(
+            "profile",
+            toml_edit::value(switchboard_rule.profile.clone()),
+        );
         switchboard_rules.push(entry);
     }
-    tools.insert("depot_switchboard", toml_edit::Item::ArrayOfTables(switchboard_rules));
+    tools.insert(
+        "depot_switchboard",
+        toml_edit::Item::ArrayOfTables(switchboard_rules),
+    );
 
     let mut local = match tools.remove("depot_local") {
         Some(toml_edit::Item::Value(toml_edit::Value::Array(existing))) => existing,
@@ -153,31 +173,52 @@ pub async fn apply(
 ) -> Result<Vec<Row>, Failure> {
     let original_depot = std::fs::read_to_string(&files.depot).ok();
     let original_busfactory = std::fs::read_to_string(&files.busfactory).ok();
-    let refuse = |why: String, rows: Vec<Row>| Failure { why, rows, rolled_back: false };
+    let refuse = |why: String, rows: Vec<Row>| Failure {
+        why,
+        rows,
+        rolled_back: false,
+    };
 
-    let depot_text = client_config(original_depot.as_deref().unwrap_or_default(), setup).map_err(|e| refuse(e.message, Vec::new()))?;
+    let depot_text = client_config(original_depot.as_deref().unwrap_or_default(), setup)
+        .map_err(|e| refuse(e.message, Vec::new()))?;
     let busfactory_text =
-        switchboard_rules_config(original_busfactory.as_deref().unwrap_or_default(), defaults).map_err(|e| refuse(e.message, Vec::new()))?;
-    for (path, text) in [(&files.depot, &depot_text), (&files.busfactory, &busfactory_text)] {
+        switchboard_rules_config(original_busfactory.as_deref().unwrap_or_default(), defaults)
+            .map_err(|e| refuse(e.message, Vec::new()))?;
+    for (path, text) in [
+        (&files.depot, &depot_text),
+        (&files.busfactory, &busfactory_text),
+    ] {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        std::fs::write(path, text).map_err(|e| refuse(format!("{}: {e}", path.display()), Vec::new()))?;
+        std::fs::write(path, text)
+            .map_err(|e| refuse(format!("{}: {e}", path.display()), Vec::new()))?;
     }
 
     let fail = |why: String, rows: Vec<Row>| {
         let depot_back = restore(&files.depot, &original_depot);
         let busfactory_back = restore(&files.busfactory, &original_busfactory);
-        Failure { why, rows, rolled_back: depot_back && busfactory_back }
+        Failure {
+            why,
+            rows,
+            rolled_back: depot_back && busfactory_back,
+        }
     };
 
     if let Err(why) = check.doctor().await {
         return Err(fail(format!("doctor --depot failed: {why}"), Vec::new()));
     }
     let buses = match check.buses().await {
-        Ok(buses) if buses.is_empty() => return Err(fail("the fleet has no buses".into(), Vec::new())),
+        Ok(buses) if buses.is_empty() => {
+            return Err(fail("the fleet has no buses".into(), Vec::new()))
+        }
         Ok(buses) => buses,
-        Err(why) => return Err(fail(format!("the buses could not be listed: {why}"), Vec::new())),
+        Err(why) => {
+            return Err(fail(
+                format!("the buses could not be listed: {why}"),
+                Vec::new(),
+            ))
+        }
     };
 
     let stamp = std::time::SystemTime::now()
@@ -186,28 +227,52 @@ pub async fn apply(
         .unwrap_or_default();
     let mut rows = Vec::new();
     for arch in [Arch::Amd64, Arch::Arm64] {
-        let buses: Vec<&String> = buses.iter().filter(|(_, a)| *a == arch).map(|(n, _)| n).collect();
+        let buses: Vec<&String> = buses
+            .iter()
+            .filter(|(_, a)| *a == arch)
+            .map(|(n, _)| n)
+            .collect();
         if buses.is_empty() {
             continue;
         }
         let names: Vec<String> = buses.iter().map(|n| (*n).clone()).collect();
-        let (seen, detail) = check.spread(arch, &names, &format!("connect-{}-{stamp}", arch.as_str())).await;
+        let (seen, detail) = check
+            .spread(arch, &names, &format!("connect-{}-{stamp}", arch.as_str()))
+            .await;
         for bus in buses {
             let ran = seen.contains(bus);
             rows.push(Row {
                 bus: bus.clone(),
                 arch,
                 ran,
-                detail: if ran { "ran a throw-away passenger".into() } else { detail.clone() },
+                detail: if ran {
+                    "ran a throw-away passenger".into()
+                } else {
+                    detail.clone()
+                },
             });
         }
     }
 
-    let missing: Vec<&str> = rows.iter().filter(|r| !r.ran).map(|r| r.bus.as_str()).collect();
+    let missing: Vec<&str> = rows
+        .iter()
+        .filter(|r| !r.ran)
+        .map(|r| r.bus.as_str())
+        .collect();
     if missing.is_empty() {
         Ok(rows)
     } else {
-        let reason = rows.iter().find(|r| !r.ran && !r.detail.is_empty()).map(|r| format!(": {}", r.detail)).unwrap_or_default();
-        Err(fail(format!("no throw-away passenger ran on {}{reason}", missing.join(", ")), rows))
+        let reason = rows
+            .iter()
+            .find(|r| !r.ran && !r.detail.is_empty())
+            .map(|r| format!(": {}", r.detail))
+            .unwrap_or_default();
+        Err(fail(
+            format!(
+                "no throw-away passenger ran on {}{reason}",
+                missing.join(", ")
+            ),
+            rows,
+        ))
     }
 }

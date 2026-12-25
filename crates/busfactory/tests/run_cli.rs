@@ -73,10 +73,22 @@ fn explore_prints_the_msg_sequence_and_records_a_replayable_fixture() {
     }
     let own: Vec<&serde_json::Value> = lines
         .iter()
-        .filter(|l| ["Stream", "ToolCallRequested", "ToolCallFinished", "UsageUpdate", "ShiftFinished"].contains(&l["type"].as_str().unwrap()))
+        .filter(|l| {
+            [
+                "Stream",
+                "ToolCallRequested",
+                "ToolCallFinished",
+                "UsageUpdate",
+                "ShiftFinished",
+            ]
+            .contains(&l["type"].as_str().unwrap())
+        })
         .collect();
     assert!(!own.is_empty());
-    assert!(own.iter().all(|l| l["shift"] == started["shift"]), "{own:?}");
+    assert!(
+        own.iter().all(|l| l["shift"] == started["shift"]),
+        "{own:?}"
+    );
     assert!(started["t"].as_str().unwrap().ends_with('Z'));
     let req = lines
         .iter()

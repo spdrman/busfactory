@@ -18,8 +18,8 @@ use busfactory_core::remote::{client_name, Ask, Remote};
 use busfactory_core::state::value::{as_i64, as_list, as_str, get, value_to_json};
 use busfactory_core::state::{shift_key, PERMISSIONS_OPEN, SHIFTS_ORDER};
 use busfactory_core::{
-    App, BusfactoryError, ClientEvent, Command, Decision, ModelTarget, Msg, PermissionId, ShiftId,
-    Screen, UiIntent, RouteFile,
+    App, BusfactoryError, ClientEvent, Command, Decision, ModelTarget, Msg, PermissionId,
+    RouteFile, Screen, ShiftId, UiIntent,
 };
 use busfactory_graph::{Graph, Value};
 use serde_json::{json, Value as Json};
@@ -184,12 +184,7 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
         };
         if has(|c| matches!(c, Command::OpenScreen(Screen::ConfirmCancel(_)))) {
             "session_cancel cancels a driver, the lead's confirmation stays the keyboard's"
-        } else if has(|c| {
-            matches!(
-                c,
-                Command::RouteFile(RouteFile::Pin(_) | RouteFile::Unpin)
-            )
-        }) {
+        } else if has(|c| matches!(c, Command::RouteFile(RouteFile::Pin(_) | RouteFile::Unpin))) {
             "route_show_in_session with pin (--allow present) pins a route"
         } else if has(|c| matches!(c, Command::RouteFile(RouteFile::Save { .. }))) {
             "route_create and route_update (--allow write) cover it"
@@ -613,8 +608,8 @@ pub fn handle<G: Graph>(
                     | Ask::AttachedRouteRun { .. }
                     | Ask::AttachedJourneyResume { .. }
             )
-                .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
-                .flatten();
+            .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
+            .flatten();
             // A screen command is answered from the session's state, and nothing opens (#471).
             let shown = match &ask {
                 Ask::Command { line } => crate::remote_answer::answer(app, &cx, line.trim()),
@@ -822,11 +817,18 @@ pub fn handle<G: Graph>(
                     );
                     Ok(out)
                 }
-                Ask::Transcript { shift, limit, since } => transcript(app, shift.as_deref(), *limit, *since),
+                Ask::Transcript {
+                    shift,
+                    limit,
+                    since,
+                } => transcript(app, shift.as_deref(), *limit, *since),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
                         let n = msgs.len();
-                        let before = app.graph.read_key(SHIFTS_ORDER).map_or(0, |l| as_list(l).len());
+                        let before = app
+                            .graph
+                            .read_key(SHIFTS_ORDER)
+                            .map_or(0, |l| as_list(l).len());
                         for m in msgs {
                             step(
                                 app,
@@ -974,7 +976,9 @@ fn attached<G: Graph>(
             | Ask::AttachedJourneyResume { .. }
     ) {
         if !ui.attach.attach_on() {
-            return Ok(Err("this session was not started with --control-attach".to_owned()));
+            return Ok(Err(
+                "this session was not started with --control-attach".to_owned()
+            ));
         }
         if let Err(why) = ui.attach.holds(client) {
             return Ok(Err(why));
@@ -982,9 +986,20 @@ fn attached<G: Graph>(
     }
     Ok(match ask {
         Ask::AttachedRouteRun { name, input } => {
-            note_row(app, step, client, format!("attached ({client}): asked to start the route {}", short(name, 64)))?;
+            note_row(
+                app,
+                step,
+                client,
+                format!(
+                    "attached ({client}): asked to start the route {}",
+                    short(name, 64)
+                ),
+            )?;
             if !cx.routes.iter().any(|w| w == name) {
-                Err(format!("no route {} (route_list names them)", short(name, 64)))
+                Err(format!(
+                    "no route {} (route_list names them)",
+                    short(name, 64)
+                ))
             } else if !cx.attached_routes.iter().any(|w| w == name) {
                 // A stop that runs on busfactory would go to the lead and its account, which this
                 // tool does not reach: `route_run` (--allow run) or the keyboard start those.
@@ -996,13 +1011,23 @@ fn attached<G: Graph>(
                 // The same command the keyboard's `/route run` sends: with no lead running the
                 // route tool takes it (#530). Only a run this start added is its handle, so an
                 // older run of the same route is never named, and with a lead running there is none.
-                let before = ui.leadless.as_ref().map_or(0, |(tool, _)| tool.leadless_journeys().len());
+                let before = ui
+                    .leadless
+                    .as_ref()
+                    .map_or(0, |(tool, _)| tool.leadless_journeys().len());
                 step(
                     app,
-                    Msg::Command(Command::Route { name: name.clone(), input: input.clone() }),
+                    Msg::Command(Command::Route {
+                        name: name.clone(),
+                        input: input.clone(),
+                    }),
                 )?;
                 let journey = ui.leadless.as_ref().and_then(|(tool, _)| {
-                    tool.leadless_journeys().get(before..)?.iter().find(|r| r.route == *name).map(|r| r.journey.to_string())
+                    tool.leadless_journeys()
+                        .get(before..)?
+                        .iter()
+                        .find(|r| r.route == *name)
+                        .map(|r| r.journey.to_string())
                 });
                 Ok(json!({
                     "state": "starting",
@@ -1033,30 +1058,63 @@ fn attached<G: Graph>(
         }
         Ask::AttachedJourneyCancel { journey } => {
             let found = ui.leadless.as_ref().and_then(|(tool, _)| {
-                let id = tool.leadless_journeys().into_iter().find(|r| r.journey.to_string() == *journey)?.journey;
+                let id = tool
+                    .leadless_journeys()
+                    .into_iter()
+                    .find(|r| r.journey.to_string() == *journey)?
+                    .journey;
                 Some(tool.cancel_journey(id))
             });
             match found {
                 None => Err(format!("no journey {}", short(journey, 64))),
-                Some(false) => Err(format!("journey {} is not running, so there is nothing to cancel", short(journey, 64))),
+                Some(false) => Err(format!(
+                    "journey {} is not running, so there is nothing to cancel",
+                    short(journey, 64)
+                )),
                 Some(true) => {
-                    note_row(app, step, client, format!("attached ({client}): cancelled journey {}", short(journey, 64)))?;
+                    note_row(
+                        app,
+                        step,
+                        client,
+                        format!(
+                            "attached ({client}): cancelled journey {}",
+                            short(journey, 64)
+                        ),
+                    )?;
                     Ok(json!({"journey": journey, "state": "cancelling", "final": true}))
                 }
             }
         }
-        Ask::AttachedJourneyResume { journey_id, reconcile } => {
+        Ask::AttachedJourneyResume {
+            journey_id,
+            reconcile,
+        } => {
             let Some((tool, stop)) = ui.leadless.as_ref() else {
-                return Ok(Err("this session has no route scheduler, so a journey cannot be resumed".into()));
+                return Ok(Err(
+                    "this session has no route scheduler, so a journey cannot be resumed".into(),
+                ));
             };
-            let journal: uuid::Uuid = match journey_id.parse() {
-                Ok(j) => j,
-                Err(_) => return Ok(Err("journey_id is the journal id (a uuid) the status answer shows as journal".into())),
-            };
+            let journal: uuid::Uuid =
+                match journey_id.parse() {
+                    Ok(j) => j,
+                    Err(_) => return Ok(Err(
+                        "journey_id is the journal id (a uuid) the status answer shows as journal"
+                            .into(),
+                    )),
+                };
             match tool.resume_without_lead(journal, reconcile, stop) {
                 Ok(journey) => {
-                    note_row(app, step, client, format!("attached ({client}): resumed journal {journal} as journey {journey}"))?;
-                    Ok(json!({"journey": journey.to_string(), "state": "running", "journal": journal.to_string()}))
+                    note_row(
+                        app,
+                        step,
+                        client,
+                        format!(
+                            "attached ({client}): resumed journal {journal} as journey {journey}"
+                        ),
+                    )?;
+                    Ok(
+                        json!({"journey": journey.to_string(), "state": "running", "journal": journal.to_string()}),
+                    )
                 }
                 Err(why) => Err(why),
             }
@@ -1269,8 +1327,11 @@ pub fn keyboard<G: Graph>(
             Ok(McpCmd::Save) => {
                 let caps = ui.mcp.allowed();
                 let named = caps.iter().cloned().collect::<Vec<_>>().join(", ");
-                save(ui.config_file.as_deref(), [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())])
-                    .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
+                save(
+                    ui.config_file.as_deref(),
+                    [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())],
+                )
+                .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
             }
             Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
                 let lock = cmd == McpCmd::Lock;

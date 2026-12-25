@@ -33,7 +33,10 @@ struct Loop {
 }
 
 fn short_run() -> tempfile::TempDir {
-    tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap()
+    tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap()
 }
 
 fn start(run: &Path, id: &str) -> (Endpoint, Loop) {
@@ -42,7 +45,10 @@ fn start(run: &Path, id: &str) -> (Endpoint, Loop) {
     let info = json!({"id": id, "cwd": "~/app", "lead": "lead", "model": "sonnet", "started": "2026-11-15T10:00:00Z"});
     let mut ep = Endpoint::open(&dir, id, &info).unwrap();
     let (tx, mut rx) = mpsc::channel::<Remote>(16);
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     {
         let _in = rt.enter();
         ep.serve(tx, Redactor::new()).unwrap();
@@ -107,13 +113,29 @@ fn start(run: &Path, id: &str) -> (Endpoint, Loop) {
             }
         });
     });
-    (ep, Loop { log, keyboard, notes, journey, _stop: stop })
+    (
+        ep,
+        Loop {
+            log,
+            keyboard,
+            notes,
+            journey,
+            _stop: stop,
+        },
+    )
 }
 
 fn driver(home: &Path, run: &Path, p: Protocol) -> McpClient {
     let mut cmd: Command = mcp_command(
         home,
-        &["--allow", "attach", "--allow", "attach-run", "--confirm", "never"],
+        &[
+            "--allow",
+            "attach",
+            "--allow",
+            "attach-run",
+            "--confirm",
+            "never",
+        ],
     );
     cmd.env("XDG_RUNTIME_DIR", run);
     let mut c = McpClient::spawn(cmd, p, home);
@@ -134,7 +156,9 @@ fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
 }
 
 fn screen_code(l: &Loop) -> String {
-    wait_for("a code on screen", || l.log.lock().unwrap().iter().any(|t| t.contains("code ")));
+    wait_for("a code on screen", || {
+        l.log.lock().unwrap().iter().any(|t| t.contains("code "))
+    });
     let log = l.log.lock().unwrap().join("\n");
     let at = log.rfind("code ").unwrap() + 5;
     log[at..at + 4].to_owned()
@@ -154,16 +178,22 @@ fn the_journey_id_the_session_writes_is_the_one_the_client_reads_and_sends_back(
         let run = short_run();
         let (_ep, l) = start(run.path(), "01JCJRN0000000000000000000");
         let mut c = driver(home.path(), run.path(), p);
-        let attached = c.call("busfactory_attach", json!({"label": "reviewer"})).expect("busfactory_attach");
+        let attached = c
+            .call("busfactory_attach", json!({"label": "reviewer"}))
+            .expect("busfactory_attach");
         assert_ne!(attached["isError"], true, "{p:?}: {attached}");
         let code = screen_code(&l);
         typed(&l, &format!("/attach accept {code}")).unwrap();
         wait_for("the journey", || l.journey.lock().unwrap().is_some());
         let id = l.journey.lock().unwrap().clone().unwrap();
 
-        let all = c.call("attached_journey_status", json!({})).expect("attached_journey_status");
+        let all = c
+            .call("attached_journey_status", json!({}))
+            .expect("attached_journey_status");
         assert_ne!(all["isError"], true, "{p:?}: {all}");
-        let rows = all["structuredContent"]["journeys"].as_array().expect("journeys");
+        let rows = all["structuredContent"]["journeys"]
+            .as_array()
+            .expect("journeys");
         assert_eq!(rows.len(), 1, "{all}");
         assert_eq!(rows[0]["journey"], id.as_str(), "{all}");
         assert_eq!(rows[0]["route"], "xl", "{all}");
@@ -172,10 +202,17 @@ fn the_journey_id_the_session_writes_is_the_one_the_client_reads_and_sends_back(
             .call("attached_journey_status", json!({"journey": id}))
             .expect("attached_journey_status");
         assert_ne!(one["isError"], true, "{p:?}: {one}");
-        assert_eq!(one["structuredContent"]["journeys"][0]["journey"], id.as_str(), "{one}");
+        assert_eq!(
+            one["structuredContent"]["journeys"][0]["journey"],
+            id.as_str(),
+            "{one}"
+        );
 
         let missing = c
-            .call("attached_journey_status", json!({"journey": "no-such-journey"}))
+            .call(
+                "attached_journey_status",
+                json!({"journey": "no-such-journey"}),
+            )
             .expect("an isError");
         assert_eq!(missing["isError"], true, "{missing}");
 

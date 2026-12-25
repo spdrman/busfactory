@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use busfactory_depot_core::api::MAX_WAIT_MS;
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::{TripId, DepotError, ErrorCode, TicketId, PassengerState};
+use busfactory_depot_core::{DepotError, ErrorCode, PassengerState, TicketId, TripId};
 use busfactory_trace::view::clean;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -43,7 +43,11 @@ pub struct Passengers {
 
 impl Passengers {
     pub fn register(&mut self, entry: Entry, now_ms: u64) {
-        if self.rows.iter().any(|r| r.entry.passenger == entry.passenger) {
+        if self
+            .rows
+            .iter()
+            .any(|r| r.entry.passenger == entry.passenger)
+        {
             return;
         }
         self.rows.push(Row {
@@ -61,7 +65,11 @@ impl Passengers {
         seen: Result<(PassengerState, Option<String>), DepotError>,
         now_ms: u64,
     ) {
-        let Some(row) = self.rows.iter_mut().find(|r| r.entry.passenger == passenger) else {
+        let Some(row) = self
+            .rows
+            .iter_mut()
+            .find(|r| r.entry.passenger == passenger)
+        else {
             return;
         };
         match seen {
@@ -86,12 +94,22 @@ impl Passengers {
     }
 }
 
-pub(crate) fn render(buf: &mut Buffer, body: &mut Lines, passengers: &Passengers, now_ms: u64, th: &Theme) {
+pub(crate) fn render(
+    buf: &mut Buffer,
+    body: &mut Lines,
+    passengers: &Passengers,
+    now_ms: u64,
+    th: &Theme,
+) {
     if passengers.rows.is_empty() {
         return;
     }
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
-    let ended = passengers.rows.iter().filter(|r| r.state.is_settled()).count();
+    let ended = passengers
+        .rows
+        .iter()
+        .filter(|r| r.state.is_settled())
+        .count();
     body.line(
         buf,
         &format!(
@@ -103,22 +121,40 @@ pub(crate) fn render(buf: &mut Buffer, body: &mut Lines, passengers: &Passengers
     );
     let room = usize::from(body.left.height / 3).max(3);
     let shown = passengers.rows.len().min(room);
-    let (origin_w, profile_w) = if body.left.width >= 100 { (14, 14) } else { (10, 10) };
+    let (origin_w, profile_w) = if body.left.width >= 100 {
+        (14, 14)
+    } else {
+        (10, 10)
+    };
     let columns = |buf: &mut Buffer, row: Rect, text: [&str; 6], styles: [Style; 6]| {
         let widths = [8, 17, 5, origin_w, profile_w, 0];
         let mut x = 0u16;
         for ((w, t), s) in widths.iter().zip(text).zip(styles) {
-            let w = if *w == 0 { row.width.saturating_sub(x) } else { *w };
+            let w = if *w == 0 {
+                row.width.saturating_sub(x)
+            } else {
+                *w
+            };
             put(buf, row, x, 0, &clip(t, usize::from(w)), s);
             x = x.saturating_add(w + 1);
         }
     };
     let row = body.next();
-    columns(buf, row, ["passenger", "state", "for", "origin", "profile", "command"], [dim; 6]);
+    columns(
+        buf,
+        row,
+        ["passenger", "state", "for", "origin", "profile", "command"],
+        [dim; 6],
+    );
     for r in passengers.rows.iter().take(shown) {
         let row = body.next();
         let mut command = clean(&r.entry.argv.join(" "), 200);
-        if let Some(why) = r.lost.as_ref().map(|l| format!("lost: {l}")).or_else(|| r.reason.clone()) {
+        if let Some(why) = r
+            .lost
+            .as_ref()
+            .map(|l| format!("lost: {l}"))
+            .or_else(|| r.reason.clone())
+        {
             command = format!("{} ({})", clip(&command, 28), clean(&why, 120));
         }
         let mut styles = [fg; 6];
@@ -138,12 +174,20 @@ pub(crate) fn render(buf: &mut Buffer, body: &mut Lines, passengers: &Passengers
         );
     }
     if passengers.rows.len() > shown {
-        body.line(buf, &format!("  and {} more", passengers.rows.len() - shown), dim);
+        body.line(
+            buf,
+            &format!("  and {} more", passengers.rows.len() - shown),
+            dim,
+        );
     }
     body.next();
 }
 
-pub(crate) fn follow(client: Arc<dyn DepotClient>, passenger: TicketId, updates: mpsc::Sender<Update>) {
+pub(crate) fn follow(
+    client: Arc<dyn DepotClient>,
+    passenger: TicketId,
+    updates: mpsc::Sender<Update>,
+) {
     tokio::spawn(async move {
         let mut lost_since: Option<tokio::time::Instant> = None;
         let mut first = true;
@@ -152,7 +196,10 @@ pub(crate) fn follow(client: Arc<dyn DepotClient>, passenger: TicketId, updates:
             let reply = if first {
                 client.status(passenger).await
             } else {
-                client.wait(passenger, MAX_WAIT_MS).await.map(|w| w.passenger)
+                client
+                    .wait(passenger, MAX_WAIT_MS)
+                    .await
+                    .map(|w| w.passenger)
             };
             let settled = match &reply {
                 Ok(status) => {
@@ -165,7 +212,9 @@ pub(crate) fn follow(client: Arc<dyn DepotClient>, passenger: TicketId, updates:
                     e.code != ErrorCode::CoordinatorUnavailable || since.elapsed() >= RECONNECT
                 }
             };
-            let sent = updates.send(Update::Followed(passenger, reply.map(Box::new))).await;
+            let sent = updates
+                .send(Update::Followed(passenger, reply.map(Box::new)))
+                .await;
             if settled || sent.is_err() {
                 return;
             }

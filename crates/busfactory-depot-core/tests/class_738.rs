@@ -3,7 +3,11 @@ use busfactory_depot_core::report::FinalReport;
 use busfactory_depot_core::{ErrorCode, PassengerRequest};
 use serde_json::json;
 
-fn request(argv: &[&str], memory: &str, extra: impl FnOnce(&mut PassengerSpec)) -> PassengerRequest {
+fn request(
+    argv: &[&str],
+    memory: &str,
+    extra: impl FnOnce(&mut PassengerSpec),
+) -> PassengerRequest {
     let mut spec = PassengerSpec {
         argv: argv.iter().map(|a| a.to_string()).collect(),
         cpu: Some("1".into()),
@@ -16,7 +20,9 @@ fn request(argv: &[&str], memory: &str, extra: impl FnOnce(&mut PassengerSpec)) 
 
 #[test]
 fn a_class_on_the_spec_reaches_the_request_738() {
-    let request = request(&["bash", "-c", "x"], "1GiB", |s| s.class = Some("lint".into()));
+    let request = request(&["bash", "-c", "x"], "1GiB", |s| {
+        s.class = Some("lint".into())
+    });
     assert_eq!(request.class.as_deref(), Some("lint"));
     assert_eq!(serde_json::to_value(&request).unwrap()["class"], "lint");
 }
@@ -25,7 +31,10 @@ fn a_class_on_the_spec_reaches_the_request_738() {
 fn a_request_without_a_class_does_not_carry_the_field_738() {
     let request = request(&["bash", "-c", "x"], "1GiB", |_| {});
     assert_eq!(request.class, None);
-    assert!(serde_json::to_value(&request).unwrap().get("class").is_none());
+    assert!(serde_json::to_value(&request)
+        .unwrap()
+        .get("class")
+        .is_none());
 }
 
 #[test]
@@ -47,7 +56,10 @@ fn a_report_without_the_anon_peak_still_reads_and_does_not_write_it_738() {
     let text = include_str!("golden/final_report.json");
     let report: FinalReport = serde_json::from_str(text).unwrap();
     assert_eq!(report.peak_anon_bytes, None);
-    assert!(serde_json::to_value(&report).unwrap().get("peak_anon_bytes").is_none());
+    assert!(serde_json::to_value(&report)
+        .unwrap()
+        .get("peak_anon_bytes")
+        .is_none());
 }
 
 #[test]
@@ -57,7 +69,10 @@ fn the_anon_peak_travels_in_the_report_738() {
     report.peak_anon_bytes = Some(1234);
     let value = serde_json::to_value(&report).unwrap();
     assert_eq!(value["peak_anon_bytes"], json!(1234));
-    assert_eq!(serde_json::from_value::<FinalReport>(value).unwrap(), report);
+    assert_eq!(
+        serde_json::from_value::<FinalReport>(value).unwrap(),
+        report
+    );
 }
 
 #[test]
@@ -72,7 +87,9 @@ fn passengers_without_a_profile_or_class_differ_by_the_resources_they_ask_738() 
     let a = request(&["bash", "-c", "x"], "1GiB", |_| {});
     let b = request(&["bash", "-c", "x"], "2GiB", |_| {});
     let c = request(&["bash", "-c", "x"], "1GiB", |s| s.cpu = Some("2".into()));
-    let d = request(&["bash", "-c", "x"], "1GiB", |s| s.image = Some("other".into()));
+    let d = request(&["bash", "-c", "x"], "1GiB", |s| {
+        s.image = Some("other".into())
+    });
     assert_ne!(a.similarity_key(), b.similarity_key());
     assert_ne!(a.similarity_key(), c.similarity_key());
     assert_ne!(a.similarity_key(), d.similarity_key());
@@ -80,9 +97,15 @@ fn passengers_without_a_profile_or_class_differ_by_the_resources_they_ask_738() 
 
 #[test]
 fn a_class_tells_scripts_apart_and_ignores_the_words_738() {
-    let lint = request(&["bash", "-c", "a"], "1GiB", |s| s.class = Some("lint".into()));
-    let lint_again = request(&["sh", "-c", "b"], "1GiB", |s| s.class = Some("lint".into()));
-    let build = request(&["bash", "-c", "a"], "1GiB", |s| s.class = Some("build".into()));
+    let lint = request(&["bash", "-c", "a"], "1GiB", |s| {
+        s.class = Some("lint".into())
+    });
+    let lint_again = request(&["sh", "-c", "b"], "1GiB", |s| {
+        s.class = Some("lint".into())
+    });
+    let build = request(&["bash", "-c", "a"], "1GiB", |s| {
+        s.class = Some("build".into())
+    });
     let none = request(&["bash", "-c", "a"], "1GiB", |_| {});
     assert_eq!(lint.similarity_key(), lint_again.similarity_key());
     assert_ne!(lint.similarity_key(), build.similarity_key());

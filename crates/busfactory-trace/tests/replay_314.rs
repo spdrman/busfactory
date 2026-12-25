@@ -181,7 +181,11 @@ fn provenance_comes_from_the_journey_manifest_and_a_hole_is_named_314() {
         "environment": { "variable_names": ["HOME", "PATH"], "fingerprint": "sha256:cd" },
         "execution": { "rerun_of": { "value": "run-before" } }
     });
-    fs::write(dir.path().join("journey-manifest.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.path().join("journey-manifest.json"),
+        manifest.to_string(),
+    )
+    .unwrap();
     let rows = provenance(dir.path());
     let text = |name: &str| match value(&rows, name) {
         Known::Value(v) => v,

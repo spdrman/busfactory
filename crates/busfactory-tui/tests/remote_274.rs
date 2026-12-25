@@ -377,7 +377,14 @@ fn a_client_cannot_open_a_confirmation_the_users_next_key_answers() {
     let mut r = rig();
     driver(&mut r.app, 2, "search", "maps the repo", 0.5, "running");
     r.settle();
-    let why = call(&mut r, Ask::Cancel { shift: "lead".into() }, false).unwrap_err();
+    let why = call(
+        &mut r,
+        Ask::Cancel {
+            shift: "lead".into(),
+        },
+        false,
+    )
+    .unwrap_err();
     assert!(why.contains("keyboard"), "{why}");
     assert_eq!(modal(&r), None);
     call(
@@ -695,7 +702,16 @@ fn status_and_transcript_are_what_the_screen_holds() {
     assert_eq!(asks[0]["tool"], "bash");
     assert_eq!(status["client"], "editor");
 
-    let read = call(&mut r, Ask::Transcript { shift: None, limit: None, since: None }, false).unwrap();
+    let read = call(
+        &mut r,
+        Ask::Transcript {
+            shift: None,
+            limit: None,
+            since: None,
+        },
+        false,
+    )
+    .unwrap();
     assert_eq!(read["shift"], lead.to_string());
     assert!(
         read["transcript"]

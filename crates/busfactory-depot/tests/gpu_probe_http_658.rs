@@ -33,15 +33,28 @@ fn healthy(cards: &[&str]) -> GpuProbe {
 }
 
 #[tokio::test]
-async fn an_operator_probe_that_fails_marks_the_bus_unhealthy_over_http_and_the_next_pass_clears_it() {
+async fn an_operator_probe_that_fails_marks_the_bus_unhealthy_over_http_and_the_next_pass_clears_it(
+) {
     let rig = rig().await;
     rig.backend.set_gpus("w1", 1);
     rig.tick().await;
     let why = "the card query failed: Driver/library version mismatch";
-    rig.client().report_load("w1", &CALM, Some(failing(why))).await.unwrap();
+    rig.client()
+        .report_load("w1", &CALM, Some(failing(why)))
+        .await
+        .unwrap();
     rig.tick().await;
-    assert_eq!(rig.coordinator.buses().await.buses[0].gpus.unhealthy.as_deref(), Some(why));
-    rig.client().report_load("w1", &CALM, Some(healthy(&["GPU-4f2a"]))).await.unwrap();
+    assert_eq!(
+        rig.coordinator.buses().await.buses[0]
+            .gpus
+            .unhealthy
+            .as_deref(),
+        Some(why)
+    );
+    rig.client()
+        .report_load("w1", &CALM, Some(healthy(&["GPU-4f2a"])))
+        .await
+        .unwrap();
     rig.tick().await;
     assert_eq!(rig.coordinator.buses().await.buses[0].gpus.unhealthy, None);
 }
@@ -51,9 +64,16 @@ async fn too_few_cards_over_http_is_unhealthy_with_the_counts() {
     let rig = rig().await;
     rig.backend.set_gpus("w1", 2);
     rig.tick().await;
-    rig.client().report_load("w1", &CALM, Some(healthy(&["GPU-4f2a"]))).await.unwrap();
+    rig.client()
+        .report_load("w1", &CALM, Some(healthy(&["GPU-4f2a"])))
+        .await
+        .unwrap();
     rig.tick().await;
-    let said = rig.coordinator.buses().await.buses[0].gpus.unhealthy.clone().unwrap();
+    let said = rig.coordinator.buses().await.buses[0]
+        .gpus
+        .unhealthy
+        .clone()
+        .unwrap();
     assert!(said.contains("1 of 2"), "{said}");
 }
 
@@ -141,7 +161,11 @@ fn proc_with_calm_load() -> tempfile::TempDir {
     let proc = tempfile::tempdir().unwrap();
     std::fs::create_dir(proc.path().join("pressure")).unwrap();
     for file in ["io", "cpu", "memory"] {
-        std::fs::write(proc.path().join("pressure").join(file), "some avg10=2.00 avg60=0.00 avg300=0.00 total=1\n").unwrap();
+        std::fs::write(
+            proc.path().join("pressure").join(file),
+            "some avg10=2.00 avg60=0.00 avg300=0.00 total=1\n",
+        )
+        .unwrap();
     }
     std::fs::write(proc.path().join("loadavg"), "1.00 1.00 1.00 1/100 9\n").unwrap();
     proc
@@ -155,7 +179,11 @@ async fn a_card_query_that_never_answers_does_not_hold_the_load_report_back_658(
     let proc = proc_with_calm_load();
     let stuck = Cards(None);
     let client = rig.client();
-    let ran = tokio::time::timeout(Duration::from_millis(2500), probe(&client, "w1", proc.path(), 1, false, Some((&stuck, 1)))).await;
+    let ran = tokio::time::timeout(
+        Duration::from_millis(2500),
+        probe(&client, "w1", proc.path(), 1, false, Some((&stuck, 1))),
+    )
+    .await;
     assert!(ran.is_err(), "the loop keeps running");
     rig.tick().await;
     let bus = rig.coordinator.buses().await.buses.remove(0);
@@ -171,9 +199,17 @@ async fn a_card_answer_that_comes_after_the_load_report_is_reported_on_its_own_6
     let proc = proc_with_calm_load();
     let one_card = Cards(Some("GPU 0: NVIDIA GeForce RTX 4060 (UUID: GPU-4f2a)\n"));
     let client = rig.client();
-    let _ = tokio::time::timeout(Duration::from_millis(1500), probe(&client, "w1", proc.path(), 1, false, Some((&one_card, 2)))).await;
+    let _ = tokio::time::timeout(
+        Duration::from_millis(1500),
+        probe(&client, "w1", proc.path(), 1, false, Some((&one_card, 2))),
+    )
+    .await;
     rig.tick().await;
-    let said = rig.coordinator.buses().await.buses[0].gpus.unhealthy.clone().unwrap();
+    let said = rig.coordinator.buses().await.buses[0]
+        .gpus
+        .unhealthy
+        .clone()
+        .unwrap();
     assert!(said.contains("1 of 2"), "{said}");
 }
 
@@ -184,11 +220,23 @@ async fn one_card_query_timeout_is_not_reported_but_two_in_a_row_are_658() {
     rig.tick().await;
     let proc = proc_with_calm_load();
     let client = rig.client();
-    let _ = tokio::time::timeout(Duration::from_millis(500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
+    let _ = tokio::time::timeout(
+        Duration::from_millis(500),
+        probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1))),
+    )
+    .await;
     rig.tick().await;
     assert_eq!(rig.coordinator.buses().await.buses[0].gpus.unhealthy, None);
-    let _ = tokio::time::timeout(Duration::from_millis(2500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
+    let _ = tokio::time::timeout(
+        Duration::from_millis(2500),
+        probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1))),
+    )
+    .await;
     rig.tick().await;
-    let said = rig.coordinator.buses().await.buses[0].gpus.unhealthy.clone().unwrap();
+    let said = rig.coordinator.buses().await.buses[0]
+        .gpus
+        .unhealthy
+        .clone()
+        .unwrap();
     assert!(said.contains("no answer in"), "{said}");
 }

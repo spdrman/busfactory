@@ -48,7 +48,15 @@ fn submit(rig: &Rig, flags: &[&str]) -> u8 {
     let workspace = rig.source.path().display().to_string();
     let cli = DepotCli::try_parse_from(
         [
-            "depot", "submit", "--image", "rust", "--cpu", "1", "--memory", "1GiB", "--workspace",
+            "depot",
+            "submit",
+            "--image",
+            "rust",
+            "--cpu",
+            "1",
+            "--memory",
+            "1GiB",
+            "--workspace",
         ]
         .into_iter()
         .chain([workspace.as_str()])

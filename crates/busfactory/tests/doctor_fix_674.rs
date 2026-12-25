@@ -27,14 +27,27 @@ fn doctor(extra: &[&str]) -> (std::process::Output, Value) {
 #[test]
 fn every_check_has_a_stable_id_and_a_fix_674() {
     let (_, report) = doctor(&[]);
-    let checks = report["checks"].as_array().unwrap_or_else(|| panic!("{report}"));
+    let checks = report["checks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{report}"));
     assert!(!checks.is_empty());
     for c in checks {
-        assert!(c["id"].as_str().is_some_and(|id| !id.is_empty() && !id.contains(' ')), "{c}");
+        assert!(
+            c["id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty() && !id.contains(' ')),
+            "{c}"
+        );
         assert!(c["fix"].as_str().is_some_and(|fix| !fix.is_empty()), "{c}");
     }
     let coordinator = checks.iter().find(|c| c["id"] == "coordinator").unwrap();
-    assert!(coordinator["fix"].as_str().unwrap().contains("busfactory depot"), "{coordinator}");
+    assert!(
+        coordinator["fix"]
+            .as_str()
+            .unwrap()
+            .contains("busfactory depot"),
+        "{coordinator}"
+    );
 }
 
 #[test]
@@ -63,6 +76,11 @@ fn fix_with_json_prints_a_json_result_674() {
         .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
     assert_eq!(result["id"], "coordinator");
     assert_eq!(result["applied"], false);
-    assert!(result["fix"].as_str().is_some_and(|f| f.contains("busfactory depot")), "{result}");
+    assert!(
+        result["fix"]
+            .as_str()
+            .is_some_and(|f| f.contains("busfactory depot")),
+        "{result}"
+    );
     assert_ne!(out.status.code(), Some(0));
 }

@@ -53,7 +53,10 @@ async fn handlers_answer_while_a_write_is_stuck_on_the_disk_666() {
         },
     );
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
-    let passenger = coordinator.submit(&alice(), &request("first")).unwrap().ticket_id;
+    let passenger = coordinator
+        .submit(&alice(), &request("first"))
+        .unwrap()
+        .ticket_id;
     coordinator.reconcile().await.unwrap();
 
     let other = rusqlite::Connection::open(state.join("journal.sqlite")).unwrap();
@@ -72,7 +75,10 @@ async fn handlers_answer_while_a_write_is_stuck_on_the_disk_666() {
             let listed = coordinator.list(&alice(), &ListQuery::default()).is_ok();
             let queue = coordinator.queue().await.is_ok();
             let buses = !coordinator.buses().await.buses.is_empty();
-            let waited = coordinator.wait_change(&alice(), passenger, 0).await.is_ok();
+            let waited = coordinator
+                .wait_change(&alice(), passenger, 0)
+                .await
+                .is_ok();
             (status, listed, queue, buses, waited)
         })
     };

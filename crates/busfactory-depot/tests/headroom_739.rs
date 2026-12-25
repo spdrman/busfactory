@@ -2,11 +2,11 @@
 mod rig;
 
 use busfactory_depot::coordinator::Coordinator;
+use busfactory_depot_core::bus::{BusLoad, LoadReport};
 use busfactory_depot_core::clock::{Clock, FakeClock};
 use busfactory_depot_core::config::DeriveReserve;
 use busfactory_depot_core::report::Termination;
-use busfactory_depot_core::bus::{LoadReport, BusLoad};
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState};
+use busfactory_depot_core::{PassengerRequest, PassengerState, TicketId};
 use rig::{operator, request, rig_with, Rig, GIB};
 
 const MIB: u64 = 1 << 20;
@@ -29,7 +29,10 @@ async fn fleet() -> Rig {
 }
 
 fn submit(rig: &Rig, wanted: &PassengerRequest) -> TicketId {
-    rig.coordinator.submit(&operator(), wanted).unwrap().ticket_id
+    rig.coordinator
+        .submit(&operator(), wanted)
+        .unwrap()
+        .ticket_id
 }
 
 fn reason(rig: &Rig, passenger: TicketId) -> String {
@@ -66,7 +69,11 @@ async fn issue_739_a_bus_without_headroom_holds_the_overcommitted_passenger() {
     rig.tick().await;
     rig.tick().await;
     assert_eq!(rig.state(passenger), PassengerState::Queued);
-    assert!(reason(&rig, passenger).contains("headroom"), "{}", reason(&rig, passenger));
+    assert!(
+        reason(&rig, passenger).contains("headroom"),
+        "{}",
+        reason(&rig, passenger)
+    );
 }
 
 #[tokio::test]
@@ -92,7 +99,11 @@ async fn issue_739_the_gaps_of_overcommitted_passengers_already_there_count_agai
     rig.tick().await;
     assert_eq!(rig.state(first), PassengerState::Running);
     assert_eq!(rig.state(second), PassengerState::Queued);
-    assert!(reason(&rig, second).contains("headroom"), "{}", reason(&rig, second));
+    assert!(
+        reason(&rig, second).contains("headroom"),
+        "{}",
+        reason(&rig, second)
+    );
     let a = rig.trip(first);
     rig.finish(&a, 0).await;
     rig.coordinator.report_memory_available("w1", 10 * GIB);
@@ -102,13 +113,18 @@ async fn issue_739_the_gaps_of_overcommitted_passengers_already_there_count_agai
 }
 
 #[tokio::test]
-async fn issue_739_a_bus_that_sends_no_memory_reading_holds_the_overcommitted_passenger_and_says_so() {
+async fn issue_739_a_bus_that_sends_no_memory_reading_holds_the_overcommitted_passenger_and_says_so(
+) {
     let rig = fleet().await;
     let passenger = submit(&rig, &big("a", "test", Some(1)));
     rig.tick().await;
     rig.tick().await;
     assert_eq!(rig.state(passenger), PassengerState::Queued);
-    assert!(reason(&rig, passenger).contains("memory reading"), "{}", reason(&rig, passenger));
+    assert!(
+        reason(&rig, passenger).contains("memory reading"),
+        "{}",
+        reason(&rig, passenger)
+    );
 }
 
 #[tokio::test]
@@ -144,7 +160,11 @@ async fn issue_739_an_oom_kill_of_an_overcommitted_passenger_backs_off_and_is_au
     killed(&rig, "a", "test").await;
     let entries = backoffs(&rig);
     assert_eq!(entries.len(), 1, "{entries:?}");
-    assert!(entries[0].detail.to_string().contains("oom"), "{:?}", entries[0]);
+    assert!(
+        entries[0].detail.to_string().contains("oom"),
+        "{:?}",
+        entries[0]
+    );
 }
 
 #[tokio::test]
@@ -181,7 +201,11 @@ async fn issue_739_the_bus_takes_no_overcommit_for_an_hour() {
     rig.tick().await;
     rig.tick().await;
     assert_eq!(rig.state(other), PassengerState::Queued);
-    assert!(reason(&rig, other).contains("no overcommit"), "{}", reason(&rig, other));
+    assert!(
+        reason(&rig, other).contains("no overcommit"),
+        "{}",
+        reason(&rig, other)
+    );
     rig.clock.advance(HOUR_MS + 1_000);
     rig.coordinator.report_memory_available("w1", 16 * GIB);
     rig.tick().await;
@@ -191,7 +215,8 @@ async fn issue_739_the_bus_takes_no_overcommit_for_an_hour() {
 }
 
 #[tokio::test]
-async fn issue_739_a_passenger_that_reserves_its_whole_limit_still_runs_on_a_bus_that_is_backing_off() {
+async fn issue_739_a_passenger_that_reserves_its_whole_limit_still_runs_on_a_bus_that_is_backing_off(
+) {
     let rig = fleet().await;
     rig.coordinator.report_memory_available("w1", 16 * GIB);
     killed(&rig, "a", "test").await;
@@ -230,7 +255,11 @@ async fn issue_739_a_stall_past_the_starved_percent_backs_off_too() {
     rig.finish(&a, 1).await;
     let entries = backoffs(&rig);
     assert_eq!(entries.len(), 1, "{entries:?}");
-    assert!(entries[0].detail.to_string().contains("stall"), "{:?}", entries[0]);
+    assert!(
+        entries[0].detail.to_string().contains("stall"),
+        "{:?}",
+        entries[0]
+    );
 }
 
 #[tokio::test]
@@ -298,7 +327,11 @@ async fn sampled(rig: &Rig, runs: u32) {
 async fn next_reserve(rig: &Rig) -> Option<u64> {
     let mut wanted = request("next", &[]);
     wanted.profile = Some("p".into());
-    let passenger = rig.coordinator.submit(&operator(), &wanted).unwrap().ticket_id;
+    let passenger = rig
+        .coordinator
+        .submit(&operator(), &wanted)
+        .unwrap()
+        .ticket_id;
     rig.status(passenger).request.reserve_memory_bytes
 }
 
@@ -306,7 +339,10 @@ async fn next_reserve(rig: &Rig) -> Option<u64> {
 async fn issue_739_the_default_suggest_changes_no_seat_reservation() {
     let rig = rig_with(|config, _| config.fleet.max_memory_overcommit = 4.0).await;
     sampled(&rig, 10).await;
-    assert_eq!(rig.coordinator.config().fleet.derive_reserve, DeriveReserve::Suggest);
+    assert_eq!(
+        rig.coordinator.config().fleet.derive_reserve,
+        DeriveReserve::Suggest
+    );
     assert_eq!(next_reserve(&rig).await, None);
 }
 
@@ -378,14 +414,18 @@ async fn issue_739_a_restart_keeps_the_back_off_and_counts_it_from_the_trip() {
             Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
         }
     }
-    let coordinator = reopened.expect("the state directory is free after the first coordinator is dropped");
+    let coordinator =
+        reopened.expect("the state directory is free after the first coordinator is dropped");
     let tick = || async {
         coordinator.report_memory_available("w1", 16 * GIB);
         coordinator.reconcile().await.unwrap();
         coordinator.reconcile().await.unwrap();
     };
 
-    let same_class = coordinator.submit(&operator(), &big("again", "test", Some(1))).unwrap().ticket_id;
+    let same_class = coordinator
+        .submit(&operator(), &big("again", "test", Some(1)))
+        .unwrap()
+        .ticket_id;
     let status = |passenger| coordinator.status(&operator(), passenger).unwrap();
     assert_eq!(status(same_class).request.reserve_memory_bytes, None);
     let mut small = big("other", "clippy", Some(1));
@@ -393,13 +433,19 @@ async fn issue_739_a_restart_keeps_the_back_off_and_counts_it_from_the_trip() {
     let other = coordinator.submit(&operator(), &small).unwrap().ticket_id;
     tick().await;
     assert_eq!(status(other).state, PassengerState::Queued);
-    assert!(status(other).reason.unwrap_or_default().contains("no overcommit"));
+    assert!(status(other)
+        .reason
+        .unwrap_or_default()
+        .contains("no overcommit"));
 
     go(&clock, tripped + HOUR_MS - 1_000);
     tick().await;
     assert_eq!(status(other).state, PassengerState::Running);
     assert_eq!(status(other).request.reserve_memory_bytes, None);
-    let next = coordinator.submit(&operator(), &big("next", "clippy", Some(1))).unwrap().ticket_id;
+    let next = coordinator
+        .submit(&operator(), &big("next", "clippy", Some(1)))
+        .unwrap()
+        .ticket_id;
     tick().await;
     assert_eq!(status(next).state, PassengerState::Queued);
     go(&clock, tripped + HOUR_MS + 1_000);
@@ -410,12 +456,24 @@ async fn issue_739_a_restart_keeps_the_back_off_and_counts_it_from_the_trip() {
     go(&clock, tripped + DAY_MS - HOUR_MS);
     tick().await;
     let entries = coordinator.audit_since(0).unwrap();
-    assert_eq!(entries.iter().filter(|e| e.kind == "reserve_backoff").count(), 1);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.kind == "reserve_backoff")
+            .count(),
+        1
+    );
     go(&clock, tripped + DAY_MS - 1_000);
-    let still = coordinator.submit(&operator(), &big("late", "test", Some(1))).unwrap().ticket_id;
+    let still = coordinator
+        .submit(&operator(), &big("late", "test", Some(1)))
+        .unwrap()
+        .ticket_id;
     assert_eq!(status(still).request.reserve_memory_bytes, None);
     go(&clock, tripped + DAY_MS + 1_000);
-    let after = coordinator.submit(&operator(), &big("later", "test", Some(1))).unwrap().ticket_id;
+    let after = coordinator
+        .submit(&operator(), &big("later", "test", Some(1)))
+        .unwrap()
+        .ticket_id;
     assert_eq!(status(after).request.reserve_memory_bytes, Some(GIB));
     drop(dir);
 }
@@ -476,7 +534,10 @@ async fn issue_739_a_long_wait_for_room_does_not_cost_a_passenger_its_reserve() 
     rig.finish(&wide, 0).await;
     pass_with(&rig, Some(16 * GIB)).await;
     assert_eq!(rig.state(passenger), PassengerState::Running);
-    assert_eq!(rig.status(passenger).request.reserve_memory_bytes, Some(GIB));
+    assert_eq!(
+        rig.status(passenger).request.reserve_memory_bytes,
+        Some(GIB)
+    );
 }
 
 #[tokio::test]
@@ -533,5 +594,9 @@ async fn issue_739_a_reading_older_than_a_minute_holds_the_passenger() {
     let passenger = submit(&rig, &big("a", "test", Some(1)));
     pass_with(&rig, None).await;
     assert_eq!(rig.state(passenger), PassengerState::Queued);
-    assert!(reason(&rig, passenger).contains("memory reading"), "{}", reason(&rig, passenger));
+    assert!(
+        reason(&rig, passenger).contains("memory reading"),
+        "{}",
+        reason(&rig, passenger)
+    );
 }

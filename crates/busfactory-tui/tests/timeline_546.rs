@@ -52,17 +52,31 @@ fn finished() -> Timeline {
 }
 
 fn line(buf: &Buffer, y: u16, from: u16, to: u16) -> String {
-    (from..to).map(|x| buf[(x, y)].symbol().to_owned()).collect()
+    (from..to)
+        .map(|x| buf[(x, y)].symbol().to_owned())
+        .collect()
 }
 
 #[test]
 fn the_bars_sit_on_the_shared_clock() {
     let wall = 15000;
     assert_eq!(bar(&seg(Kind::Gate, 1, 0, 2000, false), wall, 30), (0, 4));
-    assert_eq!(bar(&seg(Kind::Run, 1, 2000, 5000, false), wall, 30), (4, 10));
-    assert_eq!(bar(&seg(Kind::Queue, 1, 6000, 6500, false), wall, 30), (12, 13));
-    assert_eq!(bar(&seg(Kind::Gate, 2, 12000, 12000, false), wall, 30), (24, 25));
-    assert_eq!(bar(&seg(Kind::Run, 2, 12500, 15000, false), wall, 30), (25, 30));
+    assert_eq!(
+        bar(&seg(Kind::Run, 1, 2000, 5000, false), wall, 30),
+        (4, 10)
+    );
+    assert_eq!(
+        bar(&seg(Kind::Queue, 1, 6000, 6500, false), wall, 30),
+        (12, 13)
+    );
+    assert_eq!(
+        bar(&seg(Kind::Gate, 2, 12000, 12000, false), wall, 30),
+        (24, 25)
+    );
+    assert_eq!(
+        bar(&seg(Kind::Run, 2, 12500, 15000, false), wall, 30),
+        (25, 30)
+    );
 }
 
 #[test]
@@ -94,7 +108,10 @@ fn an_attached_row_draws_its_telemetry_under_the_bars() {
     let mut buf = Buffer::empty(area);
     draw(&mut buf, area, &tl, &Theme::recording());
     let text = line(&buf, 2, 0, 70);
-    assert!(text.contains("a: tool calls 2, tokens 5 in, 6 out"), "{text}");
+    assert!(
+        text.contains("a: tool calls 2, tokens 5 in, 6 out"),
+        "{text}"
+    );
     assert!(!line(&buf, 3, 0, 70).contains("b:"));
 }
 

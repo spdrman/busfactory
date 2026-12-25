@@ -77,10 +77,7 @@ impl Launcher for ChainLauncher {
             .lock()
             .unwrap()
             .push((spec.driver.clone(), spec.shift));
-        self.fakes
-            .lock()
-            .unwrap()
-            .insert(spec.shift, fake.clone());
+        self.fakes.lock().unwrap().insert(spec.shift, fake.clone());
         Ok((
             ShiftConfig {
                 shift: spec.shift,
@@ -500,7 +497,10 @@ async fn an_unknown_route_or_driver_is_an_error_the_lead_reads() {
     let mut rig = Rig::new(
         &[],
         &["ok"],
-        &[("ghost", "[[stop]]\ndriver = \"not-here\"\nprompt = \"hi\"\n")],
+        &[(
+            "ghost",
+            "[[stop]]\ndriver = \"not-here\"\nprompt = \"hi\"\n",
+        )],
         None,
     );
     rig.start_lead("go", Some(("route", json!({"name": "nope", "input": "t"}))));
@@ -511,7 +511,10 @@ async fn an_unknown_route_or_driver_is_an_error_the_lead_reads() {
     let mut rig = Rig::new(
         &[],
         &["ok"],
-        &[("ghost", "[[stop]]\ndriver = \"not-here\"\nprompt = \"hi\"\n")],
+        &[(
+            "ghost",
+            "[[stop]]\ndriver = \"not-here\"\nprompt = \"hi\"\n",
+        )],
         None,
     );
     rig.start_lead(

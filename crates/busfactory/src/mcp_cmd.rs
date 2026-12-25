@@ -15,7 +15,7 @@ use busfactory_depot::reload::ReloadingClient;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{self as depot_config, DepotConfig};
 use busfactory_depot_core::DepotError;
-use busfactory_mcp::{Caps, ConfirmConfig, Depot, ShiftConfig, Server};
+use busfactory_mcp::{Caps, ConfirmConfig, Depot, Server, ShiftConfig};
 use busfactory_provider::Secret;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::Layer;
@@ -74,7 +74,8 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         || args.max_cost_usd.is_some();
     if capped && !caps.run {
         return Err(BusfactoryError::Usage(
-            "--max-executions, --max-concurrent-executions and --max-cost-usd need --allow run".into(),
+            "--max-executions, --max-concurrent-executions and --max-cost-usd need --allow run"
+                .into(),
         ));
     }
     if args.max_executions == Some(0) || args.max_concurrent_executions == Some(0) {
@@ -113,7 +114,8 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
                 depot_off = Some(format!(
                     "the depot tools are off: {} (depot config: {})",
                     e.message,
-                    path.as_deref().map_or("none found".into(), |p| p.display().to_string())
+                    path.as_deref()
+                        .map_or("none found".into(), |p| p.display().to_string())
                 ));
                 None
             }
@@ -173,7 +175,9 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
                 .unwrap_or(loaded.config.limits.max_cost_usd),
         );
         runs.max_executions = args.max_executions.unwrap_or(runs.max_executions);
-        runs.max_concurrent_executions = args.max_concurrent_executions.unwrap_or(runs.max_concurrent_executions);
+        runs.max_concurrent_executions = args
+            .max_concurrent_executions
+            .unwrap_or(runs.max_concurrent_executions);
         Some(runs)
     } else {
         None
@@ -220,15 +224,22 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         }
     }
     if let Some(depot) = depot {
-        let shell: Arc<dyn busfactory_depot_core::probe::HostShell> = Arc::new(busfactory_mcp::SshShell::default());
+        let shell: Arc<dyn busfactory_depot_core::probe::HostShell> =
+            Arc::new(busfactory_mcp::SshShell::default());
         if want_setup {
             let path = depot_config::discover(g.config.as_deref()).ok_or_else(|| {
                 BusfactoryError::Usage("--allow depot-setup needs a depot config file to write the client settings into".into())
             })?;
-            let connect: busfactory_depot::setup_config::Connect =
-                Arc::new(|config| Ok(Arc::new(HttpClient::connect(config)?) as Arc<dyn DepotClient>));
-            let setup = busfactory_depot::setup_config::ConfiguredSetup::from_files(&path, depot.config.clone(), shell.clone(), connect)
-                .map_err(BusfactoryError::Usage)?;
+            let connect: busfactory_depot::setup_config::Connect = Arc::new(|config| {
+                Ok(Arc::new(HttpClient::connect(config)?) as Arc<dyn DepotClient>)
+            });
+            let setup = busfactory_depot::setup_config::ConfiguredSetup::from_files(
+                &path,
+                depot.config.clone(),
+                shell.clone(),
+                connect,
+            )
+            .map_err(BusfactoryError::Usage)?;
             server = server.with_setup(Arc::new(setup));
         }
         server = server.with_depot(depot).with_host_shell(shell);

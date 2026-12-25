@@ -6,7 +6,7 @@ use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 thread_local! {
     static CAPTURED: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -57,14 +57,23 @@ struct Rig {
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_bus("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB });
+    backend.add_bus(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 * GIB,
+        },
+    );
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
@@ -76,7 +85,12 @@ fn rig() -> Rig {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
-    Rig { _dir: dir, clock, backend, coordinator }
+    Rig {
+        _dir: dir,
+        clock,
+        backend,
+        coordinator,
+    }
 }
 
 fn request() -> PassengerRequest {
@@ -95,7 +109,11 @@ impl Rig {
     }
 
     async fn finish_with_a_stuck_removal(&self, exit: i32) -> (TicketId, String) {
-        let passenger = self.coordinator.submit(&alice(), &request()).unwrap().ticket_id;
+        let passenger = self
+            .coordinator
+            .submit(&alice(), &request())
+            .unwrap()
+            .ticket_id;
         self.tick().await;
         let service = service_name("local", passenger, 1);
         self.backend.stick_removal(&service);
@@ -154,7 +172,10 @@ async fn issue_736_a_removal_that_never_goes_is_stamped_once_the_grace_has_passe
     rig.pass_after(STOP_GRACE_MS + 1_000).await;
     rig.pass_after(1_000).await;
     let reason = rig.reason(passenger).expect("a stamp after the grace");
-    assert!(reason.contains("check bus w1 for a leftover container of"), "{reason}");
+    assert!(
+        reason.contains("check bus w1 for a leftover container of"),
+        "{reason}"
+    );
     assert!(reason.contains(&service), "{reason}");
     assert_eq!(rig.state(passenger), PassengerState::Succeeded);
 }

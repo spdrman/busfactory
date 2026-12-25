@@ -23,14 +23,19 @@ fn registry_ok(registry: &str) -> bool {
     registry.split_once(':').is_some_and(|(host, port)| {
         !host.is_empty()
             && !host.starts_with('-')
-            && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
             && !port.is_empty()
             && port.chars().all(|c| c.is_ascii_digit())
     })
 }
 
 pub(crate) fn pinned_ok(registry: &str, reference: &str) -> bool {
-    let Some(rest) = reference.strip_prefix(registry).and_then(|r| r.strip_prefix('/')) else {
+    let Some(rest) = reference
+        .strip_prefix(registry)
+        .and_then(|r| r.strip_prefix('/'))
+    else {
         return false;
     };
     let Some((repository, digest)) = rest.split_once("@sha256:") else {
@@ -46,7 +51,10 @@ pub(crate) fn pinned_ok(registry: &str, reference: &str) -> bool {
 
 pub fn plan(trust: &Trust, bus: &Bus) -> Result<Vec<Step>, DepotError> {
     if !registry_ok(&trust.registry) {
-        return Err(refused(format!("registry {:.40} is not host:port", trust.registry)));
+        return Err(refused(format!(
+            "registry {:.40} is not host:port",
+            trust.registry
+        )));
     }
     if !pinned_ok(&trust.registry, &trust.verify_ref) {
         return Err(refused(format!(

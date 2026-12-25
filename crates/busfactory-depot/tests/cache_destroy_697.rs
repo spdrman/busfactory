@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_depot::auth::Principal;
-use busfactory_depot::cleanup::{ImageInfo, Janitor, BusDocker, Policy, Resource};
+use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot_core::api::CacheDrop;
 use busfactory_depot_core::config::{DepotConfig, Forge};
 use busfactory_depot_core::{ErrorCode, PassengerRequest, PassengerState};
-use rig::{request, rig_with, Trip, Rig};
+use rig::{request, rig_with, Rig, Trip};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -597,8 +597,8 @@ type Rig2 = (
 );
 
 #[tokio::test]
-async fn a_restart_in_the_middle_of_a_destroy_still_cancels_the_passengers_and_never_places_new_ones_707()
-{
+async fn a_restart_in_the_middle_of_a_destroy_still_cancels_the_passengers_and_never_places_new_ones_707(
+) {
     let (rig, engine) = destroy_rig(|_| {}).await;
     held(&rig, &engine, "one").await;
     let running = started(&rig, &engine, "two", pr42()).await;
@@ -642,7 +642,10 @@ async fn a_queued_passenger_on_a_destroying_key_is_never_placed_707() {
         rig.coordinator.reconcile().await.unwrap();
     }
     let name = busfactory_depot_core::backend::service_name("local", queued, 1);
-    assert!(rig.backend.spec(&name).is_none(), "the passenger was placed");
+    assert!(
+        rig.backend.spec(&name).is_none(),
+        "the passenger was placed"
+    );
     assert_eq!(rig.state(queued), PassengerState::Queued);
 }
 
@@ -959,6 +962,9 @@ async fn a_bus_forgotten_by_name_that_comes_back_is_checked_on_later_destroys_69
         .unwrap();
     rig.tick().await;
     rig.tick().await;
-    assert!(dead.removed.lock().unwrap().contains(&volume), "the returned bus was never listed");
+    assert!(
+        dead.removed.lock().unwrap().contains(&volume),
+        "the returned bus was never listed"
+    );
     assert_eq!(audit_of(&rig, "cache_destroy_leftover").len(), 1);
 }

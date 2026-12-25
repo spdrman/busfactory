@@ -54,13 +54,18 @@ impl Timeline {
         for row in &mut self.rows {
             let Some(driver) = plan["stops"]
                 .as_array()
-                .and_then(|all| all.iter().find(|p| p["key"] == row.stop.as_str() && p["runtime"] == "attached"))
+                .and_then(|all| {
+                    all.iter()
+                        .find(|p| p["key"] == row.stop.as_str() && p["runtime"] == "attached")
+                })
                 .map(|p| p["driver"].as_str().unwrap_or_default())
             else {
                 continue;
             };
             let report = crate::attach::pick_report(&mut unclaimed, route, &row.stop, driver);
-            row.telemetry = Some(crate::attach::telemetry_text(report.unwrap_or(&Value::Null)));
+            row.telemetry = Some(crate::attach::telemetry_text(
+                report.unwrap_or(&Value::Null),
+            ));
         }
     }
 }

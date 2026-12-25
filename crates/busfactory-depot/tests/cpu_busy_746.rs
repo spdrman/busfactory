@@ -3,28 +3,47 @@ use std::sync::Arc;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::commands::bus_lines;
 use busfactory_depot::coordinator::Coordinator;
+use busfactory_depot_core::bus::{BusLoad, CpuInfo, Hardware};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::bus::{CpuInfo, Hardware, BusLoad};
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 
 fn size(cpus: u64) -> ResourceRequest {
-    ResourceRequest { nano_cpus: cpus * 1_000_000_000, memory_bytes: 16 * GIB }
+    ResourceRequest {
+        nano_cpus: cpus * 1_000_000_000,
+        memory_bytes: 16 * GIB,
+    }
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 fn load(cpu_pct: u32, busy: Option<u32>, load1_x100: u32) -> BusLoad {
-    BusLoad { cpu_pct, io_pct: 0, memory_pct: 1, load1_x100, cpu_busy_pct: busy }
+    BusLoad {
+        cpu_pct,
+        io_pct: 0,
+        memory_pct: 1,
+        load1_x100,
+        cpu_busy_pct: busy,
+    }
 }
 
 fn threads(n: u32) -> Hardware {
-    Hardware { cpu: Some(CpuInfo { model: None, cores: None, threads: Some(n) }), ..Hardware::default() }
+    Hardware {
+        cpu: Some(CpuInfo {
+            model: None,
+            cores: None,
+            threads: Some(n),
+        }),
+        ..Hardware::default()
+    }
 }
 
 struct Fleet {
@@ -52,7 +71,11 @@ fn fleet(buses: &[(&str, u64)]) -> Fleet {
     );
     config.fleet.max_outstanding_services = 1;
     let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
-    Fleet { _dir: dir, clock, coordinator }
+    Fleet {
+        _dir: dir,
+        clock,
+        coordinator,
+    }
 }
 
 impl Fleet {
@@ -65,7 +88,10 @@ impl Fleet {
             "idempotency_key": key,
         }))
         .unwrap();
-        self.coordinator.submit(&alice(), &request).unwrap().ticket_id
+        self.coordinator
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id
     }
 
     fn state(&self, passenger: TicketId) -> PassengerState {
@@ -73,7 +99,11 @@ impl Fleet {
     }
 
     fn placed_on(&self, passenger: TicketId) -> Option<String> {
-        self.coordinator.status(&alice(), passenger).unwrap().trip.bus_id
+        self.coordinator
+            .status(&alice(), passenger)
+            .unwrap()
+            .trip
+            .bus_id
     }
 
     fn audited(&self, kind: &str) -> Vec<serde_json::Value> {
@@ -88,7 +118,8 @@ impl Fleet {
 
     async fn read_after_ten_seconds(&self, busy: u32) {
         self.clock.advance(10_000);
-        self.coordinator.report_load("mars", load(92, Some(busy), 700));
+        self.coordinator
+            .report_load("mars", load(92, Some(busy), 700));
         self.coordinator.reconcile().await.unwrap();
     }
 
@@ -101,7 +132,9 @@ impl Fleet {
 #[tokio::test]
 async fn a_throttled_but_mostly_idle_bus_takes_a_passenger() {
     let fleet = fleet(&[("mars", 27)]);
-    fleet.coordinator.report_load("mars", load(92, Some(29), 700));
+    fleet
+        .coordinator
+        .report_load("mars", load(92, Some(29), 700));
     let passenger = fleet.submit("a");
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Running);
@@ -111,14 +144,27 @@ async fn a_throttled_but_mostly_idle_bus_takes_a_passenger() {
 #[tokio::test]
 async fn a_bus_that_is_really_busy_is_held_back_with_both_numbers() {
     let fleet = fleet(&[("mars", 27)]);
-    fleet.coordinator.report_load("mars", load(92, Some(95), 700));
+    fleet
+        .coordinator
+        .report_load("mars", load(92, Some(95), 700));
     let passenger = fleet.submit("a");
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Queued);
     let buses = fleet.coordinator.buses().await.buses;
-    assert_eq!(buses[0].held_back.as_deref(), Some("cpu 95% busy, pressure 92%"));
-    let reason = fleet.coordinator.status(&alice(), passenger).unwrap().reason.unwrap_or_default();
-    assert!(reason.contains("held back") && reason.contains("95% busy"), "{reason}");
+    assert_eq!(
+        buses[0].held_back.as_deref(),
+        Some("cpu 95% busy, pressure 92%")
+    );
+    let reason = fleet
+        .coordinator
+        .status(&alice(), passenger)
+        .unwrap()
+        .reason
+        .unwrap_or_default();
+    assert!(
+        reason.contains("held back") && reason.contains("95% busy"),
+        "{reason}"
+    );
 }
 
 #[tokio::test]
@@ -139,15 +185,25 @@ async fn an_old_guard_with_a_load_over_the_thread_count_is_held_back() {
     let passenger = fleet.submit("a");
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Queued);
-    let held = fleet.coordinator.buses().await.buses[0].held_back.clone().unwrap_or_default();
-    assert!(held.contains("pressure 92%") && held.contains("28 threads"), "{held}");
+    let held = fleet.coordinator.buses().await.buses[0]
+        .held_back
+        .clone()
+        .unwrap_or_default();
+    assert!(
+        held.contains("pressure 92%") && held.contains("28 threads"),
+        "{held}"
+    );
 }
 
 #[tokio::test]
 async fn the_score_of_a_throttled_but_idle_bus_beats_a_truly_busy_one() {
     let fleet = fleet(&[("a-busy", 8), ("z-throttled", 8)]);
-    fleet.coordinator.report_load("a-busy", load(5, Some(70), 100));
-    fleet.coordinator.report_load("z-throttled", load(70, Some(10), 100));
+    fleet
+        .coordinator
+        .report_load("a-busy", load(5, Some(70), 100));
+    fleet
+        .coordinator
+        .report_load("z-throttled", load(70, Some(10), 100));
     let passenger = fleet.submit("a");
     fleet.tick().await;
     assert_eq!(fleet.placed_on(passenger).as_deref(), Some("z-throttled"));
@@ -166,7 +222,9 @@ async fn an_old_guards_cpu_pressure_does_not_lower_its_score() {
 #[tokio::test]
 async fn buses_and_the_queue_name_both_figures() {
     let fleet = fleet(&[("mars", 2)]);
-    fleet.coordinator.report_load("mars", load(92, Some(29), 700));
+    fleet
+        .coordinator
+        .report_load("mars", load(92, Some(29), 700));
     fleet.submit("running");
     fleet.tick().await;
     let head = fleet.submit("head");
@@ -183,7 +241,9 @@ async fn buses_and_the_queue_name_both_figures() {
 async fn the_start_and_end_of_a_hold_back_go_into_the_audit_once_each() {
     let fleet = fleet(&[("mars", 27)]);
     let entries = |kind: &str| fleet.audited(kind);
-    fleet.coordinator.report_load("mars", load(92, Some(95), 700));
+    fleet
+        .coordinator
+        .report_load("mars", load(92, Some(95), 700));
     fleet.tick().await;
     let started = entries("hold_back_start");
     assert_eq!(started.len(), 1, "{started:?}");
@@ -223,11 +283,15 @@ async fn a_reading_that_swings_around_the_limit_is_one_entry_pair_and_not_one_pe
 #[tokio::test]
 async fn a_held_passenger_is_not_journalled_again_for_every_new_reading() {
     let fleet = fleet(&[("mars", 27)]);
-    fleet.coordinator.report_load("mars", load(92, Some(95), 700));
+    fleet
+        .coordinator
+        .report_load("mars", load(92, Some(95), 700));
     fleet.submit("a");
     fleet.tick().await;
     let before = fleet.coordinator.journal_commits();
-    fleet.coordinator.report_load("mars", load(88, Some(97), 810));
+    fleet
+        .coordinator
+        .report_load("mars", load(88, Some(97), 810));
     fleet.tick().await;
     assert_eq!(fleet.coordinator.journal_commits(), before);
 }

@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
-use busfactory_depot_core::api::{GoneBus, FleetStatus, Spread, BusUse};
+use busfactory_depot_core::api::{BusUse, FleetStatus, GoneBus, Spread};
 use busfactory_depot_core::{
-    Arch, Availability, DepotError, PassengerState, Platform, ResourceRequest, BusInfo,
+    Arch, Availability, BusInfo, DepotError, PassengerState, Platform, ResourceRequest,
 };
 use rusqlite::{params, OptionalExtension};
 
@@ -45,9 +45,7 @@ impl Coordinator {
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
         let known: HashMap<String, bool> = {
-            let mut statement = tx
-                .prepare("SELECT id, gone FROM buses")
-                .map_err(internal)?;
+            let mut statement = tx.prepare("SELECT id, gone FROM buses").map_err(internal)?;
             let rows = statement
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
                 .map_err(internal)?;
@@ -85,7 +83,9 @@ impl Coordinator {
         for (id, gone) in &known {
             if !gone && !buses.iter().any(|w| &w.id == id) {
                 let hostname: String = tx
-                    .query_row("SELECT hostname FROM buses WHERE id = ?1", [id], |r| r.get(0))
+                    .query_row("SELECT hostname FROM buses WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })
                     .map_err(internal)?;
                 tracing::warn!(bus = %id, hostname = %hostname, "bus left the swarm");
                 tx.execute("UPDATE buses SET gone = 1 WHERE id = ?1", [id])
@@ -246,7 +246,12 @@ impl Coordinator {
              WHERE a.started_ms IS NOT NULL AND a.finished_ms IS NOT NULL AND a.finished_ms >= ?1",
         )?;
         let within = |all: &[(u64, u64)], from: u64| {
-            spread(all.iter().filter(|(_, at)| *at >= from).map(|(v, _)| *v).collect())
+            spread(
+                all.iter()
+                    .filter(|(_, at)| *at >= from)
+                    .map(|(v, _)| *v)
+                    .collect(),
+            )
         };
         let cancelled: u32 = db
             .query_row(

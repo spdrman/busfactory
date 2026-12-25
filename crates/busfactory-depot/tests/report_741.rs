@@ -2,22 +2,22 @@ use std::path::Path;
 
 use busfactory_depot::cli::{Action, DepotCli};
 use busfactory_depot::commands::run_with;
-use busfactory_depot::fleet_report::{build, collect, FlagKind, IdleReason, FleetReport};
+use busfactory_depot::fleet_report::{build, collect, FlagKind, FleetReport, IdleReason};
 use busfactory_depot_core::api::{
-    Reapable, REPORT_FIELDS, CacheChain, CacheCopy, CacheKeyInfo, CacheLeftover, CacheStatus, FleetStatus, QueueResponse,
-    Spread, BusUse, BusesResponse,
+    BusUse, BusesResponse, CacheChain, CacheCopy, CacheKeyInfo, CacheLeftover, CacheStatus,
+    FleetStatus, QueueResponse, Reapable, Spread, REPORT_FIELDS,
 };
+use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::io_attribution::IoTop;
-use busfactory_depot_core::slow_pass::SlowPass;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::bus::BusLoad;
-use busfactory_depot_core::{
-    Arch, Availability, ErrorCode, PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus, OomEvidence, OutcomeKind, Platform,
-    ResourceRequest, BusInfo,
-};
+use busfactory_depot_core::io_attribution::IoTop;
 use busfactory_depot_core::request::Alternative;
+use busfactory_depot_core::slow_pass::SlowPass;
+use busfactory_depot_core::{
+    Arch, Availability, BusInfo, ErrorCode, OomEvidence, OutcomeKind, PassengerOutcome,
+    PassengerRequest, PassengerState, PassengerStatus, Platform, ResourceRequest,
+};
 use clap::Parser;
 use serde_json::json;
 
@@ -96,11 +96,26 @@ async fn finished_on(host: &str, minutes_ago: u64) -> PassengerStatus {
 }
 
 async fn queued(arch: Arch) -> PassengerStatus {
-    passenger(Seen { arch, state: PassengerState::Queued, bus: None, created: NOW - MINUTE, started: None, finished: None }).await
+    passenger(Seen {
+        arch,
+        state: PassengerState::Queued,
+        bus: None,
+        created: NOW - MINUTE,
+        started: None,
+        finished: None,
+    })
+    .await
 }
 
 fn report(buses_: Vec<BusInfo>, passengers: &[PassengerStatus]) -> FleetReport {
-    build(NOW, &buses(buses_), &QueueResponse::default(), &FleetStatus::default(), None, passengers)
+    build(
+        NOW,
+        &buses(buses_),
+        &QueueResponse::default(),
+        &FleetStatus::default(),
+        None,
+        passengers,
+    )
 }
 
 fn flags(report: &FleetReport, kind: FlagKind) -> Vec<(Option<&str>, &str)> {
@@ -114,14 +129,35 @@ fn flags(report: &FleetReport, kind: FlagKind) -> Vec<(Option<&str>, &str)> {
 
 #[test]
 fn a_bus_shows_what_is_reserved_next_to_what_is_measured_741() {
-    let load = BusLoad { cpu_pct: 40, io_pct: 5, memory_pct: 10, load1_x100: 150, ..BusLoad::default() };
+    let load = BusLoad {
+        cpu_pct: 40,
+        io_pct: 5,
+        memory_pct: 10,
+        load1_x100: 150,
+        ..BusLoad::default()
+    };
     let report = report(vec![bus("mars", "amd64", Some((2, 4)), Some(load))], &[]);
     let bus = &report.buses[0];
     assert_eq!(bus.hostname, "mars");
     assert_eq!(bus.arch, "amd64");
-    assert_eq!(bus.capacity, ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 16 * GIB });
-    assert_eq!(bus.reserved, Some(ResourceRequest { nano_cpus: 2_000_000_000, memory_bytes: 4 * GIB }));
-    assert_eq!((bus.reserved_cpu_percent, bus.reserved_memory_percent), (Some(50), Some(25)));
+    assert_eq!(
+        bus.capacity,
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 16 * GIB
+        }
+    );
+    assert_eq!(
+        bus.reserved,
+        Some(ResourceRequest {
+            nano_cpus: 2_000_000_000,
+            memory_bytes: 4 * GIB
+        })
+    );
+    assert_eq!(
+        (bus.reserved_cpu_percent, bus.reserved_memory_percent),
+        (Some(50), Some(25))
+    );
     assert_eq!(bus.measured, Some(load));
 }
 
@@ -129,7 +165,14 @@ fn a_bus_shows_what_is_reserved_next_to_what_is_measured_741() {
 fn a_bus_that_reports_nothing_has_no_reserved_and_no_measured_741() {
     let report = report(vec![bus("mars", "amd64", None, None)], &[]);
     let bus = &report.buses[0];
-    assert_eq!((bus.reserved, bus.reserved_cpu_percent, bus.reserved_memory_percent), (None, None, None));
+    assert_eq!(
+        (
+            bus.reserved,
+            bus.reserved_cpu_percent,
+            bus.reserved_memory_percent
+        ),
+        (None, None, None)
+    );
     assert_eq!(bus.measured, None);
 }
 
@@ -145,18 +188,31 @@ fn what_binds_first_comes_from_the_fleet_status_741() {
         }],
         ..FleetStatus::default()
     };
-    let report = build(NOW, &buses(vec![bus("mars", "amd64", Some((1, 15)), None)]), &QueueResponse::default(), &fleet, None, &[]);
+    let report = build(
+        NOW,
+        &buses(vec![bus("mars", "amd64", Some((1, 15)), None)]),
+        &QueueResponse::default(),
+        &fleet,
+        None,
+        &[],
+    );
     assert_eq!(report.buses[0].binds_first.as_deref(), Some("memory"));
 }
 
 #[test]
 fn buses_come_out_sorted_by_hostname_so_two_reports_diff_cleanly_741() {
-    let list = vec![bus("mercury", "arm64", None, None), bus("mars", "amd64", None, None)];
+    let list = vec![
+        bus("mercury", "arm64", None, None),
+        bus("mars", "amd64", None, None),
+    ];
     let first = report(list.clone(), &[]);
     let hosts: Vec<&str> = first.buses.iter().map(|n| n.hostname.as_str()).collect();
     assert_eq!(hosts, ["mars", "mercury"]);
     let second = report(list.into_iter().rev().collect(), &[]);
-    assert_eq!(serde_json::to_string(&first).unwrap(), serde_json::to_string(&second).unwrap());
+    assert_eq!(
+        serde_json::to_string(&first).unwrap(),
+        serde_json::to_string(&second).unwrap()
+    );
 }
 
 #[test]
@@ -170,7 +226,14 @@ fn queue_waits_and_run_times_sit_side_by_side_741() {
         oldest_pending_age_ms: Some(12_345),
         ..FleetStatus::default()
     };
-    let report = build(NOW, &buses(vec![]), &QueueResponse::default(), &fleet, None, &[]);
+    let report = build(
+        NOW,
+        &buses(vec![]),
+        &QueueResponse::default(),
+        &fleet,
+        None,
+        &[],
+    );
     assert_eq!(report.waits.queue_wait_ms_hour, spread(1_000, 9_000));
     assert_eq!(report.waits.queue_wait_ms_day, spread(2_000, 8_000));
     assert_eq!(report.waits.run_time_ms_hour, spread(60_000, 90_000));
@@ -197,11 +260,39 @@ async fn passengers_are_counted_per_arch_over_fifteen_minutes_and_the_hour_741()
     ];
     let report = report(vec![], &passengers);
     let amd = &report.passengers["amd64"];
-    assert_eq!((amd.last_15m.submitted, amd.last_15m.started, amd.last_15m.finished), (1, 1, 1));
-    assert_eq!((amd.last_hour.submitted, amd.last_hour.started, amd.last_hour.finished), (3, 3, 3));
+    assert_eq!(
+        (
+            amd.last_15m.submitted,
+            amd.last_15m.started,
+            amd.last_15m.finished
+        ),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        (
+            amd.last_hour.submitted,
+            amd.last_hour.started,
+            amd.last_hour.finished
+        ),
+        (3, 3, 3)
+    );
     let arm = &report.passengers["arm64"];
-    assert_eq!((arm.last_15m.submitted, arm.last_15m.started, arm.last_15m.finished), (1, 1, 1));
-    assert_eq!((arm.last_hour.submitted, arm.last_hour.started, arm.last_hour.finished), (1, 1, 1));
+    assert_eq!(
+        (
+            arm.last_15m.submitted,
+            arm.last_15m.started,
+            arm.last_15m.finished
+        ),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        (
+            arm.last_hour.submitted,
+            arm.last_hour.started,
+            arm.last_hour.finished
+        ),
+        (1, 1, 1)
+    );
 }
 
 #[tokio::test]
@@ -215,21 +306,58 @@ async fn both_archs_are_always_in_the_document_and_running_and_queued_are_counte
         finished: None,
     })
     .await;
-    let report = report(vec![], &[running, queued(Arch::Arm64).await, queued(Arch::Arm64).await]);
-    assert_eq!(report.passengers.keys().collect::<Vec<_>>(), ["amd64", "arm64"]);
-    assert_eq!((report.passengers["arm64"].running_now, report.passengers["arm64"].queued_now), (1, 2));
-    assert_eq!((report.passengers["amd64"].running_now, report.passengers["amd64"].queued_now), (0, 0));
+    let report = report(
+        vec![],
+        &[
+            running,
+            queued(Arch::Arm64).await,
+            queued(Arch::Arm64).await,
+        ],
+    );
+    assert_eq!(
+        report.passengers.keys().collect::<Vec<_>>(),
+        ["amd64", "arm64"]
+    );
+    assert_eq!(
+        (
+            report.passengers["arm64"].running_now,
+            report.passengers["arm64"].queued_now
+        ),
+        (1, 2)
+    );
+    assert_eq!(
+        (
+            report.passengers["amd64"].running_now,
+            report.passengers["amd64"].queued_now
+        ),
+        (0, 0)
+    );
 }
 
 #[tokio::test]
 async fn an_idle_bus_beside_a_memory_bound_one_is_flagged_741() {
-    let list = vec![bus("mars", "amd64", Some((0, 0)), None), bus("mercury", "amd64", Some((1, 15)), None)];
+    let list = vec![
+        bus("mars", "amd64", Some((0, 0)), None),
+        bus("mercury", "amd64", Some((1, 15)), None),
+    ];
     let report = report(list, &[finished_on("mars", 40).await]);
     let found = flags(&report, FlagKind::IdleBus);
     assert_eq!(found.len(), 1, "{:?}", report.flags);
     assert_eq!(found[0].0, Some("mars"));
-    assert!(found[0].1.contains("mercury") && found[0].1.contains("memory"), "{}", found[0].1);
-    assert_eq!(report.buses.iter().find(|n| n.hostname == "mars").unwrap().idle_ms, Some(40 * MINUTE));
+    assert!(
+        found[0].1.contains("mercury") && found[0].1.contains("memory"),
+        "{}",
+        found[0].1
+    );
+    assert_eq!(
+        report
+            .buses
+            .iter()
+            .find(|n| n.hostname == "mars")
+            .unwrap()
+            .idle_ms,
+        Some(40 * MINUTE)
+    );
 }
 
 #[tokio::test]
@@ -260,39 +388,68 @@ fn idle_message(report: &FleetReport, bus: &str) -> String {
 }
 
 #[tokio::test]
-async fn passengers_waiting_for_another_arch_flag_an_idle_bus_and_say_no_passenger_of_its_arch_waits_741() {
+async fn passengers_waiting_for_another_arch_flag_an_idle_bus_and_say_no_passenger_of_its_arch_waits_741(
+) {
     let list = vec![bus("mars", "amd64", Some((0, 0)), None)];
     let report = report(list, &[queued(Arch::Arm64).await]);
-    assert_eq!(idle_reasons(&report, "mars"), [IdleReason::OtherArchBackedUp]);
+    assert_eq!(
+        idle_reasons(&report, "mars"),
+        [IdleReason::OtherArchBackedUp]
+    );
     let message = idle_message(&report, "mars");
     assert!(message.contains("no amd64 passenger"), "{message}");
 }
 
 #[tokio::test]
 async fn a_bus_idle_beside_a_memory_bound_bus_of_another_arch_is_flagged_741() {
-    let list = vec![bus("mars", "amd64", Some((0, 0)), None), bus("mercury", "arm64", Some((1, 15)), None)];
+    let list = vec![
+        bus("mars", "amd64", Some((0, 0)), None),
+        bus("mercury", "arm64", Some((1, 15)), None),
+    ];
     let report = report(list, &[]);
-    assert_eq!(idle_reasons(&report, "mars"), [IdleReason::MemoryBoundElsewhere]);
+    assert_eq!(
+        idle_reasons(&report, "mars"),
+        [IdleReason::MemoryBoundElsewhere]
+    );
     let message = idle_message(&report, "mars");
-    assert!(message.contains("mercury") && message.contains("memory"), "{message}");
+    assert!(
+        message.contains("mercury") && message.contains("memory"),
+        "{message}"
+    );
 }
 
 #[tokio::test]
 async fn a_passenger_that_fits_the_idle_bus_and_is_not_placed_is_its_own_reason_741() {
     let list = vec![bus("mars", "amd64", Some((0, 0)), None)];
     let report = report(list, &[queued(Arch::Amd64).await]);
-    assert_eq!(idle_reasons(&report, "mars"), [IdleReason::FitsHereNotPlaced]);
+    assert_eq!(
+        idle_reasons(&report, "mars"),
+        [IdleReason::FitsHereNotPlaced]
+    );
     let message = idle_message(&report, "mars");
-    assert!(message.contains("not placed") && !message.contains("no amd64 passenger"), "{message}");
+    assert!(
+        message.contains("not placed") && !message.contains("no amd64 passenger"),
+        "{message}"
+    );
 }
 
 #[tokio::test]
 async fn every_reason_that_holds_is_named_741() {
-    let list = vec![bus("mars", "amd64", Some((0, 0)), None), bus("mercury", "arm64", Some((1, 15)), None)];
-    let report = report(list, &[queued(Arch::Amd64).await, queued(Arch::Arm64).await]);
+    let list = vec![
+        bus("mars", "amd64", Some((0, 0)), None),
+        bus("mercury", "arm64", Some((1, 15)), None),
+    ];
+    let report = report(
+        list,
+        &[queued(Arch::Amd64).await, queued(Arch::Arm64).await],
+    );
     assert_eq!(
         idle_reasons(&report, "mars"),
-        [IdleReason::MemoryBoundElsewhere, IdleReason::FitsHereNotPlaced, IdleReason::OtherArchBackedUp]
+        [
+            IdleReason::MemoryBoundElsewhere,
+            IdleReason::FitsHereNotPlaced,
+            IdleReason::OtherArchBackedUp
+        ]
     );
     let message = idle_message(&report, "mars");
     assert!(!message.contains("no amd64 passenger"), "{message}");
@@ -309,9 +466,18 @@ async fn a_passenger_too_big_for_the_idle_bus_does_not_count_as_fitting_741() {
 
 #[test]
 fn the_flag_reasons_travel_as_snake_case_names_741() {
-    assert_eq!(serde_json::to_value(IdleReason::FitsHereNotPlaced).unwrap(), "fits_here_not_placed");
-    assert_eq!(serde_json::to_value(IdleReason::OtherArchBackedUp).unwrap(), "other_arch_backed_up");
-    assert_eq!(serde_json::to_value(IdleReason::MemoryBoundElsewhere).unwrap(), "memory_bound_elsewhere");
+    assert_eq!(
+        serde_json::to_value(IdleReason::FitsHereNotPlaced).unwrap(),
+        "fits_here_not_placed"
+    );
+    assert_eq!(
+        serde_json::to_value(IdleReason::OtherArchBackedUp).unwrap(),
+        "other_arch_backed_up"
+    );
+    assert_eq!(
+        serde_json::to_value(IdleReason::MemoryBoundElsewhere).unwrap(),
+        "memory_bound_elsewhere"
+    );
 }
 
 fn current() -> FleetStatus {
@@ -324,15 +490,31 @@ fn current() -> FleetStatus {
 #[test]
 fn a_coordinator_too_old_to_send_the_new_fields_lists_each_as_unavailable_741() {
     let report = report(vec![bus("mars", "amd64", None, None)], &[]);
-    assert_eq!(report.unavailable.len(), REPORT_FIELDS.len(), "{:?}", report.unavailable);
+    assert_eq!(
+        report.unavailable.len(),
+        REPORT_FIELDS.len(),
+        "{:?}",
+        report.unavailable
+    );
     for field in REPORT_FIELDS {
-        assert!(report.unavailable.iter().any(|u| u.contains(field)), "{field}: {:?}", report.unavailable);
+        assert!(
+            report.unavailable.iter().any(|u| u.contains(field)),
+            "{field}: {:?}",
+            report.unavailable
+        );
     }
 }
 
 #[test]
 fn a_current_coordinator_with_nothing_to_say_has_nothing_unavailable_741() {
-    let report = build(NOW, &buses(vec![bus("mars", "amd64", None, None)]), &QueueResponse::default(), &current(), None, &[]);
+    let report = build(
+        NOW,
+        &buses(vec![bus("mars", "amd64", None, None)]),
+        &QueueResponse::default(),
+        &current(),
+        None,
+        &[],
+    );
     assert!(report.unavailable.is_empty(), "{:?}", report.unavailable);
     assert_eq!(report.passes.slow_pass, None);
     assert!(report.leftovers.reapable.is_empty());
@@ -341,28 +523,64 @@ fn a_current_coordinator_with_nothing_to_say_has_nothing_unavailable_741() {
 
 #[test]
 fn the_slow_pass_breakdown_rides_in_the_passes_section_741() {
-    let slow = SlowPass { duration_ms: 9_000, slowest_phase: Some("place".into()), slowest_phase_ms: Some(7_000), lock_ms: 3, ..SlowPass::default() };
-    let queue = QueueResponse { slow_pass: Some(slow.clone()), ..QueueResponse::default() };
+    let slow = SlowPass {
+        duration_ms: 9_000,
+        slowest_phase: Some("place".into()),
+        slowest_phase_ms: Some(7_000),
+        lock_ms: 3,
+        ..SlowPass::default()
+    };
+    let queue = QueueResponse {
+        slow_pass: Some(slow.clone()),
+        ..QueueResponse::default()
+    };
     let report = build(NOW, &buses(vec![]), &queue, &current(), None, &[]);
     assert_eq!(report.passes.slow_pass, Some(slow));
 }
 
 #[test]
 fn io_top_sits_on_its_bus_by_id_741() {
-    let top = IoTop { read_bytes_per_s: 1, write_bytes_per_s: 2, users: None };
-    let mut reply = buses(vec![bus("mars", "amd64", None, None), bus("mercury", "arm64", None, None)]);
+    let top = IoTop {
+        read_bytes_per_s: 1,
+        write_bytes_per_s: 2,
+        users: None,
+    };
+    let mut reply = buses(vec![
+        bus("mars", "amd64", None, None),
+        bus("mercury", "arm64", None, None),
+    ]);
     reply.io_top.insert("id-mars".into(), top.clone());
-    let report = build(NOW, &reply, &QueueResponse::default(), &current(), None, &[]);
+    let report = build(
+        NOW,
+        &reply,
+        &QueueResponse::default(),
+        &current(),
+        None,
+        &[],
+    );
     assert_eq!(report.buses[0].io_top, Some(top));
     assert_eq!(report.buses[1].io_top, None);
 }
 
 #[test]
 fn reapable_containers_are_listed_with_the_leftovers_741() {
-    let item = Reapable { bus: "mars".into(), id: "c1".into(), name: "depot-x".into(), trip: "a".into(), bytes: 10 };
+    let item = Reapable {
+        bus: "mars".into(),
+        id: "c1".into(),
+        name: "depot-x".into(),
+        trip: "a".into(),
+        bytes: 10,
+    };
     let mut reply = buses(vec![]);
     reply.reapable = vec![item.clone()];
-    let report = build(NOW, &reply, &QueueResponse::default(), &current(), None, &[]);
+    let report = build(
+        NOW,
+        &reply,
+        &QueueResponse::default(),
+        &current(),
+        None,
+        &[],
+    );
     assert_eq!(report.leftovers.reapable, [item]);
 }
 
@@ -377,23 +595,57 @@ async fn the_anon_peak_is_set_against_the_seat_reservation_per_bus_741() {
     let mut elsewhere = finished_on("mercury", 5).await;
     elsewhere.trip.peak_anon_bytes = Some(GIB);
     let none = finished_on("mars", 7).await;
-    let list = vec![bus("mars", "amd64", None, None), bus("mercury", "amd64", None, None)];
-    let report = build(NOW, &buses(list), &QueueResponse::default(), &current(), None, &[half, full, old, elsewhere, none]);
+    let list = vec![
+        bus("mars", "amd64", None, None),
+        bus("mercury", "amd64", None, None),
+    ];
+    let report = build(
+        NOW,
+        &buses(list),
+        &QueueResponse::default(),
+        &current(),
+        None,
+        &[half, full, old, elsewhere, none],
+    );
     let mars = report.buses.iter().find(|n| n.hostname == "mars").unwrap();
-    assert_eq!(mars.anon_peak_percent_of_reserved_hour, Spread { count: 2, p50: 50, p95: 100 });
-    let mercury = report.buses.iter().find(|n| n.hostname == "mercury").unwrap();
-    assert_eq!(mercury.anon_peak_percent_of_reserved_hour, Spread { count: 1, p50: 100, p95: 100 });
+    assert_eq!(
+        mars.anon_peak_percent_of_reserved_hour,
+        Spread {
+            count: 2,
+            p50: 50,
+            p95: 100
+        }
+    );
+    let mercury = report
+        .buses
+        .iter()
+        .find(|n| n.hostname == "mercury")
+        .unwrap();
+    assert_eq!(
+        mercury.anon_peak_percent_of_reserved_hour,
+        Spread {
+            count: 1,
+            p50: 100,
+            p95: 100
+        }
+    );
 }
 
 #[tokio::test]
 async fn an_idle_bus_in_a_quiet_fleet_is_not_a_problem_741() {
-    let list = vec![bus("mars", "amd64", Some((0, 0)), None), bus("mercury", "amd64", Some((1, 4)), None)];
+    let list = vec![
+        bus("mars", "amd64", Some((0, 0)), None),
+        bus("mercury", "amd64", Some((1, 4)), None),
+    ];
     assert!(flags(&report(list, &[]), FlagKind::IdleBus).is_empty());
 }
 
 #[tokio::test]
 async fn a_bus_idle_for_less_than_thirty_minutes_is_not_flagged_741() {
-    let list = vec![bus("mars", "amd64", Some((0, 0)), None), bus("mercury", "amd64", Some((1, 15)), None)];
+    let list = vec![
+        bus("mars", "amd64", Some((0, 0)), None),
+        bus("mercury", "amd64", Some((1, 15)), None),
+    ];
     let report = report(list, &[finished_on("mars", 29).await]);
     assert!(flags(&report, FlagKind::IdleBus).is_empty());
 }
@@ -409,7 +661,10 @@ async fn a_bus_with_a_running_passenger_is_not_idle_741() {
         finished: None,
     })
     .await;
-    let list = vec![bus("mars", "amd64", None, None), bus("mercury", "amd64", Some((1, 15)), None)];
+    let list = vec![
+        bus("mars", "amd64", None, None),
+        bus("mercury", "amd64", Some((1, 15)), None),
+    ];
     let report = report(list, &[running]);
     assert!(flags(&report, FlagKind::IdleBus).is_empty());
     let mars = report.buses.iter().find(|n| n.hostname == "mars").unwrap();
@@ -432,10 +687,21 @@ fn a_long_cache_chain_is_flagged_and_a_short_one_is_not_741() {
         oldest_wait_ms,
     };
     let queue = QueueResponse {
-        cache_chains: vec![chain("pr-7", 3, MINUTE), chain("pr-8", 2, MINUTE), chain("pr-9", 1, 11 * MINUTE)],
+        cache_chains: vec![
+            chain("pr-7", 3, MINUTE),
+            chain("pr-8", 2, MINUTE),
+            chain("pr-9", 1, 11 * MINUTE),
+        ],
         ..QueueResponse::default()
     };
-    let report = build(NOW, &buses(vec![]), &queue, &FleetStatus::default(), None, &[]);
+    let report = build(
+        NOW,
+        &buses(vec![]),
+        &queue,
+        &FleetStatus::default(),
+        None,
+        &[],
+    );
     let keys: Vec<Option<&str>> = report
         .flags
         .iter()
@@ -452,17 +718,30 @@ async fn leftovers_name_the_cache_volumes_and_the_containers_741() {
     stuck.trip.leftover_note = Some("the container did not stop".into());
     let cache = CacheStatus {
         keys: vec![],
-        leftovers: vec![CacheLeftover { bus: "mars".into(), volume: "depot-keep-x".into() }],
+        leftovers: vec![CacheLeftover {
+            bus: "mars".into(),
+            volume: "depot-keep-x".into(),
+        }],
         over_budget: vec![],
         idle_days: 7,
         max_bytes_per_bus: 0,
         engine_buses: None,
     };
-    let report = build(NOW, &buses(vec![]), &QueueResponse::default(), &FleetStatus::default(), Some(&cache), &[stuck.clone(), finished_on("mars", 6).await]);
+    let report = build(
+        NOW,
+        &buses(vec![]),
+        &QueueResponse::default(),
+        &FleetStatus::default(),
+        Some(&cache),
+        &[stuck.clone(), finished_on("mars", 6).await],
+    );
     assert_eq!(report.leftovers.cache_volumes, cache.leftovers);
     assert_eq!(report.leftovers.containers.len(), 1);
     assert_eq!(report.leftovers.containers[0].passenger, stuck.id);
-    assert_eq!(report.leftovers.containers[0].note, "the container did not stop");
+    assert_eq!(
+        report.leftovers.containers[0].note,
+        "the container did not stop"
+    );
 }
 
 #[test]
@@ -478,7 +757,13 @@ fn pending_removals_count_stuck_containers_and_cache_keys_being_destroyed_741() 
         last_used_ms: 1,
         busy: false,
         destroy_started_ms: destroying,
-        copies: vec![CacheCopy { bus: "mars".into(), volume: format!("v-{name}"), bytes: 1, doomed: destroying.is_some(), last_used_ms: 1 }],
+        copies: vec![CacheCopy {
+            bus: "mars".into(),
+            volume: format!("v-{name}"),
+            bytes: 1,
+            doomed: destroying.is_some(),
+            last_used_ms: 1,
+        }],
     };
     let cache = CacheStatus {
         keys: vec![key("stays", None), key("goes", Some(NOW - 5 * MINUTE))],
@@ -488,18 +773,34 @@ fn pending_removals_count_stuck_containers_and_cache_keys_being_destroyed_741() 
         max_bytes_per_bus: 0,
         engine_buses: None,
     };
-    let fleet = FleetStatus { stuck_removals: 2, ..FleetStatus::default() };
-    let report = build(NOW, &buses(vec![]), &QueueResponse::default(), &fleet, Some(&cache), &[]);
+    let fleet = FleetStatus {
+        stuck_removals: 2,
+        ..FleetStatus::default()
+    };
+    let report = build(
+        NOW,
+        &buses(vec![]),
+        &QueueResponse::default(),
+        &fleet,
+        Some(&cache),
+        &[],
+    );
     assert_eq!(report.pending_removals.stuck_container_removals_now, 2);
     assert_eq!(report.pending_removals.cache_keys.len(), 1);
     assert_eq!(report.pending_removals.cache_keys[0].key, "goes");
-    assert_eq!(report.pending_removals.cache_keys[0].started_ms, Some(NOW - 5 * MINUTE));
+    assert_eq!(
+        report.pending_removals.cache_keys[0].started_ms,
+        Some(NOW - 5 * MINUTE)
+    );
     assert_eq!(report.pending_removals.cache_keys[0].buses, ["mars"]);
 }
 
 #[test]
 fn slow_passes_the_hold_and_the_last_pass_are_carried_over_741() {
-    let fleet = FleetStatus { pass_duration_ms: Some(812), ..FleetStatus::default() };
+    let fleet = FleetStatus {
+        pass_duration_ms: Some(812),
+        ..FleetStatus::default()
+    };
     let queue = QueueResponse {
         slow_passes: Some("reconcile passes have been over budget".into()),
         held: Some("held: control plane degraded".into()),
@@ -507,8 +808,14 @@ fn slow_passes_the_hold_and_the_last_pass_are_carried_over_741() {
     };
     let report = build(NOW, &buses(vec![]), &queue, &fleet, None, &[]);
     assert_eq!(report.passes.last_ms, Some(812));
-    assert_eq!(report.passes.slow.as_deref(), Some("reconcile passes have been over budget"));
-    assert_eq!(report.passes.held.as_deref(), Some("held: control plane degraded"));
+    assert_eq!(
+        report.passes.slow.as_deref(),
+        Some("reconcile passes have been over budget")
+    );
+    assert_eq!(
+        report.passes.held.as_deref(),
+        Some("held: control plane degraded")
+    );
 }
 
 #[test]
@@ -516,7 +823,17 @@ fn the_document_carries_a_schema_number_and_the_time_it_was_taken_741() {
     let value = serde_json::to_value(report(vec![], &[])).unwrap();
     assert_eq!(value["schema"], 1);
     assert_eq!(value["observed_at_ms"], NOW);
-    for section in ["buses", "passes", "queue", "waits", "leftovers", "pending_removals", "passengers", "flags", "unavailable"] {
+    for section in [
+        "buses",
+        "passes",
+        "queue",
+        "waits",
+        "leftovers",
+        "pending_removals",
+        "passengers",
+        "flags",
+        "unavailable",
+    ] {
         assert!(value.get(section).is_some(), "missing {section}");
     }
 }
@@ -550,14 +867,21 @@ async fn an_unreachable_coordinator_is_an_error_not_an_empty_report_741() {
 }
 
 fn run(fake: &FakeClient, args: &[&str]) -> u8 {
-    let cli = DepotCli::try_parse_from(["depot"].into_iter().chain(args.iter().copied())).unwrap_or_else(|e| panic!("{e}"));
+    let cli = DepotCli::try_parse_from(["depot"].into_iter().chain(args.iter().copied()))
+        .unwrap_or_else(|e| panic!("{e}"));
     let action: Action = cli.action.unwrap();
     let sessions = tempfile::tempdir().unwrap();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
-        .block_on(run_with(action, &DepotConfig::default(), fake, true, Path::new(sessions.path())))
+        .block_on(run_with(
+            action,
+            &DepotConfig::default(),
+            fake,
+            true,
+            Path::new(sessions.path()),
+        ))
 }
 
 #[test]
@@ -570,14 +894,25 @@ fn the_report_command_exists_and_succeeds_741() {
 fn the_report_command_fails_with_the_transport_code_when_the_fleet_is_down_741() {
     let fake = FakeClient::default();
     fake.set_unavailable(true);
-    assert_eq!(run(&fake, &["report"]), busfactory_depot_core::outcome::exit::TRANSPORT);
+    assert_eq!(
+        run(&fake, &["report"]),
+        busfactory_depot_core::outcome::exit::TRANSPORT
+    );
 }
 
 #[test]
 fn the_report_lines_lead_with_the_flags_741() {
-    let list = vec![bus("mars", "amd64", Some((0, 0)), None), bus("mercury", "amd64", Some((1, 15)), None)];
+    let list = vec![
+        bus("mars", "amd64", Some((0, 0)), None),
+        bus("mercury", "amd64", Some((1, 15)), None),
+    ];
     let lines = report(list, &[]).lines();
-    assert!(lines.iter().any(|l| l.contains("mars") && l.contains("idle")), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("mars") && l.contains("idle")),
+        "{lines:?}"
+    );
 }
 
 fn kept_for(mut bus: BusInfo, label: &str) -> BusInfo {
@@ -589,7 +924,10 @@ fn kept_for(mut bus: BusInfo, label: &str) -> BusInfo {
 fn portable(mut passenger: PassengerStatus) -> PassengerStatus {
     passenger.request.alternatives = [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]
         .into_iter()
-        .map(|(image, arch)| Alternative { image: image.into(), platform: Platform { arch } })
+        .map(|(image, arch)| Alternative {
+            image: image.into(),
+            platform: Platform { arch },
+        })
         .collect();
     passenger
 }
@@ -604,19 +942,33 @@ async fn a_bus_set_aside_on_purpose_is_never_flagged_741() {
     manager.hosts_coordinator = true;
     for aside in [kept_for(idle(), "bench"), paused, manager] {
         let list = vec![bus("mars", "amd64", Some((1, 15)), None), aside];
-        let passengers = [queued(Arch::Amd64).await, queued(Arch::Arm64).await, portable(queued(Arch::Amd64).await)];
+        let passengers = [
+            queued(Arch::Amd64).await,
+            queued(Arch::Arm64).await,
+            portable(queued(Arch::Amd64).await),
+        ];
         let report = report(list, &passengers);
-        assert!(idle_reasons(&report, "mercury").is_empty(), "{:?}", report.flags);
+        assert!(
+            idle_reasons(&report, "mercury").is_empty(),
+            "{:?}",
+            report.flags
+        );
     }
 }
 
 #[tokio::test]
 async fn an_exclusive_bus_is_flagged_only_for_a_passenger_that_asks_for_its_label_741() {
-    let list = vec![kept_for(bus("mercury", "arm64", Some((0, 0)), None), "bench")];
+    let list = vec![kept_for(
+        bus("mercury", "arm64", Some((0, 0)), None),
+        "bench",
+    )];
     let mut bench = queued(Arch::Arm64).await;
     bench.request.requires = vec!["bench".into()];
     let report = report(list, &[bench, queued(Arch::Amd64).await]);
-    assert_eq!(idle_reasons(&report, "mercury"), [IdleReason::FitsHereNotPlaced]);
+    assert_eq!(
+        idle_reasons(&report, "mercury"),
+        [IdleReason::FitsHereNotPlaced]
+    );
 }
 
 #[tokio::test]
@@ -636,7 +988,10 @@ async fn a_passenger_the_bus_can_never_take_does_not_count_as_fitting_741() {
     labelled.request.requires = vec!["gpu".into()];
     let mut cards = queued(Arch::Amd64).await;
     cards.request.gpus = 1;
-    let report = report(vec![bus("mars", "amd64", Some((0, 0)), None)], &[labelled, cards]);
+    let report = report(
+        vec![bus("mars", "amd64", Some((0, 0)), None)],
+        &[labelled, cards],
+    );
     assert!(report.flags.is_empty(), "{:?}", report.flags);
 }
 
@@ -645,7 +1000,11 @@ async fn a_portable_passenger_fits_an_idle_bus_of_either_arch_741() {
     for arch in ["amd64", "arm64"] {
         let list = vec![bus("idle", arch, Some((0, 0)), None)];
         let report = report(list, &[portable(queued(Arch::Amd64).await)]);
-        assert_eq!(idle_reasons(&report, "idle"), [IdleReason::FitsHereNotPlaced], "{arch}");
+        assert_eq!(
+            idle_reasons(&report, "idle"),
+            [IdleReason::FitsHereNotPlaced],
+            "{arch}"
+        );
     }
 }
 
@@ -654,7 +1013,13 @@ async fn a_queued_portable_passenger_is_counted_as_any_until_it_is_placed_741() 
     let mut placed = portable(queued(Arch::Arm64).await);
     placed.state = PassengerState::Running;
     let report = report(vec![], &[portable(queued(Arch::Amd64).await), placed]);
-    assert_eq!((report.passengers["any"].queued_now, report.passengers["amd64"].queued_now), (1, 0));
+    assert_eq!(
+        (
+            report.passengers["any"].queued_now,
+            report.passengers["amd64"].queued_now
+        ),
+        (1, 0)
+    );
     assert_eq!(report.passengers["arm64"].running_now, 1);
 }
 
@@ -662,10 +1027,16 @@ async fn a_queued_portable_passenger_is_counted_as_any_until_it_is_placed_741() 
 async fn a_passenger_behind_its_cache_key_or_only_just_queued_is_not_a_placement_problem_741() {
     let mut behind = queued(Arch::Amd64).await;
     behind.request.cache_key = Some("pr-7".into());
-    behind.reason = Some(format!("waits for passenger {} on cache key pr-7; submit without the key to run now", behind.id));
+    behind.reason = Some(format!(
+        "waits for passenger {} on cache key pr-7; submit without the key to run now",
+        behind.id
+    ));
     let mut fresh = queued(Arch::Amd64).await;
     fresh.trip.created_at_ms = NOW - 2_000;
-    let list = vec![bus("mars", "amd64", Some((0, 0)), None), bus("mercury", "arm64", Some((0, 0)), None)];
+    let list = vec![
+        bus("mars", "amd64", Some((0, 0)), None),
+        bus("mercury", "arm64", Some((0, 0)), None),
+    ];
     let report = report(list, &[behind, fresh]);
     assert!(report.flags.is_empty(), "{:?}", report.flags);
 }
@@ -674,9 +1045,18 @@ async fn a_passenger_behind_its_cache_key_or_only_just_queued_is_not_a_placement
 async fn the_message_does_not_deny_a_passenger_that_waits_behind_its_cache_key_741() {
     let mut behind = queued(Arch::Amd64).await;
     behind.request.cache_key = Some("pr-7".into());
-    behind.reason = Some(format!("waits for passenger {} on cache key pr-7; submit without the key to run now", behind.id));
-    let report = report(vec![bus("mars", "amd64", Some((0, 0)), None)], &[behind, queued(Arch::Arm64).await]);
-    assert_eq!(idle_reasons(&report, "mars"), [IdleReason::OtherArchBackedUp]);
+    behind.reason = Some(format!(
+        "waits for passenger {} on cache key pr-7; submit without the key to run now",
+        behind.id
+    ));
+    let report = report(
+        vec![bus("mars", "amd64", Some((0, 0)), None)],
+        &[behind, queued(Arch::Arm64).await],
+    );
+    assert_eq!(
+        idle_reasons(&report, "mars"),
+        [IdleReason::OtherArchBackedUp]
+    );
     let message = idle_message(&report, "mars");
     assert!(!message.contains("no amd64 passenger"), "{message}");
 }
@@ -696,9 +1076,24 @@ async fn the_peak_follows_the_reserve_and_a_killed_run_counts_by_its_memory_peak
         message: None,
         oom: OomEvidence::Proven,
     });
-    let report = report(vec![bus("mars", "amd64", None, None), bus("mercury", "amd64", None, None)], &[lean, killed]);
+    let report = report(
+        vec![
+            bus("mars", "amd64", None, None),
+            bus("mercury", "amd64", None, None),
+        ],
+        &[lean, killed],
+    );
     for bus in &report.buses {
-        assert_eq!(bus.anon_peak_percent_of_reserved_hour, Spread { count: 1, p50: 100, p95: 100 }, "{}", bus.hostname);
+        assert_eq!(
+            bus.anon_peak_percent_of_reserved_hour,
+            Spread {
+                count: 1,
+                p50: 100,
+                p95: 100
+            },
+            "{}",
+            bus.hostname
+        );
     }
 }
 
@@ -720,15 +1115,35 @@ async fn busy_fleet() -> FakeClient {
 
 #[tokio::test]
 async fn one_source_that_fails_is_named_and_the_rest_of_the_report_stays_741() {
-    for (call, section) in [("buses", "buses"), ("queue", "queue"), ("status", "status"), ("list", "passengers"), ("cache", "cache")] {
+    for (call, section) in [
+        ("buses", "buses"),
+        ("queue", "queue"),
+        ("status", "status"),
+        ("list", "passengers"),
+        ("cache", "cache"),
+    ] {
         let client = busy_fleet().await;
         client.refuse(call, ErrorCode::Internal);
-        let report = collect(&client).await.unwrap_or_else(|e| panic!("{call}: {e}"));
-        assert!(report.unavailable.iter().any(|u| u.starts_with(section)), "{call}: {:?}", report.unavailable);
-        assert!(!report.unavailable.iter().any(|u| u.contains("too old")), "{call}: {:?}", report.unavailable);
+        let report = collect(&client)
+            .await
+            .unwrap_or_else(|e| panic!("{call}: {e}"));
+        assert!(
+            report.unavailable.iter().any(|u| u.starts_with(section)),
+            "{call}: {:?}",
+            report.unavailable
+        );
+        assert!(
+            !report.unavailable.iter().any(|u| u.contains("too old")),
+            "{call}: {:?}",
+            report.unavailable
+        );
         assert_eq!(report.buses.len(), usize::from(call != "buses"), "{call}");
         assert_eq!(report.queue.queued, u32::from(call != "queue"), "{call}");
-        assert_eq!(report.passengers["amd64"].queued_now, u32::from(call != "list"), "{call}");
+        assert_eq!(
+            report.passengers["amd64"].queued_now,
+            u32::from(call != "list"),
+            "{call}"
+        );
         assert!(report.observed_at_ms > 0, "{call}");
     }
 }
@@ -736,7 +1151,10 @@ async fn one_source_that_fails_is_named_and_the_rest_of_the_report_stays_741() {
 #[tokio::test]
 async fn a_bus_is_not_judged_idle_when_the_passengers_could_not_be_read_741() {
     let client = busy_fleet().await;
-    client.set_buses(vec![bus("mars", "amd64", Some((0, 0)), None), bus("mercury", "amd64", Some((1, 15)), None)]);
+    client.set_buses(vec![
+        bus("mars", "amd64", Some((0, 0)), None),
+        bus("mercury", "amd64", Some((1, 15)), None),
+    ]);
     client.refuse("list", ErrorCode::Internal);
     let report = collect(&client).await.unwrap();
     assert!(report.flags.is_empty(), "{:?}", report.flags);
@@ -748,7 +1166,14 @@ async fn a_caller_who_sees_only_their_own_passengers_is_told_so_and_gets_no_idle
     let client = busy_fleet().await;
     client.refuse("status", ErrorCode::PermissionDenied);
     let report = collect(&client).await.unwrap();
-    assert!(report.unavailable.iter().any(|u| u.starts_with("passengers: only your own")), "{:?}", report.unavailable);
+    assert!(
+        report
+            .unavailable
+            .iter()
+            .any(|u| u.starts_with("passengers: only your own")),
+        "{:?}",
+        report.unavailable
+    );
     assert!(report.flags.is_empty(), "{:?}", report.flags);
     assert_eq!(report.passengers["amd64"].queued_now, 1);
 }

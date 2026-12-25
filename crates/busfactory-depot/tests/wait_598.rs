@@ -1,4 +1,3 @@
-
 #[path = "common/runner_rig.rs"]
 mod rig;
 
@@ -7,25 +6,30 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use clap::Parser;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::cli::{Action, DepotCli, PassengerArgs};
 use busfactory_depot::commands::run_with;
 use busfactory_depot_core::api::{
-    ParcelList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, QueueResponse,
-    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, BusesResponse,
+    BusesResponse, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, ParcelList,
+    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
 };
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::luggage::LuggageManifest;
+use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{
-    DepotError, ErrorCode, TicketId, PassengerOutcome, PassengerState, PassengerStatus, OomEvidence, OutcomeKind,
+    DepotError, ErrorCode, OomEvidence, OutcomeKind, PassengerOutcome, PassengerState,
+    PassengerStatus, TicketId,
 };
+use clap::Parser;
 use rig::{chunk, operator, request, rig, Rig};
 
-async fn settles_within<T>(what: &str, seconds: u64, future: impl std::future::Future<Output = T>) -> T {
+async fn settles_within<T>(
+    what: &str,
+    seconds: u64,
+    future: impl std::future::Future<Output = T>,
+) -> T {
     tokio::time::timeout(Duration::from_secs(seconds), future)
         .await
         .unwrap_or_else(|_| panic!("{what} did not return in {seconds}s"))
@@ -45,10 +49,17 @@ async fn j598_a_change_wait_returns_when_output_arrives_and_the_passenger_has_no
     let a = rig.start(request("a", &[])).await;
     let coordinator = rig.coordinator.clone();
     let passenger = a.passenger;
-    let waiter = tokio::spawn(async move { coordinator.wait_change(&operator(), passenger, 20_000).await });
+    let waiter = tokio::spawn(async move {
+        coordinator
+            .wait_change(&operator(), passenger, 20_000)
+            .await
+    });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.logs(&a, &[chunk(1, "hello\n")]).await;
-    let woke = settles_within("wait_change", 5, waiter).await.unwrap().unwrap();
+    let woke = settles_within("wait_change", 5, waiter)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(!woke.terminal);
     assert_eq!(woke.passenger.state, PassengerState::Running);
 }
@@ -63,11 +74,18 @@ async fn j598_a_change_wait_returns_when_the_passenger_moves_on() {
         .ticket_id;
     assert_eq!(rig.state(passenger), PassengerState::Queued);
     let coordinator = rig.coordinator.clone();
-    let waiter = tokio::spawn(async move { coordinator.wait_change(&operator(), passenger, 20_000).await });
+    let waiter = tokio::spawn(async move {
+        coordinator
+            .wait_change(&operator(), passenger, 20_000)
+            .await
+    });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.tick().await;
     rig.tick().await;
-    let woke = settles_within("wait_change", 5, waiter).await.unwrap().unwrap();
+    let woke = settles_within("wait_change", 5, waiter)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(!woke.terminal);
     assert_ne!(woke.passenger.state, PassengerState::Queued);
 }
@@ -79,10 +97,14 @@ async fn j598_a_change_wait_ignores_what_happens_to_other_passengers() {
     let coordinator = rig.coordinator.clone();
     let passenger = a.passenger;
     let started = tokio::time::Instant::now();
-    let waiter = tokio::spawn(async move { coordinator.wait_change(&operator(), passenger, 1_000).await });
+    let waiter =
+        tokio::spawn(async move { coordinator.wait_change(&operator(), passenger, 1_000).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.logs(&b, &[chunk(1, "not yours\n")]).await;
-    let woke = settles_within("wait_change", 5, waiter).await.unwrap().unwrap();
+    let woke = settles_within("wait_change", 5, waiter)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(!woke.terminal);
     assert!(
         started.elapsed() >= Duration::from_millis(900),
@@ -97,11 +119,17 @@ async fn j598_wait_any_returns_as_soon_as_one_passenger_settles_and_says_where_t
     let (a, b) = two_running(&rig).await;
     let coordinator = rig.coordinator.clone();
     let passengers = [a.passenger, b.passenger];
-    let waiter =
-        tokio::spawn(async move { coordinator.wait_many(&operator(), &passengers, false, 20_000).await });
+    let waiter = tokio::spawn(async move {
+        coordinator
+            .wait_many(&operator(), &passengers, false, 20_000)
+            .await
+    });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.finish(&a, 0).await;
-    let woke = settles_within("wait_many", 5, waiter).await.unwrap().unwrap();
+    let woke = settles_within("wait_many", 5, waiter)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(woke.done);
     assert_eq!(woke.passengers.len(), 2);
     assert!(woke.passengers[0].terminal);
@@ -116,14 +144,20 @@ async fn j598_wait_all_holds_until_the_last_one_settles() {
     let (a, b) = two_running(&rig).await;
     let coordinator = rig.coordinator.clone();
     let passengers = [a.passenger, b.passenger];
-    let waiter =
-        tokio::spawn(async move { coordinator.wait_many(&operator(), &passengers, true, 20_000).await });
+    let waiter = tokio::spawn(async move {
+        coordinator
+            .wait_many(&operator(), &passengers, true, 20_000)
+            .await
+    });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.finish(&a, 0).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!waiter.is_finished(), "one of two is not all");
     rig.finish(&b, 1).await;
-    let woke = settles_within("wait_many", 5, waiter).await.unwrap().unwrap();
+    let woke = settles_within("wait_many", 5, waiter)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(woke.done);
     assert!(woke.passengers.iter().all(|w| w.terminal));
 }
@@ -194,11 +228,17 @@ async fn j598_the_http_client_waits_on_many_passengers_and_on_a_change_with_one_
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     rig.logs(&b, &[chunk(1, "x\n")]).await;
-    let changed = settles_within("wait_change over http", 5, change).await.unwrap().unwrap();
+    let changed = settles_within("wait_change over http", 5, change)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(!changed.terminal);
     assert!(!any.is_finished());
     rig.finish(&a, 0).await;
-    let one = settles_within("wait_many over http", 5, any).await.unwrap().unwrap();
+    let one = settles_within("wait_many over http", 5, any)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(one.done);
     assert_eq!(one.passengers.len(), 2);
     let expired = client.wait_many(&[b.passenger], true, 150).await.unwrap();
@@ -243,7 +283,11 @@ impl DepotClient for Counting {
         self.waits.fetch_add(1, Ordering::SeqCst);
         self.inner.wait(passenger, timeout_ms).await
     }
-    async fn wait_change(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+    async fn wait_change(
+        &self,
+        passenger: TicketId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DepotError> {
         self.changes.lock().unwrap().push(timeout_ms);
         tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
         self.inner.wait(passenger, 0).await
@@ -256,7 +300,12 @@ impl DepotClient for Counting {
     ) -> Result<WaitManyResponse, DepotError> {
         self.inner.wait_many(passengers, all, timeout_ms).await
     }
-    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
+    async fn logs(
+        &self,
+        passenger: TicketId,
+        cursor: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DepotError> {
         self.logs.fetch_add(1, Ordering::SeqCst);
         self.inner.logs(passenger, cursor, max_bytes).await
     }
@@ -269,7 +318,11 @@ impl DepotClient for Counting {
     async fn cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
         self.inner.cancel(passenger).await
     }
-    async fn retry(&self, passenger: TicketId, acknowledge_unknown: bool) -> Result<RetryResponse, DepotError> {
+    async fn retry(
+        &self,
+        passenger: TicketId,
+        acknowledge_unknown: bool,
+    ) -> Result<RetryResponse, DepotError> {
         self.inner.retry(passenger, acknowledge_unknown).await
     }
     async fn buses(&self) -> Result<BusesResponse, DepotError> {
@@ -338,7 +391,10 @@ async fn j598_run_waits_for_a_queued_passenger_with_long_held_requests_not_a_hal
         ),
     )
     .await;
-    assert!(ran.is_err(), "a passenger nobody starts keeps the follow going");
+    assert!(
+        ran.is_err(),
+        "a passenger nobody starts keeps the follow going"
+    );
     let held = counting.changes.lock().unwrap().clone();
     assert!(!held.is_empty(), "the follow never held a change wait");
     assert!(held.iter().all(|ms| *ms >= 20_000), "{held:?}");
@@ -351,13 +407,21 @@ async fn j598_run_waits_for_a_queued_passenger_with_long_held_requests_not_a_hal
 }
 
 fn settle(fake: &FakeClient, passenger: TicketId, exit_code: i32) {
-    for state in [PassengerState::Submitted, PassengerState::Running, PassengerState::Collecting] {
+    for state in [
+        PassengerState::Submitted,
+        PassengerState::Running,
+        PassengerState::Collecting,
+    ] {
         fake.set_state(passenger, state, None).unwrap();
     }
     let ok = exit_code == 0;
     fake.set_state(
         passenger,
-        if ok { PassengerState::Succeeded } else { PassengerState::Failed },
+        if ok {
+            PassengerState::Succeeded
+        } else {
+            PassengerState::Failed
+        },
         None,
     )
     .unwrap();
@@ -457,9 +521,7 @@ fn j598_wait_takes_several_passengers_and_any_or_all_but_not_both() {
     let two = TicketId::new().to_string();
     let (one, two) = (one.as_str(), two.as_str());
     let parse = |args: &[&str]| {
-        DepotCli::try_parse_from(
-            ["depot", "wait"].iter().chain(args.iter()).copied(),
-        )
+        DepotCli::try_parse_from(["depot", "wait"].iter().chain(args.iter()).copied())
     };
     assert!(parse(&["--any", one, two]).is_ok());
     assert!(parse(&["--all", one, two]).is_ok());

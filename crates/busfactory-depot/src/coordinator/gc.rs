@@ -25,32 +25,52 @@ fn dir_bytes(dir: &std::path::Path) -> u64 {
 
 impl Coordinator {
     fn retention_days_within_ceiling(&self) -> Result<u32, DepotError> {
-        let ceiling = busfactory_depot_core::resources::parse_bytes(&self.config().cleanup.state_dir_ceiling)?;
+        let ceiling = busfactory_depot_core::resources::parse_bytes(
+            &self.config().cleanup.state_dir_ceiling,
+        )?;
         let now = self.clock.now_ms();
         let db = lock(&self.db);
         let mut statement = db
             .prepare("SELECT id, finished_ms, log_bytes FROM trips WHERE purged = 0 AND finished_ms IS NOT NULL")
             .map_err(internal)?;
         let rows = statement
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         let trips: Vec<(u64, u64)> = rows
             .into_iter()
             .map(|(trip, finished, logs)| {
-                (u64::try_from(finished).unwrap_or(0), u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.parcel_dir(&trip)))
+                (
+                    u64::try_from(finished).unwrap_or(0),
+                    u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.parcel_dir(&trip)),
+                )
             })
             .collect();
         let luggage: Vec<(u64, u64)> = db
             .prepare("SELECT created_ms, bytes FROM luggage")
             .map_err(internal)?
-            .query_map([], |r| Ok((u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0), u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0))))
+            .query_map([], |r| {
+                Ok((
+                    u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0),
+                    u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                ))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         let entries = crate::cleanup::ceiling_entries(&trips, &luggage, now);
-        Ok(crate::cleanup::retention_for_ceiling(&entries, ceiling, self.config().limits.retention_days))
+        Ok(crate::cleanup::retention_for_ceiling(
+            &entries,
+            ceiling,
+            self.config().limits.retention_days,
+        ))
     }
 
     /// Deletes what has expired and returns the service names of the trips that were purged.

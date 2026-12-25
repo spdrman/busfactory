@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::{KeyCode, KeyEvent};
-use busfactory_depot_core::api::{ListQuery, BusesResponse, MAX_LIST_LIMIT};
+use busfactory_depot_core::api::{BusesResponse, ListQuery, MAX_LIST_LIMIT};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::resources::{format_cpu, format_memory};
 use busfactory_depot_core::{
-    TripId, Availability, DepotError, TicketId, PassengerState, PassengerStatus, BusInfo,
+    Availability, BusInfo, DepotError, PassengerState, PassengerStatus, TicketId, TripId,
 };
 use busfactory_trace::view::clean;
 use ratatui::buffer::Buffer;
@@ -23,11 +23,11 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Clear, Widget};
 use tokio::sync::{mpsc, watch};
 
+use crate::depot_bus::{self, BusView, Seen};
 use crate::depot_detail::{self, Pressed};
-use crate::depot_passengers::{self, Entry, Passengers};
-use crate::depot_bus::{self, Seen, BusView};
-use crate::input::DOUBLE_CLICK;
 pub use crate::depot_detail::{Detail, PassengerView};
+use crate::depot_passengers::{self, Entry, Passengers};
+use crate::input::DOUBLE_CLICK;
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
 use crate::widgets::{clip, panel, put};
@@ -138,12 +138,7 @@ fn newest_first_by_uuid_v7_id(a: &PassengerStatus, b: &PassengerStatus) -> Order
 
 fn ran_ms(j: &PassengerStatus, now: u64) -> Option<u64> {
     let started = j.trip.started_at_ms?;
-    Some(
-        j.trip
-            .finished_at_ms
-            .unwrap_or(now)
-            .saturating_sub(started),
-    )
+    Some(j.trip.finished_at_ms.unwrap_or(now).saturating_sub(started))
 }
 
 /// Which passengers the table lists.
@@ -171,7 +166,10 @@ impl Show {
 fn waiting(s: PassengerState) -> bool {
     matches!(
         s,
-        PassengerState::Staging | PassengerState::Queued | PassengerState::Submitted | PassengerState::PendingCapacity
+        PassengerState::Staging
+            | PassengerState::Queued
+            | PassengerState::Submitted
+            | PassengerState::PendingCapacity
     )
 }
 
@@ -257,14 +255,19 @@ impl Depot {
             return true;
         }
         let inside = |r: &Rect| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
-        let hit = self.bus_rows.borrow().iter().find(|(r, _)| inside(r)).cloned();
+        let hit = self
+            .bus_rows
+            .borrow()
+            .iter()
+            .find(|(r, _)| inside(r))
+            .cloned();
         let Some((row, id)) = hit else {
             self.last_press = None;
             return false;
         };
-        let double = self
-            .last_press
-            .is_some_and(|(at, when)| at == row && now.saturating_duration_since(when) <= DOUBLE_CLICK);
+        let double = self.last_press.is_some_and(|(at, when)| {
+            at == row && now.saturating_duration_since(when) <= DOUBLE_CLICK
+        });
         self.last_press = (!double).then_some((row, now));
         if double {
             self.bus = Some(BusView::new(id));
@@ -322,7 +325,9 @@ impl Depot {
                 result,
             } => {
                 let open = self.detail.as_mut();
-                if let Some(d) = open.filter(|d| d.passenger == passenger && d.generation == generation) {
+                if let Some(d) =
+                    open.filter(|d| d.passenger == passenger && d.generation == generation)
+                {
                     d.apply(result.map(|v| *v));
                 }
             }
@@ -488,7 +493,11 @@ impl Depot {
         }
         if let Some(id) = self.bus.as_ref().map(|v| v.id.clone()) {
             let info = self.buses().iter().find(|w| w.id == id).cloned();
-            if !self.bus.as_mut().is_some_and(|v| v.key(ev.code, info.as_ref())) {
+            if !self
+                .bus
+                .as_mut()
+                .is_some_and(|v| v.key(ev.code, info.as_ref()))
+            {
                 self.bus = None;
             }
             return None;
@@ -547,13 +556,19 @@ impl Depot {
             }
             KeyCode::Left | KeyCode::Right => {
                 let shown: Vec<Column> = self.header_cells.borrow().iter().map(|c| c.0).collect();
-                let at = Column::ALL.iter().position(|c| *c == self.column).unwrap_or(0);
+                let at = Column::ALL
+                    .iter()
+                    .position(|c| *c == self.column)
+                    .unwrap_or(0);
                 let towards: Vec<Column> = if ev.code == KeyCode::Left {
                     Column::ALL[..at].iter().rev().copied().collect()
                 } else {
                     Column::ALL[at + 1..].to_vec()
                 };
-                if let Some(next) = towards.into_iter().find(|c| shown.is_empty() || shown.contains(c)) {
+                if let Some(next) = towards
+                    .into_iter()
+                    .find(|c| shown.is_empty() || shown.contains(c))
+                {
                     self.column = next;
                 }
             }
@@ -623,7 +638,9 @@ pub(crate) fn state_colour(s: PassengerState, th: &Theme) -> Color {
         | PassengerState::TimedOut
         | PassengerState::InfrastructureFailed
         | PassengerState::Unschedulable => th.error,
-        PassengerState::PendingCapacity | PassengerState::CancelRequested | PassengerState::OutcomeUnknown => th.warn,
+        PassengerState::PendingCapacity
+        | PassengerState::CancelRequested
+        | PassengerState::OutcomeUnknown => th.warn,
         PassengerState::Starting | PassengerState::Running | PassengerState::Collecting => th.swarm,
         PassengerState::Cancelled => th.dim_text,
         PassengerState::Staging | PassengerState::Queued | PassengerState::Submitted => th.fg,
@@ -770,9 +787,7 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
     };
     body.line(buf, &said, style);
     if let Some(open) = &d.detail {
-        let bus = open
-            .status()
-            .map_or_else(|| "-".into(), |s| d.bus_name(s));
+        let bus = open.status().map_or_else(|| "-".into(), |s| d.bus_name(s));
         depot_detail::render(buf, &mut body, &mut bottom, open, &bus, d.fleet_now(), th);
         body.cuts.append(&mut bottom.cuts);
         return body.cuts;
@@ -784,7 +799,11 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
         passengers(buf, &mut body, d, th);
     }
 
-    bottom.line(buf, "bars are declared seat reservations, not measured use", dim);
+    bottom.line(
+        buf,
+        "bars are declared seat reservations, not measured use",
+        dim,
+    );
     let keys = if d.typing {
         "type to filter, Enter keeps it, Esc drops it"
     } else if inner.width >= 76 {
@@ -798,7 +817,9 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
         let running = d.fleet.as_ref().map_or_else(Vec::new, |p| {
             p.passengers
                 .iter()
-                .filter(|j| !j.state.is_terminal() && j.trip.bus_id.as_deref() == Some(view.id.as_str()))
+                .filter(|j| {
+                    !j.state.is_terminal() && j.trip.bus_id.as_deref() == Some(view.id.as_str())
+                })
                 .collect()
         });
         let seen = Seen {
@@ -838,8 +859,7 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         .iter()
         .filter(|w| w.eligible && w.availability == Availability::Ready)
         .collect();
-    let total =
-        |f: fn(&BusInfo) -> u64| open.iter().map(|w| f(w)).fold(0u64, u64::saturating_add);
+    let total = |f: fn(&BusInfo) -> u64| open.iter().map(|w| f(w)).fold(0u64, u64::saturating_add);
     let unknown = open.iter().filter(|w| w.reserved.is_none()).count();
     let mut reserved = format!(
         "reserved on them: {} cpu {}",
@@ -864,13 +884,29 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
                 .buses
                 .degraded
                 .iter()
-                .map(|n| format!("{} ({})", clean(&n.hostname, 40), clean(&n.why.join(", "), 80)))
+                .map(|n| {
+                    format!(
+                        "{} ({})",
+                        clean(&n.hostname, 40),
+                        clean(&n.why.join(", "), 80)
+                    )
+                })
                 .collect();
-            body.line(buf, &format!("FLEET DEGRADED: {}", said.join("; ")), Style::new().fg(th.warn));
+            body.line(
+                buf,
+                &format!("FLEET DEGRADED: {}", said.join("; ")),
+                Style::new().fg(th.warn),
+            );
         }
     }
     let Some(fleet) = &d.fleet else { return };
-    let count = |show: Show| fleet.passengers.iter().filter(|j| show.takes(j.state)).count();
+    let count = |show: Show| {
+        fleet
+            .passengers
+            .iter()
+            .filter(|j| show.takes(j.state))
+            .count()
+    };
     body.line(
         buf,
         &format!(

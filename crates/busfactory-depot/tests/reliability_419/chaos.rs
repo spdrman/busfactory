@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use busfactory_depot_core::backend::{
-    Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec, FleetObservation,
+    Backend, BackendError, BackendErrorKind, FleetObservation, ServiceObservation, ServiceSpec,
 };
 use busfactory_depot_core::report::LogChunk;
 use busfactory_depot_core::BusInfo;

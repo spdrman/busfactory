@@ -198,7 +198,10 @@ fn a_branch_profile_keys_the_passenger_by_the_checked_out_branch_697() {
     on_branch(&rig, "feature/x");
     assert_eq!(submit(&rig, &["--profile", "ci"]), 0);
     let sent = requests(&rig);
-    let keys: Vec<_> = sent.iter().map(|r| r["cache_key"].as_str().unwrap().to_string()).collect();
+    let keys: Vec<_> = sent
+        .iter()
+        .map(|r| r["cache_key"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(keys.len(), 3, "{sent:?}");
     assert!(keys.iter().all(|k| k.contains("feature-")));
     assert_eq!(keys[0], keys[2]);

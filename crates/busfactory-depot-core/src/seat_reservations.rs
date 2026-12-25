@@ -107,10 +107,19 @@ impl SeatReservationReport {
         )];
         lines.push(format!(
             "{:<40}  {:>4}  {:>9}  {:>9}  {:>9}  {:>9}  {:>6}  {:>6}  {:>9}",
-            "CLASS", "N", "RESERVED", "ANON P50", "ANON P95", "ANON MAX", "CPU50", "CPU95", "SUGGEST"
+            "CLASS",
+            "N",
+            "RESERVED",
+            "ANON P50",
+            "ANON P95",
+            "ANON MAX",
+            "CPU50",
+            "CPU95",
+            "SUGGEST"
         ));
         let bytes = |v: Option<u64>| v.map_or_else(|| "-".into(), format_bytes);
-        let cores = |v: Option<u64>| v.map_or_else(|| "-".into(), |m| format!("{:.2}", m as f64 / 1000.0));
+        let cores =
+            |v: Option<u64>| v.map_or_else(|| "-".into(), |m| format!("{:.2}", m as f64 / 1000.0));
         for class in &self.classes {
             let name = format!(
                 "{} {} {}",

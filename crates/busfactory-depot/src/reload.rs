@@ -5,13 +5,14 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use busfactory_depot_core::api::{
-    ParcelList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, FleetStatus, QueueResponse, RetryResponse,
-    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, BusesResponse,
+    BusesResponse, CancelResponse, FleetStatus, ImagesResponse, ListPage, ListQuery, LogPage,
+    ParcelList, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
+    WaitResponse,
 };
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{discover, DepotConfig};
 use busfactory_depot_core::luggage::LuggageManifest;
-use busfactory_depot_core::{DepotError, TicketId, PassengerRequest, PassengerStatus};
+use busfactory_depot_core::{DepotError, PassengerRequest, PassengerStatus, TicketId};
 
 use crate::client::HttpClient;
 
@@ -105,7 +106,11 @@ impl DepotClient for ReloadingClient {
     async fn wait(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
         through!(self, wait(passenger, timeout_ms))
     }
-    async fn wait_change(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+    async fn wait_change(
+        &self,
+        passenger: TicketId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DepotError> {
         through!(self, wait_change(passenger, timeout_ms))
     }
     async fn wait_many(
@@ -116,7 +121,12 @@ impl DepotClient for ReloadingClient {
     ) -> Result<WaitManyResponse, DepotError> {
         through!(self, wait_many(passengers, all, timeout_ms))
     }
-    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
+    async fn logs(
+        &self,
+        passenger: TicketId,
+        cursor: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DepotError> {
         through!(self, logs(passenger, cursor, max_bytes))
     }
     async fn cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {

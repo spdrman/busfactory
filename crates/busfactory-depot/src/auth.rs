@@ -171,9 +171,9 @@ impl Tokens {
             return false;
         };
         let digest: [u8; 32] = Sha256::digest(token.trim().as_bytes()).into();
-        self.load_reporters
-            .iter()
-            .fold(false, |found, known| found | bool::from(known.ct_eq(&digest)))
+        self.load_reporters.iter().fold(false, |found, known| {
+            found | bool::from(known.ct_eq(&digest))
+        })
     }
 
     /// The caller behind an `Authorization` header. Compares digests in constant time.

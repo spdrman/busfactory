@@ -8,7 +8,7 @@ use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::{
-    Arch, TripId, Availability, TicketId, PassengerRequest, Platform, ResourceRequest, BusInfo,
+    Arch, Availability, BusInfo, PassengerRequest, Platform, ResourceRequest, TicketId, TripId,
 };
 use serde_json::{json, Value};
 
@@ -197,11 +197,14 @@ async fn a_bus_of_the_other_platform_or_not_in_the_fleet_or_down_says_so() {
         availability_reason: None,
         disk: None,
     };
-    fleet.backend
+    fleet
+        .backend
         .add_bus_info(bus("arm", Arch::Arm64, true, Availability::Ready));
-    fleet.backend
+    fleet
+        .backend
         .add_bus_info(bus("outside", Arch::Amd64, false, Availability::Ready));
-    fleet.backend
+    fleet
+        .backend
         .add_bus_info(bus("down", Arch::Amd64, true, Availability::Down));
     fleet.foreign(2, 1).await;
     let passenger = fleet.submit("a", 2, 2);
@@ -209,8 +212,14 @@ async fn a_bus_of_the_other_platform_or_not_in_the_fleet_or_down_says_so() {
     let status = fleet.status(passenger);
     assert_eq!(status["state"], "queued");
     assert_eq!(kinds(placed_on(&status, "arm")), ["platform"]);
-    assert_eq!(placed_on(&status, "arm")["blockers"][0]["wanted"]["arch"], "amd64");
-    assert_eq!(placed_on(&status, "arm")["blockers"][0]["bus"]["arch"], "arm64");
+    assert_eq!(
+        placed_on(&status, "arm")["blockers"][0]["wanted"]["arch"],
+        "amd64"
+    );
+    assert_eq!(
+        placed_on(&status, "arm")["blockers"][0]["bus"]["arch"],
+        "arm64"
+    );
     assert_eq!(kinds(placed_on(&status, "outside")), ["not_eligible"]);
     assert_eq!(kinds(placed_on(&status, "down")), ["not_ready"]);
     assert_eq!(kinds(placed_on(&status, "amd")), ["cpu"]);
@@ -222,7 +231,8 @@ async fn list_shows_reserved_against_total_for_every_bus() {
     fleet.foreign(3, 2).await;
     fleet.tick().await;
     let page = serde_json::to_value(
-        fleet.coordinator
+        fleet
+            .coordinator
             .list(&alice(), &ListQuery::default())
             .unwrap(),
     )

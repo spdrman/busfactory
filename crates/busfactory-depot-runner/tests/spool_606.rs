@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
 use busfactory_depot_core::report::{PassengerManifest, TRIP_ENV, URL_ENV};
-use busfactory_depot_core::{TripId, TicketId};
+use busfactory_depot_core::{TicketId, TripId};
 use tempfile::TempDir;
 
 const TOKEN: &str = "trip-token-606";
@@ -59,7 +59,10 @@ fn runner(passenger: &Passenger, spool: Option<&std::path::Path>) -> Command {
         .env("DEPOT_TOKEN_FILE", passenger.dir.path().join("token"))
         .env("DEPOT_CA_FILE", passenger.dir.path().join("ca"))
         .env("DEPOT_WORK_DIR", passenger.dir.path().join("work"))
-        .env("DEPOT_MEMORY_EVENTS", passenger.dir.path().join("memory.events"))
+        .env(
+            "DEPOT_MEMORY_EVENTS",
+            passenger.dir.path().join("memory.events"),
+        )
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(spool) = spool {
@@ -73,18 +76,34 @@ fn a_report_that_cannot_be_delivered_is_spooled_and_the_runner_exits_with_the_co
     let passenger = passenger();
     let spool = passenger.dir.path().join("spool");
     let out = runner(&passenger, Some(&spool)).output().unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let files: Vec<_> = std::fs::read_dir(&spool).unwrap().flatten().collect();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].file_name().to_str().unwrap(), format!("{}.json", passenger.id));
-    assert_eq!(files[0].metadata().unwrap().permissions().mode() & 0o777, 0o600);
-    assert!(passenger.stub.trips.lock().unwrap()[&passenger.id].reports.is_empty());
+    assert_eq!(
+        files[0].file_name().to_str().unwrap(),
+        format!("{}.json", passenger.id)
+    );
+    assert_eq!(
+        files[0].metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(passenger.stub.trips.lock().unwrap()[&passenger.id]
+        .reports
+        .is_empty());
 }
 
 #[test]
 fn without_a_spool_directory_an_undeliverable_report_is_still_an_infrastructure_failure() {
     let passenger = passenger();
-    assert_eq!(runner(&passenger, None).output().unwrap().status.code(), Some(205));
+    assert_eq!(
+        runner(&passenger, None).output().unwrap().status.code(),
+        Some(205)
+    );
 }
 
 #[test]
@@ -92,7 +111,8 @@ fn hand_in_delivers_what_was_spooled_and_clears_it() {
     let passenger = passenger();
     let spool = passenger.dir.path().join("spool");
     runner(&passenger, Some(&spool)).output().unwrap();
-    passenger.stub
+    passenger
+        .stub
         .trips
         .lock()
         .unwrap()
@@ -103,8 +123,15 @@ fn hand_in_delivers_what_was_spooled_and_clears_it() {
         .args(["hand-in", spool.to_str().unwrap(), "--once"])
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
-    let reports = passenger.stub.trips.lock().unwrap()[&passenger.id].reports.clone();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reports = passenger.stub.trips.lock().unwrap()[&passenger.id]
+        .reports
+        .clone();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].command_exit_code, Some(0));
     assert_eq!(std::fs::read_dir(&spool).unwrap().count(), 0);

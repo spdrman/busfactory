@@ -13,7 +13,8 @@ use busfactory_depot_core::clock::{Clock, FakeClock, SystemClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::{
-    TripId, Availability, ErrorCode, TicketId, PassengerRequest, PassengerState, Platform, ResourceRequest,
+    Availability, ErrorCode, PassengerRequest, PassengerState, Platform, ResourceRequest, TicketId,
+    TripId,
 };
 use docker_api::{bus, service, task, Api, Shared};
 use serde_json::{json, Value};
@@ -60,7 +61,10 @@ fn spec() -> ServiceSpec {
 }
 
 fn ours(name: &str) -> Value {
-    service(name, json!({"depot.managed": "true", "depot.fleet": "local"}))
+    service(
+        name,
+        json!({"depot.managed": "true", "depot.fleet": "local"}),
+    )
 }
 
 fn foreign(name: &str) -> Value {
@@ -232,10 +236,7 @@ async fn task_records_map_to_states_without_inventing_exit_codes() {
         running(&api, "depot-local-x-a1", state, bus, err);
         let seen = backend.inspect("depot-local-x-a1").await.unwrap().unwrap();
         assert_eq!((seen.task, seen.exit_code), (want, code), "{state} {err}");
-        assert_eq!(
-            seen.bus_id.as_deref(),
-            (!bus.is_empty()).then_some(bus)
-        );
+        assert_eq!(seen.bus_id.as_deref(), (!bus.is_empty()).then_some(bus));
         assert_eq!(seen.message.as_deref(), (!err.is_empty()).then_some(err));
     }
 
@@ -422,7 +423,10 @@ async fn an_error_frame_from_the_manager_ends_the_logs_instead_of_failing_the_re
         got,
         [
             (LogStream::Stdout, "requeued\n"),
-            (LogStream::Stderr, "depot: the manager ended the output with an error, so the rest of it is lost\n"),
+            (
+                LogStream::Stderr,
+                "depot: the manager ended the output with an error, so the rest of it is lost\n"
+            ),
         ]
     );
     let last = backend.last_lines("depot-local-x-a1", 64).await.unwrap();
@@ -451,7 +455,11 @@ async fn health_needs_a_reachable_swarm_manager() {
     }
 }
 
-async fn coordinated(dir: &std::path::Path, address: &str, clock: Arc<dyn Clock>) -> Arc<Coordinator> {
+async fn coordinated(
+    dir: &std::path::Path,
+    address: &str,
+    clock: Arc<dyn Clock>,
+) -> Arc<Coordinator> {
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.to_path_buf();
     config.limits.prepull_images = false;
@@ -582,7 +590,11 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     for record in ["preparing", "preparing", "shutdown"] {
         lock(&api).tasks[0]["Status"] = json!({"State": record});
         coordinator.reconcile().await.unwrap();
-        assert_eq!(status(&coordinator).state, PassengerState::Starting, "{record}");
+        assert_eq!(
+            status(&coordinator).state,
+            PassengerState::Starting,
+            "{record}"
+        );
     }
     assert!(lock(&api).services.is_empty());
 

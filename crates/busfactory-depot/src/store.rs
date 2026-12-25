@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use busfactory_depot_core::api::{ParcelInfo, CacheCopy, CacheKeyInfo};
+use busfactory_depot_core::api::{CacheCopy, CacheKeyInfo, ParcelInfo};
 use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream, Termination};
 use busfactory_depot_core::{
-    TripStatus, DepotError, ErrorCode, TicketId, PassengerRequest, PassengerState, PassengerStatus,
+    DepotError, ErrorCode, PassengerRequest, PassengerState, PassengerStatus, TicketId, TripStatus,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -217,7 +217,9 @@ impl std::ops::Deref for Reader<'_> {
     type Target = Connection;
 
     fn deref(&self) -> &Connection {
-        self.db.as_ref().expect("a reader holds its connection until it is dropped")
+        self.db
+            .as_ref()
+            .expect("a reader holds its connection until it is dropped")
     }
 }
 
@@ -339,7 +341,9 @@ fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 peak_memory_bytes: report.as_ref().and_then(|r| r.peak_memory_bytes),
                 peak_anon_bytes: report.as_ref().and_then(|r| r.peak_anon_bytes),
                 cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
-                freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
+                freed_bytes: r
+                    .get::<_, Option<i64>>(16)?
+                    .map(|b| u64::try_from(b).unwrap_or(0)),
                 leftover_note: r.get(17)?,
                 cache_start: report.as_ref().and_then(|r| r.keep).map(|k| k.start),
                 reserved_memory_bytes: Some(request.seat_reservation().memory_bytes),
@@ -565,11 +569,9 @@ pub fn remove_log_file(dir: &Path, trip: &str) -> std::io::Result<bool> {
 }
 
 fn acknowledged_log(db: &Connection, trip: &str) -> Result<u64, DepotError> {
-    db.query_row(
-        "SELECT log_seq FROM trips WHERE id = ?1",
-        [trip],
-        |r| r.get::<_, i64>(0),
-    )
+    db.query_row("SELECT log_seq FROM trips WHERE id = ?1", [trip], |r| {
+        r.get::<_, i64>(0)
+    })
     .map(|v| u64::try_from(v).unwrap_or(0))
     .or_else(|e| match e {
         rusqlite::Error::QueryReturnedNoRows => Ok(0),
@@ -577,7 +579,11 @@ fn acknowledged_log(db: &Connection, trip: &str) -> Result<u64, DepotError> {
     })
 }
 
-pub fn entered_ms(db: &Connection, trip: &str, state: PassengerState) -> Result<Option<u64>, DepotError> {
+pub fn entered_ms(
+    db: &Connection,
+    trip: &str,
+    state: PassengerState,
+) -> Result<Option<u64>, DepotError> {
     db.query_row(
         "SELECT MAX(at_ms) FROM events WHERE trip_id = ?1 AND state = ?2",
         params![trip, state.as_str()],
@@ -607,7 +613,8 @@ pub fn add_log(
     chunk: &LogChunk,
 ) -> Result<(), DepotError> {
     let file = log_file(dir, trip);
-    let io = |e: std::io::Error| DepotError::new(ErrorCode::Internal, format!("passenger output: {e}"));
+    let io =
+        |e: std::io::Error| DepotError::new(ErrorCode::Internal, format!("passenger output: {e}"));
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
@@ -668,8 +675,10 @@ pub fn set_freed(db: &Connection, trip: &str, bytes: u64) -> Result<(), DepotErr
 }
 
 pub fn intent(db: &Connection, trip: &str) -> Result<Option<String>, DepotError> {
-    db.query_row("SELECT intent FROM trips WHERE id = ?1", [trip], |r| r.get(0))
-        .map_err(internal)
+    db.query_row("SELECT intent FROM trips WHERE id = ?1", [trip], |r| {
+        r.get(0)
+    })
+    .map_err(internal)
 }
 
 pub fn keep_intent(db: &Connection, trip: &str, intent: &str) -> Result<(), DepotError> {
@@ -699,11 +708,21 @@ pub fn doubtful_removals(db: &Connection) -> Result<Vec<(TicketId, u32, Vec<Stri
         )
         .map_err(internal)?;
     let rows = statement
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, String>(2)?)))
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, u32>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
         .map_err(internal)?;
     rows.map(|row| {
         let (passenger, number, buses) = row.map_err(internal)?;
-        Ok((passenger.parse()?, number, buses.split(',').map(str::to_string).collect()))
+        Ok((
+            passenger.parse()?,
+            number,
+            buses.split(',').map(str::to_string).collect(),
+        ))
     })
     .collect()
 }
@@ -824,7 +843,9 @@ pub fn begin_destroy(
     .map_err(internal)
 }
 
-pub fn destroying_keys(db: &Connection) -> Result<Vec<(String, String, String, String)>, DepotError> {
+pub fn destroying_keys(
+    db: &Connection,
+) -> Result<Vec<(String, String, String, String)>, DepotError> {
     db.prepare(
         "SELECT principal, platform, key, COALESCE(destroy_reason, '') FROM cache_keys WHERE state = 'destroying'",
     )
@@ -853,7 +874,12 @@ pub fn finish_destroy(
     .map_err(internal)
 }
 
-pub fn check_key_may_run(db: &Connection, principal: &str, platform: &str, key: &str) -> Result<(), DepotError> {
+pub fn check_key_may_run(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+) -> Result<(), DepotError> {
     let state: Option<String> = db
         .query_row(
             "SELECT state FROM cache_keys WHERE principal = ?1 AND platform = ?2 AND key = ?3",
@@ -900,11 +926,16 @@ pub fn forget_bus_copies(db: &Connection, bus: &str) -> Result<Vec<(String, Stri
         .map_err(internal)?
         .collect::<Result<_, _>>()
         .map_err(internal)?;
-    db.execute("DELETE FROM cache_key_buses WHERE bus = ?1", [bus]).map_err(internal)?;
+    db.execute("DELETE FROM cache_key_buses WHERE bus = ?1", [bus])
+        .map_err(internal)?;
     Ok(gone)
 }
 
-pub fn mark_buses_forgotten(db: &Connection, buses: &[String], now_ms: u64) -> Result<(), DepotError> {
+pub fn mark_buses_forgotten(
+    db: &Connection,
+    buses: &[String],
+    now_ms: u64,
+) -> Result<(), DepotError> {
     for bus in buses {
         db.execute(
             "INSERT OR REPLACE INTO cache_forgotten_buses (bus, forgotten_ms) VALUES (?1, ?2)",
@@ -947,7 +978,12 @@ pub fn forget_cache_copy(
     .map_err(internal)
 }
 
-pub fn forget_cache_key(db: &Connection, principal: &str, platform: &str, key: &str) -> Result<(), DepotError> {
+pub fn forget_cache_key(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+) -> Result<(), DepotError> {
     db.execute(
         "DELETE FROM cache_keys WHERE principal = ?1 AND platform = ?2 AND key = ?3",
         params![principal, platform, key],
@@ -1055,46 +1091,64 @@ pub fn set_cooling(db: &Connection, bus: &str, until_ms: u64) -> Result<(), Depo
     .map_err(internal)
 }
 
-pub fn cooling(db: &Connection, now_ms: u64) -> Result<std::collections::HashMap<String, u64>, DepotError> {
+pub fn cooling(
+    db: &Connection,
+    now_ms: u64,
+) -> Result<std::collections::HashMap<String, u64>, DepotError> {
     let mut statement = db
         .prepare("SELECT bus, until_ms FROM cooling WHERE until_ms > ?1")
         .map_err(internal)?;
     let rows = statement
-        .query_map([int(now_ms)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .query_map([int(now_ms)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
         .map_err(internal)?;
-    rows.map(|row| row.map(|(bus, until)| (bus, until.max(0) as u64)).map_err(internal))
-        .collect()
+    rows.map(|row| {
+        row.map(|(bus, until)| (bus, until.max(0) as u64))
+            .map_err(internal)
+    })
+    .collect()
 }
 
 pub fn set_leftover(db: &Connection, trip: &str, note: Option<&str>) -> Result<(), DepotError> {
-    db.execute("UPDATE trips SET leftover_note = ?2 WHERE id = ?1", params![trip, note])
-        .map(drop)
-        .map_err(internal)
+    db.execute(
+        "UPDATE trips SET leftover_note = ?2 WHERE id = ?1",
+        params![trip, note],
+    )
+    .map(drop)
+    .map_err(internal)
 }
 
 pub fn leftover_notes(db: &Connection) -> Result<Vec<(String, String)>, DepotError> {
     let mut statement = db
         .prepare("SELECT id, leftover_note FROM trips WHERE leftover_note IS NOT NULL")
         .map_err(internal)?;
-    let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    let rows = statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(internal)?;
     rows.collect::<Result<_, _>>().map_err(internal)
 }
 
 pub fn report(db: &Connection, trip: &str) -> Result<Option<FinalReport>, DepotError> {
-    db.query_row(
-        "SELECT report FROM trips WHERE id = ?1",
-        [trip],
-        |r| r.get::<_, Option<String>>(0),
-    )
+    db.query_row("SELECT report FROM trips WHERE id = ?1", [trip], |r| {
+        r.get::<_, Option<String>>(0)
+    })
     .map_err(internal)?
     .map(|text| serde_json::from_str(&text).map_err(internal))
     .transpose()
 }
 
-pub(crate) fn set_request(db: &Connection, passenger: TicketId, request: &PassengerRequest) -> Result<(), DepotError> {
+pub(crate) fn set_request(
+    db: &Connection,
+    passenger: TicketId,
+    request: &PassengerRequest,
+) -> Result<(), DepotError> {
     db.execute(
         "UPDATE passengers SET request = ?2 WHERE id = ?1",
-        params![passenger.to_string(), serde_json::to_string(request).map_err(internal)?],
+        params![
+            passenger.to_string(),
+            serde_json::to_string(request).map_err(internal)?
+        ],
     )
     .map(drop)
     .map_err(internal)
@@ -1120,7 +1174,11 @@ pub fn recent_peaks(
     like: &PassengerRequest,
     limit: usize,
 ) -> Result<(Vec<u64>, Vec<u32>), DepotError> {
-    let like_keys: Vec<String> = like.arms().iter().map(PassengerRequest::similarity_key).collect();
+    let like_keys: Vec<String> = like
+        .arms()
+        .iter()
+        .map(PassengerRequest::similarity_key)
+        .collect();
     let mut statement = db
         .prepare(
             "SELECT j.request, a.report FROM passengers j JOIN trips a ON a.id = j.trip_id
@@ -1183,18 +1241,22 @@ mod tests {
         let mut writer = open(&path, "p").unwrap();
         let readers = Readers::new(&path).unwrap();
         let count = |db: &Connection| -> i64 {
-            db.query_row("SELECT COUNT(*) FROM meta", [], |r| r.get(0)).unwrap()
+            db.query_row("SELECT COUNT(*) FROM meta", [], |r| r.get(0))
+                .unwrap()
         };
         let before = count(&readers.get().unwrap());
         let tx = writer.transaction().unwrap();
-        tx.execute("INSERT INTO meta (key, value) VALUES ('x', '1')", []).unwrap();
+        tx.execute("INSERT INTO meta (key, value) VALUES ('x', '1')", [])
+            .unwrap();
         let (first, second) = (readers.get().unwrap(), readers.get().unwrap());
         assert_eq!(count(&first), before);
         assert_eq!(count(&second), before);
         tx.commit().unwrap();
         assert_eq!(count(&first), before + 1);
         drop((first, second));
-        let held: Vec<_> = (0..IDLE_READERS + 3).map(|_| readers.get().unwrap()).collect();
+        let held: Vec<_> = (0..IDLE_READERS + 3)
+            .map(|_| readers.get().unwrap())
+            .collect();
         drop(held);
         assert_eq!(readers.idle.lock().unwrap().len(), IDLE_READERS);
     }
@@ -1241,7 +1303,8 @@ mod tests {
             tx.execute_batch("CREATE TABLE trips (id TEXT, log_seq INTEGER DEFAULT 0)")
                 .unwrap();
             for seq in 1..=upto {
-                tx.execute("INSERT INTO trips (id) VALUES (?1)", [trip]).unwrap();
+                tx.execute("INSERT INTO trips (id) VALUES (?1)", [trip])
+                    .unwrap();
                 add_log(&tx, dir.path(), trip, &chunk(seq)).unwrap();
             }
         };
@@ -1255,8 +1318,10 @@ mod tests {
         clamp_logs(&db, dir.path()).unwrap();
 
         let stored = |id: &str| -> i64 {
-            db.query_row("SELECT log_seq FROM trips WHERE id = ?1", [id], |r| r.get(0))
-                .unwrap()
+            db.query_row("SELECT log_seq FROM trips WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
         };
         assert_eq!(stored("a"), 2);
         assert_eq!(stored("b"), 2);

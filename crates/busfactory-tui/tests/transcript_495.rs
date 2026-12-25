@@ -22,12 +22,21 @@ fn read(r: &mut Rig, limit: Option<usize>, since: Option<i64>) -> Json {
     let (tx, mut rx) = tokio::sync::oneshot::channel();
     let event = Remote::Call {
         client: "editor".into(),
-        ask: Ask::Transcript { shift: None, limit, since },
+        ask: Ask::Transcript {
+            shift: None,
+            limit,
+            since,
+        },
         reply: tx,
     };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        app.step(m)
+    })
+    .unwrap();
     r.settle();
-    rx.try_recv().expect("answered at once").expect("a transcript")
+    rx.try_recv()
+        .expect("answered at once")
+        .expect("a transcript")
 }
 
 fn texts(out: &Json) -> Vec<String> {

@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_depot::auth::Principal;
-use busfactory_depot::cleanup::{ImageInfo, Janitor, BusDocker, Policy, Resource};
+use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 const REPO: &str = "registry.local/depot-rust";
@@ -67,33 +67,64 @@ struct Rig {
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 fn resource(id: &str, service: &str, bytes: u64) -> Resource {
-    Resource { id: id.into(), name: id.into(), bytes, volume: false, service: Some(service.into()) }
+    Resource {
+        id: id.into(),
+        name: id.into(),
+        bytes,
+        volume: false,
+        service: Some(service.into()),
+    }
 }
 
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_bus("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB });
+    backend.add_bus(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 * GIB,
+        },
+    );
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
         "rust".into(),
-        Image { reference: format!("{REPO}@sha256:{}", "a".repeat(64)), platform: Default::default(), toolchains: Vec::new() },
+        Image {
+            reference: format!("{REPO}@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
     );
-    let coordinator = Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
+    let coordinator =
+        Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
     let bus = Arc::new(Bus::default());
     let mut buses: BTreeMap<String, Arc<dyn BusDocker>> = BTreeMap::new();
     buses.insert("w1".into(), bus.clone());
     coordinator.set_janitor(Janitor {
         buses,
-        policy: Policy { approved: Vec::new(), keep_last: 5, fleet_repos: vec![REPO.into()] },
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 5,
+            fleet_repos: vec![REPO.into()],
+        },
     });
-    Rig { _dir: dir, clock, backend, coordinator, bus, config }
+    Rig {
+        _dir: dir,
+        clock,
+        backend,
+        coordinator,
+        bus,
+        config,
+    }
 }
 
 fn request() -> PassengerRequest {
@@ -112,7 +143,11 @@ impl Rig {
     }
 
     async fn submit_and_start(&self) -> TicketId {
-        let passenger = self.coordinator.submit(&alice(), &request()).unwrap().ticket_id;
+        let passenger = self
+            .coordinator
+            .submit(&alice(), &request())
+            .unwrap()
+            .ticket_id;
         self.tick().await;
         passenger
     }
@@ -120,11 +155,18 @@ impl Rig {
     async fn finish(&self, passenger: TicketId) {
         self.backend.finish(&service_name("local", passenger, 1), 0);
         self.tick().await;
-        assert_eq!(self.coordinator.status(&alice(), passenger).unwrap().state, PassengerState::Succeeded);
+        assert_eq!(
+            self.coordinator.status(&alice(), passenger).unwrap().state,
+            PassengerState::Succeeded
+        );
     }
 
     fn note(&self, passenger: TicketId) -> Option<String> {
-        self.coordinator.status(&alice(), passenger).unwrap().trip.leftover_note
+        self.coordinator
+            .status(&alice(), passenger)
+            .unwrap()
+            .trip
+            .leftover_note
     }
 }
 
@@ -151,12 +193,21 @@ async fn the_passenger_record_says_which_bus_still_holds_a_container_until_it_is
     *rig.bus.leftovers.lock().unwrap() = vec![resource("c1", &service, 4096)];
     rig.bus.refusals.store(1, Ordering::SeqCst);
     rig.finish(passenger).await;
-    let note = rig.note(passenger).expect("a note about the container that is still there");
+    let note = rig
+        .note(passenger)
+        .expect("a note about the container that is still there");
     assert!(note.contains("w1"), "{note}");
     rig.clock.advance(6 * 60_000);
     rig.coordinator.cleanup_pass().await;
     assert_eq!(rig.note(passenger), None);
-    assert_eq!(rig.coordinator.status(&alice(), passenger).unwrap().trip.freed_bytes, Some(4096));
+    assert_eq!(
+        rig.coordinator
+            .status(&alice(), passenger)
+            .unwrap()
+            .trip
+            .freed_bytes,
+        Some(4096)
+    );
 }
 
 #[tokio::test]
@@ -167,16 +218,37 @@ async fn a_restart_keeps_retrying_the_cleanup_and_clears_the_note() {
     *rig.bus.leftovers.lock().unwrap() = vec![resource("c1", &service, 4096)];
     rig.bus.refusals.store(1, Ordering::SeqCst);
     rig.finish(passenger).await;
-    let Rig { _dir, clock, backend, coordinator, bus, config } = rig;
+    let Rig {
+        _dir,
+        clock,
+        backend,
+        coordinator,
+        bus,
+        config,
+    } = rig;
     drop(coordinator);
     let restarted = Coordinator::open(config, None, backend, clock.clone()).unwrap();
     let mut buses: BTreeMap<String, Arc<dyn BusDocker>> = BTreeMap::new();
     buses.insert("w1".into(), bus.clone());
-    restarted.set_janitor(Janitor { buses, policy: Policy { approved: Vec::new(), keep_last: 5, fleet_repos: vec![REPO.into()] } });
+    restarted.set_janitor(Janitor {
+        buses,
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 5,
+            fleet_repos: vec![REPO.into()],
+        },
+    });
     clock.advance(6 * 60_000);
     restarted.cleanup_pass().await;
     assert!(bus.leftovers.lock().unwrap().is_empty());
-    assert_eq!(restarted.status(&alice(), passenger).unwrap().trip.leftover_note, None);
+    assert_eq!(
+        restarted
+            .status(&alice(), passenger)
+            .unwrap()
+            .trip
+            .leftover_note,
+        None
+    );
 }
 
 #[tokio::test]
@@ -193,7 +265,10 @@ async fn a_pass_leaves_the_exited_container_of_a_service_that_is_still_live() {
     let rig = rig();
     let passenger = rig.submit_and_start().await;
     let service = service_name("local", passenger, 1);
-    *rig.bus.stopped.lock().unwrap() = vec![resource("mine", &service, GIB), resource("old", "depot-local-gone-a1", GIB)];
+    *rig.bus.stopped.lock().unwrap() = vec![
+        resource("mine", &service, GIB),
+        resource("old", "depot-local-gone-a1", GIB),
+    ];
     rig.clock.advance(6 * 60_000);
     rig.coordinator.cleanup_pass().await;
     assert_eq!(rig.bus.removed.lock().unwrap().as_slice(), ["old"]);

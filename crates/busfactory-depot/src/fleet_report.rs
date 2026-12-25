@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use busfactory_depot_core::api::{
-    CacheChain, CacheLeftover, CacheStatus, ListQuery, FleetStatus, ProfileQueue, QueueResponse, Reapable, Spread,
-    BusesResponse, MAX_LIST_LIMIT, REPORT_FIELDS,
+    BusesResponse, CacheChain, CacheLeftover, CacheStatus, FleetStatus, ListQuery, ProfileQueue,
+    QueueResponse, Reapable, Spread, MAX_LIST_LIMIT, REPORT_FIELDS,
 };
+use busfactory_depot_core::bus::BusLoad;
+use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::io_attribution::IoTop;
 use busfactory_depot_core::slow_pass::SlowPass;
-use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::{
-    Availability, DepotError, ErrorCode, TicketId, PassengerState, PassengerStatus, OomEvidence, ResourceRequest, BusInfo,
+    Availability, BusInfo, DepotError, ErrorCode, OomEvidence, PassengerState, PassengerStatus,
+    ResourceRequest, TicketId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -150,12 +151,23 @@ fn spread(mut values: Vec<u64>) -> Spread {
         return Spread::default();
     }
     let at = |percent: usize| values[(n * percent).div_ceil(100).max(1) - 1];
-    Spread { count: u32::try_from(n).unwrap_or(u32::MAX), p50: at(50), p95: at(95) }
+    Spread {
+        count: u32::try_from(n).unwrap_or(u32::MAX),
+        p50: at(50),
+        p95: at(95),
+    }
 }
 
-fn bus_report(now: u64, w: &BusInfo, buses: &BusesResponse, fleet: &FleetStatus, passengers: &[PassengerStatus]) -> BusReport {
+fn bus_report(
+    now: u64,
+    w: &BusInfo,
+    buses: &BusesResponse,
+    fleet: &FleetStatus,
+    passengers: &[PassengerStatus],
+) -> BusReport {
     let here = || {
-        passengers.iter()
+        passengers
+            .iter()
             .filter(|j| j.trip.bus_id.as_deref() == Some(w.id.as_str()))
     };
     let running_passengers = here().filter(|j| j.state.is_outstanding()).count() as u32;
@@ -179,8 +191,12 @@ fn bus_report(now: u64, w: &BusInfo, buses: &BusesResponse, fleet: &FleetStatus,
         availability: w.availability,
         capacity: w.total,
         reserved: w.reserved,
-        reserved_cpu_percent: w.reserved.and_then(|r| percent(r.nano_cpus, w.total.nano_cpus)),
-        reserved_memory_percent: w.reserved.and_then(|r| percent(r.memory_bytes, w.total.memory_bytes)),
+        reserved_cpu_percent: w
+            .reserved
+            .and_then(|r| percent(r.nano_cpus, w.total.nano_cpus)),
+        reserved_memory_percent: w
+            .reserved
+            .and_then(|r| percent(r.memory_bytes, w.total.memory_bytes)),
         binds_first: fleet
             .buses
             .iter()
@@ -190,11 +206,23 @@ fn bus_report(now: u64, w: &BusInfo, buses: &BusesResponse, fleet: &FleetStatus,
         io_top: buses.io_top.get(&w.id).cloned(),
         anon_peak_percent_of_reserved_hour: spread(
             here()
-                .filter(|j| j.trip.finished_at_ms.is_none_or(|at| at >= now.saturating_sub(HOUR_MS)))
+                .filter(|j| {
+                    j.trip
+                        .finished_at_ms
+                        .is_none_or(|at| at >= now.saturating_sub(HOUR_MS))
+                })
                 .filter_map(|j| {
                     let reserved = j.request.seat_reservation().memory_bytes;
-                    let killed = j.trip.outcome.as_ref().is_some_and(|o| o.oom != OomEvidence::None);
-                    let peak = j.trip.peak_anon_bytes.filter(|_| !killed).or(j.trip.peak_memory_bytes)?;
+                    let killed = j
+                        .trip
+                        .outcome
+                        .as_ref()
+                        .is_some_and(|o| o.oom != OomEvidence::None);
+                    let peak = j
+                        .trip
+                        .peak_anon_bytes
+                        .filter(|_| !killed)
+                        .or(j.trip.peak_memory_bytes)?;
                     (reserved > 0).then(|| peak.saturating_mul(100) / reserved)
                 })
                 .collect(),
@@ -204,8 +232,14 @@ fn bus_report(now: u64, w: &BusInfo, buses: &BusesResponse, fleet: &FleetStatus,
     }
 }
 
-fn idle_flags(now: u64, reports: &[BusReport], buses: &[BusInfo], passengers: &[PassengerStatus]) -> Vec<Flag> {
-    let general = |w: &BusInfo| w.eligible && w.availability == Availability::Ready && w.exclusive.is_empty();
+fn idle_flags(
+    now: u64,
+    reports: &[BusReport],
+    buses: &[BusInfo],
+    passengers: &[PassengerStatus],
+) -> Vec<Flag> {
+    let general =
+        |w: &BusInfo| w.eligible && w.availability == Availability::Ready && w.exclusive.is_empty();
     let waiting: Vec<&PassengerStatus> = passengers
         .iter()
         .filter(|j| j.state == PassengerState::Queued && !j.waits_on_cache_key())
@@ -229,13 +263,20 @@ fn idle_flags(now: u64, reports: &[BusReport], buses: &[BusInfo], passengers: &[
         let fits = waiting
             .iter()
             .flat_map(|j| {
-                j.request
-                    .arms()
-                    .into_iter()
-                    .find(|arm| bus.could_fit(&arm.seat_reservation(), arm.platform, &arm.requires, arm.gpus))
+                j.request.arms().into_iter().find(|arm| {
+                    bus.could_fit(
+                        &arm.seat_reservation(),
+                        arm.platform,
+                        &arm.requires,
+                        arm.gpus,
+                    )
+                })
             })
             .count();
-        let own = waiting.iter().filter(|j| j.request.arches().contains(&bus.platform.arch)).count();
+        let own = waiting
+            .iter()
+            .filter(|j| j.request.arches().contains(&bus.platform.arch))
+            .count();
         let other = if general(bus) { waiting.len() - own } else { 0 };
         let mut reasons = Vec::new();
         let mut parts = Vec::new();
@@ -249,15 +290,24 @@ fn idle_flags(now: u64, reports: &[BusReport], buses: &[BusInfo], passengers: &[
         }
         if fits > 0 {
             reasons.push(IdleReason::FitsHereNotPlaced);
-            parts.push(format!("{fits} {} passenger(s) wait that fit here and are not placed", idle.arch));
+            parts.push(format!(
+                "{fits} {} passenger(s) wait that fit here and are not placed",
+                idle.arch
+            ));
         }
         if other > 0 {
             reasons.push(IdleReason::OtherArchBackedUp);
-            let exists = passengers
-                .iter()
-                .any(|j| j.state == PassengerState::Queued && j.request.arches().contains(&bus.platform.arch));
-            let none_here = if exists { String::new() } else { format!("; no {} passenger exists", idle.arch) };
-            parts.push(format!("{other} passenger(s) of another arch are queued{none_here}"));
+            let exists = passengers.iter().any(|j| {
+                j.state == PassengerState::Queued && j.request.arches().contains(&bus.platform.arch)
+            });
+            let none_here = if exists {
+                String::new()
+            } else {
+                format!("; no {} passenger exists", idle.arch)
+            };
+            parts.push(format!(
+                "{other} passenger(s) of another arch are queued{none_here}"
+            ));
         }
         if reasons.is_empty() {
             continue;
@@ -267,7 +317,12 @@ fn idle_flags(now: u64, reports: &[BusReport], buses: &[BusInfo], passengers: &[
             reasons,
             bus: Some(idle.hostname.clone()),
             cache_key: None,
-            message: format!("{} has been idle for {} min while {}", idle.hostname, idle_for / MINUTE_MS, parts.join(", ")),
+            message: format!(
+                "{} has been idle for {} min while {}",
+                idle.hostname,
+                idle_for / MINUTE_MS,
+                parts.join(", ")
+            ),
         });
     }
     flags
@@ -281,7 +336,11 @@ pub fn build(
     cache: Option<&CacheStatus>,
     passengers: &[PassengerStatus],
 ) -> FleetReport {
-    let mut reports: Vec<BusReport> = buses.buses.iter().map(|w| bus_report(now, w, buses, fleet, passengers)).collect();
+    let mut reports: Vec<BusReport> = buses
+        .buses
+        .iter()
+        .map(|w| bus_report(now, w, buses, fleet, passengers))
+        .collect();
     reports.sort_by(|a, b| (&a.hostname, &a.id).cmp(&(&b.hostname, &b.id)));
 
     let mut per_arch: BTreeMap<String, ArchPassengers> = ["amd64", "arm64"]
@@ -289,30 +348,45 @@ pub fn build(
         .map(|arch| (arch.to_string(), ArchPassengers::default()))
         .collect();
     for passenger in passengers {
-        let unplaced = passenger.state == PassengerState::Queued && !passenger.request.alternatives.is_empty();
-        let arch = if unplaced { "any" } else { passenger.request.platform.arch.as_str() };
+        let unplaced =
+            passenger.state == PassengerState::Queued && !passenger.request.alternatives.is_empty();
+        let arch = if unplaced {
+            "any"
+        } else {
+            passenger.request.platform.arch.as_str()
+        };
         let entry = per_arch.entry(arch.to_string()).or_default();
         if passenger.state == PassengerState::Queued {
             entry.queued_now += 1;
         } else if passenger.state.is_outstanding() {
             entry.running_now += 1;
         }
-        for (counts, window) in [(&mut entry.last_15m, 15 * MINUTE_MS), (&mut entry.last_hour, HOUR_MS)] {
+        for (counts, window) in [
+            (&mut entry.last_15m, 15 * MINUTE_MS),
+            (&mut entry.last_hour, HOUR_MS),
+        ] {
             let floor = now.saturating_sub(window);
             counts.submitted += u32::from(passenger.trip.created_at_ms >= floor);
             counts.started += u32::from(passenger.trip.started_at_ms.is_some_and(|at| at >= floor));
-            counts.finished += u32::from(passenger.trip.finished_at_ms.is_some_and(|at| at >= floor));
+            counts.finished +=
+                u32::from(passenger.trip.finished_at_ms.is_some_and(|at| at >= floor));
         }
     }
 
     let mut flags = idle_flags(now, &reports, &buses.buses, passengers);
-    flags.extend(queue.cache_chains.iter().filter(|c| c.is_long()).map(|c| Flag {
-        kind: FlagKind::CacheKeyChain,
-        bus: None,
-        cache_key: Some(c.cache_key.clone()),
-        reasons: Vec::new(),
-        message: c.describe(),
-    }));
+    flags.extend(
+        queue
+            .cache_chains
+            .iter()
+            .filter(|c| c.is_long())
+            .map(|c| Flag {
+                kind: FlagKind::CacheKeyChain,
+                bus: None,
+                cache_key: Some(c.cache_key.clone()),
+                reasons: Vec::new(),
+                message: c.describe(),
+            }),
+    );
 
     let cache_keys = cache.map_or_else(Vec::new, |c| {
         c.keys
@@ -384,23 +458,38 @@ pub fn build(
     }
 }
 
-fn answered<T>(section: &str, reply: Result<T, DepotError>, unavailable: &mut Vec<String>) -> Option<T> {
-    reply.map_err(|e| unavailable.push(format!("{section}: {}", e.message))).ok()
+fn answered<T>(
+    section: &str,
+    reply: Result<T, DepotError>,
+    unavailable: &mut Vec<String>,
+) -> Option<T> {
+    reply
+        .map_err(|e| unavailable.push(format!("{section}: {}", e.message)))
+        .ok()
 }
 
 pub async fn collect(client: &dyn DepotClient) -> Result<FleetReport, DepotError> {
     const MAX_PAGES: usize = 20;
-    let (buses, queue, fleet) = (client.buses().await, client.queue().await, client.fleet_status().await);
+    let (buses, queue, fleet) = (
+        client.buses().await,
+        client.queue().await,
+        client.fleet_status().await,
+    );
     if let (Err(e), Err(_), Err(_)) = (&buses, &queue, &fleet) {
         return Err(e.clone());
     }
-    let own_passengers_only = fleet.as_ref().is_err_and(|e| e.code == ErrorCode::PermissionDenied);
+    let own_passengers_only = fleet
+        .as_ref()
+        .is_err_and(|e| e.code == ErrorCode::PermissionDenied);
     let mut unavailable = Vec::new();
     let buses = answered("buses", buses, &mut unavailable);
     if let Some(stale) = buses.as_ref().filter(|w| !w.backend_healthy) {
         unavailable.push(format!(
             "buses: the list is from the last good pass, {}",
-            stale.backend_error.as_deref().unwrap_or("the manager does not answer")
+            stale
+                .backend_error
+                .as_deref()
+                .unwrap_or("the manager does not answer")
         ));
     }
     let queue = answered("queue", queue, &mut unavailable);
@@ -434,12 +523,18 @@ pub async fn collect(client: &dyn DepotClient) -> Result<FleetReport, DepotError
             every_passenger_read = false;
             break;
         };
-        let reached_floor = page.passengers.last().is_none_or(|j| j.trip.created_at_ms < floor);
+        let reached_floor = page
+            .passengers
+            .last()
+            .is_none_or(|j| j.trip.created_at_ms < floor);
         passengers.extend(page.passengers);
         match page.next_cursor {
             Some(next) if !reached_floor && page_number < MAX_PAGES => cursor = Some(next),
             Some(_) if !reached_floor => {
-                unavailable.push(format!("passengers: only the newest {} were read", passengers.len()));
+                unavailable.push(format!(
+                    "passengers: only the newest {} were read",
+                    passengers.len()
+                ));
                 break;
             }
             _ => break,
@@ -456,7 +551,12 @@ pub async fn collect(client: &dyn DepotClient) -> Result<FleetReport, DepotError
         let running = answered("passengers", running, &mut unavailable);
         every_passenger_read = running.is_some();
         let known: BTreeSet<TicketId> = passengers.iter().map(|j| j.id).collect();
-        passengers.extend(running.into_iter().flat_map(|page| page.passengers).filter(|j| !known.contains(&j.id)));
+        passengers.extend(
+            running
+                .into_iter()
+                .flat_map(|page| page.passengers)
+                .filter(|j| !known.contains(&j.id)),
+        );
     }
     if own_passengers_only {
         unavailable.push("passengers: only your own are listed without an operator token, so no bus is judged idle".into());
@@ -476,7 +576,11 @@ pub async fn collect(client: &dyn DepotClient) -> Result<FleetReport, DepotError
 impl FleetReport {
     pub fn lines(&self) -> Vec<String> {
         let percent = |p: Option<u32>| p.map_or_else(|| "?".to_string(), |p| format!("{p}%"));
-        let mut lines: Vec<String> = self.flags.iter().map(|f| format!("flag: {}", f.message)).collect();
+        let mut lines: Vec<String> = self
+            .flags
+            .iter()
+            .map(|f| format!("flag: {}", f.message))
+            .collect();
         for n in &self.buses {
             lines.push(format!(
                 "{:<16} {:<6} reserved cpu {} mem {}  measured {}  idle {}",
@@ -490,7 +594,9 @@ impl FleetReport {
                 ),
                 match n.idle_ms {
                     Some(ms) => format!("{} min", ms / MINUTE_MS),
-                    None if n.running_passengers > 0 || n.reserved.is_some_and(|r| r != ResourceRequest::default()) => "no".to_string(),
+                    None if n.running_passengers > 0
+                        || n.reserved.is_some_and(|r| r != ResourceRequest::default()) =>
+                        "no".to_string(),
                     None => "?".to_string(),
                 },
             ));
@@ -499,7 +605,9 @@ impl FleetReport {
             "{} queued, {} running or starting, last pass {}",
             self.queue.queued,
             self.queue.outstanding,
-            self.passes.last_ms.map_or_else(|| "not yet".to_string(), |ms| format!("{ms}ms"))
+            self.passes
+                .last_ms
+                .map_or_else(|| "not yet".to_string(), |ms| format!("{ms}ms"))
         ));
         lines.extend(self.unavailable.iter().map(|u| format!("not read: {u}")));
         lines

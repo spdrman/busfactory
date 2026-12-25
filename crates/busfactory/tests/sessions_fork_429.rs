@@ -32,7 +32,7 @@ fn fork(home: &Path, help: &str) -> Command {
     fs::create_dir_all(&bin).unwrap();
     fs::write(home.join("help.txt"), help).unwrap();
     fs::write(
-        home.join("drivers.json"),
+        home.join("agents.json"),
         format!(
             r#"[{{"sessionId":"{S}","name":"api","cwd":"{}","kind":"interactive","status":"idle"}}]"#,
             work.display()

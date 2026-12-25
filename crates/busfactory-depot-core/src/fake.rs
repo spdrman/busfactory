@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::backend::{
-    looks_like_another_coordinator, Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, FleetObservation, TaskState,
+    looks_like_another_coordinator, Backend, BackendError, BackendErrorKind, FleetObservation,
+    Leftover, PendingReason, Pull, ServiceObservation, ServiceSpec, TaskState,
 };
+use crate::bus::{Availability, BusInfo, Platform};
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
 use crate::resources::ResourceRequest;
-use crate::bus::{Availability, Platform, BusInfo};
 
 pub struct FakeBackend {
     clock: Arc<FakeClock>,
@@ -97,16 +97,18 @@ impl State {
             let candidates: Vec<&BusInfo> = self
                 .buses
                 .iter()
-                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[], gpus))
+                .filter(|w| {
+                    w.availability == Availability::Ready && w.could_fit(&want, platform, &[], gpus)
+                })
                 .filter(|w| pinned.iter().all(|id| *id == w.id))
                 .collect();
             let chosen = candidates.iter().find(|w| {
                 let used = self.reserved(&w.id);
                 gpus + self.gpus_used(&w.id) <= w.gpus.total
                     && want.fits(&ResourceRequest {
-                    nano_cpus: w.total.nano_cpus.saturating_sub(used.nano_cpus),
-                    memory_bytes: w.total.memory_bytes.saturating_sub(used.memory_bytes),
-                })
+                        nano_cpus: w.total.nano_cpus.saturating_sub(used.nano_cpus),
+                        memory_bytes: w.total.memory_bytes.saturating_sub(used.memory_bytes),
+                    })
             });
             let (task, bus) = match chosen {
                 Some(w) => (TaskState::Running, Some(w.id.clone())),
@@ -136,9 +138,7 @@ impl State {
                 TaskState::Pending(PendingReason::InsufficientResources) => {
                     Some("no suitable node (insufficient resources)".into())
                 }
-                TaskState::Pending(PendingReason::NoSuitableBus) => {
-                    Some("no suitable node".into())
-                }
+                TaskState::Pending(PendingReason::NoSuitableBus) => Some("no suitable node".into()),
                 _ => None,
             },
             oom_killed: s.oom,
@@ -282,7 +282,11 @@ impl FakeBackend {
         std::thread::sleep(by);
         let ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
         let mut state = self.lock();
-        if state.slowest_call.as_ref().is_none_or(|(_, slowest)| ms > *slowest) {
+        if state
+            .slowest_call
+            .as_ref()
+            .is_none_or(|(_, slowest)| ms > *slowest)
+        {
             state.slowest_call = Some((call.to_string(), ms));
         }
     }
@@ -427,10 +431,16 @@ impl FakeBackend {
 impl FakeBackend {
     fn exact_bus(&self, name: &str) -> Result<(), BackendError> {
         let state = self.lock();
-        let near = state.buses.iter().any(|w| w.hostname.eq_ignore_ascii_case(name));
+        let near = state
+            .buses
+            .iter()
+            .any(|w| w.hostname.eq_ignore_ascii_case(name));
         let exact = state.buses.iter().any(|w| w.hostname == name);
         if near && !exact {
-            return Err(BackendError::new(BackendErrorKind::Rejected, format!("no bus named {name}")));
+            return Err(BackendError::new(
+                BackendErrorKind::Rejected,
+                format!("no bus named {name}"),
+            ));
         }
         Ok(())
     }
@@ -542,7 +552,9 @@ impl Backend for FakeBackend {
         if state.container_removal_refused {
             return Err(BackendError::new(BackendErrorKind::Rejected, "refused"));
         }
-        state.removed_containers.push((bus.into(), container.into()));
+        state
+            .removed_containers
+            .push((bus.into(), container.into()));
         state.leftovers.retain(|l| l.container != container);
         Ok(())
     }
@@ -626,10 +638,10 @@ impl Backend for FakeBackend {
                 ));
             }
             let answering = |state: &State, bus: &str| {
-                state
-                    .buses
-                    .iter()
-                    .any(|w| w.id == bus && !matches!(w.availability, Availability::Down | Availability::Unknown))
+                state.buses.iter().any(|w| {
+                    w.id == bus
+                        && !matches!(w.availability, Availability::Down | Availability::Unknown)
+                })
             };
             let away: Vec<String> = state
                 .services
@@ -650,7 +662,9 @@ impl Backend for FakeBackend {
             if unconfirmed {
                 return Err(BackendError::new(
                     BackendErrorKind::Ambiguous,
-                    format!("{name} is removed but its bus is not ready, so the stop is unconfirmed"),
+                    format!(
+                        "{name} is removed but its bus is not ready, so the stop is unconfirmed"
+                    ),
                 ));
             }
             state.doubtful.remove(name);

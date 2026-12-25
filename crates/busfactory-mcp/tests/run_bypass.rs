@@ -43,7 +43,9 @@ fn bypass_is_unreachable_through_mcp_even_with_busfactory_i_know() {
         .unwrap()
         .to_owned();
     for _ in 0..50 {
-        let args = json!({ "execution": run, "wait_ms": 1000 }).as_object().cloned();
+        let args = json!({ "execution": run, "wait_ms": 1000 })
+            .as_object()
+            .cloned();
         let body = rt
             .block_on(server.call_async(None, None, "execution_status", args, Instant::now()))
             .unwrap();

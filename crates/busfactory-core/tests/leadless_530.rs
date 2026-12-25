@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch, StopState};
 use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;
-use busfactory_core::tools::{LeadlessJourney, RunRoute};
-use busfactory_core::route::host::{RouteSchedule, RoutePort, VendorStop};
+use busfactory_core::driver::discover::discover;
+use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
 use busfactory_core::route::{HostError, StopOutcome};
+use busfactory_core::tools::{LeadlessJourney, RunRoute};
 use busfactory_core::{
     DriverDef, DriverName, HookRunner, Limits, Msg, Orchestrator, Redactor, Roster, ShiftId,
 };
@@ -130,7 +130,15 @@ fn rig_in(
     if client != Client::NotAccepted {
         let now = Instant::now();
         let asked = att
-            .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
+            .request_attach(
+                "claude-code",
+                None,
+                &[],
+                (None, None, None, None),
+                &[],
+                None,
+                now,
+            )
             .unwrap();
         att.accept(asked["code"].as_str().unwrap(), now).unwrap();
     }
@@ -348,7 +356,12 @@ async fn a_cancel_ends_the_journey_and_cancels_the_stop_the_session_holds() {
 /// Waits until the journey is listed in the state, so a test acts on a journey that is really under way.
 async fn listed_as(rig: &Rig, journey: ShiftId, state: &str) -> LeadlessJourney {
     for _ in 0..400 {
-        if let Some(r) = rig.tool.leadless_journeys().into_iter().find(|r| r.journey == journey) {
+        if let Some(r) = rig
+            .tool
+            .leadless_journeys()
+            .into_iter()
+            .find(|r| r.journey == journey)
+        {
             if r.state == state {
                 return r;
             }
@@ -479,7 +492,10 @@ async fn the_status_lists_the_journeys_oldest_first_with_where_each_one_is() {
         .run_without_lead("nothing-by-this-name", "b", &stop);
     said(&mut rig).await.unwrap_err();
     let journeys = rig.tool.leadless_journeys();
-    assert_eq!(journeys.iter().map(|r| r.journey).collect::<Vec<_>>(), [one, two]);
+    assert_eq!(
+        journeys.iter().map(|r| r.journey).collect::<Vec<_>>(),
+        [one, two]
+    );
     assert_eq!(journeys[1].state, "failed");
     assert_eq!(journeys[1].journal, None);
 }
@@ -566,7 +582,10 @@ async fn j538_a_plain_start_leaves_a_resume_grant_for_its_own_journal_alone() {
     // A plain start goes first and so reaches the route scheduler first; the resume grant is in place
     // before either one has run.
     let plain = rig.tool.run_without_lead("att", "a fresh task", &stop);
-    let resumed = rig.tool.resume_without_lead(journal, &[("find".into(), false)], &stop).unwrap();
+    let resumed = rig
+        .tool
+        .resume_without_lead(journal, &[("find".into(), false)], &stop)
+        .unwrap();
     said(&mut rig).await.unwrap();
     said(&mut rig).await.unwrap();
     let plain = listed_as(&rig, plain, "completed").await;
@@ -591,8 +610,14 @@ async fn j538_two_resumes_at_once_each_carry_on_their_own_journal() {
     let (dir, second) = std::thread::spawn(move || went_down(dir)).join().unwrap();
     let mut rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Answers);
     let stop = CancellationToken::new();
-    let a = rig.tool.resume_without_lead(first, &[("find".into(), false)], &stop).unwrap();
-    let b = rig.tool.resume_without_lead(second, &[("find".into(), false)], &stop).unwrap();
+    let a = rig
+        .tool
+        .resume_without_lead(first, &[("find".into(), false)], &stop)
+        .unwrap();
+    let b = rig
+        .tool
+        .resume_without_lead(second, &[("find".into(), false)], &stop)
+        .unwrap();
     said(&mut rig).await.unwrap();
     said(&mut rig).await.unwrap();
     assert_eq!(listed_as(&rig, a, "completed").await.journal, Some(first));

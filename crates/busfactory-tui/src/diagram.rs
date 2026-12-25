@@ -109,7 +109,9 @@ impl NodeContent for Boxed<'_> {
         buf.set_style(area, Style::new().bg(th.bg).fg(th.fg));
         match &self.piece {
             Piece::Lead(v) => widgets::lead_box(buf, area, v, th),
-            Piece::Junction { v, footer, lead } => widgets::junction_layer(buf, area, v, th, *footer, lead),
+            Piece::Junction { v, footer, lead } => {
+                widgets::junction_layer(buf, area, v, th, *footer, lead)
+            }
             Piece::Card(v) => widgets::card(buf, area, v, th),
             Piece::Return(v) => widgets::return_box(buf, area, v, th),
             Piece::Stop(s) => stop_box(buf, area, s, th),
@@ -401,8 +403,12 @@ pub(crate) fn centre(
                 .filter(|o| *o >= 0)
                 .map(|o| usize::try_from(o).unwrap_or(0) % path.len());
             edges.push(
-                Edge::new(format!("junction-card:{j}"), "junction", format!("card:{j}"))
-                    .with_content(connector(path, at, Style::new().fg(th.swarm))),
+                Edge::new(
+                    format!("junction-card:{j}"),
+                    "junction",
+                    format!("card:{j}"),
+                )
+                .with_content(connector(path, at, Style::new().fg(th.swarm))),
             );
         }
         // Below the cards the paths merge into one arrow at the return box; its head pulses
@@ -486,7 +492,10 @@ fn routing_matrix(
 ) {
     let lines = matrix.render(view.expanded);
     let fit = usize::from(area.height.saturating_sub(1)).max(1);
-    let first = view.scroll.unwrap_or(0).min(lines.len().saturating_sub(fit));
+    let first = view
+        .scroll
+        .unwrap_or(0)
+        .min(lines.len().saturating_sub(fit));
     view.drawn.set((first, lines.len(), fit));
     let head = Rect { height: 1, ..area };
     let about = format!(
@@ -495,7 +504,14 @@ fn routing_matrix(
         th.g("·"),
         th.g("·")
     );
-    widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+    widgets::put(
+        buf,
+        head,
+        1,
+        0,
+        &about,
+        Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+    );
     for (y, line) in lines.iter().skip(first).take(fit).enumerate() {
         let cleaned = busfactory_core::attach::clean(line, 400, false);
         let style = if line.starts_with(' ') || line.starts_with("pool:") {
@@ -536,7 +552,11 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
                 (Some(session), _) => format!("{s} on {session}"),
                 (None, _) => s.to_owned(),
             };
-            if let Some(ago) = stop.since_ms.filter(|_| !foot.is_empty()).and_then(time_in_state) {
+            if let Some(ago) = stop
+                .since_ms
+                .filter(|_| !foot.is_empty())
+                .and_then(time_in_state)
+            {
                 foot = format!("{foot} · {ago}");
             }
             if stop.attempts > 1 && !foot.is_empty() {
@@ -598,7 +618,14 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
             th.g("·"),
             th.g("·")
         );
-        widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+        widgets::put(
+            buf,
+            head,
+            1,
+            0,
+            &about,
+            Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+        );
         let body = Rect {
             x: area.x + 1,
             y: area.y + 1,
@@ -841,8 +868,8 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
                 (end, "▾")
             };
             if let Some(said) = said {
-                let before = to.lane.is_none()
-                    && cx_b + 2 + said.chars().count() as i32 > right_edge;
+                let before =
+                    to.lane.is_none() && cx_b + 2 + said.chars().count() as i32 > right_edge;
                 let x = if to.lane.is_some() {
                     to.x
                 } else if before {

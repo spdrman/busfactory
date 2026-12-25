@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use busfactory_core::route::compile::content_hash;
 use busfactory_core::route::driver_handoff::{
-    deliver, item, preview, preview_sha256, record, Context, Decision, Party, DriverTransfer,
+    deliver, item, preview, preview_sha256, record, Context, Decision, DriverTransfer, Party,
 };
 use busfactory_core::route::Runtime;
 use busfactory_core::Redactor;
@@ -92,7 +92,8 @@ async fn live_codex_to_claude_with_a_recorded_consent() {
         eprintln!("BUSFACTORY_DRIVER_HANDOFF_LIVE is not set; live mode skipped");
         return;
     }
-    let out_dir = PathBuf::from(std::env::var_os("BUSFACTORY_DRIVER_HANDOFF_OUT").expect("an output dir"));
+    let out_dir =
+        PathBuf::from(std::env::var_os("BUSFACTORY_DRIVER_HANDOFF_OUT").expect("an output dir"));
     let (w1, w2) = (out_dir.join("work-codex"), out_dir.join("work-claude"));
     fs::create_dir_all(&w1).unwrap();
     fs::create_dir_all(&w2).unwrap();

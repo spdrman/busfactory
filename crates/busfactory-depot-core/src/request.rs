@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::bus::{Arch, Platform};
 use crate::error::{DepotError, ErrorCode};
 use crate::resources::ResourceRequest;
-use crate::bus::{Arch, Platform};
 
 pub const MAX_ARGV_BYTES: usize = 64 * 1024;
 pub const MAX_PARCEL_PATTERNS: usize = 64;
@@ -209,7 +209,13 @@ pub fn branch_key(repo_id: &str, branch: &str) -> String {
     let readable: String = branch
         .to_ascii_lowercase()
         .chars()
-        .map(|c| if alnum(c) || "._-".contains(c) { c } else { '-' })
+        .map(|c| {
+            if alnum(c) || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
         .skip_while(|c| !alnum(*c))
         .take(40)
         .collect();

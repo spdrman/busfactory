@@ -1,5 +1,7 @@
-use busfactory_depot_core::seat_reservations::{summarize, SeatReservationReport, SeatReservationSample, MAX_DAYS};
 use busfactory_depot_core::report::FinalReport;
+use busfactory_depot_core::seat_reservations::{
+    summarize, SeatReservationReport, SeatReservationSample, MAX_DAYS,
+};
 use busfactory_depot_core::{DepotError, ErrorCode, PassengerRequest};
 
 use super::Coordinator;
@@ -9,7 +11,11 @@ use crate::store::{int, internal, measured_peak, was_starved};
 const DAY_MS: u64 = 86_400_000;
 
 impl Coordinator {
-    pub fn seat_reservations(&self, who: &Principal, days: u32) -> Result<SeatReservationReport, DepotError> {
+    pub fn seat_reservations(
+        &self,
+        who: &Principal,
+        days: u32,
+    ) -> Result<SeatReservationReport, DepotError> {
         if days == 0 || days > MAX_DAYS {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
@@ -53,7 +59,15 @@ impl Coordinator {
                 profile: request.profile.clone(),
                 image: request.image.clone(),
                 command: request.class.as_ref().map_or_else(
-                    || request.argv.iter().take(2).cloned().collect::<Vec<_>>().join(" "),
+                    || {
+                        request
+                            .argv
+                            .iter()
+                            .take(2)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    },
                     |class| format!("class {class}"),
                 ),
                 limit_memory_bytes: request.resources.memory_bytes,

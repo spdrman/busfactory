@@ -10,7 +10,7 @@ use busfactory_depot_core::backend::{service_name, Backend, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{TripId, TicketId, PassengerRequest, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, ResourceRequest, TicketId, TripId};
 use docker_api::{bus, service, task, Api, Shared};
 use serde_json::json;
 
@@ -69,7 +69,8 @@ async fn handed_over(fleet: &Fleet) -> ServiceSpec {
     let passenger = fleet.coordinator.submit(&who, &request).unwrap().ticket_id;
     fleet.coordinator.reconcile().await.unwrap();
     fleet.coordinator.reconcile().await.unwrap();
-    fleet.backend
+    fleet
+        .backend
         .spec(&service_name("local", passenger, 1))
         .expect("the passenger was handed over")
 }
@@ -88,7 +89,11 @@ async fn a_runner_passenger_gets_its_own_work_volume_at_work() {
 async fn a_runner_fleet_that_cannot_reach_the_bus_engine_creates_no_work_volume() {
     let fleet = fleet(Some("https://coordinator.local:8787"), "");
     let spec = handed_over(&fleet).await;
-    assert!(spec.caches.iter().all(|m| m.target != "/work"), "{:?}", spec.caches);
+    assert!(
+        spec.caches.iter().all(|m| m.target != "/work"),
+        "{:?}",
+        spec.caches
+    );
     assert!(!spec.env.contains_key("DEPOT_WORK_DIR"));
     assert!(!spec.env.contains_key("DEPOT_WORK_OWNED"));
 }
@@ -104,26 +109,43 @@ async fn a_bus_the_clean_up_can_reach_gets_a_work_volume_without_bus_engines() {
     .unwrap();
     fleet.coordinator.set_janitor(Janitor {
         buses,
-        policy: Policy { approved: Vec::new(), keep_last: 0, fleet_repos: Vec::new() },
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 0,
+            fleet_repos: Vec::new(),
+        },
     });
     let spec = handed_over(&fleet).await;
-    assert_eq!(spec.caches.iter().filter(|m| m.target == "/work").count(), 1);
+    assert_eq!(
+        spec.caches.iter().filter(|m| m.target == "/work").count(),
+        1
+    );
 }
 
 #[tokio::test]
 async fn a_fleet_without_runners_gets_no_work_volume() {
     let fleet = fleet(None, "");
     let spec = handed_over(&fleet).await;
-    assert!(spec.caches.iter().all(|m| m.target != "/work"), "{:?}", spec.caches);
+    assert!(
+        spec.caches.iter().all(|m| m.target != "/work"),
+        "{:?}",
+        spec.caches
+    );
     assert!(!spec.env.contains_key("DEPOT_WORK_DIR"));
 }
 
 #[tokio::test]
 async fn the_bus_the_passenger_lands_on_decides_how_the_work_volume_is_made() {
-    let buses = format!("[buses.w1]\nwork_volume = {{ type = \"ext4\", device = \"/dev/sdc1\" }}\n{ENGINE}");
+    let buses = format!(
+        "[buses.w1]\nwork_volume = {{ type = \"ext4\", device = \"/dev/sdc1\" }}\n{ENGINE}"
+    );
     let fleet = fleet(Some("https://coordinator.local:8787"), &buses);
     let spec = handed_over(&fleet).await;
-    let work = spec.caches.iter().find(|m| m.target == "/work").expect("a work volume");
+    let work = spec
+        .caches
+        .iter()
+        .find(|m| m.target == "/work")
+        .expect("a work volume");
     let options = serde_json::to_value(work).unwrap();
     assert_eq!(options["options"]["device"], "/dev/sdc1", "{options}");
     assert_eq!(options["options"]["type"], "ext4");
@@ -134,7 +156,11 @@ async fn a_bus_with_no_declaration_gets_a_plain_volume() {
     let buses = format!("[buses.other]\ndisk = \"1GiB\"\n{ENGINE}");
     let fleet = fleet(Some("https://coordinator.local:8787"), &buses);
     let spec = handed_over(&fleet).await;
-    let work = spec.caches.iter().find(|m| m.target == "/work").expect("a work volume");
+    let work = spec
+        .caches
+        .iter()
+        .find(|m| m.target == "/work")
+        .expect("a work volume");
     assert!(serde_json::to_value(work).unwrap()["options"].is_null());
 }
 
@@ -152,7 +178,10 @@ fn work_spec(trip: TripId) -> ServiceSpec {
         image: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
         command: vec!["depot-runner".into()],
         env: Default::default(),
-        resources: ResourceRequest { nano_cpus: 1_000_000_000, memory_bytes: GIB },
+        resources: ResourceRequest {
+            nano_cpus: 1_000_000_000,
+            memory_bytes: GIB,
+        },
         reserve_memory_bytes: None,
         binds: Vec::new(),
         pids_limit: 64,

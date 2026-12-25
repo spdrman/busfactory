@@ -316,7 +316,10 @@ async fn a_manager_that_is_not_a_swarm_manager_stops_everything_before_a_file_is
 fn the_guard_token_is_made_once_kept_private_and_survives_a_second_run_667() {
     let dir = tempfile::tempdir().unwrap();
     let first = material(dir.path());
-    let mode = std::fs::metadata(dir.path().join("guard-token")).unwrap().permissions().mode();
+    let mode = std::fs::metadata(dir.path().join("guard-token"))
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o600);
     assert!(first.guard_token.0.len() >= 32);
     assert_ne!(first.guard_token.0, first.token.0);
@@ -330,13 +333,22 @@ fn the_tokens_file_carries_a_load_only_guard_and_the_state_dir_gets_the_same_tok
     let steps = plan(&bootstrap(), &m);
     let tokens = &find(&steps, "tokens.json").input.as_ref().unwrap().0;
     let file: serde_json::Value = serde_json::from_str(tokens).unwrap();
-    let guard = file["tokens"].as_array().unwrap().iter().find(|t| t["principal"] == "guard").expect("a guard entry");
+    let guard = file["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["principal"] == "guard")
+        .expect("a guard entry");
     assert_eq!(guard["token"], m.guard_token.0.as_str());
     assert_eq!(guard["load_only"], true);
     assert_ne!(guard["operator"], true);
     let written = find(&steps, "guard.token");
     assert_eq!(written.input.as_ref().unwrap().0, m.guard_token.0);
-    assert!(written.command.contains("umask 077") && written.command.contains("/d/state/guard.token"), "{}", written.command);
+    assert!(
+        written.command.contains("umask 077") && written.command.contains("/d/state/guard.token"),
+        "{}",
+        written.command
+    );
     let shown = format!("{steps:?} {m:?}");
     assert!(!shown.contains(&m.guard_token.0));
 }

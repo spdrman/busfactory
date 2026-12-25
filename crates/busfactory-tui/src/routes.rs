@@ -5,12 +5,10 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use busfactory_core::route::{self, SaveError};
 use busfactory_core::state::value::{as_list, as_str, get};
 use busfactory_core::state::{DRIVERS_DEFS, ROUTE_DRAFT};
-use busfactory_core::route::{self, SaveError};
-use busfactory_core::{
-    DriverName, App, Command, Msg, Redactor, Screen, RouteFile, RouteShown,
-};
+use busfactory_core::{App, Command, DriverName, Msg, Redactor, RouteFile, RouteShown, Screen};
 use busfactory_graph::{Graph, Value};
 
 use crate::Ui;
@@ -76,7 +74,11 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
                 flow["journey"] = seen["journey_id"].clone();
                 let over = ui.flow.as_ref().is_some_and(|f| f.pinned);
                 ui.open_flow(&flow, None);
-                if let Some(f) = if over { ui.over.as_mut() } else { ui.flow.as_mut() } {
+                if let Some(f) = if over {
+                    ui.over.as_mut()
+                } else {
+                    ui.flow.as_mut()
+                } {
                     f.timeline = true;
                     f.routing = false;
                 }
@@ -84,19 +86,23 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
                 f.timeline = true;
                 f.routing = false;
             } else {
-                return toast(ui, "no route is drawn, give a journey: /route timeline <journey>");
+                return toast(
+                    ui,
+                    "no route is drawn, give a journey: /route timeline <journey>",
+                );
             }
             ui.refresh_flow();
         }
-        Msg::Command(Command::RouteFile(
-            op @ (RouteFile::Show(words) | RouteFile::Pin(words)),
-        )) => {
+        Msg::Command(Command::RouteFile(op @ (RouteFile::Show(words) | RouteFile::Pin(words)))) => {
             let (name, run) = words
                 .split_once(' ')
-                .map_or((words.as_str(), None), |(name, run)| (name, Some(run.trim())));
-            let Some(plan) = found(name).and_then(|w| w.text).and_then(|text| {
-                route::distribution::plan_with_roster(&text, name, &roster(app))
-            }) else {
+                .map_or((words.as_str(), None), |(name, run)| {
+                    (name, Some(run.trim()))
+                });
+            let Some(plan) = found(name)
+                .and_then(|w| w.text)
+                .and_then(|text| route::distribution::plan_with_roster(&text, name, &roster(app)))
+            else {
                 if matches!(op, RouteFile::Pin(_)) {
                     let said = format!("no route named {name} to pin (/route list)");
                     ui.toast = Some((said, std::time::Instant::now()));
@@ -178,14 +184,16 @@ pub fn apply<G: Graph>(
         RouteFile::List => vec![loaded(None, None), open(Screen::Routes)],
         RouteFile::Pin(_) | RouteFile::Unpin | RouteFile::Timeline(_) => Vec::new(),
         RouteFile::Show(words) => {
-            let name = &words.split_whitespace().next().unwrap_or_default().to_owned();
+            let name = &words
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
             let Some(found) = route::list(&files.dirs)
                 .into_iter()
                 .find(|f| f.name == *name)
             else {
-                return vec![refused(format!(
-                    "no route named {name} (/route list)"
-                ))];
+                return vec![refused(format!("no route named {name} (/route list)"))];
             };
             let Some(raw) = found.text.clone() else {
                 let why = found
@@ -218,14 +226,25 @@ pub fn apply<G: Graph>(
                     .iter()
                     .map(|r| {
                         let cell = |i: usize| r[i].as_str().unwrap_or("");
-                        format!("{:<40} {:<10} {:<10} {} {}", cell(0), cell(1), cell(3), cell(5), cell(6))
-                            .trim_end()
-                            .to_owned()
+                        format!(
+                            "{:<40} {:<10} {:<10} {} {}",
+                            cell(0),
+                            cell(1),
+                            cell(3),
+                            cell(5),
+                            cell(6)
+                        )
+                        .trim_end()
+                        .to_owned()
                     })
                     .collect();
                 let message = view["message"].as_str().unwrap_or("");
-                let block = format!("# how the work is spread\n{message}\n\n{}\n", tree.join("\n"));
-                let block = busfactory_core::text::strip_ansi(&files.redactor.redact(&block)).into_owned();
+                let block = format!(
+                    "# how the work is spread\n{message}\n\n{}\n",
+                    tree.join("\n")
+                );
+                let block =
+                    busfactory_core::text::strip_ansi(&files.redactor.redact(&block)).into_owned();
                 text = format!("{block}\n{text}");
             }
             let line = busfactory_core::text::strip_ansi(&line).into_owned();
@@ -247,8 +266,7 @@ pub fn apply<G: Graph>(
         RouteFile::Save { name, user, force } => {
             let Some(text) = draft(app) else {
                 return vec![refused(
-                    "route save: there is no drafted route, /route new <goal> makes one"
-                        .into(),
+                    "route save: there is no drafted route, /route new <goal> makes one".into(),
                 )];
             };
             if files.redactor.redact(&text).as_ref() != text.as_str() {

@@ -71,7 +71,11 @@ fn input_schema(tool: &str) -> Value {
         ),
         "attached_journey_status" | "attached_journey_cancel" => (
             json!({ "journey": string }),
-            if tool == "attached_journey_cancel" { vec!["journey"] } else { vec![] },
+            if tool == "attached_journey_cancel" {
+                vec!["journey"]
+            } else {
+                vec![]
+            },
         ),
         "attached_journey_resume" => (
             json!({
@@ -241,7 +245,12 @@ impl Server {
         let mut shown: Option<Value> = None;
         let request = match name {
             "busfactory_attach" => {
-                let m = arguments(name, args, &[], &["label", "lineage", "requires", "model", "capacity"])?;
+                let m = arguments(
+                    name,
+                    args,
+                    &[],
+                    &["label", "lineage", "requires", "model", "capacity"],
+                )?;
                 // How many stops this session holds at once, each run as a sub-driver; busfactory caps it.
                 let capacity = match m.get("capacity") {
                     None | Some(Value::Null) => None,
@@ -365,7 +374,8 @@ impl Server {
                             None,
                         ));
                     };
-                    reconcile.push(json!({ "stop": self.redactor.redact(stop), "applied": applied }));
+                    reconcile
+                        .push(json!({ "stop": self.redactor.redact(stop), "applied": applied }));
                 }
                 if reconcile.len() > 64 {
                     return Err(ErrorData::invalid_params(
@@ -442,9 +452,7 @@ impl Server {
                             if plan["route"]["name"] != m["name"] {
                                 return Ok(self.fail(format!(
                                     "journey {id} is a journey of {}, not of {}",
-                                    plan["route"]["name"]
-                                        .as_str()
-                                        .unwrap_or("another route"),
+                                    plan["route"]["name"].as_str().unwrap_or("another route"),
                                     m["name"].as_str().unwrap_or("that route")
                                 )));
                             }
@@ -581,9 +589,7 @@ impl Server {
         if let Some(claim) = answer.as_object_mut().and_then(|o| o.remove("claim")) {
             if let (Some(f), Some(c)) = (claim_file.as_deref(), claim.as_str()) {
                 if let Err(e) = store_token(f, c) {
-                    return Ok(self.fail(format!(
-                        "asked, but the claim could not be stored: {e}"
-                    )));
+                    return Ok(self.fail(format!("asked, but the claim could not be stored: {e}")));
                 }
             }
         }

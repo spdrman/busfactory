@@ -264,7 +264,10 @@ fn mcp_run_status_exit_codes_follow_06_section_3() {
         .to_owned();
     for _ in 0..120 {
         let r = c
-            .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
+            .call(
+                "execution_status",
+                json!({ "execution": run, "wait_ms": 5000 }),
+            )
             .unwrap();
         let body = &r["structuredContent"];
         // The exit code comes off the child's last event, a moment before the status settles.

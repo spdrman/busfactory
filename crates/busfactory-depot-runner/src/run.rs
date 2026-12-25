@@ -10,13 +10,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use busfactory_depot_core::api::ParcelInfo;
 use busfactory_depot_core::cache::{parse_sccache_stats, CacheReport};
+use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::{
-    parcel_matcher, FinalReport, LogChunk, LogStream, PassengerManifest, Termination, TRIP_ENV,
-    DEFAULT_REPORT_RETRY_SECONDS, MAX_PARCEL_FILES, URL_ENV,
+    parcel_matcher, FinalReport, LogChunk, LogStream, PassengerManifest, Termination,
+    DEFAULT_REPORT_RETRY_SECONDS, MAX_PARCEL_FILES, TRIP_ENV, URL_ENV,
 };
 use busfactory_depot_core::request::is_env_name;
-use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use rustix::process::{kill_process_group, Pid, Signal};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -75,7 +75,12 @@ pub async fn trip() -> Result<u8, String> {
     private(&dir.join("tmp"))?;
     let kept = keep
         .as_ref()
-        .map(|work| crate::keep::begin(work, &crate::keep::Settings::from_env(&manifest.trip_id.to_string())))
+        .map(|work| {
+            crate::keep::begin(
+                work,
+                &crate::keep::Settings::from_env(&manifest.trip_id.to_string()),
+            )
+        })
         .transpose()?;
 
     let mut report = FinalReport {
@@ -111,12 +116,14 @@ pub async fn trip() -> Result<u8, String> {
     let mut ended_at: Option<Instant> = None;
     let mut mid_line = false;
     let mut stopping = false;
-    let source = keep
-        .as_ref()
-        .map_or_else(|| dir.join("src"), |work| work.join(crate::keep::SOURCE_DIR));
-    let target = keep
-        .as_ref()
-        .map_or_else(|| dir.join("target"), |work| work.join(crate::keep::TARGET_DIR));
+    let source = keep.as_ref().map_or_else(
+        || dir.join("src"),
+        |work| work.join(crate::keep::SOURCE_DIR),
+    );
+    let target = keep.as_ref().map_or_else(
+        || dir.join("target"),
+        |work| work.join(crate::keep::TARGET_DIR),
+    );
     let prepared = tokio::select! {
         prepared = fetch_source(&coordinator, &manifest, &dir, &source, keep.as_deref(), startup) => Some(prepared),
         _ = term.recv() => None,
@@ -304,7 +311,9 @@ pub async fn trip() -> Result<u8, String> {
             report.oom_killed = oom_kills() > oom_before;
             report.peak_memory_bytes = peak_memory();
             const MIN_ANON_SAMPLES: usize = 2;
-            let mut sampled = anon_samples.into_inner().unwrap_or_else(PoisonError::into_inner);
+            let mut sampled = anon_samples
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner);
             report.peak_anon_bytes = if sampled.len() < MIN_ANON_SAMPLES {
                 None
             } else {
@@ -393,7 +402,12 @@ async fn cache_stats(manifest: &PassengerManifest, dir: &Path) -> Option<CacheRe
         .args(["--show-stats", "--stats-format", "json"])
         .env_clear()
         .env("HOME", dir)
-        .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEPOT_")))
+        .envs(
+            manifest
+                .env
+                .iter()
+                .filter(|(k, _)| !k.starts_with("DEPOT_")),
+        )
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -424,12 +438,10 @@ async fn fetch_source(
         (Some(digest), _) => {
             fetch_tree(coordinator, "luggage", digest, dir, source, keep, until).await?
         }
-        (None, Some(work)) => crate::keep::sync(
-            &dir.join("staged"),
-            &LuggageManifest::new(Vec::new()),
-            work,
-        )
-        .map_err(Unready::Unavailable)?,
+        (None, Some(work)) => {
+            crate::keep::sync(&dir.join("staged"), &LuggageManifest::new(Vec::new()), work)
+                .map_err(Unready::Unavailable)?
+        }
         (None, None) => {
             std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()))?
         }
@@ -443,7 +455,16 @@ async fn fetch_source(
             std::fs::create_dir_all(parent).map_err(|e| Unready::Unavailable(e.to_string()))?;
         }
         let path = format!("luggage/extra/{name}");
-        fetch_tree(coordinator, &path, digest.clone(), dir, &target, None, until).await?;
+        fetch_tree(
+            coordinator,
+            &path,
+            digest.clone(),
+            dir,
+            &target,
+            None,
+            until,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -532,7 +553,12 @@ fn spawn(
         .env("HOME", dir)
         .env("TMPDIR", dir.join("tmp"))
         .env("CARGO_TARGET_DIR", target)
-        .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEPOT_")))
+        .envs(
+            manifest
+                .env
+                .iter()
+                .filter(|(k, _)| !k.starts_with("DEPOT_")),
+        )
         .envs(
             manifest
                 .extra_luggage
@@ -624,7 +650,9 @@ async fn parcels(
         };
         if !sent.contains(&sha256) {
             if used.saturating_add(size) > manifest.max_parcel_bytes {
-                problems.push(format!("{name} does not fit in the passenger's parcel limit"));
+                problems.push(format!(
+                    "{name} does not fit in the passenger's parcel limit"
+                ));
                 continue;
             }
             if let Err(e) = coordinator
@@ -850,8 +878,8 @@ fn oom_kills() -> u64 {
 }
 
 fn peak_memory() -> Option<u64> {
-    let path =
-        std::env::var_os("DEPOT_MEMORY_PEAK").unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
+    let path = std::env::var_os("DEPOT_MEMORY_PEAK")
+        .unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
@@ -869,8 +897,8 @@ fn memory_stall_usec() -> Option<u64> {
 }
 
 fn refault_pages() -> Option<u64> {
-    let path =
-        std::env::var_os("DEPOT_MEMORY_STAT").unwrap_or_else(|| "/sys/fs/cgroup/memory.stat".into());
+    let path = std::env::var_os("DEPOT_MEMORY_STAT")
+        .unwrap_or_else(|| "/sys/fs/cgroup/memory.stat".into());
     std::fs::read_to_string(path)
         .ok()?
         .lines()
@@ -881,8 +909,8 @@ fn refault_pages() -> Option<u64> {
 }
 
 fn anon_bytes() -> Option<u64> {
-    let path =
-        std::env::var_os("DEPOT_MEMORY_STAT").unwrap_or_else(|| "/sys/fs/cgroup/memory.stat".into());
+    let path = std::env::var_os("DEPOT_MEMORY_STAT")
+        .unwrap_or_else(|| "/sys/fs/cgroup/memory.stat".into());
     let text = std::fs::read_to_string(path).ok()?;
     let field = |name: &str| {
         text.lines().find_map(|line| {

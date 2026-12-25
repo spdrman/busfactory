@@ -65,7 +65,10 @@ pub fn permission(store: &Store, t: &mut Tracker) -> Value {
         return Value::Null;
     };
     let first = &open[0];
-    let run = get(first, "shift").and_then(as_str).unwrap_or("").to_owned();
+    let run = get(first, "shift")
+        .and_then(as_str)
+        .unwrap_or("")
+        .to_owned();
     let meta = t
         .get_key(&shift_key(&run, "meta"))
         .cloned()

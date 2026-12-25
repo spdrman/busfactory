@@ -6,7 +6,8 @@ fn refused(text: &str) -> String {
 
 #[test]
 fn issue_700_a_bus_naming_a_disk_group_nobody_declared_is_refused() {
-    let message = refused("[buses.w1]\ndisk_group = \"nass\"\n\n[disk_groups.nas]\ndisk_slots = 1\n");
+    let message =
+        refused("[buses.w1]\ndisk_group = \"nass\"\n\n[disk_groups.nas]\ndisk_slots = 1\n");
     assert!(message.contains("nass"), "{message}");
 }
 
@@ -27,7 +28,10 @@ fn issue_700_a_bus_with_a_group_and_its_own_slots_is_refused() {
     let message = refused(
         "[buses.w1]\ndisk_group = \"nas\"\ndisk_slots = 2\n\n[disk_groups.nas]\ndisk_slots = 1\n",
     );
-    assert!(message.contains("w1") && message.contains("disk_slots"), "{message}");
+    assert!(
+        message.contains("w1") && message.contains("disk_slots"),
+        "{message}"
+    );
 }
 
 #[test]

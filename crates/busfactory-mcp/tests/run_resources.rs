@@ -73,7 +73,10 @@ impl Rig {
             .unwrap()
             .to_owned();
         for _ in 0..100 {
-            let r = self.call("execution_status", json!({ "execution": run, "wait_ms": 2000 }));
+            let r = self.call(
+                "execution_status",
+                json!({ "execution": run, "wait_ms": 2000 }),
+            );
             if !r["structuredContent"]["exit_code"].is_null() {
                 return (run, r["structuredContent"].clone());
             }
@@ -123,7 +126,10 @@ fn run_resources_exist_only_with_the_flag() {
         .collect();
     assert_eq!(
         names,
-        ["busfactory://executions/{execution}", "busfactory://executions/{execution}/log"]
+        [
+            "busfactory://executions/{execution}",
+            "busfactory://executions/{execution}/log"
+        ]
     );
     let (run, _) = rig.finished("ok");
     let (mime, _) = rig.read(&format!("busfactory://executions/{run}"));
@@ -141,7 +147,10 @@ fn run_resources_exist_only_with_the_flag() {
         assert_eq!(code(&rig.server, uri), -32602, "{uri}");
     }
     assert_eq!(
-        code(&rig.server, &format!("busfactory://executions/{run}/log/extra")),
+        code(
+            &rig.server,
+            &format!("busfactory://executions/{run}/log/extra")
+        ),
         -32602
     );
     assert_eq!(
@@ -221,7 +230,10 @@ fn a_foreign_session_ulid_is_invalid_params() {
         assert_eq!(code(&rig.server, &uri), -32602, "{uri}");
     }
     // The session the stand-in reported for the real run is not a handle either.
-    assert_eq!(code(&rig.server, "busfactory://executions/SESSION1"), -32602);
+    assert_eq!(
+        code(&rig.server, "busfactory://executions/SESSION1"),
+        -32602
+    );
     // The real one still reads.
     rig.read(&format!("busfactory://executions/{run}/log"));
 }
@@ -359,7 +371,10 @@ fn a_read_in_the_middle_of_a_run_shows_none_of_a_key_whose_pieces_have_both_arri
     // pieces is the documented residual, and this test does not cover it.
     let mut status = Value::Null;
     for _ in 0..50 {
-        let r = rig.call("execution_status", json!({ "execution": run, "wait_ms": 1000 }));
+        let r = rig.call(
+            "execution_status",
+            json!({ "execution": run, "wait_ms": 1000 }),
+        );
         status = r["structuredContent"].clone();
         if status["tail"]
             .as_str()

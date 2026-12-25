@@ -4,7 +4,7 @@ mod rig;
 use busfactory_depot::commands::{describe_lines, list_lines};
 use busfactory_depot_core::api::ListPage;
 use busfactory_depot_core::report::KeepStart;
-use busfactory_depot_core::{TicketId, PassengerRequest};
+use busfactory_depot_core::{PassengerRequest, TicketId};
 use rig::{request, rig_with, Rig};
 use serde_json::{json, Value};
 
@@ -34,7 +34,12 @@ async fn finished(rig: &Rig, id: &str, extra: Value, start: Option<&str>) -> Tic
     }
     let body = serde_json::to_vec(&report).unwrap();
     let status = rig
-        .send(reqwest::Method::POST, format!("{}/report", a.base), &a.token, body)
+        .send(
+            reqwest::Method::POST,
+            format!("{}/report", a.base),
+            &a.token,
+            body,
+        )
         .await;
     assert_eq!(status, 200);
     rig.finish(&a, 0).await;
@@ -75,7 +80,9 @@ async fn status_and_list_print_the_cache_start_697() {
     let (warm, plain) = (rig.status(warm), rig.status(plain));
     let lines = describe_lines(&warm);
     assert!(lines.iter().any(|l| l == "cache    warm"), "{lines:?}");
-    assert!(!describe_lines(&plain).iter().any(|l| l.starts_with("cache ")));
+    assert!(!describe_lines(&plain)
+        .iter()
+        .any(|l| l.starts_with("cache ")));
     let page = ListPage {
         passengers: vec![warm, plain],
         next_cursor: None,

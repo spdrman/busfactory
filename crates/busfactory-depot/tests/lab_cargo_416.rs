@@ -19,11 +19,11 @@ use bollard::models::{
 };
 use bollard::query_parameters::ListTasksOptionsBuilder;
 use bollard::{Docker, API_DEFAULT_VERSION};
+use busfactory_depot_core::luggage::{pack, LuggageManifest, PackOptions};
 use busfactory_depot_core::report::{
-    FinalReport, LogStream, PassengerManifest, Termination, TRIP_ENV, RUNNER_PATH, URL_ENV,
+    FinalReport, LogStream, PassengerManifest, Termination, RUNNER_PATH, TRIP_ENV, URL_ENV,
 };
-use busfactory_depot_core::luggage::{pack, PackOptions, LuggageManifest};
-use busfactory_depot_core::{TripId, TicketId, OutcomeKind};
+use busfactory_depot_core::{OutcomeKind, TicketId, TripId};
 
 const PORT: u16 = 8443;
 

@@ -1,7 +1,9 @@
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use busfactory_depot::images::{build_and_push, choose_builder, with_images, BuildRequest, BuildTarget, Built};
+use busfactory_depot::images::{
+    build_and_push, choose_builder, with_images, BuildRequest, BuildTarget, Built,
+};
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::probe::{HostReport, HostShell, HostSpec};
 use busfactory_depot_core::Arch;
@@ -9,7 +11,8 @@ use busfactory_depot_core::Arch;
 const DIGEST: &str = "higara:5000/depot-rust@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn read(path: &str) -> String {
-    std::fs::read_to_string(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{path}: {e}"))
+    std::fs::read_to_string(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR")))
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 #[test]
@@ -23,7 +26,10 @@ fn the_rust_image_copies_dot_cargo_before_it_builds_so_the_private_index_resolve
 #[test]
 fn the_playwright_image_is_built_on_a_base_you_give_it_and_runs_the_runner_as_10001() {
     let file = read("docker/depot-playwright/Dockerfile");
-    assert!(file.contains("ARG BASE\n"), "BASE has no default, the image already on the hosts is named at build time");
+    assert!(
+        file.contains("ARG BASE\n"),
+        "BASE has no default, the image already on the hosts is named at build time"
+    );
     assert!(file.contains("FROM ${BASE}"));
     assert!(file.contains("COPY .cargo"));
     assert!(file.contains("/usr/local/bin/depot-runner"));
@@ -32,10 +38,19 @@ fn the_playwright_image_is_built_on_a_base_you_give_it_and_runs_the_runner_as_10
 }
 
 fn spec(name: &str) -> HostSpec {
-    HostSpec { name: name.into(), ssh: Some(format!("rom@{name}")), address: None }
+    HostSpec {
+        name: name.into(),
+        ssh: Some(format!("rom@{name}")),
+        address: None,
+    }
 }
 
-fn report(name: &str, arch: Option<Arch>, reachable: bool, supported: bool) -> (HostSpec, HostReport) {
+fn report(
+    name: &str,
+    arch: Option<Arch>,
+    reachable: bool,
+    supported: bool,
+) -> (HostSpec, HostReport) {
     let r = HostReport {
         name: name.into(),
         reachable,
@@ -56,7 +71,8 @@ fn report(name: &str, arch: Option<Arch>, reachable: bool, supported: bool) -> (
 }
 
 #[test]
-fn a_builder_is_a_reachable_host_of_the_right_architecture_that_is_not_a_benchmark_host_when_there_is_a_choice() {
+fn a_builder_is_a_reachable_host_of_the_right_architecture_that_is_not_a_benchmark_host_when_there_is_a_choice(
+) {
     let hosts = [
         report("mercury", Some(Arch::Arm64), true, true),
         report("macbook", Some(Arch::Arm64), true, true),
@@ -117,50 +133,96 @@ fn target(benchmark_host: bool) -> BuildTarget {
 }
 
 fn request(queue: Option<&str>) -> BuildRequest {
-    BuildRequest { root: "/src/busfactory".into(), registry: "higara:5000".into(), queue: queue.map(Into::into) }
+    BuildRequest {
+        root: "/src/busfactory".into(),
+        registry: "higara:5000".into(),
+        queue: queue.map(Into::into),
+    }
 }
 
 #[tokio::test]
-async fn the_image_is_built_on_the_builder_checked_for_its_architecture_pushed_and_pinned_by_digest() {
+async fn the_image_is_built_on_the_builder_checked_for_its_architecture_pushed_and_pinned_by_digest(
+) {
     let shell = script();
-    let built = build_and_push(&shell, &request(None), &target(false)).await.unwrap();
-    assert_eq!(built, Built { alias: "rust-arm64".into(), arch: Arch::Arm64, reference: DIGEST.into() });
+    let built = build_and_push(&shell, &request(None), &target(false))
+        .await
+        .unwrap();
+    assert_eq!(
+        built,
+        Built {
+            alias: "rust-arm64".into(),
+            arch: Arch::Arm64,
+            reference: DIGEST.into()
+        }
+    );
     let calls = shell.calls.lock().unwrap().clone();
     assert!(calls[0].contains("cd /src/busfactory"));
     assert!(calls[0].contains("docker --host ssh://rom@macbook build -f docker/depot-rust/Dockerfile -t higara:5000/depot-rust:1 ."));
     let order: Vec<usize> = ["build", "{{.Architecture}}", " push ", "RepoDigests"]
         .iter()
-        .map(|n| calls.iter().position(|c| c.contains(n)).unwrap_or_else(|| panic!("no {n}")))
+        .map(|n| {
+            calls
+                .iter()
+                .position(|c| c.contains(n))
+                .unwrap_or_else(|| panic!("no {n}"))
+        })
         .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
 }
 
 #[tokio::test]
 async fn an_image_of_the_wrong_architecture_is_never_pushed() {
-    let shell = Script { arch_answer: "amd64\n", ..script() };
-    let failure = build_and_push(&shell, &request(None), &target(false)).await.unwrap_err();
+    let shell = Script {
+        arch_answer: "amd64\n",
+        ..script()
+    };
+    let failure = build_and_push(&shell, &request(None), &target(false))
+        .await
+        .unwrap_err();
     assert_eq!(failure.step, "arch");
-    assert!(!shell.calls.lock().unwrap().iter().any(|c| c.contains(" push ")));
+    assert!(!shell
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|c| c.contains(" push ")));
 }
 
 #[tokio::test]
 async fn a_digest_that_is_not_pinned_in_the_fleet_registry_is_refused() {
-    let shell = Script { digest_answer: "other:5000/depot-rust@sha256:abc\n", ..script() };
-    let failure = build_and_push(&shell, &request(None), &target(false)).await.unwrap_err();
+    let shell = Script {
+        digest_answer: "other:5000/depot-rust@sha256:abc\n",
+        ..script()
+    };
+    let failure = build_and_push(&shell, &request(None), &target(false))
+        .await
+        .unwrap_err();
     assert_eq!(failure.step, "digest");
 }
 
 #[tokio::test]
 async fn a_build_on_a_benchmark_host_goes_through_the_queue_and_without_one_it_is_refused() {
     let shell = script();
-    build_and_push(&shell, &request(Some("bench-queue.sh run fleet-rust-arm64 --")), &target(true)).await.unwrap();
+    build_and_push(
+        &shell,
+        &request(Some("bench-queue.sh run fleet-rust-arm64 --")),
+        &target(true),
+    )
+    .await
+    .unwrap();
     let calls = shell.calls.lock().unwrap().clone();
-    assert!(calls[0].starts_with("bench-queue.sh run fleet-rust-arm64 -- sh -c "), "{}", calls[0]);
+    assert!(
+        calls[0].starts_with("bench-queue.sh run fleet-rust-arm64 -- sh -c "),
+        "{}",
+        calls[0]
+    );
     assert!(calls[0].contains("docker --host ssh://rom@macbook build"));
     assert!(calls[1..].iter().all(|c| !c.contains("bench-queue.sh")));
 
     let none = script();
-    let failure = build_and_push(&none, &request(None), &target(true)).await.unwrap_err();
+    let failure = build_and_push(&none, &request(None), &target(true))
+        .await
+        .unwrap_err();
     assert_eq!(failure.step, "build");
     assert!(none.calls.lock().unwrap().is_empty());
 }
@@ -170,7 +232,11 @@ async fn a_base_image_is_passed_as_a_build_argument_and_a_local_builder_needs_no
     let shell = script();
     let mut t = target(false);
     t.base = Some("depot-lane:1".into());
-    t.builder = HostSpec { name: "local".into(), ssh: None, address: None };
+    t.builder = HostSpec {
+        name: "local".into(),
+        ssh: None,
+        address: None,
+    };
     build_and_push(&shell, &request(None), &t).await.unwrap();
     let build = shell.calls.lock().unwrap()[0].clone();
     assert!(build.contains("--build-arg BASE=depot-lane:1"));
@@ -181,8 +247,16 @@ async fn a_base_image_is_passed_as_a_build_argument_and_a_local_builder_needs_no
 fn the_aliases_and_per_architecture_profiles_are_written_into_the_coordinator_config_and_parse() {
     let config = "[fleet]\nname = \"home\"\n\n[images.rust]\nreference = \"higara:5000/depot-rust@sha256:1111111111111111111111111111111111111111111111111111111111111111\"\n";
     let built = [
-        Built { alias: "rust-arm64".into(), arch: Arch::Arm64, reference: DIGEST.into() },
-        Built { alias: "playwright-arm64".into(), arch: Arch::Arm64, reference: DIGEST.replace("depot-rust", "depot-pw") },
+        Built {
+            alias: "rust-arm64".into(),
+            arch: Arch::Arm64,
+            reference: DIGEST.into(),
+        },
+        Built {
+            alias: "playwright-arm64".into(),
+            arch: Arch::Arm64,
+            reference: DIGEST.replace("depot-rust", "depot-pw"),
+        },
     ];
     let out = with_images(config, &built).unwrap();
     let parsed = DepotConfig::parse(&out).unwrap();
@@ -190,9 +264,18 @@ fn the_aliases_and_per_architecture_profiles_are_written_into_the_coordinator_co
     assert!(parsed.images.contains_key("rust"));
     assert_eq!(parsed.images["rust-arm64"].reference, DIGEST);
     assert_eq!(parsed.images["rust-arm64"].platform.arch, Arch::Arm64);
-    assert_eq!(parsed.profiles["unit-test-arm64"].image.as_deref(), Some("rust-arm64"));
-    assert_eq!(parsed.profiles["build-arm64"].image.as_deref(), Some("rust-arm64"));
-    assert_eq!(parsed.profiles["e2e-arm64"].image.as_deref(), Some("playwright-arm64"));
+    assert_eq!(
+        parsed.profiles["unit-test-arm64"].image.as_deref(),
+        Some("rust-arm64")
+    );
+    assert_eq!(
+        parsed.profiles["build-arm64"].image.as_deref(),
+        Some("rust-arm64")
+    );
+    assert_eq!(
+        parsed.profiles["e2e-arm64"].image.as_deref(),
+        Some("playwright-arm64")
+    );
     assert_eq!(parsed.profiles["e2e-arm64"].cpu, "4");
     let again = with_images(&out, &built).unwrap();
     assert_eq!(DepotConfig::parse(&again).unwrap(), parsed);
@@ -200,13 +283,26 @@ fn the_aliases_and_per_architecture_profiles_are_written_into_the_coordinator_co
 
 #[test]
 fn a_reference_that_is_not_pinned_by_digest_never_reaches_the_config() {
-    let bad = [Built { alias: "rust-arm64".into(), arch: Arch::Arm64, reference: "higara:5000/depot-rust:1".into() }];
+    let bad = [Built {
+        alias: "rust-arm64".into(),
+        arch: Arch::Arm64,
+        reference: "higara:5000/depot-rust:1".into(),
+    }];
     assert!(with_images("", &bad).is_err());
 }
 
 #[tokio::test]
 async fn a_registry_repository_tag_or_ssh_target_that_could_become_shell_syntax_builds_nothing() {
-    for bad in ["x; touch /tmp/pwned", "x$(id)", "x`id`", "-x", "x y", "x'", "x\nid", ""] {
+    for bad in [
+        "x; touch /tmp/pwned",
+        "x$(id)",
+        "x`id`",
+        "-x",
+        "x y",
+        "x'",
+        "x\nid",
+        "",
+    ] {
         for field in ["registry", "repository", "tag", "ssh"] {
             let shell = script();
             let mut request = request(None);

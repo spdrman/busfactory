@@ -5,10 +5,21 @@ use busfactory_depot::auth::Tokens;
 use busfactory_depot_core::bus::BusLoad;
 use rig::rig;
 
-const CALM: BusLoad = BusLoad { cpu_pct: 1, io_pct: 2, memory_pct: 3, load1_x100: 4, cpu_busy_pct: None };
+const CALM: BusLoad = BusLoad {
+    cpu_pct: 1,
+    io_pct: 2,
+    memory_pct: 3,
+    load1_x100: 4,
+    cpu_busy_pct: None,
+};
 
 fn guard_token(rig: &rig::Rig) -> String {
-    let path = rig.coordinator.config().server.state_dir.join("guard.token");
+    let path = rig
+        .coordinator
+        .config()
+        .server
+        .state_dir
+        .join("guard.token");
     std::fs::read_to_string(path).unwrap().trim().to_owned()
 }
 
@@ -17,11 +28,20 @@ async fn the_guard_token_reports_load_and_nothing_else_667() {
     let rig = rig().await;
     let token = guard_token(&rig);
     let load = format!("{}/v1/buses/w1/load", rig.url);
-    let ok = rig.send(reqwest::Method::POST, load, &token, serde_json::to_vec(&CALM).unwrap()).await;
+    let ok = rig
+        .send(
+            reqwest::Method::POST,
+            load,
+            &token,
+            serde_json::to_vec(&CALM).unwrap(),
+        )
+        .await;
     assert!(ok.is_success(), "{ok}");
     for path in ["buses", "queue", "fleet"] {
         let url = format!("{}/v1/{path}", rig.url);
-        let status = rig.send(reqwest::Method::GET, url, &token, Vec::new()).await;
+        let status = rig
+            .send(reqwest::Method::GET, url, &token, Vec::new())
+            .await;
         assert!(status.is_client_error(), "{path}: {status}");
     }
 }

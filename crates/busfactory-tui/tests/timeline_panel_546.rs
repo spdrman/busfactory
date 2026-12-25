@@ -122,7 +122,10 @@ fn timeline_546_the_command_opens_the_panel_for_a_running_run() {
     command(&mut r, &format!("/route timeline {}", run.journey_id()));
     let text = r.text();
     assert!(text.contains("timeline"), "{text}");
-    assert!(text.contains("queued") && text.contains("parallel"), "{text}");
+    assert!(
+        text.contains("queued") && text.contains("parallel"),
+        "{text}"
+    );
     assert!(text.contains("▸"), "{text}");
 }
 

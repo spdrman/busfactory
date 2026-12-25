@@ -1,21 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use busfactory_core::driver::discover::discover;
 use busfactory_core::config::Persist;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::session::{load, write_snapshot, SessionWriter, SNAPSHOT};
-use busfactory_core::state::{SCHEMA, SCHEMA_VERSION};
 use busfactory_core::route::bundle;
 use busfactory_core::route::compile::compile;
-use busfactory_core::route::durable::{attempts, peek, Input, Run};
 use busfactory_core::route::driver_handoff::{
     deliver, item, preview, preview_sha256, record, Context, Decision, DriverTransfer, Party,
     TransferRecord,
 };
+use busfactory_core::route::durable::{attempts, peek, Input, Run};
 use busfactory_core::route::manifest::{journey_manifest, JourneyFacts};
-use busfactory_core::route::{self, Runtime, Route};
-use busfactory_core::{DriverDef, DriverName, App, Redactor};
+use busfactory_core::route::{self, Route, Runtime};
+use busfactory_core::state::{SCHEMA, SCHEMA_VERSION};
+use busfactory_core::{App, DriverDef, DriverName, Redactor};
 use busfactory_graph::mini::MiniGraph;
 use busfactory_graph::{Graph, Value as GraphValue};
 use indexmap::IndexMap;
@@ -70,14 +70,13 @@ fn an_older_session_is_refused_with_one_sentence_and_left_as_it_was_763() {
     session_at(&dir, "old-1", 1);
     let before = tree(&dir);
 
-    let said = load(&dir).err().expect("refused").to_string();
+    let said = load(&dir).expect_err("refused").to_string();
     assert_eq!(
         said,
         format!("{} {OLDER}", dir.join("session.json").display())
     );
     let opened = SessionWriter::open(&dir, Redactor::new(), &Persist::default(), 1024)
-        .err()
-        .expect("refused")
+        .expect_err("refused")
         .to_string();
     assert_eq!(opened, said);
     assert_eq!(tree(&dir), before);
@@ -91,7 +90,7 @@ fn a_snapshot_of_an_older_schema_alone_is_refused_naming_it_763() {
         .insert(SCHEMA_VERSION.into(), GraphValue::I64(1));
     write_snapshot(tmp.path(), &snap).unwrap();
     let before = tree(tmp.path());
-    let said = load(tmp.path()).err().expect("refused").to_string();
+    let said = load(tmp.path()).expect_err("refused").to_string();
     assert_eq!(
         said,
         format!("{} {OLDER}", tmp.path().join(SNAPSHOT).display())
@@ -116,7 +115,7 @@ fn a_fresh_session_loads_and_a_newer_one_still_says_it_is_newer_763() {
     let newer = tmp.path().join("newer");
     session_at(&newer, "newer-1", SCHEMA + 1);
     let before = tree(&newer);
-    let said = load(&newer).err().expect("refused").to_string();
+    let said = load(&newer).expect_err("refused").to_string();
     assert!(said.contains("newer"), "{said}");
     assert!(!said.contains(OLDER), "{said}");
     assert_eq!(tree(&newer), before);
@@ -192,12 +191,9 @@ fn an_older_journal_is_refused_with_one_sentence_and_left_as_it_was_763() {
         v.as_object_mut().unwrap().remove("version");
     });
     let before = tree(tmp.path());
-    let said = Run::open(tmp.path(), id)
-        .err()
-        .expect("refused")
-        .to_string();
+    let said = Run::open(tmp.path(), id).expect_err("refused").to_string();
     assert_eq!(said, format!("{} {OLDER}", journal.display()));
-    let peeked = peek(tmp.path(), id).err().expect("refused").to_string();
+    let peeked = peek(tmp.path(), id).expect_err("refused").to_string();
     assert_eq!(peeked, said);
     assert_eq!(tree(tmp.path()), before);
 }
@@ -221,10 +217,7 @@ fn a_fresh_journal_opens_and_a_newer_one_still_says_it_is_newer_763() {
 
     rewrite_journal(&journal, |v| v["version"] = json!(99));
     let before = tree(tmp.path());
-    let said = Run::open(tmp.path(), id)
-        .err()
-        .expect("refused")
-        .to_string();
+    let said = Run::open(tmp.path(), id).expect_err("refused").to_string();
     assert!(said.contains("newer"), "{said}");
     assert_eq!(tree(tmp.path()), before);
 }
@@ -239,12 +232,9 @@ fn an_older_plan_is_refused_with_one_sentence_and_left_as_it_was_763() {
     old["compiler"] = json!("busfactory-route-compiler/1");
     std::fs::write(&plan_path, serde_json::to_vec(&old).unwrap()).unwrap();
     let before = tree(tmp.path());
-    let said = Run::open(tmp.path(), id)
-        .err()
-        .expect("refused")
-        .to_string();
+    let said = Run::open(tmp.path(), id).expect_err("refused").to_string();
     assert_eq!(said, format!("{} {OLDER}", plan_path.display()));
-    let peeked = peek(tmp.path(), id).err().expect("refused").to_string();
+    let peeked = peek(tmp.path(), id).expect_err("refused").to_string();
     assert_eq!(peeked, said);
     assert_eq!(tree(tmp.path()), before);
 }
@@ -263,7 +253,7 @@ fn a_fresh_plan_says_version_2_and_a_newer_one_still_says_it_is_newer_763() {
     newer["manifest_version"] = json!(3);
     newer["compiler"] = json!("busfactory-route-compiler/3");
     std::fs::write(&plan_path, serde_json::to_vec(&newer).unwrap()).unwrap();
-    let said = peek(tmp.path(), id).err().expect("refused").to_string();
+    let said = peek(tmp.path(), id).expect_err("refused").to_string();
     assert!(
         said.contains("newer") && said.contains("plan.json"),
         "{said}"
@@ -296,8 +286,7 @@ fn an_older_bundle_is_refused_with_one_sentence_and_left_as_it_was_763() {
     std::fs::write(&path, kit_with_format(b'1')).unwrap();
     let before = tree(tmp.path());
     let said = bundle::read_file(&path, &Redactor::new())
-        .err()
-        .expect("refused")
+        .expect_err("refused")
         .to_string();
     assert_eq!(said, format!("{} {OLDER}", path.display()));
     assert_eq!(tree(tmp.path()), before);
@@ -314,8 +303,7 @@ fn a_fresh_bundle_reads_and_a_newer_one_still_says_it_is_newer_763() {
     let newer = tmp.path().join("newer.busfactory");
     std::fs::write(&newer, kit_with_format(b'9')).unwrap();
     let said = bundle::read_file(&newer, &Redactor::new())
-        .err()
-        .expect("refused")
+        .expect_err("refused")
         .to_string();
     assert!(said.contains("newer"), "{said}");
 }
@@ -389,8 +377,7 @@ fn a_consent_from_an_older_release_is_refused_and_a_fresh_one_delivers_763() {
     as_old.as_object_mut().unwrap().remove("version");
     let old: TransferRecord = serde_json::from_value(as_old).unwrap();
     let said = deliver(&old, &t.context, contents.clone(), &mut BTreeSet::new())
-        .err()
-        .expect("refused")
+        .expect_err("refused")
         .to_string();
     assert!(said.contains(OLDER), "{said}");
 
@@ -398,8 +385,7 @@ fn a_consent_from_an_older_release_is_refused_and_a_fresh_one_delivers_763() {
     as_newer["version"] = json!(99);
     let newer: TransferRecord = serde_json::from_value(as_newer).unwrap();
     let said = deliver(&newer, &t.context, contents, &mut BTreeSet::new())
-        .err()
-        .expect("refused")
+        .expect_err("refused")
         .to_string();
     assert!(said.contains("newer"), "{said}");
 }
