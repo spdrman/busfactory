@@ -378,7 +378,7 @@ impl Run {
                     edge.and_then(|e| e.via_tool_use_id),
                     first,
                     first,
-                    format!("driver_handoff to {child}"),
+                    format!("driver handoff to {child}"),
                     "delegated".into(),
                     false,
                 )

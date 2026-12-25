@@ -20,8 +20,8 @@ Ten commands, each granted by name. No argument is a path, a program, an argumen
 | `provider_overview`, `journey_overview` | nothing | Reads the extension store, routes, run journals and worktree names |
 | `provider_probe` | an installed extension id | Runs that extension's CLI with `--version` and `--help` through the extension sandbox |
 | `route_start` | a route name from the list, task text up to 32 KiB | Starts `busfactory route run -- <name> <task>`, at most 4 at once |
-| `journey_resume` | a run id, optionally an approval or reconciliation | Checks the answer against the holds on disk, then starts `busfactory route resume` |
-| `execution_cancel` | a run id | SIGTERM to a process this app started, nothing else |
+| `journey_resume` | a journey id, optionally an approval or reconciliation | Checks the answer against the holds on disk, then starts `busfactory route resume` |
+| `journey_cancel` | a journey id | SIGTERM to a process this app started, nothing else |
 
 The designer writes no shell command: a new or changed `gate` is refused in Rust, so one is only
 written by hand or with `busfactory route install <file> --allow gates`
@@ -33,7 +33,7 @@ written by hand or with `busfactory route install <file> --allow gates`
 - save over a route without its `[approvals]`, or with more capabilities, which asks nothing at all;
 - approve a held stop by repeating the holds the overview shows it;
 - import driver definitions, which carry prompts and tool lists;
-- open a artifact by sending `confirmed: true`. In today's UI the Open button sends it directly,
+- open an artifact by sending `confirmed: true`. In today's UI the Open button sends it directly,
   with no second question.
 
 The page loads only the app's own code (below), and that is what stands between a script and all of

@@ -190,7 +190,7 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
         .resume_blocked
         .as_deref()
         .unwrap()
-        .contains("working on this run"));
+        .contains("working on this journey"));
     assert!(seen
         .cancel_blocked
         .as_deref()

@@ -1,6 +1,6 @@
 @NOTICE@
 class Busfactory < Formula
-  desc "Terminal client that drives several LLM providers and agents"
+  desc "Terminal client that drives several LLM providers and drivers"
   homepage "https://github.com/spdrman/busfactory"
   version "@VERSION@"
   license "MIT"

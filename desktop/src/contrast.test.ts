@@ -44,7 +44,7 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["action-bg", "bg-app", 3, "driver bar"],
   ["text-link", "bg-app", 3, "tool bar"],
   ["text-link", "surface-selected", 3, "tool bar on a selected row"],
-  ["text-primary", "bg-app", 3, "transfer bar edge"],
+  ["text-primary", "bg-app", 3, "driver handoff bar edge"],
   ["focus-ring", "surface-selected", 3, "selected row marker and bar outline"],
   ["text-danger", "bg-app", 4.5, "providers: error line"],
   ["text-warning", "surface-raised", 3, "providers: held stop edge"],

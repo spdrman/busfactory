@@ -175,7 +175,7 @@ const dom = `
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
     el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
   };
-  const cards = () => [...document.querySelectorAll('article[aria-label^="Run gate-313 "]')];
+  const cards = () => [...document.querySelectorAll('article[aria-label^="Journey gate-313 "]')];
 `;
 
 /** Runs `body` until it returns true; it returns false while what it needs is not there yet. */
@@ -190,9 +190,9 @@ const go = (workspace) =>
   page(`[...document.querySelectorAll('nav[aria-label="Workspaces"] button')].find((b) => b.textContent === "${workspace}").click();`);
 
 async function start(task) {
-  await when("the route in the list", `const e = field(section("Start a run"), "Route"); if (!e || ![...e.options].some((o) => o.value === "gate-313")) return false; set(e, "gate-313"); return true;`);
-  await type("Start a run", "Task", task);
-  await press("Start a run", "Start run");
+  await when("the route in the list", `const e = field(section("Start a journey"), "Route"); if (!e || ![...e.options].some((o) => o.value === "gate-313")) return false; set(e, "gate-313"); return true;`);
+  await type("Start a journey", "Task", task);
+  await press("Start a journey", "Start journey");
 }
 
 /**
@@ -227,7 +227,7 @@ test("exit_gate_313: author, launch, watch, approve, cancel and reopen against t
   await go("Providers");
   await start("the diff");
   await heading(0, "waiting");
-  await when("the first process gone", `return section("Start a run").textContent.includes("ended with exit code 0");`);
+  await when("the first process gone", `return section("Start a journey").textContent.includes("ended with exit code 0");`);
   await approve();
   await heading(0, "completed");
 

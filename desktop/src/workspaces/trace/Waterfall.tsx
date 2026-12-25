@@ -47,7 +47,7 @@ export function Waterfall() {
         <span role="status" className="muted">{list.count} rows over {(runMs / 1000).toFixed(3)} s on busfactory's clock</span>
       </div>
       {list.error && <p role="alert" className="timeline__error">{list.error}</p>}
-      <div ref={scroll} className="timeline__scroll" role="treegrid" aria-label="Waterfall of drivers, tools and transfers" aria-rowcount={list.count}>
+      <div ref={scroll} className="timeline__scroll" role="treegrid" aria-label="Waterfall of drivers, tools and driver handoffs" aria-rowcount={list.count}>
         <div className="timeline__space" style={{ height: virtual.getTotalSize() }}>
           {items.map((v) => {
             const s = list.item(v.index);
@@ -70,7 +70,7 @@ export function Waterfall() {
                 aria-level={s.depth + 1}
                 aria-expanded={s.kind === "driver" && s.children > 0 ? !s.collapsed : undefined}
                 aria-selected={mine}
-                aria-label={`${s.kind} ${s.label}, ${s.status}, ${s.duration}`}
+                aria-label={`${s.kind.replace("_", " ")} ${s.label}, ${s.status}, ${s.duration}`}
                 data-kind={s.kind}
                 data-failed={s.failed}
                 tabIndex={0}

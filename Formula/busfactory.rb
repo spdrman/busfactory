@@ -1,7 +1,7 @@
 # PLACEHOLDER CHECKSUMS: the sha256 lines below are all zeros. The release workflow replaces
 # this file with one rendered from the real SHA256SUMS (packaging/homebrew/render-formula.sh).
 class Busfactory < Formula
-  desc "Terminal client that drives several LLM providers and agents"
+  desc "Terminal client that drives several LLM providers and drivers"
   homepage "https://github.com/spdrman/busfactory"
   version "0.2.1"
   license "MIT"

@@ -254,7 +254,7 @@
         ],
         "runs": [
           {
-            "answer_blocked": "the run is over; start the route again",
+            "answer_blocked": "the journey is over; start the route again",
             "cancel_blocked": "no process is running it",
             "decisions": [
               {
@@ -274,7 +274,7 @@
             "live": false,
             "ours": false,
             "problem": null,
-            "resume_blocked": "the run is over; start the route again",
+            "resume_blocked": "the journey is over; start the route again",
             "route": "e2e-gate",
             "state": "completed",
             "stops": [
@@ -334,7 +334,7 @@
         ],
         "runs": [
           {
-            "answer_blocked": "a process is working on this run",
+            "answer_blocked": "a process is working on this journey",
             "cancel_blocked": null,
             "decisions": [
               {
@@ -354,7 +354,7 @@
             "live": true,
             "ours": true,
             "problem": null,
-            "resume_blocked": "a process is working on this run",
+            "resume_blocked": "a process is working on this journey",
             "route": "e2e-review",
             "state": "running",
             "stops": [
@@ -373,7 +373,7 @@
             ]
           },
           {
-            "answer_blocked": "the run is over; start the route again",
+            "answer_blocked": "the journey is over; start the route again",
             "cancel_blocked": "no process is running it",
             "decisions": [
               {
@@ -393,7 +393,7 @@
             "live": false,
             "ours": false,
             "problem": null,
-            "resume_blocked": "the run is over; start the route again",
+            "resume_blocked": "the journey is over; start the route again",
             "route": "e2e-gate",
             "state": "completed",
             "stops": [
@@ -453,7 +453,7 @@
         ],
         "runs": [
           {
-            "answer_blocked": "the run is over; start the route again",
+            "answer_blocked": "the journey is over; start the route again",
             "cancel_blocked": "no process is running it",
             "decisions": [
               {
@@ -473,7 +473,7 @@
             "live": false,
             "ours": false,
             "problem": null,
-            "resume_blocked": "the run is over; start the route again",
+            "resume_blocked": "the journey is over; start the route again",
             "route": "e2e-review",
             "state": "cancelled",
             "stops": [
@@ -492,7 +492,7 @@
             ]
           },
           {
-            "answer_blocked": "the run is over; start the route again",
+            "answer_blocked": "the journey is over; start the route again",
             "cancel_blocked": "no process is running it",
             "decisions": [
               {
@@ -512,7 +512,7 @@
             "live": false,
             "ours": false,
             "problem": null,
-            "resume_blocked": "the run is over; start the route again",
+            "resume_blocked": "the journey is over; start the route again",
             "route": "e2e-gate",
             "state": "completed",
             "stops": [

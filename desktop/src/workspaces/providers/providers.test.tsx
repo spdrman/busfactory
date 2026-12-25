@@ -79,7 +79,7 @@ const api = () => ({
 
 const shown = async (fake: ControlsApi) => {
   render(<ProvidersWorkspace api={fake} every={60_000} />);
-  return within(await screen.findByRole("article", { name: "Run hand 0189" }));
+  return within(await screen.findByRole("article", { name: "Journey hand 0189" }));
 };
 
 describe("providers workspace (#312)", () => {
@@ -94,7 +94,7 @@ describe("providers workspace (#312)", () => {
       expect(button).toHaveAccessibleDescription(why);
     }
     await userEvent.selectOptions(screen.getByLabelText("Route"), "vendor");
-    const start = screen.getByRole("button", { name: "Start run" });
+    const start = screen.getByRole("button", { name: "Start journey" });
     expect(start).toBeDisabled();
     expect(start).toHaveAccessibleDescription(/not installed/);
   });
@@ -111,9 +111,9 @@ describe("providers workspace (#312)", () => {
     const fake = api();
     fake.start.mockRejectedValue("4 runs are already going from this app");
     await shown(fake);
-    expect(screen.getByRole("button", { name: "Start run" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start journey" })).toBeDisabled();
     await userEvent.type(screen.getByLabelText("Task"), "look around");
-    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await userEvent.click(screen.getByRole("button", { name: "Start journey" }));
     expect(fake.start).toHaveBeenCalledWith("hand", "look around");
     expect(await screen.findByRole("alert")).toHaveTextContent("already going");
   });

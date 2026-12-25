@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -35,15 +35,31 @@ fn replayed(root: &Path) -> (Host, String) {
 
 #[test]
 fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands_310() {
-    let words = |text: &str, from: &str| -> Vec<String> {
-        let tail = text.split(from).nth(1).unwrap();
-        tail.split(']')
-            .next()
-            .unwrap()
-            .split(',')
-            .map(|c| c.trim().to_owned())
-            .filter(|c| !c.is_empty())
+    let split = |text: &str| -> Vec<String> {
+        let mut depth = 0i32;
+        let mut items = vec![];
+        let mut current = String::new();
+        for c in text.chars() {
+            match c {
+                '<' | '(' | '{' | '[' => depth += 1,
+                '>' | ')' | '}' | ']' => depth -= 1,
+                _ => {}
+            }
+            if c == ',' && depth == 0 {
+                items.push(std::mem::take(&mut current));
+            } else {
+                current.push(c);
+            }
+        }
+        items.push(current);
+        items
+            .into_iter()
+            .map(|item| item.trim().to_owned())
+            .filter(|item| !item.is_empty())
             .collect()
+    };
+    let words = |text: &str, from: &str| -> Vec<String> {
+        split(text.split(from).nth(1).unwrap().split(']').next().unwrap())
     };
 
     let permissions: Value = serde_json::from_str(&here("capabilities/default.json")).unwrap();
@@ -70,26 +86,69 @@ fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands
         .map(|c| c.rsplit("::").next().unwrap().to_owned())
         .collect();
 
-    let mut defined = BTreeSet::new();
+    let documented: BTreeSet<String> = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/desktop/SECURITY-317.md"),
+    )
+    .unwrap()
+    .split("| Command | The webview sends")
+    .nth(1)
+    .unwrap()
+    .lines()
+    .skip(2)
+    .take_while(|line| line.starts_with("| `"))
+    .flat_map(|line| {
+        let cell = line.split('|').nth(1).unwrap().to_owned();
+        cell.split('`')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    })
+    .collect();
+
+    let mut defined: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for entry in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands")).unwrap() {
         let text = fs::read_to_string(entry.unwrap().path()).unwrap();
-        let mut lines = text.lines();
-        while let Some(line) = lines.next() {
-            if line.trim_start().starts_with("#[tauri::command") {
-                let signature = lines.find(|l| l.contains("fn ")).unwrap();
-                let name = signature
-                    .split("fn ")
-                    .nth(1)
-                    .unwrap()
-                    .split('(')
-                    .next()
-                    .unwrap();
-                defined.insert(name.to_owned());
+        for attribute in text.split("#[tauri::command").skip(1) {
+            let signature = attribute.split("fn ").nth(1).unwrap();
+            let (name, rest) = signature.split_once('(').unwrap();
+            let mut depth = 1;
+            let mut end = 0;
+            for (at, c) in rest.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    end = at;
+                    break;
+                }
             }
+            let arguments = split(&rest[..end])
+                .into_iter()
+                .filter(|parameter| !parameter.contains("State<"))
+                .map(|parameter| {
+                    let mut camel = String::new();
+                    let mut upper = false;
+                    for c in parameter.split(':').next().unwrap().trim().chars() {
+                        if c == '_' {
+                            upper = true;
+                        } else if upper {
+                            camel.extend(c.to_uppercase());
+                            upper = false;
+                        } else {
+                            camel.push(c);
+                        }
+                    }
+                    camel
+                })
+                .collect();
+            defined.insert(name.to_owned(), arguments);
         }
     }
 
-    let mut invoked = BTreeSet::new();
+    let mut invoked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../src")];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder).unwrap() {
@@ -106,7 +165,31 @@ fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands
                         None => piece.strip_prefix('('),
                     };
                     if let Some(literal) = call.and_then(|c| c.trim_start().strip_prefix('"')) {
-                        invoked.insert(literal.split('"').next().unwrap().to_owned());
+                        let (command, after) = literal.split_once('"').unwrap();
+                        let keys = match after.trim_start().strip_prefix(',') {
+                            Some(object) => {
+                                let object = object.trim_start().strip_prefix('{').unwrap();
+                                let mut depth = 1;
+                                let mut end = 0;
+                                for (at, c) in object.char_indices() {
+                                    match c {
+                                        '{' => depth += 1,
+                                        '}' => depth -= 1,
+                                        _ => {}
+                                    }
+                                    if depth == 0 {
+                                        end = at;
+                                        break;
+                                    }
+                                }
+                                split(&object[..end])
+                                    .into_iter()
+                                    .map(|key| key.split(':').next().unwrap().trim().to_owned())
+                                    .collect()
+                            }
+                            None => BTreeSet::new(),
+                        };
+                        invoked.insert(command.to_owned(), keys);
                     }
                 }
             }
@@ -127,12 +210,17 @@ fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands
         "capabilities/default.json against commands/mod.rs"
     );
     assert_eq!(
-        granted, defined,
-        "capabilities/default.json against #[tauri::command] functions"
+        granted, documented,
+        "capabilities/default.json against SECURITY-317.md"
     );
     assert_eq!(
-        granted, invoked,
-        "capabilities/default.json against what the webview invokes"
+        defined, invoked,
+        "the commands and their argument names against what the webview invokes"
+    );
+    assert_eq!(
+        granted,
+        defined.keys().cloned().collect::<BTreeSet<_>>(),
+        "capabilities/default.json against #[tauri::command] functions"
     );
     assert!(!here("Cargo.toml").contains("tauri-plugin"));
 }
