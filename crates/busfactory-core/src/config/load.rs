@@ -57,33 +57,89 @@ pub fn parse_file(path: &Path, text: &str) -> Result<(Table, Vec<String>), Confi
     })
     .map_err(|e| fail(&e))?;
 
-    let mut warnings = Vec::new();
+    let known = serde_json::to_value(Config::default()).unwrap_or_default();
+    let closest = |key: &str| -> Option<String> {
+        let (parent, leaf) = key.rsplit_once('.').unwrap_or(("", key));
+        let mut siblings = &known;
+        for segment in parent.split('.').filter(|s| !s.is_empty()) {
+            siblings = siblings.get(segment)?;
+        }
+        let leaf = leaf.to_lowercase();
+        let (_, name) = siblings
+            .as_object()?
+            .keys()
+            .filter_map(|name| {
+                let theirs: Vec<char> = name.to_lowercase().chars().collect();
+                let mut row: Vec<usize> = (0..=theirs.len()).collect();
+                for (i, mine) in leaf.chars().enumerate() {
+                    let mut diagonal = row[0];
+                    row[0] = i + 1;
+                    for (j, other) in theirs.iter().enumerate() {
+                        let above = row[j + 1];
+                        row[j + 1] = (above + 1)
+                            .min(row[j] + 1)
+                            .min(diagonal + usize::from(mine != *other));
+                        diagonal = above;
+                    }
+                }
+                let distance = row[theirs.len()];
+                (distance * 3 <= theirs.len().max(leaf.chars().count())).then_some((distance, name))
+            })
+            .min()?;
+        Some(match parent {
+            "" => name.clone(),
+            _ => format!("{parent}.{name}"),
+        })
+    };
+
+    let mut found: Vec<(Option<usize>, String)> = Vec::new();
+    let mut stops = false;
     for key in unknown {
         let line = find_line(text, &key);
         if key.ends_with("auth.key") {
             return Err(ConfigFileError {
                 path: path.to_owned(),
                 line,
-                // The spec's exact words (07 section 3).
                 message: "credentials do not go in config; run: busfactory account add <name> --key-stdin"
                     .to_owned(),
             });
         }
-        if ["tools.", "control.", "depot."]
+        stops |= ["tools.", "control.", "depot."]
             .iter()
-            .any(|table| key.starts_with(table))
-        {
-            return Err(ConfigFileError {
-                path: path.to_owned(),
-                line,
-                message: format!("unknown key {key}"),
-            });
+            .any(|table| key.starts_with(table));
+        found.push((
+            line,
+            match closest(&key) {
+                Some(near) => format!("unknown key {key}, did you mean {near}?"),
+                None => format!("unknown key {key}"),
+            },
+        ));
+    }
+    found.sort_by_key(|(line, _)| line.unwrap_or(usize::MAX));
+
+    let located = |line: Option<usize>, said: &str| match line {
+        Some(l) => format!("{}:{l}: {said}", path.display()),
+        None => format!("{}: {said}", path.display()),
+    };
+    if stops {
+        let mut message = found[0].1.clone();
+        for (line, said) in &found[1..] {
+            message.push('\n');
+            message.push_str(&located(*line, said));
         }
-        warnings.push(match line {
-            Some(l) => format!("{}:{l}: unknown key {key}", path.display()),
-            None => format!("{}: unknown key {key}", path.display()),
+        if found.len() > 1 {
+            message.push_str("\nsee docs/MIGRATION.md for the keys that were renamed");
+        }
+        return Err(ConfigFileError {
+            path: path.to_owned(),
+            line: found[0].0,
+            message,
         });
     }
+    let warnings = found
+        .into_iter()
+        .map(|(line, said)| located(line, &said))
+        .collect();
     Ok((table, warnings))
 }
 
@@ -486,7 +542,7 @@ mod tests {
         assert_eq!(
             warnings,
             [
-                "config.toml:3: unknown key limits.max_turn",
+                "config.toml:3: unknown key limits.max_turn, did you mean limits.max_turns?",
                 "config.toml:5: unknown key bogus"
             ]
         );

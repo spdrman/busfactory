@@ -31,6 +31,11 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 * `busfactory doctor` has a `signature` check on macOS that fails and names the running program when its code signature does not verify, with the `codesign` line that fixes it (#769). A program killed at start cannot print anything, so this is only for one that still starts. `codesign --verify <path>` answers for one that does not.
 
+### Changed
+
+* An unknown key in `config.toml` no longer stops the start one key at a time (#790). The refusal, which is still a refusal, lists every unknown key of the file with its line, and each one names the closest known key of the same table ("did you mean tools.bash_timeout_secs?") when there is one close enough. When nothing is close there is no suggestion, and a value is never printed, since it may be a secret. With more than one key the message points to `docs/MIGRATION.md`. Keys that only warn get the same suggestion.
+* `busfactory doctor` has a `config folders` row that names the folders in the config directory busfactory does not read (anything but `drivers`, `skills`, `routes`, `providers`, `extension-registry` and `depot`), so a saved folder that a rename left behind is no longer silent. The row is a warning and does not change the exit code.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

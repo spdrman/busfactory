@@ -255,6 +255,38 @@ fn dirs_check(paths: &Paths) -> Check {
     }
 }
 
+fn config_folders_check(paths: &Paths) -> Check {
+    let read = [
+        "drivers",
+        "skills",
+        "routes",
+        "providers",
+        "extension-registry",
+        "depot",
+    ];
+    let mut unread: Vec<String> = std::fs::read_dir(&paths.config)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| !read.contains(&name.as_str()))
+        .collect();
+    unread.sort();
+    if unread.is_empty() {
+        check("config folders", true, "every folder is read")
+    } else {
+        check(
+            "config folders",
+            true,
+            format!(
+                "warning: not read by busfactory, move what you still need: {}",
+                unread.join(", ")
+            ),
+        )
+    }
+}
+
 /// The live numbers C2.3 writes next to the session while it runs (`memory.json`).
 fn session_check(paths: &Paths, id: &str) -> Check {
     if id.parse::<SessionId>().is_err() {
@@ -426,6 +458,7 @@ pub fn doctor(
         worktree_check(&paths),
         index_check(&paths),
         dirs_check(&paths),
+        config_folders_check(&paths),
     ];
     #[cfg(target_os = "macos")]
     if let Ok(exe) = std::env::current_exe() {

@@ -15,7 +15,7 @@ The old side of every rename is described by what it was, next to its new name. 
 
 ### config.toml
 
-Open `~/.config/busfactory/config.toml` and the project's `.busfactory/config.toml`. Start 0.4.1 once: an old table or key gets one "unknown key" warning and does nothing, so each warning is a line left to move. The unknown keys in `[tools]`, `[control]` and `[depot]` are errors that name the key and the line.
+Open `~/.config/busfactory/config.toml` and the project's `.busfactory/config.toml`. Start 0.4.1 once: an old table or key gets one "unknown key" warning and does nothing, so each warning is a line left to move. The unknown keys in `[tools]`, `[control]` and `[depot]` are errors that name the key and the line. The error lists every unknown key of the file at once, and each one says "did you mean" with the closest key of the same table when one is close; a value is never printed. `busfactory doctor` also has a `config folders` row that names the folders in `~/.config/busfactory` that nothing reads, so a folder that kept its old name shows up there.
 
 | What it was | Now |
 |---|---|
