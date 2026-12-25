@@ -26,6 +26,7 @@ mod session;
 mod setup;
 #[cfg(test)]
 mod table_tests;
+mod extension_tools;
 mod tools_cap;
 mod write;
 
@@ -660,6 +661,7 @@ impl Server {
             "execution_status" | "execution_cancel" => self.run_tool(name, args, run),
             n if cmd::is_tool(n) => self.command_tool(n, args, now),
             n if more::is_tool(n) => self.more_tool(n, args, now),
+            n if extension_tools::is_ours(n) => self.extension_admin_tool(n, args),
             n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
@@ -965,6 +967,7 @@ pub(crate) fn every_tool() -> Vec<Tool> {
     tools.extend(cmd::tools());
     tools.extend(more::tools());
     tools.extend(tools_cap::tools());
+    tools.extend(extension_tools::tools());
     tools
 }
 

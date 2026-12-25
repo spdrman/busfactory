@@ -117,6 +117,13 @@ pub enum ToolId {
     ExtensionVerify,
     ExtensionUpdate,
     ExtensionRemove,
+    ExtensionList,
+    ExtensionEnable,
+    ExtensionDisable,
+    ExtensionPin,
+    ExtensionUnpin,
+    ExtensionRollback,
+    ExtensionPublish,
     DepotReload,
     DepotRestart,
     DepotAudit,
@@ -186,7 +193,7 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
     }
 }
 
-pub static TABLE: [Row; 128] = [
+pub static TABLE: [Row; 135] = [
     row(ToolId::RouteList, "route_list", Needs::Always),
     row(ToolId::RouteGet, "route_get", Needs::Always),
     row(ToolId::RouteExplain, "route_explain", Needs::Always),
@@ -628,24 +635,66 @@ pub static TABLE: [Row; 128] = [
         "extension_search",
         Needs::Cap("tools"),
     ),
-    row(
-        ToolId::ExtensionInstall,
-        "extension_install",
-        Needs::Cap("tools"),
-    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionInstall,
+            "extension_install",
+            Needs::Cap("tools"),
+        )
+    },
     row(
         ToolId::ExtensionVerify,
         "extension_verify",
         Needs::Cap("tools"),
     ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionUpdate,
+            "extension_update",
+            Needs::Cap("tools"),
+        )
+    },
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionRemove,
+            "extension_remove",
+            Needs::Cap("tools"),
+        )
+    },
+    row(ToolId::ExtensionList, "extension_list", Needs::Cap("tools")),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionEnable,
+            "extension_enable",
+            Needs::Cap("tools"),
+        )
+    },
     row(
-        ToolId::ExtensionUpdate,
-        "extension_update",
+        ToolId::ExtensionDisable,
+        "extension_disable",
         Needs::Cap("tools"),
     ),
+    row(ToolId::ExtensionPin, "extension_pin", Needs::Cap("tools")),
     row(
-        ToolId::ExtensionRemove,
-        "extension_remove",
+        ToolId::ExtensionUnpin,
+        "extension_unpin",
+        Needs::Cap("tools"),
+    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionRollback,
+            "extension_rollback",
+            Needs::Cap("tools"),
+        )
+    },
+    row(
+        ToolId::ExtensionPublish,
+        "extension_publish",
         Needs::Cap("tools"),
     ),
     row(

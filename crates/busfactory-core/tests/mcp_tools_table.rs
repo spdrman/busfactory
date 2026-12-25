@@ -24,6 +24,13 @@ const RETYPE_SESSION: [&str; 6] = [
     "session_cancel",
     "session_permission",
 ];
+const RETYPE_EXTENSION: [&str; 5] = [
+    "extension_install",
+    "extension_update",
+    "extension_enable",
+    "extension_rollback",
+    "extension_remove",
+];
 const RETYPE_COMMAND: [&str; 18] = [
     "driver_eval",
     "config_edit",
@@ -110,6 +117,13 @@ fn needs_today(name: &str) -> Needs {
                     "extension_verify",
                     "extension_update",
                     "extension_remove",
+                    "extension_list",
+                    "extension_enable",
+                    "extension_disable",
+                    "extension_pin",
+                    "extension_unpin",
+                    "extension_rollback",
+                    "extension_publish",
                 ],
             )
         })
@@ -240,7 +254,8 @@ fn today_s_gates_are_pinned_for_every_tool() {
         let retype = RETYPE_ROUTE.contains(&n)
             || RETYPE_SESSION.contains(&n)
             || RETYPE_COMMAND.contains(&n)
-            || RETYPE_DEPOT.contains(&n);
+            || RETYPE_DEPOT.contains(&n)
+            || RETYPE_EXTENSION.contains(&n);
         let confirmation = match (EVERY_TIME.contains(&n), retype) {
             (true, _) => Confirmation::RetypeEveryTime,
             (false, true) => Confirmation::Retype,
@@ -271,6 +286,7 @@ fn today_s_gates_are_pinned_for_every_tool() {
         .chain(&RETYPE_SESSION)
         .chain(&RETYPE_COMMAND)
         .chain(&RETYPE_DEPOT)
+        .chain(&RETYPE_EXTENSION)
         .chain(&COST_CAPPED)
         .chain(&LOOP_GUARDED)
     {
