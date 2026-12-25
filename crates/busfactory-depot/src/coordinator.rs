@@ -581,14 +581,29 @@ impl Coordinator {
         name: &str,
         must_exist: bool,
     ) -> Result<String, DepotError> {
-        let live = self.backend.buses().await.ok().map(|buses| {
-            buses
-                .into_iter()
-                .map(|bus| bus.hostname)
-                .collect::<Vec<_>>()
-        });
+        let live = self.backend.buses().await.ok();
+        if let Some(buses) = &live {
+            if let Some(bus) = buses
+                .iter()
+                .find(|bus| bus.hostname.eq_ignore_ascii_case(name))
+            {
+                return Ok(bus.hostname.clone());
+            }
+            let mut shown = buses.iter().filter(|bus| {
+                bus.host
+                    .as_deref()
+                    .is_some_and(|host| host.eq_ignore_ascii_case(name))
+            });
+            if let (Some(bus), None) = (shown.next(), shown.next()) {
+                return Ok(bus.hostname.clone());
+            }
+        }
         let config = self.config();
-        let mut known: Vec<String> = live.iter().flatten().cloned().collect();
+        let mut known: Vec<String> = live
+            .iter()
+            .flatten()
+            .map(|bus| bus.hostname.clone())
+            .collect();
         known.extend(self.roster()?.into_iter().map(|member| member.hostname));
         known.extend(config.fleet.expected_buses.iter().cloned());
         known.extend(config.buses.keys().cloned());
@@ -825,6 +840,11 @@ impl Coordinator {
                 ));
             }
         }
+        let draining = change.standing == roster::Standing::Maintenance && !change.now;
+        let _pass = match draining {
+            true => Some(self.tick.lock().await),
+            false => None,
+        };
         let _labels = self.label_changes.lock().await;
         {
             let db = lock(&self.db);
@@ -840,9 +860,14 @@ impl Coordinator {
             role_lease::bus_changed_by_hand(&tx, name)?;
             tx.commit().map_err(internal)?;
         }
-        let riding = match change.standing {
-            roster::Standing::Maintenance if !change.now => self.riding_on(name).await,
-            _ => 0,
+        let riding = match draining {
+            true => self.riding_on(name).await.map_err(|e| {
+                DepotError::new(
+                    ErrorCode::ManagerUnavailable,
+                    format!("{}; {name} is held for maintenance and keeps its label until a pass can count who rides", e.message),
+                )
+            })?,
+            false => 0,
         };
         if riding > 0 {
             self.audit(
