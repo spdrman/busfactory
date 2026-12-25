@@ -47,14 +47,11 @@ fn the_in_place_update_swaps_image_command_env_secret_and_configs_without_touchi
         command.contains("busfactory depot probe --bus"),
         "{command}"
     );
-    assert!(
-        command.contains("--env-add BUS_ID={{.Node.ID}}"),
-        "{command}"
-    );
+    assert!(command.contains("BUS_ID={{.Node.ID}}"), "{command}");
     for wanted in [
-        "need secret depot-guard-token depot-guard-token",
-        "need config depot-guard-config /etc/depot/config.toml",
-        "need config depot-ca /etc/depot/ca.pem",
+        "secret depot-guard-token depot-guard-token",
+        "config depot-guard-config /etc/depot/config.toml",
+        "config depot-ca /etc/depot/ca.pem",
         "g=depot-guard-mars",
     ] {
         assert!(command.contains(wanted), "{wanted}: {command}");

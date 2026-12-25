@@ -241,21 +241,34 @@ fn guard_update(
         let command = crate::guard::update_bus(&guard_bus, &image, gpu).map_err(invalid)?;
         let wanted = format!("depot-guard-{guard_bus}");
         let service = listed.iter().find(|name| name.eq_ignore_ascii_case(&wanted)).cloned();
-        let status = std::process::Command::new("sh")
+        let output = std::process::Command::new("sh")
             .args(["-c", &command])
-            .status()
+            .stderr(std::process::Stdio::inherit())
+            .output()
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("cannot run docker: {e}")))?;
+        let said = String::from_utf8_lossy(&output.stdout);
+        if !json {
+            print!("{said}");
+        }
+        let paused = said.contains(crate::guard::PAUSED);
+        let status = output.status;
         match (status.success(), service) {
-            (true, Some(service)) => Ok((image, service)),
-            (true, None) => Ok((image, wanted)),
+            (true, Some(service)) => Ok((image, service, paused)),
+            (true, None) => Ok((image, wanted, paused)),
             (false, Some(service)) => Err(DepotError::new(ErrorCode::Internal, format!("docker service update {service} exited with {status}; run this on the manager"))),
             (false, None) => Err(DepotError::new(ErrorCode::Internal, format!("the swarm has no guard service for {bus} ({wanted} in any letter case); run this on the manager, and use join once if the guard does not exist yet"))),
         }
     });
     match done {
-        Ok((image, service)) => {
+        Ok((image, service, paused)) => {
             if json {
-                say_json(&serde_json::json!({ "bus": bus, "service": service, "image": image }));
+                say_json(
+                    &serde_json::json!({ "bus": bus, "service": service, "image": image, "paused": paused }),
+                );
+            } else if paused {
+                say(&format!(
+                    "{service} will run {image} once the bus is resumed"
+                ));
             } else {
                 say(&format!("{service} now runs {image}; busfactory depot buses shows its load column once it reports"));
             }
