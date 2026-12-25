@@ -1,20 +1,10 @@
 #!/usr/bin/env bash
-# Turns a recording of the TUI into an animated GIF, so a TUI change can carry one (#539).
-#
-#   tools/tui-gif.sh rec <out.cast> [cols rows] -- <command...>
-#       records the command in a pseudo-terminal with asciinema (it has to be installed; nothing
-#       here installs it). The default size is 98x40, the size of the README demo.
-#   tools/tui-gif.sh gif <in.cast> <out.gif>
-#       renders any asciicast (from rec, from asciinema, from tools/demo-cast.py) with agg.
-#
-# agg is the same release binary tools/record-demo.sh uses; its version and SHA-256 are read from
-# that script, so there is one pin. Run it in a build container, never on a host, as the demo does
-# (docs/media/README.md). The GIF is checked with tools/demo-gif-check.py for size only.
 set -euo pipefail
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK=${WORK:-/tmp/busfactory-tui-gif}
+AGG_VERSION=v1.7.0
+AGG_SHA256=593122aced7f11b367e397c06061eaadb7bd6ef7acde16832a3138d70105d26c
 FONT="DejaVu Sans Mono"
+WORK=${WORK:-/tmp/busfactory-tui-gif}
 
 case ${1:-} in
   rec)
@@ -32,10 +22,8 @@ case ${1:-} in
     out=${3:?usage: tui-gif.sh gif <in.cast> <out.gif>}
     mkdir -p "$WORK"
     if ! command -v agg >/dev/null; then
-      version=$(sed -n 's/^AGG_VERSION=//p' "$ROOT/tools/record-demo.sh")
-      sha=$(sed -n 's/^AGG_SHA256=//p' "$ROOT/tools/record-demo.sh")
-      curl -fsSL -o "$WORK/agg" "https://github.com/asciinema/agg/releases/download/$version/agg-x86_64-unknown-linux-musl"
-      echo "$sha  $WORK/agg" | sha256sum -c -
+      curl -fsSL -o "$WORK/agg" "https://github.com/asciinema/agg/releases/download/$AGG_VERSION/agg-x86_64-unknown-linux-musl"
+      echo "$AGG_SHA256  $WORK/agg" | sha256sum -c -
       chmod +x "$WORK/agg"
       export PATH=$WORK:$PATH
     fi
