@@ -83,9 +83,9 @@ impl Coordinator {
             let command = if is_control {
                 format!("{hostname} is a control bus, so the label is dropped; give it role = \"bus\" together with server.reserve to run passengers there")
             } else if lost {
-                format!("busfactory depot bus maintain {hostname} --why <reason> to leave it out, or busfactory depot bus add {hostname} to put the label back")
+                format!("busfactory depot yard maintain {hostname} --why <reason> to leave it out, or busfactory depot bus check-in {hostname} to put the label back")
             } else {
-                format!("busfactory depot bus add {hostname} to keep it in the fleet, otherwise the label is dropped")
+                format!("busfactory depot bus check-in {hostname} to keep it in the fleet, otherwise the label is dropped")
             };
             if new {
                 self.audit(

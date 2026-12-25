@@ -231,15 +231,15 @@ fn bus_remove_keeps_the_comments_of_the_config_file() {
 }
 
 #[test]
-fn bus_remove_is_a_depot_action_with_a_name() {
+fn bus_check_out_is_a_depot_action_with_a_name() {
     use busfactory_depot::cli::{Action, DepotCli, BusAction};
     use clap::Parser;
-    let cli = DepotCli::try_parse_from(["depot", "bus", "remove", "MARS"]).unwrap();
+    let cli = DepotCli::try_parse_from(["depot", "bus", "check-out", "MARS"]).unwrap();
     match cli.action {
-        Some(Action::Bus(BusAction::Remove { name, .. })) => assert_eq!(name, "MARS"),
+        Some(Action::Bus(BusAction::CheckOut { name, .. })) => assert_eq!(name, "MARS"),
         other => panic!("{other:?}"),
     }
-    assert!(DepotCli::try_parse_from(["depot", "bus", "remove"]).is_err());
+    assert!(DepotCli::try_parse_from(["depot", "bus", "check-out"]).is_err());
 }
 
 #[test]

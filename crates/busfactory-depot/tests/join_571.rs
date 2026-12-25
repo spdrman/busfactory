@@ -235,12 +235,12 @@ async fn a_guard_image_makes_the_guard_run_the_probe_for_its_own_bus_667() {
     assert!(guard.contains("--config source=depot-guard-config,target=/etc/depot/config.toml"), "{guard}");
     assert!(guard.contains("--config source=depot-ca,target=/etc/depot/ca.pem"), "{guard}");
     assert!(guard.contains("--secret source=depot-guard-token,target=depot-guard-token"), "{guard}");
-    assert!(guard.contains("registry:5000/depot-guard@sha256:abc sh -c 'busfactory depot probe --node \"$BUS_ID\"'"), "{guard}");
+    assert!(guard.contains("registry:5000/depot-guard@sha256:abc sh -c 'busfactory depot probe --bus \"$BUS_ID\"'"), "{guard}");
     assert!(!guard.contains("sleep infinity"), "{guard}");
     let update = shell.commands().into_iter().find(|c| c.contains("service update") && c.contains("--image")).unwrap();
     assert!(update.contains("--image registry:5000/depot-guard@sha256:abc"), "{update}");
     assert!(update.contains("--args"), "{update}");
-    assert!(update.contains("busfactory depot probe --node"), "{update}");
+    assert!(update.contains("busfactory depot probe --bus"), "{update}");
     assert!(update.contains("--env-add BUS_ID={{.Node.ID}}"), "{update}");
     assert!(update.contains("--env-add DEPOT_CONFIG=/etc/depot/config.toml"), "{update}");
     assert!(update.contains("--secret-add source=depot-guard-token,target=depot-guard-token"), "{update}");

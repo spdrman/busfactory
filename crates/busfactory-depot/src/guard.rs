@@ -24,7 +24,7 @@ pub fn update_command(guard: &str, seat_reservation: &str, image: &str, quiet: b
     let seat_reservation = if seat_reservation.is_empty() { String::new() } else { format!("{seat_reservation} ") };
     let silence = if quiet { " >/dev/null 2>&1" } else { "" };
     format!(
-        "docker service update --detach --secret-rm depot-guard-token {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-guard-config {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-ca {guard} >/dev/null 2>&1; docker service update --detach {seat_reservation}{socket}--image {image} --args \"sh -c 'busfactory depot probe --node \\\"\\$BUS_ID\\\"{cards}'\" --env-add BUS_ID={{{{.Node.ID}}}} --env-add DEPOT_CONFIG=/etc/depot/config.toml --secret-add source=depot-guard-token,target=depot-guard-token --config-add source=depot-guard-config,target=/etc/depot/config.toml --config-add source=depot-ca,target=/etc/depot/ca.pem {guard}{silence}"
+        "docker service update --detach --secret-rm depot-guard-token {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-guard-config {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-ca {guard} >/dev/null 2>&1; docker service update --detach {seat_reservation}{socket}--image {image} --args \"sh -c 'busfactory depot probe --bus \\\"\\$BUS_ID\\\"{cards}'\" --env-add BUS_ID={{{{.Node.ID}}}} --env-add DEPOT_CONFIG=/etc/depot/config.toml --secret-add source=depot-guard-token,target=depot-guard-token --config-add source=depot-guard-config,target=/etc/depot/config.toml --config-add source=depot-ca,target=/etc/depot/ca.pem {guard}{silence}"
     )
 }
 

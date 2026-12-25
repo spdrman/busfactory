@@ -36,7 +36,7 @@ fn guard_update_is_a_depot_action_with_a_bus_and_an_optional_image_667() {
 fn the_in_place_update_swaps_image_command_env_secret_and_configs_without_touching_the_seat_reservation_667() {
     let command = update_command("depot-guard-mars", "", AMD64, false, None);
     assert!(command.contains(&format!("--image {AMD64}")), "{command}");
-    assert!(command.contains("busfactory depot probe --node"), "{command}");
+    assert!(command.contains("busfactory depot probe --bus"), "{command}");
     assert!(command.contains("--env-add BUS_ID={{.Node.ID}}"), "{command}");
     assert!(command.contains("--secret-add source=depot-guard-token,target=depot-guard-token"), "{command}");
     assert!(command.contains("--config-add source=depot-guard-config,target=/etc/depot/config.toml"), "{command}");

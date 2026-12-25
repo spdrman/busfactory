@@ -114,7 +114,7 @@ async fn label_drift_fix_runs_for_a_bus_the_roster_has_in_and_is_audited_674() {
     HttpClient::connect(&config).unwrap().set_bus("MARS", &member).await.unwrap();
     let (fix, audit) = fix_bus(&config, "label-drift", "MARS").await.unwrap();
     assert!(audit.is_none());
-    assert!(fix.contains("bus add MARS"), "{fix}");
+    assert!(fix.contains("bus check-in MARS"), "{fix}");
     let all = audit_of(&config).await;
     let entry = all.iter().rev().find(|e| e.kind == "doctor_fix").unwrap();
     assert_eq!((entry.subject.as_str(), entry.detail["bus"].as_str()), ("label-drift", Some("MARS")));
@@ -151,7 +151,7 @@ async fn label_drift_fix_calls_swarm_with_its_hostname_when_the_roster_key_diffe
     let _ = HttpClient::connect(&config).unwrap().set_bus("mars", &member).await;
     let (fix, audit) = fix_bus(&config, "label-drift", "MARS").await.unwrap();
     assert!(audit.is_none());
-    assert!(fix.contains("bus add MARS"), "{fix}");
+    assert!(fix.contains("bus check-in MARS"), "{fix}");
     let all = audit_of(&config).await;
     let entry = all.iter().rev().find(|e| e.kind == "doctor_fix").unwrap();
     assert_eq!(entry.detail["bus"], "MARS");
@@ -219,7 +219,7 @@ async fn roster_config_diff_fix_adds_a_swarm_bus_the_roster_does_not_know_and_is
     let config = config_for(&fleet, address, "op");
     let (fix, audit) = fix_bus(&config, "roster-config-diff", "mars").await.unwrap();
     assert!(audit.is_none());
-    assert!(fix.contains("bus add MARS"), "{fix}");
+    assert!(fix.contains("bus check-in MARS"), "{fix}");
     let member = roster_of(&config).await.into_iter().find(|m| m.hostname == "MARS").unwrap();
     assert_eq!(member.standing, Standing::In);
     let all = audit_of(&config).await;

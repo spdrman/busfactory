@@ -51,7 +51,7 @@ There's no local fallback. If the coordinator is unreachable, your token is refu
 
 If the connection drops while submitting, the passenger may have been accepted all the same, so check the list before asking again.
 
-If the wait runs out (`depot_timeout_secs`, or the `timeout` the call asked for), or the run is cancelled, only the client stops. The passenger keeps going on the fleet. Check `busfactory depot list` before submitting it again, and stop it with `busfactory depot cancel <id>`.
+If the wait runs out (`depot_timeout_secs`, or the `timeout` the call asked for), or the run is cancelled, only the client stops. The passenger keeps going on the fleet. Check `busfactory depot passengers` before submitting it again, and stop it with `busfactory depot cancel <id>`.
 
 ## The escape hatch
 
@@ -61,7 +61,7 @@ Some things depot can't run: anything that needs Docker, Compose or Testcontaine
 
 It's a rule for cooperating drivers, not a sandbox. It matches the command as written, so `env cargo test`, `/usr/bin/cargo test`, `sh -c 'cargo test'`, `time cargo test`, `cargo +nightly test`, a Makefile or a script that calls cargo all run here unless you add patterns for them. Use `deny_patterns` for what must never run at all.
 
-Only the `bash` tool is routed. Hooks, workflow `done_when` checks, MCP servers and other vendors' driver CLIs run their commands as before. Nothing intercepts your own shell, and Gitea Actions is untouched.
+Only the `bash` tool is routed. Hooks, route `done_when` checks, MCP servers and other vendors' driver CLIs run their commands as before. Nothing intercepts your own shell, and Gitea Actions is untouched.
 
 With `[tools] sandbox` on, the client runs inside the sandbox too. It has to be able to see the busfactory binary, your depot config and token, and reach the network, or every routed command fails (and still doesn't run locally).
 

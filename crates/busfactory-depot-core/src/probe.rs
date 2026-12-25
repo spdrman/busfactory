@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::worker::Arch;
+use crate::bus::Arch;
 
 pub const MIN_DOCKER_MAJOR: u32 = 29;
 pub const INFO_COMMAND: &str = "docker info --format '{{json .}}'";

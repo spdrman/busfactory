@@ -156,7 +156,7 @@ A `busfactory mcp` started without `--depot` has no depot tools; its instruction
 ```sh
 busfactory depot run --profile unit-test -- cargo test
 passenger=$(busfactory depot submit --profile unit-test -- cargo --version)
-busfactory depot list
+busfactory depot passengers
 busfactory depot status "$passenger" --json
 busfactory depot wait "$passenger" --timeout 30m
 busfactory depot cancel "$passenger"

@@ -165,11 +165,11 @@ impl std::fmt::Display for Difference<'_> {
         match self {
             Self::Unknown(name) => write!(
                 f,
-                "fleet.expected_buses lists {name} but the roster does not know it; the roster wins, add it with bus add {name}"
+                "fleet.expected_buses lists {name} but the roster does not know it; the roster wins, add it with bus check-in {name}"
             ),
             Self::NotIn(name, m) => write!(
                 f,
-                "fleet.expected_buses lists {name} but the roster has it {} ({}); the roster wins, change it with bus add",
+                "fleet.expected_buses lists {name} but the roster has it {} ({}); the roster wins, change it with bus check-in",
                 m.standing.as_str(),
                 m.why
             ),

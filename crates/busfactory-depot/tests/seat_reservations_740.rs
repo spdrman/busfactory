@@ -207,7 +207,7 @@ async fn list_json_carries_the_reserved_memory_and_the_anonymous_peak_per_passen
 
 #[test]
 fn tune_takes_seat_reservations_days_and_json_740() {
-    let parsed = cli::parse(["tune", "--seat_reservations", "--days", "3", "--json"].map(Into::into));
+    let parsed = cli::parse(["tune", "--seat-reservations", "--days", "3", "--json"].map(Into::into));
     assert!(parsed.json);
     match parsed.action {
         Some(cli::Action::Tune { seat_reservations, days }) => assert_eq!((seat_reservations, days), (true, 3)),

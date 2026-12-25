@@ -52,7 +52,7 @@ pub enum Action {
     /// Submit and print the passenger id
     Submit(PassengerArgs),
     /// Passengers, newest first
-    List {
+    Passengers {
         #[arg(long, value_name = "STATE")]
         state: Option<PassengerState>,
         #[arg(long, value_name = "NAME")]
@@ -125,6 +125,8 @@ pub enum Action {
     },
     #[command(about = "A bus of the fleet", subcommand)]
     Bus(BusAction),
+    #[command(about = "The maintenance yard: buses kept out of placement", subcommand)]
+    Yard(YardAction),
     #[command(about = "The saved build caches per cache key", subcommand)]
     Cache(CacheAction),
     #[command(about = "The coordinator's state directory", subcommand)]
@@ -196,7 +198,7 @@ pub enum Action {
         /// Per passenger class: reserved memory against the anonymous peak, CPU, and a suggested reserve_memory
         #[arg(long)]
         seat_reservations: bool,
-        /// How many days of finished passengers to read (with --seat_reservations)
+        /// How many days of finished passengers to read (with --seat-reservations)
         #[arg(long, value_name = "DAYS", requires = "seat_reservations", default_value_t = busfactory_depot_core::seat_reservations::DEFAULT_DAYS)]
         days: u32,
     },
@@ -285,20 +287,14 @@ pub enum CacheAction {
 
 #[derive(Subcommand, Debug)]
 pub enum BusAction {
-    #[command(about = "Take a bus out of the fleet on purpose: drop its label and its name in fleet.expected_buses")]
-    Remove {
+    #[command(name = "check-out", about = "Take a bus out of the fleet on purpose: drop its label and its name in fleet.expected_buses")]
+    CheckOut {
         name: String,
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
     },
-    #[command(about = "Put a bus in the fleet: roster entry in, label on")]
-    Add {
-        name: String,
-        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
-        why: String,
-    },
-    #[command(about = "Keep a bus in the roster but out of placement until bus add: label off")]
-    Maintain {
+    #[command(name = "check-in", about = "Put a bus in the fleet: roster entry in, label on")]
+    CheckIn {
         name: String,
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
@@ -317,6 +313,16 @@ pub enum BusAction {
             help = "Hold the role for this long (90, 45s, 30m, 2h; at most 24h), then put back the one the bus had; run it again to renew"
         )]
         lease: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum YardAction {
+    #[command(about = "Keep a bus in the roster but out of placement until bus check-in: label off")]
+    Maintain {
+        name: String,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
     },
 }
 

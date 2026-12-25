@@ -28,17 +28,17 @@ fn operator() -> Principal {
 }
 
 #[test]
-fn bus_add_and_maintain_are_depot_actions_with_a_name_and_a_reason() {
-    use busfactory_depot::cli::{Action, DepotCli, BusAction};
+fn bus_check_in_and_yard_maintain_are_depot_actions_with_a_name_and_a_reason() {
+    use busfactory_depot::cli::{Action, BusAction, DepotCli, YardAction};
     use clap::Parser;
-    let cli = DepotCli::try_parse_from(["depot", "bus", "maintain", "MARS", "--why", "disk swap"]).unwrap();
+    let cli = DepotCli::try_parse_from(["depot", "yard", "maintain", "MARS", "--why", "disk swap"]).unwrap();
     match cli.action {
-        Some(Action::Bus(BusAction::Maintain { name, why })) => assert_eq!((name.as_str(), why.as_str()), ("MARS", "disk swap")),
+        Some(Action::Yard(YardAction::Maintain { name, why })) => assert_eq!((name.as_str(), why.as_str()), ("MARS", "disk swap")),
         other => panic!("{other:?}"),
     }
-    let cli = DepotCli::try_parse_from(["depot", "bus", "add", "MARS"]).unwrap();
+    let cli = DepotCli::try_parse_from(["depot", "bus", "check-in", "MARS"]).unwrap();
     match cli.action {
-        Some(Action::Bus(BusAction::Add { name, why })) => assert_eq!((name.as_str(), why.as_str()), ("MARS", "by hand")),
+        Some(Action::Bus(BusAction::CheckIn { name, why })) => assert_eq!((name.as_str(), why.as_str()), ("MARS", "by hand")),
         other => panic!("{other:?}"),
     }
 }
@@ -202,7 +202,7 @@ async fn a_lost_label_on_a_wanted_bus_is_reported_at_once_but_only_put_back_afte
     assert_eq!(drift.len(), 1);
     assert_eq!(drift[0].subject, "HIGARA");
     let command = drift[0].detail["command"].as_str().unwrap();
-    assert!(command.contains("bus maintain HIGARA") && command.contains("bus add HIGARA"), "{command}");
+    assert!(command.contains("yard maintain HIGARA") && command.contains("bus check-in HIGARA"), "{command}");
     rig.clock.advance(GRACE_S * 1000 - 1);
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.backend.restored.lock().unwrap().is_empty());
@@ -242,7 +242,7 @@ async fn a_label_on_a_bus_the_roster_has_out_is_reported_and_dropped_only_after_
     assert!(rig.backend.dropped.lock().unwrap().is_empty());
     let drift = rig.drift_entries();
     assert_eq!(drift.len(), 1);
-    assert!(drift[0].detail["command"].as_str().unwrap().contains("bus add HIGARA"));
+    assert!(drift[0].detail["command"].as_str().unwrap().contains("bus check-in HIGARA"));
     rig.clock.advance(GRACE_S * 1000 + 1);
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(*rig.backend.dropped.lock().unwrap(), ["HIGARA"]);

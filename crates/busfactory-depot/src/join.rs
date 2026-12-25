@@ -169,7 +169,7 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     let seat_reservation = format!("--reserve-cpu {cpus} --reserve-memory {memory}");
     let guard_command = match &spec.guard_image {
         Some(image) => format!(
-            "{} || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} --env BUS_ID={{{{.Node.ID}}}} --env DEPOT_CONFIG=/etc/depot/config.toml --secret source=depot-guard-token,target=depot-guard-token --config source=depot-guard-config,target=/etc/depot/config.toml --config source=depot-ca,target=/etc/depot/ca.pem {image} sh -c 'busfactory depot probe --node \"$BUS_ID\"'",
+            "{} || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} --env BUS_ID={{{{.Node.ID}}}} --env DEPOT_CONFIG=/etc/depot/config.toml --secret source=depot-guard-token,target=depot-guard-token --config source=depot-guard-config,target=/etc/depot/config.toml --config source=depot-ca,target=/etc/depot/ca.pem {image} sh -c 'busfactory depot probe --bus \"$BUS_ID\"'",
             crate::guard::update_command(&guard, &seat_reservation, image, true, None)
         ),
         None => format!(

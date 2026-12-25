@@ -151,7 +151,7 @@ fn change_bus(name: &str, standing: crate::roster::Standing, why: &str, config_p
             let said = match standing {
                 Standing::In => format!("{name} is in the fleet: its label is on and the roster says in"),
                 Standing::Maintenance => format!(
-                    "{name} is in maintenance: its label is off and the roster keeps it; busfactory depot bus add {name} brings it back"
+                    "{name} is in maintenance: its label is off and the roster keeps it; busfactory depot bus check-in {name} brings it back"
                 ),
                 Standing::Out => format!(
                     "{name} is out of the fleet: its label is gone{}",
@@ -269,14 +269,15 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
     if let Action::Guard(crate::cli::GuardAction::Update { bus, image, gpu_image, gpu_expect }) = &action {
         return guard_update(bus, image.as_deref(), gpu_image.as_deref().map(|g| (g, *gpu_expect)), config, coordinator, json);
     }
-    if let Action::Bus(bus) = &action {
-        use crate::cli::BusAction;
+    if let Action::Bus(_) | Action::Yard(_) = &action {
+        use crate::cli::{BusAction, YardAction};
         use crate::roster::Standing;
-        let (name, standing, why) = match bus {
-            BusAction::Role { name, role, why, lease } => return change_role(name, *role, why, lease.as_deref(), config, json),
-            BusAction::Add { name, why } => (name, Standing::In, why),
-            BusAction::Maintain { name, why } => (name, Standing::Maintenance, why),
-            BusAction::Remove { name, why } => (name, Standing::Out, why),
+        let (name, standing, why) = match &action {
+            Action::Bus(BusAction::Role { name, role, why, lease }) => return change_role(name, *role, why, lease.as_deref(), config, json),
+            Action::Bus(BusAction::CheckIn { name, why }) => (name, Standing::In, why),
+            Action::Bus(BusAction::CheckOut { name, why }) => (name, Standing::Out, why),
+            Action::Yard(YardAction::Maintain { name, why }) => (name, Standing::Maintenance, why),
+            _ => unreachable!(),
         };
         return change_bus(name, standing, why, config, json);
     }
@@ -466,7 +467,7 @@ async fn act(
                 ));
             }
         }
-        Action::List {
+        Action::Passengers {
             state,
             project,
             driver,
@@ -597,7 +598,7 @@ async fn act(
         Action::Audit { .. } => {
             return Err(DepotError::new(ErrorCode::NotImplemented, "audit reads the journal on the coordinator's host"))
         }
-        Action::Bus(_) | Action::Guard(_) => {
+        Action::Bus(_) | Action::Yard(_) | Action::Guard(_) => {
             return Err(DepotError::new(ErrorCode::NotImplemented, "bus commands run on the manager"))
         }
         Action::Cache(action) => {

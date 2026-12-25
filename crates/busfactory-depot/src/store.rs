@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 const BASELINE_VERSION: u32 = 100;
 
-const BASELINE: &[&str] = &["
+const BASELINE: &str = "
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE passengers (
         id TEXT PRIMARY KEY,
@@ -21,6 +21,7 @@ const BASELINE: &[&str] = &["
         request TEXT NOT NULL,
         trip_id TEXT NOT NULL,
         created_ms INTEGER NOT NULL,
+        cache_key TEXT,
         UNIQUE (principal, idempotency_key)
     );
     CREATE TABLE trips (
@@ -37,6 +38,17 @@ const BASELINE: &[&str] = &["
         outcome TEXT,
         confirmed INTEGER NOT NULL DEFAULT 0,
         logs_truncated INTEGER NOT NULL DEFAULT 0,
+        report TEXT,
+        log_bytes INTEGER NOT NULL DEFAULT 0,
+        purged INTEGER NOT NULL DEFAULT 0,
+        gone INTEGER NOT NULL DEFAULT 0,
+        freed_bytes INTEGER,
+        leftover_note TEXT,
+        log_seq INTEGER NOT NULL DEFAULT 0,
+        intent TEXT,
+        auto INTEGER NOT NULL DEFAULT 0,
+        not_before_ms INTEGER,
+        avoid_bus TEXT,
         UNIQUE (ticket_id, number)
     );
     CREATE TABLE events (
@@ -55,10 +67,6 @@ const BASELINE: &[&str] = &["
         PRIMARY KEY (trip_id, seq)
     );
     CREATE TABLE luggage (digest TEXT PRIMARY KEY, bytes INTEGER NOT NULL, created_ms INTEGER NOT NULL);
-", "
-    ALTER TABLE trips ADD COLUMN report TEXT;
-    ALTER TABLE trips ADD COLUMN log_bytes INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE trips ADD COLUMN purged INTEGER NOT NULL DEFAULT 0;
     CREATE TABLE parcels (
         trip_id TEXT NOT NULL,
         id TEXT NOT NULL,
@@ -67,9 +75,6 @@ const BASELINE: &[&str] = &["
         sha256 TEXT NOT NULL,
         PRIMARY KEY (trip_id, id)
     );
-", "
-    ALTER TABLE trips ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
-", "
     CREATE TABLE buses (
         id TEXT PRIMARY KEY,
         hostname TEXT NOT NULL,
@@ -82,9 +87,6 @@ const BASELINE: &[&str] = &["
         memory_bytes INTEGER NOT NULL,
         gone INTEGER NOT NULL DEFAULT 0
     );
-", "
-    ALTER TABLE trips ADD COLUMN freed_bytes INTEGER;
-", "
     CREATE TABLE audit (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         at_ms INTEGER NOT NULL,
@@ -94,29 +96,15 @@ const BASELINE: &[&str] = &["
         detail TEXT NOT NULL
     );
     CREATE INDEX audit_at ON audit (at_ms);
-", "
     CREATE TABLE roster (
         hostname TEXT PRIMARY KEY COLLATE NOCASE,
         standing TEXT NOT NULL,
         why TEXT NOT NULL,
         actor TEXT NOT NULL,
-        at_ms INTEGER NOT NULL
+        at_ms INTEGER NOT NULL,
+        role TEXT
     );
-", "
-    ALTER TABLE trips ADD COLUMN leftover_note TEXT;
-", "
-    ALTER TABLE trips ADD COLUMN log_seq INTEGER NOT NULL DEFAULT 0;
-", "
-    ALTER TABLE trips ADD COLUMN intent TEXT;
     CREATE TABLE cooling (bus TEXT PRIMARY KEY, until_ms INTEGER NOT NULL);
-", "
-    ALTER TABLE trips ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE trips ADD COLUMN not_before_ms INTEGER;
-    ALTER TABLE trips ADD COLUMN avoid_bus TEXT;
-", "
-    ALTER TABLE roster ADD COLUMN role TEXT;
-", "
-    ALTER TABLE passengers ADD COLUMN cache_key TEXT;
     CREATE TABLE cache_keys (
         principal TEXT NOT NULL,
         platform TEXT NOT NULL,
@@ -127,6 +115,9 @@ const BASELINE: &[&str] = &["
         generation INTEGER NOT NULL DEFAULT 1,
         created_ms INTEGER NOT NULL,
         last_used_ms INTEGER NOT NULL,
+        strikes INTEGER NOT NULL DEFAULT 0,
+        destroy_reason TEXT,
+        destroy_started_ms INTEGER,
         PRIMARY KEY (principal, platform, key)
     );
     CREATE TABLE cache_key_buses (
@@ -137,16 +128,10 @@ const BASELINE: &[&str] = &["
         volume TEXT NOT NULL,
         bytes INTEGER,
         updated_ms INTEGER NOT NULL,
+        doomed INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (principal, platform, key, bus),
         FOREIGN KEY (principal, platform, key) REFERENCES cache_keys (principal, platform, key) ON DELETE CASCADE
     );
-", "
-    ALTER TABLE cache_keys ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0;
-", "
-    ALTER TABLE cache_key_buses ADD COLUMN doomed INTEGER NOT NULL DEFAULT 0;
-", "
-    ALTER TABLE cache_keys ADD COLUMN destroy_reason TEXT;
-    ALTER TABLE cache_keys ADD COLUMN destroy_started_ms INTEGER;
     CREATE TABLE cache_destroyed (
         principal TEXT NOT NULL,
         platform TEXT NOT NULL,
@@ -155,12 +140,11 @@ const BASELINE: &[&str] = &["
         destroyed_ms INTEGER NOT NULL,
         PRIMARY KEY (principal, platform, key)
     );
-", "
     CREATE TABLE cache_forgotten_buses (
         bus TEXT PRIMARY KEY,
         forgotten_ms INTEGER NOT NULL
     );
-"];
+";
 
 const MIGRATIONS: &[&str] = &[];
 
@@ -223,7 +207,7 @@ impl Readers {
             None => open_reader(&self.path)?,
         };
         Ok(Reader {
-            fleet: self,
+            pool: self,
             db: Some(db),
         })
     }
@@ -241,7 +225,7 @@ impl Drop for Reader<'_> {
     fn drop(&mut self) {
         let Some(db) = self.db.take() else { return };
         let mut idle = self
-            .fleet
+            .pool
             .idle
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -255,12 +239,6 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
     let mut db = Connection::open(path).map_err(internal)?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(internal)?;
-    db.pragma_update(None, "journal_mode", "WAL")
-        .map_err(internal)?;
-    db.pragma_update(None, "synchronous", "FULL")
-        .map_err(internal)?;
-    db.pragma_update(None, "foreign_keys", true)
-        .map_err(internal)?;
     let mut done: u32 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(internal)?;
@@ -273,11 +251,15 @@ pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
             ),
         ));
     }
+    db.pragma_update(None, "journal_mode", "WAL")
+        .map_err(internal)?;
+    db.pragma_update(None, "synchronous", "FULL")
+        .map_err(internal)?;
+    db.pragma_update(None, "foreign_keys", true)
+        .map_err(internal)?;
     if done == 0 {
         let tx = db.transaction().map_err(internal)?;
-        for sql in BASELINE {
-            tx.execute_batch(sql).map_err(internal)?;
-        }
+        tx.execute_batch(BASELINE).map_err(internal)?;
         tx.pragma_update(None, "user_version", BASELINE_VERSION)
             .map_err(internal)?;
         tx.commit().map_err(internal)?;

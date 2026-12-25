@@ -55,15 +55,15 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("leftover", "a container is still running after its passenger was removed", "ssh <bus> docker rm -f <container>"),
     ("fleet-services", "the registry or guard service is down or failing", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
     ("gpu", "a bus lists fewer cards than it should or a card probe fails", "busfactory depot buses, then check nvidia-smi on the bus and the probe's gpu_image"),
-    ("gone-buses", "a bus left the fleet and nobody removed it", "busfactory depot bus remove <name> if the bus left on purpose, else bring it back and relabel it"),
-    ("expected-buses", "a bus in the expected list is not taking passengers", "busfactory depot buses for the reason per bus; busfactory depot bus remove <name> to take one out on purpose"),
-    ("label-drift", "a guard runs on a bus that has lost its depot label", "busfactory depot bus add <bus> puts the label back (doctor --fix label-drift does this only for a bus the roster has in), busfactory depot bus maintain <bus> keeps the bus out on purpose"),
-    ("control-eligible", "the coordinator's own bus takes passengers", "busfactory depot bus role <bus> control keeps passengers off the bus that runs the coordinator, busfactory depot bus role <bus> bus (with server.reserve) lets it take passengers, which is also how to undo doctor --fix control-eligible, except that the fix sets a bus the roster has in to out, so after the bus role run busfactory depot bus add <bus>"),
+    ("gone-buses", "a bus left the fleet and nobody removed it", "busfactory depot bus check-out <name> if the bus left on purpose, else bring it back and relabel it"),
+    ("expected-buses", "a bus in the expected list is not taking passengers", "busfactory depot buses for the reason per bus; busfactory depot bus check-out <name> to take one out on purpose"),
+    ("label-drift", "a guard runs on a bus that has lost its depot label", "busfactory depot bus check-in <bus> puts the label back (doctor --fix label-drift does this only for a bus the roster has in), busfactory depot yard maintain <bus> keeps the bus out on purpose"),
+    ("control-eligible", "the coordinator's own bus takes passengers", "busfactory depot bus role <bus> control keeps passengers off the bus that runs the coordinator, busfactory depot bus role <bus> bus (with server.reserve) lets it take passengers, which is also how to undo doctor --fix control-eligible, except that the fix sets a bus the roster has in to out, so after the bus role run busfactory depot bus check-in <bus>"),
     ("no-load-report", "a guard does not report load, so placement is blind", "the operator runs busfactory depot guard update <bus> on the manager, because it needs the docker CLI there and the coordinator's container has none, then watches busfactory depot buses for the load column; a bus with no depot-guard service gets one first, from the depot-setup join step or with docker service create as docs/depot/INSTALL.md shows"),
     ("io-attribution", "io pressure stays high and nobody can say who writes, because the guard has no cgroup mount", "the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly depot-guard-<bus> on the manager (the mount is read-only and the probe only reads io.stat), then busfactory depot buses during the next plateau names the top users"),
-    ("automatic-retries", "passengers retry again and again, or the retry brake holds them", "busfactory depot buses and busfactory depot list to see which bus or image is failing passengers; limits.max_auto_retries_per_hour is the brake holding retries back"),
+    ("automatic-retries", "passengers retry again and again, or the retry brake holds them", "busfactory depot buses and busfactory depot passengers to see which bus or image is failing passengers; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory depot audit --since 1h to see what started and stopped the coordinator, restart with busfactory depot restart --reason \"<why>\", and apply config changes with busfactory depot reload instead of restarting"),
-    ("roster-config-diff", "the roster and fleet.expected_buses disagree", "busfactory doctor --depot --fix roster-config-diff=<bus> runs busfactory depot bus add <bus> through the coordinator for a Swarm bus the roster does not know yet; for any other difference make [fleet] expected_buses in the coordinator's config match the roster and run busfactory depot reload (doctor never changes a bus the roster has out or in maintenance)"),
+    ("roster-config-diff", "the roster and fleet.expected_buses disagree", "busfactory doctor --depot --fix roster-config-diff=<bus> runs busfactory depot bus check-in <bus> through the coordinator for a Swarm bus the roster does not know yet; for any other difference make [fleet] expected_buses in the coordinator's config match the roster and run busfactory depot reload (doctor never changes a bus the roster has out or in maintenance)"),
     ("config-unapplied", "the coordinator's config file was edited but not reloaded, so it still runs the old settings", "busfactory doctor --depot --fix config-unapplied has the coordinator reload its own file through its API and records it in the audit (busfactory depot reload on the manager does the same by signal); keys listed as needing a restart take busfactory depot restart --reason \"<why>\""),
     ("buses", "a bus is not taking passengers", "busfactory depot buses for the reason per bus"),
     ("manager", "the coordinator's bus is not a Swarm manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this bus is not a manager"),
@@ -76,7 +76,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("blob-on-journal", "passenger output and luggage share the journal's slow volume", "busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
     ("pass-over-budget", "reconcile passes keep running past limits.pass_budget_ms", "busfactory depot queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --depot, journal-slow)"),
     ("stop-unconfirmed", "a cancelled passenger stays cancel_requested because the bus never confirms the stop", "busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force <passenger>"),
-    ("docker-root-network", "Docker's data root sits on a network mount and passengers crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no passengers running (needs root, so doctor only prints it); busfactory depot bus maintain <bus> first"),
+    ("docker-root-network", "Docker's data root sits on a network mount and passengers crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no passengers running (needs root, so doctor only prints it); busfactory depot yard maintain <bus> first"),
     ("timeouts", "timeouts are shorter than the durations the journal holds", "busfactory depot tune, then set the timeouts it names"),
     ("backup", "the last backup or restore drill is overdue", "busfactory depot backup-status, then busfactory depot backup-drill <dir>"),
     ("cache-leftovers", "a saved cache volume sits on a bus with no cache key behind it", "busfactory depot cache list names it; docker volume rm <volume> on that bus once no passenger mounts it"),
@@ -209,11 +209,11 @@ fn roster_checks(members: &[crate::roster::Member], expected: &[String]) -> Vec<
             let found = check("roster", Verdict::Warn, difference.to_string());
             match difference {
                 Difference::Unknown(name) => {
-                    let mut found = with_fix(found, format!("busfactory doctor --depot --fix roster-config-diff={name} runs busfactory depot bus add {name} through the coordinator while {name} is a Swarm bus the roster does not know, or take {name} out of [fleet] expected_buses in the coordinator's config and run busfactory depot reload"));
+                    let mut found = with_fix(found, format!("busfactory doctor --depot --fix roster-config-diff={name} runs busfactory depot bus check-in {name} through the coordinator while {name} is a Swarm bus the roster does not know, or take {name} out of [fleet] expected_buses in the coordinator's config and run busfactory depot reload"));
                     found.auto = Some(Auto::Bus((*name).to_owned()));
                     found
                 }
-                Difference::NotIn(name, member) => with_fix(found, format!("the roster has {name} {} on purpose, so doctor leaves it: take {name} out of [fleet] expected_buses in the coordinator's config and run busfactory depot reload, or run busfactory depot bus add {name} yourself if it should take passengers again", member.standing.as_str())),
+                Difference::NotIn(name, member) => with_fix(found, format!("the roster has {name} {} on purpose, so doctor leaves it: take {name} out of [fleet] expected_buses in the coordinator's config and run busfactory depot reload, or run busfactory depot bus check-in {name} yourself if it should take passengers again", member.standing.as_str())),
                 Difference::Unlisted(member) => with_fix(found, format!("add \"{}\" to [fleet] expected_buses in the coordinator's config and run busfactory depot reload (busfactory doctor --depot --fix config-unapplied does that reload once the file is saved)", member.hostname)),
             }
         })
@@ -502,7 +502,7 @@ pub async fn fix_bus(
         "roster-config-diff" => {
             if let Some(member) = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(bus)) {
                 return Err(refused(format!(
-                    "the roster has {} {} ({}), so doctor leaves it; change [fleet] expected_buses or run busfactory depot bus add {} yourself",
+                    "the roster has {} {} ({}), so doctor leaves it; change [fleet] expected_buses or run busfactory depot bus check-in {} yourself",
                     member.hostname,
                     member.standing.as_str(),
                     member.why,
@@ -517,19 +517,19 @@ pub async fn fix_bus(
             };
             let hostname = bus.hostname.clone();
             client.set_bus(&hostname, &crate::roster::BusChange { standing: crate::roster::Standing::In, why }).await?;
-            (format!("busfactory depot bus add {hostname}"), hostname)
+            (format!("busfactory depot bus check-in {hostname}"), hostname)
         }
         "label-drift" => {
             let member = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(bus));
             if !member.is_some_and(|m| m.standing == crate::roster::Standing::In) {
                 return Err(DepotError::new(
                     ErrorCode::InvalidArgument,
-                    format!("{bus} is not in the roster as in, so its missing label may be on purpose; run busfactory depot bus add {bus} yourself if it should take passengers"),
+                    format!("{bus} is not in the roster as in, so its missing label may be on purpose; run busfactory depot bus check-in {bus} yourself if it should take passengers"),
                 ));
             }
             let change = crate::roster::BusChange { standing: crate::roster::Standing::In, why };
             client.set_bus(bus, &change).await?;
-            (format!("busfactory depot bus add {bus}"), bus.to_owned())
+            (format!("busfactory depot bus check-in {bus}"), bus.to_owned())
         }
         _ => return Err(DepotError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
     };
@@ -1712,7 +1712,7 @@ mod tests {
     fn the_control_bus_fix_names_bus_role_and_is_not_the_manager_fix_674() {
         let fix = fix_text("control-eligible");
         assert!(fix.contains("depot bus role <bus> control"), "{fix}");
-        assert!(fix.contains("depot bus role <bus> worker"), "{fix}");
+        assert!(fix.contains("depot bus role <bus> bus"), "{fix}");
         assert_ne!(fix, fix_text("manager"));
     }
 
