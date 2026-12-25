@@ -5,6 +5,14 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Fixed
+
+* `install.sh` signs the staged binary on macOS (ad hoc, `codesign --force --sign -`), checks that it verifies, and only then renames it over the old one, so an install no longer leaves a program macOS kills at start with exit 137 and no message. A failed signing stops the install and leaves the old binary alone (#769).
+
+### Added
+
+* `busfactory doctor` has a `signature` check on macOS that fails and names the running program when its code signature does not verify, with the `codesign` line that fixes it (#769). A program killed at start cannot print anything, so this is only for one that still starts. `codesign --verify <path>` answers for one that does not.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

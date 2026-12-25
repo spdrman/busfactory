@@ -56,7 +56,6 @@ main() {
     return 0
   fi
 
-  # Platform to release target. Linux prefers musl (runs on any distro); only x86_64 has one.
   os=$(uname -s)
   arch=$(uname -m)
   case "$os/$arch" in
@@ -102,7 +101,6 @@ main() {
   fetch "$url/$archive" "$tmp/$archive" || fail "could not download $url/$archive"
   fetch "$url/SHA256SUMS" "$tmp/SHA256SUMS" || fail "could not download $url/SHA256SUMS"
 
-  # Checksum first: nothing is unpacked or installed before this passes.
   want=$(awk -v f="$archive" '{n=$2; sub(/^\*/, "", n)} n == f {print $1; exit}' "$tmp/SHA256SUMS")
   [ -n "$want" ] || fail "SHA256SUMS has no entry for $archive"
   got=$(sha256 "$tmp/$archive")
@@ -122,10 +120,15 @@ main() {
 
   tar -xzf "$tmp/$archive" -C "$tmp" "busfactory-$target/busfactory" || fail "unexpected archive layout"
   mkdir -p "$dir"
-  # Copy beside the target, then rename, so an upgrade never leaves a half-written binary.
-  cp "$tmp/busfactory-$target/busfactory" "$dir/.busfactory.new.$$"
-  chmod 755 "$dir/.busfactory.new.$$"
-  mv -f "$dir/.busfactory.new.$$" "$dir/busfactory"
+  staged="$dir/.busfactory.new.$"
+  trap 'rm -rf "$tmp" "$staged"' EXIT INT TERM
+  cp "$tmp/busfactory-$target/busfactory" "$staged"
+  chmod 755 "$staged"
+  if [ "$os" = Darwin ] && command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$staged" >/dev/null 2>&1 || fail "could not sign $staged, nothing installed"
+    codesign --verify "$staged" >/dev/null 2>&1 || fail "the signature of $staged does not verify, nothing installed"
+  fi
+  mv -f "$staged" "$dir/busfactory"
   say "installed $dir/busfactory"
   "$dir/busfactory" version 2>/dev/null || true
 

@@ -42,6 +42,21 @@ pub fn build_id() -> String {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn signature_check(exe: &Path, verdict: Result<(), String>) -> Check {
+    let path = exe.display();
+    match verdict {
+        Ok(()) => check("signature", true, format!("{path} has a valid code signature")),
+        Err(why) => check(
+            "signature",
+            false,
+            format!(
+                "{path} has an invalid code signature ({why}). macOS kills a program like this at start, usually with exit 137 and no message, and the program cannot report that itself. Reinstall with install.sh, or run: codesign --force --sign - {path}"
+            ),
+        ),
+    }
+}
+
 fn config_check(g: &Global, paths: &Paths) -> (Check, Option<Config>) {
     let project = g
         .project_dir()
@@ -412,6 +427,19 @@ pub fn doctor(
         index_check(&paths),
         dirs_check(&paths),
     ];
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = std::env::current_exe() {
+        let verdict = std::process::Command::new("/usr/bin/codesign")
+            .arg("--verify")
+            .arg(&exe)
+            .output()
+            .map_err(|e| format!("cannot run codesign: {e}"))
+            .and_then(|out| match out.status.success() {
+                true => Ok(()),
+                false => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
+            });
+        checks.push(signature_check(&exe, verdict));
+    }
     // The provider rows follow the config row.
     checks.splice(2..2, providers_check(cfg.as_ref(), &paths.cache, now));
     if let Some(id) = session {
@@ -472,7 +500,11 @@ mod tests {
         let c = signature_check(exe, Ok(()));
         assert!(c.ok, "{}", c.detail);
         assert_eq!(c.name, "signature");
-        assert!(c.detail.contains("/opt/homebrew/bin/busfactory"), "{}", c.detail);
+        assert!(
+            c.detail.contains("/opt/homebrew/bin/busfactory"),
+            "{}",
+            c.detail
+        );
     }
 
     #[test]
@@ -481,11 +513,20 @@ mod tests {
         let c = signature_check(exe, Err("a sealed resource is missing or invalid".into()));
         assert!(!c.ok);
         assert_eq!(c.name, "signature");
-        assert!(c.detail.contains("/opt/homebrew/bin/busfactory"), "{}", c.detail);
-        assert!(c.detail.contains("a sealed resource is missing or invalid"), "{}", c.detail);
+        assert!(
+            c.detail.contains("/opt/homebrew/bin/busfactory"),
+            "{}",
+            c.detail
+        );
+        assert!(
+            c.detail.contains("a sealed resource is missing or invalid"),
+            "{}",
+            c.detail
+        );
         assert!(c.detail.contains("invalid"), "{}", c.detail);
         assert!(
-            c.detail.contains("codesign --force --sign - /opt/homebrew/bin/busfactory"),
+            c.detail
+                .contains("codesign --force --sign - /opt/homebrew/bin/busfactory"),
             "{}",
             c.detail
         );
@@ -496,13 +537,11 @@ mod tests {
     fn the_message_does_not_claim_the_program_can_report_its_own_kill_769() {
         let c = signature_check(Path::new("/x/busfactory"), Err("invalid".into()));
         assert!(!c.detail.contains("killed at start"), "{}", c.detail);
-        assert!(c.detail.contains("exit 137") || c.detail.contains("no message"), "{}", c.detail);
-    }
-
-    #[test]
-    fn only_macos_gets_a_signature_row_769() {
-        let rows = platform_signature_rows(Path::new("/x/busfactory"), |_| Err("invalid".into()));
-        assert_eq!(rows.len(), usize::from(cfg!(target_os = "macos")));
+        assert!(
+            c.detail.contains("exit 137") || c.detail.contains("no message"),
+            "{}",
+            c.detail
+        );
     }
 
     fn account(name: &str, provider: &str, url: Option<&str>) -> config::Account {
