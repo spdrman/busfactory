@@ -295,12 +295,18 @@ impl HttpClient {
         &self,
         name: &str,
         change: &crate::roster::BusChange,
-    ) -> Result<(), DepotError> {
+    ) -> Result<usize, DepotError> {
         let body = serde_json::to_vec(change)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("bus: {e}")))?;
-        Self::send(self.call(Method::POST, &["buses", name]).body(body))
+        let answer = Self::send(self.call(Method::POST, &["buses", name]).body(body))
+            .await?
+            .bytes()
             .await
-            .map(drop)
+            .map_err(unreachable)?;
+        Ok(serde_json::from_slice::<serde_json::Value>(&answer)
+            .ok()
+            .and_then(|v| v.get("riding")?.as_u64())
+            .map_or(0, |riding| usize::try_from(riding).unwrap_or(usize::MAX)))
     }
 
     pub async fn set_role(

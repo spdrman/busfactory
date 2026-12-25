@@ -47,6 +47,8 @@ pub struct Member {
 pub struct BusChange {
     pub standing: Standing,
     pub why: String,
+    #[serde(default)]
+    pub now: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

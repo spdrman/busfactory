@@ -43,6 +43,7 @@ struct State {
     resumers: Vec<std::task::Waker>,
     doubtful: BTreeMap<String, Vec<String>>,
     foreign: Vec<(String, Vec<String>, Vec<String>)>,
+    labels_dropped: Vec<String>,
 }
 
 struct Service {
@@ -269,6 +270,25 @@ impl FakeBackend {
         state.place();
     }
 
+    pub fn set_label_present(&self, id: &str, present: bool) {
+        Self::label(&mut self.lock(), |bus| bus.id == id, present);
+    }
+
+    fn label(state: &mut State, wanted: impl Fn(&BusInfo) -> bool, present: bool) {
+        const NO_LABEL: &str = "no bus label depot.enabled=true";
+        for bus in state.buses.iter_mut().filter(|bus| wanted(bus)) {
+            bus.ineligible_reasons.retain(|reason| reason != NO_LABEL);
+            if !present {
+                bus.ineligible_reasons.push(NO_LABEL.to_owned());
+            }
+            bus.eligible = bus.ineligible_reasons.is_empty();
+        }
+    }
+
+    pub fn labels_dropped(&self) -> Vec<String> {
+        self.lock().labels_dropped.clone()
+    }
+
     pub fn set_unavailable(&self, unavailable: bool) {
         self.lock().unavailable = unavailable;
     }
@@ -451,11 +471,17 @@ impl FakeBackend {
 #[async_trait]
 impl Backend for FakeBackend {
     async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.exact_bus(hostname)
+        self.exact_bus(hostname)?;
+        Self::label(&mut self.lock(), |bus| bus.hostname == hostname, true);
+        Ok(())
     }
 
     async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.exact_bus(hostname)
+        self.exact_bus(hostname)?;
+        let mut state = self.lock();
+        state.labels_dropped.push(hostname.to_owned());
+        Self::label(&mut state, |bus| bus.hostname == hostname, false);
+        Ok(())
     }
 
     async fn health(&self) -> Result<String, BackendError> {
