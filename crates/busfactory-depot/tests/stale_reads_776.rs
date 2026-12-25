@@ -43,7 +43,7 @@ async fn engine(stale_ms: u64) -> (SwarmBackend, Shared) {
 }
 
 fn slow(api: &Shared, path: &'static str) {
-    lock(api).delays = vec![(path, Duration::from_secs(3))];
+    docker_api::set_slow(&mut lock(api), vec![(path, Duration::from_secs(3))]);
 }
 
 #[tokio::test]
@@ -51,7 +51,10 @@ async fn a_slow_read_goes_on_with_the_last_answer_and_says_how_old_it_is_776() {
     let (backend, api) = engine(5_000).await;
     let first = backend.buses().await.unwrap();
     assert!(backend.stale_reads().is_empty());
-    lock(&api).delays = vec![("GET /nodes", Duration::from_millis(300))];
+    docker_api::set_slow(
+        &mut lock(&api),
+        vec![("GET /nodes", Duration::from_millis(300))],
+    );
     let second = backend.buses().await.unwrap();
     assert_eq!(
         first.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
@@ -61,7 +64,7 @@ async fn a_slow_read_goes_on_with_the_last_answer_and_says_how_old_it_is_776() {
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert_eq!(stale[0].0, "list buses");
     assert!(stale[0].1 < 5_000, "{stale:?}");
-    lock(&api).delays.clear();
+    docker_api::clear_slow(&mut lock(&api));
     tokio::time::sleep(Duration::from_millis(330)).await;
     backend.buses().await.unwrap();
     assert!(backend.stale_reads().is_empty());
