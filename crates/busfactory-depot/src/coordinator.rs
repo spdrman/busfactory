@@ -1125,12 +1125,12 @@ impl Coordinator {
         Some((line, slow))
     }
 
-    pub(crate) fn note_pass(&self, duration_ms: u64) {
+    pub(crate) fn note_pass(&self, duration_ms: u64, waited_on_reads_ms: u64) {
         let mut recent = lock(&self.recent_passes_ms);
         if recent.len() == STALLED_PASSES {
             recent.pop_front();
         }
-        recent.push_back(duration_ms);
+        recent.push_back(duration_ms.saturating_sub(waited_on_reads_ms));
         let mut window = lock(&self.pass_window_ms);
         if window.len() == PASS_WINDOW {
             window.pop_front();
@@ -2819,17 +2819,19 @@ impl Coordinator {
         for (bus, detail) in silent {
             self.audit("coordinator", "io_plateau", &bus, detail);
         }
-        self.backend.take_waited_ms();
         let started = std::time::Instant::now();
         let calls = self.backend.calls();
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
         let commits_before = self.journal_commits();
         let mut timings: Vec<(Phase, u64)> = Vec::new();
-        let result = self.pass(started, &mut timings).await;
+        let waits: Arc<Mutex<crate::swarm::PassWaits>> = Arc::default();
+        let result = crate::swarm::PASS_WAITS
+            .scope(waits.clone(), self.pass(started, &mut timings))
+            .await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         *lock(&self.last_pass_ms) = Some(duration_ms);
-        let waited_on_reads = self.backend.take_waited_ms();
-        self.note_pass(duration_ms.saturating_sub(waited_on_reads));
+        let waited_on_reads = u64::try_from(lock(&waits).total().as_millis()).unwrap_or(u64::MAX);
+        self.note_pass(duration_ms, waited_on_reads);
         let slowest_call = self.backend.take_slowest_call();
         let slow = (duration_ms >= self.config().limits.pass_budget_ms).then(|| {
             let timed = |wanted: Phase| {
@@ -3008,8 +3010,7 @@ impl Coordinator {
                 record.passenger.id,
                 record.passenger.trip.number,
             );
-            let judged_on_an_old_list = !stale.is_empty() || unlisted.contains(&name);
-            if judged_on_an_old_list && !services.contains_key(&name) {
+            if unlisted.contains(&name) && !services.contains_key(&name) {
                 continue;
             }
             let decided = stops.len();
@@ -5711,23 +5712,23 @@ mod tests {
     #[test]
     fn three_slow_passes_in_a_row_degrade_the_control_plane_670() {
         let (_dir, _clock, _backend, coordinator) = open_fleet();
-        coordinator.note_pass(5_100);
-        coordinator.note_pass(7_000);
+        coordinator.note_pass(5_100, 0);
+        coordinator.note_pass(7_000, 0);
         assert_eq!(coordinator.degraded(), None);
-        coordinator.note_pass(18_622);
+        coordinator.note_pass(18_622, 0);
         let why = coordinator.degraded().unwrap();
         assert!(why.contains("3 passes"), "{why}");
-        coordinator.note_pass(300);
+        coordinator.note_pass(300, 0);
         assert_eq!(coordinator.degraded(), None);
     }
 
     #[test]
     fn two_slow_passes_and_a_fast_one_do_not_degrade_670() {
         let (_dir, _clock, _backend, coordinator) = open_fleet();
-        coordinator.note_pass(6_000);
-        coordinator.note_pass(300);
-        coordinator.note_pass(6_000);
-        coordinator.note_pass(6_000);
+        coordinator.note_pass(6_000, 0);
+        coordinator.note_pass(300, 0);
+        coordinator.note_pass(6_000, 0);
+        coordinator.note_pass(6_000, 0);
         assert_eq!(coordinator.degraded(), None);
     }
 
@@ -5736,7 +5737,7 @@ mod tests {
         let (_dir, _clock, backend, coordinator) = open_fleet();
         let passenger = submit(&coordinator, "k");
         for ms in [5_100, 7_000, 18_622] {
-            coordinator.note_pass(ms);
+            coordinator.note_pass(ms, 0);
         }
         let held = "held: control plane degraded (3 passes in a row over 5 s)";
         let status = coordinator.status(&alice(), passenger).unwrap();

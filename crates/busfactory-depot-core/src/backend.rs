@@ -287,10 +287,6 @@ pub trait Backend: Send + Sync {
         Vec::new()
     }
 
-    fn take_waited_ms(&self) -> u64 {
-        0
-    }
-
     fn not_yet_listed(&self) -> std::collections::HashSet<String> {
         std::collections::HashSet::new()
     }
