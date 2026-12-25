@@ -165,6 +165,10 @@ impl Coordinator {
         }
     }
 
+    pub async fn drive_metrics(&self) -> String {
+        String::new()
+    }
+
     pub fn report_disk_rates(&self, bus: &str, mut rates: Vec<DiskRate>) {
         const MAX_BUSES: usize = 256;
         const MAX_RATES: usize = 64;

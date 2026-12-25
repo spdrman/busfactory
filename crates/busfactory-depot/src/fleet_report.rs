@@ -31,6 +31,8 @@ pub struct BusReport {
     pub binds_first: Option<String>,
     pub measured: Option<BusLoad>,
     pub io_top: Option<IoTop>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drives: Vec<busfactory_depot_core::drive_life::DriveLife>,
     pub anon_peak_percent_of_reserved_hour: Spread,
     pub running_passengers: u32,
     pub idle_ms: Option<u64>,
@@ -109,6 +111,7 @@ pub struct ArchPassengers {
 pub enum FlagKind {
     IdleBus,
     CacheKeyChain,
+    DriveWear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +207,7 @@ fn bus_report(
             .and_then(|u| u.binds_first.clone()),
         measured: w.load,
         io_top: buses.io_top.get(&w.id).cloned(),
+        drives: Vec::new(),
         anon_peak_percent_of_reserved_hour: spread(
             here()
                 .filter(|j| {

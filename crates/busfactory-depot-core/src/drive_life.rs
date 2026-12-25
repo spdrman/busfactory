@@ -511,6 +511,10 @@ impl DriveLife {
     }
 }
 
+pub fn prometheus_lines(bus: &str, drives: &[DriveLife]) -> Vec<String> {
+    unimplemented!("{bus} {drives:?}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
