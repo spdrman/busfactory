@@ -7,7 +7,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ### Fixed
 
-* `install.sh` signs the staged binary on macOS (ad hoc, `codesign --force --sign -`), checks that it verifies, and only then renames it over the old one, so an install no longer leaves a program macOS kills at start with exit 137 and no message. A failed signing stops the install and leaves the old binary alone (#769).
+* `install.sh` checks the signature of the staged binary on macOS (`codesign --verify`) and signs it ad hoc (`codesign --force --sign -`) only when that fails, so a real developer signature is never replaced. It checks again, and only then renames the file over the old one, so an install no longer leaves a program macOS kills at start with exit 137 and no message. A signature that still does not verify stops the install and leaves the old binary alone (#769).
 
 ### Added
 

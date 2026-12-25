@@ -124,7 +124,7 @@ main() {
   trap 'rm -rf "$tmp" "$staged"' EXIT INT TERM
   cp "$tmp/busfactory-$target/busfactory" "$staged"
   chmod 755 "$staged"
-  if [ "$os" = Darwin ] && command -v codesign >/dev/null 2>&1; then
+  if [ "$os" = Darwin ] && command -v codesign >/dev/null 2>&1 && ! codesign --verify "$staged" >/dev/null 2>&1; then
     codesign --force --sign - "$staged" >/dev/null 2>&1 || fail "could not sign $staged, nothing installed"
     codesign --verify "$staged" >/dev/null 2>&1 || fail "the signature of $staged does not verify, nothing installed"
   fi
