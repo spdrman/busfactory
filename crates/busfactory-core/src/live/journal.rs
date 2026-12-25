@@ -188,3 +188,28 @@ pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
     }
     out
 }
+
+pub struct CliJournal {
+    file: std::fs::File,
+    seq: u64,
+}
+
+pub fn journal_path(dir: &std::path::Path, attempt: Uuid) -> PathBuf {
+    dir.join(format!("clis-{attempt}.jsonl"))
+}
+
+impl CliJournal {
+    pub fn open(dir: &std::path::Path, attempt: Uuid) -> std::io::Result<Self> {
+        let _ = (dir, attempt);
+        unimplemented!()
+    }
+
+    pub fn records(&self) -> std::io::Result<Vec<CliRecord>> {
+        unimplemented!()
+    }
+
+    pub fn record(&mut self, cli: Uuid, fact: CliFact) -> std::io::Result<()> {
+        let _ = (cli, fact, &self.file, self.seq);
+        unimplemented!()
+    }
+}
