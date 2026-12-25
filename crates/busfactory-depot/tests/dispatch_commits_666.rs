@@ -19,7 +19,6 @@ fn alice() -> Principal {
 
 struct Pool {
     _dir: tempfile::TempDir,
-    clock: Arc<FakeClock>,
     coordinator: Arc<Coordinator>,
 }
 
@@ -44,10 +43,9 @@ fn pool(cpus: u64) -> Pool {
             toolchains: Vec::new(),
         },
     );
-    let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
+    let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
     Pool {
         _dir: dir,
-        clock,
         coordinator,
     }
 }
@@ -64,10 +62,6 @@ impl Pool {
         }))
         .unwrap();
         self.coordinator.submit(&alice(), &request).unwrap().job_id
-    }
-
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
     }
 
     async fn commits_in_a_pass(&self) -> u64 {
