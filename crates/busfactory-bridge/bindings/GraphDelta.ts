@@ -3,10 +3,10 @@ import type { AttemptDto } from "./AttemptDto";
 import type { GraphNodeDto } from "./GraphNodeDto";
 
 /**
- * What changed in a run's graph after the cursor `after`. Apply `nodes` by (attempt, agent) over
+ * What changed in a run's graph after the cursor `after`. Apply `nodes` by (attempt, driver) over
  * what is held and take `next` as the new cursor; `more` says another delta is waiting.
  */
-export type GraphDelta = { schema_version: number, run: string, after: string | null, next: string | null, more: boolean, workflow_run_id: string | null, events: number, agents: number, tools: number, 
+export type GraphDelta = { schema_version: number, run: string, after: string | null, next: string | null, more: boolean, journey_id: string | null, events: number, drivers: number, tools: number, 
 /**
  * Gaps the trace reported. Edges of level `unavailable` are gaps too and show as edges.
  */

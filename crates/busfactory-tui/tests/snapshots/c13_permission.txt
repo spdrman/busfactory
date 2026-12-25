@@ -3,20 +3,20 @@
 
   ■ Sonnet 5.5 · lead
 
- ┌ OPUS 5.5 ──────────┐                  ┌ Sonnet 5.5 · main session ───────────┐
- │ advisor · on call  │                  │ edits + runs tests                   │
- │                    │                  │ effort ▮▮▮▮ high      --model sonnet │
- │ ◇ before a plan    │                  └──────────────────────────────────────┘
- │ │ reads the whole  │                                      ●
- │ │ session, every   │                                      ·
- │ │ tool call and    │                  ┌ JEV · fork layer ────────────forks 0─┐
- │ │ every result     │                  │ which file     ···                   │
- │ │ last advice:     │                  │ which tool     ···                   │
- │ │ calls           0│                  │ retry or stop  ···                   │
- │ │ tokens read     0│                  │ sharp → runs in code  split → Sonnet │
- │ │ silent on every  │                  └──────────────────────────────────────┘
- │ │ routine turn     │
- │ ◇ same error x2 ┌ permission · lead (run 01HF7YAT…) ───────────────────────┐
+ ┌ OPUS 5.5 ─────────────┐            ┌ Sonnet 5.5 · main session ───────────────────┐
+ │ instructor · on call  │            │ edits + runs tests                           │
+ │                       │            │ effort ▮▮▮▮ high              --model sonnet │
+ │ ◇ before a plan       │            └──────────────────────────────────────────────┘
+ │ │ reads the whole     │                                    ●
+ │ │ session, every      │                                    ·
+ │ │ tool call and       │            ┌ JEV · junction layer ────────────junctions 0─┐
+ │ │ every result        │            │ which file     ···                           │
+ │ │ last advice:        │            │ which tool     ···                           │
+ │ │ calls              0│            │ retry or stop  ···                           │
+ │ │ tokens read        0│            │ sharp → runs in code  split → Sonnet         │
+ │ │ silent on every     │            └──────────────────────────────────────────────┘
+ │ │ routine turn        │
+ │ ◇ same error x2 ┌ permission · lead (shift 01HF7YAT…) ─────────────────────┐
  │ │ never writes  │ bash                                                     │
  │ │ code itself.  │ $ cargo test -p server auth::                            │
  │ │ Sonnet applies│ cwd ~/app                                                │
@@ -25,14 +25,14 @@
  │                 │  [e] Edit    [Esc] Cancel                                │
  │                 │                                                          │
  │                 └──────────────────────────────────────────────────────────┘
- │                    │
- │                    │
- │                    │
- │                    │                  ┌ back to Sonnet 5.5 · lead ───────────┐
- │                    │                  │ review + verify                      │
- │                    │                  └──────────────────────────────────────┘
- │                    │
- └────────────────────┘
+ │                       │
+ │                       │
+ │                       │
+ │                       │            ┌ back to Sonnet 5.5 · lead ───────────────────┐
+ │                       │            │ review + verify                              │
+ │                       │            └──────────────────────────────────────────────┘
+ │                       │
+ └───────────────────────┘
 
 ┌ session log ───────────────────────────────────────────────────────────────────────────────────┐
 │ 22:13:20  busfactory queued lead                                                               │
@@ -41,6 +41,6 @@
 │                                                                                                │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- ~/app $ busfactory --model sonnet --advisor opus ▌
+ ~/app $ busfactory --model sonnet --instructor opus ▌
 
- swarm [idle]  subagents [0/0]  opus [on call]  jev [ 0 forks]         ! 1 permission waiting (p)
+ drivers [idle] sub-drivers [0/0] opus [on call] jev [ 0 junctions]    ! 1 permission waiting (p)

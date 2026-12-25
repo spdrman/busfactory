@@ -14,7 +14,7 @@ The strategy leans on two things the architecture gives for free: a fake provide
 | Replay | `tests/replay/` | every push | recorded `msgs.jsonl` fixtures |
 | Provider contract | `busfactory-provider-*/tests/` | every push (recorded), nightly (live, opt-in) | `wiremock` cassettes |
 | Benchmarks | `benches/` | nightly and on PRs touching `state/`, `tui/` | `criterion`, CI gate on p99 |
-| Fuzz | `fuzz/` | nightly | `cargo-fuzz` on frontmatter, handoff YAML, redactor, tool-pattern matcher |
+| Fuzz | `fuzz/` | nightly | `cargo-fuzz` on frontmatter, transfer YAML, redactor, tool-pattern matcher |
 
 ## 2. Unit
 
@@ -26,9 +26,9 @@ Each module tests its own contract. The ones the panel called out:
 - `hooks::io`: exit codes 0/2/other, JSON vs plain stdout, timeouts, `updated_input`.
 - `run::result`: capping, escaping of markers, the wrapper header.
 - `redact`: the pattern corpus plus registered-secret replacement, including base64 forms.
-- `continuity::handoff`: round-trip of the YAML schema; `goal`/`now` required; the Continuous-Claude sample files in `fixtures/handoffs/` parse unchanged.
-- `router`: verdict threshold, `p` from logprobs vs self-report, per-turn cap.
-- `advisor`: checkpoint triggers (`same_error_x2` normalisation of error text), packet elision order.
+- `continuity::transfer`: round-trip of the YAML schema; `goal`/`now` required; the Continuous-Claude sample files in `fixtures/transfers/` parse unchanged.
+- `navigator`: verdict threshold, `p` from logprobs vs self-report, per-turn cap.
+- `instructor`: checkpoint triggers (`same_error_x2` normalisation of error text), packet elision order.
 - `state::reduce`: every `Msg` variant produces the expected writes and nothing else (table-driven).
 - `persist::migrate`: every fixture snapshot version hydrates.
 
@@ -39,19 +39,19 @@ Each module tests its own contract. The ones the panel called out:
 ```rust
 pub struct FakeProvider { script: Arc<Mutex<Script>>, clock: FakeClock, logprobs: bool }
 
-pub enum Step {
+pub enum Stop {
     Text(&'static str),                                  // streamed in 8-byte chunks
     ToolCall { name: &'static str, input: serde_json::Value },
     Usage { input: u64, output: u64 },
     Error(ProviderError),                                // e.g. rate limit, retryable
     Delay(Duration),                                     // advances FakeClock, not wall time
-    MatchPrompt { contains: &'static str, then: Vec<Step> },   // branch on the request
-    RouterAnswer { choice: &'static str, p: f32 },       // for router runs
+    MatchPrompt { contains: &'static str, then: Vec<Stop> },   // branch on the request
+    NavigatorAnswer { choice: &'static str, p: f32 },       // for navigator runs
     Stop(StopReason),
 }
 ```
 
-Scripts are built per test (`Script::new().then(Text("..")).then(ToolCall{..})`) or loaded from `fixtures/scripts/*.ron`. The fake records every `ChatRequest` it received (redacted), so tests assert on what the model was asked: "the worker's system prompt contains the definition body and not the parent's messages" is a one-line assertion against the recorded request.
+Scripts are built per test (`Script::new().then(Text("..")).then(ToolCall{..})`) or loaded from `fixtures/scripts/*.ron`. The fake records every `ChatRequest` it received (redacted), so tests assert on what the model was asked: "the driver's system prompt contains the definition body and not the parent's messages" is a one-line assertion against the recorded request.
 
 `FakeClock` is a `tokio::time::pause()` wrapper; all timeouts, backoffs and the 16 ms coalescer run against it, so a test of five retries with 30 s backoff takes milliseconds.
 
@@ -65,17 +65,17 @@ Each real provider crate ships `wiremock` cassettes of real responses (recorded 
 
 Each test boots `busfactory_core::Engine` with temp XDG dirs, the fake provider, and a `Script`, then drives it with `Msg`s and asserts on the graph and the files. The required set:
 
-- lead delegates to a background worker, result arrives as a tool result wrapped and capped
-- foreground delegate blocks the parent's tool call until the child ends
-- nesting stops at `max_spawn_depth`; `delegate` is absent from the tool list at the limit
+- lead assigns to a background driver, result arrives as a tool result wrapped and capped
+- foreground assign blocks the parent's tool call until the child ends
+- nesting stops at `max_spawn_depth`; `assign_driver` is absent from the tool list at the limit
 - concurrency cap: the ninth run stays `Queued` until one finishes, `model:orchestrator:runnable` says so
-- permission `ask` in `default` mode pauses the run; `PermissionDecided` resumes it; `dont_ask` denies
+- permission `ask` in `default` mode pauses the shift; `PermissionDecided` resumes it; `dont_ask` denies
 - `pre_tool_use` hook exit 2 blocks and the model sees the stderr text
-- `same_error_x2` triggers the advisor exactly once per pair, the advice lands as a system message on the lead's next request
-- router `sharp` applies in code, `split` lands in the lead's request as a note
-- `max_turns` yields `Partial`, `resume_run` continues with history intact
-- compaction writes an auto-handoff and a `compact_boundary`, the request after it is shorter
-- `session_end` writes a handoff with the outcome, extracts learnings, indexes them, `recall` finds them
+- `same_error_x2` triggers the instructor exactly once per pair, the advice lands as a system message on the lead's next request
+- navigator `sharp` applies in code, `split` lands in the lead's request as a note
+- `max_turns` yields `Partial`, `resume_shift` continues with history intact
+- compaction writes an auto-transfer and a `compact_boundary`, the request after it is shorter
+- `session_end` writes a transfer with the outcome, extracts learnings, indexes them, `recall` finds them
 - two Anthropic accounts: a definition with `account: anthropic-personal` uses that credential (the fake runs as two accounts with two keys; the recorded request carries the right one)
 - credential never appears in any file under the temp XDG dirs (grep after every test)
 - a retryable provider error retries with backoff and succeeds; a non-retryable one fails the run with exit mapping 5
@@ -93,15 +93,15 @@ Recording a new fixture is `busfactory run --record tests/replay/<name> ...` wit
 
 ## 6. TUI snapshots
 
-`ratatui::backend::TestBackend` at 98x46 (the recording's size), plus 80x24 and 120x50. Each test builds a graph state (via a replay fixture or by hand), renders once, and `insta::assert_snapshot!` compares the buffer as text. Styles are checked with `assert_snapshot!` on a second rendering that prints `fg/bg/modifier` per cell for the key widgets (cards, fork layer rows, status bar), so a colour regression fails.
+`ratatui::backend::TestBackend` at 98x46 (the recording's size), plus 80x24 and 120x50. Each test builds a graph state (via a replay fixture or by hand), renders once, and `insta::assert_snapshot!` compares the buffer as text. Styles are checked with `assert_snapshot!` on a second rendering that prints `fg/bg/modifier` per cell for the key widgets (cards, junction layer rows, status bar), so a colour regression fails.
 
-Required snapshots: the recorded screen at frames f01 (before_plan active, no split), f02 (split row), f03 (search done), f04 (same_error_x2, search border purple), f09 (before_done, return box purple), f21 (audit done); the permission modal; the transcript view with a collapsed and an expanded tool call; the agents screen; 80x24 with the rail collapsed; `ascii = true`; `mono` theme.
+Required snapshots: the recorded screen at frames f01 (before_plan active, no split), f02 (split row), f03 (search done), f04 (same_error_x2, search border purple), f09 (before_done, return box purple), f21 (audit done); the permission modal; the transcript view with a collapsed and an expanded tool call; the drivers screen; 80x24 with the rail collapsed; `ascii = true`; `mono` theme.
 
 Animation frames are made deterministic by injecting the tick counter.
 
 ## 7. CLI
 
-`assert_cmd` tests per subcommand: `--json` shapes validate against JSON schemas in `docs/schemas/`; exit codes per 06 section 3; non-TTY behaviour by running with piped stdio; `account add --key-stdin` stores into a fake keychain (`keyring`'s mock credential store) and `config show` never contains it; `agent validate` on the fixture corpus (valid, invalid, warnings).
+`assert_cmd` tests per subcommand: `--json` shapes validate against JSON schemas in `docs/schemas/`; exit codes per 06 section 3; non-TTY behaviour by running with piped stdio; `account add --key-stdin` stores into a fake keychain (`keyring`'s mock credential store) and `config show` never contains it; `driver validate` on the fixture corpus (valid, invalid, warnings).
 
 ## 8. Graph conformance
 

@@ -323,8 +323,58 @@ fn reported(v: &Value) -> busfactory_core::attach::Reported {
     }
 }
 
+/// The keys each op reads besides `op` and `id`; a request that carries another one is refused, so
+/// a client that still names a field by an old word gets an error and not another answer.
+pub(crate) fn op_keys(op: &str) -> Option<&'static [&'static str]> {
+    Some(match op {
+        "status" | "next_stop" => &[],
+        "transcript" => &["shift", "limit", "since"],
+        "send" => &["text"],
+        "command" => &["line"],
+        "cancel" => &["shift"],
+        "permission" => &["prompt", "decision"],
+        "attach" => &[
+            "claim", "label", "lineage", "pid", "cwd", "requires", "model", "capacity",
+        ],
+        "resume" => &["client_token"],
+        "stop_result" => &[
+            "token",
+            "status",
+            "summary",
+            "input_tokens",
+            "output_tokens",
+            "model",
+        ],
+        "stop_ack" => &["token", "input_tokens", "output_tokens", "model"],
+        "stop_tool_call" => &["token", "name"],
+        "attached_route_run" => &["name", "input"],
+        "attached_journey_status" | "attached_journey_cancel" => &["journey"],
+        "attached_journey_resume" => &["journey_id", "reconcile"],
+        "capability" => &["client_token", "capability", "on"],
+        "capabilities" => &["client_token", "base", "tools", "depot"],
+        "tool" => &[
+            "action",
+            "pattern",
+            "description",
+            "drivers",
+            "grants",
+            "save",
+        ],
+        "depot_register" => &[
+            "ticket",
+            "trip",
+            "submitter",
+            "profile",
+            "argv",
+            "workspace",
+        ],
+        "present" => &["claim", "title", "message", "columns", "flow", "rows"],
+        _ => return None,
+    })
+}
+
 /// One request line as an `Ask`, whether it changes the session, and whether it needs the controller
-/// slot. Attaching, the capabilities read, resuming and the step calls never take the slot.
+/// slot. Attaching, the capabilities read, resuming and the stop calls never take the slot.
 fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
     let field = |k: &str| {
         v.get(k)
@@ -333,11 +383,19 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             .ok_or_else(|| format!("missing string field {k:?}"))
     };
     let op = field("op")?;
+    if let (Some(keys), Some(sent)) = (op_keys(&op), v.as_object()) {
+        if let Some(key) = sent
+            .keys()
+            .find(|k| !["op", "id"].contains(&k.as_str()) && !keys.contains(&k.as_str()))
+        {
+            return Err(format!("{op}: unknown key {key:?}"));
+        }
+    }
     Ok(match op.as_str() {
         "status" => (Ask::Status, false, false),
         "transcript" => (
             Ask::Transcript {
-                run: v.get("run").and_then(Value::as_str).map(str::to_owned),
+                shift: v.get("shift").and_then(Value::as_str).map(str::to_owned),
                 limit: v.get("limit").and_then(Value::as_u64).map(|n| n as usize),
                 since: v.get("since").and_then(Value::as_i64),
             },
@@ -358,7 +416,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             true,
             true,
         ),
-        "cancel" => (Ask::Cancel { run: field("run")? }, true, true),
+        "cancel" => (Ask::Cancel { shift: field("shift")? }, true, true),
         "permission" => (
             Ask::Permission {
                 id: field("prompt")?,
@@ -382,9 +440,9 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             false,
         ),
         "resume" => (Ask::Resume { token: field("client_token")? }, false, false),
-        "next_step" => (Ask::NextStep, false, false),
-        "step_result" => (
-            Ask::StepResult {
+        "next_stop" => (Ask::NextStop, false, false),
+        "stop_result" => (
+            Ask::StopResult {
                 token: field("token")?,
                 status: field("status")?,
                 summary: field("summary")?,
@@ -393,38 +451,38 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             true,
             false,
         ),
-        "step_ack" => (Ask::StepAck { token: field("token")?, usage: reported(v) }, false, false),
-        "step_tool_call" => (
-            Ask::StepToolCall {
+        "stop_ack" => (Ask::StopAck { token: field("token")?, usage: reported(v) }, false, false),
+        "stop_tool_call" => (
+            Ask::StopToolCall {
                 token: field("token")?,
                 name: field("name")?,
             },
             false,
             false,
         ),
-        "attached_run" => (
-            Ask::AttachedRun {
+        "attached_route_run" => (
+            Ask::AttachedRouteRun {
                 name: field("name")?,
                 input: v.get("input").and_then(Value::as_str).unwrap_or("").to_owned(),
             },
             true,
             false,
         ),
-        "attached_run_status" => (
-            Ask::AttachedRunStatus { run: v.get("run").and_then(Value::as_str).map(str::to_owned) },
+        "attached_journey_status" => (
+            Ask::AttachedJourneyStatus { journey: v.get("journey").and_then(Value::as_str).map(str::to_owned) },
             false,
             false,
         ),
-        "attached_run_cancel" => (Ask::AttachedRunCancel { run: field("run")? }, true, false),
-        "attached_run_resume" => (
-            Ask::AttachedRunResume {
-                run_id: field("run_id")?,
+        "attached_journey_cancel" => (Ask::AttachedJourneyCancel { journey: field("journey")? }, true, false),
+        "attached_journey_resume" => (
+            Ask::AttachedJourneyResume {
+                journey_id: field("journey_id")?,
                 reconcile: v
                     .get("reconcile")
                     .and_then(Value::as_array)
                     .map_or_else(Vec::new, |a| {
                         a.iter()
-                            .filter_map(|r| Some((r.get("step")?.as_str()?.to_owned(), r.get("applied")?.as_bool()?)))
+                            .filter_map(|r| Some((r.get("stop")?.as_str()?.to_owned(), r.get("applied")?.as_bool()?)))
                             .collect()
                     }),
             },
@@ -445,7 +503,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 token: v.get("client_token").and_then(Value::as_str).map(str::to_owned),
                 base: strings(v.get("base")),
                 tools: strings(v.get("tools")),
-                devq: v.get("devq").and_then(Value::as_bool).unwrap_or(false),
+                depot: v.get("depot").and_then(Value::as_bool).unwrap_or(false),
             },
             false,
             false,
@@ -459,10 +517,10 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             let change = action != "list";
             (Ask::Tool { request: v.clone() }, change, true)
         }
-        "devq_register" => {
-            let job = field("job")?;
-            if job.is_empty() {
-                return Err("devq_register: the job id is empty".into());
+        "depot_register" => {
+            let ticket = field("ticket")?;
+            if ticket.is_empty() {
+                return Err("depot_register: the ticket id is empty".into());
             }
             let argv = v
                 .get("argv")
@@ -471,9 +529,9 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 .map(|a| strings(Some(&Value::Array(a.clone()))))
                 .ok_or("missing string array field \"argv\"")?;
             (
-                Ask::DevqRegister {
-                    job,
-                    attempt: field("attempt")?,
+                Ask::DepotRegister {
+                    ticket,
+                    trip: field("trip")?,
                     submitter: field("submitter")?,
                     profile: field("profile")?,
                     argv,
@@ -500,7 +558,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_step, step_result, step_ack, step_tool_call, attached_run, attached_run_status, attached_run_cancel, attached_run_resume, capability, capabilities, tool, devq_register or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_stop, stop_result, stop_ack, stop_tool_call, attached_route_run, attached_journey_status, attached_journey_cancel, attached_journey_resume, capability, capabilities, tool, depot_register or present".into(),
             )
         }
     })
@@ -606,7 +664,7 @@ async fn serve_lines(
     kicks: &mut tokio::sync::broadcast::Receiver<String>,
 ) {
     // The lines a minute are this connection's own. So are the changes that do not take the controller
-    // slot (attach, step results), so a pool of sessions cannot use up the controller's changes; the
+    // slot (attach, stop results), so a pool of sessions cannot use up the controller's changes; the
     // changes that take the slot share the session's one limit.
     let mut lines = RateLimiter::new(LINES_PER_MINUTE, Instant::now());
     let mut own_changes = RateLimiter::new(CHANGES_PER_MINUTE, Instant::now());

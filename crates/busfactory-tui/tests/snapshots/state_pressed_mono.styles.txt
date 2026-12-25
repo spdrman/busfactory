@@ -1,39 +1,39 @@
-00 00..72 fg=- bg=-
-01 00..07 fg=- bg=-
-01 07..15 fg=- bg=- BOLD
-01 15..26 fg=- bg=-
-01 26..45 fg=- bg=- BOLD | REVERSED
-01 45..47 fg=- bg=-
-01 47..54 fg=- bg=- BOLD
-01 54..72 fg=- bg=-
-02 00..26 fg=- bg=-
-02 26..45 fg=- bg=- BOLD | REVERSED
-02 45..72 fg=- bg=-
-03 00..26 fg=- bg=-
-03 26..45 fg=- bg=- BOLD | REVERSED
-03 45..72 fg=- bg=-
-04 00..26 fg=- bg=-
-04 26..45 fg=- bg=- BOLD | REVERSED
-04 45..72 fg=- bg=-
-05 00..26 fg=- bg=-
-05 26..45 fg=- bg=- BOLD | REVERSED
-05 45..72 fg=- bg=-
-06 00..26 fg=- bg=-
-06 26..45 fg=- bg=- BOLD | REVERSED
-06 45..72 fg=- bg=-
-07 00..26 fg=- bg=-
-07 26..45 fg=- bg=- BOLD | REVERSED
-07 45..72 fg=- bg=-
-08 00..72 fg=- bg=-
-09 00..72 fg=- bg=-
-10 00..36 fg=- bg=-
-10 36..37 fg=- bg=- BOLD
-10 37..72 fg=- bg=-
-11 00..17 fg=- bg=-
-11 17..44 fg=- bg=- BOLD
-11 44..72 fg=- bg=-
-12 00..72 fg=- bg=-
-13 00..72 fg=- bg=-
-14 00..72 fg=- bg=-
-15 00..72 fg=- bg=-
-16 00..72 fg=- bg=-
+00 00..69 fg=- bg=-
+01 00..06 fg=- bg=-
+01 06..14 fg=- bg=- BOLD
+01 14..25 fg=- bg=-
+01 25..44 fg=- bg=- BOLD | REVERSED
+01 44..46 fg=- bg=-
+01 46..53 fg=- bg=- BOLD
+01 53..69 fg=- bg=-
+02 00..25 fg=- bg=-
+02 25..44 fg=- bg=- BOLD | REVERSED
+02 44..69 fg=- bg=-
+03 00..25 fg=- bg=-
+03 25..44 fg=- bg=- BOLD | REVERSED
+03 44..69 fg=- bg=-
+04 00..25 fg=- bg=-
+04 25..44 fg=- bg=- BOLD | REVERSED
+04 44..69 fg=- bg=-
+05 00..25 fg=- bg=-
+05 25..44 fg=- bg=- BOLD | REVERSED
+05 44..69 fg=- bg=-
+06 00..25 fg=- bg=-
+06 25..44 fg=- bg=- BOLD | REVERSED
+06 44..69 fg=- bg=-
+07 00..25 fg=- bg=-
+07 25..44 fg=- bg=- BOLD | REVERSED
+07 44..69 fg=- bg=-
+08 00..69 fg=- bg=-
+09 00..69 fg=- bg=-
+10 00..34 fg=- bg=-
+10 34..35 fg=- bg=- BOLD
+10 35..69 fg=- bg=-
+11 00..11 fg=- bg=-
+11 11..38 fg=- bg=- BOLD
+11 38..69 fg=- bg=-
+12 00..69 fg=- bg=-
+13 00..69 fg=- bg=-
+14 00..69 fg=- bg=-
+15 00..69 fg=- bg=-
+16 00..69 fg=- bg=-

@@ -1,7 +1,7 @@
-//! `runs/<id>/transcript.jsonl` and `meta.json` (07 section 2.2): what a run said and did, one
+//! `runs/<id>/transcript.jsonl` and `meta.json` (07 section 2.2): what a shift said and did, one
 //! JSON object per line, redacted on the way out.
 //!
-//! The lines are built from the `Msg`s the run task sends, so a transcript costs the run
+//! The lines are built from the `Msg`s the shift task sends, so a transcript costs the shift
 //! nothing. Thinking is kept only when `[persist] store_thinking` is on (09 section 4).
 
 use std::fs::{self, File};
@@ -15,18 +15,18 @@ use serde_json::{json, Value};
 
 use super::fs::{create_private_dir, write_atomic, write_private};
 use super::time::rfc3339;
-use crate::ids::{RunId, ToolCallId};
+use crate::ids::{ShiftId, ToolCallId};
 use crate::msg::{Msg, ToolResult};
 use crate::redact::Redactor;
 use crate::state::reduce::tool_summary;
 use crate::state::store::{Done, Ev, Store, Tool, OUTPUT_KEEP, SUMMARY_HEAD};
 
-/// `runs/<id>/meta.json`, and the row the index keeps per run.
+/// `runs/<id>/meta.json`, and the row the index keeps per shift.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct RunMeta {
     pub id: String,
     pub parent_id: Option<String>,
-    pub agent: String,
+    pub driver: String,
     pub role: String,
     pub model: String,
     pub account: String,
@@ -115,7 +115,7 @@ impl Transcript {
         writeln!(self.file, "{v}")
     }
 
-    /// The user's message: the prompt that started the run, or one mailed to it. `via` is the
+    /// The user's message: the prompt that started the shift, or one mailed to it. `via` is the
     /// client of `busfactory mcp` that sent it (#274); a typed one has none.
     pub fn user(&mut self, at: SystemTime, text: &str, via: Option<&str>) -> io::Result<()> {
         let mut line =
@@ -243,7 +243,7 @@ impl Transcript {
                 }
                 self.line(at, v)
             }
-            Msg::RunFinished { result, .. } => {
+            Msg::ShiftFinished { result, .. } => {
                 self.meta.turns = result.turns;
                 self.meta.input_tokens = result.usage.input_tokens;
                 self.meta.output_tokens = result.usage.output_tokens;
@@ -252,13 +252,13 @@ impl Transcript {
                 self.meta.summary_head = self.redactor.redact(head).into_owned();
                 self.end(at, &result.status.as_value(), result.turns, result.verified)
             }
-            Msg::RunFailed { .. } => self.end(at, "failed", self.meta.turns, false),
+            Msg::ShiftFailed { .. } => self.end(at, "failed", self.meta.turns, false),
             _ => Ok(()),
         }
     }
 }
 
-/// What one line of `transcript.jsonl` adds to a run's view.
+/// What one line of `transcript.jsonl` adds to a shift's view.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Text(String),
@@ -378,15 +378,15 @@ pub fn reload(
     Ok(n)
 }
 
-/// The run a message belongs to, for the messages a transcript records.
-pub fn run_of(msg: &Msg) -> Option<RunId> {
+/// The shift a message belongs to, for the messages a transcript records.
+pub fn run_of(msg: &Msg) -> Option<ShiftId> {
     match msg {
-        Msg::Stream { run, .. }
-        | Msg::ToolCallFinished { run, .. }
-        | Msg::Compacted { run, .. }
-        | Msg::RunFinished { run, .. }
-        | Msg::RunFailed { run, .. } => Some(*run),
-        Msg::HookFired { run, .. } => *run,
+        Msg::Stream { shift, .. }
+        | Msg::ToolCallFinished { shift, .. }
+        | Msg::Compacted { shift, .. }
+        | Msg::ShiftFinished { shift, .. }
+        | Msg::ShiftFailed { shift, .. } => Some(*shift),
+        Msg::HookFired { shift, .. } => *shift,
         _ => None,
     }
 }

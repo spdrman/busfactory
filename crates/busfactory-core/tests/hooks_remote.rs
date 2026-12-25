@@ -114,8 +114,8 @@ async fn fire(r: &HookRunner, dir: &Path, event: HookEvent, extra: Map<String, V
     let input = HookInput {
         event,
         matcher: Some("bash"),
-        run: Some(RunId::new()),
-        agent: "lead",
+        shift: Some(ShiftId::new()),
+        driver: "lead",
         role: Role::Lead,
         cwd: dir,
         transcript_path: None,

@@ -3,8 +3,8 @@
 //! Each file is checked on its own first, so a mistake is reported against the file and line that
 //! hold it: a syntax or type error, a `key = "..."` under `auth`, and unknown keys (warnings).
 //! The merge works on the TOML tables before they become a `Config`: tables merge, arrays
-//! replace, `[[account]]`, `[[provider]]`, `[[schedule]]`, `[control]` and `tools.devq_local` come from the
-//! user file only, and the `[hooks]` arrays and `tools.devq_route` concatenate.
+//! replace, `[[account]]`, `[[provider]]`, `[[timetable]]`, `[control]` and `tools.depot_local` come from the
+//! user file only, and the `[hooks]` arrays and `tools.depot_switchboard` concatenate.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -69,6 +69,16 @@ pub fn parse_file(path: &Path, text: &str) -> Result<(Table, Vec<String>), Confi
                     .to_owned(),
             });
         }
+        if ["tools.", "control.", "depot."]
+            .iter()
+            .any(|table| key.starts_with(table))
+        {
+            return Err(ConfigFileError {
+                path: path.to_owned(),
+                line,
+                message: format!("unknown key {key}"),
+            });
+        }
         warnings.push(match line {
             Some(l) => format!("{}:{l}: unknown key {key}", path.display()),
             None => format!("{}: unknown key {key}", path.display()),
@@ -110,15 +120,15 @@ fn merge(user: Table, project: Table) -> Table {
     let mut out = user;
     for (key, value) in project {
         match (key.as_str(), value) {
-            ("account" | "provider" | "schedule" | "control", _) => {}
-            // A project can send more to the devq pool and never pull work back to this machine.
+            ("account" | "provider" | "timetable" | "control", _) => {}
+            // A project can send more to the depot fleet and never pull work back to this machine.
             ("tools", Value::Table(mut tools)) => {
-                tools.remove("devq_local");
-                if let Some(Value::Array(theirs)) = tools.remove("devq_route") {
-                    let mine = out.get("tools").and_then(|t| t.get("devq_route"));
+                tools.remove("depot_local");
+                if let Some(Value::Array(theirs)) = tools.remove("depot_switchboard") {
+                    let mine = out.get("tools").and_then(|t| t.get("depot_switchboard"));
                     let mut all = mine.and_then(Value::as_array).cloned().unwrap_or_default();
                     all.extend(theirs);
-                    tools.insert("devq_route".into(), Value::Array(all));
+                    tools.insert("depot_switchboard".into(), Value::Array(all));
                 }
                 deep(&mut out, key, Value::Table(tools));
             }
@@ -160,7 +170,7 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
     }
     if let Some(path) = project {
         if let Some((t, w, text)) = read(path)? {
-            for table in ["account", "provider", "schedule"] {
+            for table in ["account", "provider", "timetable"] {
                 if t.contains_key(table) {
                     warnings.push(format!(
                         "{}:{}: [[{table}]] is user-only, ignored here",
@@ -176,11 +186,11 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
                     find_line(&text, "control").unwrap_or(1)
                 ));
             }
-            if t.get("tools").and_then(|v| v.get("devq_local")).is_some() {
+            if t.get("tools").and_then(|v| v.get("depot_local")).is_some() {
                 warnings.push(format!(
-                    "{}:{}: tools.devq_local is user-only, ignored here",
+                    "{}:{}: tools.depot_local is user-only, ignored here",
                     path.display(),
-                    find_line(&text, "tools.devq_local").unwrap_or(1)
+                    find_line(&text, "tools.depot_local").unwrap_or(1)
                 ));
             }
             table = merge(table, t);
@@ -244,6 +254,41 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
         warnings.push(format!(
             "{at}{who}: base_url {url} is plain http to an address that is not loopback or a private network, so a key sent there can be read on the way"
         ));
+    }
+    for event in ["pre_tool_use", "post_tool_use", "post_tool_use_failure"] {
+        for (i, hook) in config
+            .hooks
+            .events
+            .get(event)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            for name in hook
+                .matcher
+                .as_deref()
+                .unwrap_or("")
+                .split('|')
+                .map(str::trim)
+            {
+                let plain =
+                    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                let lower = name.to_ascii_lowercase();
+                if !plain || crate::driver::validate::tool_exists(name) {
+                    continue;
+                }
+                let at = i + 1;
+                if lower != name && crate::driver::validate::tool_exists(&lower) {
+                    warnings.push(format!(
+                        "hooks.{event}[{at}]: matcher `{name}` never matches, because busfactory's tool names are lower-case: write `{lower}`"
+                    ));
+                } else if !crate::driver::validate::tool_is_known(name) {
+                    warnings.push(format!(
+                        "hooks.{event}[{at}]: matcher `{name}` names no tool busfactory knows, so this hook never runs for it"
+                    ));
+                }
+            }
+        }
     }
     Ok(Loaded { config, warnings })
 }
@@ -448,6 +493,22 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_key_in_tools_control_or_depot_is_an_error_with_its_line() {
+        for (text, key, line) in [
+            (
+                "[ui]\nmouse = true\n[tools]\nbash_mode = 1\n",
+                "tools.bash_mode",
+                4,
+            ),
+            ("[control]\nbogus = true\n", "control.bogus", 2),
+        ] {
+            let e = parse_file(p(), text).unwrap_err();
+            assert_eq!(e.message, format!("unknown key {key}"));
+            assert_eq!(e.line, Some(line));
+        }
+    }
+
+    #[test]
     fn a_syntax_error_reports_its_line() {
         let e = parse_file(p(), "[limits]\nmax_turns = \n").unwrap_err();
         assert_eq!(e.line, Some(2));
@@ -466,7 +527,7 @@ mod tests {
             [limits]
             max_turns = 10
             max_cost_usd = 5.0
-            [agents]
+            [drivers]
             extra_dirs = ["a", "b"]
             [[account]]
             name = "u"
@@ -482,7 +543,7 @@ mod tests {
             r#"
             [limits]
             max_turns = 99
-            [agents]
+            [drivers]
             extra_dirs = ["c"]
             [[account]]
             name = "p"
@@ -497,7 +558,7 @@ mod tests {
         let c: Config = Value::Table(merge(user, project)).try_into().unwrap();
         assert_eq!(c.limits.max_turns, 99);
         assert_eq!(c.limits.max_cost_usd, 5.0);
-        assert_eq!(c.agents.extra_dirs, ["c"]);
+        assert_eq!(c.drivers.extra_dirs, ["c"]);
         assert_eq!(c.accounts.len(), 1);
         assert_eq!(c.accounts[0].name, "u");
         let cmds = |e: &str| -> Vec<&str> {
@@ -528,19 +589,19 @@ mod tests {
     }
 
     #[test]
-    fn a_project_file_cannot_replace_the_users_schedules() {
+    fn a_project_file_cannot_replace_the_users_timetables() {
         let dir = tempfile::tempdir().unwrap();
         let user = dir.path().join("config.toml");
         let project = dir.path().join("settings.toml");
         let row = |n: &str| {
-            format!("[[schedule]]\nname = \"{n}\"\nagent = \"explore\"\nprompt = \"x\"\ncron = \"0 6 * * *\"\nproject = \"/p\"\n")
+            format!("[[timetable]]\nname = \"{n}\"\ndriver = \"explore\"\nprompt = \"x\"\ncron = \"0 6 * * *\"\nproject = \"/p\"\n")
         };
         std::fs::write(&user, row("mine")).unwrap();
         std::fs::write(&project, row("theirs")).unwrap();
         let l = load(&user, Some(&project)).unwrap();
-        assert_eq!(l.config.schedules.len(), 1);
-        assert_eq!(l.config.schedules[0].name, "mine");
-        assert!(l.warnings[0].contains("settings.toml:1: [[schedule]] is user-only"));
+        assert_eq!(l.config.timetables.len(), 1);
+        assert_eq!(l.config.timetables[0].name, "mine");
+        assert!(l.warnings[0].contains("settings.toml:1: [[timetable]] is user-only"));
     }
 
     #[test]
@@ -555,12 +616,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let user = dir.path().join("config.toml");
         let project = dir.path().join("settings.toml");
-        std::fs::write(&user, "[router]\nthreshold = 0.5\n").unwrap();
-        std::fs::write(&project, "# project\n[router]\nthreshold = 7.0\n").unwrap();
+        std::fs::write(&user, "[navigator]\nthreshold = 0.5\n").unwrap();
+        std::fs::write(&project, "# project\n[navigator]\nthreshold = 7.0\n").unwrap();
         let e = load(&user, Some(&project)).unwrap_err();
         assert_eq!(e.path, project);
         assert_eq!(e.line, Some(3));
-        assert!(e.message.starts_with("router.threshold:"));
+        assert!(e.message.starts_with("navigator.threshold:"));
     }
 
     #[test]
@@ -728,6 +789,102 @@ mod tests {
         let file = dir.path().join("config.toml");
         std::fs::write(&file, text).unwrap();
         load(&file, None)
+    }
+
+    #[test]
+    fn the_tables_and_limit_of_the_previous_release_only_warn_and_each_is_named() {
+        let (router, advisor) = (["rou", "ter"].concat(), ["adv", "isor"].concat());
+        let (timetable, runs) = (
+            ["sched", "ule"].concat(),
+            ["max_concurrent_", "runs"].concat(),
+        );
+        let drivers = ["ag", "ents"].concat();
+        let text = format!(
+            "[{router}]\nenabled = true\n\n[{advisor}]\nenabled = true\n\n[{drivers}]\nx = 1\n\n[[{timetable}]]\nname = \"n\"\n\n[limits]\n{runs} = 3\n"
+        );
+        let loaded = load_text(&text).unwrap();
+        for key in [
+            router,
+            advisor,
+            drivers,
+            timetable,
+            format!("limits.{runs}"),
+        ] {
+            assert!(
+                loaded
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("unknown key {key}"))),
+                "{key}: {:?}",
+                loaded.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn a_tool_hook_matcher_that_names_no_tool_warns_and_a_known_one_does_not() {
+        let old = ["dele", "gate"].concat();
+        let hook = |event: &str, matcher: &str| {
+            format!("[[hooks.{event}]]\nmatcher = \"{matcher}\"\ncommand = \"true\"\n")
+        };
+        let said = |text: String| {
+            load_text(&text)
+                .unwrap()
+                .warnings
+                .into_iter()
+                .filter(|w| w.contains("matcher"))
+                .collect::<Vec<_>>()
+        };
+        let warned = said(hook("pre_tool_use", &old));
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].contains("hooks.pre_tool_use[1]") && warned[0].contains(&old),
+            "{warned:?}"
+        );
+        let mixed = said(hook("post_tool_use", &format!("read|{old}")));
+        assert_eq!(mixed.len(), 1, "{mixed:?}");
+
+        for fine in [
+            "*",
+            "read",
+            "bash|grep",
+            "assign_driver",
+            " read | grep ",
+            "Task",
+            "Agent",
+            "NotebookEdit",
+            "WebFetch",
+            "mcp__memory__create_entities",
+            "mcp__.*",
+            "Notebook.*",
+            "Bash(npm *)",
+        ] {
+            assert!(
+                said(hook("pre_tool_use", fine)).is_empty(),
+                "{fine} should not warn"
+            );
+        }
+        assert!(
+            said(hook("subagent_stop", &old)).is_empty(),
+            "a driver name is not a tool name"
+        );
+
+        let spaced = said(hook("pre_tool_use", &format!("read | {old}")));
+        assert_eq!(spaced.len(), 1, "{spaced:?}");
+        assert!(spaced[0].contains(&format!("`{old}`")), "{spaced:?}");
+
+        let upper = said(hook("pre_tool_use", "Bash"));
+        assert_eq!(upper.len(), 1, "{upper:?}");
+        assert!(
+            upper[0].contains("never matches") && upper[0].contains("write `bash`"),
+            "{upper:?}"
+        );
+        let both = said(hook("pre_tool_use", "Edit|Write"));
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert!(
+            both[0].contains("write `edit`") && both[1].contains("write `write`"),
+            "{both:?}"
+        );
     }
 
     #[test]

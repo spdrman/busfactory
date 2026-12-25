@@ -17,8 +17,8 @@ publish = ["busfactory"]
 busfactory-core = { path = "crates/busfactory-core", version = "0.4.1", registry = "busfactory" }
 busfactory-graph = { path = "crates/busfactory-graph", version = "0.4.1", registry = "busfactory" }
 busfactory-control = { path = "crates/busfactory-control", version = "0.4.1", registry = "busfactory" }
-busfactory-devq = { path = "crates/busfactory-devq", version = "0.4.1", registry = "busfactory" }
-busfactory-devq-core = { path = "crates/busfactory-devq-core", version = "0.4.1", registry = "busfactory" }
+busfactory-depot = { path = "crates/busfactory-depot", version = "0.4.1", registry = "busfactory" }
+busfactory-depot-core = { path = "crates/busfactory-depot-core", version = "0.4.1", registry = "busfactory" }
 busfactory-mcp = { path = "crates/busfactory-mcp", version = "0.4.1", registry = "busfactory" }
 busfactory-provider = { path = "crates/busfactory-provider", version = "0.4.1", registry = "busfactory" }
 busfactory-provider-anthropic = { path = "crates/busfactory-provider-anthropic", version = "0.4.1", registry = "busfactory" }

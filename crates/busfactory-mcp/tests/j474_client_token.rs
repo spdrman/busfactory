@@ -1,7 +1,7 @@
 //! #474 (J5): a client that was accepted before is known again by a token the stdio process keeps
 //! in a private file (BUSFACTORY_CLIENT_TOKEN_FILE overrides where). It goes down as a resume
 //! before an attach or a panel request, a token the session hands back is stored there, and it is
-//! never shown to the agent.
+//! never shown to the driver.
 
 mod common;
 
@@ -134,7 +134,7 @@ fn j474_the_tools_take_no_token_argument() {
         let props = serde_json::to_value(&*t.input_schema).unwrap()["properties"].clone();
         assert!(
             props.get("client_token").is_none(),
-            "an agent never handles it: {}",
+            "a driver never handles it: {}",
             t.name
         );
     }

@@ -67,11 +67,11 @@ after(async () => {
   driver?.kill();
 });
 
-test("the built app starts on the labelled fixture and draws its agents", async () => {
+test("the built app starts on the labelled fixture and draws its drivers", async () => {
   await until("the fixture banner", `return document.body.innerText.includes("Recorded fixture, not a live run")`);
   // The graph is drawn once its workspace is on screen.
   await page(`[...document.querySelectorAll('nav[aria-label="Workspaces"] button')].find((b) => b.textContent === "Run").click();`);
-  await until("three agents", `return document.querySelectorAll('section[aria-label="Run"] .agent').length === 3`);
+  await until("three drivers", `return document.querySelectorAll('section[aria-label="Run"] .driver').length === 3`);
 });
 
 test("a recorded run on disk is listed and opened", async () => {
@@ -89,10 +89,10 @@ test("the command palette opens from the keyboard", async () => {
 
 const design = async (command) => JSON.parse((await invoke("designer", { request: JSON.stringify({ schema_version: 1, command }) })).ok);
 
-test("a workflow is written through the real shell and read back", async () => {
+test("a route is written through the real shell and read back", async () => {
   const at = { scope: "user", name: "shell-313" };
-  const step = { origin: null, id: null, agent: "general", prompt: "{{input}}", model: null, gate: null, retries: 0, runtime: "busfactory", mode: "busfactory_managed", parent: null, requires: [], isolation: "none", output: "summary", position: null };
-  const draft = { description: "from the shell test", revision: null, steps: [step], routes: [], limits: null, approvals: [] };
+  const stop = { origin: null, id: null, driver: "general", prompt: "{{input}}", model: null, gate: null, retries: 0, runtime: "busfactory", mode: "busfactory_managed", parent: null, requires: [], isolation: "none", output: "summary", position: null };
+  const draft = { description: "from the shell test", revision: null, stops: [stop], connections: [], limits: null, approvals: [] };
   const saved = await design({ op: "save", to: at, from: null, draft, expected: null });
   assert.equal(saved.status, "ok", JSON.stringify(saved));
   const opened = await design({ op: "open", from: at });
@@ -106,7 +106,7 @@ test("the designer takes no path, and writes no gate", async () => {
     assert.ok(!r.error.message.includes("root:"), r.error.message);
   }
   const opened = await design({ op: "open", from: { scope: "user", name: "shell-313" } });
-  const draft = { ...opened.reply.draft, steps: opened.reply.draft.steps.map((s) => ({ ...s, gate: "touch /tmp/shell-313-gate" })) };
+  const draft = { ...opened.reply.draft, stops: opened.reply.draft.stops.map((s) => ({ ...s, gate: "touch /tmp/shell-313-gate" })) };
   const at = { scope: "user", name: "shell-313-gate" };
   const r = await design({ op: "save", to: at, from: null, draft: { ...draft, revision: null }, expected: null, allow_gates: true });
   assert.equal(r.status, "error", JSON.stringify(r));
@@ -175,7 +175,7 @@ const dom = `
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
     el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
   };
-  const cards = () => [...document.querySelectorAll('article[aria-label^="Run gate-313 "]')];
+  const cards = () => [...document.querySelectorAll('article[aria-label^="Journey gate-313 "]')];
 `;
 
 /** Runs `body` until it returns true; it returns false while what it needs is not there yet. */
@@ -190,17 +190,17 @@ const go = (workspace) =>
   page(`[...document.querySelectorAll('nav[aria-label="Workspaces"] button')].find((b) => b.textContent === "${workspace}").click();`);
 
 async function start(task) {
-  await when("the workflow in the list", `const e = field(section("Start a run"), "Workflow"); if (!e || ![...e.options].some((o) => o.value === "gate-313")) return false; set(e, "gate-313"); return true;`);
-  await type("Start a run", "Task", task);
-  await press("Start a run", "Start run");
+  await when("the route in the list", `const e = field(section("Start a journey"), "Route"); if (!e || ![...e.options].some((o) => o.value === "gate-313")) return false; set(e, "gate-313"); return true;`);
+  await type("Start a journey", "Task", task);
+  await press("Start a journey", "Start journey");
 }
 
 /**
- * Says yes to the held step of the newest run, and again while it stays held: the host refuses a
+ * Says yes to the held stop of the newest run, and again while it stays held: the host refuses a
  * resume while the process that stopped on the hold is still winding down.
  */
 const approve = () =>
-  when("the held step approved", `const card = cards()[0];
+  when("the held stop approved", `const card = cards()[0];
     if (!card) return false;
     const e = [...card.querySelectorAll("button")].find((x) => /^Approve .+ once$/.test(x.textContent.trim()));
     if (!e) return !card.querySelector("h3").textContent.includes("waiting");
@@ -211,23 +211,23 @@ const heading = (n, state) =>
   when(`run ${n} ${state}`, `return cards().length > a && cards()[a].querySelector("h3").textContent.includes(b);`, n, state);
 
 test("exit_gate_313: author, launch, watch, approve, cancel and reopen against the real host", { timeout: 240_000 }, async () => {
-  await go("Workflow");
-  await press("Workflow", "New");
-  await type("Workflow", "Name", "gate-313");
-  await type("Workflow", "Agent", "explore");
-  await type("Workflow", "Runtime", "cli.codex");
-  await type("Workflow", "Prompt", "review {{input}}");
-  await when("the approval box", `const set_ = [...section("Workflow").querySelectorAll("fieldset")].find((f) => f.querySelector("legend")?.textContent === "Hold for a person's yes");
+  await go("Route");
+  await press("Route", "New");
+  await type("Route", "Name", "gate-313");
+  await type("Route", "Driver", "explore");
+  await type("Route", "Runtime", "cli.codex");
+  await type("Route", "Prompt", "review {{input}}");
+  await when("the approval box", `const set_ = [...section("Route").querySelectorAll("fieldset")].find((f) => f.querySelector("legend")?.textContent === "Hold for a person's yes");
     const box = set_ && [...set_.querySelectorAll("label")].find((l) => l.textContent.trim() === "repo_read")?.querySelector("input");
     if (!box) return false; box.click(); return true;`);
-  await press("Workflow", "Review changes");
-  await press("Workflow", "Write file");
-  await when("the file written", `return section("Workflow").textContent.includes("Saved gate-313.");`);
+  await press("Route", "Review changes");
+  await press("Route", "Write file");
+  await when("the file written", `return section("Route").textContent.includes("Saved gate-313.");`);
 
   await go("Providers");
   await start("the diff");
   await heading(0, "waiting");
-  await when("the first process gone", `return section("Start a run").textContent.includes("ended with exit code 0");`);
+  await when("the first process gone", `return section("Start a journey").textContent.includes("ended with exit code 0");`);
   await approve();
   await heading(0, "completed");
 
@@ -237,7 +237,7 @@ test("exit_gate_313: author, launch, watch, approve, cancel and reopen against t
     if (!o) return false; set(s, o.value); return true;`);
   const opened = await page(`return document.querySelector('select[aria-label="Recorded runs"]').value;`);
   await go("Run");
-  // A one message Codex turn names no agent, so what fills is the run's own count of events.
+  // A one message Codex turn names no driver, so what fills is the run's own count of events.
   await when("events in the run", `const dt = [...section("Run").querySelectorAll('[data-testid="inspector"] dt')].find((e) => e.textContent === "events");
     return Number(dt?.nextElementSibling?.textContent) > 0;`);
   await go("Trace");

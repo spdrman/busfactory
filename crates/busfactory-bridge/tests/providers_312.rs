@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use busfactory_bridge::controls::{providers, runs, workflows, worktrees, Dirs};
-use busfactory_core::workflow::durable::{Input, Run};
-use busfactory_core::workflow::sched::Outcome;
+use busfactory_bridge::controls::{providers, routes, runs, worktrees, Dirs};
+use busfactory_core::route::durable::{Input, Run};
+use busfactory_core::route::sched::Outcome;
 use busfactory_extension::policy::Policy;
 use busfactory_extension::registry::Registry;
 use busfactory_extension::store::Store;
@@ -18,7 +18,7 @@ fn dirs(root: &Path) -> Dirs {
         policy: root.join("config/extension-policy.toml"),
         config: root.join("config"),
         project: root.join("project"),
-        runs: root.join("state/workflow-runs"),
+        runs: root.join("state/route-runs"),
         worktrees: root.join("cache/worktrees"),
     }
 }
@@ -89,17 +89,17 @@ fn an_installed_extension_shows_its_capabilities_provenance_and_who_owns_sign_in
 }
 
 #[test]
-fn a_disabled_extension_is_blocked_with_the_reason_and_blocks_its_workflows_312() {
+fn a_disabled_extension_is_blocked_with_the_reason_and_blocks_its_routes_312() {
     let tmp = tempfile::tempdir().unwrap();
     let d = dirs(tmp.path());
-    let flows = d.project.join(".busfactory/workflows");
+    let flows = d.project.join(".busfactory/routes");
     fs::create_dir_all(&flows).unwrap();
     fs::write(
         flows.join("vendor.toml"),
-        "name = \"vendor\"\n[[step]]\nagent = \"general\"\nruntime = \"cli.codex\"\nprompt = \"{{input}}\"\n",
+        "name = \"vendor\"\n[[stop]]\ndriver = \"general\"\nruntime = \"cli.codex\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
-    let missing = &workflows(&d, None)[0];
+    let missing = &routes(&d, None)[0];
     assert!(
         missing
             .start_blocked
@@ -117,33 +117,31 @@ fn a_disabled_extension_is_blocked_with_the_reason_and_blocks_its_workflows_312(
         .as_deref()
         .unwrap()
         .contains("disabled"));
-    let w = &workflows(&d, None)[0];
+    let w = &routes(&d, None)[0];
     assert_eq!(w.scope, "project");
     assert!(
         w.start_blocked.as_deref().unwrap().contains("disabled"),
         "{w:?}"
     );
     assert_eq!(
-        workflows(&d, Some("no command"))[0]
-            .start_blocked
-            .as_deref(),
+        routes(&d, Some("no command"))[0].start_blocked.as_deref(),
         Some("no command")
     );
 }
 
-/// A two step plan whose second step moves the first one's output to another provider.
+/// A two stop plan whose second stop moves the first one's output to another provider.
 fn plan() -> Value {
-    let source = "name = \"hand\"\n[[step]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\
-                  [[step]]\nagent = \"general\"\nruntime = \"cli.codex\"\nprompt = \"{{prev.summary}}\"\n";
-    let wf = busfactory_core::workflow::Workflow::parse("hand", source).unwrap();
+    let source = "name = \"hand\"\n[[stop]]\ndriver = \"general\"\nprompt = \"{{input}}\"\n\
+                  [[stop]]\ndriver = \"general\"\nruntime = \"cli.codex\"\nprompt = \"{{prev.summary}}\"\n";
+    let wf = busfactory_core::route::Route::parse("hand", source).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let agents = busfactory_core::agent::discover::discover(None, dir.path(), None, &[], &[])
+    let drivers = busfactory_core::driver::discover::discover(None, dir.path(), None, &[], &[])
         .unwrap()
-        .agents;
-    busfactory_core::workflow::compile::compile(
+        .drivers;
+    busfactory_core::route::compile::compile(
         &wf,
         source,
-        &agents,
+        &drivers,
         &busfactory_core::Redactor::new(),
     )
     .unwrap()
@@ -154,10 +152,14 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
     let tmp = tempfile::tempdir().unwrap();
     let d = dirs(tmp.path());
     let mut run = Run::create(&d.runs, &plan()).unwrap();
-    let keys: Vec<String> = run.scheduler().steps().map(|(k, _)| k.to_owned()).collect();
+    let keys: Vec<String> = run
+        .route_scheduler()
+        .stops()
+        .map(|(k, _)| k.to_owned())
+        .collect();
     for (key, provider) in keys.iter().zip(["anthropic", "openai"]) {
         run.apply(Input::SetAccount {
-            step: key.clone(),
+            stop: key.clone(),
             provider: provider.into(),
             account: "main".into(),
         })
@@ -165,7 +167,7 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
     }
     run.apply(Input::Advance).unwrap();
     run.apply(Input::Report {
-        step: keys[0].clone(),
+        stop: keys[0].clone(),
         outcome: Outcome::Completed {
             artifact_valid: true,
         },
@@ -174,12 +176,12 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
     run.apply(Input::Advance).unwrap();
     fs::write(
         d.runs
-            .join(run.run_id().to_string())
+            .join(run.journey_id().to_string())
             .join(format!("out-{}.txt", keys[0])),
         "secret words",
     )
     .unwrap();
-    let id = run.run_id();
+    let id = run.journey_id();
 
     // While a process holds it: nothing to carry on, and only our own can be cancelled.
     let seen = &runs(&d, &[], None, &BTreeSet::new())[0];
@@ -188,7 +190,7 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
         .resume_blocked
         .as_deref()
         .unwrap()
-        .contains("working on this run"));
+        .contains("working on this journey"));
     assert!(seen
         .cancel_blocked
         .as_deref()
@@ -198,16 +200,16 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
         .decisions
         .iter()
         .any(|x| x.source == "jev_deterministic"));
-    let held = &seen.steps[1];
+    let held = &seen.stops[1];
     assert_eq!(held.status, "waiting_approval");
-    let handoff = held
+    let driver_handoff = held
         .holds
         .iter()
-        .find(|h| h.id.starts_with("handoff:"))
+        .find(|h| h.id.starts_with("driver_handoff:"))
         .unwrap();
     assert!(
-        handoff.text.contains("12 bytes") && handoff.text.contains("openai (main)"),
-        "{handoff:?}"
+        driver_handoff.text.contains("12 bytes") && driver_handoff.text.contains("openai (main)"),
+        "{driver_handoff:?}"
     );
     assert!(!serde_json::to_string(seen)
         .unwrap()
@@ -245,7 +247,7 @@ fn a_damaged_journal_is_reported_and_a_kept_worktree_says_it_cannot_be_reviewed_
     let run = Run::create(&d.runs, &plan()).unwrap();
     let journal = d
         .runs
-        .join(run.run_id().to_string())
+        .join(run.journey_id().to_string())
         .join(format!("{}.jsonl", run.attempt_id()));
     drop(run);
     let text = fs::read_to_string(&journal).unwrap();

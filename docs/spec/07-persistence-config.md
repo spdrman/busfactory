@@ -6,7 +6,7 @@ XDG on every platform. On macOS busfactory still uses the XDG layout under `$HOM
 
 | Purpose | Path (default) | Env override |
 |---|---|---|
-| config, user agents, user workflows | `~/.config/busfactory/` | `XDG_CONFIG_HOME` |
+| config, user agents, user routes | `~/.config/busfactory/` | `XDG_CONFIG_HOME` |
 | memory, learnings, index | `~/.local/share/busfactory/` | `XDG_DATA_HOME` |
 | sessions, snapshots, transcripts, logs | `~/.local/state/busfactory/` | `XDG_STATE_HOME` |
 | caches (model tables, tokenizer, worktrees) | `~/.cache/busfactory/` | `XDG_CACHE_HOME` |
@@ -19,18 +19,18 @@ Full tree:
 ```
 ~/.config/busfactory/
 ├── config.toml
-├── agents/*.md
-├── workflows/*.toml
+├── drivers/*.md
+├── routes/*.toml
 └── keys.toml                  # key map overrides only
 
 ~/.local/share/busfactory/
-├── agent-memory/<agent>/MEMORY.md, *.md
-├── agent-memory/lead/LEARNINGS.md
+├── driver-memory/<driver>/MEMORY.md, *.md
+├── driver-memory/lead/LEARNINGS.md
 └── index.sqlite               # sessions, runs, memory FTS5 (section 2.3)
 
 ~/.local/state/busfactory/
 ├── sessions/<session-ulid>/
-│   ├── session.json           # id, started, topic, cwd, lead agent, outcome
+│   ├── session.json           # id, started, topic, cwd, lead driver, outcome
 │   ├── graph.snapshot.json.zst
 │   ├── commits.jsonl.zst      # rotated per 50k commits: commits.0001.jsonl.zst
 │   ├── msgs.jsonl.zst         # redacted Msg recording for replay
@@ -48,20 +48,20 @@ Full tree:
 └── worktrees/<session>/<run>/  # isolation: worktree checkouts
 
 <project>/.busfactory/
-├── agents/*.md
-├── workflows/*.toml
+├── drivers/*.md
+├── routes/*.toml
 ├── triggers.toml
 ├── rules/*.md
-├── agent-memory/<agent>/
-├── agent-memory-local/<agent>/   # gitignored
+├── driver-memory/<driver>/
+├── driver-memory-local/<driver>/   # gitignored
 └── settings.toml                 # project overrides of config.toml (hooks, limits, defaults)
 
 <project>/thoughts/
-├── ledgers/CONTINUITY_<topic>.md
-└── shared/handoffs/<topic>/<ts>_<slug>.yaml
+├── logbooks/CONTINUITY_<topic>.md
+└── shared/transfers/<topic>/<ts>_<slug>.yaml
 ```
 
-`busfactory init` creates `.busfactory/` with a sample agent, `settings.toml`, and adds `.busfactory/agent-memory-local/` to `.gitignore`.
+`busfactory init` creates `.busfactory/` with a sample driver, `settings.toml`, and adds `.busfactory/driver-memory-local/` to `.gitignore`.
 
 ## 2. Formats
 
@@ -99,32 +99,32 @@ Tool result content over `limits.transcript_result_max_bytes` (64 KiB) is stored
 
 ```sql
 CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, cwd TEXT, topic TEXT,
-                       lead_agent TEXT, outcome TEXT, cost_usd REAL, runs INTEGER);
-CREATE TABLE runs     (id TEXT PRIMARY KEY, session_id TEXT, parent_id TEXT, agent TEXT, role TEXT,
+                       lead_driver TEXT, outcome TEXT, cost_usd REAL, runs INTEGER);
+CREATE TABLE runs     (id TEXT PRIMARY KEY, session_id TEXT, parent_id TEXT, driver TEXT, role TEXT,
                        model TEXT, account TEXT, status TEXT, started_at TEXT, ended_at TEXT,
                        turns INTEGER, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, summary_head TEXT);
 CREATE VIRTUAL TABLE memory_fts USING fts5(path, scope, kind, content, tokenize = 'porter unicode61');
 CREATE TABLE memory_files (path TEXT PRIMARY KEY, scope TEXT, kind TEXT, mtime INTEGER, hash TEXT);
 ```
 
-`memory_fts` indexes `agent-memory/**/*.md`, `LEARNINGS.md`, `thoughts/ledgers/*.md`, `thoughts/shared/handoffs/**/*.yaml` for the current project and user scopes. `busfactory memory index` rebuilds; the `session_start` and `session_end` steps re-index changed files by mtime and hash. `recall` is `bm25` ranked with a snippet.
+`memory_fts` indexes `driver-memory/**/*.md`, `LEARNINGS.md`, `thoughts/logbooks/*.md`, `thoughts/shared/transfers/**/*.yaml` for the current project and user scopes. `busfactory memory index` rebuilds; the `session_start` and `session_end` stops re-index changed files by mtime and hash. `recall` is `bm25` ranked with a snippet.
 
 The index is a cache. Deleting it loses nothing; `busfactory memory index` and `busfactory session list --rebuild` recreate it from the files.
 
-### 2.4 Agent definitions, workflows, handoffs, ledgers
+### 2.4 Driver definitions, routes, transfers, logbooks
 
 Markdown with YAML frontmatter (01 section 1), TOML (01 section 8.4), YAML (01 section 8.2), Markdown (01 section 8.1). All plain text, all meant to be committed.
 
 ## 3. Config file
 
-TOML. User config at `~/.config/busfactory/config.toml`, project overrides at `.busfactory/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]`, `[[schedule]]`, `[control]` and `tools.devq_local`, which are user-only, and `[hooks]` and `tools.devq_route`, which concatenate). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
+TOML. User config at `~/.config/busfactory/config.toml`, project overrides at `.busfactory/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]`, `[[timetable]]`, `[control]` and `tools.depot_local`, which are user-only, and `[hooks]` and `tools.depot_switchboard`, which concatenate). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
 
 ```toml
 [defaults]
 account = "anthropic-work"
 model = "sonnet"
-advisor_model = "opus"
-router_model = "fast"
+instructor_model = "opus"
+navigator_model = "fast"
 swarm_model = "haiku"
 permission_mode = "default"
 effort = "high"
@@ -146,7 +146,7 @@ name = "anthropic-work"
 provider = "anthropic"
 auth = { keyring = true }
 
-[agents]
+[drivers]
 extra_dirs = [".claude/agents"]
 trusted_dirs = []
 reload_on_change = true
@@ -160,27 +160,27 @@ max_turns = 50
 max_tokens_total = 2_000_000
 max_cost_usd = 20.0
 max_spawn_depth = 3
-max_concurrent_runs = 8
-max_runs_per_session = 500
+max_concurrent_shifts = 8
+max_shifts_per_session = 500
 result_max_bytes = 32768
 transcript_result_max_bytes = 65536
 auto_compact_pct = 80
 
-[router]
+[navigator]
 enabled = true
 threshold = 0.85
 max_per_turn = 10
-label = "ROUTER"
+label = "NAVIGATOR"
 
-[advisor]
+[instructor]
 enabled = true
 checkpoints = ["before_plan", "same_error_x2", "before_done"]
 packet_max_tokens = 400_000
 
 [continuity]
 dir = "thoughts"
-auto_handoff_on_compact = true
-handoff_on_end = true
+auto_transfer_on_compact = true
+transfer_on_end = true
 extract_learnings = true
 ask_outcome = true
 
@@ -198,9 +198,9 @@ read_max_lines = 2000
 session_start = [{ command = ".busfactory/hooks/load-context.sh", timeout = 10 }]
 pre_tool_use = [{ matcher = "bash", command = ".busfactory/hooks/guard.sh" }]
 
-[[schedule]]            # a run an outside scheduler starts; `busfactory schedule print` renders it (#391)
+[[timetable]]            # a run an outside scheduler starts; `busfactory timetable print` renders it (#391)
 name = "morning-triage"
-agent = "explore"
+driver = "explore"
 prompt = "summarise what changed overnight"
 cron = "30 7 * * 1-5"   # minute hour day-of-month month day-of-week; numbers, *, a-b, a,b, */n
 project = "/home/me/proj"
@@ -222,7 +222,7 @@ log_rows = 4
 tick_hz = 30
 
 [keys]                  # overrides; names are the actions in 05 section 4
-"stop_run" = "x"
+"stop_shift" = "x"
 "open_palette" = ":"
 ```
 
@@ -242,4 +242,4 @@ Unknown keys are warnings with the line number. Every field has a default; an em
 
 ## 5. Concurrency between busfactory processes
 
-Two `busfactory` processes in the same project at once is normal (two terminals). Each has its own session directory. Shared files use advisory locks: `index.sqlite` via SQLite's own locking (busy timeout 5 s), ledgers and handoffs via `fs4` file locks held for the duration of one write. Both see the latest handoff the way Continuous-Claude's status line does: the newest file by name wins, and both status bars update on the next `session_start`-style reload, which a file watcher on `thoughts/shared/handoffs/` triggers.
+Two `busfactory` processes in the same project at once is normal (two terminals). Each has its own session directory. Shared files use advisory locks: `index.sqlite` via SQLite's own locking (busy timeout 5 s), logbooks and transfers via `fs4` file locks held for the duration of one write. Both see the latest transfer the way Continuous-Claude's status line does: the newest file by name wins, and both status bars update on the next `session_start`-style reload, which a file watcher on `thoughts/shared/transfers/` triggers.

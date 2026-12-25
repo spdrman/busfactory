@@ -1,0 +1,14 @@
+[[timetable]]
+name = "morning-triage"
+driver = "explore"
+prompt = "summarise what changed overnight"
+cron = "30 7 * * 1-5"
+project = "/home/me/proj"
+max_cost_usd = 2.5
+
+[[timetable]]
+name = "quarter-hour"
+driver = "general"
+prompt = "it's 100% done & <ok> $HOME"
+cron = "*/30 0,12 1 * *"
+project = "/srv/my proj"

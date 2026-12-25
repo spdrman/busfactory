@@ -5,10 +5,10 @@
 //! `run` writes into the same `Out` the key handling fills, so a slash line, a palette row and a
 //! menu item are three ways into one function and cannot drift apart.
 
-use busfactory_core::workflow::{valid_name, SaveError};
+use busfactory_core::route::{valid_name, SaveError};
 use busfactory_core::{
-    AccountName, AgentName, Command, Isolation, ModelTarget, Msg, Pane, RunId, RunStatus,
-    RunsQuery, Screen, SessionsQuery, UiIntent, WorkflowFile,
+    AccountName, Command, DriverName, Isolation, ModelTarget, Msg, Pane, RouteFile, RunsQuery,
+    Screen, SessionsQuery, ShiftId, ShiftStatus, UiIntent,
 };
 
 use crate::input::{Clip, Out};
@@ -29,8 +29,8 @@ pub enum Scope {
 pub const LEAD: u8 = 1;
 pub const RUNS: u8 = 2;
 pub const ACCOUNTS: u8 = 4;
-/// A workflow with the command's own name exists (the `/fix` family).
-pub const WORKFLOWS: u8 = 8;
+/// A route with the command's own name exists (the `/fix` family).
+pub const ROUTES: u8 = 8;
 pub const MCP: u8 = 16;
 /// The resolved run is `Failed` or `Partial`.
 pub const RETRYABLE: u8 = 32;
@@ -57,32 +57,32 @@ pub enum Via {
 /// The session as far as commands care, read from the graph by `Context::env`.
 #[derive(Clone, Copy, Debug)]
 pub struct Env<'a> {
-    pub agents: &'a [String],
-    pub workflows: &'a [String],
-    pub lead: Option<RunId>,
+    pub drivers: &'a [String],
+    pub routes: &'a [String],
+    pub lead: Option<ShiftId>,
     /// The selected card, when the cards pane has focus.
-    pub focused: Option<RunId>,
-    /// Every run, oldest first, with its agent.
-    pub runs: &'a [(RunId, String)],
+    pub focused: Option<ShiftId>,
+    /// Every run, oldest first, with its driver.
+    pub runs: &'a [(ShiftId, String)],
     /// Where each run stands.
-    pub states: &'a [(RunId, RunStatus)],
+    pub states: &'a [(ShiftId, ShiftStatus)],
     /// The graph does not tell the dashboard about these two yet, so `Context::env` says yes.
     pub accounts: bool,
     pub mcp: bool,
     /// The accounts there are, for `/logout`.
     pub account_names: &'a [String],
-    /// The workflows whose every step runs on the attached session (#529): they need no lead and
+    /// The routes whose every stop runs on the attached session (#529): they need no lead and
     /// no account to start.
-    pub attached_workflows: &'a [String],
+    pub attached_routes: &'a [String],
 }
 
 impl<'a> Env<'a> {
-    /// No session at all: only the agents and workflows given.
+    /// No session at all: only the drivers and routes given.
     #[cfg(test)]
-    pub fn bare(agents: &'a [String], workflows: &'a [String]) -> Self {
+    pub fn bare(drivers: &'a [String], routes: &'a [String]) -> Self {
         Self {
-            agents,
-            workflows,
+            drivers,
+            routes,
             lead: None,
             focused: None,
             runs: &[],
@@ -90,7 +90,7 @@ impl<'a> Env<'a> {
             accounts: true,
             mcp: true,
             account_names: &[],
-            attached_workflows: &[],
+            attached_routes: &[],
         }
     }
 }
@@ -103,7 +103,7 @@ pub struct Call<'a> {
     pub line: &'a str,
     /// What follows the command word (and the `@target`, for a `Run` command).
     pub args: &'a str,
-    /// Set for a `Run` command, and by the menu for the run it was opened on.
+    /// Set for a `Shift` command, and by the menu for the run it was opened on.
     pub target: Option<ModelTarget>,
     pub env: &'a Env<'a>,
 }
@@ -138,22 +138,22 @@ fn need(c: &Call, what: &str) -> Result<(), String> {
     Err(format!("/{} needs {what}", c.name))
 }
 
-fn menu_run(c: &Call) -> Option<RunId> {
+fn menu_shift(c: &Call) -> Option<ShiftId> {
     match c.target {
         Some(ModelTarget::Run(r)) => Some(r),
         _ => None,
     }
 }
 
-/// The run a `Run` command acts on. The seats have no run, so a command that needs one says so.
-fn run_of(c: &Call) -> Result<RunId, String> {
+/// The run a `Shift` command acts on. The seats have no shift, so a command that needs one says so.
+fn shift_of(c: &Call) -> Result<ShiftId, String> {
     match c.target {
         Some(ModelTarget::Run(run)) => Ok(run),
         Some(ModelTarget::Lead) => c.env.lead.ok_or_else(|| "no lead is running".to_owned()),
-        Some(ModelTarget::Advisor | ModelTarget::Router) => {
-            Err(format!("/{} takes a run, not a seat", c.name))
+        Some(ModelTarget::Instructor | ModelTarget::Navigator) => {
+            Err(format!("/{} takes a shift, not a seat", c.name))
         }
-        None => Err(format!("/{} needs a run", c.name)),
+        None => Err(format!("/{} needs a shift", c.name)),
     }
 }
 
@@ -181,18 +181,18 @@ pub const REGISTRY: &[Spec] = &[
         scope: Scope::Global,
         needs: 0,
         surfaces: at(1, 0, 3),
-        run: |c, out| match (c.via, menu_run(c)) {
+        run: |c, out| match (c.via, menu_shift(c)) {
             (Via::Menu, Some(run)) => command(
                 out,
-                Command::Fork { prompt: format!("continue the work of run {run}"), parent: Some(run), run: None },
+                Command::Fork { prompt: format!("continue the work of shift {run}"), parent: Some(run), shift: None },
             ),
             _ => prompt_line(c, out),
         },
     },
     Spec {
-        name: "delegate",
-        args: "<agent> <task>",
-        help: "start a background run of an agent",
+        name: "assign",
+        args: "<driver> <assignment>",
+        help: "start a background shift of a driver",
         asks: "",
         label: "",
         hint: "",
@@ -200,23 +200,23 @@ pub const REGISTRY: &[Spec] = &[
         needs: 0,
         surfaces: at(2, 0, 0),
         run: |c, out| match c.args.split_once(char::is_whitespace) {
-            Some((agent, task)) if !task.trim().is_empty() => match agent.parse::<AgentName>() {
-                Ok(agent) if c.env.agents.iter().any(|a| a == agent.as_str()) => command(
+            Some((driver, task)) if !task.trim().is_empty() => match driver.parse::<DriverName>() {
+                Ok(driver) if c.env.drivers.iter().any(|a| a == driver.as_str()) => command(
                     out,
-                    Command::Delegate {
-                        agent,
+                    Command::AssignDriver {
+                        driver,
                         prompt: task.trim().to_owned(),
                         background: true,
                         isolation: Isolation::None,
                         parent: None,
-                        run: None,
+                        shift: None,
                         model: None,
                         account: None,
                     },
                 ),
-                _ => Err(format!("/delegate: no agent named {agent}")),
+                _ => Err(format!("/assign: no driver named {driver}")),
             },
-            _ => need(c, "an agent and a task"),
+            _ => need(c, "a driver and a task"),
         },
     },
     Spec {
@@ -233,7 +233,7 @@ pub const REGISTRY: &[Spec] = &[
             Via::Palette => {
                 out.msgs.push(Msg::Command(Command::CloseModal));
                 if let Some(run) = c.env.lead {
-                    out.msgs.push(Msg::Command(Command::Compact { run }));
+                    out.msgs.push(Msg::Command(Command::Compact { shift: run }));
                 }
                 Ok(())
             }
@@ -253,12 +253,12 @@ pub const REGISTRY: &[Spec] = &[
         run: |_, out| command(out, Command::OpenScreen(Screen::ConfirmClear)),
     },
     Spec {
-        name: "handoff",
+        name: "transfer",
         args: "",
-        help: "write a handoff",
+        help: "write a transfer",
         asks: "",
-        label: "write a handoff",
-        hint: "/handoff",
+        label: "write a transfer",
+        hint: "/transfer",
         scope: Scope::Global,
         needs: 0,
         surfaces: at(5, 6, 0),
@@ -266,13 +266,13 @@ pub const REGISTRY: &[Spec] = &[
             if c.via == Via::Palette {
                 out.msgs.push(Msg::Command(Command::CloseModal));
             }
-            command(out, Command::CreateHandoff { outcome: None })
+            command(out, Command::CreateTransfer { outcome: None })
         },
     },
     Spec {
-        name: "ledger",
+        name: "logbook",
         args: "<section> <text>",
-        help: "add text to a ledger section",
+        help: "add text to a logbook section",
         asks: "",
         label: "",
         hint: "",
@@ -281,7 +281,7 @@ pub const REGISTRY: &[Spec] = &[
         surfaces: at(6, 0, 0),
         run: |c, out| match c.args.split_once(char::is_whitespace) {
             Some((section, text)) if !text.trim().is_empty() => {
-                command(out, Command::LedgerUpdate { section: section.to_owned(), text: text.trim().to_owned() })
+                command(out, Command::LogbookUpdate { section: section.to_owned(), text: text.trim().to_owned() })
             }
             _ => need(c, "a section and text"),
         },
@@ -305,9 +305,9 @@ pub const REGISTRY: &[Spec] = &[
         },
     },
     Spec {
-        name: "advisor",
+        name: "instructor",
         args: "<ref|off>",
-        help: "change the advisor's model, or turn it off",
+        help: "change the instructor's model, or turn it off",
         asks: "",
         label: "",
         hint: "",
@@ -318,13 +318,13 @@ pub const REGISTRY: &[Spec] = &[
             if c.args.is_empty() {
                 return need(c, "a model or off");
             }
-            command(out, Command::SetModel { target: ModelTarget::Advisor, model: c.args.to_owned() })
+            command(out, Command::SetModel { target: ModelTarget::Instructor, model: c.args.to_owned() })
         },
     },
     Spec {
-        name: "router",
+        name: "navigator",
         args: "<ref|off>",
-        help: "change the router's model, or turn it off",
+        help: "change the navigator's model, or turn it off",
         asks: "",
         label: "",
         hint: "",
@@ -335,20 +335,20 @@ pub const REGISTRY: &[Spec] = &[
             if c.args.is_empty() {
                 return need(c, "a model or off");
             }
-            command(out, Command::SetModel { target: ModelTarget::Router, model: c.args.to_owned() })
+            command(out, Command::SetModel { target: ModelTarget::Navigator, model: c.args.to_owned() })
         },
     },
     Spec {
-        name: "workflow",
+        name: "route",
         args: "new [--write] <goal> | edit <name> <change> | list | show <name> | save <name> [--user] [--force] | run <name> <input>",
-        help: "draft (new, edit), list, show, save and run workflows (/workflow <name> <input> runs one too)",
+        help: "draft (new, edit), list, show, save and run routes (/route <name> <input> runs one too)",
         asks: "`new --write` and `edit` ask in the permission modal before each save",
         label: "",
         hint: "",
         scope: Scope::Global,
         needs: 0,
         surfaces: at(10, 0, 0),
-        run: workflow,
+        run: route,
     },
     Spec {
         name: "runs",
@@ -403,9 +403,9 @@ pub const REGISTRY: &[Spec] = &[
         },
     },
     Spec {
-        name: "devq",
+        name: "depot",
         args: "",
-        help: "the devq pool: workers, reservations and the job queue",
+        help: "the depot fleet: buses, seat reservations and the boarding queue",
         asks: "",
         label: "",
         hint: "",
@@ -413,7 +413,7 @@ pub const REGISTRY: &[Spec] = &[
         needs: 0,
         surfaces: at(34, 0, 0),
         run: |c, out| match c.args.is_empty() {
-            true => command(out, Command::OpenScreen(Screen::Devq)),
+            true => command(out, Command::OpenScreen(Screen::Depot)),
             false => Err(format!("/{} takes no argument", c.name)),
         },
     },
@@ -447,16 +447,16 @@ pub const REGISTRY: &[Spec] = &[
         run: |c, _| parse_mcp(c.args).map(|_| ()),
     },
     Spec {
-        name: "agents",
+        name: "drivers",
         args: "",
-        help: "the agents screen",
+        help: "the drivers screen",
         asks: "",
-        label: "agents screen",
+        label: "drivers screen",
         hint: "A",
         scope: Scope::Screen,
         needs: 0,
         surfaces: at(11, 1, 0),
-        run: |_, out| command(out, Command::OpenScreen(Screen::Agents)),
+        run: |_, out| command(out, Command::OpenScreen(Screen::Drivers)),
     },
     Spec {
         name: "accounts",
@@ -523,48 +523,48 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "fix",
         args: "<input>",
-        help: "shorthand for /workflow fix",
+        help: "shorthand for /route fix",
         asks: "",
         label: "",
         hint: "",
         scope: Scope::Global,
-        needs: WORKFLOWS | LEAD,
+        needs: ROUTES | LEAD,
         surfaces: at(14, 0, 0),
         run: shorthand,
     },
     Spec {
         name: "build",
         args: "<input>",
-        help: "shorthand for /workflow build",
+        help: "shorthand for /route build",
         asks: "",
         label: "",
         hint: "",
         scope: Scope::Global,
-        needs: WORKFLOWS | LEAD,
+        needs: ROUTES | LEAD,
         surfaces: at(15, 0, 0),
         run: shorthand,
     },
     Spec {
         name: "review",
         args: "<input>",
-        help: "shorthand for /workflow review",
+        help: "shorthand for /route review",
         asks: "",
         label: "",
         hint: "",
         scope: Scope::Global,
-        needs: WORKFLOWS | LEAD,
+        needs: ROUTES | LEAD,
         surfaces: at(16, 0, 0),
         run: shorthand,
     },
     Spec {
         name: "explore",
         args: "<input>",
-        help: "shorthand for /workflow explore",
+        help: "shorthand for /route explore",
         asks: "",
         label: "",
         hint: "",
         scope: Scope::Global,
-        needs: WORKFLOWS | LEAD,
+        needs: ROUTES | LEAD,
         surfaces: at(17, 0, 0),
         run: shorthand,
     },
@@ -601,9 +601,9 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "rail",
         args: "",
-        help: "focus the advisor rail",
+        help: "focus the instructor rail",
         asks: "",
-        label: "advisor rail",
+        label: "instructor rail",
         hint: "a",
         scope: Scope::Screen,
         needs: 0,
@@ -611,7 +611,7 @@ pub const REGISTRY: &[Spec] = &[
         run: |_, out| {
             out.msgs.extend([
                 Msg::Command(Command::CloseModal),
-                Msg::Ui(UiIntent::Focus(Pane::Advisor)),
+                Msg::Ui(UiIntent::Focus(Pane::Instructor)),
                 Msg::Ui(UiIntent::ToggleRail),
             ]);
             Ok(())
@@ -656,19 +656,19 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "open",
         args: "",
-        help: "open the run's transcript",
+        help: "open the shift's transcript",
         asks: "",
         label: "Open transcript",
         hint: "",
         scope: Scope::Run,
         needs: RUNS,
         surfaces: at(0, 0, 1),
-        run: |c, out| menu_run(c).map_or(Ok(()), |run| command(out, Command::OpenTranscript(run))),
+        run: |c, out| menu_shift(c).map_or(Ok(()), |run| command(out, Command::OpenTranscript(run))),
     },
     Spec {
         name: "cancel",
         args: "[@target]",
-        help: "cancel the run (asks first on the lead)",
+        help: "cancel the shift (asks first on the lead)",
         asks: "on the lead, yes",
         label: "Cancel",
         hint: "",
@@ -676,18 +676,18 @@ pub const REGISTRY: &[Spec] = &[
         needs: RUNS,
         surfaces: at(21, 0, 2),
         run: |c, out| {
-            let run = run_of(c)?;
-            // Typed against the lead, it asks first; on a worker, or from the menu, it does not.
+            let run = shift_of(c)?;
+            // Typed against the lead, it asks first; on a driver, or from the menu, it does not.
             if c.via == Via::Slash && c.env.lead == Some(run) {
                 return command(out, Command::OpenScreen(Screen::ConfirmCancel(run)));
             }
-            command(out, Command::Cancel { run })
+            command(out, Command::Cancel { shift: run })
         },
     },
     Spec {
         name: "resume",
         args: "[@target] [text]",
-        help: "resume a finished run with a message",
+        help: "resume a finished shift with a message",
         asks: "",
         label: "Resume",
         hint: "",
@@ -695,15 +695,15 @@ pub const REGISTRY: &[Spec] = &[
         needs: RUNS | FINISHED,
         surfaces: at(24, 0, 4),
         run: |c, out| {
-            let run = run_of(c)?;
+            let run = shift_of(c)?;
             let message = if c.args.is_empty() { "continue".to_owned() } else { c.args.to_owned() };
-            command(out, Command::Resume { run, message, parent: None })
+            command(out, Command::Resume { shift: run, message, parent: None })
         },
     },
     Spec {
         name: "copy_id",
         args: "",
-        help: "copy the run's id",
+        help: "copy the shift's id",
         asks: "",
         label: "Copy id",
         hint: "",
@@ -711,14 +711,14 @@ pub const REGISTRY: &[Spec] = &[
         needs: RUNS,
         surfaces: at(0, 0, 5),
         run: |c, out| {
-            out.copy = menu_run(c).map(|run| Clip::Text(run.to_string()));
+            out.copy = menu_shift(c).map(|run| Clip::Text(run.to_string()));
             Ok(())
         },
     },
     Spec {
         name: "copy_result",
         args: "",
-        help: "copy the run's result",
+        help: "copy the shift's result",
         asks: "",
         label: "Copy result",
         hint: "",
@@ -726,14 +726,14 @@ pub const REGISTRY: &[Spec] = &[
         needs: RUNS,
         surfaces: at(0, 0, 6),
         run: |c, out| {
-            out.copy = menu_run(c).map(Clip::Result);
+            out.copy = menu_shift(c).map(Clip::Result);
             Ok(())
         },
     },
     Spec {
         name: "status",
         args: "[@target]",
-        help: "a run's numbers, or a seat's (@advisor, @router)",
+        help: "a shift's numbers, or a seat's (@instructor, @navigator)",
         asks: "",
         label: "Status",
         hint: "",
@@ -754,7 +754,7 @@ pub const REGISTRY: &[Spec] = &[
         needs: RUNS,
         surfaces: at(19, 0, 8),
         run: |c, out| {
-            if c.via == Via::Slash && c.args.starts_with('@') && !c.args.starts_with("@agent-") {
+            if c.via == Via::Slash && c.args.starts_with('@') && !c.args.starts_with("@driver-") {
                 let (target, _) = parse_target(c.args, c.env)?;
                 return open_status(c, Some(target), out);
             }
@@ -764,31 +764,31 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "log",
         args: "[@target]",
-        help: "open the run's transcript",
+        help: "open the shift's transcript",
         asks: "",
         label: "",
         hint: "",
         scope: Scope::Run,
         needs: RUNS,
         surfaces: at(20, 0, 0),
-        run: |c, out| command(out, Command::OpenTranscript(run_of(c)?)),
+        run: |c, out| command(out, Command::OpenTranscript(shift_of(c)?)),
     },
     Spec {
         name: "retry",
         args: "[@target]",
-        help: "retry a failed or partial run",
+        help: "retry a failed or partial shift",
         asks: "",
         label: "",
         hint: "",
         scope: Scope::Run,
         needs: RUNS | RETRYABLE,
         surfaces: at(22, 0, 0),
-        run: |c, out| command(out, Command::Retry { run: run_of(c)? }),
+        run: |c, out| command(out, Command::Retry { shift: shift_of(c)? }),
     },
     Spec {
         name: "message",
         args: "@target <text>",
-        help: "send a message to a run",
+        help: "send a message to a shift",
         asks: "",
         label: "",
         hint: "",
@@ -799,37 +799,37 @@ pub const REGISTRY: &[Spec] = &[
             if c.args.is_empty() {
                 return need(c, "a message");
             }
-            command(out, Command::SendMessage { run: run_of(c)?, text: c.args.to_owned() })
+            command(out, Command::SendMessage { shift: shift_of(c)?, text: c.args.to_owned() })
         },
     },
     Spec {
         name: "background",
         args: "[@target]",
-        help: "move the run's wait to the background",
+        help: "move the shift's wait to the background",
         asks: "",
         label: "",
         hint: "",
         scope: Scope::Run,
         needs: RUNS,
         surfaces: at(25, 0, 0),
-        run: |c, out| command(out, Command::Background { run: run_of(c)? }),
+        run: |c, out| command(out, Command::Background { shift: shift_of(c)? }),
     },
 ];
 
-/// `/status` and `/cost @t`: the modal of a run or of a seat.
+/// `/status` and `/cost @t`: the modal of a shift or of a seat.
 fn open_status(c: &Call, target: Option<ModelTarget>, out: &mut Out) -> Result<(), String> {
     let screen = match target {
-        Some(ModelTarget::Advisor) => Screen::AdvisorStatus,
-        Some(ModelTarget::Router) => Screen::RouterStatus,
-        _ => Screen::RunStatus(run_of(&Call { target, ..*c })?),
+        Some(ModelTarget::Instructor) => Screen::InstructorStatus,
+        Some(ModelTarget::Navigator) => Screen::NavigatorStatus,
+        _ => Screen::ShiftStatus(shift_of(&Call { target, ..*c })?),
     };
     command(out, Command::OpenScreen(screen))
 }
 
-/// `/workflow` and its subcommands. A first word that is not one of them is the name of a
-/// workflow to run, so `/workflow review <input>` keeps working (a workflow called `list`,
-/// `show`, `save` or `run` is reached as `/workflow run list <input>`).
-fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
+/// `/route` and its subcommands. A first word that is not one of them is the name of a
+/// route to run, so `/route review <input>` keeps working (a route called `list`,
+/// `show`, `save` or `run` is reached as `/route run list <input>`).
+fn route(c: &Call, out: &mut Out) -> Result<(), String> {
     let (sub, rest) = c
         .args
         .split_once(char::is_whitespace)
@@ -839,23 +839,23 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
             .split_once(char::is_whitespace)
             .map_or((args, ""), |(n, i)| (n, i.trim()));
         if name.is_empty() {
-            return need(c, "a workflow name");
+            return need(c, "a route name");
         }
-        // Every step of it is the attached session's work, so there is no lead to wait for and no
+        // Every stop of it is the attached session's work, so there is no lead to wait for and no
         // account to ask for. Whether a session is attached is the run host's refusal to make.
         if c.env.lacking(c.name, LEAD, None).is_none()
-            || c.env.attached_workflows.iter().any(|w| w == name)
+            || c.env.attached_routes.iter().any(|w| w == name)
         {
             return command(
                 out,
-                Command::Workflow {
+                Command::Route {
                     name: name.to_owned(),
                     input: input.to_owned(),
                 },
             );
         }
-        // A session with no run yet has no lead, because the first prompt starts it. A workflow
-        // is a fine first prompt: the launcher opens the lead with the `workflow` call. A lead
+        // A session with no run yet has no lead, because the first prompt starts it. A route
+        // is a fine first prompt: the launcher opens the lead with the `route` call. A lead
         // that has finished is not started again.
         if !c.env.runs.is_empty() {
             return Err(format!("/{} is not available: no lead is running", c.name));
@@ -865,17 +865,17 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
             return Err(format!("/{} needs a lead, and no account is set up to run it; add one with: busfactory account add <name> --provider <id>", c.name));
         }
         out.msgs.push(Msg::SubmitPrompt {
-            text: format!("/workflow {name} {input}").trim_end().to_owned(),
+            text: format!("/route {name} {input}").trim_end().to_owned(),
         });
         Ok(())
     };
     match sub {
         "new" | "edit" => {
             if let Some(why) = c.env.lacking(c.name, LEAD | MCP, None) {
-                return Err(format!("/workflow {sub} is not available: {why}"));
+                return Err(format!("/route {sub} is not available: {why}"));
             }
             // `--write` is the owner's flag for this one run; `edit` always writes, to the one
-            // workflow it names. Nothing else about the author's server can be asked for here.
+            // route it names. Nothing else about the author's server can be asked for here.
             let (write, goal) = match rest.strip_prefix("--write") {
                 Some(goal)
                     if sub == "new"
@@ -891,7 +891,7 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
                 }
                 return command(
                     out,
-                    Command::WorkflowAuthor {
+                    Command::RouteAuthor {
                         goal: goal.to_owned(),
                         write,
                         edit: None,
@@ -901,7 +901,7 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
             match goal.split_once(char::is_whitespace) {
                 Some((name, change)) if valid_name(name) && !change.trim().is_empty() => command(
                     out,
-                    Command::WorkflowAuthor {
+                    Command::RouteAuthor {
                         goal: change.trim().to_owned(),
                         write: true,
                         edit: Some(name.to_owned()),
@@ -910,24 +910,18 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
                 Some((name, _)) if !valid_name(name) => {
                     Err(SaveError::Name(name.to_owned()).to_string())
                 }
-                _ => need(c, "a workflow name and the change, in words"),
+                _ => need(c, "a route name and the change, in words"),
             }
         }
-        "list" => command(out, Command::WorkflowFile(WorkflowFile::List)),
-        "show" if rest.is_empty() => need(c, "a workflow name"),
-        "show" => command(
-            out,
-            Command::WorkflowFile(WorkflowFile::Show(rest.to_owned())),
-        ),
-        "pin" if rest.is_empty() => need(c, "a workflow name"),
-        "pin" => command(
-            out,
-            Command::WorkflowFile(WorkflowFile::Pin(rest.to_owned())),
-        ),
-        "unpin" => command(out, Command::WorkflowFile(WorkflowFile::Unpin)),
+        "list" => command(out, Command::RouteFile(RouteFile::List)),
+        "show" if rest.is_empty() => need(c, "a route name"),
+        "show" => command(out, Command::RouteFile(RouteFile::Show(rest.to_owned()))),
+        "pin" if rest.is_empty() => need(c, "a route name"),
+        "pin" => command(out, Command::RouteFile(RouteFile::Pin(rest.to_owned()))),
+        "unpin" => command(out, Command::RouteFile(RouteFile::Unpin)),
         "timeline" => command(
             out,
-            Command::WorkflowFile(WorkflowFile::Timeline(
+            Command::RouteFile(RouteFile::Timeline(
                 Some(rest.to_owned()).filter(|r| !r.is_empty()),
             )),
         ),
@@ -938,10 +932,10 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
                     "--user" => user = true,
                     "--force" => force = true,
                     w if w.starts_with("--") => {
-                        return Err(format!("/workflow save: no flag {w} (--user, --force)"))
+                        return Err(format!("/route save: no flag {w} (--user, --force)"))
                     }
                     w if name.is_none() => name = Some(w),
-                    _ => return Err("/workflow save takes one name".into()),
+                    _ => return Err("/route save takes one name".into()),
                 }
             }
             let name = name.ok_or_else(|| format!("/{} save needs a name", c.name))?;
@@ -951,7 +945,7 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
             }
             command(
                 out,
-                Command::WorkflowFile(WorkflowFile::Save {
+                Command::RouteFile(RouteFile::Save {
                     name: name.to_owned(),
                     user,
                     force,
@@ -968,7 +962,7 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
 fn recorded(c: &Call, out: &mut Out) -> Result<(), String> {
     let words: Vec<&str> = c.args.split_whitespace().collect();
     let query = match words.as_slice() {
-        [] => RunsQuery::Fleet,
+        [] => RunsQuery::All,
         ["inspect", run] => RunsQuery::Inspect { run: (*run).to_owned(), node: None },
         ["inspect", run, node] => RunsQuery::Inspect { run: (*run).to_owned(), node: Some((*node).to_owned()) },
         ["replay", run] => RunsQuery::Replay((*run).to_owned()),
@@ -1011,11 +1005,11 @@ fn quit(c: &Call, out: &mut Out) -> Result<(), String> {
     Ok(())
 }
 
-/// `/fix <input>` and the other three are `/workflow <name> <input>`.
+/// `/fix <input>` and the other three are `/route <name> <input>`.
 fn shorthand(c: &Call, out: &mut Out) -> Result<(), String> {
     command(
         out,
-        Command::Workflow {
+        Command::Route {
             name: c.name.to_owned(),
             input: c.args.to_owned(),
         },
@@ -1036,37 +1030,37 @@ fn listed(pos: fn(&Surfaces) -> u8) -> Vec<&'static Spec> {
 impl Env<'_> {
     /// Why `spec` is not available right now, or `None` when it is. `run` is the run it would act
     /// on, when that is known yet: the state needs are only judged against one.
-    fn unmet(&self, spec: &Spec, run: Option<RunId>) -> Option<String> {
+    fn unmet(&self, spec: &Spec, run: Option<ShiftId>) -> Option<String> {
         self.lacking(spec.name, spec.needs, run)
     }
 
     /// Why `needs` (a bit set) is not met right now for the command `name`, or `None` when it
-    /// is. A subcommand that needs more than its row (`/workflow new`) asks this directly.
-    fn lacking(&self, name: &str, needs: u8, run: Option<RunId>) -> Option<String> {
+    /// is. A subcommand that needs more than its row (`/route new`) asks this directly.
+    fn lacking(&self, name: &str, needs: u8, run: Option<ShiftId>) -> Option<String> {
         let missing = |bit: u8| needs & bit != 0;
         if missing(RUNS) && self.runs.is_empty() {
-            return Some("no run yet".into());
+            return Some("no shift yet".into());
         }
-        if missing(WORKFLOWS) && !self.workflows.iter().any(|w| w == name) {
-            return Some(format!("no workflow named {name}"));
+        if missing(ROUTES) && !self.routes.iter().any(|w| w == name) {
+            return Some(format!("no route named {name}"));
         }
         // The lead is the run these commands hand a call to, and a finished one takes none.
-        let lead_runs = self.lead.is_some_and(|l| {
+        let lead_shifts = self.lead.is_some_and(|l| {
             self.states
                 .iter()
                 .find(|(id, _)| *id == l)
                 .is_none_or(|(_, st)| !st.is_terminal())
         });
-        if missing(LEAD) && !lead_runs {
+        if missing(LEAD) && !lead_shifts {
             return Some("no lead is running".into());
         }
         let state = run
             .and_then(|r| self.states.iter().find(|(id, _)| *id == r))
             .map(|(_, st)| *st);
         if let Some(st) = state {
-            let retryable = matches!(st, RunStatus::Failed | RunStatus::Partial);
+            let retryable = matches!(st, ShiftStatus::Failed | ShiftStatus::Partial);
             if (missing(RETRYABLE) && !retryable) || (missing(FINISHED) && !st.is_terminal()) {
-                return Some(format!("the run is {}", st.as_value()));
+                return Some(format!("the shift is {}", st.as_value()));
             }
         }
         if missing(ACCOUNTS) && !self.accounts {
@@ -1138,7 +1132,7 @@ pub fn help_lines() -> Vec<(String, &'static str)> {
 /// this text between `<!-- busfactory:commands:start -->` and `<!-- busfactory:commands:end -->`, and
 /// `tests/docs_commands.rs` fails with the diff when either one drifts from the registry (and
 /// rewrites them under `BUSFACTORY_UPDATE_DOCS=1`). A `|` inside a cell is escaped, because the
-/// `/workflow` arguments have several.
+/// `/route` arguments have several.
 pub fn table_markdown() -> String {
     let cell = |text: &str| text.replace('|', "\\|");
     let mut out =
@@ -1162,7 +1156,7 @@ pub fn table_markdown() -> String {
 
 /// Runs a command that was picked on the palette or the card menu. `run` is the card's run for
 /// the menu. Unknown names do nothing.
-pub fn pick(name: &str, via: Via, run: Option<RunId>, env: &Env, out: &mut Out) {
+pub fn pick(name: &str, via: Via, run: Option<ShiftId>, env: &Env, out: &mut Out) {
     let Some(spec) = find(name) else { return };
     let call = Call {
         name: spec.name,
@@ -1219,7 +1213,7 @@ pub fn parse_mcp(args: &str) -> Result<McpCmd, String> {
 }
 
 /// What a line of text means: a slash command becomes the messages it stands for, anything else
-/// is a prompt for the lead (which `reduce` hands on, or turns into a delegate for `@agent-`).
+/// is a prompt for the lead (which `reduce` hands on, or turns into an assign for `@driver-`).
 pub fn send(line: &str, env: &Env) -> Sent {
     let line = line.trim();
     let Some(rest) = line.strip_prefix('/') else {
@@ -1276,16 +1270,16 @@ pub fn send(line: &str, env: &Env) -> Sent {
     }
 }
 
-/// The `@target` that starts `args`, and the rest. `@lead`, `@advisor` and `@router` are the
-/// seats; otherwise the word is an agent (its newest run) or a unique prefix of a run id. No
-/// target means the focused card, else the lead. `@agent-<name>` is a mention, not a target.
+/// The `@target` that starts `args`, and the rest. `@lead`, `@instructor` and `@navigator` are the
+/// seats; otherwise the word is a driver (its newest shift) or a unique prefix of a shift id. No
+/// target means the focused card, else the lead. `@driver-<name>` is a mention, not a target.
 pub fn parse_target<'a>(args: &'a str, env: &Env) -> Result<(ModelTarget, &'a str), String> {
     let args = args.trim_start();
     let fallback = env.focused.map_or(ModelTarget::Lead, ModelTarget::Run);
     let Some(word) = args
         .split_whitespace()
         .next()
-        .filter(|w| w.starts_with('@') && !w.starts_with("@agent-"))
+        .filter(|w| w.starts_with('@') && !w.starts_with("@driver-"))
     else {
         return Ok((fallback, args));
     };
@@ -1293,13 +1287,13 @@ pub fn parse_target<'a>(args: &'a str, env: &Env) -> Result<(ModelTarget, &'a st
     let name = &word[1..];
     let target = match name {
         "lead" => ModelTarget::Lead,
-        "advisor" => ModelTarget::Advisor,
-        "router" => ModelTarget::Router,
-        _ => match env.runs.iter().rev().find(|(_, agent)| agent == name) {
+        "instructor" => ModelTarget::Instructor,
+        "navigator" => ModelTarget::Navigator,
+        _ => match env.runs.iter().rev().find(|(_, driver)| driver == name) {
             Some((run, _)) => ModelTarget::Run(*run),
             None => {
                 let up = name.to_uppercase();
-                let hits: Vec<&RunId> = env
+                let hits: Vec<&ShiftId> = env
                     .runs
                     .iter()
                     .map(|(r, _)| r)
@@ -1307,7 +1301,7 @@ pub fn parse_target<'a>(args: &'a str, env: &Env) -> Result<(ModelTarget, &'a st
                     .collect();
                 match hits[..] {
                     [one] => ModelTarget::Run(*one),
-                    [] => return Err(format!("no agent or run matches @{name}")),
+                    [] => return Err(format!("no driver or shift matches @{name}")),
                     _ => {
                         let list: Vec<String> = hits.iter().map(|r| r.to_string()).collect();
                         return Err(format!("@{name} matches {}", list.join(", ")));
@@ -1471,12 +1465,12 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "agents",
+                "drivers",
                 "accounts",
                 "help",
                 "lead",
                 "permission",
-                "handoff",
+                "transfer",
                 "clear",
                 "rail",
                 "compact",
@@ -1485,7 +1479,7 @@ mod tests {
         );
         assert_eq!(
             palette_rows()[5],
-            ("handoff", "write a handoff", "/handoff")
+            ("transfer", "write a transfer", "/transfer")
         );
         let menu: Vec<&str> = menu_items().iter().map(|r| r.0).collect();
         assert_eq!(
@@ -1504,12 +1498,12 @@ mod tests {
         assert_eq!(menu_items()[0], ("open", "Open transcript"));
     }
 
-    fn msgs(line: &str, agents: &[String], workflows: &[String]) -> String {
+    fn msgs(line: &str, drivers: &[String], routes: &[String]) -> String {
         match send(
             line,
             &Env {
-                lead: Some(lead_run()),
-                ..Env::bare(agents, workflows)
+                lead: Some(lead_shift()),
+                ..Env::bare(drivers, routes)
             },
         ) {
             Sent::Msgs(m) => m
@@ -1523,11 +1517,11 @@ mod tests {
     }
 
     #[test]
-    fn an_all_attached_workflow_starts_with_no_lead_and_only_the_fake_account() {
+    fn an_all_attached_route_starts_with_no_lead_and_only_the_fake_account() {
         let (fake, attached) = (["fake".to_owned()], ["xl".to_owned()]);
         let env = Env {
             account_names: &fake,
-            attached_workflows: &attached,
+            attached_routes: &attached,
             ..Env::bare(&[], &[])
         };
         let m = |line: &str| match send(line, &env) {
@@ -1536,52 +1530,49 @@ mod tests {
             Sent::Login(..) => unreachable!(),
         };
         assert_eq!(
-            m("/workflow run xl go"),
-            "[Command(Workflow { name: \"xl\", input: \"go\" })]"
+            m("/route run xl go"),
+            "[Command(Route { name: \"xl\", input: \"go\" })]"
         );
-        assert!(m("/workflow other go").starts_with("BAD /workflow needs a lead"));
+        assert!(m("/route other go").starts_with("BAD /route needs a lead"));
     }
 
     #[test]
-    fn workflow_subcommands_are_file_commands_and_run_is_the_old_command() {
+    fn route_subcommands_are_file_commands_and_run_is_the_old_command() {
         let m = |line: &str| msgs(line, &[], &[]);
-        assert_eq!(m("/workflow list"), "Command(WorkflowFile(List))");
+        assert_eq!(m("/route list"), "Command(RouteFile(List))");
         assert_eq!(
-            m("/workflow show review"),
-            "Command(WorkflowFile(Show(\"review\")))"
+            m("/route show review"),
+            "Command(RouteFile(Show(\"review\")))"
         );
-        assert_eq!(m("/workflow show"), "BAD /workflow needs a workflow name");
+        assert_eq!(m("/route show"), "BAD /route needs a route name");
         assert_eq!(
-            m("/workflow save review"),
-            "Command(WorkflowFile(Save { name: \"review\", user: false, force: false }))"
+            m("/route save review"),
+            "Command(RouteFile(Save { name: \"review\", user: false, force: false }))"
         );
         assert_eq!(
-            m("/workflow save --force review --user"),
-            "Command(WorkflowFile(Save { name: \"review\", user: true, force: true }))"
+            m("/route save --force review --user"),
+            "Command(RouteFile(Save { name: \"review\", user: true, force: true }))"
         );
-        assert_eq!(m("/workflow save"), "BAD /workflow save needs a name");
-        assert!(m("/workflow save a b").starts_with("BAD"));
-        assert!(m("/workflow save --nope x").starts_with("BAD"));
+        assert_eq!(m("/route save"), "BAD /route save needs a name");
+        assert!(m("/route save a b").starts_with("BAD"));
+        assert!(m("/route save --nope x").starts_with("BAD"));
         // A bad name never becomes a message, so nothing downstream can look at the disk for it.
         for bad in ["../x", "A", ".x", "a/b", "-x"] {
             assert!(
-                m(&format!("/workflow save {bad}")).starts_with("BAD `"),
+                m(&format!("/route save {bad}")).starts_with("BAD `"),
                 "{bad}"
             );
         }
-        assert_eq!(
-            m("/workflow run review the diff"),
-            m("/workflow review the diff")
-        );
+        assert_eq!(m("/route run review the diff"), m("/route review the diff"));
     }
 
     #[test]
-    fn workflow_new_needs_a_goal_and_a_lead() {
-        let agents: Vec<String> = Vec::new();
-        let workflows: Vec<String> = Vec::new();
-        let bare = Env::bare(&agents, &workflows);
+    fn route_new_needs_a_goal_and_a_lead() {
+        let drivers: Vec<String> = Vec::new();
+        let routes: Vec<String> = Vec::new();
+        let bare = Env::bare(&drivers, &routes);
         let with_lead = Env {
-            lead: Some(lead_run()),
+            lead: Some(lead_shift()),
             ..bare
         };
         let said = |env: &Env, line: &str| match send(line, env) {
@@ -1594,26 +1585,26 @@ mod tests {
             Sent::Bad(why) => format!("BAD {why}"),
         };
         assert_eq!(
-            said(&bare, "/workflow new review a pull request"),
-            "BAD /workflow new is not available: no lead is running"
+            said(&bare, "/route new review a pull request"),
+            "BAD /route new is not available: no lead is running"
         );
         assert_eq!(
-            said(&with_lead, "/workflow new"),
-            "BAD /workflow needs a goal, in words"
+            said(&with_lead, "/route new"),
+            "BAD /route needs a goal, in words"
         );
         assert_eq!(
-            said(&with_lead, "/workflow new review a pull request and leave a summary"),
-            "Command(WorkflowAuthor { goal: \"review a pull request and leave a summary\", write: false, edit: None })"
+            said(&with_lead, "/route new review a pull request and leave a summary"),
+            "Command(RouteAuthor { goal: \"review a pull request and leave a summary\", write: false, edit: None })"
         );
     }
 
     #[test]
-    fn write_is_the_owners_flag_for_one_run_and_edit_names_its_workflow() {
-        let agents: Vec<String> = Vec::new();
-        let workflows: Vec<String> = Vec::new();
+    fn write_is_the_owners_flag_for_one_run_and_edit_names_its_route() {
+        let drivers: Vec<String> = Vec::new();
+        let routes: Vec<String> = Vec::new();
         let env = Env {
-            lead: Some(lead_run()),
-            ..Env::bare(&agents, &workflows)
+            lead: Some(lead_shift()),
+            ..Env::bare(&drivers, &routes)
         };
         let said = |line: &str| match send(line, &env) {
             Sent::Msgs(m) => m
@@ -1625,100 +1616,92 @@ mod tests {
             Sent::Bad(why) => format!("BAD {why}"),
         };
         assert_eq!(
-            said("/workflow new --write review a pull request"),
-            "Command(WorkflowAuthor { goal: \"review a pull request\", write: true, edit: None })"
+            said("/route new --write review a pull request"),
+            "Command(RouteAuthor { goal: \"review a pull request\", write: true, edit: None })"
         );
         // `--write` with no goal, or glued to a word, is not the flag.
         assert_eq!(
-            said("/workflow new --write"),
-            "BAD /workflow needs a goal, in words"
+            said("/route new --write"),
+            "BAD /route needs a goal, in words"
         );
         assert_eq!(
-            said("/workflow new --writeable idea"),
-            "Command(WorkflowAuthor { goal: \"--writeable idea\", write: false, edit: None })"
+            said("/route new --writeable idea"),
+            "Command(RouteAuthor { goal: \"--writeable idea\", write: false, edit: None })"
         );
         assert_eq!(
-            said("/workflow edit review add a test step"),
-            "Command(WorkflowAuthor { goal: \"add a test step\", write: true, edit: Some(\"review\") })"
+            said("/route edit review add a test stop"),
+            "Command(RouteAuthor { goal: \"add a test stop\", write: true, edit: Some(\"review\") })"
         );
         assert_eq!(
-            said("/workflow edit review"),
-            "BAD /workflow needs a workflow name and the change, in words"
+            said("/route edit review"),
+            "BAD /route needs a route name and the change, in words"
         );
-        assert!(
-            said("/workflow edit ../x change it").starts_with("BAD `../x` is not a workflow name")
-        );
+        assert!(said("/route edit ../x change it").starts_with("BAD `../x` is not a route name"));
         // Every way into the author carries a yes or no for `--allow write` and nothing more:
         // `gates` and `run` are not in the command at all.
-        for line in [
-            "/workflow new g",
-            "/workflow new --write g",
-            "/workflow edit r c",
-        ] {
+        for line in ["/route new g", "/route new --write g", "/route edit r c"] {
             assert!(
-                said(line).starts_with("Command(WorkflowAuthor { goal:"),
+                said(line).starts_with("Command(RouteAuthor { goal:"),
                 "{line}"
             );
         }
     }
 
-    fn lead_run() -> RunId {
+    fn lead_shift() -> ShiftId {
         "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap()
     }
 
     #[test]
     fn send_table_covers_every_existing_command_unchanged() {
-        let agents = vec!["search".to_owned()];
-        let m = |line: &str| msgs(line, &agents, &["fix".to_owned()]);
+        let drivers = vec!["search".to_owned()];
+        let m = |line: &str| msgs(line, &drivers, &["fix".to_owned()]);
         assert!(m("/fork try the other way")
             .starts_with("SubmitPrompt { text: \"/fork try the other way\" }"));
         assert!(m("/compact").contains("/compact"));
         assert!(
-            m("/delegate search map it").contains("Delegate")
-                && m("/delegate search map it").contains("map it")
+            m("/assign search map it").contains("AssignDriver")
+                && m("/assign search map it").contains("map it")
         );
-        assert!(m("/delegate nobody map it").starts_with("BAD"));
-        assert!(m("/delegate search").starts_with("BAD"));
+        assert!(m("/assign nobody map it").starts_with("BAD"));
+        assert!(m("/assign search").starts_with("BAD"));
         assert_eq!(m("/clear"), "Command(OpenScreen(ConfirmClear))");
-        assert_eq!(m("/handoff"), "Command(CreateHandoff { outcome: None })");
-        assert!(m("/ledger now ship it")
-            .contains("LedgerUpdate { section: \"now\", text: \"ship it\" }"));
-        assert!(m("/ledger now").starts_with("BAD"));
+        assert_eq!(m("/transfer"), "Command(CreateTransfer { outcome: None })");
+        assert!(m("/logbook now ship it")
+            .contains("LogbookUpdate { section: \"now\", text: \"ship it\" }"));
+        assert!(m("/logbook now").starts_with("BAD"));
         assert_eq!(
             m("/model opus"),
             "Command(SetModel { target: Lead, model: \"opus\" })"
         );
         assert_eq!(m("/model"), "Command(OpenScreen(Models(Lead)))");
         assert_eq!(
-            m("/advisor opus"),
-            "Command(SetModel { target: Advisor, model: \"opus\" })"
+            m("/instructor opus"),
+            "Command(SetModel { target: Instructor, model: \"opus\" })"
         );
         assert_eq!(
-            m("/advisor off"),
-            "Command(SetModel { target: Advisor, model: \"off\" })"
+            m("/instructor off"),
+            "Command(SetModel { target: Instructor, model: \"off\" })"
         );
         assert_eq!(
-            m("/router fast"),
-            "Command(SetModel { target: Router, model: \"fast\" })"
+            m("/navigator fast"),
+            "Command(SetModel { target: Navigator, model: \"fast\" })"
         );
-        assert_eq!(m("/advisor"), "BAD /advisor needs a model or off");
+        assert_eq!(m("/instructor"), "BAD /instructor needs a model or off");
         assert_eq!(
-            m("/model @advisor off"),
-            "Command(SetModel { target: Advisor, model: \"off\" })"
+            m("/model @instructor off"),
+            "Command(SetModel { target: Instructor, model: \"off\" })"
         );
-        assert!(m("/workflow review the diff")
-            .contains("Workflow { name: \"review\", input: \"the diff\" }"));
-        assert_eq!(
-            m("/workflow run review the diff"),
-            m("/workflow review the diff")
+        assert!(
+            m("/route review the diff").contains("Route { name: \"review\", input: \"the diff\" }")
         );
-        assert_eq!(m("/workflow run"), "BAD /workflow needs a workflow name");
-        assert!(m("/fix the bug").contains("Workflow { name: \"fix\", input: \"the bug\" }"));
+        assert_eq!(m("/route run review the diff"), m("/route review the diff"));
+        assert_eq!(m("/route run"), "BAD /route needs a route name");
+        assert!(m("/fix the bug").contains("Route { name: \"fix\", input: \"the bug\" }"));
         assert_eq!(
             m("/build x"),
-            "BAD /build is not available: no workflow named build"
+            "BAD /build is not available: no route named build"
         );
-        assert_eq!(m("/agents"), "Command(OpenScreen(Agents))");
+        assert_eq!(m("/drivers"), "Command(OpenScreen(Drivers))");
         assert_eq!(m("/accounts"), "Command(OpenScreen(Accounts))");
         assert_eq!(m("/login"), "Command(OpenScreen(Providers))");
         assert_eq!(m("/login anthropic"), "LOGIN anthropic");
@@ -1731,17 +1714,17 @@ mod tests {
         assert_eq!(m("hello"), "SubmitPrompt { text: \"hello\" }");
     }
 
-    fn runs() -> Vec<(RunId, String)> {
+    fn runs() -> Vec<(ShiftId, String)> {
         ["grep", "search", "grep"]
             .iter()
-            .map(|a| (RunId::new(), (*a).to_owned()))
+            .map(|a| (ShiftId::new(), (*a).to_owned()))
             .collect()
     }
 
     #[test]
-    fn target_resolves_agent_run_prefix_lead_advisor_router_and_fallbacks() {
+    fn target_resolves_driver_run_prefix_lead_instructor_navigator_and_fallbacks() {
         let rs = runs();
-        let lead = RunId::new();
+        let lead = ShiftId::new();
         let card = rs[1].0;
         let mut env = Env {
             runs: &rs,
@@ -1749,7 +1732,7 @@ mod tests {
             ..Env::bare(&[], &[])
         };
         let t = |env: &Env, s: &str| parse_target(s, env).map(|(t, rest)| (t, rest.to_owned()));
-        // The newest run of the agent.
+        // The newest run of the driver.
         assert_eq!(
             t(&env, "@grep haiku"),
             Ok((ModelTarget::Run(rs[2].0), "haiku".into()))
@@ -1766,12 +1749,12 @@ mod tests {
         );
         assert_eq!(t(&env, "@lead x"), Ok((ModelTarget::Lead, "x".into())));
         assert_eq!(
-            t(&env, "@advisor off"),
-            Ok((ModelTarget::Advisor, "off".into()))
+            t(&env, "@instructor off"),
+            Ok((ModelTarget::Instructor, "off".into()))
         );
         assert_eq!(
-            t(&env, "@router fast"),
-            Ok((ModelTarget::Router, "fast".into()))
+            t(&env, "@navigator fast"),
+            Ok((ModelTarget::Navigator, "fast".into()))
         );
         // No target: the lead, or the focused card.
         assert_eq!(t(&env, "opus"), Ok((ModelTarget::Lead, "opus".into())));
@@ -1781,7 +1764,7 @@ mod tests {
     }
 
     #[test]
-    fn model_at_agent_changes_that_run_and_a_focused_card_is_the_default() {
+    fn model_at_driver_changes_that_run_and_a_focused_card_is_the_default() {
         let rs = runs();
         let card = rs[1].0;
         let mut env = Env {
@@ -1841,16 +1824,16 @@ mod tests {
     }
 
     #[test]
-    fn agent_mention_prefix_is_never_a_command() {
-        let agents = vec!["grep".to_owned()];
+    fn driver_mention_prefix_is_never_a_command() {
+        let drivers = vec!["grep".to_owned()];
         assert_eq!(
-            msgs("@agent-grep find it", &agents, &[]),
-            "SubmitPrompt { text: \"@agent-grep find it\" }"
+            msgs("@driver-grep find it", &drivers, &[]),
+            "SubmitPrompt { text: \"@driver-grep find it\" }"
         );
-        let env = Env::bare(&agents, &[]);
+        let env = Env::bare(&drivers, &[]);
         assert_eq!(
-            parse_target("@agent-grep x", &env),
-            Ok((ModelTarget::Lead, "@agent-grep x"))
+            parse_target("@driver-grep x", &env),
+            Ok((ModelTarget::Lead, "@driver-grep x"))
         );
     }
 
@@ -1863,35 +1846,35 @@ mod tests {
             slash_offered(&Env::bare(&[], &wf))
                 .iter()
                 .all(|(n, _)| n != "/fix"),
-            "a workflow command needs a lead as well"
+            "a route command needs a lead as well"
         );
         assert!(slash_offered(&Env {
-            lead: Some(lead_run()),
+            lead: Some(lead_shift()),
             ..Env::bare(&[], &wf)
         })
         .iter()
         .any(|(n, _)| n == "/fix"));
         assert_eq!(slash_offered(&env).len(), 25);
         let spec = find("open").unwrap();
-        assert_eq!(env.unmet(spec, None).as_deref(), Some("no run yet"));
+        assert_eq!(env.unmet(spec, None).as_deref(), Some("no shift yet"));
     }
 
-    /// A session with a lead and three workers in different states, for the per-run commands.
+    /// A session with a lead and three drivers in different states, for the per-shift commands.
     struct Session {
-        runs: Vec<(RunId, String)>,
-        states: Vec<(RunId, RunStatus)>,
+        runs: Vec<(ShiftId, String)>,
+        states: Vec<(ShiftId, ShiftStatus)>,
     }
 
     fn session() -> Session {
         let rows = [
-            ("lead", RunStatus::Running),
-            ("grep", RunStatus::Running),
-            ("search", RunStatus::Failed),
-            ("review", RunStatus::Completed),
+            ("lead", ShiftStatus::Running),
+            ("grep", ShiftStatus::Running),
+            ("search", ShiftStatus::Failed),
+            ("review", ShiftStatus::Completed),
         ];
-        let runs: Vec<(RunId, String)> = rows
+        let runs: Vec<(ShiftId, String)> = rows
             .iter()
-            .map(|(a, _)| (RunId::new(), (*a).to_owned()))
+            .map(|(a, _)| (ShiftId::new(), (*a).to_owned()))
             .collect();
         let states = runs
             .iter()
@@ -1936,14 +1919,14 @@ mod tests {
         let (lead, grep, search) = (s.runs[0].0, s.runs[1].0, s.runs[2].0);
         let prefix = grep.to_string();
         let mut e = env(&s);
-        // (line, what the command sends for the run it resolves to, with `{}` for the run)
+        // (line, what the command sends for the run it resolves to, with `{}` for the shift)
         let rows = [
-            ("/background", "Command(Background { run: {} })"),
+            ("/background", "Command(Background { shift: {} })"),
             ("/log", "Command(OpenTranscript({}))"),
-            ("/status", "Command(OpenScreen(RunStatus({})))"),
+            ("/status", "Command(OpenScreen(ShiftStatus({})))"),
             (
                 "/message hi",
-                "Command(SendMessage { run: {}, text: \"hi\" })",
+                "Command(SendMessage { shift: {}, text: \"hi\" })",
             ),
         ];
         for (line, want) in rows {
@@ -1953,7 +1936,7 @@ mod tests {
             assert_eq!(
                 sent(&with("@grep"), &e),
                 want.replace("{}", &format!("{grep:?}")),
-                "{line} @agent"
+                "{line} @driver"
             );
             assert_eq!(
                 sent(&with(&format!("@{prefix}")), &e),
@@ -1989,7 +1972,7 @@ mod tests {
         );
         assert_eq!(
             sent("/cancel @grep", &e),
-            format!("Command(Cancel {{ run: {:?} }})", s.runs[1].0)
+            format!("Command(Cancel {{ shift: {:?} }})", s.runs[1].0)
         );
     }
 
@@ -1999,15 +1982,15 @@ mod tests {
         let e = env(&s);
         assert_eq!(
             sent("/retry @grep", &e),
-            "BAD /retry is not available: the run is running"
+            "BAD /retry is not available: the shift is running"
         );
         assert_eq!(
             sent("/retry @search", &e),
-            format!("Command(Retry {{ run: {:?} }})", s.runs[2].0)
+            format!("Command(Retry {{ shift: {:?} }})", s.runs[2].0)
         );
         assert_eq!(
             sent("/resume @grep go on", &e),
-            "BAD /resume is not available: the run is running"
+            "BAD /resume is not available: the shift is running"
         );
         assert!(sent("/resume @review go on", &e).contains("message: \"go on\""));
         assert!(sent("/resume @review", &e).contains("message: \"continue\""));
@@ -2028,16 +2011,16 @@ mod tests {
         let s = session();
         let e = env(&s);
         assert_eq!(
-            sent("/status @advisor", &e),
-            "Command(OpenScreen(AdvisorStatus))"
+            sent("/status @instructor", &e),
+            "Command(OpenScreen(InstructorStatus))"
         );
         assert_eq!(
-            sent("/status @router", &e),
-            "Command(OpenScreen(RouterStatus))"
+            sent("/status @navigator", &e),
+            "Command(OpenScreen(NavigatorStatus))"
         );
         assert_eq!(
-            sent("/cancel @advisor", &e),
-            "BAD /cancel takes a run, not a seat"
+            sent("/cancel @instructor", &e),
+            "BAD /cancel takes a shift, not a seat"
         );
         assert_eq!(sent("/cost", &e), "Command(OpenScreen(Cost))");
         let focused = Env {
@@ -2051,24 +2034,24 @@ mod tests {
         );
         assert_eq!(
             sent("/cost @grep", &e),
-            format!("Command(OpenScreen(RunStatus({:?})))", s.runs[1].0)
+            format!("Command(OpenScreen(ShiftStatus({:?})))", s.runs[1].0)
         );
         assert_eq!(sent("/message @grep", &e), "BAD /message needs a message");
     }
 
     #[test]
-    fn workflow_commands_need_a_lead_that_is_still_running() {
+    fn route_commands_need_a_lead_that_is_still_running() {
         let s = session();
         let wf = ["review".to_owned()];
         let lead = s.runs[0].0;
-        let done: Vec<(RunId, RunStatus)> = s
+        let done: Vec<(ShiftId, ShiftStatus)> = s
             .states
             .iter()
             .map(|(id, st)| {
                 (
                     *id,
                     if *id == lead {
-                        RunStatus::Completed
+                        ShiftStatus::Completed
                     } else {
                         *st
                     },
@@ -2089,10 +2072,10 @@ mod tests {
         };
         for line in [
             "/review the diff",
-            "/workflow review the diff",
-            "/workflow run review the diff",
-            "/workflow new a goal",
-            "/workflow edit review add a step",
+            "/route review the diff",
+            "/route run review the diff",
+            "/route new a goal",
+            "/route edit review add a stop",
         ] {
             assert!(
                 sent(line, &finished).starts_with("BAD /")
@@ -2108,10 +2091,10 @@ mod tests {
         }
         assert!(slash_offered(&finished).iter().all(|(n, _)| n != "/review"));
         assert!(slash_offered(&running).iter().any(|(n, _)| n == "/review"));
-        // A workflow that does not exist is still the first thing the notice says.
+        // A route that does not exist is still the first thing the notice says.
         assert_eq!(
             sent("/build x", &finished),
-            "BAD /build is not available: no workflow named build"
+            "BAD /build is not available: no route named build"
         );
     }
 

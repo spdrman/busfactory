@@ -1,4 +1,4 @@
-//! The reference session of 03 section 11 and 10 section 9: eight runs, 100,000 transcript
+//! The reference session of 03 section 11 and 10 section 9: eight shifts, 100,000 transcript
 //! lines (about 7 MB) on the first, 500 lines on each of the others, and 2,000 log rows. It is
 //! deterministic, and generic over the backend so `busfactory-graph-causl` can include this file.
 #![allow(dead_code)]
@@ -11,9 +11,9 @@ pub fn line(i: usize) -> String {
     format!("line {i:06} the quick brown fox jumps over the lazy dog and keeps going a while\n")
 }
 
-pub fn stream(run: RunId, text: String) -> Msg {
+pub fn stream(shift: ShiftId, text: String) -> Msg {
     Msg::Stream {
-        run,
+        shift,
         chunks: vec![
             StreamChunk::TextDelta(text),
             StreamChunk::Usage(Usage {
@@ -24,14 +24,14 @@ pub fn stream(run: RunId, text: String) -> Msg {
     }
 }
 
-pub fn big_session<G: Graph>(mk: fn() -> G) -> (App<G>, Vec<RunId>) {
+pub fn big_session<G: Graph>(mk: fn() -> G) -> (App<G>, Vec<ShiftId>) {
     let mut app = App::new(mk(), || 1_700_000_000_000);
-    let runs: Vec<RunId> = (0..8).map(|_| RunId::new()).collect();
-    for r in &runs {
-        app.step(Msg::RunStarted {
-            run: *r,
-            agent: "worker".parse().unwrap(),
-            role: Role::Worker,
+    let shifts: Vec<ShiftId> = (0..8).map(|_| ShiftId::new()).collect();
+    for r in &shifts {
+        app.step(Msg::ShiftStarted {
+            shift: *r,
+            driver: "driver".parse().unwrap(),
+            role: Role::Driver,
             parent: None,
             model: ModelId("m".into()),
             account: AccountName("a".into()),
@@ -43,12 +43,12 @@ pub fn big_session<G: Graph>(mk: fn() -> G) -> (App<G>, Vec<RunId>) {
     for i in 0..100_000 {
         chunk.push_str(&line(i));
         if chunk.len() >= 4096 {
-            app.step(stream(runs[0], std::mem::take(&mut chunk)))
+            app.step(stream(shifts[0], std::mem::take(&mut chunk)))
                 .unwrap();
         }
     }
-    app.step(stream(runs[0], chunk)).unwrap();
-    for r in &runs[1..] {
+    app.step(stream(shifts[0], chunk)).unwrap();
+    for r in &shifts[1..] {
         app.step(stream(*r, line(0).repeat(500))).unwrap();
     }
     for i in 0..2000 {
@@ -58,5 +58,5 @@ pub fn big_session<G: Graph>(mk: fn() -> G) -> (App<G>, Vec<RunId>) {
         })
         .unwrap();
     }
-    (app, runs)
+    (app, shifts)
 }

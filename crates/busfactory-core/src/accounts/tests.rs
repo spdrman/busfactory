@@ -184,11 +184,11 @@ fn issue_55_capture_sees_a_fresh_callsite_that_another_thread_hits_first() {
 }
 
 #[test]
-fn step_1_the_explicit_account_beats_the_agent_the_parent_and_the_default() {
+fn step_1_the_explicit_account_beats_the_driver_the_parent_and_the_default() {
     let r = registry(|_| {});
     let h = SelectHints {
         explicit: Some(name("work")),
-        agent: Some(name("kimi")),
+        driver: Some(name("kimi")),
         inherit: Some((name("kimi"), ModelId("fake-large".into()))),
         ..hints()
     };
@@ -223,13 +223,13 @@ fn step_1_is_a_demand_not_a_hint() {
 fn step_2_the_definitions_account_comes_next() {
     let r = registry(|_| {});
     let h = SelectHints {
-        agent: Some(name("work")),
+        driver: Some(name("work")),
         inherit: Some((name("personal"), ModelId("fake-small".into()))),
         ..hints()
     };
     assert_eq!(r.select(&alias("sonnet"), &h), pair("work", "fake-small"));
     let bad = SelectHints {
-        agent: Some(name("kimi")),
+        driver: Some(name("kimi")),
         ..hints()
     };
     assert!(matches!(
@@ -496,7 +496,7 @@ impl busfactory_provider::ProviderFactory for SmallHasNoLogprobs {
 }
 
 #[test]
-fn a_model_without_logprobs_on_a_logprob_capable_provider_is_not_preferred_by_the_router() {
+fn a_model_without_logprobs_on_a_logprob_capable_provider_is_not_preferred_by_the_navigator() {
     install_log_router();
     let cfg: Config = toml::from_str(
         r#"

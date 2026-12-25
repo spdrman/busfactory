@@ -1,5 +1,5 @@
 run 08-control.hooks
-  workflow run 00000000-0000-0000-0000-000002820001
+  route run 00000000-0000-0000-0000-000002820001
   provider org.devshell.busfactory.reference-cli
   recorded 41 events, observed 2026-11-14T21:18:44.372Z to 2026-11-14T21:18:48.057Z (busfactory clock)
   data quality: every line read
@@ -17,60 +17,60 @@ attempt 00000000-0000-0000-0000-000002820002 completed  [observed 2]
   usage cost_usd 0.00111874 usd (estimated, result.total_cost_usd (client-side list-price estimate))
   usage billed_cost_usd unknown usd (unknown, not reported by the CLI)
   lineage: provider-native, as the CLI's stream and hooks show it
-  agent ad2fb91a-964e-4b20-811b-f4dca1e293ba lead, process_exited  messages 2 observed  [observed 2, correlated 1]
-  | agent afece359be7524b1b reader-a, async_launched  messages 1 observed  [observed 4, correlated 3]
+  driver ad2fb91a-964e-4b20-811b-f4dca1e293ba lead, process_exited  messages 2 observed  [observed 2, correlated 1]
+  | driver afece359be7524b1b reader-a, async_launched  messages 1 observed  [observed 4, correlated 3]
   |   edge observed cross-checked (cli_stream, hook) via toolu_017fPcAfP8kKoivQYnotHvMM sources #3 observed/cli_stream #4 observed/cli_stream #28 correlated/hook #29 correlated/hook
   | | tool toolu_01CXuvcN6XnXCayi4PBE1tj1 Read: completed  [observed 2, correlated 2]
-  | agent a1c7aad2f3553f7f5 reader-b, async_launched  messages 1 observed  [observed 4, correlated 3]
+  | driver a1c7aad2f3553f7f5 reader-b, async_launched  messages 1 observed  [observed 4, correlated 3]
   |   edge observed cross-checked (cli_stream, hook) via toolu_01DtL3cMUN18djnhhnWmVRnu sources #6 observed/cli_stream #7 observed/cli_stream #31 correlated/hook #32 correlated/hook
   | | tool toolu_01JzDDYn8trZ3u2vARN28wvn Read: completed  [observed 2, correlated 2]
 gaps (what the trace does not show)
   #15 reasoning_not_exposed (unavailable) attempt 00000000-0000-0000-0000-000002820002
 timeline (sequence, observed by busfactory, reported by the vendor, kind, level, origin)
-#1 2026-11-14T21:18:44.372Z - attempt_started observed busfactory_scheduler agent=-
-#2 2026-11-14T21:18:44.577Z - agent_started observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=lead
-#3 2026-11-14T21:18:45.281Z 2026-11-14T21:18:45.281Z task_delegated observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba tool_use=toolu_017fPcAfP8kKoivQYnotHvMM tool=Agent subagent_type=reader-a
-#4 2026-11-14T21:18:45.297Z - agent_started observed cli_stream agent=afece359be7524b1b tool_use=toolu_017fPcAfP8kKoivQYnotHvMM subagent_type=reader-a
-#5 2026-11-14T21:18:45.312Z 2026-11-14T21:18:45.312Z agent_stopped observed cli_stream agent=afece359be7524b1b tool_use=toolu_017fPcAfP8kKoivQYnotHvMM status=async_launched
-#6 2026-11-14T21:18:45.549Z 2026-11-14T21:18:45.549Z task_delegated observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu tool=Agent subagent_type=reader-b
-#7 2026-11-14T21:18:45.562Z - agent_started observed cli_stream agent=a1c7aad2f3553f7f5 tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu subagent_type=reader-b
-#8 2026-11-14T21:18:45.576Z 2026-11-14T21:18:45.576Z agent_stopped observed cli_stream agent=a1c7aad2f3553f7f5 tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu status=async_launched
-#9 2026-11-14T21:18:46.095Z 2026-11-14T21:18:46.095Z tool_started observed cli_stream agent=afece359be7524b1b tool_use=toolu_01CXuvcN6XnXCayi4PBE1tj1 tool=Read
-#10 2026-11-14T21:18:46.129Z 2026-11-14T21:18:46.129Z tool_completed observed cli_stream agent=afece359be7524b1b tool_use=toolu_01CXuvcN6XnXCayi4PBE1tj1
-#11 2026-11-14T21:18:46.219Z 2026-11-14T21:18:46.219Z message_chunk observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=assistant
-#12 2026-11-14T21:18:46.335Z 2026-11-14T21:18:46.335Z tool_started observed cli_stream agent=a1c7aad2f3553f7f5 tool_use=toolu_01JzDDYn8trZ3u2vARN28wvn tool=Read
-#13 2026-11-14T21:18:46.370Z 2026-11-14T21:18:46.370Z tool_completed observed cli_stream agent=a1c7aad2f3553f7f5 tool_use=toolu_01JzDDYn8trZ3u2vARN28wvn
-#14 2026-11-14T21:18:46.794Z 2026-11-14T21:18:46.795Z message_chunk observed cli_stream agent=a1c7aad2f3553f7f5 role=assistant
-#15 2026-11-14T21:18:46.797Z 2026-11-14T21:18:46.797Z gap_detected unavailable cli_stream agent=afece359be7524b1b reason=reasoning_not_exposed
-#16 2026-11-14T21:18:46.797Z 2026-11-14T21:18:46.797Z message_chunk observed cli_stream agent=afece359be7524b1b role=assistant
-#17 2026-11-14T21:18:46.822Z 2026-11-14T21:18:46.822Z agent_stopped observed cli_stream agent=a1c7aad2f3553f7f5 status=completed corroborates
-#18 2026-11-14T21:18:46.822Z - agent_stopped observed cli_stream agent=a1c7aad2f3553f7f5 status=completed corroborates
-#19 2026-11-14T21:18:46.822Z - usage_reported observed cli_stream agent=a1c7aad2f3553f7f5 scope=agent
-#20 2026-11-14T21:18:46.823Z 2026-11-14T21:18:46.824Z agent_stopped observed cli_stream agent=afece359be7524b1b status=completed corroborates
-#21 2026-11-14T21:18:46.823Z - agent_stopped observed cli_stream agent=afece359be7524b1b status=completed corroborates
-#22 2026-11-14T21:18:46.823Z - usage_reported observed cli_stream agent=afece359be7524b1b scope=agent
-#23 2026-11-14T21:18:46.873Z - usage_reported observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba scope=attempt
-#24 2026-11-14T21:18:46.873Z - usage_reported observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba scope=attempt
-#25 2026-11-14T21:18:47.383Z 2026-11-14T21:18:47.383Z message_chunk observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=assistant
-#26 2026-11-14T21:18:47.414Z - usage_reported observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba scope=attempt
-#27 2026-11-14T21:18:48.057Z - agent_started correlated hook agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=lead corroborates
-#28 2026-11-14T21:18:48.057Z - task_delegated correlated hook agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba tool_use=toolu_017fPcAfP8kKoivQYnotHvMM tool=Agent subagent_type=reader-a corroborates
-#29 2026-11-14T21:18:48.057Z - agent_started correlated hook agent=afece359be7524b1b subagent_type=reader-a corroborates
-#30 2026-11-14T21:18:48.057Z - agent_stopped correlated hook agent=afece359be7524b1b tool_use=toolu_017fPcAfP8kKoivQYnotHvMM status=async_launched corroborates
-#31 2026-11-14T21:18:48.057Z - task_delegated correlated hook agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu tool=Agent subagent_type=reader-b corroborates
-#32 2026-11-14T21:18:48.057Z - agent_started correlated hook agent=a1c7aad2f3553f7f5 subagent_type=reader-b corroborates
-#33 2026-11-14T21:18:48.057Z - agent_stopped correlated hook agent=a1c7aad2f3553f7f5 tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu status=async_launched corroborates
-#34 2026-11-14T21:18:48.057Z - tool_started correlated hook agent=afece359be7524b1b tool_use=toolu_01CXuvcN6XnXCayi4PBE1tj1 tool=Read corroborates
-#35 2026-11-14T21:18:48.057Z - tool_completed correlated hook agent=afece359be7524b1b tool_use=toolu_01CXuvcN6XnXCayi4PBE1tj1 tool=Read corroborates
-#36 2026-11-14T21:18:48.057Z - tool_started correlated hook agent=a1c7aad2f3553f7f5 tool_use=toolu_01JzDDYn8trZ3u2vARN28wvn tool=Read corroborates
-#37 2026-11-14T21:18:48.057Z - tool_completed correlated hook agent=a1c7aad2f3553f7f5 tool_use=toolu_01JzDDYn8trZ3u2vARN28wvn tool=Read corroborates
-#38 2026-11-14T21:18:48.057Z - agent_stopped correlated hook agent=a1c7aad2f3553f7f5 status=stopped corroborates
-#39 2026-11-14T21:18:48.057Z - agent_stopped correlated hook agent=afece359be7524b1b status=stopped corroborates
-#40 2026-11-14T21:18:48.057Z - agent_stopped observed busfactory_scheduler agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba status=process_exited
-#41 2026-11-14T21:18:48.057Z - attempt_completed observed busfactory_scheduler agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba status=completed reason=completed
+#1 2026-11-14T21:18:44.372Z - attempt_started observed busfactory_route_scheduler driver=-
+#2 2026-11-14T21:18:44.577Z - driver_started observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=lead
+#3 2026-11-14T21:18:45.281Z 2026-11-14T21:18:45.281Z task_delegated observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba tool_use=toolu_017fPcAfP8kKoivQYnotHvMM tool=Agent subagent_type=reader-a
+#4 2026-11-14T21:18:45.297Z - driver_started observed cli_stream driver=afece359be7524b1b tool_use=toolu_017fPcAfP8kKoivQYnotHvMM subagent_type=reader-a
+#5 2026-11-14T21:18:45.312Z 2026-11-14T21:18:45.312Z driver_stopped observed cli_stream driver=afece359be7524b1b tool_use=toolu_017fPcAfP8kKoivQYnotHvMM status=async_launched
+#6 2026-11-14T21:18:45.549Z 2026-11-14T21:18:45.549Z task_delegated observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu tool=Agent subagent_type=reader-b
+#7 2026-11-14T21:18:45.562Z - driver_started observed cli_stream driver=a1c7aad2f3553f7f5 tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu subagent_type=reader-b
+#8 2026-11-14T21:18:45.576Z 2026-11-14T21:18:45.576Z driver_stopped observed cli_stream driver=a1c7aad2f3553f7f5 tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu status=async_launched
+#9 2026-11-14T21:18:46.095Z 2026-11-14T21:18:46.095Z tool_started observed cli_stream driver=afece359be7524b1b tool_use=toolu_01CXuvcN6XnXCayi4PBE1tj1 tool=Read
+#10 2026-11-14T21:18:46.129Z 2026-11-14T21:18:46.129Z tool_completed observed cli_stream driver=afece359be7524b1b tool_use=toolu_01CXuvcN6XnXCayi4PBE1tj1
+#11 2026-11-14T21:18:46.219Z 2026-11-14T21:18:46.219Z message_chunk observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=assistant
+#12 2026-11-14T21:18:46.335Z 2026-11-14T21:18:46.335Z tool_started observed cli_stream driver=a1c7aad2f3553f7f5 tool_use=toolu_01JzDDYn8trZ3u2vARN28wvn tool=Read
+#13 2026-11-14T21:18:46.370Z 2026-11-14T21:18:46.370Z tool_completed observed cli_stream driver=a1c7aad2f3553f7f5 tool_use=toolu_01JzDDYn8trZ3u2vARN28wvn
+#14 2026-11-14T21:18:46.794Z 2026-11-14T21:18:46.795Z message_chunk observed cli_stream driver=a1c7aad2f3553f7f5 role=assistant
+#15 2026-11-14T21:18:46.797Z 2026-11-14T21:18:46.797Z gap_detected unavailable cli_stream driver=afece359be7524b1b reason=reasoning_not_exposed
+#16 2026-11-14T21:18:46.797Z 2026-11-14T21:18:46.797Z message_chunk observed cli_stream driver=afece359be7524b1b role=assistant
+#17 2026-11-14T21:18:46.822Z 2026-11-14T21:18:46.822Z driver_stopped observed cli_stream driver=a1c7aad2f3553f7f5 status=completed corroborates
+#18 2026-11-14T21:18:46.822Z - driver_stopped observed cli_stream driver=a1c7aad2f3553f7f5 status=completed corroborates
+#19 2026-11-14T21:18:46.822Z - usage_reported observed cli_stream driver=a1c7aad2f3553f7f5 scope=driver
+#20 2026-11-14T21:18:46.823Z 2026-11-14T21:18:46.824Z driver_stopped observed cli_stream driver=afece359be7524b1b status=completed corroborates
+#21 2026-11-14T21:18:46.823Z - driver_stopped observed cli_stream driver=afece359be7524b1b status=completed corroborates
+#22 2026-11-14T21:18:46.823Z - usage_reported observed cli_stream driver=afece359be7524b1b scope=driver
+#23 2026-11-14T21:18:46.873Z - usage_reported observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba scope=attempt
+#24 2026-11-14T21:18:46.873Z - usage_reported observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba scope=attempt
+#25 2026-11-14T21:18:47.383Z 2026-11-14T21:18:47.383Z message_chunk observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=assistant
+#26 2026-11-14T21:18:47.414Z - usage_reported observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba scope=attempt
+#27 2026-11-14T21:18:48.057Z - driver_started correlated hook driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=lead corroborates
+#28 2026-11-14T21:18:48.057Z - task_delegated correlated hook driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba tool_use=toolu_017fPcAfP8kKoivQYnotHvMM tool=Agent subagent_type=reader-a corroborates
+#29 2026-11-14T21:18:48.057Z - driver_started correlated hook driver=afece359be7524b1b subagent_type=reader-a corroborates
+#30 2026-11-14T21:18:48.057Z - driver_stopped correlated hook driver=afece359be7524b1b tool_use=toolu_017fPcAfP8kKoivQYnotHvMM status=async_launched corroborates
+#31 2026-11-14T21:18:48.057Z - task_delegated correlated hook driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu tool=Agent subagent_type=reader-b corroborates
+#32 2026-11-14T21:18:48.057Z - driver_started correlated hook driver=a1c7aad2f3553f7f5 subagent_type=reader-b corroborates
+#33 2026-11-14T21:18:48.057Z - driver_stopped correlated hook driver=a1c7aad2f3553f7f5 tool_use=toolu_01DtL3cMUN18djnhhnWmVRnu status=async_launched corroborates
+#34 2026-11-14T21:18:48.057Z - tool_started correlated hook driver=afece359be7524b1b tool_use=toolu_01CXuvcN6XnXCayi4PBE1tj1 tool=Read corroborates
+#35 2026-11-14T21:18:48.057Z - tool_completed correlated hook driver=afece359be7524b1b tool_use=toolu_01CXuvcN6XnXCayi4PBE1tj1 tool=Read corroborates
+#36 2026-11-14T21:18:48.057Z - tool_started correlated hook driver=a1c7aad2f3553f7f5 tool_use=toolu_01JzDDYn8trZ3u2vARN28wvn tool=Read corroborates
+#37 2026-11-14T21:18:48.057Z - tool_completed correlated hook driver=a1c7aad2f3553f7f5 tool_use=toolu_01JzDDYn8trZ3u2vARN28wvn tool=Read corroborates
+#38 2026-11-14T21:18:48.057Z - driver_stopped correlated hook driver=a1c7aad2f3553f7f5 status=stopped corroborates
+#39 2026-11-14T21:18:48.057Z - driver_stopped correlated hook driver=afece359be7524b1b status=stopped corroborates
+#40 2026-11-14T21:18:48.057Z - driver_stopped observed busfactory_route_scheduler driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba status=process_exited
+#41 2026-11-14T21:18:48.057Z - attempt_completed observed busfactory_route_scheduler driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba status=completed reason=completed
 
 inspect ad2fb91a-964e-4b20-811b-f4dca1e293ba
-agent ad2fb91a-964e-4b20-811b-f4dca1e293ba
+driver ad2fb91a-964e-4b20-811b-f4dca1e293ba
   attempt 00000000-0000-0000-0000-000002820002
   role lead
   status process_exited
@@ -83,11 +83,11 @@ agent ad2fb91a-964e-4b20-811b-f4dca1e293ba
   prompt: not in the trace (a plan keeps prompt hashes; text only under payload retention)
   messages 2 observed
   messages: text not retained (a metadata-only trace; payloads are kept only when asked for)
-  usage: not reported for this agent (unknown)
+  usage: not reported for this driver (unknown)
   tools: none recorded
   permission events: none recorded
   evidence (open one with --event <sequence>):
-  #2 agent_started observed cli_stream native system/init parser claude-code-stream-json/1 raw sha256:91e1fd8729797475f42268e5c938b5bbbc7b47d20b13fd68e7d342b23d01b04b payload -
+  #2 driver_started observed cli_stream native system/init parser claude-code-stream-json/1 raw sha256:91e1fd8729797475f42268e5c938b5bbbc7b47d20b13fd68e7d342b23d01b04b payload -
   #3 task_delegated observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:605effbdd58a6f81133daf5300e51f20c3380cb9d1185b22305ca2ae10108bae payload -
   #6 task_delegated observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:5146e7f09474ff2987a221e2268a9d19f7eb8d9720d8e160a5a16e89450ee3e7 payload -
   #11 message_chunk observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:f7c99d77ca279d07f1948e28fedbbf8c3af20d2dbeab84fdfcdecaa549a9b85d payload -
@@ -95,14 +95,14 @@ agent ad2fb91a-964e-4b20-811b-f4dca1e293ba
   #24 usage_reported observed cli_stream native result parser claude-code-stream-json/1 raw sha256:3e37c60f54d1d77cdeab779ba71e921e2f65f14b4ffbd8f35400bf01305cf6ea payload -
   #25 message_chunk observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:2c0b3ee78dbcd8453ca6b6261544b9b03615ceff6bb3f469861351c8dcbae773 payload -
   #26 usage_reported observed cli_stream native result parser claude-code-stream-json/1 raw sha256:5838354014a357541e906df9e801496364e34d9c28ab70ff217667e428425812 payload -
-  #27 agent_started correlated hook native hook/SessionStart parser claude-code-stream-json/1 raw sha256:fff3f26dd0866c89568bcd11d441a3ac2ea76ea82a54b48504123d16807b217b payload - confirms #2
+  #27 driver_started correlated hook native hook/SessionStart parser claude-code-stream-json/1 raw sha256:fff3f26dd0866c89568bcd11d441a3ac2ea76ea82a54b48504123d16807b217b payload - confirms #2
   #28 task_delegated correlated hook native hook/PreToolUse parser claude-code-stream-json/1 raw sha256:4ee18f95dee59de9ebdbfe8b904df4967d8ea295b601fddf97211a59f8018736 payload - confirms #3
   #31 task_delegated correlated hook native hook/PreToolUse parser claude-code-stream-json/1 raw sha256:41a7f942261dfbd74f0b66c1246c871679f8e59f8a2b2f4ba16db303fabb240e payload - confirms #6
-  #40 agent_stopped observed busfactory_scheduler native - parser claude-code-stream-json/1 raw - payload -
-  #41 attempt_completed observed busfactory_scheduler native - parser claude-code-stream-json/1 raw - payload -
+  #40 driver_stopped observed busfactory_route_scheduler native - parser claude-code-stream-json/1 raw - payload -
+  #41 attempt_completed observed busfactory_route_scheduler native - parser claude-code-stream-json/1 raw - payload -
 
 inspect afece359be7524b1b
-agent afece359be7524b1b
+driver afece359be7524b1b
   attempt 00000000-0000-0000-0000-000002820002
   role reader-a
   status async_launched
@@ -119,23 +119,23 @@ agent afece359be7524b1b
   permission events: none recorded
   gap #15 reasoning_not_exposed (unavailable)
   evidence (open one with --event <sequence>):
-  #4 agent_started observed cli_stream native system/task_started parser claude-code-stream-json/1 raw sha256:8f1db04309bd1889512cbdec973f6c45f48d8a95ea6cacd90aa85d71277f3ae6 payload -
-  #5 agent_stopped observed cli_stream native user parser claude-code-stream-json/1 raw sha256:98a97960cd9800f7a7269f4a18bdeaeb70473687699087df9102129dcffa1708 payload -
+  #4 driver_started observed cli_stream native system/task_started parser claude-code-stream-json/1 raw sha256:8f1db04309bd1889512cbdec973f6c45f48d8a95ea6cacd90aa85d71277f3ae6 payload -
+  #5 driver_stopped observed cli_stream native user parser claude-code-stream-json/1 raw sha256:98a97960cd9800f7a7269f4a18bdeaeb70473687699087df9102129dcffa1708 payload -
   #9 tool_started observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:518e10339cec7427919405d3ece5547312a232c9d8e0eb26bed5cab0aa7284bc payload -
   #10 tool_completed observed cli_stream native user parser claude-code-stream-json/1 raw sha256:c18b139c3091da717346626823026d025b7b7109b4d5f8111a2a11895d934552 payload -
   #15 gap_detected unavailable cli_stream native assistant parser claude-code-stream-json/1 raw sha256:ae5fde54d59b4cf501caa2d3feec67851f6e43d1031a2ba2538064be483cd1bd payload -
   #16 message_chunk observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:a94b4eda1601274688fae7a69a1550819097cf2e230e9e8fda4bb5e089846128 payload -
-  #20 agent_stopped observed cli_stream native system/task_updated parser claude-code-stream-json/1 raw sha256:2119af36738854dd56923948c35e19b4114fbb5c44ea0f41a70104dd8e186055 payload - confirms #5
-  #21 agent_stopped observed cli_stream native system/task_notification parser claude-code-stream-json/1 raw sha256:d351be6f3bc1a0b6a684bb69a3798558e4109c352b9c70f6a252a14de61089d3 payload - confirms #5
+  #20 driver_stopped observed cli_stream native system/task_updated parser claude-code-stream-json/1 raw sha256:2119af36738854dd56923948c35e19b4114fbb5c44ea0f41a70104dd8e186055 payload - confirms #5
+  #21 driver_stopped observed cli_stream native system/task_notification parser claude-code-stream-json/1 raw sha256:d351be6f3bc1a0b6a684bb69a3798558e4109c352b9c70f6a252a14de61089d3 payload - confirms #5
   #22 usage_reported observed cli_stream native system/task_notification parser claude-code-stream-json/1 raw sha256:d351be6f3bc1a0b6a684bb69a3798558e4109c352b9c70f6a252a14de61089d3 payload -
-  #29 agent_started correlated hook native hook/SubagentStart parser claude-code-stream-json/1 raw sha256:130aa3113a403a63e7c8852ac09456599129192d75e2a4098a3c5d86a77ca7db payload - confirms #4
-  #30 agent_stopped correlated hook native hook/PostToolUse parser claude-code-stream-json/1 raw sha256:4c60b3252bfedb907836bf6abe602991937e36d35ae5dc2a1ae7c24a9753186a payload - confirms #5
+  #29 driver_started correlated hook native hook/SubagentStart parser claude-code-stream-json/1 raw sha256:130aa3113a403a63e7c8852ac09456599129192d75e2a4098a3c5d86a77ca7db payload - confirms #4
+  #30 driver_stopped correlated hook native hook/PostToolUse parser claude-code-stream-json/1 raw sha256:4c60b3252bfedb907836bf6abe602991937e36d35ae5dc2a1ae7c24a9753186a payload - confirms #5
   #34 tool_started correlated hook native hook/PreToolUse parser claude-code-stream-json/1 raw sha256:387d51ac102469cc9776745effd8eefd9407b4d339aa9b3b8d2b5c69e20c4b2d payload - confirms #9
   #35 tool_completed correlated hook native hook/PostToolUse parser claude-code-stream-json/1 raw sha256:e7affc39cdacf0db99d4e0174220e71cd98889db101e82915871058e7c2caf37 payload - confirms #10
-  #39 agent_stopped correlated hook native hook/SubagentStop parser claude-code-stream-json/1 raw sha256:bd6ea47436b9fc28ba181479b4de9c35831316fa5899604f49dc653a28509b2d payload - confirms #5
+  #39 driver_stopped correlated hook native hook/SubagentStop parser claude-code-stream-json/1 raw sha256:bd6ea47436b9fc28ba181479b4de9c35831316fa5899604f49dc653a28509b2d payload - confirms #5
 
 inspect a1c7aad2f3553f7f5
-agent a1c7aad2f3553f7f5
+driver a1c7aad2f3553f7f5
   attempt 00000000-0000-0000-0000-000002820002
   role reader-b
   status async_launched
@@ -151,24 +151,24 @@ agent a1c7aad2f3553f7f5
   tool toolu_01JzDDYn8trZ3u2vARN28wvn Read: completed  [observed 2, correlated 2]
   permission events: none recorded
   evidence (open one with --event <sequence>):
-  #7 agent_started observed cli_stream native system/task_started parser claude-code-stream-json/1 raw sha256:c24c2b7f4f0e82f76d12b5d5968105fe65f49862c124e370592ffe02a8914f47 payload -
-  #8 agent_stopped observed cli_stream native user parser claude-code-stream-json/1 raw sha256:22163133cb643f051e966d8ca043e9b3e438eec030a7def999fa649b34a800e8 payload -
+  #7 driver_started observed cli_stream native system/task_started parser claude-code-stream-json/1 raw sha256:c24c2b7f4f0e82f76d12b5d5968105fe65f49862c124e370592ffe02a8914f47 payload -
+  #8 driver_stopped observed cli_stream native user parser claude-code-stream-json/1 raw sha256:22163133cb643f051e966d8ca043e9b3e438eec030a7def999fa649b34a800e8 payload -
   #12 tool_started observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:00701616b2888a3be14a395618752f1c4b5fcb44d7775adda79ece542f582ce8 payload -
   #13 tool_completed observed cli_stream native user parser claude-code-stream-json/1 raw sha256:1db322d428bc1283546ca2ed271273812a7dc46b7519d42ec32dab5f4b4da40b payload -
   #14 message_chunk observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:0b826421437aacad138fe2f0bf67643923207877e79e5d8879da04c64cae20bf payload -
-  #17 agent_stopped observed cli_stream native system/task_updated parser claude-code-stream-json/1 raw sha256:00ac0eec9cd67b106dad9c7cd6e7cb26b348179f5a6f1fe6a9ed3373dc7011bb payload - confirms #8
-  #18 agent_stopped observed cli_stream native system/task_notification parser claude-code-stream-json/1 raw sha256:4a85838a758a835f136457877b0c41fff0e15328445bc580eb41e8330917488f payload - confirms #8
+  #17 driver_stopped observed cli_stream native system/task_updated parser claude-code-stream-json/1 raw sha256:00ac0eec9cd67b106dad9c7cd6e7cb26b348179f5a6f1fe6a9ed3373dc7011bb payload - confirms #8
+  #18 driver_stopped observed cli_stream native system/task_notification parser claude-code-stream-json/1 raw sha256:4a85838a758a835f136457877b0c41fff0e15328445bc580eb41e8330917488f payload - confirms #8
   #19 usage_reported observed cli_stream native system/task_notification parser claude-code-stream-json/1 raw sha256:4a85838a758a835f136457877b0c41fff0e15328445bc580eb41e8330917488f payload -
-  #32 agent_started correlated hook native hook/SubagentStart parser claude-code-stream-json/1 raw sha256:00bc084babb5acef9b171274a82acb4c6bcf1adc13790c40e0e68150825f580a payload - confirms #7
-  #33 agent_stopped correlated hook native hook/PostToolUse parser claude-code-stream-json/1 raw sha256:2e2e14d4a21fe19d1b8024374b1cd5538d8c2d22594faac3c630c23503075816 payload - confirms #8
+  #32 driver_started correlated hook native hook/SubagentStart parser claude-code-stream-json/1 raw sha256:00bc084babb5acef9b171274a82acb4c6bcf1adc13790c40e0e68150825f580a payload - confirms #7
+  #33 driver_stopped correlated hook native hook/PostToolUse parser claude-code-stream-json/1 raw sha256:2e2e14d4a21fe19d1b8024374b1cd5538d8c2d22594faac3c630c23503075816 payload - confirms #8
   #36 tool_started correlated hook native hook/PreToolUse parser claude-code-stream-json/1 raw sha256:eaf2a864f1aeed51f8800badb7783c18ee2a17edfc9fe403fe70e5f40b1b0bbb payload - confirms #12
   #37 tool_completed correlated hook native hook/PostToolUse parser claude-code-stream-json/1 raw sha256:0b9ba6e591d5fff2e1c46993809d5365a7fc56e19f854583072794e4bfd49a73 payload - confirms #13
-  #38 agent_stopped correlated hook native hook/SubagentStop parser claude-code-stream-json/1 raw sha256:bf7fe38705540b18726de97d51113a76e65d300913b3b14b42f39f8b0efa87da payload - confirms #8
+  #38 driver_stopped correlated hook native hook/SubagentStop parser claude-code-stream-json/1 raw sha256:bf7fe38705540b18726de97d51113a76e65d300913b3b14b42f39f8b0efa87da payload - confirms #8
 
 inspect toolu_01CXuvcN6XnXCayi4PBE1tj1
 tool toolu_01CXuvcN6XnXCayi4PBE1tj1 Read: completed  [observed 2, correlated 2]
   attempt 00000000-0000-0000-0000-000002820002
-  agent afece359be7524b1b
+  driver afece359be7524b1b
   elapsed 1.962 s (derived from busfactory's clock, first to last event)
   input and output: text not retained (a metadata-only trace; payloads are kept only when asked for)
   permission events: none recorded
@@ -181,7 +181,7 @@ tool toolu_01CXuvcN6XnXCayi4PBE1tj1 Read: completed  [observed 2, correlated 2]
 inspect toolu_01JzDDYn8trZ3u2vARN28wvn
 tool toolu_01JzDDYn8trZ3u2vARN28wvn Read: completed  [observed 2, correlated 2]
   attempt 00000000-0000-0000-0000-000002820002
-  agent a1c7aad2f3553f7f5
+  driver a1c7aad2f3553f7f5
   elapsed 1.722 s (derived from busfactory's clock, first to last event)
   input and output: text not retained (a metadata-only trace; payloads are kept only when asked for)
   permission events: none recorded

@@ -2,18 +2,18 @@
 //! Loading, merging and validating live in `load`.
 
 mod load;
-mod schedule;
+mod timetable;
 
 pub use load::{find_line, load, parse_file, save_control, ConfigFileError, Loaded};
-pub use schedule::{argv, crontab, env, launchd, systemd, Cron, Schedule};
+pub use timetable::{argv, crontab, env, launchd, systemd, Cron, Timetable};
 
 use std::collections::BTreeMap;
 
 use busfactory_provider::{AliasTable, RateLimits};
 use smol_str::SmolStr;
 
-use crate::agent::MemoryScope;
 use crate::credentials::{KeyRef, KEYCHAIN_SERVICE};
+use crate::driver::MemoryScope;
 use crate::ids::AccountName;
 use serde::{Deserialize, Serialize};
 
@@ -28,14 +28,14 @@ pub struct Config {
     /// file only, like `[[account]]`: a project must not be able to redirect a key.
     #[serde(rename = "provider")]
     pub providers: Vec<busfactory_provider::ProviderDef>,
-    pub agents: Agents,
+    pub drivers: Drivers,
     pub skills: Skills,
-    /// `[[schedule]]`: runs an outside scheduler starts; `busfactory schedule print` renders them (#391).
-    #[serde(rename = "schedule")]
-    pub schedules: Vec<Schedule>,
+    /// `[[timetable]]`: runs an outside route scheduler starts; `busfactory timetable print` renders them (#391).
+    #[serde(rename = "timetable")]
+    pub timetables: Vec<Timetable>,
     pub limits: Limits,
-    pub router: Router,
-    pub advisor: Advisor,
+    pub navigator: Navigator,
+    pub instructor: Instructor,
     pub continuity: Continuity,
     pub memory: Memory,
     pub tools: Tools,
@@ -58,7 +58,7 @@ pub struct Control {
     pub present: bool,
     pub attach: bool,
     pub permission: bool,
-    /// The most steps one attached session may declare it holds at once (#532); 16 without it.
+    /// The most stops one attached session may declare it holds at once (#532); 16 without it.
     pub attach_capacity_max: Option<usize>,
     /// What `/mcp allow <cap>` has on for every client from the start (docs/MCP.md).
     pub mcp_allow: Vec<String>,
@@ -69,18 +69,18 @@ pub struct Control {
 pub struct Defaults {
     pub account: Option<String>,
     pub model: Option<String>,
-    pub advisor_model: Option<String>,
-    pub router_model: Option<String>,
+    pub instructor_model: Option<String>,
+    pub navigator_model: Option<String>,
     pub swarm_model: Option<String>,
     pub permission_mode: String,
     pub effort: String,
-    /// Which failures move a run to the next account of `[[account]] fallback` (F9). `rate_limit`
+    /// Which failures move a shift to the next account of `[[account]] fallback` (F9). `rate_limit`
     /// is not in the default, because waiting usually wins.
     pub fallback_on: Vec<FallbackKind>,
 }
 
 /// The failures an account fallback can answer to (04 section 4.3). Only these four kinds can
-/// move a run; every other `ProviderErrorKind` ends it or retries in place as before.
+/// move a shift; every other `ProviderErrorKind` ends it or retries in place as before.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FallbackKind {
@@ -108,8 +108,8 @@ impl Default for Defaults {
         Self {
             account: None,
             model: None,
-            advisor_model: None,
-            router_model: None,
+            instructor_model: None,
+            navigator_model: None,
             swarm_model: None,
             permission_mode: "default".into(),
             effort: "high".into(),
@@ -146,7 +146,7 @@ pub struct Account {
     /// The Google Cloud project of a Vertex account; the `[[provider]]`'s is the default.
     pub project: Option<String>,
     /// The accounts to try, in order, when this one fails before the first token of a turn and
-    /// the failure is in `defaults.fallback_on`. Empty means the run stays put.
+    /// the failure is in `defaults.fallback_on`. Empty means the shift stays put.
     pub fallback: Vec<String>,
 }
 
@@ -178,15 +178,15 @@ pub struct Auth {
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Agents {
+pub struct Drivers {
     pub extra_dirs: Vec<String>,
     pub trusted_dirs: Vec<String>,
     pub reload_on_change: bool,
-    /// Add `(last 18 runs: 15 completed)` to each roster line the lead reads, from the index (H1.5).
+    /// Add `(last 18 shifts: 15 completed)` to each roster line the lead reads, from the index (H1.5).
     pub roster_stats: bool,
 }
 
-impl Default for Agents {
+impl Default for Drivers {
     fn default() -> Self {
         Self {
             extra_dirs: Vec::new(),
@@ -201,7 +201,7 @@ impl Default for Agents {
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Skills {
-    /// Relative to the project, like `agents.extra_dirs`.
+    /// Relative to the project, like `drivers.extra_dirs`.
     pub extra_dirs: Vec<String>,
 }
 
@@ -212,8 +212,8 @@ pub struct Limits {
     pub max_tokens_total: u64,
     pub max_cost_usd: f64,
     pub max_spawn_depth: u8,
-    pub max_concurrent_runs: u32,
-    pub max_runs_per_session: u32,
+    pub max_concurrent_shifts: u32,
+    pub max_shifts_per_session: u32,
     pub result_max_bytes: usize,
     pub transcript_result_max_bytes: usize,
     pub auto_compact_pct: u8,
@@ -226,8 +226,8 @@ impl Default for Limits {
             max_tokens_total: 2_000_000,
             max_cost_usd: 20.0,
             max_spawn_depth: 3,
-            max_concurrent_runs: 8,
-            max_runs_per_session: 500,
+            max_concurrent_shifts: 8,
+            max_shifts_per_session: 500,
             result_max_bytes: 32_768,
             transcript_result_max_bytes: 65_536,
             auto_compact_pct: 80,
@@ -237,33 +237,33 @@ impl Default for Limits {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Router {
+pub struct Navigator {
     pub enabled: bool,
     pub threshold: f64,
     pub max_per_turn: u32,
     pub label: String,
 }
 
-impl Default for Router {
+impl Default for Navigator {
     fn default() -> Self {
         Self {
             enabled: true,
             threshold: 0.85,
             max_per_turn: 10,
-            label: "ROUTER".into(),
+            label: "NAVIGATOR".into(),
         }
     }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Advisor {
+pub struct Instructor {
     pub enabled: bool,
     pub checkpoints: Vec<String>,
     pub packet_max_tokens: u64,
 }
 
-impl Default for Advisor {
+impl Default for Instructor {
     fn default() -> Self {
         Self {
             enabled: true,
@@ -281,11 +281,11 @@ impl Default for Advisor {
 #[serde(default)]
 pub struct Continuity {
     pub dir: String,
-    pub auto_handoff_on_compact: bool,
-    pub handoff_on_end: bool,
+    pub auto_transfer_on_compact: bool,
+    pub transfer_on_end: bool,
     pub extract_learnings: bool,
     pub ask_outcome: bool,
-    /// Where the session's topic comes from: "newest" (the most recently modified ledger) or
+    /// Where the session's topic comes from: "newest" (the most recently modified logbook) or
     /// "branch" (the git branch), Q10. `--topic` beats both.
     pub topic: String,
 }
@@ -294,8 +294,8 @@ impl Default for Continuity {
     fn default() -> Self {
         Self {
             dir: "thoughts".into(),
-            auto_handoff_on_compact: true,
-            handoff_on_end: true,
+            auto_transfer_on_compact: true,
+            transfer_on_end: true,
             extract_learnings: true,
             ask_outcome: true,
             topic: "newest".into(),
@@ -337,22 +337,22 @@ pub struct Tools {
     pub sandbox: SandboxKind,
     /// With a sandbox on: `false` cuts the network inside it.
     pub sandbox_network: bool,
-    /// `bash` commands that run on the devq pool and not on this machine, first match wins.
+    /// `bash` commands that run on the depot fleet and not on this machine, first match wins.
     /// Empty, the default, routes nothing.
-    pub devq_route: Vec<DevqRoute>,
-    /// Commands that stay here even when a route matches: what devq cannot run.
-    pub devq_local: Vec<String>,
+    pub depot_switchboard: Vec<DepotSwitchboard>,
+    /// Commands that stay here even when a switchboard rule matches: what depot cannot run.
+    pub depot_local: Vec<String>,
     /// How long a routed call waits, queueing included. It replaces `bash_timeout_secs`.
-    pub devq_timeout_secs: u32,
+    pub depot_timeout_secs: u32,
 }
 
-/// `[[tools.devq_route]]`.
+/// `[[tools.depot_switchboard]]`.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct DevqRoute {
+pub struct DepotSwitchboard {
     /// A `bash(...)` style glob over one simple command, such as `cargo test*`.
     #[serde(rename = "match")]
     pub pattern: String,
-    /// The devq resource profile the job asks for.
+    /// The depot resource profile the passenger asks for.
     pub profile: String,
     #[serde(default)]
     pub platform: Option<String>,
@@ -393,9 +393,9 @@ impl Default for Tools {
             deny_patterns: Vec::new(),
             sandbox: SandboxKind::None,
             sandbox_network: true,
-            devq_route: Vec::new(),
-            devq_local: Vec::new(),
-            devq_timeout_secs: 3600,
+            depot_switchboard: Vec::new(),
+            depot_local: Vec::new(),
+            depot_timeout_secs: 3600,
         }
     }
 }
@@ -437,7 +437,7 @@ pub struct Hook {
     pub timeout: Option<u32>,
     /// `type = "command"` (the default), `"prompt"` or `"http"`.
     #[serde(rename = "type")]
-    pub kind: crate::agent::HookKind,
+    pub kind: crate::driver::HookKind,
     /// What a `prompt` hook asks the model.
     pub prompt: Option<String>,
     /// Where an `http` hook POSTs.
@@ -446,8 +446,8 @@ pub struct Hook {
 
 impl Hook {
     /// The runnable form: the text that matters for the hook's kind. `Err` says what is missing.
-    pub fn spec(&self) -> Result<crate::agent::HookSpec, &'static str> {
-        use crate::agent::HookKind;
+    pub fn spec(&self) -> Result<crate::driver::HookSpec, &'static str> {
+        use crate::driver::HookKind;
         let text = match self.kind {
             HookKind::Command => Some(&self.command),
             HookKind::Prompt => self.prompt.as_ref(),
@@ -459,7 +459,7 @@ impl Hook {
             {
                 Err("an http hook needs an http:// or https:// url")
             }
-            (Some(t), _) => Ok(crate::agent::HookSpec {
+            (Some(t), _) => Ok(crate::driver::HookSpec {
                 matcher: self.matcher.clone(),
                 command: t.clone(),
                 timeout_secs: self.timeout,
@@ -618,8 +618,11 @@ impl Config {
                 format!("expected one of {}", EFFORTS.join(", ")),
             );
         }
-        if !(0.0..=1.0).contains(&self.router.threshold) {
-            bad("router.threshold", "expected a number from 0 to 1".into());
+        if !(0.0..=1.0).contains(&self.navigator.threshold) {
+            bad(
+                "navigator.threshold",
+                "expected a number from 0 to 1".into(),
+            );
         }
         if self.limits.auto_compact_pct == 0 || self.limits.auto_compact_pct > 100 {
             bad("limits.auto_compact_pct", "expected 1 to 100".into());
@@ -638,13 +641,23 @@ impl Config {
                 );
             }
         }
-        for (i, s) in self.schedules.iter().enumerate() {
-            for (field, why) in s.problems() {
-                bad(&format!("schedule.{i}.{field}"), why);
+        for text in &self.tools.allow {
+            if let Ok(p) = text.parse::<crate::driver::ToolPattern>() {
+                if !crate::driver::validate::tool_is_known(&p.tool) {
+                    bad(
+                        "tools.allow",
+                        format!("{text:.60}: `{}` is not a tool busfactory has", p.tool),
+                    );
+                }
             }
-            if self.schedules[..i].iter().any(|o| o.name == s.name) {
+        }
+        for (i, s) in self.timetables.iter().enumerate() {
+            for (field, why) in s.problems() {
+                bad(&format!("timetable.{i}.{field}"), why);
+            }
+            if self.timetables[..i].iter().any(|o| o.name == s.name) {
                 bad(
-                    &format!("schedule.{i}.name"),
+                    &format!("timetable.{i}.name"),
                     format!("{} is used twice", s.name),
                 );
             }
@@ -700,15 +713,15 @@ impl Config {
         }
         // A route that cannot work must stop the start, not leave its command running here.
         let glob = |text: &str| globset::Glob::new(text).map_err(|e| e.to_string());
-        for (i, r) in self.tools.devq_route.iter().enumerate() {
+        for (i, r) in self.tools.depot_switchboard.iter().enumerate() {
             if let Err(why) = glob(&r.pattern) {
-                bad(&format!("tools.devq_route.{i}.match"), why);
+                bad(&format!("tools.depot_switchboard.{i}.match"), why);
             }
             // The name goes onto a shell command line.
             let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
             if r.profile.is_empty() || r.profile.starts_with('-') || !r.profile.chars().all(plain) {
                 bad(
-                    &format!("tools.devq_route.{i}.profile"),
+                    &format!("tools.depot_switchboard.{i}.profile"),
                     "a profile name is letters, digits, `.`, `_` and `-`".into(),
                 );
             }
@@ -717,16 +730,16 @@ impl Config {
                 .is_some_and(|p| !["amd64", "arm64", "any"].contains(&p))
             {
                 bad(
-                    &format!("tools.devq_route.{i}.platform"),
+                    &format!("tools.depot_switchboard.{i}.platform"),
                     "expected amd64, arm64 or any".into(),
                 );
             }
         }
-        if let Some(why) = self.tools.devq_local.iter().find_map(|p| glob(p).err()) {
-            bad("tools.devq_local", why);
+        if let Some(why) = self.tools.depot_local.iter().find_map(|p| glob(p).err()) {
+            bad("tools.depot_local", why);
         }
-        if self.tools.devq_timeout_secs == 0 {
-            bad("tools.devq_timeout_secs", "must be at least 1".into());
+        if self.tools.depot_timeout_secs == 0 {
+            bad("tools.depot_timeout_secs", "must be at least 1".into());
         }
         let mut defined = std::collections::BTreeSet::new();
         for d in &self.providers {
@@ -859,8 +872,8 @@ mod tests {
         assert_eq!(c.limits.max_turns, 50);
         assert_eq!(c.limits.max_tokens_total, 2_000_000);
         assert_eq!(c.limits.result_max_bytes, 32768);
-        assert_eq!(c.router.threshold, 0.85);
-        assert_eq!(c.advisor.packet_max_tokens, 400_000);
+        assert_eq!(c.navigator.threshold, 0.85);
+        assert_eq!(c.instructor.packet_max_tokens, 400_000);
         assert_eq!(c.continuity.dir, "thoughts");
         assert_eq!(c.memory.recall_k, 5);
         assert_eq!(c.tools.bash_timeout_secs, 120);

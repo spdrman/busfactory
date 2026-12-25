@@ -1,6 +1,3 @@
-//! The README demo (`busfactory demo`, hidden): two plays draw the same frames, nothing personal
-//! shows in them, and the committed GIF is about ten seconds long.
-
 mod common;
 
 use busfactory_testkit::xdg_temp;
@@ -17,7 +14,6 @@ fn two_plays_give_the_same_text_frames() {
     let (a, b) = (xdg_temp(), xdg_temp());
     let (fa, fb) = (frames(a.path()), frames(b.path()));
     assert_eq!(fa.matches("\n=== t=").count() + 1, 100);
-    // Different homes, same frames: the demo reads nothing from the machine.
     assert_eq!(fa, fb);
 }
 
@@ -36,7 +32,6 @@ fn the_demo_output_holds_nothing_personal() {
     let home = xdg_temp();
     let mut all = frames(home.path());
     all.push_str(&String::from_utf8(busfactory(home.path(), &["demo"]).stdout).unwrap());
-    // The recording and its script are scanned too: they are what the frames come from.
     for f in [
         "../busfactory-tui/assets/demo/msgs.jsonl",
         "../../docs/media/demo/script.ron",
@@ -71,13 +66,11 @@ fn the_demo_output_holds_nothing_personal() {
         "key-shaped string: {:?}",
         keys.find(&all)
     );
-    // The only account in the demo is the built-in fake; no real provider is named.
     for real in ["anthropic", "openai", "kimi", "moonshot", "claude", "gpt-"] {
         assert!(!all.to_lowercase().contains(real), "{real}");
     }
 }
 
-/// Hundredths of a second per frame, read by walking the GIF blocks.
 fn gif_delays(b: &[u8]) -> Vec<u32> {
     assert!(b.starts_with(b"GIF8"));
     let mut i = 13;
@@ -117,12 +110,12 @@ fn gif_delays(b: &[u8]) -> Vec<u32> {
 }
 
 #[test]
-fn the_committed_gif_is_ten_seconds_and_small_and_the_readme_embeds_it() {
+fn the_committed_gif_is_twenty_seconds_and_small_and_the_readme_embeds_it() {
     let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
-    let gif = std::fs::read(format!("{root}/docs/media/busfactory-ui.gif")).unwrap();
+    let gif = std::fs::read(format!("{root}/docs/media/busfactory-depot.gif")).unwrap();
     let total = gif_delays(&gif).iter().sum::<u32>();
-    assert!((980..=1020).contains(&total), "{total} cs");
-    assert!(gif.len() < 5_000_000, "{} bytes", gif.len());
+    assert!((1900..=2100).contains(&total), "{total} cs");
+    assert!(gif.len() < 2_000_000, "{} bytes", gif.len());
     let readme = std::fs::read_to_string(format!("{root}/README.md")).unwrap();
-    assert!(readme.contains("![") && readme.contains("docs/media/busfactory-ui.gif"));
+    assert!(readme.contains("![") && readme.contains("docs/media/busfactory-depot.gif"));
 }

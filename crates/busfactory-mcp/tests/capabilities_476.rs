@@ -14,20 +14,20 @@ use std::time::Instant;
 
 use busfactory_core::mcp_caps::Policy;
 use busfactory_core::Redactor;
-use busfactory_devq_core::client::DevqClient;
-use busfactory_devq_core::config::DevqConfig;
-use busfactory_devq_core::fake_client::FakeClient;
-use busfactory_devq_core::snapshot::SnapshotManifest;
-use busfactory_mcp::{Caps, Devq, Server, SessionLink};
+use busfactory_depot_core::client::DepotClient;
+use busfactory_depot_core::config::DepotConfig;
+use busfactory_depot_core::fake_client::FakeClient;
+use busfactory_depot_core::luggage::LuggageManifest;
+use busfactory_mcp::{Caps, Depot, Server, SessionLink};
 use rmcp::model::{CallToolResult, Implementation};
 use rmcp::ErrorData;
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write), and the tool it lists.
 const CAPS: [(&str, Option<&str>); 14] = [
-    ("write", Some("workflow_create")),
+    ("write", Some("route_create")),
     ("gates", None),
-    ("run", Some("workflow_run")),
+    ("run", Some("route_run")),
     ("session-list", Some("session_list")),
     ("session-status", Some("session_status")),
     ("session-send", Some("session_send")),
@@ -37,8 +37,8 @@ const CAPS: [(&str, Option<&str>); 14] = [
     ("permission", Some("session_permission")),
     ("attach", Some("busfactory_attach")),
     ("present", Some("session_present")),
-    ("attach-run", Some("attached_workflow_run")),
-    ("devq-control", Some("devq_cancel")),
+    ("attach-run", Some("attached_route_run")),
+    ("depot-control", Some("depot_cancel")),
 ];
 
 /// The token the stand-in session gave every client it accepts.
@@ -89,7 +89,7 @@ impl SessionLink for Tui {
                 policy.report(
                     &strings(&request["base"]),
                     &strings(&request["tools"]),
-                    request["devq"] == true,
+                    request["depot"] == true,
                 );
                 Ok(policy.view(client, accepted))
             }
@@ -117,23 +117,23 @@ fn token_file() {
     });
 }
 
-/// A server that starts with nothing allowed, with a session that accepts its clients and a devq pool behind it.
+/// A server that starts with nothing allowed, with a session that accepts its clients and a depot fleet behind it.
 fn rig() -> (Server, Arc<Tui>, busfactory_testkit::Xdg) {
     token_file();
     let (server, home) = common::server(Caps::default(), Redactor::new());
-    let pool = Arc::new(FakeClient::default());
-    let staging = pool.clone();
+    let fleet = Arc::new(FakeClient::default());
+    let staging = fleet.clone();
     let tui = Arc::new(Tui {
         policy: Mutex::default(),
         asked: Mutex::default(),
     });
-    let server = server.with_session(tui.clone()).with_devq(Devq {
-        client: pool,
-        config: DevqConfig::default(),
+    let server = server.with_session(tui.clone()).with_depot(Depot {
+        client: fleet,
+        config: DepotConfig::default(),
         stage: Box::new(move |_root| {
             let pool = staging.clone();
             Box::pin(async move {
-                pool.stage(&SnapshotManifest::new(Vec::new()), Path::new("unused"))
+                pool.stage(&LuggageManifest::new(Vec::new()), Path::new("unused"))
                     .await
                     .map(|s| s.digest)
             })
@@ -234,7 +234,13 @@ fn j476_the_keyboard_turns_every_capability_on_and_off() {
 }
 
 /// The keyboard alone holds these: a client cannot switch them on, for itself or anyone.
-const KEYBOARD_ONLY: [&str; 5] = ["permission", "attach", "present", "attach-run", "devq-control"];
+const KEYBOARD_ONLY: [&str; 5] = [
+    "permission",
+    "attach",
+    "present",
+    "attach-run",
+    "depot-control",
+];
 
 fn client_caps() -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
     CAPS.into_iter()
@@ -372,7 +378,7 @@ fn j476_a_grant_is_the_clients_own_and_the_keyboard_can_take_it_back() {
 #[test]
 fn j476_what_the_server_reports_is_what_status_shows_and_what_tools_list_returns() {
     let (server, tui, _home) = rig();
-    for cap in ["write", "run", "session-status", "devq-control"] {
+    for cap in ["write", "run", "session-status", "depot-control"] {
         tui.keyboard(true, cap).unwrap();
     }
     let mut real = names_for(&server, "claude-code");
@@ -471,7 +477,7 @@ fn j476_a_clients_change_goes_to_the_session_with_its_name_and_token_and_is_audi
 }
 
 #[test]
-fn j476_devq_control_without_a_pool_says_what_is_missing() {
+fn j476_depot_control_without_a_pool_says_what_is_missing() {
     token_file();
     let (server, home) = common::server(Caps::default(), Redactor::new());
     let _ = home;
@@ -482,16 +488,16 @@ fn j476_devq_control_without_a_pool_says_what_is_missing() {
     let server = server.with_session(tui.clone());
     // The server tells the session it has no pool the first time it asks.
     server.tools_for("claude-code");
-    let said = tui.keyboard(true, "devq-control").unwrap_err();
+    let said = tui.keyboard(true, "depot-control").unwrap_err();
     assert!(
-        said.contains("--devq") && said.contains("token_file"),
+        said.contains("--depot") && said.contains("token_file"),
         "{said}"
     );
-    assert!(!global(&server).on("devq-control"));
+    assert!(!global(&server).on("depot-control"));
     let r = call(
         &server,
         "capability_allow",
-        json!({"capability": "devq-control"}),
+        json!({"capability": "depot-control"}),
     )
     .unwrap();
     assert_eq!(r.is_error, Some(true));
@@ -521,18 +527,18 @@ fn j476_every_command_capability_is_known_to_the_session() {
     let listed = call(&server, "capability_list", json!({})).unwrap();
     let text = format!("{listed:?}");
     for cap in [
-        "workflow-pack",
-        "workflow-install",
-        "workflow-diff",
-        "workflow-manifest",
-        "workflow-export",
-        "agent-new",
-        "agent-import",
+        "route-pack",
+        "route-install",
+        "route-diff",
+        "route-manifest",
+        "route-export",
+        "driver-new",
+        "driver-import",
         "config-init",
         "project-init",
-        "handoff-create",
-        "ledger-new",
-        "ledger-update",
+        "transfer-create",
+        "logbook-new",
+        "logbook-update",
         "memory-add",
         "memory-index",
         "skill-import",

@@ -1,0 +1,7 @@
+[
+    Text("# Plan\n1. Now I will list the files."), Stop(EndTurn),
+    Text("plan skips auth"), Stop(EndTurn),
+    NavigatorAnswer(choice: "ls", p: 0.95), Stop(EndTurn),
+    ToolCall(name: "ls", input: {"path": "."}), Stop(ToolUse),
+    Text("done"),
+]

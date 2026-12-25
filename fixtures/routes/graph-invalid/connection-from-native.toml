@@ -1,0 +1,27 @@
+# expect: connection 1: `from` is a native subagent (search); busfactory does not schedule those, its parent does
+[[stop]]
+id = "lead"
+driver = "general"
+runtime = "cli.claude"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "search"
+driver = "explore"
+runtime = "cli.claude"
+parent = "lead"
+mode = "native"
+prompt = "q"
+
+[[stop]]
+id = "after"
+driver = "plan"
+prompt = "r"
+
+[[connection]]
+from = "search"
+to = "after"
+
+[[connection]]
+from = "lead"
+to = "after"

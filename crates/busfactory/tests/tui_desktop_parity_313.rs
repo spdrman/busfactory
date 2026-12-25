@@ -56,7 +56,7 @@ fn graph(bridge: &mut Bridge, run: &str) -> GraphDelta {
 
 #[test]
 fn the_run_list_matches_the_fleet_the_tui_shows_313() {
-    let fleet = tui(RunsQuery::Fleet);
+    let fleet = tui(RunsQuery::All);
     let listed = runs(&mut Bridge::new(traces()));
     assert!(listed.len() >= 10, "{listed:?}");
     let rows: Vec<Vec<&str>> = fleet
@@ -70,7 +70,7 @@ fn the_run_list_matches_the_fleet_the_tui_shows_313() {
         assert_eq!(row[0], run.id, "{fleet}");
         assert_eq!(row[1].trim_end_matches('!'), run.state, "{}", run.id);
         assert_eq!(row[2], run.events.to_string(), "{}", run.id);
-        assert_eq!(row[3], run.agents.to_string(), "{}", run.id);
+        assert_eq!(row[3], run.drivers.to_string(), "{}", run.id);
         assert_eq!(row[4], run.tools.to_string(), "{}", run.id);
         let [o, c, i_, u] = run.edges;
         assert_eq!(row[5], format!("{o}/{c}/{i_}/{u}"), "{}", run.id);
@@ -99,7 +99,7 @@ fn every_graph_node_and_attempt_reads_the_same_in_the_tui_313() {
         let lines: Vec<&str> = text.lines().collect();
         for n in &delta.nodes {
             nodes += 1;
-            let head = format!("agent {} ", n.agent_id);
+            let head = format!("driver {} ", n.driver_id);
             let at = lines
                 .iter()
                 .position(|l| l.trim_start_matches([' ', '|']).starts_with(&head))
@@ -131,7 +131,7 @@ fn every_graph_node_and_attempt_reads_the_same_in_the_tui_313() {
                 }
             }
         }
-        assert_eq!(delta.agents as usize, delta.nodes.len(), "{}", run.id);
+        assert_eq!(delta.drivers as usize, delta.nodes.len(), "{}", run.id);
     }
     // The fixtures hold delegations, so a bridge that dropped them cannot pass by being empty.
     assert!(nodes > 10 && edges > 3, "{nodes} nodes, {edges} edges");

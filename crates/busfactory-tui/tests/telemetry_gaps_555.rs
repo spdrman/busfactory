@@ -23,7 +23,11 @@ impl Runner for Answers {
 }
 
 fn local(root: &std::path::Path) -> Host {
-    Host { name: "mac".into(), ssh: None, roots: vec![root.to_string_lossy().into_owned()] }
+    Host {
+        name: "mac".into(),
+        ssh: None,
+        roots: vec![root.to_string_lossy().into_owned()],
+    }
 }
 
 fn row(host: &str, path: &str, bytes: u64, session: Option<&str>) -> Row {
@@ -43,11 +47,21 @@ fn row(host: &str, path: &str, bytes: u64, session: Option<&str>) -> Row {
 }
 
 fn press(c: char) -> KeyEvent {
-    KeyEvent { code: KeyCode::Char(c), ctrl: false, alt: false, shift: false }
+    KeyEvent {
+        code: KeyCode::Char(c),
+        ctrl: false,
+        alt: false,
+        shift: false,
+    }
 }
 
 fn code(code: KeyCode) -> KeyEvent {
-    KeyEvent { code, ctrl: false, alt: false, shift: false }
+    KeyEvent {
+        code,
+        ctrl: false,
+        alt: false,
+        shift: false,
+    }
 }
 
 fn text(s: &TelemetryScreen, height: u16) -> String {
@@ -55,7 +69,11 @@ fn text(s: &TelemetryScreen, height: u16) -> String {
     let mut buf = Buffer::empty(area);
     render(&mut buf, area, s);
     (0..area.height)
-        .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect::<String>())
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().to_owned())
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -67,9 +85,22 @@ fn a_process_working_inside_a_row_is_the_session_that_made_it() {
     fs::create_dir_all(ws.join("a/sub")).unwrap();
     fs::create_dir_all(ws.join("b")).unwrap();
     fs::create_dir_all(ws.join("c")).unwrap();
-    let lsof = format!("p7\ncclaude\nn{}\np9\nn{}\n", ws.join("a/sub").display(), ws.join("c").display());
-    let runner = Answers(Box::new(move |_, s| Ok(if s.contains("lsof") { lsof.clone() } else { String::new() })));
-    let own = vec![("busfactory:1".to_owned(), ws.join("b").to_string_lossy().into_owned())];
+    let lsof = format!(
+        "p7\ncclaude\nn{}\np9\nn{}\n",
+        ws.join("a/sub").display(),
+        ws.join("c").display()
+    );
+    let runner = Answers(Box::new(move |_, s| {
+        Ok(if s.contains("lsof") {
+            lsof.clone()
+        } else {
+            String::new()
+        })
+    }));
+    let own = vec![(
+        "busfactory:1".to_owned(),
+        ws.join("b").to_string_lossy().into_owned(),
+    )];
     let rows = scan(&local(&ws), &runner, 0, &own).unwrap();
     let find = |n: &str| rows.iter().find(|r| r.path.ends_with(n)).unwrap();
     assert_eq!(find("/a").session.as_deref(), Some("claude:7"));
@@ -91,8 +122,14 @@ fn a_session_sitting_above_a_row_does_not_claim_it() {
 #[test]
 fn a_rescan_keeps_the_recorded_session_and_fills_a_missing_one() {
     let mut t = Telemetry::default();
-    t.scan(vec![row("mac", "/w/a", 1, Some("claude:7")), row("mac", "/w/b", 1, None)]);
-    t.scan(vec![row("mac", "/w/a", 2, Some("other:1")), row("mac", "/w/b", 2, Some("claude:8"))]);
+    t.scan(vec![
+        row("mac", "/w/a", 1, Some("claude:7")),
+        row("mac", "/w/b", 1, None),
+    ]);
+    t.scan(vec![
+        row("mac", "/w/a", 2, Some("other:1")),
+        row("mac", "/w/b", 2, Some("claude:8")),
+    ]);
     let get = |p: &str| t.rows.iter().find(|r| r.path == p).unwrap();
     assert_eq!(get("/w/a").session.as_deref(), Some("claude:7"));
     assert_eq!(get("/w/b").session.as_deref(), Some("claude:8"));
@@ -127,17 +164,29 @@ fn sync_drops_rows_that_left_the_disk_for_the_hosts_that_were_checked() {
         row("mac", "/w/stays", 1, None),
         row("nas", "/w/unchecked", 1, None),
     ]);
-    t.sync(&["mac".to_owned()], vec![row("mac", "/w/stays", 5, None), row("mac", "/w/new", 1, None)]);
+    t.sync(
+        &["mac".to_owned()],
+        vec![
+            row("mac", "/w/stays", 5, None),
+            row("mac", "/w/new", 1, None),
+        ],
+    );
     let mut paths: Vec<_> = t.rows.iter().map(|r| r.path.as_str()).collect();
     paths.sort();
     assert_eq!(paths, ["/w/new", "/w/stays", "/w/unchecked"]);
-    assert_eq!(t.rows.iter().find(|r| r.path == "/w/stays").unwrap().bytes, 5);
+    assert_eq!(
+        t.rows.iter().find(|r| r.path == "/w/stays").unwrap().bytes,
+        5
+    );
 }
 
 #[test]
 fn a_checked_host_with_nothing_left_loses_all_its_rows() {
     let mut t = Telemetry::default();
-    t.scan(vec![row("mac", "/w/a", 1, None), row("nas", "/w/b", 1, None)]);
+    t.scan(vec![
+        row("mac", "/w/a", 1, None),
+        row("nas", "/w/b", 1, None),
+    ]);
     t.sync(&["mac".to_owned()], Vec::new());
     assert_eq!(t.rows.len(), 1);
     assert_eq!(t.rows[0].host, "nas");
@@ -147,7 +196,11 @@ fn a_checked_host_with_nothing_left_loses_all_its_rows() {
 fn the_screen_drops_vanished_rows_on_a_rescan() {
     let mut s = TelemetryScreen::default();
     s.tick(NOW);
-    s.apply(Update::Scanned(vec![row("mac", "/w/a", 3, None), row("mac", "/w/b", 2, None), row("nas", "/w/c", 1, None)]));
+    s.apply(Update::Scanned(vec![
+        row("mac", "/w/a", 3, None),
+        row("mac", "/w/b", 2, None),
+        row("nas", "/w/c", 1, None),
+    ]));
     s.apply(Update::Scanned(vec![row("mac", "/w/a", 3, None)]));
     let mut paths: Vec<_> = s.t.rows.iter().map(|r| r.path.as_str()).collect();
     paths.sort();
@@ -175,7 +228,11 @@ async fn a_rescan_through_the_io_task_forgets_deleted_dirs_but_not_unreachable_h
     fs::create_dir_all(ws.join("b")).unwrap();
     let hosts = vec![
         local(&ws),
-        Host { name: "far".into(), ssh: Some("x@y".into()), roots: vec!["~/workspace".into()] },
+        Host {
+            name: "far".into(),
+            ssh: Some("x@y".into()),
+            roots: vec!["~/workspace".into()],
+        },
     ];
     let mut link = spawn(hosts, Arc::new(Mixed), Vec::new());
     let mut s = TelemetryScreen::default();
@@ -184,7 +241,10 @@ async fn a_rescan_through_the_io_task_forgets_deleted_dirs_but_not_unreachable_h
     for _ in 0..2 {
         link.send(Effect::Scan);
         loop {
-            let u = tokio::time::timeout(Duration::from_secs(10), link.updates.recv()).await.unwrap().unwrap();
+            let u = tokio::time::timeout(Duration::from_secs(10), link.updates.recv())
+                .await
+                .unwrap()
+                .unwrap();
             let failed = matches!(u, Update::Failed(_));
             s.apply(u);
             if failed {
@@ -195,7 +255,11 @@ async fn a_rescan_through_the_io_task_forgets_deleted_dirs_but_not_unreachable_h
             fs::remove_dir_all(ws.join("b")).unwrap();
         }
     }
-    let mut paths: Vec<_> = s.t.rows.iter().map(|r| r.path.rsplit('/').next().unwrap().to_owned()).collect();
+    let mut paths: Vec<_> =
+        s.t.rows
+            .iter()
+            .map(|r| r.path.rsplit('/').next().unwrap().to_owned())
+            .collect();
     paths.sort();
     assert_eq!(paths, ["a", "kept"]);
 }
@@ -203,7 +267,18 @@ async fn a_rescan_through_the_io_task_forgets_deleted_dirs_but_not_unreachable_h
 fn plan_screen(n: usize) -> TelemetryScreen {
     let mut s = TelemetryScreen::default();
     s.tick(NOW);
-    s.apply(Update::Scanned((0..n).map(|i| row("mac", &format!("/w/row{i:03}"), 1_000_000_000 - i as u64, None)).collect()));
+    s.apply(Update::Scanned(
+        (0..n)
+            .map(|i| {
+                row(
+                    "mac",
+                    &format!("/w/row{i:03}"),
+                    1_000_000_000 - i as u64,
+                    None,
+                )
+            })
+            .collect(),
+    ));
     s.key(press('d'));
     s
 }
@@ -270,7 +345,10 @@ fn a_retained_row_that_misses_one_scan_comes_back_retained_and_stays_out_of_the_
     t.scan(vec![box_row.clone(), row("mac", "/w/a", 1, None)]);
     t.set_retained(&[("mac".to_owned(), "keepme".to_owned())], true);
     t.sync(&["mac".to_owned()], vec![row("mac", "/w/a", 1, None)]);
-    t.sync(&["mac".to_owned()], vec![box_row, row("mac", "/w/a", 1, None)]);
+    t.sync(
+        &["mac".to_owned()],
+        vec![box_row, row("mac", "/w/a", 1, None)],
+    );
     let back = t.rows.iter().find(|r| r.path == "keepme").unwrap();
     assert!(back.retained);
     assert!(t.dry_run(NOW, true).iter().all(|p| p.path != "keepme"));
@@ -282,9 +360,18 @@ fn a_retained_row_stays_retained_on_screen_when_docker_drops_out_of_one_rescan()
     s.tick(NOW);
     let mut volume = row("mac", "keepvol", 9, None);
     volume.kind = Kind::DockerVolume;
-    s.apply(Update::Scanned(vec![volume.clone(), row("mac", "/w/a", 1, None)]));
+    s.apply(Update::Scanned(vec![
+        volume.clone(),
+        row("mac", "/w/a", 1, None),
+    ]));
     s.key(press(' '));
-    assert!(s.t.rows.iter().find(|r| r.path == "keepvol").unwrap().retained);
+    assert!(
+        s.t.rows
+            .iter()
+            .find(|r| r.path == "keepvol")
+            .unwrap()
+            .retained
+    );
     s.apply(Update::Scanned(vec![row("mac", "/w/a", 1, None)]));
     s.apply(Update::Scanned(vec![volume, row("mac", "/w/a", 1, None)]));
     s.key(press('d'));
@@ -295,9 +382,17 @@ fn a_retained_row_stays_retained_on_screen_when_docker_drops_out_of_one_rescan()
 
 #[test]
 fn a_remote_row_is_not_claimed_by_a_local_session_on_the_same_path() {
-    let far = Host { name: "far".into(), ssh: Some("x@y".into()), roots: vec!["/w".into()] };
+    let far = Host {
+        name: "far".into(),
+        ssh: Some("x@y".into()),
+        roots: vec!["/w".into()],
+    };
     let runner = Answers(Box::new(|_, s| {
-        Ok(if s.contains("ROOT=") { "ROOT=/w\na\t1\t0\t0\td\t-\n".to_owned() } else { String::new() })
+        Ok(if s.contains("ROOT=") {
+            "ROOT=/w\na\t1\t0\t0\td\t-\n".to_owned()
+        } else {
+            String::new()
+        })
     }));
     let own = vec![("busfactory:1".to_owned(), "/w/a".to_owned())];
     let rows = scan(&far, &runner, 0, &own).unwrap();

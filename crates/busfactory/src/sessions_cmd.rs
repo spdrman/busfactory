@@ -259,7 +259,7 @@ pub fn sessions(
             if cfg!(target_os = "linux") {
                 launch.helper = Some("/proc/self/exe".into());
             }
-            let run = attempt.workflow_run_id.to_string();
+            let run = attempt.journey_id.to_string();
             let dir = g.paths()?.state.join("traces").join(&run);
             let (mut store, _) = TraceStore::open(
                 &dir,

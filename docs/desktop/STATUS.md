@@ -12,7 +12,7 @@ unknown.
 
 | Area | Evidence |
 |---|---|
-| Workflow designer: open, edit, review the diff, save, import and export | `author-313` and `exit-gate-313` specs, `designer_309` |
+| Route designer: open, edit, review the diff, save, import and export | `author-313` and `exit-gate-313` specs, `designer_309` |
 | Start, watch, approve, cancel and reopen a run | `exit-gate-313`, and `exit_gate_313` in the real shell with a stand-in Codex CLI |
 | Live graph, timeline, transcript, metrics | specs of #310, #311 and #313; numbers in [PERF-316.md](PERF-316.md) |
 | Recorded replay and run comparison | `replay-313`, [D-314](../DECISIONS.md) |
@@ -43,7 +43,7 @@ The full list per feature is in [DEFERRED.md](../DEFERRED.md).
 ## Limits of what you are shown
 
 - **Trace visibility differs per provider.** A CLI reports what it chooses to. Events carry
-  `observed`, `correlated`, `inferred` or `unavailable`, and an agent or a thought the CLI never
+  `observed`, `correlated`, `inferred` or `unavailable`, and a driver or a thought the CLI never
   reported does not appear. Private reasoning is left out of what the app shows.
 - **Cost and usage are incomplete.** Numbers carry `reported`, `derived`, `estimated` or `unknown`.
   Many runs have no cost at all, and `unknown` is not zero. Don't use these numbers as a bill.

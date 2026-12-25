@@ -15,7 +15,7 @@ test("a recorded run is stepped back and forward, and compared with another", as
   await expect(where).toContainText(`event ${total - 1} of ${total}`);
   await replay.getByRole("button", { name: "Step forward" }).click();
   await expect(where).toContainText(`event ${total} of ${total}`);
-  await expect(replay.getByRole("table", { name: "Provenance" })).toContainText("no run-manifest.json");
+  await expect(replay.getByRole("table", { name: "Provenance" })).toContainText("no journey-manifest.json");
 
   await replay.getByRole("button", { name: "Compare", exact: true }).click();
   await replay.getByRole("combobox", { name: "Run A" }).selectOption("run-delegation");

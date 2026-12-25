@@ -128,7 +128,7 @@ fn runs_inspect_prints_the_graph_and_timeline_a_node_and_an_event() {
     for (args, says) in [
         (
             &["inspect", "11-foreground.hooks", "--node", "nobody"][..],
-            "has no agent, tool use or attempt nobody",
+            "has no driver, tool use or attempt nobody",
         ),
         (
             &["inspect", "11-foreground.hooks", "--event", "100000"][..],

@@ -18,8 +18,8 @@ wasm = ["busfactory-extension/wasm"]
 
 [dependencies]
 busfactory-core.workspace = true
-busfactory-devq.workspace = true
-busfactory-devq-core.workspace = true
+busfactory-depot.workspace = true
+busfactory-depot-core.workspace = true
 busfactory-extension = { path = "../busfactory-extension", version = "0.4.1", registry = "busfactory" }
 busfactory-graph.workspace = true
 busfactory-mcp.workspace = true

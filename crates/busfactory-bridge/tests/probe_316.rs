@@ -42,11 +42,11 @@ fn median(mut v: Vec<f64>) -> f64 {
 #[test]
 #[ignore = "timing probe, see docs/desktop/PERF-316.md"]
 fn probe_316() {
-    // (name, agents, events)
-    for (label, agents, events) in [("medium", 50, 10_000), ("large", 500, 100_000)] {
+    // (name, drivers, events)
+    for (label, drivers, events) in [("medium", 50, 10_000), ("large", 500, 100_000)] {
         let root = tempfile::tempdir().unwrap();
-        let calls = (events - 2 * agents) / 2;
-        let mut w = Writer::start(root.path(), "run-a", agents, calls);
+        let calls = (events - 2 * drivers) / 2;
+        let mut w = Writer::start(root.path(), "run-a", drivers, calls);
         let before = rss_mib();
         let mut out: Vec<(&str, f64)> = Vec::new();
         let mut largest = 0;
@@ -72,7 +72,7 @@ fn probe_316() {
         out.push(("held_mib", rss_mib().saturating_sub(before) as f64));
 
         let search = RowFilter {
-            search: "worker".into(),
+            search: "driver".into(),
             ..RowFilter::default()
         };
         let failures = RowFilter {
@@ -96,10 +96,10 @@ fn probe_316() {
                 .map(|_| rows("run-a", RowFilter::default()))
                 .collect(),
         );
-        // A different agent each time, as picking nodes does.
+        // A different driver each time, as picking nodes does.
         once(
-            "rows_of_agent",
-            (1..10).map(|i| rows("run-a", of_agent(i))).collect(),
+            "rows_of_driver",
+            (1..10).map(|i| rows("run-a", of_driver(i))).collect(),
         );
         // A different filter between, so every search starts over.
         once(
@@ -119,7 +119,7 @@ fn probe_316() {
             (0..9).map(|_| metrics("run-a", None)).collect(),
         );
         once(
-            "metrics_agent",
+            "metrics_driver",
             (1..10).map(|i| metrics("run-a", Some(i))).collect(),
         );
         let projection_free = Command::Events {
@@ -160,7 +160,7 @@ fn probe_316() {
         // Twenty recorded runs in the list, asked twice.
         let many = tempfile::tempdir().unwrap();
         for i in 0..20 {
-            Writer::start(many.path(), &format!("run-{i:02}"), agents.min(50), 2_000);
+            Writer::start(many.path(), &format!("run-{i:02}"), drivers.min(50), 2_000);
         }
         let mut list = Bridge::new(many.path());
         out.push(("list_20_runs_first", time(&mut list, Command::ListRuns).0));

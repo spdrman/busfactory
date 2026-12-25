@@ -22,7 +22,7 @@ pub fn apply(query: &RunsQuery, root: &Path) -> Vec<Msg> {
         Ok((name, rec))
     };
     let shown = match query {
-        RunsQuery::Fleet => Ok((
+        RunsQuery::All => Ok((
             "recorded runs".to_owned(),
             view::render_fleet(&view::fleet(root)),
         )),
@@ -39,7 +39,7 @@ pub fn apply(query: &RunsQuery, root: &Path) -> Vec<Msg> {
                 .map(|t| (format!("{name}: {}", view::clean(id, 60)), t))
                 .ok_or_else(|| {
                     format!(
-                        "run {name} has no agent, tool use or attempt {}",
+                        "run {name} has no driver, tool use or attempt {}",
                         view::clean(id, 160)
                     )
                 })

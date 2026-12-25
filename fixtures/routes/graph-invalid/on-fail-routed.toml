@@ -1,0 +1,15 @@
+# expect: stop 2: on_fail retries the stop before in a chain; with connections, write a connection back with max_iterations
+[[stop]]
+id = "a"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q"
+on_fail = "retry:1"
+
+[[connection]]
+from = "a"
+to = "b"

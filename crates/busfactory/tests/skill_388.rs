@@ -1,4 +1,4 @@
-//! H1.1 (#388): `busfactory skill list|show|validate|import` and what `agent validate` says about skills.
+//! H1.1 (#388): `busfactory skill list|show|validate|import` and what `driver validate` says about skills.
 
 mod common;
 
@@ -100,18 +100,18 @@ fn validate_fails_on_a_duplicate_across_scopes_and_passes_on_a_clean_set() {
 }
 
 #[test]
-fn agent_validate_fails_on_an_unresolved_skill_and_on_a_duplicate() {
+fn driver_validate_fails_on_an_unresolved_skill_and_on_a_duplicate() {
     let home = xdg_temp();
     let (project, user) = setup(home.path());
     skill(&project, "present", "Here", "b");
-    let agents = home.path().join("proj/.busfactory/agents");
-    fs::create_dir_all(&agents).unwrap();
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    fs::create_dir_all(&drivers).unwrap();
     fs::write(
-        agents.join("a.md"),
+        drivers.join("a.md"),
         "---\nname: a\ndescription: d\nmodel: inherit\nskills: [present, mispelled]\n---\nDo it.\n",
     )
     .unwrap();
-    let out = busfactory(home.path(), &["agent", "validate", "--json"]);
+    let out = busfactory(home.path(), &["driver", "validate", "--json"]);
     assert_eq!(out.status.code(), Some(12), "{}", stdout(&out));
     let text = stdout(&out);
     assert!(
@@ -124,18 +124,18 @@ fn agent_validate_fails_on_an_unresolved_skill_and_on_a_duplicate() {
     );
 
     fs::write(
-        agents.join("a.md"),
+        drivers.join("a.md"),
         "---\nname: a\ndescription: d\nmodel: inherit\nskills: [present]\n---\nDo it.\n",
     )
     .unwrap();
     assert_eq!(
-        busfactory(home.path(), &["agent", "validate"])
+        busfactory(home.path(), &["driver", "validate"])
             .status
             .code(),
         Some(0)
     );
     skill(&user, "present", "Also here", "b");
-    let dup = busfactory(home.path(), &["agent", "validate", "--json"]);
+    let dup = busfactory(home.path(), &["driver", "validate", "--json"]);
     assert_eq!(dup.status.code(), Some(12));
     assert!(stdout(&dup).contains("duplicate skill name"));
 }
@@ -159,7 +159,7 @@ fn import_copies_claude_skills_into_the_project() {
 }
 
 #[test]
-fn a_bare_skill_file_is_a_warning_and_agent_validate_still_exits_zero() {
+fn a_bare_skill_file_is_a_warning_and_driver_validate_still_exits_zero() {
     let home = xdg_temp();
     let (project, _) = setup(home.path());
     fs::create_dir_all(project.join("old")).unwrap();
@@ -168,14 +168,14 @@ fn a_bare_skill_file_is_a_warning_and_agent_validate_still_exits_zero() {
         "just instructions, no frontmatter",
     )
     .unwrap();
-    let agents = home.path().join("proj/.busfactory/agents");
-    fs::create_dir_all(&agents).unwrap();
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    fs::create_dir_all(&drivers).unwrap();
     fs::write(
-        agents.join("a.md"),
+        drivers.join("a.md"),
         "---\nname: a\ndescription: d\nmodel: inherit\nskills: [old]\n---\nDo it.\n",
     )
     .unwrap();
-    for args in [["agent", "validate"], ["skill", "validate"]] {
+    for args in [["driver", "validate"], ["skill", "validate"]] {
         let out = busfactory(home.path(), &args);
         assert_eq!(
             out.status.code(),

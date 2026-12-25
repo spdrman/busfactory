@@ -228,7 +228,7 @@ async fn the_extension_runs_a_documented_stream_through_the_sandbox_and_the_supe
     )
     .unwrap();
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: m.id.clone(),

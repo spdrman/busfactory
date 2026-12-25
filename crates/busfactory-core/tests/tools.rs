@@ -37,11 +37,11 @@ impl Ungated for ToolExecutor {
     }
 }
 
-fn def(allow: Option<&[&str]>, deny: &[&str]) -> AgentDef {
-    AgentDef {
+fn def(allow: Option<&[&str]>, deny: &[&str]) -> DriverDef {
+    DriverDef {
         name: "t".parse().unwrap(),
         description: String::new(),
-        role: Role::Worker,
+        role: Role::Driver,
         tools: ToolPolicy {
             allow: allow.map(|l| l.iter().map(|s| pat(s)).collect()),
             deny: deny.iter().map(|s| pat(s)).collect(),
@@ -61,7 +61,7 @@ fn def(allow: Option<&[&str]>, deny: &[&str]) -> AgentDef {
         omit_project_rules: false,
         color: None,
         checkpoints: vec![],
-        router: None,
+        navigator: None,
         initial_prompt: None,
         auto_compact_at: None,
         fallback: None,
@@ -100,7 +100,7 @@ fn eff(allow: &[&str]) -> EffectiveTools {
 
 fn cx(cwd: &Path) -> ToolCx {
     ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: cwd.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -164,7 +164,7 @@ fn is_denied(r: &Result<ToolOutput, ToolError>) -> bool {
 fn deny_beats_allow_and_roles_shape_the_list() {
     let e = effective_tools(
         &def(Some(&["read", "bash(git *)", "ls"]), &["bash"]),
-        Role::Worker,
+        Role::Driver,
         0,
         false,
         3,
@@ -173,7 +173,7 @@ fn deny_beats_allow_and_roles_shape_the_list() {
 
     let e = effective_tools(
         &def(Some(&["bash(git *)"]), &["bash(git push *)"]),
-        Role::Worker,
+        Role::Driver,
         0,
         false,
         3,
@@ -186,26 +186,26 @@ fn deny_beats_allow_and_roles_shape_the_list() {
     );
 
     let lead = effective_tools(&def(None, &[]), Role::Lead, 0, false, 3);
-    let worker = effective_tools(&def(None, &[]), Role::Worker, 0, false, 3);
+    let driver = effective_tools(&def(None, &[]), Role::Driver, 0, false, 3);
     assert!(names(&lead).contains(&"fork".into()));
-    assert!(!names(&worker).contains(&"fork".into()));
-    assert!(names(&worker).contains(&"delegate".into()));
+    assert!(!names(&driver).contains(&"fork".into()));
+    assert!(names(&driver).contains(&"assign_driver".into()));
 
-    let deep = effective_tools(&def(None, &[]), Role::Worker, 3, false, 3);
+    let deep = effective_tools(&def(None, &[]), Role::Driver, 3, false, 3);
     assert!(
-        !names(&deep).contains(&"delegate".into()),
+        !names(&deep).contains(&"assign_driver".into()),
         "no delegate at the depth limit"
     );
-    let shallow = effective_tools(&def(None, &[]), Role::Worker, 1, false, 1);
+    let shallow = effective_tools(&def(None, &[]), Role::Driver, 1, false, 1);
     assert!(
-        !names(&shallow).contains(&"delegate".into()),
+        !names(&shallow).contains(&"assign_driver".into()),
         "the limit is a setting"
     );
 
     // An allow-list cannot grant what the role lacks.
     let w = effective_tools(
         &def(Some(&["fork", "read"]), &[]),
-        Role::Worker,
+        Role::Driver,
         0,
         false,
         3,
@@ -214,7 +214,7 @@ fn deny_beats_allow_and_roles_shape_the_list() {
 }
 
 #[test]
-fn background_runs_lose_the_interactive_tools() {
+fn background_shifts_lose_the_interactive_tools() {
     let fg = effective_tools(&def(None, &[]), Role::Lead, 0, false, 3);
     let bg = effective_tools(&def(None, &[]), Role::Lead, 0, true, 3);
     for t in ["ask_user", "enter_plan_mode", "exit_plan_mode"] {
@@ -532,17 +532,17 @@ async fn cancelling_a_hanging_call_returns_within_100ms() {
     assert!(matches!(r, Err(ToolError::Cancelled)));
 }
 
-/// `workflow` is given time to stop its own step and journal the cancel (#313), longer than the 5 s a
+/// `route` is given time to stop its own step and journal the cancel (#313), longer than the 5 s a
 /// vendor CLI gets before it is killed. One that never answers is dropped before the 10 s a headless
 /// run waits, so a Ctrl-C cannot hang.
 #[tokio::test(start_paused = true)]
-async fn a_workflow_call_that_ignores_cancel_is_dropped_after_a_grace_period() {
-    let (ex, calls) = spy_executor("workflow", "", true);
+async fn a_route_call_that_ignores_cancel_is_dropped_after_a_grace_period() {
+    let (ex, calls) = spy_executor("route", "", true);
     let tmp = xdg_temp();
     let c = cx(tmp.path());
     let cancel = c.cancel.clone();
-    let e = eff(&["workflow"]);
-    let call = ex.call(&e, &c, "workflow", json!({"name": "x", "input": "y"}));
+    let e = eff(&["route"]);
+    let call = ex.call(&e, &c, "route", json!({"name": "x", "input": "y"}));
     tokio::pin!(call);
     tokio::select! {
         r = &mut call => panic!("should hang: {r:?}"),
@@ -556,6 +556,6 @@ async fn a_workflow_call_that_ignores_cancel_is_dropped_after_a_grace_period() {
     }
     let r = tokio::time::timeout(Duration::from_secs(3), call)
         .await
-        .expect("returned before a headless run gives up");
+        .expect("returned before a headless shift gives up");
     assert!(matches!(r, Err(ToolError::Cancelled)));
 }

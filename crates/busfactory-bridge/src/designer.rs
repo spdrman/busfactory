@@ -1,17 +1,17 @@
-//! The workflow designer's commands (#309). The UI sends a `Draft` and names a workflow by scope
+//! The route designer's commands (#309). The UI sends a `Draft` and names a route by scope
 //! and name; reading, validating, diffing and writing the file are all here, through the same code
-//! `busfactory workflow validate` and `plan` use. No path, process or network is reachable from a
+//! `busfactory route validate` and `plan` use. No path, process or network is reachable from a
 //! request, and what is written is byte for byte the text the diff was made from.
 
 use std::path::{Path, PathBuf};
 
-use busfactory_core::agent::def::model_str;
-use busfactory_core::agent::discover::{discover, Discovered};
 use busfactory_core::config;
+use busfactory_core::driver::def::model_str;
+use busfactory_core::driver::discover::{discover, Discovered};
 use busfactory_core::persist::fs::{create_private_dir, write_atomic};
-use busfactory_core::workflow::compile::{capability_problems, compile, content_hash};
-use busfactory_core::workflow::edit::{self, Draft};
-use busfactory_core::workflow::{self, bundle, Problem, Workflow};
+use busfactory_core::route::compile::{capability_problems, compile, content_hash};
+use busfactory_core::route::edit::{self, Draft};
+use busfactory_core::route::{self, bundle, Problem, Route};
 use busfactory_core::Redactor;
 use busfactory_trace::view::clean;
 use serde::{Deserialize, Serialize};
@@ -24,15 +24,15 @@ const DIFF_CELLS: usize = 4_000_000;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum WorkflowScope {
+pub enum RouteScope {
     Project,
     User,
 }
 
-/// A workflow by where it is and what it is called.
+/// A route by where it is and what it is called.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-pub struct WorkflowRef {
-    pub scope: WorkflowScope,
+pub struct RouteRef {
+    pub scope: RouteScope,
     pub name: String,
 }
 
@@ -41,30 +41,30 @@ pub struct WorkflowRef {
 pub enum DesignerCommand {
     List,
     Open {
-        from: WorkflowRef,
+        from: RouteRef,
     },
     /// What saving `draft` as `to` would write, and what the validator says about it. `from` is
-    /// the workflow the draft was opened from, whose comments it keeps.
+    /// the route the draft was opened from, whose comments it keeps.
     Check {
-        to: WorkflowRef,
-        from: Option<WorkflowRef>,
+        to: RouteRef,
+        from: Option<RouteRef>,
         draft: Draft,
     },
     /// Writes it. `expected` is `current` of the last check, so nothing else is overwritten. A
     /// save that would add or change a `gate` is refused: the page never writes a shell command.
     Save {
-        to: WorkflowRef,
-        from: Option<WorkflowRef>,
+        to: RouteRef,
+        from: Option<RouteRef>,
         draft: Draft,
         expected: Option<String>,
     },
-    /// Packs a saved workflow into a `.busfactory` bundle next to the workflows directory.
+    /// Packs a saved route into a `.busfactory` bundle next to the routes directory.
     Export {
-        from: WorkflowRef,
+        from: RouteRef,
     },
     /// Unpacks a bundle the person picked, never over a file that is there.
     Import {
-        scope: WorkflowScope,
+        scope: RouteScope,
         bytes: Vec<u8>,
     },
 }
@@ -76,8 +76,8 @@ pub struct DesignerRequest {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-pub struct WorkflowEntry {
-    pub at: WorkflowRef,
+pub struct RouteEntry {
+    pub at: RouteRef,
     /// The bundle's file name when it is in one.
     pub bundle: Option<String>,
     pub description: String,
@@ -85,27 +85,27 @@ pub struct WorkflowEntry {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-pub struct AgentChoice {
+pub struct DriverChoice {
     pub name: String,
     pub description: String,
-    /// The model a step gets when it sets none.
+    /// The model a stop gets when it sets none.
     pub model: String,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 pub struct FindingDto {
     /// 1-based; `None` is about the file as a whole.
-    pub step: Option<u32>,
+    pub stop: Option<u32>,
     pub field: Option<String>,
     pub message: String,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-pub struct PlannedStep {
+pub struct PlannedStop {
     pub key: String,
-    /// Why this step can be planned and not run today.
+    /// Why this stop can be planned and not run today.
     pub plan_only: Vec<String>,
-    /// Capabilities of this step that wait for a person's yes.
+    /// Capabilities of this stop that wait for a person's yes.
     pub approvals: Vec<String>,
 }
 
@@ -117,7 +117,7 @@ pub struct CheckDto {
     pub plan_only_because: Option<String>,
     pub notes: Vec<String>,
     /// Empty while the draft does not parse.
-    pub steps: Vec<PlannedStep>,
+    pub stops: Vec<PlannedStop>,
     pub plan_hash: Option<String>,
 }
 
@@ -139,8 +139,8 @@ pub struct DiffLine {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DesignerReply {
     Listing {
-        workflows: Vec<WorkflowEntry>,
-        agents: Vec<AgentChoice>,
+        routes: Vec<RouteEntry>,
+        drivers: Vec<DriverChoice>,
         /// The name of the project's folder; `None` when there is no project here.
         project: Option<String>,
     },
@@ -201,7 +201,7 @@ fn shown(s: &str) -> String {
 
 fn finding(p: Problem) -> FindingDto {
     FindingDto {
-        step: p.step.and_then(|n| u32::try_from(n).ok()),
+        stop: p.stop.and_then(|n| u32::try_from(n).ok()),
         field: p.field.map(|f| shown(&f)),
         message: shown(&p.message),
     }
@@ -262,7 +262,7 @@ fn diff(old: &str, new: &str) -> Vec<DiffLine> {
     out
 }
 
-/// The workflows of one project and one user.
+/// The routes of one project and one user.
 pub struct Designer {
     project: Option<PathBuf>,
     config: PathBuf,
@@ -350,17 +350,17 @@ impl Designer {
                 let (text, current) = self.next(to, from.as_ref(), draft)?;
                 if self.redactor.redact(&text) != text {
                     return Err(bad(
-                        "the workflow holds something that looks like a credential, so it is not written",
+                        "the route holds something that looks like a credential, so it is not written",
                     ));
                 }
                 let gates = new_gates(current.as_deref().unwrap_or(""), &text);
                 if !gates.is_empty() {
                     return Err(bad(format!(
-                        "not saved: a gate is a shell command that runs as you, so the designer does not add or change one ({}). Write it into the file by hand, or run busfactory workflow install <file> --allow gates",
+                        "not saved: a gate is a shell command that runs as you, so the designer does not add or change one ({}). Write it into the file by hand, or run busfactory route install <file> --allow gates",
                         gates.join("; ")
                     )));
                 }
-                let roster: Vec<_> = self.agents()?.agents.into_keys().collect();
+                let roster: Vec<_> = self.drivers()?.drivers.into_keys().collect();
                 let revision = edit::write(
                     &self.dir(to.scope)?,
                     &to.name,
@@ -369,11 +369,11 @@ impl Designer {
                     &roster,
                 )
                 .map_err(|e| match e {
-                    workflow::SaveError::Exists(_) => bad(format!(
-                        "a workflow called {} is already there: check again to see what saving replaces",
+                    route::SaveError::Exists(_) => bad(format!(
+                        "a route called {} is already there: check again to see what saving replaces",
                         to.name
                     )),
-                    workflow::SaveError::Invalid(problems) => bad(format!(
+                    route::SaveError::Invalid(problems) => bad(format!(
                         "not saved, the draft does not validate: {}",
                         problems
                             .iter()
@@ -390,20 +390,20 @@ impl Designer {
         }
     }
 
-    fn dir(&self, scope: WorkflowScope) -> Result<PathBuf, BridgeError> {
+    fn dir(&self, scope: RouteScope) -> Result<PathBuf, BridgeError> {
         match scope {
-            WorkflowScope::User => Ok(self.config.join("workflows")),
-            WorkflowScope::Project => self
+            RouteScope::User => Ok(self.config.join("routes")),
+            RouteScope::Project => self
                 .project
                 .as_deref()
-                .map(|p| busfactory_core::persist::paths::project_dir(p).join("workflows"))
+                .map(|p| busfactory_core::persist::paths::project_dir(p).join("routes"))
                 .ok_or_else(|| {
                     bad("there is no project here: start the app in a directory with .busfactory")
                 }),
         }
     }
 
-    fn agents(&self) -> Result<Discovered, BridgeError> {
+    fn drivers(&self) -> Result<Discovered, BridgeError> {
         let cwd = self.project.as_deref().unwrap_or(&self.config);
         let project = self
             .project
@@ -416,29 +416,29 @@ impl Designer {
         discover(
             None,
             cwd,
-            Some(&self.config.join("agents")),
-            &dirs(&config.agents.extra_dirs),
-            &dirs(&config.agents.trusted_dirs),
+            Some(&self.config.join("drivers")),
+            &dirs(&config.drivers.extra_dirs),
+            &dirs(&config.drivers.trusted_dirs),
         )
         .map_err(|e| io(e.to_string()))
     }
 
     fn list(&self) -> Result<DesignerReply, BridgeError> {
-        let mut workflows = Vec::new();
-        for scope in [WorkflowScope::Project, WorkflowScope::User] {
+        let mut routes = Vec::new();
+        for scope in [RouteScope::Project, RouteScope::User] {
             let Ok(dir) = self.dir(scope) else { continue };
-            let label = if scope == WorkflowScope::Project {
+            let label = if scope == RouteScope::Project {
                 "project"
             } else {
                 "user"
             };
-            for found in workflow::list_in(&dir, label) {
+            for found in route::list_in(&dir, label) {
                 let (description, error) = match &found.parsed {
                     Ok(w) => (w.description.clone(), None),
                     Err(e) => (String::new(), Some(e.to_string())),
                 };
-                workflows.push(WorkflowEntry {
-                    at: WorkflowRef {
+                routes.push(RouteEntry {
+                    at: RouteRef {
                         scope,
                         name: shown(&found.name),
                     },
@@ -452,19 +452,19 @@ impl Designer {
                 });
             }
         }
-        let agents = self
-            .agents()?
-            .agents
+        let drivers = self
+            .drivers()?
+            .drivers
             .into_iter()
-            .map(|(name, def)| AgentChoice {
+            .map(|(name, def)| DriverChoice {
                 name: name.to_string(),
                 description: shown(&def.description),
                 model: shown(model_str(&def.model)),
             })
             .collect();
         Ok(DesignerReply::Listing {
-            workflows,
-            agents,
+            routes,
+            drivers,
             project: self
                 .project
                 .as_deref()
@@ -473,21 +473,21 @@ impl Designer {
         })
     }
 
-    /// The text of a workflow, from its own file or the bundle it is in.
-    fn read(&self, at: &WorkflowRef) -> Result<String, BridgeError> {
-        if !workflow::valid_name(&at.name) {
-            return Err(bad(format!("{:?} is not a workflow name", at.name)));
+    /// The text of a route, from its own file or the bundle it is in.
+    fn read(&self, at: &RouteRef) -> Result<String, BridgeError> {
+        if !route::valid_name(&at.name) {
+            return Err(bad(format!("{:?} is not a route name", at.name)));
         }
         let dir = self.dir(at.scope)?;
         let loose =
             edit::current(&dir.join(format!("{}.toml", at.name))).map_err(|e| io(e.to_string()))?;
         let text = match loose {
             Some(text) => text,
-            None => workflow::list_in(&dir, "user")
+            None => route::list_in(&dir, "user")
                 .into_iter()
                 .find(|f| f.name == at.name)
                 .and_then(|f| f.text)
-                .ok_or_else(|| bad(format!("no workflow named {}", at.name)))?,
+                .ok_or_else(|| bad(format!("no route named {}", at.name)))?,
         };
         if self.redactor.redact(&text) != text {
             return Err(bad(format!(
@@ -501,13 +501,13 @@ impl Designer {
     /// The text saving would write, and the text of the file it would replace.
     fn next(
         &self,
-        to: &WorkflowRef,
-        from: Option<&WorkflowRef>,
+        to: &RouteRef,
+        from: Option<&RouteRef>,
         draft: &Draft,
     ) -> Result<(String, Option<String>), BridgeError> {
-        if !workflow::valid_name(&to.name) {
+        if !route::valid_name(&to.name) {
             return Err(bad(format!(
-                "{:?} is not a workflow name: lowercase letters, digits, - and _",
+                "{:?} is not a route name: lowercase letters, digits, - and _",
                 to.name
             )));
         }
@@ -520,22 +520,22 @@ impl Designer {
 
     /// What the validator and the compiler say. Nothing here is a second rule set.
     fn check(&self, name: &str, text: &str) -> Result<CheckDto, BridgeError> {
-        let agents = self.agents()?.agents;
-        let roster: Vec<_> = agents.keys().cloned().collect();
-        let found = workflow::validate(text, name, &roster);
+        let drivers = self.drivers()?.drivers;
+        let roster: Vec<_> = drivers.keys().cloned().collect();
+        let found = route::validate(text, name, &roster);
         let mut out = CheckDto {
             errors: found.errors.into_iter().map(finding).collect(),
             warnings: found.warnings.into_iter().map(finding).collect(),
             ..Default::default()
         };
-        let Ok(wf) = Workflow::parse(name, text) else {
+        let Ok(wf) = Route::parse(name, text) else {
             return Ok(out);
         };
-        let plan = compile(&wf, text, &agents, &self.redactor);
+        let plan = compile(&wf, text, &drivers, &self.redactor);
         let problems = match &plan {
             Ok(_) => capability_problems(
                 &wf,
-                &agents,
+                &drivers,
                 &busfactory_core::live_tools::LiveTools::default(),
             ),
             Err(problems) => problems.clone(),
@@ -555,17 +555,17 @@ impl Designer {
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect()
         };
-        out.steps = (0..wf.steps.len())
-            .map(|i| PlannedStep {
+        out.stops = (0..wf.stops.len())
+            .map(|i| PlannedStop {
                 key: wf.key(i).to_owned(),
                 plan_only: wf
-                    .plan_only_step(i)
+                    .plan_only_stop(i)
                     .into_iter()
                     .map(str::to_owned)
                     .collect(),
                 approvals: plan
                     .as_ref()
-                    .map(|p| words(&p["approvals"]["steps"][wf.key(i)]))
+                    .map(|p| words(&p["approvals"]["stops"][wf.key(i)]))
                     .unwrap_or_default(),
             })
             .collect();
@@ -576,9 +576,9 @@ impl Designer {
         Ok(out)
     }
 
-    fn export(&self, from: &WorkflowRef) -> Result<DesignerReply, BridgeError> {
+    fn export(&self, from: &RouteRef) -> Result<DesignerReply, BridgeError> {
         let text = self.read(from)?;
-        let wf = Workflow::parse(&from.name, &text).map_err(|e| bad(e.to_string()))?;
+        let wf = Route::parse(&from.name, &text).map_err(|e| bad(e.to_string()))?;
         let bytes = bundle::pack(
             &from.name,
             &wf.description,
@@ -594,22 +594,22 @@ impl Designer {
             .and_then(|()| write_atomic(&dir.join(&file), bytes))
             .map_err(|e| io(format!("{file}: {e}")))?;
         let base = match from.scope {
-            WorkflowScope::Project => ".busfactory",
-            WorkflowScope::User => "<config>",
+            RouteScope::Project => ".busfactory",
+            RouteScope::User => "<config>",
         };
         Ok(DesignerReply::Exported {
             file: format!("{base}/exports/{file}"),
         })
     }
 
-    fn import(&self, scope: WorkflowScope, bytes: &[u8]) -> Result<DesignerReply, BridgeError> {
+    fn import(&self, scope: RouteScope, bytes: &[u8]) -> Result<DesignerReply, BridgeError> {
         let dir = self.dir(scope)?;
-        let roster: Vec<_> = self.agents()?.agents.into_keys().collect();
+        let roster: Vec<_> = self.drivers()?.drivers.into_keys().collect();
         let written = bundle::install(
             bytes,
             &bundle::Install {
-                agents_dir: dir.with_file_name("agents"),
-                workflows_dir: dir,
+                drivers_dir: dir.with_file_name("drivers"),
+                routes_dir: dir,
                 roster: &roster,
                 force: false,
                 allow_gates: false,
@@ -628,11 +628,11 @@ impl Designer {
 }
 
 /// The gate commands of `new` that `old` does not have. Counted, so the same command on one more
-/// step is a new one too.
+/// stop is a new one too.
 fn new_gates(old: &str, new: &str) -> Vec<String> {
     let gates = |text: &str| -> Vec<String> {
         edit::open(text)
-            .map(|d| d.steps.into_iter().filter_map(|s| s.gate).collect())
+            .map(|d| d.stops.into_iter().filter_map(|s| s.gate).collect())
             .unwrap_or_default()
     };
     let mut had = gates(old);

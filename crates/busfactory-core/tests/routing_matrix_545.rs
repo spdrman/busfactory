@@ -1,56 +1,58 @@
 use std::collections::BTreeMap;
 
-use busfactory_core::agent::discover::discover;
-use busfactory_core::workflow::compile::{compile, plan_hash};
-use busfactory_core::workflow::durable::{peek, Input, Peek, Run};
-use busfactory_core::workflow::matrix::routing;
-use busfactory_core::workflow::sched::{Action, Outcome};
-use busfactory_core::workflow::Workflow;
+use busfactory_core::driver::discover::discover;
+use busfactory_core::route::compile::{compile, plan_hash};
+use busfactory_core::route::durable::{peek, Input, Peek, Run};
+use busfactory_core::route::matrix::routing;
+use busfactory_core::route::sched::{Action, Outcome};
+use busfactory_core::route::Route;
 use busfactory_core::Redactor;
 use serde_json::{json, Value};
 
-const FAN: &str = include_str!("../../../fixtures/workflows/routing/fan-545.toml");
+const FAN: &str = include_str!("../../../fixtures/routes/routing/fan-545.toml");
 
 fn plan() -> Value {
     let dir = tempfile::tempdir().unwrap();
-    let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
-    let wf = Workflow::parse("fan", FAN).unwrap();
-    let mut plan = compile(&wf, FAN, &agents, &Redactor::new()).unwrap();
+    let drivers = discover(None, dir.path(), None, &[], &[]).unwrap().drivers;
+    let wf = Route::parse("fan", FAN).unwrap();
+    let mut plan = compile(&wf, FAN, &drivers, &Redactor::new()).unwrap();
     let decisions = plan["jev"]["decisions"].as_array_mut().unwrap();
-    let l3 = decisions.iter_mut().find(|d| d["step"] == "l3").unwrap();
+    let l3 = decisions.iter_mut().find(|d| d["stop"] == "l3").unwrap();
     l3["request"]["candidates"] = json!(["cli.claude", "busfactory"]);
     plan["plan_hash"] = json!(plan_hash(&plan));
     plan
 }
 
-fn starts(run: &mut Run) -> Vec<String> {
-    let actions = run.apply(Input::Advance).unwrap();
+fn starts(shift: &mut Run) -> Vec<String> {
+    let actions = shift.apply(Input::Advance).unwrap();
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::Start { step, .. } => Some(step.clone()),
+            Action::Start { stop, .. } => Some(stop.clone()),
             Action::Stop { .. } => None,
         })
         .collect()
 }
 
-fn accounts(run: &mut Run, keys: &[&str]) {
+fn accounts(journey: &mut Run, keys: &[&str]) {
     for k in keys {
-        run.apply(Input::SetAccount {
-            step: (*k).into(),
-            provider: "anthropic".into(),
-            account: "main".into(),
-        })
-        .unwrap();
+        journey
+            .apply(Input::SetAccount {
+                stop: (*k).into(),
+                provider: "anthropic".into(),
+                account: "main".into(),
+            })
+            .unwrap();
     }
 }
 
-fn report(run: &mut Run, step: &str, outcome: Outcome) {
-    run.apply(Input::Report {
-        step: step.into(),
-        outcome,
-    })
-    .unwrap();
+fn report(journey: &mut Run, stop: &str, outcome: Outcome) {
+    journey
+        .apply(Input::Report {
+            stop: stop.into(),
+            outcome,
+        })
+        .unwrap();
 }
 
 fn done() -> Outcome {
@@ -59,29 +61,29 @@ fn done() -> Outcome {
     }
 }
 
-fn finished_run(root: &std::path::Path) -> (uuid::Uuid, Value) {
+fn finished_journey(root: &std::path::Path) -> (uuid::Uuid, Value) {
     let plan = plan();
-    let mut run = Run::create(root, &plan).unwrap();
-    accounts(&mut run, &["start", "l1", "l2", "l3", "join"]);
-    assert_eq!(starts(&mut run), ["start"]);
-    report(&mut run, "start", done());
-    let lanes = starts(&mut run);
+    let mut journey = Run::create(root, &plan).unwrap();
+    accounts(&mut journey, &["start", "l1", "l2", "l3", "join"]);
+    assert_eq!(starts(&mut journey), ["start"]);
+    report(&mut journey, "start", done());
+    let lanes = starts(&mut journey);
     assert_eq!(lanes.len(), 3, "{lanes:?}");
-    report(&mut run, "l1", done());
+    report(&mut journey, "l1", done());
     report(
-        &mut run,
+        &mut journey,
         "l2",
         Outcome::Failed {
             retryable: true,
             reason: "timeout".into(),
         },
     );
-    report(&mut run, "l3", done());
-    assert_eq!(starts(&mut run), ["l2"]);
-    report(&mut run, "l2", done());
-    assert_eq!(starts(&mut run), ["join"]);
-    report(&mut run, "join", done());
-    (run.run_id(), plan)
+    report(&mut journey, "l3", done());
+    assert_eq!(starts(&mut journey), ["l2"]);
+    report(&mut journey, "l2", done());
+    assert_eq!(starts(&mut journey), ["join"]);
+    report(&mut journey, "join", done());
+    (journey.journey_id(), plan)
 }
 
 fn on_one_clock(mut seen: Peek) -> Peek {
@@ -92,15 +94,18 @@ fn on_one_clock(mut seen: Peek) -> Peek {
 }
 
 #[test]
-fn a_fan_out_run_with_a_retry_and_a_routed_step_collapses_to_one_row_and_marks_both() {
+fn a_fan_out_run_with_a_retry_and_a_routed_stop_collapses_to_one_row_and_marks_both() {
     let root = tempfile::tempdir().unwrap();
-    let (id, plan) = finished_run(root.path());
+    let (id, plan) = finished_journey(root.path());
     let seen = on_one_clock(peek(root.path(), id).unwrap());
     let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[], &[]);
     let text = m.render(false).join("\n");
-    assert!(text.starts_with("routing matrix: fan (completed)"), "{text}");
     assert!(
-        text.contains("l1 to l3: 3 steps (3 rows, Ctrl+O opens)"),
+        text.starts_with("placement matrix: fan (completed)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("l1 to l3: 3 stops (3 rows, Ctrl+O opens)"),
         "{text}"
     );
     assert!(
@@ -111,18 +116,24 @@ fn a_fan_out_run_with_a_retry_and_a_routed_step_collapses_to_one_row_and_marks_b
         text.contains("explore · inherit · cli.claude: 1x, under 1s, ~ routed"),
         "{text}"
     );
-    assert!(text.contains("    tokens not reported, cost not reported"), "{text}");
-    assert!(!text.contains("tokens 0") && !text.contains("cost 0"), "{text}");
+    assert!(
+        text.contains("    tokens not reported, cost not reported"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("tokens 0") && !text.contains("cost 0"),
+        "{text}"
+    );
 }
 
 #[test]
 fn opening_the_fan_out_lists_each_lane_and_only_the_retried_one_has_a_rerun() {
     let root = tempfile::tempdir().unwrap();
-    let (id, plan) = finished_run(root.path());
+    let (id, plan) = finished_journey(root.path());
     let seen = on_one_clock(peek(root.path(), id).unwrap());
     let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[], &[]);
     let lines = m.render(true);
-    let at = |step: &str| lines.iter().position(|l| l == step).unwrap();
+    let at = |stop: &str| lines.iter().position(|l| l == stop).unwrap();
     assert!(lines[at("l2") + 1].contains("2x") && lines[at("l2") + 1].contains("1 rerun"));
     assert!(!lines[at("l1") + 1].contains("rerun"));
     assert!(lines[at("l3") + 1].contains("~ routed"));
@@ -130,14 +141,20 @@ fn opening_the_fan_out_lists_each_lane_and_only_the_retried_one_has_a_rerun() {
 }
 
 #[test]
-fn attached_steps_name_their_session_and_the_pool_strip_shows_what_is_in_use() {
+fn attached_stops_name_their_session_and_the_pool_strip_shows_what_is_in_use() {
     let root = tempfile::tempdir().unwrap();
-    let (id, plan) = finished_run(root.path());
+    let (id, plan) = finished_journey(root.path());
     let seen = on_one_clock(peek(root.path(), id).unwrap());
     let sessions = BTreeMap::from([("join".to_owned(), "claude-a".to_owned())]);
-    let pool = [json!({"name": "claude-a", "capacity": 4}), json!({"name": "claude-b", "capacity": 2})];
-    let queue = [json!({"step": "plan", "state": "running", "session": "claude-a"})];
+    let pool = [
+        json!({"name": "claude-a", "capacity": 4}),
+        json!({"name": "claude-b", "capacity": 2}),
+    ];
+    let queue = [json!({"stop": "plan", "state": "running", "session": "claude-a"})];
     let m = routing(&plan, &seen, &sessions, &pool, &queue, &[]);
     let text = m.render(true).join("\n");
-    assert!(text.contains("pool: claude-a 1/4 in use, claude-b 0/2 in use"), "{text}");
+    assert!(
+        text.contains("pool: claude-a 1/4 in use, claude-b 0/2 in use"),
+        "{text}"
+    );
 }

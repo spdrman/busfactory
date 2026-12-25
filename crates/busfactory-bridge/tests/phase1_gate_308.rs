@@ -4,10 +4,10 @@
 //! fixed seed, so every machine gets the same events:
 //!
 //! * small: the spike fixture as recorded (29 events, a lead and two native subagents).
-//! * medium: 10,000 events, 50 agents.
-//! * large: 100,000 events, 500 agents.
+//! * medium: 10,000 events, 50 drivers.
+//! * large: 100,000 events, 500 drivers.
 //!
-//! The smoke tests only count (agents, edges, tools, timeline rows, batches, a bounded batch size),
+//! The smoke tests only count (drivers, edges, tools, timeline rows, batches, a bounded batch size),
 //! so they are safe in CI. The timing probe is `#[ignore]` and prints one JSON line per dataset; it is
 //! never a gate. Run it through the bench queue, see docs/desktop/B1.5-phase1-gate.md.
 
@@ -34,13 +34,13 @@ fn recorded() -> Vec<TraceEvent> {
 }
 
 /// The shape of the spike trace (a lead delegating to children that each run tools, a hook
-/// confirming every child) scaled to `agents` agents and exactly `total` events. Origin, evidence
+/// confirming every child) scaled to `drivers` drivers and exactly `total` events. Origin, evidence
 /// level, source and data of each kind come from the recorded events, ids and counts are generated.
-fn dataset(agents: usize, total: usize) -> Vec<TraceEvent> {
-    assert!(agents >= 2);
+fn dataset(drivers: usize, total: usize) -> Vec<TraceEvent> {
+    assert!(drivers >= 2);
     let tpl = recorded();
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(308),
+        journey_id: Uuid::from_u128(308),
         attempt_id: Uuid::from_u128(309),
         parent_attempt_id: None,
         provider_extension: tpl[0].provider_extension.clone(),
@@ -68,43 +68,43 @@ fn dataset(agents: usize, total: usize) -> Vec<TraceEvent> {
         out.push(e);
         id
     };
-    let agent = |i: usize| {
+    let driver = |i: usize| {
         if i == 0 {
             "lead".to_owned()
         } else {
-            format!("agent-{i:04}")
+            format!("driver-{i:04}")
         }
     };
     push(
         EventKind::AttemptStarted,
-        Origin::BusfactoryScheduler,
+        Origin::BusfactoryRouteScheduler,
         &|_| {},
     );
-    push(EventKind::AgentStarted, Origin::CliStream, &|e| {
-        e.agent_id = Some("lead".into());
+    push(EventKind::DriverStarted, Origin::CliStream, &|e| {
+        e.driver_id = Some("lead".into());
         e.data = json!({ "role": "lead" });
     });
-    for i in 1..agents {
+    for i in 1..drivers {
         let tool = format!("deleg-{i:04}");
-        let (a, t) = (agent(i), tool.clone());
+        let (a, t) = (driver(i), tool.clone());
         push(EventKind::TaskDelegated, Origin::CliStream, &|e| {
-            e.agent_id = Some("lead".into());
+            e.driver_id = Some("lead".into());
             e.native.tool_use_id = Some(t.clone());
-            e.data = json!({ "subagent_type": format!("worker-{}", i % 8) });
+            e.data = json!({ "subagent_type": format!("driver-{}", i % 8) });
         });
-        let child = push(EventKind::AgentStarted, Origin::CliStream, &|e| {
-            e.agent_id = Some(a.clone());
-            e.parent_agent_id = Some("lead".into());
+        let child = push(EventKind::DriverStarted, Origin::CliStream, &|e| {
+            e.driver_id = Some(a.clone());
+            e.parent_driver_id = Some("lead".into());
             e.parent_tool_use_id = Some(tool.clone());
-            e.data = json!({ "role": format!("worker-{}", i % 8) });
+            e.data = json!({ "role": format!("driver-{}", i % 8) });
         });
-        push(EventKind::AgentStarted, Origin::Hook, &|e| {
-            e.agent_id = Some(agent(i));
+        push(EventKind::DriverStarted, Origin::Hook, &|e| {
+            e.driver_id = Some(driver(i));
             e.corroborates = Some(child);
         });
     }
-    let tail = agents; // one stop per child plus the attempt end
-    let fill = total - (2 + 3 * (agents - 1)) - tail;
+    let tail = drivers; // one stop per child plus the attempt end
+    let fill = total - (2 + 3 * (drivers - 1)) - tail;
     // xorshift64*: no dependency, the same numbers on every machine.
     let mut state = SEED;
     let mut below = |n: usize| -> usize {
@@ -114,15 +114,15 @@ fn dataset(agents: usize, total: usize) -> Vec<TraceEvent> {
         (state.wrapping_mul(0x2545_F491_4F6C_DD1D) % n.max(1) as u64) as usize
     };
     for k in 0..fill / 2 {
-        let (who, id) = (agent(below(agents)), format!("tool-{k:06}"));
+        let (who, id) = (driver(below(drivers)), format!("tool-{k:06}"));
         let name = ["Read", "Grep", "Edit", "Bash"][below(4)];
         push(EventKind::ToolStarted, Origin::CliStream, &|e| {
-            e.agent_id = Some(who.clone());
+            e.driver_id = Some(who.clone());
             e.native.tool_use_id = Some(id.clone());
             e.data = json!({ "tool": name });
         });
         push(EventKind::ToolCompleted, Origin::CliStream, &|e| {
-            e.agent_id = Some(who.clone());
+            e.driver_id = Some(who.clone());
             e.native.tool_use_id = Some(id.clone());
         });
     }
@@ -131,14 +131,14 @@ fn dataset(agents: usize, total: usize) -> Vec<TraceEvent> {
             e.data = json!({ "scope": "attempt", "metrics": [] });
         });
     }
-    for i in 1..agents {
-        push(EventKind::AgentStopped, Origin::CliStream, &|e| {
-            e.agent_id = Some(agent(i))
+    for i in 1..drivers {
+        push(EventKind::DriverStopped, Origin::CliStream, &|e| {
+            e.driver_id = Some(driver(i))
         });
     }
     push(
         EventKind::AttemptCompleted,
-        Origin::BusfactoryScheduler,
+        Origin::BusfactoryRouteScheduler,
         &|e| {
             e.data = json!({ "status": "completed" });
         },
@@ -180,13 +180,13 @@ fn batch(root: &Path, after: Option<String>) -> EventBatch {
     }
 }
 
-/// What the counts of `dataset(agents, total)` have to be.
-fn check_projection(events: &[TraceEvent], agents: usize, total: usize) {
-    let tools = (total - (1 + 1 + 3 * (agents - 1)) - agents) / 2;
+/// What the counts of `dataset(drivers, total)` have to be.
+fn check_projection(events: &[TraceEvent], drivers: usize, total: usize) {
+    let tools = (total - (1 + 1 + 3 * (drivers - 1)) - drivers) / 2;
     let p = project(events);
     assert_eq!(p.attempts.len(), 1);
-    assert_eq!(p.agents.len(), agents);
-    assert_eq!(p.edges.len(), agents - 1);
+    assert_eq!(p.drivers.len(), drivers);
+    assert_eq!(p.edges.len(), drivers - 1);
     assert!(
         p.edges.iter().all(|e| e.cross_checked),
         "every child is confirmed by its hook"
@@ -205,7 +205,7 @@ fn small_is_the_recorded_spike_trace() {
     let events = recorded();
     assert_eq!(events.len(), 29);
     let p = project(&events);
-    assert_eq!((p.agents.len(), p.edges.len(), p.tools.len()), (3, 2, 2));
+    assert_eq!((p.drivers.len(), p.edges.len(), p.tools.len()), (3, 2, 2));
     let root = tempfile::tempdir().unwrap();
     write_run(root.path(), &events);
     let Reply::Projection { projection } = ask(
@@ -216,7 +216,7 @@ fn small_is_the_recorded_spike_trace() {
     ) else {
         panic!("not a projection")
     };
-    assert_eq!(projection.agents.len(), 3);
+    assert_eq!(projection.drivers.len(), 3);
 }
 
 #[test]
@@ -229,11 +229,11 @@ fn the_datasets_are_the_same_events_on_every_run() {
     );
     // One event in the middle pins the generator's output to the seed, not just to itself.
     assert_eq!(a[5_000].kind, EventKind::ToolCompleted);
-    assert_eq!(a[5_000].agent_id.as_deref(), Some("agent-0043"));
+    assert_eq!(a[5_000].driver_id.as_deref(), Some("driver-0043"));
 }
 
 #[test]
-fn medium_has_10000_events_and_50_agents_and_streams_in_bounded_batches() {
+fn medium_has_10000_events_and_50_drivers_and_streams_in_bounded_batches() {
     let events = dataset(50, 10_000);
     check_projection(&events, 50, 10_000);
     let root = tempfile::tempdir().unwrap();
@@ -246,7 +246,7 @@ fn medium_has_10000_events_and_50_agents_and_streams_in_bounded_batches() {
     ) else {
         panic!("not a projection")
     };
-    assert_eq!(projection.agents.len(), 50);
+    assert_eq!(projection.drivers.len(), 50);
     // The cursor walk is a count check: 10,000 events over 20 calls, never more than MAX_BATCH in one.
     let (mut after, mut seen, mut calls) = (None, 0usize, 0usize);
     loop {
@@ -263,7 +263,7 @@ fn medium_has_10000_events_and_50_agents_and_streams_in_bounded_batches() {
 }
 
 #[test]
-fn large_has_100000_events_and_500_agents() {
+fn large_has_100000_events_and_500_drivers() {
     check_projection(&dataset(500, 100_000), 500, 100_000);
 }
 
@@ -282,8 +282,8 @@ fn timing_probe() {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         (v[0], v[v.len() / 2])
     };
-    for (name, agents, total) in [("medium", 50, 10_000), ("large", 500, 100_000)] {
-        let events = dataset(agents, total);
+    for (name, drivers, total) in [("medium", 50, 10_000), ("large", 500, 100_000)] {
+        let events = dataset(drivers, total);
         let root = tempfile::tempdir().unwrap();
         write_run(root.path(), &events);
         let file_bytes = fs::metadata(root.path().join("run-a/events.jsonl"))
@@ -359,7 +359,7 @@ fn timing_probe() {
         println!(
             "{}",
             json!({
-                "dataset": name, "agents": agents, "events": total, "seed": SEED,
+                "dataset": name, "drivers": drivers, "events": total, "seed": SEED,
                 "events_jsonl_bytes": file_bytes,
                 "bridge_projection": { "min_ms": pmin, "median_ms": pmed, "reply_bytes": projection_bytes },
                 "project_in_memory": { "min_ms": omin, "median_ms": omed },

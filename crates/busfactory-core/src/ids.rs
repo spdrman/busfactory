@@ -49,27 +49,27 @@ macro_rules! ulid_id {
 }
 
 ulid_id!(
-    /// One run of an agent.
-    RunId
+    /// One shift of a driver.
+    ShiftId
 );
 ulid_id!(SessionId);
 ulid_id!(PermissionId);
 
-/// Monotonic per session, matches the "forks" counter.
+/// Monotonic per session, matches the "junctions" counter.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-pub struct ForkId(pub u64);
+pub struct JunctionId(pub u64);
 
 /// `[a-z0-9][a-z0-9_-]{0,63}` (01 section 1.1). The `:` ban follows from the character set and
 /// matters because names end up inside graph node keys.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize)]
-pub struct AgentName(SmolStr);
+pub struct DriverName(SmolStr);
 
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error)]
-#[error("invalid agent name {0:?}: want [a-z0-9][a-z0-9_-]{{0,63}}")]
-pub struct InvalidAgentName(pub String);
+#[error("invalid driver name {0:?}: want [a-z0-9][a-z0-9_-]{{0,63}}")]
+pub struct InvalidDriverName(pub String);
 
-impl AgentName {
-    pub fn new(name: &str) -> Result<Self, InvalidAgentName> {
+impl DriverName {
+    pub fn new(name: &str) -> Result<Self, InvalidDriverName> {
         let mut chars = name.chars();
         let first_ok = chars
             .next()
@@ -79,7 +79,7 @@ impl AgentName {
         if first_ok && rest_ok && name.len() <= 64 {
             Ok(Self(name.into()))
         } else {
-            Err(InvalidAgentName(name.chars().take(80).collect()))
+            Err(InvalidDriverName(name.chars().take(80).collect()))
         }
     }
 
@@ -88,20 +88,20 @@ impl AgentName {
     }
 }
 
-impl fmt::Display for AgentName {
+impl fmt::Display for DriverName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-impl FromStr for AgentName {
-    type Err = InvalidAgentName;
+impl FromStr for DriverName {
+    type Err = InvalidDriverName;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::new(s)
     }
 }
 
-impl<'de> Deserialize<'de> for AgentName {
+impl<'de> Deserialize<'de> for DriverName {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
         Self::new(&s).map_err(serde::de::Error::custom)

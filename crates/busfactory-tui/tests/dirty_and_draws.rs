@@ -3,7 +3,7 @@ use busfactory_core::state::ANIMATING;
 use busfactory_core::*;
 use busfactory_graph::mini::MiniGraph;
 use busfactory_graph::{Graph, Value};
-use busfactory_testkit::tui::{poke, replay_app, run_id};
+use busfactory_testkit::tui::{poke, replay_app, shift_id};
 use busfactory_tui::view::{DIRTY, WIDGETS};
 use busfactory_tui::{Theme, Ui};
 use ratatui::backend::TestBackend;
@@ -36,7 +36,7 @@ fn the_view_nodes_are_registered() {
     for node in [
         "view:lead_box",
         "view:cards",
-        "view:fork_layer",
+        "view:junction_layer",
         "view:status_bar",
         "view:dirty",
     ] {
@@ -54,14 +54,14 @@ fn dirty_names_the_widgets_a_commit_changed() {
         dirty(&app)
     );
 
-    app.step(Msg::RouterAnswered {
-        fork: ForkId(1400),
-        question: RouterQuestion {
+    app.step(Msg::NavigatorAnswered {
+        junction: JunctionId(1400),
+        question: NavigatorQuestion {
             kind: "which_tool".into(),
             context: String::new(),
             choices: Vec::new(),
         },
-        answer: RouterAnswer {
+        answer: NavigatorAnswer {
             choice: String::new(),
             p: 0.5,
             verdict: Verdict::Split,
@@ -71,10 +71,10 @@ fn dirty_names_the_widgets_a_commit_changed() {
     })
     .unwrap();
     let d = dirty(&app);
-    assert!(d.contains(&"fork_layer".to_owned()), "{d:?}");
+    assert!(d.contains(&"junction_layer".to_owned()), "{d:?}");
     assert!(
         d.contains(&"status_bar".to_owned()),
-        "the fork count is in the status bar: {d:?}"
+        "the junction count is in the status bar: {d:?}"
     );
     assert!(!d.contains(&"cards".to_owned()), "{d:?}");
 }
@@ -152,7 +152,7 @@ fn animating_clears_when_the_last_run_stops() {
     for seq in 1..=3 {
         poke(
             &mut app,
-            &format!("model:run:{}:status", run_id(seq)),
+            &format!("model:shift:{}:status", shift_id(seq)),
             Value::Str("completed".into()),
         );
     }

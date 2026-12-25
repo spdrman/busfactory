@@ -42,7 +42,7 @@ fn result(variant: &str, pass: usize, revision: &str) -> EvaluationResult {
         suite_version: 1,
         case_id: "case-1".into(),
         variant: variant.into(),
-        workflow_run_ids: vec![],
+        journey_ids: vec![],
         context: RunContext {
             repository_revision: revision.into(),
             extension_version: "1.0.0".into(),
@@ -69,9 +69,9 @@ fn result(variant: &str, pass: usize, revision: &str) -> EvaluationResult {
     }
 }
 
-/// The workflow run id of a spike recording.
-fn run_id(name: &str) -> uuid::Uuid {
-    Recorded::load(&traces().join(name)).unwrap().events[0].workflow_run_id
+/// The route run id of a spike recording.
+fn shift_id(name: &str) -> uuid::Uuid {
+    Recorded::load(&traces().join(name)).unwrap().events[0].journey_id
 }
 
 #[test]
@@ -133,8 +133,8 @@ fn runs_compare_reads_evaluation_results_and_shows_which_variant_passed_more() {
     let dir = tempfile::tempdir().unwrap();
     let (pa, pb) = (dir.path().join("a.json"), dir.path().join("b.json"));
     let (mut ra, mut rb) = (result("a", 2, "abc"), result("b", 5, "abc"));
-    ra.workflow_run_ids = vec![run_id("06-basic")];
-    rb.workflow_run_ids = vec![run_id("07-deleg")];
+    ra.journey_ids = vec![shift_id("06-basic")];
+    rb.journey_ids = vec![shift_id("07-deleg")];
     fs::write(&pa, serde_json::to_vec(&ra).unwrap()).unwrap();
     fs::write(&pb, serde_json::to_vec(&rb).unwrap()).unwrap();
     let mut c = command(home.path());
@@ -193,17 +193,17 @@ fn runs_repro_separates_replay_from_rerun() {
 fn runs_inspect_node_json_is_the_typed_inspector() {
     let home = busfactory_testkit::xdg_temp();
     let rec = Recorded::load(&traces().join("07-deleg")).unwrap();
-    let agent = busfactory_trace::project(&rec.events).agents[0]
-        .agent_id
+    let driver = busfactory_trace::project(&rec.events).drivers[0]
+        .driver_id
         .clone();
     let o = runs(
         home.path(),
         true,
-        &["inspect", "07-deleg", "--node", &agent],
+        &["inspect", "07-deleg", "--node", &driver],
     );
     assert!(o.status.success(), "{}", stderr(&o));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["node"], agent.as_str());
+    assert_eq!(v["node"], driver.as_str());
     assert!(
         v["prompt"]["gap"].is_string() || v["prompt"]["value"].is_object(),
         "{v}"
@@ -214,9 +214,9 @@ fn runs_inspect_node_json_is_the_typed_inspector() {
     let o = runs(
         home.path(),
         false,
-        &["inspect", "07-deleg", "--node", &agent],
+        &["inspect", "07-deleg", "--node", &driver],
     );
-    assert!(out(&o).starts_with("agent "), "{}", out(&o));
+    assert!(out(&o).starts_with("driver "), "{}", out(&o));
     let o = runs(
         home.path(),
         true,
@@ -241,16 +241,16 @@ fn runs_compare_refuses_a_result_of_another_run_or_another_version() {
     // Names no run, then names another run.
     for ids in [vec![], vec![uuid::Uuid::from_u128(7)]] {
         let mut r = result("a", 1, "abc");
-        r.workflow_run_ids = ids;
+        r.journey_ids = ids;
         fs::write(&p, serde_json::to_vec(&r).unwrap()).unwrap();
         let o = run(&p);
         assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
         assert!(o.stdout.is_empty());
-        assert!(stderr(&o).contains("workflow_run_ids"), "{}", stderr(&o));
+        assert!(stderr(&o).contains("journey_ids"), "{}", stderr(&o));
     }
     // The right run, a version this build does not read.
     let mut r = result("a", 1, "abc");
-    r.workflow_run_ids = vec![run_id("06-basic")];
+    r.journey_ids = vec![shift_id("06-basic")];
     r.result_version = RESULT_VERSION + 98;
     fs::write(&p, serde_json::to_vec(&r).unwrap()).unwrap();
     let o = run(&p);
@@ -269,15 +269,15 @@ fn runs_inspect_json_writes_no_bidi_or_c1_character_from_a_hostile_usage_metric(
         .replace("task_notification.usage", "tn\\u202e\\u009busage");
     fs::write(run.join("events.jsonl"), events).unwrap();
     let rec = Recorded::load(&run).unwrap();
-    // The child whose usage the trace reports at agent scope.
-    let agent = "a1d31999c4945865c";
+    // The child whose usage the trace reports at driver scope.
+    let driver = "a1d31999c4945865c";
     assert!(rec
         .events
         .iter()
-        .any(|e| e.agent_id.as_deref() == Some(agent)));
+        .any(|e| e.driver_id.as_deref() == Some(driver)));
     let mut c = command(home.path());
     c.env("PATH", "").args([
-        "--json", "runs", "inspect", "hostile", "--node", agent, "--root",
+        "--json", "runs", "inspect", "hostile", "--node", driver, "--root",
     ]);
     c.arg(root.path());
     let o = c.output().unwrap();

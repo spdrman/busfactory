@@ -1,0 +1,5 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "busfactory transfer list/show --json",
+  "type": "object"
+}

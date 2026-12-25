@@ -1,4 +1,4 @@
-//! G8: the permission modal for a workflow write by the author. It shows the one-line summary
+//! G8: the permission modal for a route write by the author. It shows the one-line summary
 //! the gate made, and it does not offer "always": the button is not drawn, and the key does
 //! nothing.
 
@@ -6,7 +6,7 @@ mod common;
 
 use busfactory_core::*;
 use busfactory_testkit::assert_frame;
-use busfactory_testkit::tui::run_id;
+use busfactory_testkit::tui::shift_id;
 use busfactory_tui::hit::HitId;
 use busfactory_tui::Theme;
 use common::*;
@@ -16,12 +16,12 @@ fn write_ask() -> Rig {
     app.step(Msg::PermissionNeeded {
         request: PermissionRequest {
             id: PermissionId::new(),
-            agent: "workflow-author".parse().unwrap(),
-            run: run_id(1),
+            driver: "route-author".parse().unwrap(),
+            shift: shift_id(1),
             call: call_id(7),
-            tool: "mcp__busfactory-write__workflow_create".into(),
+            tool: "mcp__busfactory-write__route_create".into(),
             summary:
-                "mcp__busfactory-write__workflow_create: create review (project), 4 steps, no gate"
+                "mcp__busfactory-write__route_create: create review (project), 4 stops, no gate"
                     .into(),
         },
     })
@@ -35,7 +35,7 @@ fn the_modal_summarises_the_write_and_hides_always() {
     assert_eq!(modal(&r).as_deref(), Some("permission"));
     let text = r.text();
     assert!(
-        text.contains("create review (project), 4 steps, no gate"),
+        text.contains("create review (project), 4 stops, no gate"),
         "{text}"
     );
     assert!(

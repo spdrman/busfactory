@@ -1,4 +1,4 @@
-//! The confirmation step (E12, #107) at the level of its decisions: the form, the verdict on an
+//! The confirmation stop (E12, #107) at the level of its decisions: the form, the verdict on an
 //! answer, and the `requestState` of the `2026-07-28` path. The protocol-level scenarios (a client
 //! with and without `elicitation`, both revisions) are `crates/busfactory/tests/mcp_confirm.rs`.
 //!
@@ -52,12 +52,7 @@ fn confirm_never_skips_it() {
         ..ConfirmConfig::default()
     });
     let args = json!({ "name": "ship" });
-    for tool in [
-        "workflow_create",
-        "workflow_update",
-        "workflow_run",
-        "agent_run",
-    ] {
+    for tool in ["route_create", "route_update", "route_run", "driver_run"] {
         assert!(server.confirmation_form(tool, &args).is_none(), "{tool}");
         assert!(
             server.confirmation_ask(tool, &args, None).is_none(),
@@ -70,11 +65,11 @@ fn confirm_never_skips_it() {
 fn only_the_three_tools_with_a_name_get_a_form_and_the_name_is_pinned() {
     let (server, _home) = server(ConfirmConfig::default());
     for tool in [
-        "workflow_list",
-        "workflow_validate",
-        "run_status",
-        "run_cancel",
-        "workflow_get",
+        "route_list",
+        "route_validate",
+        "execution_status",
+        "execution_cancel",
+        "route_get",
     ] {
         assert!(
             server
@@ -85,17 +80,17 @@ fn only_the_three_tools_with_a_name_get_a_form_and_the_name_is_pinned() {
     }
     // No name to retype: the tool refuses the call on its own.
     assert!(server
-        .confirmation_form("workflow_create", &json!({}))
+        .confirmation_form("route_create", &json!({}))
         .is_none());
     assert!(server
-        .confirmation_form("workflow_create", &json!({ "name": "" }))
+        .confirmation_form("route_create", &json!({ "name": "" }))
         .is_none());
     assert!(server
-        .confirmation_form("workflow_create", &json!({ "name": 7 }))
+        .confirmation_form("route_create", &json!({ "name": 7 }))
         .is_none());
 
     let form = server
-        .confirmation_form("workflow_create", &json!({ "name": "ship" }))
+        .confirmation_form("route_create", &json!({ "name": "ship" }))
         .expect("a form");
     let schema = properties(&form);
     assert_eq!(schema["required"], json!(["name"]));
@@ -111,7 +106,7 @@ fn only_the_three_tools_with_a_name_get_a_form_and_the_name_is_pinned() {
 fn a_run_form_has_the_cost_field_only_under_a_cap() {
     let (uncapped, _h) = server(ConfirmConfig::default());
     let form = uncapped
-        .confirmation_form("workflow_run", &json!({ "name": "ship" }))
+        .confirmation_form("route_run", &json!({ "name": "ship" }))
         .unwrap();
     assert!(properties(&form)["properties"]
         .get("max_cost_usd")
@@ -123,7 +118,7 @@ fn a_run_form_has_the_cost_field_only_under_a_cap() {
     });
     let schema = properties(
         &capped
-            .confirmation_form("workflow_run", &json!({ "name": "ship" }))
+            .confirmation_form("route_run", &json!({ "name": "ship" }))
             .unwrap(),
     );
     assert_eq!(schema["properties"]["max_cost_usd"]["type"], "number");
@@ -131,7 +126,7 @@ fn a_run_form_has_the_cost_field_only_under_a_cap() {
     assert_eq!(schema["required"], json!(["name", "max_cost_usd"]));
     // A create under the same cap is still just the name.
     let create = capped
-        .confirmation_form("workflow_create", &json!({ "name": "ship" }))
+        .confirmation_form("route_create", &json!({ "name": "ship" }))
         .unwrap();
     assert!(properties(&create)["properties"]
         .get("max_cost_usd")
@@ -148,7 +143,7 @@ fn only_accept_with_the_exact_name_goes_on() {
     let accept = |c: Value| answer(ElicitationAction::Accept, Some(c));
 
     assert!(server
-        .confirmation_check("workflow_create", &args, &accept(json!({ "name": "ship" })))
+        .confirmation_check("route_create", &args, &accept(json!({ "name": "ship" })))
         .is_ok());
     for wrong in [
         json!({ "name": "Ship" }),
@@ -157,13 +152,13 @@ fn only_accept_with_the_exact_name_goes_on() {
         json!({}),
     ] {
         let e = server
-            .confirmation_check("workflow_create", &args, &accept(wrong.clone()))
+            .confirmation_check("route_create", &args, &accept(wrong.clone()))
             .unwrap_err();
-        assert!(e.contains("not the workflow's name"), "{wrong}: {e}");
+        assert!(e.contains("not the route's name"), "{wrong}: {e}");
     }
     assert!(server
         .confirmation_check(
-            "workflow_create",
+            "route_create",
             &args,
             &answer(ElicitationAction::Accept, None)
         )
@@ -171,14 +166,14 @@ fn only_accept_with_the_exact_name_goes_on() {
 
     let declined = server
         .confirmation_check(
-            "workflow_create",
+            "route_create",
             &args,
             &answer(ElicitationAction::Decline, None),
         )
         .unwrap_err();
     let cancelled = server
         .confirmation_check(
-            "workflow_create",
+            "route_create",
             &args,
             &answer(ElicitationAction::Cancel, None),
         )
@@ -189,7 +184,7 @@ fn only_accept_with_the_exact_name_goes_on() {
     // A run also needs a cost under the cap.
     assert!(server
         .confirmation_check(
-            "workflow_run",
+            "route_run",
             &args,
             &accept(json!({ "name": "ship", "max_cost_usd": 2.5 }))
         )
@@ -201,7 +196,7 @@ fn only_accept_with_the_exact_name_goes_on() {
     ] {
         assert!(
             server
-                .confirmation_check("workflow_run", &args, &accept(bad.clone()))
+                .confirmation_check("route_run", &args, &accept(bad.clone()))
                 .is_err(),
             "{bad}"
         );
@@ -213,7 +208,7 @@ fn a_valid_state_and_answer_complete_the_retry_once() {
     let (server, _home) = server(ConfirmConfig::default());
     let (args, who) = (json!({ "name": "ship", "scope": "project" }), client("c1"));
     let asked = server
-        .confirmation_ask("workflow_create", &args, Some(&who))
+        .confirmation_ask("route_create", &args, Some(&who))
         .expect("first leg");
     let ask = serde_json::to_value(&asked).unwrap();
     assert_eq!(ask["resultType"], "input_required");
@@ -227,11 +222,11 @@ fn a_valid_state_and_answer_complete_the_retry_once() {
     ));
     let state = state_of(&asked);
     assert!(server
-        .confirmation_resume("workflow_create", &args, Some(&who), &state, Some(&yes))
+        .confirmation_resume("route_create", &args, Some(&who), &state, Some(&yes))
         .is_ok());
     // The same state and answer again is a replay.
     assert!(server
-        .confirmation_resume("workflow_create", &args, Some(&who), &state, Some(&yes))
+        .confirmation_resume("route_create", &args, Some(&who), &state, Some(&yes))
         .is_err());
 }
 
@@ -246,7 +241,7 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
     let fresh = || {
         state_of(
             &server
-                .confirmation_ask("workflow_create", &args, Some(&who))
+                .confirmation_ask("route_create", &args, Some(&who))
                 .unwrap(),
         )
     };
@@ -264,20 +259,14 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
         let edited = String::from_utf8(edited).unwrap();
         if edited != good {
             refused(
-                server.confirmation_resume(
-                    "workflow_create",
-                    &args,
-                    Some(&who),
-                    &edited,
-                    Some(&yes),
-                ),
+                server.confirmation_resume("route_create", &args, Some(&who), &edited, Some(&yes)),
                 "edited",
             );
         }
     }
     refused(
         server.confirmation_resume(
-            "workflow_create",
+            "route_create",
             &args,
             Some(&who),
             "rs1.not.a.state",
@@ -286,18 +275,18 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
         "garbage",
     );
     refused(
-        server.confirmation_resume("workflow_create", &args, Some(&who), "", Some(&yes)),
+        server.confirmation_resume("route_create", &args, Some(&who), "", Some(&yes)),
         "empty",
     );
 
     // Foreign: another tool, other arguments, another client, another process.
     refused(
-        server.confirmation_resume("workflow_update", &args, Some(&who), &fresh(), Some(&yes)),
+        server.confirmation_resume("route_update", &args, Some(&who), &fresh(), Some(&yes)),
         "other tool",
     );
     refused(
         server.confirmation_resume(
-            "workflow_create",
+            "route_create",
             &json!({ "name": "ship", "scope": "user" }),
             Some(&who),
             &fresh(),
@@ -307,7 +296,7 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
     );
     refused(
         server.confirmation_resume(
-            "workflow_create",
+            "route_create",
             &args,
             Some(&client("c2")),
             &fresh(),
@@ -316,24 +305,24 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
         "other client",
     );
     refused(
-        server.confirmation_resume("workflow_create", &args, None, &fresh(), Some(&yes)),
+        server.confirmation_resume("route_create", &args, None, &fresh(), Some(&yes)),
         "no client",
     );
     let (other, _h) = common::server(Caps::default(), Redactor::new());
     refused(
-        other.confirmation_resume("workflow_create", &args, Some(&who), &fresh(), Some(&yes)),
+        other.confirmation_resume("route_create", &args, Some(&who), &fresh(), Some(&yes)),
         "other process",
     );
 
     // Reordered keys are the same call.
     let reordered = json!({ "scope": "project", "name": "ship" });
     let a = server
-        .confirmation_ask("workflow_create", &reordered, Some(&who))
+        .confirmation_ask("route_create", &reordered, Some(&who))
         .unwrap();
     let swapped: Value = serde_json::from_str(r#"{"name":"ship","scope":"project"}"#).unwrap();
     assert!(server
         .confirmation_resume(
-            "workflow_create",
+            "route_create",
             &swapped,
             Some(&who),
             &state_of(&a),
@@ -345,12 +334,12 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
     let (short, _h) = server_with_ttl(Duration::from_millis(1));
     let old = state_of(
         &short
-            .confirmation_ask("workflow_create", &args, Some(&who))
+            .confirmation_ask("route_create", &args, Some(&who))
             .unwrap(),
     );
     std::thread::sleep(Duration::from_millis(60));
     refused(
-        short.confirmation_resume("workflow_create", &args, Some(&who), &old, Some(&yes)),
+        short.confirmation_resume("route_create", &args, Some(&who), &old, Some(&yes)),
         "expired",
     );
 
@@ -358,13 +347,13 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
     // spends the state, so the right answer afterwards does not revive it.
     let s = fresh();
     assert!(server
-        .confirmation_resume("workflow_create", &args, Some(&who), &s, None)
+        .confirmation_resume("route_create", &args, Some(&who), &s, None)
         .is_err());
     assert!(server
-        .confirmation_resume("workflow_create", &args, Some(&who), &s, Some(&yes))
+        .confirmation_resume("route_create", &args, Some(&who), &s, Some(&yes))
         .is_err());
 
-    // Nothing was written anywhere: the project and the user's workflow directories are empty.
+    // Nothing was written anywhere: the project and the user's route directories are empty.
     assert!(!home.path().join("proj/.busfactory").exists());
     assert!(std::fs::read_dir(&home.paths.config).map_or(true, |d| d.count() == 0));
 }
@@ -409,12 +398,7 @@ fn no_form_ever_asks_for_a_credential_shaped_field() {
             run_cap_usd: cap,
             ..ConfirmConfig::default()
         });
-        for tool in [
-            "workflow_create",
-            "workflow_update",
-            "workflow_run",
-            "agent_run",
-        ] {
+        for tool in ["route_create", "route_update", "route_run", "driver_run"] {
             for name in &names {
                 let Some(form) = server.confirmation_form(tool, &json!({ "name": name })) else {
                     continue;
@@ -460,26 +444,26 @@ fn no_form_ever_asks_for_a_credential_shaped_field() {
     }
 }
 
-// #391: `agent_run` starts spend the same way `workflow_run` does, so it asks the same way: the
-// name of the agent retyped, and the cost under the cap.
+// #391: `driver_run` starts spend the same way `route_run` does, so it asks the same way: the
+// name of the driver retyped, and the cost under the cap.
 #[test]
-fn an_agent_run_asks_for_the_agent_name_and_the_cost_cap() {
+fn a_driver_run_asks_for_the_driver_name_and_the_cost_cap() {
     let cfg = ConfirmConfig {
         run_cap_usd: Some(5.0),
         ..ConfirmConfig::default()
     };
     let (server, _home) = server(cfg);
     let args = json!({ "name": "general" });
-    let form = server.confirmation_form("agent_run", &args).unwrap();
+    let form = server.confirmation_form("driver_run", &args).unwrap();
     let schema = properties(&form);
     assert_eq!(schema["properties"]["name"]["minLength"], 7);
     assert_eq!(schema["required"], json!(["name", "max_cost_usd"]));
     let check = |c: Value| {
         let accepted = answer(ElicitationAction::Accept, Some(c));
-        server.confirmation_check("agent_run", &args, &accepted)
+        server.confirmation_check("driver_run", &args, &accepted)
     };
     assert!(check(json!({ "name": "general", "max_cost_usd": 1.0 })).is_ok());
     assert!(check(json!({ "name": "general" })).is_err());
     let e = check(json!({ "name": "other", "max_cost_usd": 1.0 })).unwrap_err();
-    assert!(e.contains("agent"), "{e}");
+    assert!(e.contains("driver"), "{e}");
 }

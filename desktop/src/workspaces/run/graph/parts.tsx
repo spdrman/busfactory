@@ -7,7 +7,7 @@ import type { Visibility } from "../../../../../crates/busfactory-bridge/binding
 import { duration } from "../../../data/format";
 import { statusOf } from "./model";
 
-export type AgentData = {
+export type DriverData = {
   node: GraphNodeDto;
   children: number;
   collapsed: boolean;
@@ -17,18 +17,18 @@ export type AgentData = {
   onToggle: () => void;
   onEdge: () => void;
 };
-export type AgentFlowNode = Node<AgentData, "agent">;
+export type DriverFlowNode = Node<DriverData, "driver">;
 
-export const AgentNode = memo(function AgentNode({ data }: NodeProps<AgentFlowNode>) {
+export const DriverNode = memo(function DriverNode({ data }: NodeProps<DriverFlowNode>) {
   const { node: n, children, collapsed, match, selected } = data;
   const status = statusOf(n);
-  const name = n.role ?? n.agent_id;
+  const name = n.role ?? n.driver_id;
   return (
-    <div className="agent" data-status={status} data-selected={selected} data-match={match}>
+    <div className="driver" data-status={status} data-selected={selected} data-match={match}>
       <Handle type="target" position={Position.Top} isConnectable={false} />
-      <button type="button" className="agent__main nodrag nopan" aria-pressed={selected} onClick={data.onSelect} aria-label={`Agent ${name}, ${status}`}>
+      <button type="button" className="driver__main nodrag nopan" aria-pressed={selected} onClick={data.onSelect} aria-label={`Driver ${name}, ${status}`}>
         <strong>{name}</strong>
-        <span className="sub">{n.agent_id.slice(0, 18)}</span>
+        <span className="sub">{n.driver_id.slice(0, 18)}</span>
         <span className="sub">
           {status} · {duration(n.started_at, n.ended_at)} · {n.provider ?? "provider unknown"}
         </span>
@@ -37,7 +37,7 @@ export const AgentNode = memo(function AgentNode({ data }: NodeProps<AgentFlowNo
           {n.tools_open ? `, ${n.tools_open} open` : ""}
         </span>
       </button>
-      <span className="agent__side">
+      <span className="driver__side">
         {n.level === "unavailable" && (
           <button type="button" className="chip nodrag nopan" data-level="unavailable" onClick={data.onEdge}>
             parent unavailable

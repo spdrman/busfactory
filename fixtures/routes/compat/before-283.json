@@ -1,0 +1,686 @@
+{
+  "crates/busfactory-core/assets/routes/build.toml": {
+    "parse": {
+      "description": "Plan a change, implement it, verify it",
+      "name": "build",
+      "preview": [
+        "Plan the change stop by stop, naming the files to touch: INPUT",
+        "Implement this plan: <summary of stop 1 (plan)>",
+        "Verify the change: build the project, run its tests and report the result. Task: INPUT"
+      ],
+      "stops": [
+        {
+          "driver": "plan",
+          "gate": null,
+          "prompt": "Plan the change stop by stop, naming the files to touch: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Implement this plan: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Verify the change: build the project, run its tests and report the result. Task: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 2
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": [
+        {
+          "field": null,
+          "message": "nothing after this stop reads its summary ({{prev.summary}} or {{stops.general.summary}})",
+          "stop": 2
+        }
+      ]
+    }
+  },
+  "crates/busfactory-core/assets/routes/explore.toml": {
+    "parse": {
+      "description": "Map the code, find the call sites, summarise",
+      "name": "explore",
+      "preview": [
+        "Map the parts of the repository that matter for: INPUT",
+        "Find the call sites and tests that touch what was found: <summary of stop 1 (search)>",
+        "Summarise how this works and where to start. Map: <summary of stop 1 (search)> Call sites: <summary of stop 2 (grep)>"
+      ],
+      "stops": [
+        {
+          "driver": "search",
+          "gate": null,
+          "prompt": "Map the parts of the repository that matter for: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "grep",
+          "gate": null,
+          "prompt": "Find the call sites and tests that touch what was found: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "plan",
+          "gate": null,
+          "prompt": "Summarise how this works and where to start. Map: {{stops.search.summary}} Call sites: {{stops.grep.summary}}",
+          "reads": [
+            "stops.search.summary",
+            "stops.grep.summary"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": []
+    }
+  },
+  "crates/busfactory-core/assets/routes/fix.toml": {
+    "parse": {
+      "description": "Diagnose, assess risk, fix, verify",
+      "name": "fix",
+      "preview": [
+        "Diagnose this problem and say where the cause is (file paths and line numbers): INPUT",
+        "Risks of fixing it this way: <summary of stop 1 (explore)>\n\nEnd your answer with one line, `RISK: LOW`, `RISK: MEDIUM` or `RISK: HIGH`.\n",
+        "Make the fix. Diagnosis: <summary of stop 1 (explore)> Risks to keep in mind: <summary of stop 2 (plan)>",
+        "Verify the fix: run the project's tests and report what passed and what failed. Problem: INPUT"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Diagnose this problem and say where the cause is (file paths and line numbers): {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "plan",
+          "gate": "grep -q 'RISK: HIGH' && { echo \"the risk assessment ended on RISK: HIGH\" >&2; exit 2; }; exit 0",
+          "prompt": "Risks of fixing it this way: {{prev.summary}}\n\nEnd your answer with one line, `RISK: LOW`, `RISK: MEDIUM` or `RISK: HIGH`.\n",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Make the fix. Diagnosis: {{stops.explore.summary}} Risks to keep in mind: {{stops.plan.summary}}",
+          "reads": [
+            "stops.explore.summary",
+            "stops.plan.summary"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Verify the fix: run the project's tests and report what passed and what failed. Problem: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 2
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": [
+        {
+          "field": "gate",
+          "message": "runs a shell command after this stop: grep -q 'RISK: HIGH' && { echo \"the risk assessment ended on RISK: HIGH\" >&2; exit 2; }; exit 0",
+          "stop": 2
+        },
+        {
+          "field": null,
+          "message": "nothing after this stop reads its summary ({{prev.summary}} or {{stops.general.summary}})",
+          "stop": 3
+        }
+      ]
+    }
+  },
+  "crates/busfactory-core/assets/routes/review.toml": {
+    "parse": {
+      "description": "Find what changed, then review it",
+      "name": "review",
+      "preview": [
+        "Find the code that changed for this and the code around it (callers, tests): INPUT",
+        "Review this change for bugs, missing tests and risks. Quote file paths and lines. Context: <summary of stop 1 (explore)>"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Find the code that changed for this and the code around it (callers, tests): {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "plan",
+          "gate": null,
+          "prompt": "Review this change for bugs, missing tests and risks. Quote file paths and lines. Context: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/invalid/bad_driver_name.toml": {
+    "parse": {
+      "error": "stop 2: invalid driver name \"Bad Name\": want [a-z0-9][a-z0-9_-]{0,63}"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "invalid driver name \"Bad Name\": want [a-z0-9][a-z0-9_-]{0,63}",
+          "stop": 2
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/invalid/bad_on_fail.toml": {
+    "parse": {
+      "error": "stop 2: on_fail \"retry:9\": want retry:N with N from 1 to 5"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "on_fail \"retry:9\": want retry:N with N from 1 to 5",
+          "stop": 2
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/invalid/empty_gate.toml": {
+    "parse": {
+      "error": "stop 2: the gate is empty"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "the gate is empty",
+          "stop": 2
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/invalid/empty_prompt.toml": {
+    "parse": {
+      "error": "stop 1: the prompt is empty"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "the prompt is empty",
+          "stop": 1
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/invalid/no_stops.toml": {
+    "parse": {
+      "error": "a route needs at least one [[stop]]"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "a route needs at least one [[stop]]",
+          "stop": null
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/saved/review.toml": {
+    "parse": {
+      "description": "Find what changed, then review it",
+      "name": "review",
+      "preview": [
+        "Find the code that changed for this and the code around it (callers, tests): INPUT",
+        "Review this change for bugs, missing tests and risks. Quote file paths and lines. Context: <summary of stop 1 (explore)>"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Find the code that changed for this and the code around it (callers, tests): {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "plan",
+          "gate": null,
+          "prompt": "Review this change for bugs, missing tests and risks. Quote file paths and lines. Context: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/semantic/forward_reference.toml": {
+    "parse": {
+      "error": "stop 1: `stops.general.summary` names a stop that does not come before this one"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "`stops.general.summary` names a stop that does not come before this one",
+          "stop": 1
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/semantic/prev_in_first_stop.toml": {
+    "parse": {
+      "error": "stop 1: the first stop has no `{{prev.summary}}`"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "the first stop has no `{{prev.summary}}`",
+          "stop": 1
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/semantic/unclosed_template.toml": {
+    "parse": {
+      "error": "stop 1: a `{{` is never closed"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "a `{{` is never closed",
+          "stop": 1
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/semantic/unknown_driver.toml": {
+    "parse": {
+      "description": "",
+      "name": "unknown_driver",
+      "preview": [
+        "Look: INPUT",
+        "Go on: <summary of stop 1 (explore)>"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Look: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "ghost",
+          "gate": null,
+          "prompt": "Go on: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": "driver",
+          "message": "no driver named `ghost` in the roster",
+          "stop": 2
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/semantic/unknown_template.toml": {
+    "parse": {
+      "error": "stop 1: unknown template `{{inpt}}`"
+    },
+    "validate": {
+      "errors": [
+        {
+          "field": null,
+          "message": "unknown template `{{inpt}}`",
+          "stop": 1
+        }
+      ],
+      "ok": false,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/valid/chain.toml": {
+    "parse": {
+      "description": "Two stops and a retry",
+      "name": "chain",
+      "preview": [
+        "Find it: INPUT",
+        "Fix it. Findings: <summary of stop 1 (explore)>"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Find it: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Fix it. Findings: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 3
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/valid/minimal.toml": {
+    "parse": {
+      "description": "",
+      "name": "minimal",
+      "preview": [
+        "Look around: INPUT"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Look around: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": []
+    }
+  },
+  "fixtures/routes/warnings/gate.toml": {
+    "parse": {
+      "description": "",
+      "name": "gate",
+      "preview": [
+        "Look: INPUT",
+        "Go on: <summary of stop 1 (explore)>"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": "test -s /dev/stdin",
+          "prompt": "Look: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Go on: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": [
+        {
+          "field": "gate",
+          "message": "runs a shell command after this stop: test -s /dev/stdin",
+          "stop": 1
+        }
+      ]
+    }
+  },
+  "fixtures/routes/warnings/markers.toml": {
+    "parse": {
+      "description": "",
+      "name": "markers",
+      "preview": [
+        "Look at [hint] and [shift ls]: INPUT"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Look at [hint] and [shift ls]: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": [
+        {
+          "field": "prompt",
+          "message": "the prompt contains `[hint]`, which has the shape of a busfactory marker",
+          "stop": 1
+        },
+        {
+          "field": "prompt",
+          "message": "the prompt contains `[shift`, which has the shape of a busfactory marker",
+          "stop": 1
+        }
+      ]
+    }
+  },
+  "fixtures/routes/warnings/on_fail_after_gate.toml": {
+    "parse": {
+      "description": "",
+      "name": "on_fail_after_gate",
+      "preview": [
+        "Look: INPUT",
+        "Go on: <summary of stop 1 (explore)>"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": "true",
+          "prompt": "Look: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Go on: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 1
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": [
+        {
+          "field": "gate",
+          "message": "runs a shell command after this stop: true",
+          "stop": 1
+        },
+        {
+          "field": "on_fail",
+          "message": "on_fail is set and the stop before it has a gate, so a retry runs that gate again",
+          "stop": 2
+        }
+      ]
+    }
+  },
+  "fixtures/routes/warnings/on_fail_not_last.toml": {
+    "parse": {
+      "description": "",
+      "name": "on_fail_not_last",
+      "preview": [
+        "Look: INPUT",
+        "Go on: <summary of stop 1 (explore)>"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Look: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 1
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Go on: {{prev.summary}}",
+          "reads": [
+            "prev.summary"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": [
+        {
+          "field": "on_fail",
+          "message": "on_fail is set on a stop that is not the last one",
+          "stop": 1
+        }
+      ]
+    }
+  },
+  "fixtures/routes/warnings/unread_summary.toml": {
+    "parse": {
+      "description": "",
+      "name": "unread_summary",
+      "preview": [
+        "Look: INPUT",
+        "Do it: INPUT"
+      ],
+      "stops": [
+        {
+          "driver": "explore",
+          "gate": null,
+          "prompt": "Look: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        },
+        {
+          "driver": "general",
+          "gate": null,
+          "prompt": "Do it: {{input}}",
+          "reads": [
+            "input"
+          ],
+          "retries": 0
+        }
+      ]
+    },
+    "validate": {
+      "errors": [],
+      "ok": true,
+      "warnings": [
+        {
+          "field": null,
+          "message": "nothing after this stop reads its summary ({{prev.summary}} or {{stops.explore.summary}})",
+          "stop": 1
+        }
+      ]
+    }
+  }
+}

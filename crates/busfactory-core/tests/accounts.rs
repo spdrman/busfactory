@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use busfactory_core::agent::discover::discover;
 use busfactory_core::config::Config;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::*;
 use busfactory_provider::fake::{FakeProvider, Script, Step};
 use busfactory_provider::{
@@ -52,10 +52,10 @@ fn name(n: &str) -> AccountName {
     AccountName(n.into())
 }
 
-fn general() -> AgentDef {
+fn general() -> DriverDef {
     let dir = xdg_temp();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    found.agents[&"general".parse::<AgentName>().unwrap()].clone()
+    found.drivers[&"general".parse::<DriverName>().unwrap()].clone()
 }
 
 struct Rig {
@@ -98,12 +98,12 @@ fn rig(personal_key: &str) -> Rig {
 }
 
 impl Rig {
-    /// Starts a run of `general` with `account` set as given and collects its messages.
+    /// Starts a shift of `general` with `account` set as given and collects its messages.
     async fn run(&self, account: Option<&str>) -> Vec<Msg> {
         let mut def = general();
         def.account = account.map(name);
         let hints = SelectHints {
-            agent: def.account.clone(),
+            driver: def.account.clone(),
             ..SelectHints::default()
         };
         let (chosen, model) = self
@@ -113,8 +113,8 @@ impl Rig {
         let (tx, mut rx) = mpsc::channel(MSG_CAPACITY);
         let dir = xdg_temp();
         let handle = spawn(
-            RunConfig {
-                run: RunId::new(),
+            ShiftConfig {
+                shift: ShiftId::new(),
                 def,
                 prompt: "hi".into(),
                 parent: None,
@@ -134,7 +134,7 @@ impl Rig {
                 start: Start::New,
                 worktree: None,
             },
-            RunDeps {
+            ShiftDeps {
                 provider: self.registry.provider(&chosen).unwrap(),
                 creds: Arc::new(AccountCredential {
                     store: self.store.clone(),
@@ -150,7 +150,7 @@ impl Rig {
         );
         let mut msgs = Vec::new();
         while let Some(m) = rx.recv().await {
-            let last = m.name() == "RunFinished";
+            let last = m.name() == "ShiftFinished";
             msgs.push(m);
             if last {
                 break;
@@ -161,10 +161,10 @@ impl Rig {
     }
 }
 
-fn status(msgs: &[Msg]) -> RunStatus {
+fn status(msgs: &[Msg]) -> ShiftStatus {
     msgs.iter()
         .find_map(|m| match m {
-            Msg::RunFinished { result, .. } => Some(result.status),
+            Msg::ShiftFinished { result, .. } => Some(result.status),
             _ => None,
         })
         .unwrap()
@@ -175,17 +175,17 @@ async fn a_definition_with_account_anthropic_personal_makes_the_fake_see_that_ac
     let rig = rig(PERSONAL_KEY);
     let msgs = rig.run(Some("anthropic-personal")).await;
 
-    // The fake accepts a credential only with its own account's key, so a completed run means
+    // The fake accepts a credential only with its own account's key, so a completed shift means
     // it got the personal key and not the default account's.
-    assert_eq!(status(&msgs), RunStatus::Completed);
+    assert_eq!(status(&msgs), ShiftStatus::Completed);
     let seen = rig.fake.requests();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].account, name("anthropic-personal"));
 
-    // The pair the chain chose is what the run announces, so it is what `model:run:<id>:meta`
+    // The pair the chain chose is what the shift announces, so it is what `model:shift:<id>:meta`
     // holds.
-    let Some(Msg::RunStarted { account, model, .. }) = msgs.first() else {
-        panic!("no RunStarted")
+    let Some(Msg::ShiftStarted { account, model, .. }) = msgs.first() else {
+        panic!("no ShiftStarted")
     };
     assert_eq!(
         (account, model.0.as_str()),
@@ -197,15 +197,15 @@ async fn a_definition_with_account_anthropic_personal_makes_the_fake_see_that_ac
 async fn without_an_account_on_the_definition_the_default_account_serves() {
     let rig = rig(PERSONAL_KEY);
     let msgs = rig.run(None).await;
-    assert_eq!(status(&msgs), RunStatus::Completed);
+    assert_eq!(status(&msgs), ShiftStatus::Completed);
     assert_eq!(rig.fake.requests()[0].account, name("anthropic-work"));
 }
 
 #[tokio::test]
-async fn a_wrong_key_under_the_accounts_name_fails_the_run_with_a_provider_auth_error() {
+async fn a_wrong_key_under_the_accounts_name_fails_the_shift_with_a_provider_auth_error() {
     let rig = rig("sk-somebody-elses-key");
     let msgs = rig.run(Some("anthropic-personal")).await;
-    assert_eq!(status(&msgs), RunStatus::Failed);
+    assert_eq!(status(&msgs), ShiftStatus::Failed);
 }
 
 #[tokio::test]
@@ -217,7 +217,7 @@ async fn the_key_is_registered_with_the_redactor_and_never_reaches_a_message() {
             .redact(&format!("Authorization: {PERSONAL_KEY}")),
         "Authorization: [redacted:anthropic-personal]"
     );
-    // Not in the messages a run sends, and so not in anything the graph or a recording holds.
+    // Not in the messages a shift sends, and so not in anything the graph or a recording holds.
     for m in &msgs {
         let line = format!("{m:?} {:?}", m.summary());
         assert!(

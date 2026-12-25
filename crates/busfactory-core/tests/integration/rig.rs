@@ -1,4 +1,4 @@
-//! The rig behind the engine integration suite (10 section 4): a real lead run, the
+//! The rig behind the engine integration suite (10 section 4): a real lead shift, the
 //! orchestrator, the effects executor and a launcher that hands every child its own scripted
 //! fake, over temp XDG directories. Holding a `Rig` means two checks at the end of the test:
 //! no log line and no file under the temp tree carries a credential.
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::tools::Bash;
 use busfactory_core::*;
 use busfactory_graph::Graph;
@@ -48,10 +48,10 @@ pub fn call(name: &str, input: Value) -> [Step; 2] {
     ]
 }
 
-pub fn delegate_call(agent: &str, prompt: &str, background: bool) -> [Step; 2] {
+pub fn assign_driver_call(driver: &str, prompt: &str, background: bool) -> [Step; 2] {
     call(
-        "delegate",
-        json!({"agent": agent, "prompt": prompt, "background": background}),
+        "assign_driver",
+        json!({"driver": driver, "prompt": prompt, "background": background}),
     )
 }
 
@@ -59,11 +59,11 @@ pub fn script(steps: impl IntoIterator<Item = Step>) -> Script {
     steps.into_iter().fold(Script::new(), Script::then)
 }
 
-pub fn defs() -> BTreeMap<AgentName, AgentDef> {
+pub fn defs() -> BTreeMap<DriverName, DriverDef> {
     let dir = TempDir::new().unwrap();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
     found
-        .agents
+        .drivers
         .iter()
         .map(|(k, v)| {
             let mut d = v.clone();
@@ -79,14 +79,14 @@ pub fn defs() -> BTreeMap<AgentName, AgentDef> {
 /// Gives every child its own fake, scripted by what the spec asks for.
 pub struct TestLauncher {
     make: Box<dyn Fn(&SpawnSpec) -> Script + Send + Sync>,
-    defs: BTreeMap<AgentName, AgentDef>,
+    defs: BTreeMap<DriverName, DriverDef>,
     tools: Arc<ToolExecutor>,
     dir: PathBuf,
     limits: ToolLimits,
-    /// An agent that cannot be built.
+    /// A driver that cannot be built.
     fail_for: Option<&'static str>,
     launched: Mutex<Vec<SpawnSpec>>,
-    fakes: Mutex<HashMap<RunId, Arc<FakeProvider>>>,
+    fakes: Mutex<HashMap<ShiftId, Arc<FakeProvider>>>,
 }
 
 impl Launcher for TestLauncher {
@@ -95,17 +95,17 @@ impl Launcher for TestLauncher {
         spec: &SpawnSpec,
         prompt: String,
         tx: mpsc::Sender<Msg>,
-    ) -> Result<(RunConfig, RunDeps), String> {
-        if self.fail_for == Some(spec.agent.as_str()) {
+    ) -> Result<(ShiftConfig, ShiftDeps), String> {
+        if self.fail_for == Some(spec.driver.as_str()) {
             return Err("no provider is reachable".into());
         }
-        let def = self.defs[&spec.agent].clone();
+        let def = self.defs[&spec.driver].clone();
         let fake = Arc::new(FakeProvider::new((self.make)(spec)));
         self.launched.lock().unwrap().push(spec.clone());
-        self.fakes.lock().unwrap().insert(spec.run, fake.clone());
+        self.fakes.lock().unwrap().insert(spec.shift, fake.clone());
         Ok((
-            RunConfig {
-                run: spec.run,
+            ShiftConfig {
+                shift: spec.shift,
                 def,
                 prompt,
                 parent: spec.parent,
@@ -125,7 +125,7 @@ impl Launcher for TestLauncher {
                 start: Start::New,
                 worktree: None,
             },
-            RunDeps {
+            ShiftDeps {
                 provider: fake.clone(),
                 creds: Arc::new(fake_credential()),
                 tools: self.tools.clone(),
@@ -135,7 +135,7 @@ impl Launcher for TestLauncher {
                     provider: fake.clone(),
                     creds: Arc::new(fake_credential()),
                     model: ModelId("fake-small".into()),
-                    handoff: None,
+                    transfer: None,
                 })),
                 assist: None,
                 fallback: None,
@@ -148,7 +148,7 @@ pub struct Setup {
     pub limits: Limits,
     pub tool_limits: ToolLimits,
     pub tty: bool,
-    pub defs: BTreeMap<AgentName, AgentDef>,
+    pub defs: BTreeMap<DriverName, DriverDef>,
     pub fail_for: Option<&'static str>,
 }
 
@@ -173,10 +173,10 @@ pub struct Rig {
     pub xdg: Xdg,
     pub dir: PathBuf,
     _logs: LogCapture,
-    pub lead: RunId,
+    pub lead: ShiftId,
     pub lead_fake: Arc<FakeProvider>,
     pub auto_compact_at: Option<u32>,
-    /// Where the lead's compactor writes its auto-handoffs, when a test wants them.
+    /// Where the lead's compactor writes its auto-transfers, when a test wants them.
     pub layout: Option<busfactory_core::continuity::Layout>,
 }
 
@@ -189,19 +189,19 @@ impl Out {
         self.msgs.iter().position(f).expect("the message was sent")
     }
 
-    pub fn finished(&self, run: RunId) -> &RunResult {
+    pub fn finished(&self, shift: ShiftId) -> &ShiftResult {
         self.msgs
             .iter()
             .find_map(|m| match m {
-                Msg::RunFinished { run: r, result } if *r == run => Some(result),
+                Msg::ShiftFinished { shift: r, result } if *r == shift => Some(result),
                 _ => None,
             })
-            .expect("a RunFinished")
+            .expect("a ShiftFinished")
     }
 }
 
 impl Rig {
-    /// `lead` scripts the lead, `children` the runs it starts.
+    /// `lead` scripts the lead, `children` the shifts it starts.
     pub fn new(
         set: Setup,
         lead: Script,
@@ -216,9 +216,9 @@ impl Rig {
         let orch = Orchestrator::new(set.limits.clone(), tx.clone());
         let bash = Arc::new(Bash::new(20, vec![], path_env(), dir.clone(), "s".into()));
         let mut registry = ToolRegistry::standard(bash);
-        registry.register(Arc::new(Delegate::new(orch.clone())));
+        registry.register(Arc::new(AssignDriver::new(orch.clone())));
         registry.register(Arc::new(Fork::new(orch.clone())));
-        registry.register(Arc::new(ResumeRun::new(orch.clone())));
+        registry.register(Arc::new(ResumeShift::new(orch.clone())));
         registry.register(Arc::new(SendMessage::new(orch.clone())));
         let gate = Gate {
             tty: set.tty,
@@ -239,8 +239,8 @@ impl Rig {
         app.effects =
             Effects::orchestrated(orch.clone(), launcher.clone(), app.store.clone(), |_| {});
         app.set_limits(&set.limits).unwrap();
-        let all: Vec<AgentDef> = set.defs.values().cloned().collect();
-        app.step(Msg::AgentsReloaded {
+        let all: Vec<DriverDef> = set.defs.values().cloned().collect();
+        app.step(Msg::DriversReloaded {
             defs: all.clone(),
             warnings: vec![],
         })
@@ -255,7 +255,7 @@ impl Rig {
             xdg,
             dir,
             _logs: logs,
-            lead: RunId::new(),
+            lead: ShiftId::new(),
             lead_fake: Arc::new(FakeProvider::new(lead)),
             auto_compact_at: None,
             layout: None,
@@ -266,9 +266,9 @@ impl Rig {
     /// the lead asks for a child.
     pub fn lead_started(&mut self) {
         self.app
-            .step(Msg::RunStarted {
-                run: self.lead,
-                agent: "lead".parse().unwrap(),
+            .step(Msg::ShiftStarted {
+                shift: self.lead,
+                driver: "lead".parse().unwrap(),
                 role: Role::Lead,
                 parent: None,
                 model: ModelId("fake-small".into()),
@@ -280,12 +280,12 @@ impl Rig {
     pub fn start_lead(&mut self, prompt: &str, forced: Option<(&str, &str)>) {
         self.lead_started();
         let handle = spawn(
-            RunConfig {
-                run: self.lead,
-                def: AgentDef {
+            ShiftConfig {
+                shift: self.lead,
+                def: DriverDef {
                     auto_compact_at: self.auto_compact_at,
                     fallback: None,
-                    ..defs()[&"lead".parse::<AgentName>().unwrap()].clone()
+                    ..defs()[&"lead".parse::<DriverName>().unwrap()].clone()
                 },
                 prompt: prompt.into(),
                 parent: None,
@@ -308,7 +308,7 @@ impl Rig {
                 start: Start::New,
                 worktree: None,
             },
-            RunDeps {
+            ShiftDeps {
                 provider: self.lead_fake.clone(),
                 creds: Arc::new(fake_credential()),
                 tools: self.launcher.tools.clone(),
@@ -318,7 +318,7 @@ impl Rig {
                     provider: self.lead_fake.clone(),
                     creds: Arc::new(fake_credential()),
                     model: ModelId("fake-small".into()),
-                    handoff: self.layout.clone().map(|layout| AutoHandoff {
+                    transfer: self.layout.clone().map(|layout| AutoTransfer {
                         layout,
                         redactor: Redactor::new(),
                     }),
@@ -342,7 +342,7 @@ impl Rig {
                 .expect("the channel closed");
             self.app.step(msg.clone()).unwrap();
             on(&mut self.app, &self.orch, &msg);
-            let done = matches!(&msg, Msg::RunFinished { run, .. } if *run == self.lead);
+            let done = matches!(&msg, Msg::ShiftFinished { shift, .. } if *shift == self.lead);
             msgs.push(msg);
             if done {
                 return Out { msgs };
@@ -363,24 +363,28 @@ impl Rig {
         self.launcher.launched.lock().unwrap().clone()
     }
 
-    pub fn child_requests(&self, run: RunId) -> Vec<RecordedRequest> {
-        self.launcher.fakes.lock().unwrap()[&run].requests()
+    pub fn child_requests(&self, shift: ShiftId) -> Vec<RecordedRequest> {
+        self.launcher.fakes.lock().unwrap()[&shift].requests()
     }
 
-    pub fn status(&self, run: RunId) -> String {
-        match self.app.graph.read_key(&format!("model:run:{run}:status")) {
+    pub fn status(&self, shift: ShiftId) -> String {
+        match self
+            .app
+            .graph
+            .read_key(&format!("model:shift:{shift}:status"))
+        {
             Some(busfactory_graph::Value::Str(s)) => s.to_string(),
-            other => panic!("no status for {run}: {other:?}"),
+            other => panic!("no status for {shift}: {other:?}"),
         }
     }
 }
 
-pub fn conversation(rig: &Rig, run: RunId) -> String {
+pub fn conversation(rig: &Rig, shift: ShiftId) -> String {
     std::fs::read_to_string(
         rig.xdg
             .paths
             .state
-            .join(format!("runs/{run}/conversation.jsonl")),
+            .join(format!("runs/{shift}/conversation.jsonl")),
     )
     .unwrap()
 }

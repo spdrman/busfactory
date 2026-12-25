@@ -13,16 +13,16 @@ use crate::Server;
 pub(super) fn tools() -> Vec<Tool> {
     vec![
         tool(
-            "runs_list",
-            "Every recorded run, one row each: state, counts, edges by evidence level, cost and data quality.",
+            "recorded_runs_list",
+            "Every recorded run, one row each: state, counts, connections by evidence level, cost and data quality.",
             json!({}),
             &[],
             json!({ "runs": { "type": "array", "items": { "type": "object" } } }),
             &["runs"],
         ),
         tool(
-            "runs_inspect",
-            "One recorded run: its graph and timeline as text, or the inspector of one agent, tool use or attempt (`node`), or one recorded event (`event`).",
+            "recorded_runs_inspect",
+            "One recorded run: its graph and timeline as text, or the inspector of one driver, tool use or attempt (`node`), or one recorded event (`event`).",
             json!({ "run": { "type": "string", "maxLength": 200 }, "node": { "type": "string", "maxLength": 200 }, "event": { "type": "integer", "minimum": 0 } }),
             &["run"],
             json!({ "run": { "type": "string" }, "text": { "type": "string" }, "node": { "type": "object" } }),
@@ -32,17 +32,17 @@ pub(super) fn tools() -> Vec<Tool> {
 }
 
 pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
-    if !matches!(name, "runs_list" | "runs_inspect") {
+    if !matches!(name, "recorded_runs_list" | "recorded_runs_inspect") {
         return None;
     }
     Some((|| {
-        let map = if name == "runs_inspect" {
+        let map = if name == "recorded_runs_inspect" {
             take_n(args, name, &["run", "node"], &["event"])?
         } else {
             take(args, name, &[])?
         };
         let root = server.paths.state.join("traces");
-        if name == "runs_list" {
+        if name == "recorded_runs_list" {
             let rows = serde_json::to_value(view::fleet(&root)).unwrap_or_default();
             return Ok(server.data_result("the list of recorded runs", json!({ "runs": rows })));
         }
@@ -64,7 +64,7 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
                 return Ok(failed(
                     server,
                     &format!(
-                        "run {id} has no agent, tool use or attempt {}",
+                        "run {id} has no driver, tool use or attempt {}",
                         view::clean(node, 160)
                     ),
                 ));

@@ -1,4 +1,4 @@
-//! B2.1: the limits behind `model:orchestrator:runnable`, `@agent-<name>`, the `delegate`
+//! B2.1: the limits behind `model:orchestrator:runnable`, `@driver-<name>`, the `assign_driver`
 //! schema, and how the executor hands runs to the spawner. Graph level: nothing here runs a
 //! provider (tests/delegation.rs does).
 
@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use busfactory_core::agent::discover::discover;
 use busfactory_core::config::Config;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::state::value::{as_i64, as_list, as_str, get};
 use busfactory_core::*;
 use busfactory_graph::Graph;
@@ -25,27 +25,27 @@ fn wired() -> (A, Rc<RefCell<Vec<Effect>>>) {
 }
 
 /// A delegate from the user (or from `parent`) with an id the test picked.
-fn ask(a: &mut A, n: u128, parent: Option<RunId>, account: Option<&str>) -> RunId {
-    let run = rid(100 + n);
-    a.step(Msg::Command(Command::Delegate {
-        agent: "worker".parse().unwrap(),
+fn ask(a: &mut A, n: u128, parent: Option<ShiftId>, account: Option<&str>) -> ShiftId {
+    let shift = rid(100 + n);
+    a.step(Msg::Command(Command::AssignDriver {
+        driver: "driver".parse().unwrap(),
         prompt: format!("task {n}"),
         background: true,
         isolation: Isolation::None,
         parent,
-        run: Some(run),
+        shift: Some(shift),
         model: None,
         account: account.map(|x| AccountName(x.into())),
     }))
     .unwrap();
-    run
+    shift
 }
 
-fn start_with(a: &mut A, run: RunId, parent: Option<RunId>, account: &str) {
-    a.step(Msg::RunStarted {
-        run,
-        agent: "worker".parse().unwrap(),
-        role: Role::Worker,
+fn start_with(a: &mut A, shift: ShiftId, parent: Option<ShiftId>, account: &str) {
+    a.step(Msg::ShiftStarted {
+        shift,
+        driver: "driver".parse().unwrap(),
+        role: Role::Driver,
         parent,
         model: ModelId("m".into()),
         account: AccountName(account.into()),
@@ -57,14 +57,14 @@ fn runnable(a: &A) -> Vec<String> {
     let v = a.graph.read_key("model:orchestrator:runnable").unwrap();
     as_list(v)
         .iter()
-        .map(|r| as_str(get(r, "run").unwrap()).unwrap().to_owned())
+        .map(|r| as_str(get(r, "shift").unwrap()).unwrap().to_owned())
         .collect()
 }
 
-fn status(a: &A, run: RunId) -> String {
+fn status(a: &A, shift: ShiftId) -> String {
     as_str(
         a.graph
-            .read_key(&format!("model:run:{run}:status"))
+            .read_key(&format!("model:shift:{shift}:status"))
             .unwrap(),
     )
     .unwrap()
@@ -97,9 +97,9 @@ fn defaults_are_3_8_4_and_500() {
     assert_eq!(
         (
             l.max_spawn_depth,
-            l.max_concurrent_runs,
+            l.max_concurrent_shifts,
             l.max_per_account,
-            l.max_runs_per_session
+            l.max_shifts_per_session
         ),
         (3, 8, 4, 500)
     );
@@ -109,9 +109,9 @@ fn defaults_are_3_8_4_and_500() {
     assert_eq!(
         (
             n("max_spawn_depth"),
-            n("max_concurrent_runs"),
+            n("max_concurrent_shifts"),
             n("max_per_account"),
-            n("max_runs_per_session")
+            n("max_shifts_per_session")
         ),
         (3, 8, 4, 500)
     );
@@ -132,9 +132,9 @@ fn check_1_the_parent_has_to_be_alive() {
 }
 
 #[test]
-fn a_run_whose_parent_ended_is_cancelled_and_never_listed() {
+fn a_shift_whose_parent_ended_is_cancelled_and_never_listed() {
     let mut a = app();
-    a.set_limits(&limits(|l| l.max_concurrent_runs = 1))
+    a.set_limits(&limits(|l| l.max_concurrent_shifts = 1))
         .unwrap();
     let parent = ask(&mut a, 1, None, None);
     start_with(&mut a, parent, None, "acct");
@@ -144,12 +144,12 @@ fn a_run_whose_parent_ended_is_cancelled_and_never_listed() {
     assert!(runnable(&a).is_empty());
     assert_eq!(status(&a, child), "queued");
     // ... and the parent ends before it gets a slot.
-    a.step(Msg::RunFinished {
-        run: parent,
-        result: RunResult {
-            run_id: parent,
-            agent: "worker".parse().unwrap(),
-            status: RunStatus::Completed,
+    a.step(Msg::ShiftFinished {
+        shift: parent,
+        result: ShiftResult {
+            shift_id: parent,
+            driver: "driver".parse().unwrap(),
+            status: ShiftStatus::Completed,
             turns: 1,
             usage: Default::default(),
             summary: String::new(),
@@ -180,7 +180,7 @@ fn cancelling_a_queued_parent_cancels_its_queued_children() {
     let mut a = app();
     let parent = ask(&mut a, 1, None, None);
     let child = ask(&mut a, 2, Some(parent), None);
-    a.step(Msg::Command(Command::Cancel { run: parent }))
+    a.step(Msg::Command(Command::Cancel { shift: parent }))
         .unwrap();
     assert_eq!(status(&a, child), "cancelled");
     assert_eq!(count(&a, "failed"), 2);
@@ -204,7 +204,7 @@ fn check_2_depth_is_limited_to_max_spawn_depth() {
     // ... and a child of chain[2] (depth 3) would be at depth 4.
     let _too_deep = ask(&mut a, 2, Some(chain[2]), None);
     assert_eq!(runnable(&a), [ok.to_string()], "depth 4 is held back");
-    // The same run is fine when the limit is raised.
+    // The same shift is fine when the limit is raised.
     a.set_limits(&limits(|l| l.max_spawn_depth = 4)).unwrap();
     assert_eq!(runnable(&a).len(), 2);
 }
@@ -212,14 +212,14 @@ fn check_2_depth_is_limited_to_max_spawn_depth() {
 #[test]
 fn check_3_concurrency_is_limited_to_max_concurrent_runs() {
     let mut a = app();
-    a.set_limits(&limits(|l| l.max_concurrent_runs = 3))
+    a.set_limits(&limits(|l| l.max_concurrent_shifts = 3))
         .unwrap();
     start_with(&mut a, R(), None, "acct");
-    let runs: Vec<RunId> = (1..=4).map(|i| ask(&mut a, i, None, None)).collect();
+    let shifts: Vec<ShiftId> = (1..=4).map(|i| ask(&mut a, i, None, None)).collect();
     assert_eq!(runnable(&a).len(), 2, "one slot is the lead's");
-    start_with(&mut a, runs[0], None, "acct");
-    assert_eq!(runnable(&a), [runs[1].to_string()]);
-    start_with(&mut a, runs[1], None, "acct");
+    start_with(&mut a, shifts[0], None, "acct");
+    assert_eq!(runnable(&a), [shifts[1].to_string()]);
+    start_with(&mut a, shifts[1], None, "acct");
     assert!(runnable(&a).is_empty());
     assert_eq!(count(&a, "queued"), 2);
     assert_eq!(count(&a, "running"), 3);
@@ -250,32 +250,32 @@ fn check_4_each_account_has_its_own_slots() {
 fn check_5_the_session_total_is_limited() {
     // Queueing stops at the cap ...
     let mut a = app();
-    a.set_limits(&limits(|l| l.max_runs_per_session = 3))
+    a.set_limits(&limits(|l| l.max_shifts_per_session = 3))
         .unwrap();
     for i in 1..=4 {
         ask(&mut a, i, None, None);
     }
     assert_eq!(count(&a, "queued"), 3, "the fourth is not queued");
 
-    // ... and `runnable` holds back what would be one run too many (a snapshot taken under a
+    // ... and `runnable` holds back what would be one shift too many (a snapshot taken under a
     // higher limit and resumed under a lower one).
     let mut a = app();
-    let runs: Vec<RunId> = (1..=3).map(|i| ask(&mut a, i, None, None)).collect();
-    start_with(&mut a, runs[0], None, "acct");
-    a.set_limits(&limits(|l| l.max_runs_per_session = 2))
+    let shifts: Vec<ShiftId> = (1..=3).map(|i| ask(&mut a, i, None, None)).collect();
+    start_with(&mut a, shifts[0], None, "acct");
+    a.set_limits(&limits(|l| l.max_shifts_per_session = 2))
         .unwrap();
-    assert_eq!(runnable(&a), [runs[1].to_string()]);
-    a.set_limits(&limits(|l| l.max_runs_per_session = 1))
+    assert_eq!(runnable(&a), [shifts[1].to_string()]);
+    a.set_limits(&limits(|l| l.max_shifts_per_session = 1))
         .unwrap();
     assert!(runnable(&a).is_empty());
 }
 
 #[test]
-fn the_ninth_run_stays_queued_and_runnable_excludes_it() {
+fn the_ninth_shift_stays_queued_and_runnable_excludes_it() {
     let (mut a, log) = wired();
     start_with(&mut a, R(), None, "acct");
-    let kids: Vec<RunId> = (1..=8).map(|i| ask(&mut a, i, None, None)).collect();
-    // The lead plus seven are the eight; the eighth child is the ninth run.
+    let kids: Vec<ShiftId> = (1..=8).map(|i| ask(&mut a, i, None, None)).collect();
+    // The lead plus seven are the eight; the eighth child is the ninth shift.
     assert_eq!(spawns(&log), 7);
     for k in &kids[..7] {
         start_with(&mut a, *k, None, "acct");
@@ -287,12 +287,12 @@ fn the_ninth_run_stays_queued_and_runnable_excludes_it() {
     assert_eq!(count(&a, "queued"), 1);
 
     // A slot frees up and the ninth goes.
-    a.step(Msg::RunFinished {
-        run: kids[0],
-        result: RunResult {
-            run_id: kids[0],
-            agent: "worker".parse().unwrap(),
-            status: RunStatus::Completed,
+    a.step(Msg::ShiftFinished {
+        shift: kids[0],
+        result: ShiftResult {
+            shift_id: kids[0],
+            driver: "driver".parse().unwrap(),
+            status: ShiftStatus::Completed,
             turns: 1,
             usage: Default::default(),
             summary: String::new(),
@@ -311,16 +311,16 @@ fn the_ninth_run_stays_queued_and_runnable_excludes_it() {
 #[test]
 fn counts_has_running_queued_done_and_failed() {
     let mut a = app();
-    let runs: Vec<RunId> = (1..=5).map(|i| ask(&mut a, i, None, None)).collect();
-    for r in &runs[..4] {
+    let shifts: Vec<ShiftId> = (1..=5).map(|i| ask(&mut a, i, None, None)).collect();
+    for r in &shifts[..4] {
         start_with(&mut a, *r, None, "acct");
     }
-    let finish = |a: &mut A, run: RunId, status| {
-        a.step(Msg::RunFinished {
-            run,
-            result: RunResult {
-                run_id: run,
-                agent: "worker".parse().unwrap(),
+    let finish = |a: &mut A, shift: ShiftId, status| {
+        a.step(Msg::ShiftFinished {
+            shift,
+            result: ShiftResult {
+                shift_id: shift,
+                driver: "driver".parse().unwrap(),
                 status,
                 turns: 1,
                 usage: Default::default(),
@@ -334,9 +334,9 @@ fn counts_has_running_queued_done_and_failed() {
         })
         .unwrap()
     };
-    finish(&mut a, runs[0], RunStatus::Completed);
-    finish(&mut a, runs[1], RunStatus::Partial);
-    finish(&mut a, runs[2], RunStatus::Failed);
+    finish(&mut a, shifts[0], ShiftStatus::Completed);
+    finish(&mut a, shifts[1], ShiftStatus::Partial);
+    finish(&mut a, shifts[2], ShiftStatus::Failed);
     let got: Vec<i64> = ["running", "queued", "done", "failed"]
         .iter()
         .map(|k| count(&a, k))
@@ -354,21 +354,25 @@ fn the_environment_overrides_depth_and_concurrency() {
 
     let env = |k: &str| match k {
         "BUSFACTORY_MAX_SPAWN_DEPTH" => Some("1".to_owned()),
-        "BUSFACTORY_MAX_CONCURRENT_RUNS" => Some("2".to_owned()),
+        "BUSFACTORY_MAX_CONCURRENT_SHIFTS" => Some("2".to_owned()),
         _ => None,
     };
     let l = Limits::resolve(&cfg, env).unwrap();
-    assert_eq!((l.max_spawn_depth, l.max_concurrent_runs), (1, 2));
-    assert_eq!(l.max_runs_per_session, 500, "the rest is untouched");
+    assert_eq!((l.max_spawn_depth, l.max_concurrent_shifts), (1, 2));
+    assert_eq!(l.max_shifts_per_session, 500, "the rest is untouched");
 
     let mut cfg = Config::default();
-    cfg.limits.max_concurrent_runs = 5;
+    cfg.limits.max_concurrent_shifts = 5;
     cfg.limits.max_spawn_depth = 2;
     let l = Limits::resolve(&cfg, none).unwrap();
-    assert_eq!((l.max_spawn_depth, l.max_concurrent_runs), (2, 5), "config");
+    assert_eq!(
+        (l.max_spawn_depth, l.max_concurrent_shifts),
+        (2, 5),
+        "config"
+    );
     let l = Limits::resolve(&cfg, env).unwrap();
     assert_eq!(
-        (l.max_spawn_depth, l.max_concurrent_runs),
+        (l.max_spawn_depth, l.max_concurrent_shifts),
         (1, 2),
         "env over config"
     );
@@ -391,23 +395,26 @@ fn each_accounts_rate_limit_is_its_slot_count() {
     assert_eq!(l.per_account, BTreeMap::from([("work".to_owned(), 2)]));
 }
 
-// ---- @agent-<name> -----------------------------------------------------------------------
+// ---- @driver-<name> -----------------------------------------------------------------------
 
 #[test]
 fn a_mention_is_the_name_and_the_rest() {
     let m = |t: &str| parse_mention(t).map(|(a, r)| (a.to_string(), r.to_owned()));
     assert_eq!(
-        m("@agent-code-reviewer look at src/auth.rs"),
+        m("@driver-code-reviewer look at src/auth.rs"),
         Some(("code-reviewer".into(), "look at src/auth.rs".into()))
     );
     assert_eq!(
-        m("  @agent-explore\n  find it"),
+        m("  @driver-explore\n  find it"),
         Some(("explore".into(), "find it".into()))
     );
-    assert_eq!(m("@agent-explore"), Some(("explore".into(), String::new())));
-    assert_eq!(m("please @agent-explore this"), None, "only at the start");
-    assert_eq!(m("@agent-Bad name"), None, "not a valid name");
-    assert_eq!(m("@agent- nothing"), None);
+    assert_eq!(
+        m("@driver-explore"),
+        Some(("explore".into(), String::new()))
+    );
+    assert_eq!(m("please @driver-explore this"), None, "only at the start");
+    assert_eq!(m("@driver-Bad name"), None, "not a valid name");
+    assert_eq!(m("@driver- nothing"), None);
     assert_eq!(m("@explore this"), None);
 }
 
@@ -420,26 +427,26 @@ fn mentions_anywhere_are_one_delegate_each_and_one_at_the_start_still_takes_the_
             .collect()
     };
     assert_eq!(
-        m("@agent-explore find it"),
+        m("@driver-explore find it"),
         [("explore".into(), "find it".into())]
     );
     assert!(
-        m("please @agent-explore this").is_empty(),
+        m("please @driver-explore this").is_empty(),
         "one mention, not at the start, is no delegate"
     );
-    let both = "Use @agent-docs, and @agent-review.";
+    let both = "Use @driver-docs, and @driver-review.";
     assert_eq!(
         m(both),
         [("docs".into(), both.into()), ("review".into(), both.into())]
     );
     assert_eq!(
-        m("@agent-explore x @agent-explore y").len(),
+        m("@driver-explore x @driver-explore y").len(),
         1,
         "the same name twice is one delegate"
     );
-    assert!(m("@agent-Bad @agent-worse").is_empty());
+    assert!(m("@driver-Bad @driver-worse").is_empty());
     assert!(
-        m("mail me@agent-explore.com and you@agent-plan.org").is_empty(),
+        m("mail me@driver-explore.com and you@driver-plan.org").is_empty(),
         "inside a word is not a mention"
     );
 }
@@ -451,23 +458,23 @@ fn a_mention_in_a_prompt_is_a_forced_background_delegate_of_the_lead() {
         text: "hello".into(),
     })
     .unwrap();
-    let lead = as_str(&as_list(a.graph.read_key("model:runs:order").unwrap())[0].clone())
+    let lead = as_str(&as_list(a.graph.read_key("model:shifts:order").unwrap())[0].clone())
         .unwrap()
-        .parse::<RunId>()
+        .parse::<ShiftId>()
         .unwrap();
     start_with(&mut a, lead, None, "acct");
     a.step(Msg::SubmitPrompt {
-        text: "@agent-explore find the parser".into(),
+        text: "@driver-explore find the parser".into(),
     })
     .unwrap();
-    let order = as_list(a.graph.read_key("model:runs:order").unwrap()).to_vec();
+    let order = as_list(a.graph.read_key("model:shifts:order").unwrap()).to_vec();
     assert_eq!(order.len(), 2);
     let child = as_str(&order[1]).unwrap();
     let meta = a
         .graph
-        .read_key(&format!("model:run:{child}:meta"))
+        .read_key(&format!("model:shift:{child}:meta"))
         .unwrap();
-    assert_eq!(as_str(get(meta, "agent").unwrap()), Some("explore"));
+    assert_eq!(as_str(get(meta, "driver").unwrap()), Some("explore"));
     assert_eq!(
         as_str(get(meta, "parent").unwrap()),
         Some(lead.to_string().as_str())
@@ -494,47 +501,47 @@ fn two_mentions_in_a_prompt_start_two_delegates_of_the_lead() {
         text: "hello".into(),
     })
     .unwrap();
-    let lead = as_str(&as_list(a.graph.read_key("model:runs:order").unwrap())[0].clone())
+    let lead = as_str(&as_list(a.graph.read_key("model:shifts:order").unwrap())[0].clone())
         .unwrap()
-        .parse::<RunId>()
+        .parse::<ShiftId>()
         .unwrap();
     start_with(&mut a, lead, None, "acct");
     a.step(Msg::SubmitPrompt {
-        text: "Use @agent-explore and @agent-plan on the parser".into(),
+        text: "Use @driver-explore and @driver-plan on the parser".into(),
     })
     .unwrap();
-    let order = as_list(a.graph.read_key("model:runs:order").unwrap()).to_vec();
+    let order = as_list(a.graph.read_key("model:shifts:order").unwrap()).to_vec();
     assert_eq!(order.len(), 3, "the lead and one delegate per mention");
-    let agents: Vec<String> = order[1..]
+    let drivers: Vec<String> = order[1..]
         .iter()
         .map(|id| {
             let meta = a
                 .graph
-                .read_key(&format!("model:run:{}:meta", as_str(id).unwrap()))
+                .read_key(&format!("model:shift:{}:meta", as_str(id).unwrap()))
                 .unwrap();
             assert_eq!(
                 as_str(get(meta, "parent").unwrap()),
                 Some(lead.to_string().as_str())
             );
-            as_str(get(meta, "agent").unwrap()).unwrap().to_owned()
+            as_str(get(meta, "driver").unwrap()).unwrap().to_owned()
         })
         .collect();
-    assert_eq!(agents, ["explore", "plan"]);
+    assert_eq!(drivers, ["explore", "plan"]);
 }
 
 // ---- the schema ---------------------------------------------------------------------------
 
-fn defs_with_reviewer() -> (Xdg, Vec<AgentDef>) {
+fn defs_with_reviewer() -> (Xdg, Vec<DriverDef>) {
     let dir = xdg_temp();
-    let agents = dir.path().join(".busfactory/agents");
-    std::fs::create_dir_all(&agents).unwrap();
+    let drivers = dir.path().join(".busfactory/drivers");
+    std::fs::create_dir_all(&drivers).unwrap();
     std::fs::write(
-        agents.join("code-reviewer.md"),
-        "---\nname: code-reviewer\ndescription: Reviews a diff for bugs.\nrole: worker\n---\nReview it.\n",
+        drivers.join("code-reviewer.md"),
+        "---\nname: code-reviewer\ndescription: Reviews a diff for bugs.\nrole: driver\n---\nReview it.\n",
     )
     .unwrap();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    let defs = found.agents.values().cloned().collect();
+    let defs = found.drivers.values().cloned().collect();
     (dir, defs)
 }
 
@@ -544,15 +551,15 @@ fn the_delegate_tool_matches_01_section_4_1() {
     let (tx, _rx) = tokio::sync::mpsc::channel(4);
     let orch = Orchestrator::new(Limits::default(), tx);
     orch.set_roster(Roster::of(defs.iter()));
-    let spec = Tool::spec(&Delegate::new(orch.clone()));
+    let spec = Tool::spec(&AssignDriver::new(orch.clone()));
 
-    assert_eq!(spec.name, "delegate");
+    assert_eq!(spec.name, "assign_driver");
     let s = &spec.schema;
-    assert_eq!(s["required"], serde_json::json!(["agent", "prompt"]));
+    assert_eq!(s["required"], serde_json::json!(["driver", "prompt"]));
     let props = s["properties"].as_object().unwrap();
     let keys: Vec<&str> = props.keys().map(String::as_str).collect();
     for k in [
-        "agent",
+        "driver",
         "prompt",
         "background",
         "isolation",
@@ -566,27 +573,27 @@ fn the_delegate_tool_matches_01_section_4_1() {
         props["isolation"]["enum"],
         serde_json::json!(["none", "worktree"])
     );
-    let agents: Vec<&str> = props["agent"]["enum"]
+    let drivers: Vec<&str> = props["driver"]["enum"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
     for a in ["explore", "plan", "general", "code-reviewer"] {
-        assert!(agents.contains(&a), "{a} in {agents:?}");
+        assert!(drivers.contains(&a), "{a} in {drivers:?}");
     }
-    assert!(!agents.contains(&"lead"), "workers only");
-    assert!(!agents.contains(&"advisor"), "workers only");
+    assert!(!drivers.contains(&"lead"), "drivers only");
+    assert!(!drivers.contains(&"instructor"), "drivers only");
 
     // The description carries the shared roster text: every non-built-in, none of the others.
-    let roster = busfactory_core::agent::roster::text(defs.iter());
+    let roster = busfactory_core::driver::roster::text(defs.iter());
     assert!(roster.contains("- code-reviewer: Reviews a diff for bugs."));
     assert!(spec.description.contains(&roster));
     assert!(
         !roster.contains("- explore:"),
         "the shared roster text is still non-built-ins only"
     );
-    // The built-in workers show a one-line description too, not just a name (#390).
+    // The built-in drivers show a one-line description too, not just a name (#390).
     assert!(
         spec.description
             .contains("- explore: Read-only codebase search"),
@@ -605,13 +612,13 @@ fn the_delegate_tool_matches_01_section_4_1() {
 #[test]
 fn spawn_specs_carry_the_model_and_account_the_caller_asked_for() {
     let (mut a, log) = wired();
-    a.step(Msg::Command(Command::Delegate {
-        agent: "worker".parse().unwrap(),
+    a.step(Msg::Command(Command::AssignDriver {
+        driver: "driver".parse().unwrap(),
         prompt: "p".into(),
         background: false,
         isolation: Isolation::Worktree,
         parent: None,
-        run: Some(rid(5)),
+        shift: Some(rid(5)),
         model: Some("opus".into()),
         account: Some(AccountName("work".into())),
     }))
@@ -620,25 +627,25 @@ fn spawn_specs_carry_the_model_and_account_the_caller_asked_for() {
     let Some(Effect::Spawn(spec)) = log.iter().find(|e| matches!(e, Effect::Spawn(_))) else {
         panic!("no spawn");
     };
-    assert_eq!(spec.run, rid(5), "the caller's id is kept");
+    assert_eq!(spec.shift, rid(5), "the caller's id is kept");
     assert_eq!(spec.model.as_deref(), Some("opus"));
     assert_eq!(spec.account, Some(AccountName("work".into())));
     assert_eq!(spec.isolation, Isolation::Worktree);
 }
 
 #[test]
-fn a_command_that_arrives_twice_queues_one_run() {
+fn a_command_that_arrives_twice_queues_one_shift() {
     let mut a = app();
-    let run = ask(&mut a, 1, None, None);
+    let shift = ask(&mut a, 1, None, None);
     let again = ask(&mut a, 1, None, None);
-    assert_eq!(run, again);
+    assert_eq!(shift, again);
     assert_eq!(count(&a, "queued"), 1);
 }
 
 #[test]
-fn background_moves_a_run_to_the_background_and_a_definition_can_force_it() {
+fn background_moves_a_shift_to_the_background_and_a_definition_can_force_it() {
     let mut a = app();
-    a.step(Msg::AgentsReloaded {
+    a.step(Msg::DriversReloaded {
         defs: {
             let (_d, mut defs) = defs_with_reviewer();
             defs.iter_mut()
@@ -650,22 +657,24 @@ fn background_moves_a_run_to_the_background_and_a_definition_can_force_it() {
         warnings: vec![],
     })
     .unwrap();
-    let meta_bg = |a: &A, run: RunId| {
+    let meta_bg = |a: &A, shift: ShiftId| {
         get(
-            a.graph.read_key(&format!("model:run:{run}:meta")).unwrap(),
+            a.graph
+                .read_key(&format!("model:shift:{shift}:meta"))
+                .unwrap(),
             "background",
         )
         .cloned()
     };
     // The definition says background: true, the caller says false.
     let forced = rid(7);
-    a.step(Msg::Command(Command::Delegate {
-        agent: "code-reviewer".parse().unwrap(),
+    a.step(Msg::Command(Command::AssignDriver {
+        driver: "code-reviewer".parse().unwrap(),
         prompt: "p".into(),
         background: false,
         isolation: Isolation::None,
         parent: None,
-        run: Some(forced),
+        shift: Some(forced),
         model: None,
         account: None,
     }))
@@ -677,34 +686,34 @@ fn background_moves_a_run_to_the_background_and_a_definition_can_force_it() {
 
     let fg = ask_fg(&mut a, 8);
     assert_eq!(meta_bg(&a, fg), Some(busfactory_graph::Value::Bool(false)));
-    a.step(Msg::Command(Command::Background { run: fg }))
+    a.step(Msg::Command(Command::Background { shift: fg }))
         .unwrap();
     assert_eq!(meta_bg(&a, fg), Some(busfactory_graph::Value::Bool(true)));
 }
 
-fn ask_fg(a: &mut A, n: u128) -> RunId {
-    let run = rid(100 + n);
-    a.step(Msg::Command(Command::Delegate {
-        agent: "worker".parse().unwrap(),
+fn ask_fg(a: &mut A, n: u128) -> ShiftId {
+    let shift = rid(100 + n);
+    a.step(Msg::Command(Command::AssignDriver {
+        driver: "driver".parse().unwrap(),
         prompt: "p".into(),
         background: false,
         isolation: Isolation::None,
         parent: None,
-        run: Some(run),
+        shift: Some(shift),
         model: None,
         account: None,
     }))
     .unwrap();
-    run
+    shift
 }
 
 #[test]
 fn no_spawn_effect_is_lost_when_the_executor_has_no_spawner() {
     // Without an orchestrator the sink still gets `Spawn`, once, as before.
     let (mut a, log) = wired();
-    let run = ask(&mut a, 1, None, None);
+    let shift = ask(&mut a, 1, None, None);
     a.step(Msg::Tick).unwrap();
     assert_eq!(spawns(&log), 1);
-    start_with(&mut a, run, None, "acct");
-    assert_eq!(status(&a, run), "starting");
+    start_with(&mut a, shift, None, "acct");
+    assert_eq!(status(&a, shift), "starting");
 }

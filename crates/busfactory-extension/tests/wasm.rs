@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 fn attempt() -> AttemptRef {
     AttemptRef {
-        workflow_run_id: Uuid::from_u128(0x333_0001),
+        journey_id: Uuid::from_u128(0x333_0001),
         attempt_id: Uuid::from_u128(0x333_0002),
         parent_attempt_id: None,
         provider_extension: "org.example.busfactory.examplecli".into(),
@@ -330,7 +330,7 @@ fn a_guest_cannot_choose_event_ids_origin_or_evidence_level() {
     let w = emitting(
         &[
             &format!(
-                r#"{{"kind":"message_chunk","event_id":"{spoof}","attempt_id":"{spoof}","origin":"busfactory_scheduler","visibility":"observed"}}"#
+                r#"{{"kind":"message_chunk","event_id":"{spoof}","attempt_id":"{spoof}","origin":"busfactory_route_scheduler","visibility":"observed"}}"#
             ),
             r#"{"kind":"message_chunk","origin":"derived","visibility":"observed"}"#,
             r#"{"kind":"message_chunk","origin":"hook","visibility":"correlated"}"#,

@@ -251,10 +251,8 @@ fn j516_mcp_save_keeps_what_the_keyboard_allowed_for_the_next_start() {
     let _t = Terminal::start(home.path(), run.path(), &[]);
     // `present` only so this server has a reason to ask the session; `write` comes from the file.
     let mut c = client(home.path(), run.path(), "present");
-    until("workflow_create in tools/list", || {
-        c.list_tools()
-            .iter()
-            .any(|t| t["name"] == "workflow_create")
+    until("route_create in tools/list", || {
+        c.list_tools().iter().any(|t| t["name"] == "route_create")
     });
 }
 

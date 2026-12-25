@@ -1,45 +1,45 @@
-00 00..72 fg=- bg=-
-01 00..07 fg=- bg=-
-01 07..15 fg=- bg=- BOLD
-01 15..26 fg=- bg=-
-01 26..45 fg=- bg=- BOLD | REVERSED
-01 45..47 fg=- bg=-
-01 47..54 fg=- bg=- BOLD
-01 54..72 fg=- bg=-
-02 00..26 fg=- bg=-
-02 26..45 fg=- bg=- BOLD | REVERSED
-02 45..72 fg=- bg=-
-03 00..26 fg=- bg=-
-03 26..45 fg=- bg=- BOLD | REVERSED
-03 45..72 fg=- bg=-
-04 00..26 fg=- bg=-
-04 26..35 fg=- bg=- BOLD | REVERSED
-04 35..36 fg=- bg=-
-04 36..42 fg=- bg=- BOLD
-04 42..72 fg=- bg=-
-05 00..26 fg=- bg=-
-05 26..35 fg=- bg=- BOLD | REVERSED
-05 35..37 fg=- bg=-
-05 37..54 fg=- bg=- BOLD | REVERSED
-05 54..72 fg=- bg=-
-06 00..26 fg=- bg=-
-06 26..35 fg=- bg=- BOLD | REVERSED
-06 35..37 fg=- bg=-
-06 37..45 fg=- bg=- DIM
-06 45..72 fg=- bg=-
-07 00..26 fg=- bg=-
-07 26..35 fg=- bg=- BOLD | REVERSED
-07 35..37 fg=- bg=-
-07 37..54 fg=- bg=- UNDERLINED
-07 54..72 fg=- bg=-
-08 00..72 fg=- bg=-
-09 00..72 fg=- bg=-
-10 00..72 fg=- bg=-
-11 00..17 fg=- bg=-
-11 17..35 fg=- bg=- BOLD
-11 35..72 fg=- bg=-
-12 00..72 fg=- bg=-
-13 00..72 fg=- bg=-
-14 00..72 fg=- bg=-
-15 00..72 fg=- bg=-
-16 00..72 fg=- bg=-
+00 00..69 fg=- bg=-
+01 00..06 fg=- bg=-
+01 06..14 fg=- bg=- BOLD
+01 14..25 fg=- bg=-
+01 25..44 fg=- bg=- BOLD | REVERSED
+01 44..46 fg=- bg=-
+01 46..53 fg=- bg=- BOLD
+01 53..69 fg=- bg=-
+02 00..25 fg=- bg=-
+02 25..44 fg=- bg=- BOLD | REVERSED
+02 44..69 fg=- bg=-
+03 00..25 fg=- bg=-
+03 25..44 fg=- bg=- BOLD | REVERSED
+03 44..69 fg=- bg=-
+04 00..25 fg=- bg=-
+04 25..34 fg=- bg=- BOLD | REVERSED
+04 34..35 fg=- bg=-
+04 35..41 fg=- bg=- BOLD
+04 41..69 fg=- bg=-
+05 00..25 fg=- bg=-
+05 25..34 fg=- bg=- BOLD | REVERSED
+05 34..36 fg=- bg=-
+05 36..53 fg=- bg=- BOLD | REVERSED
+05 53..69 fg=- bg=-
+06 00..25 fg=- bg=-
+06 25..34 fg=- bg=- BOLD | REVERSED
+06 34..36 fg=- bg=-
+06 36..44 fg=- bg=- DIM
+06 44..69 fg=- bg=-
+07 00..25 fg=- bg=-
+07 25..34 fg=- bg=- BOLD | REVERSED
+07 34..36 fg=- bg=-
+07 36..53 fg=- bg=- UNDERLINED
+07 53..69 fg=- bg=-
+08 00..69 fg=- bg=-
+09 00..69 fg=- bg=-
+10 00..69 fg=- bg=-
+11 00..11 fg=- bg=-
+11 11..34 fg=- bg=- BOLD
+11 34..69 fg=- bg=-
+12 00..69 fg=- bg=-
+13 00..69 fg=- bg=-
+14 00..69 fg=- bg=-
+15 00..69 fg=- bg=-
+16 00..69 fg=- bg=-

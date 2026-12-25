@@ -126,7 +126,7 @@ pub struct ProviderDef {
     pub default_capabilities: CapabilityOverrides,
     /// The wire quirks. `None` leaves a preset's list alone; a list replaces it whole.
     pub compat: Option<Vec<CompatFlag>>,
-    /// Send the run and session ids as `user`.
+    /// Send the shift and session ids as `user`.
     pub user: Option<bool>,
     /// An alias target resolves whatever it is: the server names its own models.
     pub open_aliases: Option<bool>,

@@ -17,7 +17,7 @@ busfactory/
 │   ├── busfactory-tui/             # ratatui widgets, view model derivations, key handling
 │   └── busfactory-testkit/         # fixtures, fake clock, TestBackend helpers, snapshot macros
 ├── docs/
-├── examples/agents/           # the built-in definitions as files, for reference
+├── examples/drivers/           # the built-in definitions as files, for reference
 └── deny.toml
 ```
 
@@ -91,23 +91,23 @@ pub enum Msg {
     SubmitPrompt { text: String },
     Command(Command),
     // engine facts
-    RunStarted { run: RunId, agent: AgentName, role: Role, parent: Option<RunId>, model: ModelId, account: AccountName },
-    Stream { run: RunId, chunks: Vec<StreamChunk> },   // coalesced
-    ToolCallRequested { run: RunId, call: ToolCall },
-    ToolCallFinished { run: RunId, call_id: ToolCallId, result: ToolResult, duration: Duration },
+    ShiftStarted { run: ShiftId, driver: DriverName, role: Role, parent: Option<ShiftId>, model: ModelId, account: AccountName },
+    Stream { run: ShiftId, chunks: Vec<StreamChunk> },   // coalesced
+    ToolCallRequested { run: ShiftId, call: ToolCall },
+    ToolCallFinished { run: ShiftId, call_id: ToolCallId, result: ToolResult, duration: Duration },
     PermissionNeeded { request: PermissionRequest },
     PermissionDecided { id: PermissionId, decision: Decision },
-    RunFinished { run: RunId, result: RunResult },
-    RunFailed { run: RunId, error: RunError },
-    UsageUpdate { run: RunId, usage: Usage },
-    HookFired { run: Option<RunId>, event: HookEvent, outcome: HookOutcome },
-    RouterAnswered { fork: ForkId, question: RouterQuestion, answer: RouterAnswer },
-    AdvisorSpoke { checkpoint: Checkpoint, advice: String, tokens_read: u64 },
+    ShiftFinished { run: ShiftId, result: ShiftResult },
+    ShiftFailed { run: ShiftId, error: ShiftError },
+    UsageUpdate { run: ShiftId, usage: Usage },
+    HookFired { run: Option<ShiftId>, event: HookEvent, outcome: HookOutcome },
+    NavigatorAnswered { junction: JunctionId, question: NavigatorQuestion, answer: NavigatorAnswer },
+    InstructorSpoke { checkpoint: Checkpoint, advice: String, tokens_read: u64 },
     CheckpointHit { checkpoint: Checkpoint, detail: String },
-    Compacted { run: RunId, pre_tokens: u64 },
-    HandoffWritten { path: PathBuf },
+    Compacted { run: ShiftId, pre_tokens: u64 },
+    TransferWritten { path: PathBuf },
     // infra
-    AgentsReloaded { defs: Vec<AgentDef>, warnings: Vec<String> },
+    DriversReloaded { defs: Vec<DriverDef>, warnings: Vec<String> },
     AccountsReloaded { accounts: Vec<AccountView> },
     IoError { context: String, error: String },
     Shutdown { reason: ShutdownReason },
@@ -115,7 +115,7 @@ pub enum Msg {
 
 impl Msg {
     /// The commit intent. Stable names; they end up in the commit log and in tests.
-    pub fn name(&self) -> &'static str { /* "Key", "Stream", "RunFinished", ... */ }
+    pub fn name(&self) -> &'static str { /* "Key", "Stream", "ShiftFinished", ... */ }
 }
 ```
 
@@ -123,19 +123,19 @@ impl Msg {
 
 ```rust
 pub enum Command {
-    Delegate { agent: AgentName, prompt: String, background: bool, isolation: Isolation },
+    AssignDriver { driver: DriverName, prompt: String, background: bool, isolation: Isolation },
     Fork { prompt: String },
-    Cancel { run: RunId },
-    Resume { run: RunId, message: String },
-    SendMessage { run: RunId, text: String },
+    Cancel { shift: ShiftId },
+    Resume { shift: ShiftId, message: String },
+    SendMessage { run: ShiftId, text: String },
     Permission { id: PermissionId, decision: Decision },
-    Retry { run: RunId },
+    Retry { shift: ShiftId },
     Focus(Pane), Scroll(Pane, ScrollDelta), Select(Pane, Selection),
-    OpenTranscript(RunId), CloseModal, OpenPalette, OpenHelp,
-    Workflow { name: String, input: String },
-    LedgerUpdate { section: String, text: String },
-    CreateHandoff { outcome: Option<Outcome> },
-    Compact { run: RunId }, Clear,
+    OpenTranscript(ShiftId), CloseModal, OpenPalette, OpenHelp,
+    Route { name: String, input: String },
+    LogbookUpdate { section: String, text: String },
+    CreateTransfer { outcome: Option<Outcome> },
+    Compact { shift: ShiftId }, Clear,
     Quit { force: bool },
 }
 ```
@@ -150,39 +150,39 @@ pub struct Effects {
     accounts: Arc<AccountRegistry>,
     tools: Arc<ToolExecutor>,
     hooks: Arc<HookRunner>,
-    inflight: HashMap<RunId, RunHandle>,     // JoinHandle + CancellationToken + mailbox
+    inflight: HashMap<ShiftId, ShiftHandle>,     // JoinHandle + CancellationToken + mailbox
 }
 
 impl Effects {
     /// Called by the loop after every commit with the commit record.
     pub fn after_commit(&mut self, graph: &dyn Graph, commit: &Commit) {
         // 1. runs the orchestrator says may start now
-        for spec in graph.read::<Vec<SpawnSpec>>("model:orchestrator:runnable") { self.spawn_run(spec); }
+        for spec in graph.read::<Vec<SpawnSpec>>("model:orchestrator:runnable") { self.spawn_shift(spec); }
         // 2. tool calls approved but not yet executing
         for call in graph.read::<Vec<PendingTool>>("model:tools:pending") { self.exec_tool(call); }
         // 3. hooks due
-        // 4. router questions queued, advisor checkpoints queued
+        // 4. navigator questions queued, instructor checkpoints queued
         // 5. persistence: snapshot if `model:persist:due`
         // 6. cancellations
     }
 }
 ```
 
-Every effect is **idempotent by id**: `runnable` lists `RunId`s that are in state `Queued`; `spawn_run` transitions them to `Starting` by sending a `Msg::RunStarted`, and the executor keeps `inflight` so a repeated read of the same id is a no-op. That is what lets the loop be restartable from a snapshot: hydrate, run `after_commit` once, and anything that was queued starts again.
+Every effect is **idempotent by id**: `runnable` lists `ShiftId`s that are in state `Queued`; `spawn_shift` transitions them to `Starting` by sending a `Msg::ShiftStarted`, and the executor keeps `inflight` so a repeated read of the same id is a no-op. That is what lets the loop be restartable from a snapshot: hydrate, run `after_commit` once, and anything that was queued starts again.
 
-### 3.3 A run as an actor
+### 3.3 A shift as an actor
 
-Each run is one tokio task with a mailbox:
+Each shift is one tokio task with a mailbox:
 
 ```rust
-pub struct RunHandle {
-    pub id: RunId,
+pub struct ShiftHandle {
+    pub id: ShiftId,
     pub cancel: CancellationToken,
-    pub mailbox: mpsc::Sender<RunMail>,   // SendMessage, PermissionDecided, Resume
+    pub mailbox: mpsc::Sender<ShiftMail>,   // SendMessage, PermissionDecided, Resume
     pub join: JoinHandle<()>,
 }
 
-pub enum RunMail {
+pub enum ShiftMail {
     UserMessage(String),
     Permission { id: PermissionId, decision: Decision },
     Compact,
@@ -193,7 +193,7 @@ The task runs the tool loop:
 
 ```
 loop {
-    build request from conversation + tools for this run
+    build request from conversation + tools for this shift
     stream = provider.stream(req)              // chunks → coalesce → Msg::Stream
     assistant turn completes with 0..n tool calls
     for each tool call:
@@ -203,23 +203,23 @@ loop {
     if no tool calls: stop hooks → break with Completed
     if turns == max_turns: break with Partial
 }
-send Msg::RunFinished
+send Msg::ShiftFinished
 ```
 
-The task owns its `Conversation` (messages, usage, compaction boundary). The graph holds the run's **status, counters, and a handle to its transcript blocks**, not the conversation itself (03 section 8).
+The task owns its `Conversation` (messages, usage, compaction boundary). The graph holds the shift's **status, counters, and a handle to its transcript blocks**, not the conversation itself (03 section 8).
 
 ## 4. Module tree
 
 ```
 crates/busfactory-core/src/
 ├── lib.rs
-├── ids.rs             # SessionId, RunId, AgentName, AccountName, ToolCallId (ulid-backed newtypes)
-├── agent/
-│   ├── def.rs         # AgentDef, Frontmatter, parse(), validate()
+├── ids.rs             # SessionId, ShiftId, DriverName, AccountName, ToolCallId (ulid-backed newtypes)
+├── driver/
+│   ├── def.rs         # DriverDef, Frontmatter, parse(), validate()
 │   ├── discover.rs    # scope walk, precedence, extra_dirs, builtins
 │   └── builtin.rs     # the built-in definitions as const &str
 ├── run/
-│   ├── mod.rs         # Run, RunStatus, RunResult, RunError
+│   ├── mod.rs         # Run, ShiftStatus, ShiftResult, ShiftError
 │   ├── conversation.rs# Message, ContentBlock, compaction boundary
 │   ├── loop_.rs       # the tool loop task
 │   └── result.rs      # wrapping, capping, escaping of child results
@@ -230,20 +230,20 @@ crates/busfactory-core/src/
 │   ├── grep.rs
 │   ├── shell.rs       # bash
 │   ├── web.rs
-│   ├── delegate.rs    # delegate, fork, resume_run, send_message
-│   ├── continuity.rs  # ledger_update, create_handoff, recall, memory_*
+│   ├── assign.rs    # assign, fork, resume_shift, send_message
+│   ├── continuity.rs  # logbook_update, create_transfer, recall, memory_*
 │   └── user.rs        # ask_user, plan
 ├── permission.rs      # PermissionMode, PermissionRequest, Decision, rules
 ├── hooks/
 │   ├── mod.rs         # HookEvent, HookSet, HookRunner, matcher
 │   └── io.rs          # stdin JSON, exit-code mapping, timeouts
-├── advisor.rs         # checkpoints, packet builder
-├── router.rs          # RouterQuestion/Answer, verdict, question sites
+├── instructor.rs         # checkpoints, packet builder
+├── navigator.rs          # NavigatorQuestion/Answer, verdict, question sites
 ├── continuity/
-│   ├── ledger.rs
-│   ├── handoff.rs     # YAML schema, write/read, auto-handoff
+│   ├── logbook.rs
+│   ├── transfer.rs     # YAML schema, write/read, auto-transfer
 │   ├── memory.rs      # scopes, MemoryIndex trait, FTS5 impl
-│   └── workflow.rs    # workflow TOML, step runner
+│   └── route.rs    # route TOML, stop runner
 ├── state/
 │   ├── mod.rs         # node id constants, namespaces, Write helpers
 │   ├── reduce.rs      # reduce(graph, msg) -> Vec<Write>
@@ -269,13 +269,13 @@ crates/busfactory-tui/src/
 ├── theme.rs           # palette tokens (05 section 7)
 ├── view/              # one derived-node registration per widget
 │   ├── dashboard.rs
-│   ├── advisor_rail.rs
-│   ├── fork_layer.rs
+│   ├── instructor_rail.rs
+│   ├── junction_layer.rs
 │   ├── cards.rs
 │   ├── session_log.rs
 │   ├── status_bar.rs
 │   ├── transcript.rs
-│   ├── agents.rs, accounts.rs, palette.rs, permission.rs, help.rs
+│   ├── drivers.rs, accounts.rs, palette.rs, permission.rs, help.rs
 └── widgets/           # pure ratatui Widget impls over view structs
 ```
 
@@ -285,24 +285,24 @@ Identifiers are ULIDs wrapped in newtypes (sortable, 26 chars, no coordination):
 
 ```rust
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct RunId(Ulid);
+pub struct ShiftId(Ulid);
 pub struct SessionId(Ulid);
 pub struct ToolCallId(Ulid);
 pub struct PermissionId(Ulid);
-pub struct ForkId(u64);               // monotonic per session, matches the "forks" counter
+pub struct JunctionId(u64);               // monotonic per session, matches the "junctions" counter
 
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct AgentName(SmolStr);        // validated by the regex in 01 section 1.1
+pub struct DriverName(SmolStr);        // validated by the regex in 01 section 1.1
 pub struct AccountName(SmolStr);
 pub struct ProviderId(&'static str);  // "anthropic", "openai", "fake"
 pub struct ModelId(SmolStr);          // provider-native id
 ```
 
-Agent definition:
+Driver definition:
 
 ```rust
-pub struct AgentDef {
-    pub name: AgentName,
+pub struct DriverDef {
+    pub name: DriverName,
     pub description: String,
     pub role: Role,
     pub tools: ToolPolicy,
@@ -319,16 +319,16 @@ pub struct AgentDef {
     pub background: bool,
     pub isolation: Isolation,
     pub omit_project_rules: bool,
-    pub color: Option<AgentColor>,
+    pub color: Option<DriverColor>,
     pub checkpoints: Vec<CheckpointSpec>,
-    pub router: Option<RouterSpec>,
+    pub navigator: Option<NavigatorSpec>,
     pub initial_prompt: Option<String>,
     pub auto_compact_at: Option<u32>,
     pub system_prompt: String,
     pub source: DefSource,
 }
 
-pub enum Role { Lead, Worker, Advisor, Router }
+pub enum Role { Lead, Driver, Instructor, Navigator }
 pub enum ModelRef { Alias(SmolStr), Full(ModelId), Inherit }
 pub enum Isolation { None, Worktree }
 pub enum MemoryScope { User, Project, Local }
@@ -349,15 +349,15 @@ Runs:
 
 ```rust
 pub struct Run {
-    pub id: RunId,
+    pub id: ShiftId,
     pub session: SessionId,
-    pub parent: Option<RunId>,
+    pub parent: Option<ShiftId>,
     pub depth: u8,
-    pub agent: AgentName,
+    pub driver: DriverName,
     pub role: Role,
     pub model: ModelId,
     pub account: AccountName,
-    pub status: RunStatus,
+    pub status: ShiftStatus,
     pub background: bool,
     pub isolation: Isolation,
     pub started_at: Option<SystemTime>,
@@ -369,7 +369,7 @@ pub struct Run {
     pub transcript: TranscriptRef,   // handle into the store (03 section 8)
 }
 
-pub enum RunStatus {
+pub enum ShiftStatus {
     Queued, Starting, Running, WaitingPermission(PermissionId), WaitingUser,
     Compacting, Completed, Partial, Failed, Cancelled, Denied,
 }
@@ -410,7 +410,7 @@ pub trait Tool: Send + Sync {
     async fn call(&self, cx: &ToolCx, input: serde_json::Value) -> Result<ToolOutput, ToolError>;
 }
 pub enum Need { Never, Ask, Always }
-pub struct ToolCx { pub run: RunId, pub cwd: PathBuf, pub cancel: CancellationToken, pub limits: ToolLimits, pub tx: mpsc::Sender<Msg> }
+pub struct ToolCx { pub run: ShiftId, pub cwd: PathBuf, pub cancel: CancellationToken, pub limits: ToolLimits, pub tx: mpsc::Sender<Msg> }
 pub struct ToolOutput { pub content: String, pub artifacts: Vec<Artifact>, pub truncated: bool }
 pub enum ToolError { Denied { reason: String }, Timeout, Io(std::io::Error), Invalid(String), Blocked { hook: String, reason: String } }
 ```
@@ -429,7 +429,7 @@ pub enum BusfactoryError {
     #[error("denied: {0}")]          Denied(String),                // exit 6
     #[error("interrupted")]          Interrupted,                   // exit 7
     #[error("budget exceeded: {0}")] Budget(String),                // exit 8
-    #[error("run failed: {0}")]      Run(#[from] RunError),         // exit 10
+    #[error("run failed: {0}")]      Shift(#[from] ShiftError),         // exit 10
     #[error(transparent)]            Io(#[from] std::io::Error),    // exit 1
 }
 ```
@@ -459,11 +459,11 @@ The run loop retries `retryable` errors with exponential backoff (500 ms base, 2
 2. Resolve paths (07 section 1), load config, validate.
 3. Open the session index (SQLite), create or resume the session directory.
 4. Build the graph: register every input and derived node (03 section 5), hydrate from snapshot if resuming.
-5. Discover agent definitions, commit `AgentsReloaded`.
+5. Discover driver definitions, commit `DriversReloaded`.
 6. Load accounts, verify credentials exist (not that they work), commit `AccountsReloaded`.
-7. Start the tokio runtime, the hook runner, the file watcher on agent directories.
+7. Start the tokio runtime, the hook runner, the file watcher on driver directories.
 8. If a TTY and not `run`: enter raw mode, alternate screen, start the render loop. Else: headless loop printing NDJSON.
-9. Fire `session_start` hooks, load the latest handoff, commit.
+9. Fire `session_start` hooks, load the latest transfer, commit.
 10. Submit `initial_prompt` or the CLI prompt if any.
 
-Shutdown reverses it: `session_end` hooks, handoff if dirty, final snapshot, flush transcripts, restore terminal. `Ctrl+c` twice within two seconds is a forced quit that still restores the terminal (a panic hook does the same).
+Shutdown reverses it: `session_end` hooks, transfer if dirty, final snapshot, flush transcripts, restore terminal. `Ctrl+c` twice within two seconds is a forced quit that still restores the terminal (a panic hook does the same).

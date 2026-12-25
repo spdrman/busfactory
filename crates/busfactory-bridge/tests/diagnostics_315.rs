@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// A lead that greps `greps` times, leaves a Bash call open when `stall`, and completes.
 fn write_run(root: &Path, name: &str, greps: usize, stall: bool) -> Vec<TraceEvent> {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -25,7 +25,7 @@ fn write_run(root: &Path, name: &str, greps: usize, stall: bool) -> Vec<TraceEve
     let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
     let mut plan: Vec<(EventKind, Option<String>, Value)> = vec![
         (EventKind::AttemptStarted, None, json!({})),
-        (EventKind::AgentStarted, None, json!({ "role": "lead" })),
+        (EventKind::DriverStarted, None, json!({ "role": "lead" })),
     ];
     for i in 0..greps {
         let id = Some(format!("g{i}"));
@@ -63,7 +63,7 @@ fn write_run(root: &Path, name: &str, greps: usize, stall: bool) -> Vec<TraceEve
                 "test/1",
             );
             e.position = i as u64 + 1;
-            e.agent_id = Some("lead".into());
+            e.driver_id = Some("lead".into());
             e.native.tool_use_id = tool;
             e.data = data;
             e
@@ -82,7 +82,7 @@ fn write_run(root: &Path, name: &str, greps: usize, stall: bool) -> Vec<TraceEve
 fn write_result(root: &Path, name: &str, verdict: &str, outcome: &str, run_id: u128) {
     let result = json!({
         "result_version": 1, "suite": "s", "suite_version": 1, "case_id": "c1", "variant": name,
-        "workflow_run_ids": [Uuid::from_u128(run_id)],
+        "journey_ids": [Uuid::from_u128(run_id)],
         "context": { "repository_revision": "abc", "extension_version": "1", "cli_version": null,
                      "concurrent_runs": 1, "cache_note": null },
         "assessor": { "type": "deterministic", "tool": "t", "version": "1" },

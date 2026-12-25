@@ -1,0 +1,11 @@
+name = "chain"
+description = "Two stops and a retry"
+
+[[stop]]
+driver = "explore"
+prompt = "Find it: {{input}}"
+
+[[stop]]
+driver = "general"
+prompt = "Fix it. Findings: {{prev.summary}}"
+on_fail = "retry:3"

@@ -4,13 +4,13 @@
 //! socket (the exporter lives in `busfactory-otel`), and the local trace stays the source of truth: this
 //! reads a trace, it never writes one.
 //!
-//! Shape: one span for the workflow run, one per attempt, one per agent, one per delegation and one
+//! Shape: one span for the route run, one per attempt, one per driver, one per delegation and one
 //! per tool call. Span names are fixed strings (`busfactory.attempt`, `busfactory.tool`, ...) and the
-//! variable parts (tool name, agent role, runtime) are attributes, so the name set stays small.
-//! Route decisions, approvals, artifacts, usage, gaps and warnings are events on their attempt
+//! variable parts (tool name, driver role, runtime) are attributes, so the name set stays small.
+//! Connection decisions, approvals, artifacts, usage, gaps and warnings are events on their attempt
 //! span. Message chunks are left out: they are payload, not structure.
 //!
-//! Ids: the trace id is the workflow run id, a span id is the first 8 bytes of a hash of the run
+//! Ids: the trace id is the route run id, a span id is the first 8 bytes of a hash of the run
 //! and a stable key, so exporting the same trace twice gives the same ids. Prompt text, tool input
 //! and output never leave: only the small `data` fields the mapping names, and every string goes
 //! through the redactor first. Usage keeps its quality (`reported`, `derived`, `estimated`,
@@ -29,18 +29,18 @@ use crate::{AttemptStatus, EventKind, Metric, TraceEvent, REDACTION_VERSION};
 #[derive(Clone, Debug, Default)]
 pub struct Revisions {
     pub prompt: Option<String>,
-    pub workflow: Option<String>,
+    pub route: Option<String>,
 }
 
 /// What the mapping could not fully say, so a thin trace is visible before it is exported.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Completeness {
     pub spans: usize,
-    /// Tool, agent or attempt spans that never saw an end event (exported with `busfactory.complete=false`).
+    /// Tool, driver or attempt spans that never saw an end event (exported with `busfactory.complete=false`).
     pub unfinished: usize,
     /// An end event with no start (a tool completing that never started): dropped, counted here.
     pub orphan_ends: usize,
-    /// Agents that name a delegating tool or parent that is not in the trace.
+    /// Drivers that name a delegating tool or parent that is not in the trace.
     pub unresolved_parents: usize,
     /// Attempts with no usage event at all.
     pub attempts_without_usage: usize,
@@ -146,7 +146,7 @@ pub fn to_otlp(
         .filter(|e| e.corroborates.is_none() && e.kind != EventKind::MessageChunk)
         .collect();
     evs.sort_by_key(|e| e.event_id);
-    let run = evs.first().map_or(Uuid::nil(), |e| e.workflow_run_id);
+    let run = evs.first().map_or(Uuid::nil(), |e| e.journey_id);
     let run_span = span_id(run, "run", &[]);
     let attempts: HashSet<Uuid> = evs.iter().map(|e| e.attempt_id).collect();
 
@@ -166,11 +166,11 @@ pub fn to_otlp(
     spans.push(Span {
         id: run_span,
         parent: None,
-        name: "busfactory.workflow.run",
+        name: "busfactory.route.run",
         start: if t0 == u64::MAX { 0 } else { t0 },
         end: Some(t1),
         status: 0,
-        attrs: vec![("busfactory.workflow_run_id".into(), json!(run.to_string()))],
+        attrs: vec![("busfactory.journey_id".into(), json!(run.to_string()))],
         events: Vec::new(),
     });
 
@@ -201,7 +201,7 @@ pub fn to_otlp(
             });
         }
         let ai = at_ix[&att];
-        let agent_key = e.agent_id.clone().map(|a| (att, a));
+        let driver_key = e.driver_id.clone().map(|a| (att, a));
         match e.kind {
             EventKind::AttemptStarted => {}
             EventKind::AttemptCompleted | EventKind::AttemptFailed => {
@@ -216,24 +216,24 @@ pub fn to_otlp(
                     _ => 1,
                 };
             }
-            EventKind::AgentStarted => {
-                if let Some(k) = agent_key {
+            EventKind::DriverStarted => {
+                if let Some(k) = driver_key {
                     let role = text(&e.data, "role").or_else(|| text(&e.data, "subagent_type"));
                     let mut attrs = vec![
-                        ("busfactory.agent.id".into(), json!(k.1)),
+                        ("busfactory.driver.id".into(), json!(k.1)),
                         (
                             "busfactory.visibility".into(),
                             json!(format!("{:?}", e.visibility).to_lowercase()),
                         ),
                     ];
                     if let Some(r) = role {
-                        attrs.push(("busfactory.agent.role".into(), json!(r)));
+                        attrs.push(("busfactory.driver.role".into(), json!(r)));
                     }
                     ag_ix.entry(k.clone()).or_insert_with(|| {
                         spans.push(Span {
-                            id: span_id(run, "agent", &[&att.to_string(), &k.1]),
+                            id: span_id(run, "driver", &[&att.to_string(), &k.1]),
                             parent: None,
-                            name: "busfactory.agent",
+                            name: "busfactory.driver",
                             start: t,
                             end: None,
                             status: 0,
@@ -244,10 +244,10 @@ pub fn to_otlp(
                     });
                     // parent resolved below, from these hints
                     let i = ag_ix[&k];
-                    // A repeated AgentStarted must not duplicate the attribute keys.
+                    // A repeated DriverStarted must not duplicate the attribute keys.
                     for (key, v) in [
                         ("busfactory.parent_tool_use_id", &e.parent_tool_use_id),
-                        ("busfactory.parent_agent_id", &e.parent_agent_id),
+                        ("busfactory.parent_driver_id", &e.parent_driver_id),
                     ] {
                         if let Some(p) = v {
                             if !spans[i].attrs.iter().any(|(n, _)| n == key) {
@@ -257,8 +257,8 @@ pub fn to_otlp(
                     }
                 }
             }
-            EventKind::AgentStopped => {
-                if let Some(i) = agent_key.and_then(|k| ag_ix.get(&k).copied()) {
+            EventKind::DriverStopped => {
+                if let Some(i) = driver_key.and_then(|k| ag_ix.get(&k).copied()) {
                     spans[i].end = Some(t);
                     if text(&e.data, "status").as_deref() == Some("failed") {
                         spans[i].status = 2;
@@ -272,11 +272,11 @@ pub fn to_otlp(
             EventKind::TaskDelegated => {
                 if let Some(tu) = e.native.tool_use_id.clone() {
                     let mut attrs = vec![("busfactory.tool_use_id".into(), json!(tu))];
-                    if let Some(a) = &e.agent_id {
-                        attrs.push(("busfactory.agent.id".into(), json!(a)));
+                    if let Some(a) = &e.driver_id {
+                        attrs.push(("busfactory.driver.id".into(), json!(a)));
                     }
                     if let Some(r) = text(&e.data, "subagent_type") {
-                        attrs.push(("busfactory.agent.role".into(), json!(r)));
+                        attrs.push(("busfactory.driver.role".into(), json!(r)));
                     }
                     deleg_ix.entry((att, tu.clone())).or_insert_with(|| {
                         spans.push(Span {
@@ -299,8 +299,8 @@ pub fn to_otlp(
                     if let Some(n) = text(&e.data, "tool") {
                         attrs.push(("busfactory.tool.name".into(), json!(n)));
                     }
-                    if let Some(a) = &e.agent_id {
-                        attrs.push(("busfactory.agent.id".into(), json!(a)));
+                    if let Some(a) = &e.driver_id {
+                        attrs.push(("busfactory.driver.id".into(), json!(a)));
                     }
                     tool_ix.entry((att, tu.clone())).or_insert_with(|| {
                         spans.push(Span {
@@ -372,7 +372,7 @@ pub fn to_otlp(
         }
     }
 
-    // Parents: an agent hangs under the delegation or tool that spawned it, else its parent agent,
+    // Parents: a driver hangs under the delegation or tool that spawned it, else its parent driver,
     // else its attempt. A named parent that is not in the trace is counted, not invented.
     let ids: Vec<(usize, Option<[u8; 8]>, bool)> = ag_ix
         .iter()
@@ -385,7 +385,7 @@ pub fn to_otlp(
                     .and_then(|(_, v)| v.as_str().map(str::to_owned))
             };
             let tool = attr("busfactory.parent_tool_use_id");
-            let agent = attr("busfactory.parent_agent_id");
+            let driver = attr("busfactory.parent_driver_id");
             let mut resolved = None;
             if let Some(tu) = &tool {
                 resolved = deleg_ix
@@ -394,15 +394,15 @@ pub fn to_otlp(
                     .map(|&j| spans[j].id);
             }
             if resolved.is_none() {
-                if let Some(a) = &agent {
+                if let Some(a) = &driver {
                     resolved = ag_ix.get(&(*att, a.clone())).map(|&j| spans[j].id);
                 }
             }
-            // Vendor ids are untrusted: an agent naming itself as its parent is not resolved.
+            // Vendor ids are untrusted: a driver naming itself as its parent is not resolved.
             if resolved == Some(spans[i].id) {
                 resolved = None;
             }
-            let unresolved = resolved.is_none() && (tool.is_some() || agent.is_some());
+            let unresolved = resolved.is_none() && (tool.is_some() || driver.is_some());
             (i, resolved.or(Some(spans[at_ix[att]].id)), unresolved)
         })
         .collect();
@@ -410,23 +410,23 @@ pub fn to_otlp(
         spans[i].parent = p;
         c.unresolved_parents += usize::from(unresolved);
     }
-    // Delegations and tools hang under the agent that issued them, else their attempt.
-    let by_agent: Vec<(usize, Option<[u8; 8]>)> = deleg_ix
+    // Delegations and tools hang under the driver that issued them, else their attempt.
+    let by_driver: Vec<(usize, Option<[u8; 8]>)> = deleg_ix
         .iter()
         .chain(tool_ix.iter())
         .map(|((att, _), &i)| {
-            let agent = spans[i]
+            let driver = spans[i]
                 .attrs
                 .iter()
-                .find(|(n, _)| n == "busfactory.agent.id")
+                .find(|(n, _)| n == "busfactory.driver.id")
                 .and_then(|(_, v)| v.as_str().map(str::to_owned));
-            let p = agent
+            let p = driver
                 .and_then(|a| ag_ix.get(&(*att, a)).map(|&j| spans[j].id))
                 .or(Some(spans[at_ix[att]].id));
             (i, p)
         })
         .collect();
-    for (i, p) in by_agent {
+    for (i, p) in by_driver {
         spans[i].parent = p;
     }
 
@@ -485,8 +485,8 @@ pub fn to_otlp(
     if let Some(p) = &revisions.prompt {
         res.push(("busfactory.prompt_revision".into(), json!(p)));
     }
-    if let Some(w) = &revisions.workflow {
-        res.push(("busfactory.workflow_revision".into(), json!(w)));
+    if let Some(w) = &revisions.route {
+        res.push(("busfactory.route_revision".into(), json!(w)));
     }
     let body = json!({ "resourceSpans": [{
         "resource": { "attributes": res.iter().map(attr).collect::<Vec<_>>() },

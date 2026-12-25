@@ -7,22 +7,25 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 
 use super::fs::create_private_dir;
 use super::session::{read_runs, SessionMeta};
 use super::transcript::RunMeta;
+use crate::state::SCHEMA as SESSION_SCHEMA;
 
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+const VERSION: i64 = 1;
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, cwd TEXT,
-    topic TEXT, lead_agent TEXT, outcome TEXT, cost_usd REAL, runs INTEGER);
-CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, session_id TEXT, parent_id TEXT, agent TEXT,
+    topic TEXT, lead_driver TEXT, outcome TEXT, cost_usd REAL, shifts INTEGER);
+CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, session_id TEXT, parent_id TEXT, driver TEXT,
     role TEXT, model TEXT, account TEXT, status TEXT, started_at TEXT, ended_at TEXT, turns INTEGER,
     input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, summary_head TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(path, scope, kind, content,
@@ -35,11 +38,46 @@ pub(crate) fn io_err(e: rusqlite::Error) -> io::Error {
     io::Error::other(format!("index.sqlite: {e}"))
 }
 
-/// One agent's track record (H1.5): runs counted by status, with the turns and cost they used.
+fn prepare(conn: &mut Connection) -> rusqlite::Result<()> {
+    let version =
+        |conn: &Connection| conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+    if version(conn)? != VERSION {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != VERSION {
+            tx.execute_batch(
+                "DROP TABLE IF EXISTS memory_fts; DROP TABLE IF EXISTS memory_files;
+                 DROP TABLE IF EXISTS runs; DROP TABLE IF EXISTS sessions;",
+            )?;
+            tx.execute_batch(SCHEMA)?;
+            tx.pragma_update(None, "user_version", VERSION)?;
+        }
+        tx.commit()?;
+    }
+    conn.execute_batch(SCHEMA)
+}
+
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    let mut conn = Connection::open(path)?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    prepare(&mut conn)?;
+    Ok(conn)
+}
+
+fn current_sessions(
+    sessions_dir: &Path,
+) -> io::Result<impl Iterator<Item = (PathBuf, SessionMeta)>> {
+    Ok(fs::read_dir(sessions_dir)?.flatten().filter_map(|e| {
+        let meta = SessionMeta::read(&e.path()).ok()?;
+        (meta.schema_version >= SESSION_SCHEMA).then(|| (e.path(), meta))
+    }))
+}
+
+/// One driver's track record (H1.5): shifts counted by status, with the turns and cost they used.
 /// Runs that ended some other way (cancelled, denied, still going) count in `runs` only.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct AgentStats {
-    pub runs: u32,
+pub struct DriverStats {
+    pub shifts: u32,
     pub completed: u32,
     pub partial: u32,
     pub failed: u32,
@@ -66,11 +104,36 @@ impl Index {
         if let Some(dir) = path.parent() {
             create_private_dir(dir)?;
         }
-        let conn = Connection::open(path).map_err(io_err)?;
-        conn.busy_timeout(BUSY_TIMEOUT).map_err(io_err)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL;")
-            .map_err(io_err)?;
-        conn.execute_batch(SCHEMA).map_err(io_err)?;
+        let damaged = |e: &rusqlite::Error| {
+            matches!(
+                e.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+            )
+        };
+        let conn = match connect(path) {
+            Err(e) if damaged(&e) => match connect(path) {
+                Err(e) if damaged(&e) => {
+                    let aside = |n: u32| {
+                        let mut name = path.as_os_str().to_owned();
+                        name.push(".damaged");
+                        if n > 0 {
+                            name.push(format!(".{n}"));
+                        }
+                        PathBuf::from(name)
+                    };
+                    let free = (0..).map(aside).find(|p| !p.exists()).unwrap();
+                    fs::rename(path, free)?;
+                    for side in ["-wal", "-shm"] {
+                        let mut name = path.as_os_str().to_owned();
+                        name.push(side);
+                        let _ = fs::remove_file(name);
+                    }
+                    connect(path).map_err(io_err)?
+                }
+                other => other.map_err(io_err)?,
+            },
+            other => other.map_err(io_err)?,
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -82,14 +145,14 @@ impl Index {
     /// An index that lives in memory only: nothing on disk is created or changed, so a read-only
     /// caller can `rebuild` or `sync` it and ask, and the file on disk stays as it is.
     pub fn in_memory() -> io::Result<Self> {
-        let conn = Connection::open_in_memory().map_err(io_err)?;
-        conn.execute_batch(SCHEMA).map_err(io_err)?;
+        let mut conn = Connection::open_in_memory().map_err(io_err)?;
+        prepare(&mut conn).map_err(io_err)?;
         Ok(Self { conn })
     }
 
     /// Replaces the rows of one session.
-    pub fn upsert(&mut self, s: &SessionMeta, runs: &[RunMeta]) -> io::Result<()> {
-        let cost: f64 = runs.iter().map(|r| r.cost_usd).sum();
+    pub fn upsert(&mut self, s: &SessionMeta, shifts: &[RunMeta]) -> io::Result<()> {
+        let cost: f64 = shifts.iter().map(|r| r.cost_usd).sum();
         let tx = self.conn.transaction().map_err(io_err)?;
         tx.execute("DELETE FROM runs WHERE session_id = ?1", [&s.id])
             .map_err(io_err)?;
@@ -104,18 +167,18 @@ impl Index {
                 s.lead,
                 s.outcome,
                 cost,
-                runs.len() as i64
+                shifts.len() as i64
             ],
         )
         .map_err(io_err)?;
-        for r in runs {
+        for r in shifts {
             tx.execute(
                 "INSERT OR REPLACE INTO runs VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 params![
                     r.id,
                     s.id,
                     r.parent_id,
-                    r.agent,
+                    r.driver,
                     r.role,
                     r.model,
                     r.account,
@@ -134,18 +197,18 @@ impl Index {
         tx.commit().map_err(io_err)
     }
 
-    /// What the `runs` table holds for `agent`: its newest `last` runs, counted by status. Only
-    /// counts, sums and the status word are read, never a run's summary.
-    pub fn agent_stats(&self, agent: &str, last: u32) -> io::Result<AgentStats> {
+    /// What the `runs` table holds for `driver`: its newest `last` shifts, counted by status. Only
+    /// counts, sums and the status word are read, never a shift's summary.
+    pub fn driver_stats(&self, driver: &str, last: u32) -> io::Result<DriverStats> {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT status, turns, cost_usd FROM runs WHERE agent = ?1
+                "SELECT status, turns, cost_usd FROM runs WHERE driver = ?1
                  ORDER BY started_at DESC, id DESC LIMIT ?2",
             )
             .map_err(io_err)?;
         let rows = stmt
-            .query_map(params![agent, last], |r| {
+            .query_map(params![driver, last], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, i64>(1)?,
@@ -153,10 +216,10 @@ impl Index {
                 ))
             })
             .map_err(io_err)?;
-        let mut s = AgentStats::default();
+        let mut s = DriverStats::default();
         for row in rows {
             let (status, turns, cost) = row.map_err(io_err)?;
-            s.runs += 1;
+            s.shifts += 1;
             s.turns += turns.max(0) as u64;
             s.cost_usd += cost;
             match status.as_str() {
@@ -185,13 +248,22 @@ impl Index {
             .execute_batch("DELETE FROM runs; DELETE FROM sessions;")
             .map_err(io_err)?;
         let mut found = 0;
-        for entry in fs::read_dir(sessions_dir)?.flatten() {
-            if let Ok(meta) = SessionMeta::read(&entry.path()) {
-                self.upsert(&meta, &read_runs(&entry.path()))?;
-                found += 1;
-            }
+        for (dir, meta) in current_sessions(sessions_dir)? {
+            self.upsert(&meta, &read_runs(&dir))?;
+            found += 1;
         }
         Ok(found)
+    }
+
+    /// Whether the index holds as many sessions as `sessions_dir` has that this release reads. A
+    /// session an older release wrote is not counted, so it never makes the index look stale.
+    pub fn matches(&self, sessions_dir: &Path) -> io::Result<bool> {
+        let on_disk = current_sessions(sessions_dir).map_or(0, Iterator::count);
+        let indexed: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))
+            .map_err(io_err)?;
+        Ok(i64::try_from(on_disk).is_ok_and(|n| n == indexed))
     }
 
     /// `[{id, started_at, ended_at, topic, runs, outcome, cost_usd}]`, newest first (06
@@ -200,7 +272,7 @@ impl Index {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, started_at, ended_at, topic, runs, outcome, cost_usd FROM sessions
+                "SELECT id, started_at, ended_at, topic, shifts, outcome, cost_usd FROM sessions
                  ORDER BY started_at DESC, id DESC",
             )
             .map_err(io_err)?;
@@ -220,7 +292,7 @@ impl Index {
         rows.collect::<Result<_, _>>().map_err(io_err)
     }
 
-    /// `{session, runs: [{id, agent, status, turns, usage}]}` for one session.
+    /// `{session, runs: [{id, driver, status, turns, usage}]}` for one session.
     pub fn show(&self, id: &str) -> io::Result<Option<Value>> {
         let Some(session) = self.list()?.into_iter().find(|s| s["id"] == id) else {
             return Ok(None);
@@ -228,7 +300,7 @@ impl Index {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, agent, status, turns, input_tokens, output_tokens, cost_usd FROM runs
+                "SELECT id, driver, status, turns, input_tokens, output_tokens, cost_usd FROM runs
                  WHERE session_id = ?1 ORDER BY id",
             )
             .map_err(io_err)?;
@@ -236,7 +308,7 @@ impl Index {
             .query_map([id], |r| {
                 Ok(json!({
                     "id": r.get::<_, String>(0)?,
-                    "agent": r.get::<_, String>(1)?,
+                    "driver": r.get::<_, String>(1)?,
                     "status": r.get::<_, String>(2)?,
                     "turns": r.get::<_, i64>(3)?,
                     "usage": {
@@ -287,7 +359,7 @@ mod tests {
     fn run(id: &str, cost: f64) -> RunMeta {
         RunMeta {
             id: id.into(),
-            agent: "explore".into(),
+            driver: "explore".into(),
             status: "completed".into(),
             turns: 2,
             input_tokens: 400,
@@ -298,16 +370,16 @@ mod tests {
     }
 
     #[test]
-    fn agent_stats_count_the_newest_runs_of_one_agent_by_status() {
+    fn driver_stats_count_the_newest_runs_of_one_driver_by_status() {
         let dir = tempfile::tempdir().unwrap();
         let mut idx = Index::open(&dir.path().join("i.sqlite")).unwrap();
-        let at = |n: u32, status: &str, agent: &str| RunMeta {
+        let at = |n: u32, status: &str, driver: &str| RunMeta {
             started_at: format!("2026-11-0{n}T00:00:00.000Z"),
             status: status.into(),
-            agent: agent.into(),
-            ..run(&format!("R{n}{agent}"), 0.5)
+            driver: driver.into(),
+            ..run(&format!("R{n}{driver}"), 0.5)
         };
-        let runs = [
+        let shifts = [
             at(1, "failed", "scribe"),
             at(2, "completed", "scribe"),
             at(3, "partial", "scribe"),
@@ -315,23 +387,28 @@ mod tests {
             at(5, "completed", "scribe"),
             at(5, "completed", "other"),
         ];
-        idx.upsert(&session("S1", "2026-11-01T00:00:00.000Z"), &runs)
+        idx.upsert(&session("S1", "2026-11-01T00:00:00.000Z"), &shifts)
             .unwrap();
-        let all = idx.agent_stats("scribe", 20).unwrap();
+        let all = idx.driver_stats("scribe", 20).unwrap();
         assert_eq!(
-            (all.runs, all.completed, all.partial, all.failed),
+            (all.shifts, all.completed, all.partial, all.failed),
             (5, 2, 1, 1)
         );
         assert_eq!((all.turns, all.cost_usd), (10, 2.5));
-        let newest = idx.agent_stats("scribe", 2).unwrap();
+        let newest = idx.driver_stats("scribe", 2).unwrap();
         assert_eq!(
-            (newest.runs, newest.completed, newest.partial, newest.failed),
+            (
+                newest.shifts,
+                newest.completed,
+                newest.partial,
+                newest.failed
+            ),
             (2, 1, 0, 0),
             "cancelled and the newest completed"
         );
         assert_eq!(
-            idx.agent_stats("nobody", 20).unwrap(),
-            AgentStats::default()
+            idx.driver_stats("nobody", 20).unwrap(),
+            DriverStats::default()
         );
     }
 
@@ -375,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn list_and_show_read_what_upsert_wrote_and_a_second_upsert_replaces_the_runs() {
+    fn list_and_show_read_what_upsert_wrote_and_a_second_upsert_replaces_the_shifts() {
         let dir = tempfile::tempdir().unwrap();
         let mut idx = Index::open(&dir.path().join("i.sqlite")).unwrap();
         idx.upsert(
@@ -425,5 +502,96 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0]["id"], "S1");
         assert_eq!(list[0]["runs"], 1);
+    }
+
+    fn previous_release_file(path: &Path) {
+        let driver = ["ag", "ent"].concat();
+        Connection::open(path)
+            .unwrap()
+            .execute_batch(&format!(
+                "
+CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, cwd TEXT,
+    topic TEXT, lead_{driver} TEXT, outcome TEXT, cost_usd REAL, runs INTEGER);
+CREATE TABLE runs (id TEXT PRIMARY KEY, session_id TEXT, parent_id TEXT, {driver} TEXT,
+    role TEXT, model TEXT, account TEXT, status TEXT, started_at TEXT, ended_at TEXT, turns INTEGER,
+    input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, summary_head TEXT);
+CREATE VIRTUAL TABLE memory_fts USING fts5(path, scope, kind, content,
+    tokenize = 'porter unicode61');
+CREATE TABLE memory_files (path TEXT PRIMARY KEY, scope TEXT, kind TEXT, mtime INTEGER,
+    hash TEXT);
+INSERT INTO sessions (id, started_at, runs, cost_usd) VALUES ('OLD', '2026-10-01T00:00:00.000Z', 1, 0.5);
+INSERT INTO runs (id, session_id, {driver}, status, turns, cost_usd) VALUES ('R0', 'OLD', 'scribe', 'completed', 1, 0.5);
+INSERT INTO memory_files VALUES ('a.md', 'user', 'memory', 1, 'h');
+"
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_file_the_previous_release_wrote_is_rebuilt_and_answers_with_the_new_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite");
+        previous_release_file(&path);
+
+        let mut idx = Index::open(&path).unwrap();
+        assert!(idx.list().unwrap().is_empty());
+        assert_eq!(
+            idx.driver_stats("scribe", 20).unwrap(),
+            DriverStats::default()
+        );
+        let kept: i64 = idx
+            .conn
+            .query_row("SELECT count(*) FROM memory_files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 0, "the memory tables start empty too");
+        idx.upsert(
+            &session("S1", "2026-11-01T00:00:00.000Z"),
+            &[run("R1", 0.5)],
+        )
+        .unwrap();
+        assert_eq!(
+            idx.show("S1").unwrap().unwrap()["runs"][0]["driver"],
+            "explore"
+        );
+        drop(idx);
+
+        let again = Index::open(&path).unwrap();
+        assert_eq!(
+            again.list().unwrap().len(),
+            1,
+            "a file of the current version is left alone"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_database_is_set_aside_and_the_index_starts_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("i.sqlite");
+        fs::write(&path, "this was never sqlite ".repeat(300)).unwrap();
+        let mut idx = Index::open(&path).unwrap();
+        assert!(idx.list().unwrap().is_empty());
+        idx.upsert(&session("S1", "2026-11-01T00:00:00.000Z"), &[])
+            .unwrap();
+        drop(idx);
+        assert_eq!(Index::open(&path).unwrap().list().unwrap().len(), 1);
+        assert!(
+            fs::read_to_string(dir.path().join("i.sqlite.damaged"))
+                .unwrap()
+                .starts_with("this was never sqlite"),
+            "the damaged file is kept"
+        );
+    }
+
+    #[test]
+    fn a_second_damaged_file_does_not_overwrite_the_first_one_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("i.sqlite");
+        for round in ["first", "second"] {
+            fs::write(&path, format!("{round} {}", "not sqlite ".repeat(300))).unwrap();
+            drop(Index::open(&path).unwrap());
+        }
+        let kept = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(kept("i.sqlite.damaged").starts_with("first "));
+        assert!(kept("i.sqlite.damaged.1").starts_with("second "));
     }
 }

@@ -1,0 +1,16 @@
+name = "chain-ids"
+revision = "1.1"
+description = "A plain chain that runs today: the same driver twice, told apart by id"
+
+[[stop]]
+id = "draft"
+driver = "general"
+requires = ["repo_read"]
+prompt = "Draft a fix for: {{input}}"
+
+[[stop]]
+id = "check"
+driver = "general"
+requires = ["repo_read"]
+prompt = "Check the draft against the task. Draft: {{stops.draft.summary}} Task: {{input}}"
+on_fail = "retry:1"

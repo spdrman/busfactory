@@ -27,7 +27,7 @@ fn code(out: &std::process::Output) -> i32 {
 #[test]
 fn zero_is_a_completed_run_and_an_empty_session_list() {
     let home = xdg_temp();
-    let out = busfactory(home.path(), &["run", "--json", "--agent", "explore", "hi"]);
+    let out = busfactory(home.path(), &["run", "--json", "--driver", "explore", "hi"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     assert_eq!(ndjson(&out).last().unwrap()["exit_code"], 0);
 
@@ -83,7 +83,7 @@ fn four_is_a_missing_credential_and_a_rejected_one() {
     );
     let out = busfactory(
         home.path(),
-        &["run", "--json", "--agent", "explore", "--script", &s, "hi"],
+        &["run", "--json", "--driver", "explore", "--script", &s, "hi"],
     );
     assert_eq!(code(&out), 4, "{}", stderr(&out));
     let lines = ndjson(&out);
@@ -104,7 +104,7 @@ fn five_is_a_provider_that_failed_after_retries() {
     );
     let out = busfactory(
         home.path(),
-        &["run", "--agent", "explore", "--script", &s, "hi"],
+        &["run", "--driver", "explore", "--script", &s, "hi"],
     );
     assert_eq!(code(&out), 5, "{}", stderr(&out));
 }
@@ -127,7 +127,7 @@ fn seven_is_an_interrupt() {
     let home = xdg_temp();
     let s = script(home.path(), "[Delay((secs: 60, nanos: 0)), Text(\"late\")]");
     let mut child = command(home.path())
-        .args(["run", "--json", "--agent", "explore", "--script", &s, "hi"])
+        .args(["run", "--json", "--driver", "explore", "--script", &s, "hi"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -138,7 +138,7 @@ fn seven_is_an_interrupt() {
         &mut first,
     )
     .unwrap();
-    assert!(first.contains("RunStarted"), "{first}");
+    assert!(first.contains("ShiftStarted"), "{first}");
     assert!(std::process::Command::new("kill")
         .args(["-INT", &child.id().to_string()])
         .status()
@@ -158,11 +158,11 @@ fn eight_is_a_budget_and_ten_is_everything_else_that_ended_early() {
     );
     let out = busfactory(
         home.path(),
-        &["run", "--json", "--agent", "explore", "--script", &s, "hi"],
+        &["run", "--json", "--driver", "explore", "--script", &s, "hi"],
     );
     assert_eq!(code(&out), 8, "{}", stderr(&out));
     let lines = ndjson(&out);
-    let done = lines.iter().find(|l| l["type"] == "RunFinished").unwrap();
+    let done = lines.iter().find(|l| l["type"] == "ShiftFinished").unwrap();
     assert_eq!(done["status"], "partial");
     assert_eq!(lines.last().unwrap()["exit_code"], 8);
 
@@ -174,13 +174,13 @@ fn eight_is_a_budget_and_ten_is_everything_else_that_ended_early() {
     );
     let out = busfactory(
         home.path(),
-        &["run", "--agent", "explore", "--script", &s, "hi"],
+        &["run", "--driver", "explore", "--script", &s, "hi"],
     );
     assert_eq!(code(&out), 10, "{}", stderr(&out));
 }
 
 #[test]
-fn eleven_is_doctor_finding_a_problem_and_twelve_is_agent_validate() {
+fn eleven_is_doctor_finding_a_problem_and_twelve_is_driver_validate() {
     let home = xdg_temp();
     let ok = busfactory(home.path(), &["doctor"]);
     assert_eq!(
@@ -198,25 +198,25 @@ fn eleven_is_doctor_finding_a_problem_and_twelve_is_agent_validate() {
     assert_eq!(code(&bad), 11, "{}", String::from_utf8_lossy(&bad.stdout));
     assert!(String::from_utf8_lossy(&bad.stdout).contains("FAIL"));
 
-    let agents = home.path().join("proj/.busfactory/agents");
-    fs::create_dir_all(&agents).unwrap();
-    fs::write(agents.join("bad.md"), "---\nname: bad\n---\nbody\n").unwrap();
-    let out = busfactory(home.path(), &["agent", "validate"]);
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    fs::create_dir_all(&drivers).unwrap();
+    fs::write(drivers.join("bad.md"), "---\nname: bad\n---\nbody\n").unwrap();
+    let out = busfactory(home.path(), &["driver", "validate"]);
     assert_eq!(code(&out), 12, "{}", String::from_utf8_lossy(&out.stdout));
 }
 
 #[test]
-fn workflow_validate_exits_twelve_on_errors_and_zero_on_warnings() {
+fn route_validate_exits_twelve_on_errors_and_zero_on_warnings() {
     let home = xdg_temp();
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     // A gate is a warning: the exit code stays 0.
     fs::write(
         dir.join("gated.toml"),
-        "[[step]]\nagent = \"explore\"\nprompt = \"a\"\ngate = \"true\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"a\"\ngate = \"true\"\n",
     )
     .unwrap();
-    let warned = busfactory(home.path(), &["workflow", "validate"]);
+    let warned = busfactory(home.path(), &["route", "validate"]);
     assert_eq!(
         code(&warned),
         0,
@@ -227,12 +227,12 @@ fn workflow_validate_exits_twelve_on_errors_and_zero_on_warnings() {
 
     fs::write(
         dir.join("bad.toml"),
-        "[[step]]\nagent = \"ghost\"\nprompt = \"a\"\n",
+        "[[stop]]\ndriver = \"ghost\"\nprompt = \"a\"\n",
     )
     .unwrap();
-    let bad = busfactory(home.path(), &["workflow", "validate"]);
+    let bad = busfactory(home.path(), &["route", "validate"]);
     assert_eq!(code(&bad), 12, "{}", String::from_utf8_lossy(&bad.stdout));
-    let one = busfactory(home.path(), &["workflow", "validate", "gated"]);
+    let one = busfactory(home.path(), &["route", "validate", "gated"]);
     assert_eq!(code(&one), 0);
 }
 
@@ -241,30 +241,33 @@ fn mcp_run_status_exit_codes_follow_06_section_3() {
     use common::mcp_client::{McpClient, Protocol};
     use serde_json::json;
     // A chain that completes is 0, as `busfactory run` would exit; the budget (8) and interrupt (7)
-    // mappings are the child's own exit codes, carried through by `run_status`, and
-    // `busfactory-mcp/tests/run_tools.rs` plays them.
+    // mappings are the child's own exit codes, carried through by `execution_status`, and
+    // `busfactory-mcp/tests/shift_tools.rs` plays them.
     let home = xdg_temp();
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("ship.toml"),
-        "[[step]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
     let mut c = McpClient::start(home.path(), Protocol::V2026_07_28, &["--allow", "run"]);
     let started = c
         .call(
-            "workflow_run",
+            "route_run",
             json!({ "name": "ship", "scope": "project", "input": "look" }),
         )
         .unwrap();
-    let run = started["structuredContent"]["run"]
+    let run = started["structuredContent"]["execution"]
         .as_str()
         .unwrap()
         .to_owned();
     for _ in 0..120 {
         let r = c
-            .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
+            .call(
+                "execution_status",
+                json!({ "execution": run, "wait_ms": 5000 }),
+            )
             .unwrap();
         let body = &r["structuredContent"];
         // The exit code comes off the child's last event, a moment before the status settles.

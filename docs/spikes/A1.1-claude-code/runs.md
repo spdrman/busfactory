@@ -47,7 +47,7 @@ All of them ran with a cleared environment: `HOME`, `USER`, `LANG`, `PATH=/usr/b
 | 12 | 21:20:06 | env `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, `-p "Reply with exactly the word: ok" --output-format stream-json --verbose --model haiku --max-budget-usd 0.05 --no-session-persistence --setting-sources project --strict-mcp-config --permission-prompts none` | 0 | 1.4 s | $0.00145 |
 | 13 | 21:20:14 | as 12 without the env var | 0 | 1.4 s | $0.00145 |
 | 14 | 21:21:24 | env as 12, `-p "<create an agent team with teammates alpha and beta ...>" --output-format stream-json --verbose --include-hook-events --forward-subagent-text --model haiku --max-turns 8 --max-budget-usd 0.20 --no-session-persistence --setting-sources project --strict-mcp-config --permission-prompts none --allowedTools Read,Agent` | 0 | 6.3 s | $0.00448 |
-| 15 | 21:34:22 | as 11 with `--max-turns 8` and the slower `inputs/agents-slow.json` (three sequential reads per child), harness `--timeout-ms 2200`, `ps` series sampled alongside | killed | 2.2 s | none (no `result` before the kill) |
+| 15 | 21:34:22 | as 11 with `--max-turns 8` and the slower `inputs/drivers-slow.json` (three sequential reads per child), harness `--timeout-ms 2200`, `ps` series sampled alongside | killed | 2.2 s | none (no `result` before the kill) |
 
 Summing the last `result.total_cost_usd` of each run gives $0.01502. Two caveats: runs 10 and 15 were killed, so whatever they spent after their last `result` (all of run 15) isn't counted, and these figures are the CLI's list-price estimate rather than a charge, because the account is a subscription. The seven-day `utilization` in `rate_limit_event` read 0.2 throughout. `--max-turns` is documented in the CLI reference but missing from `claude --help` on 2.1.311, so I only used it in runs 14 and 15 and capped the others by budget and by keeping prompts to one or two steps. No run used `--dangerously-skip-permissions`, `bypassPermissions` or any auto-accept mode. `--permission-prompts none` makes anything that would prompt get denied.
 
@@ -178,7 +178,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Fixtures
 
-Everything is in `fixtures/claude-code/spike-281/`. Per run there's `NN-name.stdout.jsonl` (the stream), `.stderr.txt` (empty in every run), `.hooks.jsonl` (hook payloads; a blank line follows each one), `.observed.tsv` (arrival timing) and `.meta.txt` (argv, exit, wall time). `inputs/` holds the agent definitions, the project hook settings, the two data files and the invocation log. `SHA256SUMS` covers every committed file.
+Everything is in `fixtures/claude-code/spike-281/`. Per run there's `NN-name.stdout.jsonl` (the stream), `.stderr.txt` (empty in every run), `.hooks.jsonl` (hook payloads; a blank line follows each one), `.observed.tsv` (arrival timing) and `.meta.txt` (argv, exit, wall time). `inputs/` holds the driver definitions, the project hook settings, the two data files and the invocation log. `SHA256SUMS` covers every committed file.
 
 | Fixture | What it shows |
 |---|---|

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/jev/decision-request-v1.json",
   "title": "Jev decision request v1",
-  "description": "What Jev is asked for one step (spec section 5.2): structured metadata only, never a token or a prompt to execute.",
+  "description": "What Jev is asked for one stop (spec section 5.2): structured metadata only, never a token or a prompt to execute.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -19,7 +19,7 @@
       "minLength": 1
     },
     "requires": {
-      "description": "Runtime capabilities the step needs.",
+      "description": "Runtime capabilities the stop needs.",
       "type": "array",
       "items": {
         "type": "string"
@@ -57,7 +57,7 @@
     },
     "account_provider": {
       "type": "string",
-      "description": "The provider of the account the step will run under, when the scheduler knows it. A busfactory step on an openrouter account needs the same approval as the openrouter runtime. Omitted when unknown."
+      "description": "The provider of the account the stop will run under, when the scheduler knows it. A busfactory stop on an openrouter account needs the same approval as the openrouter runtime. Omitted when unknown."
     },
     "approved": {
       "type": "array",

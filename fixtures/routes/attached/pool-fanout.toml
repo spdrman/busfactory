@@ -1,0 +1,51 @@
+schema_version = "1"
+name = "pool-fanout"
+revision = "1.0.0"
+description = "Plan once, then four lanes that each journey on an attached session"
+
+[[stop]]
+id = "split"
+driver = "plan"
+prompt = "Split this into four lanes: {{input}}"
+
+[[stop]]
+id = "lane-a"
+driver = "explore"
+runtime = "attached"
+attach_to = "workspace-*"
+prompt = "Lane A of: {{input}}"
+
+[[stop]]
+id = "lane-b"
+driver = "explore"
+runtime = "attached"
+prompt = "Lane B of: {{input}}"
+
+[[stop]]
+id = "lane-c"
+driver = "explore"
+runtime = "attached"
+attach_to = "model:opus"
+prompt = "Lane C of: {{input}}"
+
+[[stop]]
+id = "lane-d"
+driver = "explore"
+runtime = "attached"
+prompt = "Lane D of: {{input}}"
+
+[[connection]]
+from = "split"
+to = "lane-a"
+
+[[connection]]
+from = "split"
+to = "lane-b"
+
+[[connection]]
+from = "split"
+to = "lane-c"
+
+[[connection]]
+from = "split"
+to = "lane-d"

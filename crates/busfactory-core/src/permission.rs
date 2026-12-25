@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use crate::agent::{PermissionMode, ToolPattern};
+use crate::driver::{PermissionMode, ToolPattern};
 use crate::error::BusfactoryError;
 use crate::tool::Need;
 

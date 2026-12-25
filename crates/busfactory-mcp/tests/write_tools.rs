@@ -1,4 +1,4 @@
-//! `workflow_create` and `workflow_update` (#103): the content rules that make a remote write
+//! `route_create` and `route_update` (#103): the content rules that make a remote write
 //! safe enough, called directly on the server.
 
 mod common;
@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use busfactory_core::workflow::{self, Workflow};
+use busfactory_core::route::{self, Route};
 use busfactory_core::{AccountName, Redactor};
 use busfactory_mcp::{Caps, WRITES_PER_MINUTE};
 use busfactory_testkit::Xdg;
@@ -15,12 +15,12 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const FLOW: &str = "description = \"Plan, then build\"\n\n\
-    [[step]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[step]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
 
 const GATED: &str = "description = \"Plan, then build\"\n\n\
-    [[step]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[step]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\ngate = \"cargo test\"\n";
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\ngate = \"cargo test\"\n";
 
 const PROVENANCE: &str = "# written through busfactory mcp, ";
 
@@ -45,7 +45,7 @@ fn call(server: &busfactory_mcp::Server, tool: &str, args: Value, now: Instant) 
 fn create(server: &busfactory_mcp::Server, name: &str, scope: &str, toml: &str) -> Value {
     call(
         server,
-        "workflow_create",
+        "route_create",
         json!({ "name": name, "scope": scope, "toml": toml }),
         Instant::now(),
     )
@@ -54,7 +54,7 @@ fn create(server: &busfactory_mcp::Server, name: &str, scope: &str, toml: &str) 
 fn update(server: &busfactory_mcp::Server, name: &str, toml: &str, revision: &str) -> Value {
     let args =
         json!({ "name": name, "scope": "project", "toml": toml, "expected_revision": revision });
-    call(server, "workflow_update", args, Instant::now())
+    call(server, "route_update", args, Instant::now())
 }
 
 fn is_error(r: &Value) -> bool {
@@ -89,7 +89,7 @@ fn tree(dir: &Path) -> Vec<String> {
 
 fn project_file(home: &Xdg, name: &str) -> std::path::PathBuf {
     home.path()
-        .join("proj/.busfactory/workflows")
+        .join("proj/.busfactory/routes")
         .join(format!("{name}.toml"))
 }
 
@@ -132,11 +132,11 @@ fn create_refuses_a_gate_without_the_gates_flag() {
     let (server, home) = setup(caps(false));
     let r = create(&server, "gated", "project", GATED);
     assert!(is_error(&r), "{r}");
-    assert!(message(&r).contains("step 2"), "{}", message(&r));
+    assert!(message(&r).contains("stop 2"), "{}", message(&r));
     assert!(message(&r).contains("--allow gates"), "{}", message(&r));
     assert!(!project_file(&home, "gated").exists());
     assert!(
-        !home.path().join("proj/.busfactory/workflows").exists(),
+        !home.path().join("proj/.busfactory/routes").exists(),
         "not even the directory"
     );
 
@@ -165,7 +165,7 @@ fn create_writes_atomically_and_the_file_parses() {
         (body["name"].as_str(), body["scope"].as_str()),
         (Some("ship"), Some("project"))
     );
-    assert_eq!(body["path"], ".busfactory/workflows/ship.toml");
+    assert_eq!(body["path"], ".busfactory/routes/ship.toml");
 
     let file = project_file(&home, "ship");
     let bytes = fs::read(&file).unwrap();
@@ -186,22 +186,22 @@ fn create_writes_atomically_and_the_file_parses() {
         );
     }
 
-    // The workflow parser and the listing both accept it, and so does workflow_list.
-    assert!(Workflow::parse("ship", &text).is_ok());
-    let dirs = workflow::dirs(&home.path().join("proj"), Some(&home.paths.config));
-    assert!(workflow::list(&dirs)
+    // The route parser and the listing both accept it, and so does route_list.
+    assert!(Route::parse("ship", &text).is_ok());
+    let dirs = route::dirs(&home.path().join("proj"), Some(&home.paths.config));
+    assert!(route::list(&dirs)
         .iter()
         .any(|f| f.name == "ship" && f.parsed.is_ok()));
-    let listed = call(&server, "workflow_list", json!({}), Instant::now());
+    let listed = call(&server, "route_list", json!({}), Instant::now());
     assert_eq!(
-        listed["structuredContent"]["workflows"][0]["ok"], true,
+        listed["structuredContent"]["routes"][0]["ok"], true,
         "{listed}"
     );
 
-    // A second create of the same name is an error that points at workflow_update.
+    // A second create of the same name is an error that points at route_update.
     let again = create(&server, "ship", "project", FLOW);
     assert!(
-        is_error(&again) && message(&again).contains("workflow_update"),
+        is_error(&again) && message(&again).contains("route_update"),
         "{again}"
     );
     assert_eq!(fs::read(&file).unwrap(), bytes);
@@ -229,7 +229,7 @@ fn the_shortened_path_survives_a_project_reached_through_a_symlink() {
     assert!(!is_error(&r), "{r}");
     assert_eq!(
         r["structuredContent"]["path"],
-        ".busfactory/workflows/ship.toml"
+        ".busfactory/routes/ship.toml"
     );
 }
 
@@ -243,7 +243,7 @@ fn the_user_scope_makes_its_directory_and_the_project_scope_needs_busfactory() {
 
     let r = create(&server, "ship", "user", FLOW);
     assert!(!is_error(&r), "{r}");
-    let file = home.paths.config.join("workflows/ship.toml");
+    let file = home.paths.config.join("routes/ship.toml");
     assert!(file.is_file());
     assert_eq!(r["structuredContent"]["scope"], "user");
     #[cfg(unix)]
@@ -257,19 +257,19 @@ fn the_user_scope_makes_its_directory_and_the_project_scope_needs_busfactory() {
 }
 
 #[test]
-fn a_workflow_that_does_not_validate_is_an_error_and_writes_nothing() {
+fn a_route_that_does_not_validate_is_an_error_and_writes_nothing() {
     let (server, home) = setup(caps(true));
     let before = tree(home.path());
     for (why, toml) in [
         ("not toml", "this is = = not toml"),
-        ("no steps", "description = \"x\"\n"),
+        ("no stops", "description = \"x\"\n"),
         (
-            "unknown agent",
-            "[[step]]\nagent = \"nobody-by-this-name\"\nprompt = \"x\"\n",
+            "unknown driver",
+            "[[stop]]\ndriver = \"nobody-by-this-name\"\nprompt = \"x\"\n",
         ),
         (
             "bad template",
-            "[[step]]\nagent = \"plan\"\nprompt = \"{{nope}}\"\n",
+            "[[stop]]\ndriver = \"plan\"\nprompt = \"{{nope}}\"\n",
         ),
     ] {
         let r = create(&server, "bad", "project", toml);
@@ -282,10 +282,10 @@ fn a_workflow_that_does_not_validate_is_an_error_and_writes_nothing() {
 #[test]
 fn update_needs_the_current_revision() {
     let (server, home) = setup(caps(false));
-    // Updating what is not there is an error that points at workflow_create.
+    // Updating what is not there is an error that points at route_create.
     let missing = update(&server, "ship", FLOW, &"0".repeat(64));
     assert!(
-        is_error(&missing) && message(&missing).contains("workflow_create"),
+        is_error(&missing) && message(&missing).contains("route_create"),
         "{missing}"
     );
 
@@ -382,7 +382,7 @@ fn the_provenance_line_is_added_once() {
 }
 
 #[test]
-fn size_and_step_caps_hold() {
+fn size_and_stop_caps_hold() {
     let (server, home) = setup(caps(false));
     // 64 KiB exactly is fine, one byte more is not.
     let pad = |n: usize| {
@@ -402,15 +402,15 @@ fn size_and_step_caps_hold() {
     let r = create(&server, "fits", "project", &pad(64 * 1024));
     assert!(!is_error(&r), "{r}");
 
-    let steps = |n: usize| {
+    let stops = |n: usize| {
         (0..n)
-            .map(|_| "[[step]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\n")
+            .map(|_| "[[stop]]\ndriver = \"general\"\nprompt = \"{{input}}\"\n\n")
             .collect::<String>()
     };
-    let r = create(&server, "many", "project", &steps(33));
+    let r = create(&server, "many", "project", &stops(33));
     assert!(is_error(&r) && message(&r).contains("33"), "{r}");
     assert!(!project_file(&home, "many").exists());
-    let r = create(&server, "thirty-two", "project", &steps(32));
+    let r = create(&server, "thirty-two", "project", &stops(32));
     assert!(!is_error(&r), "{r}");
 }
 
@@ -421,7 +421,7 @@ fn the_eleventh_write_in_a_minute_is_an_error() {
     let make = |i: u32, now: Instant| {
         call(
             &server,
-            "workflow_create",
+            "route_create",
             json!({ "name": format!("w{i}"), "scope": "project", "toml": FLOW }),
             now,
         )
@@ -460,18 +460,18 @@ fn a_credential_in_the_text_is_refused_and_never_echoed() {
 
 #[cfg(unix)]
 #[test]
-fn a_symlinked_workflows_dir_is_refused_and_the_target_is_untouched() {
+fn a_symlinked_routes_dir_is_refused_and_the_target_is_untouched() {
     let (server, home) = setup(caps(false));
     let outside = home.path().join("outside");
     fs::create_dir_all(&outside).unwrap();
-    std::os::unix::fs::symlink(&outside, home.path().join("proj/.busfactory/workflows")).unwrap();
+    std::os::unix::fs::symlink(&outside, home.path().join("proj/.busfactory/routes")).unwrap();
     let r = create(&server, "ship", "project", FLOW);
     assert!(is_error(&r) && message(&r).contains("outside"), "{r}");
     assert!(tree(&outside).is_empty(), "{:?}", tree(&outside));
 
-    // The same for the user scope, and for a workflow file that is itself a link.
+    // The same for the user scope, and for a route file that is itself a link.
     fs::create_dir_all(&home.paths.config).unwrap();
-    std::os::unix::fs::symlink(&outside, home.paths.config.join("workflows")).unwrap();
+    std::os::unix::fs::symlink(&outside, home.paths.config.join("routes")).unwrap();
     let r = create(&server, "ship", "user", FLOW);
     assert!(is_error(&r), "{r}");
     assert!(tree(&outside).is_empty());
@@ -479,9 +479,9 @@ fn a_symlinked_workflows_dir_is_refused_and_the_target_is_untouched() {
 
 #[cfg(unix)]
 #[test]
-fn a_workflow_file_that_is_a_symlink_is_not_written_through() {
+fn a_route_file_that_is_a_symlink_is_not_written_through() {
     let (server, home) = setup(caps(false));
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     let elsewhere = home.path().join("elsewhere.toml");
     fs::write(&elsewhere, "keep me").unwrap();
@@ -494,7 +494,7 @@ fn a_workflow_file_that_is_a_symlink_is_not_written_through() {
 #[test]
 fn arguments_the_schema_forbids_are_a_protocol_error() {
     let (server, _home) = setup(caps(false));
-    let create = "workflow_create";
+    let create = "route_create";
     let base = json!({ "name": "x", "scope": "project", "toml": FLOW });
     let with = |k: &str, v: Value| {
         let mut b = base.clone();
@@ -508,7 +508,7 @@ fn arguments_the_schema_forbids_are_a_protocol_error() {
         (create, with("path", json!("/etc/passwd"))),
         (create, with("name", json!(7))),
         // An update needs the revision it read.
-        ("workflow_update", base.clone()),
+        ("route_update", base.clone()),
         (create, with("expected_revision", json!("0".repeat(64)))),
     ] {
         let e = server
@@ -522,10 +522,10 @@ fn j496_lanes(leaf: &str) -> String {
     let mut text = String::from("description = \"lanes\"\n\n");
     for i in 1..=26 {
         text.push_str(&format!(
-            "[[step]]\nagent = \"general\"\nprompt = \"lane {i} {{{{input}}}}\"\n{leaf}\n"
+            "[[stop]]\ndriver = \"general\"\nprompt = \"lane {i} {{{{input}}}}\"\n{leaf}\n"
         ));
     }
-    text.push_str("[[step]]\nagent = \"plan\"\nprompt = \"look at the PRs\"\n");
+    text.push_str("[[stop]]\ndriver = \"plan\"\nprompt = \"look at the PRs\"\n");
     text
 }
 
@@ -536,17 +536,47 @@ fn j496_create_and_update_answer_with_one_grouped_warning() {
     assert!(!is_error(&made), "{made}");
     let warnings = made["structuredContent"]["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1, "{made}");
-    assert!(warnings[0]["message"].as_str().unwrap().contains("25, 26"), "{made}");
+    assert!(
+        warnings[0]["message"].as_str().unwrap().contains("25, 26"),
+        "{made}"
+    );
 
-    let rev = made["structuredContent"]["revision"].as_str().unwrap().to_owned();
-    let same = update(&server, "lanes", &j496_lanes("").replace("lanes", "lanes!"), &rev);
-    assert_eq!(same["structuredContent"]["warnings"].as_array().unwrap().len(), 1, "{same}");
+    let rev = made["structuredContent"]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let same = update(
+        &server,
+        "lanes",
+        &j496_lanes("").replace("lanes", "lanes!"),
+        &rev,
+    );
+    assert_eq!(
+        same["structuredContent"]["warnings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "{same}"
+    );
 }
 
 #[test]
 fn j496_leaf_lanes_marked_none_give_an_empty_warning_list() {
     let (server, _home) = setup(caps(false));
-    let made = create(&server, "lanes", "project", &j496_lanes("output = \"none\""));
+    let made = create(
+        &server,
+        "lanes",
+        "project",
+        &j496_lanes("output = \"none\""),
+    );
     assert!(!is_error(&made), "{made}");
-    assert_eq!(made["structuredContent"]["warnings"].as_array().unwrap().len(), 0, "{made}");
+    assert_eq!(
+        made["structuredContent"]["warnings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0,
+        "{made}"
+    );
 }

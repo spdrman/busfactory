@@ -140,7 +140,7 @@ fn read(token: Option<&str>) -> Ask {
         token: token.map(str::to_owned),
         base: vec![],
         tools: vec![],
-        devq: true,
+        depot: true,
     }
 }
 
@@ -183,7 +183,7 @@ fn j476_a_self_grant_shows_a_toast_and_an_audit_line_tagged_mcp() {
     assert!(call_as(&mut r, "editor", change("wrong", "write", true))
         .unwrap_err()
         .contains("not accepted"));
-    for cap in ["permission", "attach", "present", "devq-control"] {
+    for cap in ["permission", "attach", "present", "depot-control"] {
         let why = call_as(&mut r, "editor", change(&token, cap, true)).unwrap_err();
         assert!(
             why.contains("keyboard") && why.contains(&format!("/mcp allow {cap}")),
@@ -244,7 +244,7 @@ fn j476_mcp_status_matches_tools_list() {
             token: Some(token.clone()),
             base: base.iter().map(|s| s.to_string()).collect(),
             tools: tools.iter().map(|s| s.to_string()).collect(),
-            devq: true,
+            depot: true,
         };
         call_as(r, "editor", ask).unwrap()
     };
@@ -252,11 +252,11 @@ fn j476_mcp_status_matches_tools_list() {
         &mut r,
         &["write"],
         &[
-            "workflow_list",
+            "route_list",
             "capability_list",
             "capability_allow",
             "capability_deny",
-            "workflow_create",
+            "route_create",
         ],
     );
     let state = type_line(&mut r, "/mcp allow run").unwrap();
@@ -264,12 +264,7 @@ fn j476_mcp_status_matches_tools_list() {
     let seen = report(
         &mut r,
         &["write"],
-        &[
-            "workflow_list",
-            "capability_list",
-            "workflow_create",
-            "workflow_run",
-        ],
+        &["route_list", "capability_list", "route_create", "route_run"],
     );
     assert_eq!(seen["allowed"], json!(["run"]), "{seen}");
     let status = type_line(&mut r, "/mcp status").unwrap();
@@ -286,7 +281,7 @@ fn j476_mcp_status_matches_tools_list() {
         "permission",
         "attach",
         "present",
-        "devq-control",
+        "depot-control",
     ] {
         assert!(status.contains(cap), "{cap} in {status}");
     }
@@ -294,12 +289,7 @@ fn j476_mcp_status_matches_tools_list() {
         status.contains("write: on") && status.contains("run: on") && status.contains("gates: off"),
         "{status}"
     );
-    for tool in [
-        "workflow_list",
-        "capability_list",
-        "workflow_create",
-        "workflow_run",
-    ] {
+    for tool in ["route_list", "capability_list", "route_create", "route_run"] {
         assert!(
             status.contains(tool),
             "{tool} is in tools/list, so status says so: {status}"

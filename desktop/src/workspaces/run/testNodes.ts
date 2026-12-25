@@ -1,12 +1,12 @@
 import type { GraphNodeDto } from "../../../../crates/busfactory-bridge/bindings/GraphNodeDto";
 
 /** A graph node as the bridge sends it, for tests. */
-export function agent(id: string, parent: string | null, over: Partial<GraphNodeDto> = {}): GraphNodeDto {
+export function driver(id: string, parent: string | null, over: Partial<GraphNodeDto> = {}): GraphNodeDto {
   return {
     attempt_id: "att",
-    agent_id: id,
+    driver_id: id,
     provider: "claude-code",
-    role: parent === null ? "lead" : `worker-${id}`,
+    role: parent === null ? "lead" : `driver-${id}`,
     status: null,
     started_at: "2026-12-08T00:00:00.000Z",
     ended_at: null,

@@ -1,0 +1,23 @@
+# expect: `stops.c.summary` names a stop that does not run before this one
+[[stop]]
+id = "a"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q {{stops.c.summary}}"
+
+[[stop]]
+id = "c"
+driver = "explore"
+prompt = "r"
+
+[[connection]]
+from = "a"
+to = "b"
+
+[[connection]]
+from = "b"
+to = "c"

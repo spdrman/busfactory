@@ -1,11 +1,10 @@
 //! Hydrating the reference snapshot (10 section 9): the snapshot of the 03 section 11 session
-//! (100k transcript lines behind handles, 8 runs, 2,000 log rows) into a fresh `App`, which is
+//! (100k transcript lines behind handles, 8 shifts, 2,000 log rows) into a fresh `App`, which is
 //! what `session resume` does after it has read the file. Gated against the baseline for the
 //! runner class; the budget is a generous ceiling, since the spec gives no number.
 
 use std::time::Instant;
 
-use busfactory_core::state::migrate::{chain, version_of};
 use busfactory_core::App;
 use busfactory_graph::mini::MiniGraph;
 use busfactory_graph::{Graph, Snapshot};
@@ -48,7 +47,6 @@ fn main() {
                 let mut fresh = App::new(MiniGraph::new(), || 0);
                 let start = Instant::now();
                 let snap: Snapshot = serde_json::from_str(&json).unwrap();
-                let snap = chain(version_of(&snap), snap).unwrap();
                 fresh.hydrate(snap, &[]).unwrap();
                 start.elapsed().as_nanos() as f64 / 1000.0
             })

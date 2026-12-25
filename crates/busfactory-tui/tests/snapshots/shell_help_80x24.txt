@@ -1,15 +1,15 @@
   ┌ help · key map · any key closes ─────────────────────────────────────────┐
 ──│Tab         next pane                 n           deny this call          │──
-  │Shift+Tab   previous pane             a           always allow this tool  │ad
+  │Shift+Tab   previous pane             a           always allow this tool  │us
   │Enter       send the prompt           e           edit input, then allow  │
   │Enter       open run transcript       :           command palette         │
   │Up k        up / scroll               /           filter / search         │
   │Down j      down / scroll             f           follow newest           │
   │Left h      previous card             [           step time back          │
   │Right l     next card                 ]           step time forward       │
-  │x           stop or dismiss run       A           agents screen           │
-  │r           retry failed run          K           accounts screen         │
-  │M m         message the run           i           run status              │
+  │x           stop or dismiss shift     A           drivers screen          │
+  │r           retry failed shift        K           accounts screen         │
+  │M m         message the shift         i           shift status            │
   │m           context menu              $           session cost            │
   │Space       show tooltip              T           net-new telemetry       │
   │Enter       pick menu item            ?           this help               │
@@ -17,8 +17,8 @@
   │b           background / foreground   q           quit                    │
 ┌ │Ctrl+b      wait in background        Esc q       close                   │─┐
 │ │t           lead transcript           Esc         clear the prompt        │ │
-│ │a           advisor rail              Tab         next tool call          │ │
+│ │a           instructor rail           Tab         next tool call          │ │
 │ │Enter       show last advice          Shift+Tab   previous tool call      │ █
-└─│p           oldest permission         c           compact the run         │─┘
+└─│p           oldest permission         c           compact the shift       │─┘
  ~│y           allow this call                                               │
- h└──────────────────────────────────────────────────────────────────────────┘
+ h└──────────────────────────────────────────────────────────────────────────┘on

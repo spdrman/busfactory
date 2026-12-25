@@ -8,7 +8,7 @@ use std::time::Instant;
 use busfactory_core::state::SELECTED_CARD;
 use busfactory_core::*;
 use busfactory_graph::Graph;
-use busfactory_testkit::tui::run_id;
+use busfactory_testkit::tui::shift_id;
 use busfactory_tui::app::{terminal_events, CtrlC};
 use busfactory_tui::hit::{HitId, Segment};
 use busfactory_tui::input::{Clip, Input};
@@ -18,10 +18,10 @@ use crossterm::event::{Event, KeyCode, KeyModifiers, MouseEvent, MouseEventKind}
 
 const TH: Theme = Theme::recording();
 
-/// A lead and three workers: running, partial and done.
+/// A lead and three drivers: running, partial and done.
 fn rig() -> Rig {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "search",
@@ -29,7 +29,7 @@ fn rig() -> Rig {
         Some(0.71),
         "running",
     );
-    worker(
+    driver(
         &mut app,
         3,
         "grep",
@@ -37,7 +37,7 @@ fn rig() -> Rig {
         Some(0.35),
         "partial",
     );
-    worker(
+    driver(
         &mut app,
         4,
         "audit",
@@ -70,37 +70,37 @@ fn opened(r: &mut Rig, card: usize) {
 fn a_click_on_a_status_segment_does_what_its_key_would() {
     let table = [
         (Segment::Swarm, "Ui(Focus(Cards))"),
-        (Segment::Subagents, "Ui(Focus(Cards))"),
-        (Segment::Advisor, "Ui(Focus(Advisor))"),
-        (Segment::Router, "Ui(Focus(Forks))"),
+        (Segment::Drivers, "Ui(Focus(Cards))"),
+        (Segment::Instructor, "Ui(Focus(Instructor))"),
+        (Segment::Navigator, "Ui(Focus(Junctions))"),
     ];
     for (seg, first) in table {
         let mut r = rig();
         let msgs = r.click(HitId::Status(seg));
         assert_eq!(names(&msgs)[0], first, "{seg:?}");
     }
-    // The advisor segment opens the last advice, like Enter on the rail.
+    // The instructor segment opens the last advice, like Enter on the rail.
     let mut r = rig();
     r.app
-        .step(Msg::AdvisorSpoke {
+        .step(Msg::InstructorSpoke {
             checkpoint: Checkpoint::BeforePlan,
             advice: "plan skips auth".into(),
             tokens_read: 1,
         })
         .unwrap();
     r.settle();
-    r.click(HitId::Status(Segment::Advisor));
+    r.click(HitId::Status(Segment::Instructor));
     assert!(r.text().contains("» plan skips auth"), "{}", r.text());
 }
 
 #[test]
-fn a_click_on_the_ledger_shows_all_of_it_and_a_click_elsewhere_hides_it() {
+fn a_click_on_the_logbook_shows_all_of_it_and_a_click_elsewhere_hides_it() {
     let mut app = session();
     for (section, text) in [
         ("goal", "ship the dashboard widgets with their tests"),
         ("now", "writing the mouse tests"),
     ] {
-        app.step(Msg::Command(Command::LedgerUpdate {
+        app.step(Msg::Command(Command::LogbookUpdate {
             section: section.into(),
             text: text.into(),
         }))
@@ -108,7 +108,7 @@ fn a_click_on_the_ledger_shows_all_of_it_and_a_click_elsewhere_hides_it() {
     }
     let mut r = Rig::new(app, (110, 46), TH);
     assert!(!r.text().contains("goal: ship"), "cut to fit, so not whole");
-    r.click(HitId::Status(Segment::Ledger));
+    r.click(HitId::Status(Segment::Logbook));
     assert!(
         r.text()
             .contains("goal: ship the dashboard widgets with their tests"),
@@ -123,11 +123,11 @@ fn a_click_on_the_ledger_shows_all_of_it_and_a_click_elsewhere_hides_it() {
 #[test]
 fn a_double_click_on_a_log_row_of_a_run_opens_its_transcript() {
     let mut r = rig();
-    let rows = busfactory_tui::input::Context::read(&r.app.graph).log_runs;
+    let rows = busfactory_tui::input::Context::read(&r.app.graph).log_shifts;
     let at = rows
         .iter()
-        .position(|x| *x == Some(run_id(3)))
-        .expect("a row of the grep worker");
+        .position(|x| *x == Some(shift_id(3)))
+        .expect("a row of the grep driver");
     let id = HitId::LogRow(at);
     let (c, row) = r.centre(id);
     r.down(c, row);
@@ -148,7 +148,7 @@ fn a_double_click_on_a_log_row_of_a_run_opens_its_transcript() {
             .cloned()
             .map(|v| format!("{v:?}"))
             .unwrap_or_default(),
-        format!("Str(\"transcript:{}\")", run_id(3))
+        format!("Str(\"transcript:{}\")", shift_id(3))
     );
 }
 
@@ -163,12 +163,12 @@ fn right_click_on_a_card_selects_it_and_opens_the_menu_with_all_eight_items() {
         &msgs[..2],
         ["Ui(Focus(Cards))", "Ui(Select(Cards, Index(1)))"]
     );
-    assert!(msgs[2].starts_with("Ui(OpenMenu { run: "), "{msgs:?}");
+    assert!(msgs[2].starts_with("Ui(OpenMenu { shift: "), "{msgs:?}");
     assert_eq!(r.int(SELECTED_CARD), Some(1));
     for label in ITEMS {
         assert!(r.text().contains(label), "{label}: {}", r.text());
     }
-    assert!(r.text().contains("┌ grep "), "titled with the agent");
+    assert!(r.text().contains("┌ grep "), "titled with the driver");
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn a_click_outside_closes_the_menu_and_does_not_reach_what_is_behind() {
         &msgs[..2],
         ["Ui(Focus(Cards))", "Ui(Select(Cards, Index(2)))"]
     );
-    assert!(msgs[2].starts_with("Ui(OpenMenu { run: "), "{msgs:?}");
+    assert!(msgs[2].starts_with("Ui(OpenMenu { shift: "), "{msgs:?}");
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn choosing_an_item_sends_its_command_and_closes_the_menu() {
     let mut r = rig();
     opened(&mut r, 0);
     let msgs = names(&r.click(HitId::MenuItem(1)));
-    assert!(msgs[0].starts_with("Command(Cancel { run: "), "{msgs:?}");
+    assert!(msgs[0].starts_with("Command(Cancel { shift: "), "{msgs:?}");
     assert_eq!(msgs[1], "Ui(CloseMenu)");
     assert!(!r.text().contains("Open transcript"));
 
@@ -243,13 +243,13 @@ fn choosing_an_item_sends_its_command_and_closes_the_menu() {
             .read_key("ctrl:modal")
             .cloned()
             .map(|v| format!("{v:?}")),
-        Some(format!("Str(\"transcript:{}\")", run_id(2)))
+        Some(format!("Str(\"transcript:{}\")", shift_id(2)))
     );
 
     let mut r = rig();
     opened(&mut r, 1);
     let msgs = names(&r.click(HitId::MenuItem(3)));
-    assert!(msgs[0].starts_with("Command(Resume { run: "), "{msgs:?}");
+    assert!(msgs[0].starts_with("Command(Resume { shift: "), "{msgs:?}");
     let msgs = {
         opened(&mut r, 2);
         names(&r.click(HitId::MenuItem(2)))
@@ -276,10 +276,10 @@ fn copy_id_and_copy_result_ask_for_the_clipboard() {
     let mut r = rig();
     opened(&mut r, 2);
     r.click(HitId::MenuItem(4));
-    assert_eq!(r.copied, [Clip::Text(run_id(4).to_string())]);
+    assert_eq!(r.copied, [Clip::Text(shift_id(4).to_string())]);
     opened(&mut r, 2);
     r.click(HitId::MenuItem(5));
-    assert_eq!(r.copied[1], Clip::Result(run_id(4)));
+    assert_eq!(r.copied[1], Clip::Result(shift_id(4)));
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn with_the_mouse_off_the_menu_is_reached_by_m_and_chosen_with_the_keys() {
     r.key(KeyCode::Tab);
     assert_eq!(r.int(SELECTED_CARD), Some(0));
     let msgs = names(&r.press('m'));
-    assert!(msgs[0].starts_with("Ui(OpenMenu { run: "), "{msgs:?}");
+    assert!(msgs[0].starts_with("Ui(OpenMenu { shift: "), "{msgs:?}");
     assert!(r.text().contains("Open transcript"));
     // Down skips what does not apply: Cancel, Fork, then past Resume to Copy id.
     assert_eq!(names(&r.key(KeyCode::Down)), ["Ui(MenuSelect(1))"]);
@@ -298,7 +298,7 @@ fn with_the_mouse_off_the_menu_is_reached_by_m_and_chosen_with_the_keys() {
     r.press('j');
     let msgs = names(&r.key(KeyCode::Enter));
     assert_eq!(msgs, ["Ui(CloseMenu)"], "Copy id has no message of its own");
-    assert_eq!(r.copied, [Clip::Text(run_id(2).to_string())]);
+    assert_eq!(r.copied, [Clip::Text(shift_id(2).to_string())]);
     // Esc backs out.
     r.press('m');
     assert_eq!(names(&r.key(KeyCode::Esc)), ["Ui(CloseMenu)"]);
@@ -307,7 +307,7 @@ fn with_the_mouse_off_the_menu_is_reached_by_m_and_chosen_with_the_keys() {
 #[test]
 fn the_menu_key_works_in_the_log_too_and_the_pointer_events_are_ignored_when_the_mouse_is_off() {
     let mut r = rig();
-    let rows = busfactory_tui::input::Context::read(&r.app.graph).log_runs;
+    let rows = busfactory_tui::input::Context::read(&r.app.graph).log_shifts;
     let at = rows.iter().rposition(Option::is_some).unwrap();
     r.click(HitId::LogRow(at));
     let msgs = names(&r.press('m'));
@@ -370,7 +370,7 @@ fn a_tooltip_comes_after_500_ms_at_rest_and_changes_nothing_underneath() {
     r.advance(1);
     let tip = r.frame();
     for line in [
-        format!("run {}", run_id(3)),
+        format!("shift {}", shift_id(3)),
         "cost $0.0000".to_owned(),
         "model Haiku 5.5  account acct".to_owned(),
         "finds call sites".to_owned(),
@@ -424,7 +424,7 @@ fn space_shows_the_tooltip_of_the_selection_and_any_key_hides_it() {
     r.key(KeyCode::Tab);
     r.press(' ');
     assert!(
-        r.text().contains(&format!("run {}", run_id(2))),
+        r.text().contains(&format!("shift {}", shift_id(2))),
         "{}",
         r.text()
     );

@@ -619,11 +619,11 @@ pub fn layering_violations<G: Graph>(g: &G, keys: &[&str]) -> Vec<(String, Strin
 pub fn layering<G: Graph>(mk: fn() -> G) {
     let mut g = mk();
     let sel = g.input(&k("ctrl:selected"), Value::I64(0));
-    let runs = g.input(&k("model:run:1:turns"), Value::I64(0));
+    let shifts = g.input(&k("model:shift:1:turns"), Value::I64(0));
     let tick = g.input(&k("eng:tick"), Value::I64(0));
     g.derived(
         &k("model:counts"),
-        compute(move |t| Value::I64(int(t.get(runs)) + int(t.get(tick)))),
+        compute(move |t| Value::I64(int(t.get(shifts)) + int(t.get(tick)))),
     );
     g.derived(
         &k("view:card"),
@@ -639,7 +639,7 @@ pub fn layering<G: Graph>(mk: fn() -> G) {
     );
     let keys = [
         "ctrl:selected",
-        "model:run:1:turns",
+        "model:shift:1:turns",
         "eng:tick",
         "model:counts",
         "view:card",

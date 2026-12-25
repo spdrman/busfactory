@@ -130,7 +130,7 @@ fn j478_the_docs_say_the_attached_sessions_own_allow_list_applies() {
     );
     assert!(
         docs.contains("allow list of the attached session applies")
-            && docs.contains("not the agent's tool list"),
+            && docs.contains("not the driver's tool list"),
         "the allow list rule is written down"
     );
 }

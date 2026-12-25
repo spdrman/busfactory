@@ -13,10 +13,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use busfactory_core::state::value::{as_i64, as_list, as_str, get};
-use busfactory_core::state::{run_key, PERMISSIONS_OPEN, RUNS_ORDER, WORKFLOWS};
+use busfactory_core::state::{shift_key, PERMISSIONS_OPEN, ROUTES, SHIFTS_ORDER};
 use busfactory_core::{
-    Command, Decision, KeyCode, KeyEvent, ModelTarget, Msg, Outcome, Pane, PermissionId, RunId,
-    RunStatus, Screen, Selection, TrOp, UiIntent,
+    Command, Decision, KeyCode, KeyEvent, ModelTarget, Msg, Outcome, Pane, PermissionId, Screen,
+    Selection, ShiftId, ShiftStatus, TrOp, UiIntent,
 };
 use busfactory_graph::{Graph, Value};
 use busfactory_provider::Secret;
@@ -32,7 +32,7 @@ use crate::transcript::Cells;
 use crate::ui::{Chrome, Drawn, Pointer};
 use crate::view::{CARDS, LOG_LINES, MENU_VIEW};
 use crate::views::{
-    ACCOUNTS_VIEW, AGENTS, MODELS, PALETTE, PERMISSION, PROVIDERS, TRANSCRIPT, WORKFLOWS_VIEW,
+    ACCOUNTS_VIEW, DRIVERS, MODELS, PALETTE, PERMISSION, PROVIDERS, ROUTES_VIEW, TRANSCRIPT,
 };
 
 /// Two presses on the same thing this close together are a double click.
@@ -45,7 +45,7 @@ pub const WHEEL_LINES: i32 = 3;
 /// The open context menu as the key map and the pointer need it.
 #[derive(Clone, Debug)]
 pub struct Menu {
-    pub run: RunId,
+    pub run: ShiftId,
     pub selected: usize,
     /// Each item's id and whether it applies to the run.
     pub items: Vec<(String, bool)>,
@@ -56,13 +56,13 @@ pub struct Menu {
 pub enum Clip {
     Text(String),
     /// The result of this run.
-    Result(RunId),
+    Result(ShiftId),
 }
 
 /// What the open transcript allows.
 #[derive(Clone, Debug)]
 pub struct TrCx {
-    pub run: RunId,
+    pub run: ShiftId,
     pub live: bool,
     pub retryable: bool,
     pub partial: bool,
@@ -75,16 +75,16 @@ pub struct TrCx {
 #[derive(Clone, Debug)]
 pub struct Context {
     pub chrome: Chrome,
-    pub selected_run: Option<RunId>,
-    pub lead_run: Option<RunId>,
+    pub selected_shift: Option<ShiftId>,
+    pub lead_shift: Option<ShiftId>,
     pub permission: Option<PermissionId>,
     pub permission_summary: String,
-    /// The permission modal offers "always" for this tool (a workflow write does not).
+    /// The permission modal offers "always" for this tool (a route write does not).
     pub permission_always: bool,
     /// The run of each card, in the order the cards are drawn.
-    pub cards: Vec<Option<RunId>>,
+    pub cards: Vec<Option<ShiftId>>,
     /// The run each log line belongs to, if any.
-    pub log_runs: Vec<Option<RunId>>,
+    pub log_shifts: Vec<Option<ShiftId>>,
     pub menu: Option<Menu>,
     pub transcript: Option<TrCx>,
     /// The ids of the palette's rows and which one is lit.
@@ -93,8 +93,8 @@ pub struct Context {
     pub screen_sel: usize,
     /// How many lines the `/runs` screen holds (0 when it is closed).
     pub recorded_lines: usize,
-    /// The agents screen's rows: name and the file it lives in, when it has one.
-    pub agent_rows: Vec<(String, Option<PathBuf>)>,
+    /// The drivers screen's rows: name and the file it lives in, when it has one.
+    pub driver_rows: Vec<(String, Option<PathBuf>)>,
     pub account_rows: Vec<String>,
     /// Every account of the session, whether or not the Accounts screen is open (`/logout`).
     pub account_names: Vec<String>,
@@ -104,43 +104,44 @@ pub struct Context {
     pub provider_rows: Vec<String>,
     pub models_target: Option<ModelTarget>,
     /// Names for the prompt's completion.
-    pub agents: Vec<String>,
-    /// The workflows that parse, which the prompt's `/fix` family reads.
-    pub workflows: Vec<String>,
-    /// The workflows whose every step is `runtime = "attached"` (#529).
-    pub attached_workflows: Vec<String>,
-    /// The rows of `/workflow list`, broken files included.
-    pub workflow_rows: Vec<String>,
-    /// Every run, oldest first, with its agent (the `@target` of a command).
-    pub runs: Vec<(RunId, String)>,
+    pub drivers: Vec<String>,
+    /// The routes that parse, which the prompt's `/fix` family reads.
+    pub routes: Vec<String>,
+    /// The routes whose every step is `runtime = "attached"` (#529).
+    pub attached_routes: Vec<String>,
+    /// The rows of `/route list`, broken files included.
+    pub route_rows: Vec<String>,
+    /// Every run, oldest first, with its driver (the `@target` of a command).
+    pub runs: Vec<(ShiftId, String)>,
     /// Where each run stands, for the commands that only apply to a run in some state.
-    pub states: Vec<(RunId, RunStatus)>,
+    pub states: Vec<(ShiftId, ShiftStatus)>,
     /// Some run has finished: quitting asks how it went.
-    pub any_runs: bool,
+    pub any_shifts: bool,
 }
 
 impl Context {
     pub fn read<G: Graph>(g: &G) -> Self {
         let chrome = Chrome::read(g);
-        let run_of = |v: &Value, key: &str| {
+        let shift_of = |v: &Value, key: &str| {
             get(v, key)
                 .and_then(as_str)
-                .and_then(|id| id.parse::<RunId>().ok())
+                .and_then(|id| id.parse::<ShiftId>().ok())
         };
         let card_views = g.read_key(CARDS).map_or(&[][..], as_list);
-        let cards: Vec<Option<RunId>> = card_views.iter().map(|c| run_of(c, "run_id")).collect();
-        let log_runs: Vec<Option<RunId>> = g
+        let cards: Vec<Option<ShiftId>> =
+            card_views.iter().map(|c| shift_of(c, "shift_id")).collect();
+        let log_shifts: Vec<Option<ShiftId>> = g
             .read_key(LOG_LINES)
             .map_or(&[][..], as_list)
             .iter()
-            .map(|l| run_of(l, "run"))
+            .map(|l| shift_of(l, "shift"))
             .collect();
         let menu = g
             .read_key(MENU_VIEW)
             .filter(|m| !matches!(m, Value::Null))
             .and_then(|m| {
                 Some(Menu {
-                    run: run_of(m, "run_id")?,
+                    run: shift_of(m, "shift_id")?,
                     selected: usize::try_from(get(m, "selected").and_then(as_i64)?).ok()?,
                     items: as_list(get(m, "items")?)
                         .iter()
@@ -153,14 +154,14 @@ impl Context {
                         .collect(),
                 })
             });
-        let selected_run = cards.get(chrome.selected_card).copied().flatten();
-        let lead_run = g
-            .read_key(RUNS_ORDER)
+        let selected_shift = cards.get(chrome.selected_card).copied().flatten();
+        let lead_shift = g
+            .read_key(SHIFTS_ORDER)
             .map_or(&[][..], as_list)
             .iter()
             .filter_map(as_str)
             .find(|id| {
-                g.read_key(&run_key(id, "meta"))
+                g.read_key(&shift_key(id, "meta"))
                     .and_then(|m| get(m, "role"))
                     .and_then(as_str)
                     == Some("lead")
@@ -177,7 +178,7 @@ impl Context {
         let transcript = view(TRANSCRIPT).and_then(|t| {
             let flag = |k: &str| matches!(get(t, k), Some(Value::Bool(true)));
             Some(TrCx {
-                run: run_of(t, "run")?,
+                run: shift_of(t, "shift")?,
                 live: flag("live"),
                 retryable: flag("retryable"),
                 partial: flag("partial"),
@@ -200,23 +201,23 @@ impl Context {
             .to_owned();
         let screen_sel = [
             PALETTE,
-            AGENTS,
+            DRIVERS,
             ACCOUNTS_VIEW,
             MODELS,
             PROVIDERS,
-            WORKFLOWS_VIEW,
+            ROUTES_VIEW,
         ]
         .iter()
         .find_map(|k| view(k).and_then(|v| get(v, "sel")).and_then(as_i64))
         .unwrap_or(0)
         .max(0) as usize;
         // Only the `/runs` text has a `total` on this view.
-        let recorded_lines = view(WORKFLOWS_VIEW)
+        let recorded_lines = view(ROUTES_VIEW)
             .and_then(|v| get(v, "total"))
             .and_then(as_i64)
             .unwrap_or(0)
             .max(0) as usize;
-        let agent_rows = view(AGENTS)
+        let driver_rows = view(DRIVERS)
             .and_then(|a| get(a, "rows"))
             .map_or(&[][..], as_list)
             .iter()
@@ -255,51 +256,51 @@ impl Context {
             .iter()
             .filter_map(|a| get(a, "name").and_then(as_str).map(str::to_owned))
             .collect();
-        let agents = g
-            .read_key(busfactory_core::state::AGENTS_DEFS)
+        let drivers = g
+            .read_key(busfactory_core::state::DRIVERS_DEFS)
             .map_or(&[][..], as_list)
             .iter()
             .filter_map(|d| get(d, "name").and_then(as_str).map(str::to_owned))
             .collect();
-        let workflow_values = g.read_key(WORKFLOWS).map_or(&[][..], as_list);
-        let workflow_rows = workflow_values
+        let route_values = g.read_key(ROUTES).map_or(&[][..], as_list);
+        let route_rows = route_values
             .iter()
             .filter_map(|w| get(w, "name").and_then(as_str).map(str::to_owned))
             .collect();
-        let workflows = workflow_values
+        let routes = route_values
             .iter()
             .filter(|w| matches!(get(w, "error"), None | Some(Value::Null)))
             .filter_map(|w| get(w, "name").and_then(as_str).map(str::to_owned))
             .collect();
-        let attached_workflows = workflow_values
+        let attached_routes = route_values
             .iter()
             .filter(|w| matches!(get(w, "all_attached"), Some(Value::Bool(true))))
             .filter_map(|w| get(w, "name").and_then(as_str).map(str::to_owned))
             .collect();
-        let runs: Vec<(RunId, String)> = g
-            .read_key(RUNS_ORDER)
+        let runs: Vec<(ShiftId, String)> = g
+            .read_key(SHIFTS_ORDER)
             .map_or(&[][..], as_list)
             .iter()
             .filter_map(as_str)
             .filter_map(|id| {
-                let agent = g
-                    .read_key(&run_key(id, "meta"))
-                    .and_then(|m| get(m, "agent"))
+                let driver = g
+                    .read_key(&shift_key(id, "meta"))
+                    .and_then(|m| get(m, "driver"))
                     .and_then(as_str)?;
-                Some((id.parse().ok()?, agent.to_owned()))
+                Some((id.parse().ok()?, driver.to_owned()))
             })
             .collect();
-        let states: Vec<(RunId, RunStatus)> = runs
+        let states: Vec<(ShiftId, ShiftStatus)> = runs
             .iter()
             .filter_map(|(id, _)| {
                 let status = g
-                    .read_key(&run_key(id, "status"))
+                    .read_key(&shift_key(id, "status"))
                     .and_then(as_str)
-                    .and_then(RunStatus::parse)?;
+                    .and_then(ShiftStatus::parse)?;
                 Some((*id, status))
             })
             .collect();
-        let any_runs = !g.read_key(RUNS_ORDER).map_or(&[][..], as_list).is_empty();
+        let any_shifts = !g.read_key(SHIFTS_ORDER).map_or(&[][..], as_list).is_empty();
         let permission_always = view(PERMISSION)
             .and_then(|p| get(p, "always"))
             .is_none_or(|a| matches!(a, Value::Bool(true)));
@@ -310,61 +311,61 @@ impl Context {
             .to_owned();
         Self {
             chrome,
-            selected_run,
-            lead_run,
+            selected_shift,
+            lead_shift,
             permission,
             permission_summary,
             permission_always,
             cards,
-            log_runs,
+            log_shifts,
             menu,
             transcript,
             palette,
             palette_text,
             screen_sel,
             recorded_lines,
-            agent_rows,
+            driver_rows,
             account_rows,
             account_names,
             model_refs,
             provider_rows,
             models_target,
-            agents,
-            workflows,
-            attached_workflows,
-            workflow_rows,
+            drivers,
+            routes,
+            attached_routes,
+            route_rows,
             runs,
             states,
-            any_runs,
+            any_shifts,
         }
     }
 
-    /// The session as the commands see it. `workflows` are the ones that parse (`self.workflows`
+    /// The session as the commands see it. `routes` are the ones that parse (`self.routes`
     /// for the dashboard), which is what lets the `/fix` family into the popup and within reach.
-    pub fn env<'a>(&'a self, workflows: &'a [String]) -> Env<'a> {
+    pub fn env<'a>(&'a self, routes: &'a [String]) -> Env<'a> {
         Env {
-            agents: &self.agents,
-            workflows,
-            lead: self.lead_run,
+            drivers: &self.drivers,
+            routes,
+            lead: self.lead_shift,
             focused: (self.chrome.focus == Pane::Cards)
-                .then_some(self.selected_run)
+                .then_some(self.selected_shift)
                 .flatten(),
             runs: &self.runs,
             states: &self.states,
             accounts: true,
             mcp: true,
             account_names: &self.account_names,
-            attached_workflows: &self.attached_workflows,
+            attached_routes: &self.attached_routes,
         }
     }
 
     /// The run of the log line Enter and the menu key mean: the selected one, else the newest.
-    pub fn log_run(&self) -> Option<RunId> {
+    pub fn log_shift(&self) -> Option<ShiftId> {
         let at = self
             .chrome
             .selected_log
-            .unwrap_or(self.log_runs.len().saturating_sub(1));
-        self.log_runs.get(at).copied().flatten()
+            .unwrap_or(self.log_shifts.len().saturating_sub(1));
+        self.log_shifts.get(at).copied().flatten()
     }
 
     /// Which set of keys is live.
@@ -376,12 +377,12 @@ impl Context {
             Some("permission") => Ctx::Permission,
             Some(m) if m.starts_with("transcript:") => Ctx::Transcript,
             Some("palette") => Ctx::Palette,
-            Some("agents") => Ctx::Agents,
+            Some("drivers") => Ctx::Drivers,
             Some("accounts") => Ctx::Accounts,
             Some("providers") => Ctx::Providers,
-            Some("workflows") => Ctx::Workflows,
+            Some("routes") => Ctx::Routes,
             Some("runs") => Ctx::Runs,
-            Some("devq") => Ctx::Devq,
+            Some("depot") => Ctx::Depot,
             Some("telemetry") => Ctx::Telemetry,
             Some(m) if m.starts_with("models:") => Ctx::Models,
             Some("outcome") => Ctx::Outcome,
@@ -390,8 +391,8 @@ impl Context {
             None => match self.chrome.focus {
                 Pane::Cards => Ctx::Cards,
                 Pane::Log => Ctx::Log,
-                Pane::Advisor => Ctx::Rail,
-                Pane::Input | Pane::Forks => Ctx::Prompt,
+                Pane::Instructor => Ctx::Rail,
+                Pane::Input | Pane::Junctions => Ctx::Prompt,
             },
         }
     }
@@ -402,9 +403,9 @@ impl Context {
 pub enum Job {
     /// Open this file in `$EDITOR`.
     EditFile(PathBuf),
-    /// Write a template for a new agent and open it.
-    NewAgent(String),
-    /// Run the agent validator over the definition and report.
+    /// Write a template for a new driver and open it.
+    NewDriver(String),
+    /// Run the driver validator over the definition and report.
     Validate {
         name: String,
         path: Option<PathBuf>,
@@ -535,10 +536,10 @@ enum Drag {
 enum Scr {
     Close,
     Run,
-    AgentNew,
-    AgentEdit,
-    AgentValidate,
-    AgentDelegate,
+    DriverNew,
+    DriverEdit,
+    DriverValidate,
+    DriverAssign,
     AcctTest,
     AcctAdd,
     AcctDisable,
@@ -548,8 +549,8 @@ enum Scr {
     ModelSeat(ModelTarget),
     ModelThisRun,
     ModelFilter,
-    /// The workflow list: put `/workflow run <name> ` in the prompt.
-    WorkflowRun,
+    /// The route list: put `/route run <name> ` in the prompt.
+    RouteRun,
     Outcome(Outcome),
     QuitNow,
     ConfirmYes,
@@ -561,20 +562,20 @@ fn scr_of(id: &str) -> Option<Scr> {
     Some(match id {
         "cancel" | "close" => Scr::Close,
         "run" => Scr::Run,
-        "new" => Scr::AgentNew,
-        "edit" => Scr::AgentEdit,
-        "validate" => Scr::AgentValidate,
-        "delegate" => Scr::AgentDelegate,
+        "new" => Scr::DriverNew,
+        "edit" => Scr::DriverEdit,
+        "validate" => Scr::DriverValidate,
+        "assign_driver" => Scr::DriverAssign,
         "test" => Scr::AcctTest,
         "add" => Scr::AcctAdd,
         "disable" => Scr::AcctDisable,
         "provider_pick" => Scr::ProviderPick,
         "model_use" => Scr::ModelUse,
-        "seat_advisor" => Scr::ModelSeat(ModelTarget::Advisor),
-        "seat_router" => Scr::ModelSeat(ModelTarget::Router),
-        "this_run" => Scr::ModelThisRun,
+        "seat_instructor" => Scr::ModelSeat(ModelTarget::Instructor),
+        "seat_navigator" => Scr::ModelSeat(ModelTarget::Navigator),
+        "this_shift" => Scr::ModelThisRun,
         "filter" => Scr::ModelFilter,
-        "wf_run" => Scr::WorkflowRun,
+        "route_run" => Scr::RouteRun,
         "outcome:1" => Scr::Outcome(Outcome::Succeeded),
         "outcome:2" => Scr::Outcome(Outcome::PartialPlus),
         "outcome:3" => Scr::Outcome(Outcome::PartialMinus),
@@ -594,7 +595,7 @@ pub struct Input {
     pub filter_edit: bool,
     /// A text field open over a modal.
     pub entry: Option<Entry>,
-    /// What the last action on the agents or accounts screen said.
+    /// What the last action on the drivers or accounts screen said.
     pub note: String,
     /// The providers whose definition carries a browser login: `/login` shows the modal for them
     /// where it would ask for a key.
@@ -608,7 +609,7 @@ pub struct Input {
     prompt_anchor: Option<usize>,
     /// What the pointer rests on and since when, for the tooltip.
     resting: Option<(HitId, Instant)>,
-    /// The tooltip `Space` or a click on the ledger asked for.
+    /// The tooltip `Space` or a click on the logbook asked for.
     pinned: Option<HitId>,
     /// A tooltip was up when the last key came in, so `Space` closes it instead of reopening.
     tip_was_up: bool,
@@ -622,8 +623,8 @@ fn tippable(id: HitId) -> bool {
         id,
         HitId::Card(_)
             | HitId::LogRow(_)
-            | HitId::DevqCell(_)
-            | HitId::Status(Segment::Ledger | Segment::Alert)
+            | HitId::DepotCell(_)
+            | HitId::Status(Segment::Logbook | Segment::Alert)
     )
 }
 
@@ -641,7 +642,7 @@ fn pane_under(id: HitId) -> Option<Pane> {
         HitId::Pane(p) | HitId::Track(p) | HitId::Thumb(p) => Some(p),
         HitId::Card(_) => Some(Pane::Cards),
         HitId::LogRow(_) | HitId::LogHandle => Some(Pane::Log),
-        HitId::Checkpoint(_) | HitId::RailStrip | HitId::RailHandle => Some(Pane::Advisor),
+        HitId::Checkpoint(_) | HitId::RailStrip | HitId::RailHandle => Some(Pane::Instructor),
         HitId::PromptRow(_) => Some(Pane::Input),
         _ => None,
     }
@@ -848,7 +849,7 @@ impl Input {
         out
     }
 
-    /// Right click: on a run's card or row it selects it and opens the menu. With a menu open it
+    /// Right click: on a shift's card or row it selects it and opens the menu. With a menu open it
     /// looks through the menu and its backdrop at what is under the pointer: a card or row there
     /// gets the menu instead (it moves), anything else just closes it. Otherwise every other right
     /// click would only dismiss the menu the one before left open (#199).
@@ -882,7 +883,7 @@ impl Input {
         }
         let (pane, i, run) = match id {
             Some(HitId::Card(i)) => (Pane::Cards, i, cx.cards.get(i).copied().flatten()),
-            Some(HitId::LogRow(i)) => (Pane::Log, i, cx.log_runs.get(i).copied().flatten()),
+            Some(HitId::LogRow(i)) => (Pane::Log, i, cx.log_shifts.get(i).copied().flatten()),
             _ => {
                 if cx.menu.is_some() {
                     out.msgs.push(ui(UiIntent::CloseMenu));
@@ -894,7 +895,11 @@ impl Input {
         out.msgs
             .push(ui(UiIntent::Select(pane, Selection::Index(i as i64))));
         match run {
-            Some(run) => out.msgs.push(ui(UiIntent::OpenMenu { run, col, row })),
+            Some(run) => out.msgs.push(ui(UiIntent::OpenMenu {
+                shift: run,
+                col,
+                row,
+            })),
             None if cx.menu.is_some() => out.msgs.push(ui(UiIntent::CloseMenu)),
             None => {}
         }
@@ -906,7 +911,7 @@ impl Input {
         let Some((item, true)) = menu.items.get(i).map(|(id, on)| (id.as_str(), *on)) else {
             return;
         };
-        commands::pick(item, Via::Menu, Some(menu.run), &cx.env(&cx.workflows), out);
+        commands::pick(item, Via::Menu, Some(menu.run), &cx.env(&cx.routes), out);
         out.msgs.push(ui(UiIntent::CloseMenu));
     }
 
@@ -923,11 +928,11 @@ impl Input {
         match cx.keys() {
             Ctx::Transcript => return out.msgs.push(tr(TrOp::Scroll(notch))),
             Ctx::Palette
-            | Ctx::Agents
+            | Ctx::Drivers
             | Ctx::Accounts
             | Ctx::Models
             | Ctx::Providers
-            | Ctx::Workflows => {
+            | Ctx::Routes => {
                 return out.msgs.push(ui(UiIntent::Pick(if up {
                     Selection::Prev
                 } else {
@@ -1095,29 +1100,29 @@ impl Input {
                 out.msgs.push(ui(UiIntent::Focus(Pane::Log)));
                 out.msgs
                     .push(ui(UiIntent::Select(Pane::Log, Selection::Index(i as i64))));
-                if let (true, Some(run)) = (double, cx.log_runs.get(i).copied().flatten()) {
+                if let (true, Some(run)) = (double, cx.log_shifts.get(i).copied().flatten()) {
                     out.msgs.push(Msg::Command(Command::OpenTranscript(run)));
                 }
             }
             HitId::Status(seg) => match seg {
-                Segment::Swarm | Segment::Subagents => {
+                Segment::Swarm | Segment::Drivers => {
                     out.msgs.push(ui(UiIntent::Focus(Pane::Cards)))
                 }
-                Segment::Advisor => {
-                    out.msgs.push(ui(UiIntent::Focus(Pane::Advisor)));
-                    out.msgs.push(ui(UiIntent::Open(Pane::Advisor)));
+                Segment::Instructor => {
+                    out.msgs.push(ui(UiIntent::Focus(Pane::Instructor)));
+                    out.msgs.push(ui(UiIntent::Open(Pane::Instructor)));
                 }
-                Segment::Router => out.msgs.push(ui(UiIntent::Focus(Pane::Forks))),
-                // The ledger line is cut to fit: a click shows it whole, as a tooltip.
-                Segment::Ledger => self.pinned = Some(id),
+                Segment::Navigator => out.msgs.push(ui(UiIntent::Focus(Pane::Junctions))),
+                // The logbook line is cut to fit: a click shows it whole, as a tooltip.
+                Segment::Logbook => self.pinned = Some(id),
                 Segment::Alert => out.msgs.push(ui(UiIntent::ShowPermission)),
             },
             HitId::Checkpoint(_) => {
-                out.msgs.push(ui(UiIntent::Focus(Pane::Advisor)));
-                out.msgs.push(ui(UiIntent::Open(Pane::Advisor)));
+                out.msgs.push(ui(UiIntent::Focus(Pane::Instructor)));
+                out.msgs.push(ui(UiIntent::Open(Pane::Instructor)));
             }
             HitId::RailStrip => {
-                out.msgs.push(ui(UiIntent::Focus(Pane::Advisor)));
+                out.msgs.push(ui(UiIntent::Focus(Pane::Instructor)));
                 out.msgs.push(ui(UiIntent::ToggleRail));
             }
             HitId::RailHandle => self.drag = Some(Drag::Rail),
@@ -1195,11 +1200,11 @@ impl Input {
                     // The row's default action: run it, edit it, test it.
                     let default = match cx.keys() {
                         Ctx::Palette => Some(Scr::Run),
-                        Ctx::Agents => Some(Scr::AgentEdit),
+                        Ctx::Drivers => Some(Scr::DriverEdit),
                         Ctx::Accounts => Some(Scr::AcctTest),
                         Ctx::Models => Some(Scr::ModelUse),
                         Ctx::Providers => Some(Scr::ProviderPick),
-                        Ctx::Workflows => Some(Scr::WorkflowRun),
+                        Ctx::Routes => Some(Scr::RouteRun),
                         _ => None,
                     };
                     if let Some(a) = default {
@@ -1216,7 +1221,7 @@ impl Input {
             | HitId::Modal
             | HitId::MenuBox
             | HitId::MenuItem(_)
-            | HitId::DevqCell(_) => {}
+            | HitId::DepotCell(_) => {}
         }
     }
 
@@ -1242,7 +1247,7 @@ impl Input {
             (Ctx::Transcript, "stop") => Some(Action::StopRun),
             (Ctx::Transcript, "compact") => Some(Action::CompactRun),
             (Ctx::Transcript, "message") => Some(Action::MessageRun),
-            (Ctx::Transcript, "resume") => Some(Action::ResumeRun),
+            (Ctx::Transcript, "resume") => Some(Action::ResumeShift),
             _ => None,
         };
         if let Some(a) = action {
@@ -1474,11 +1479,11 @@ impl Input {
         match ctx {
             Ctx::Prompt => self.prompt_key(ev, cx, keys, drawn, prompt, &mut out),
             Ctx::Palette
-            | Ctx::Agents
+            | Ctx::Drivers
             | Ctx::Accounts
             | Ctx::Models
             | Ctx::Providers
-            | Ctx::Workflows
+            | Ctx::Routes
             | Ctx::Runs
             | Ctx::Outcome
             | Ctx::Confirm => {
@@ -1516,7 +1521,7 @@ impl Input {
             (KeyCode::Enter, ..) if prompt.accept_popup() => {}
             (KeyCode::Enter, ..) => {
                 if let Some(line) = prompt.take() {
-                    match commands::send(&line, &cx.env(&cx.workflows)) {
+                    match commands::send(&line, &cx.env(&cx.routes)) {
                         Sent::Msgs(m) => out.msgs.extend(m),
                         Sent::Login(provider, m) => {
                             out.msgs.extend(m);
@@ -1527,12 +1532,12 @@ impl Input {
                 }
             }
             (KeyCode::Tab, ..) => {
-                let (_, found) = prompt.candidates(&cx.env(&cx.workflows));
+                let (_, found) = prompt.candidates(&cx.env(&cx.routes));
                 if prompt.popup.is_some() || !found.is_empty() {
                     if shift {
                         prompt.shift_tab();
                     } else {
-                        prompt.tab(&cx.env(&cx.workflows));
+                        prompt.tab(&cx.env(&cx.routes));
                     }
                 } else if let Some(action) = keys.lookup(ev, Ctx::Prompt) {
                     self.act(action, cx, drawn, prompt, out);
@@ -1596,7 +1601,7 @@ impl Input {
                     }
                 }
             },
-            Ctx::Agents | Ctx::Accounts => {
+            Ctx::Drivers | Ctx::Accounts => {
                 let a = match (ctx, ev.code, c) {
                     (_, KeyCode::Up, _) | (_, _, Some('k')) => {
                         return out.msgs.push(ui(UiIntent::Pick(Selection::Prev)))
@@ -1604,12 +1609,12 @@ impl Input {
                     (_, KeyCode::Down, _) | (_, _, Some('j')) => {
                         return out.msgs.push(ui(UiIntent::Pick(Selection::Next)))
                     }
-                    (Ctx::Agents, KeyCode::Enter, _) | (Ctx::Agents, _, Some('e')) => {
-                        Scr::AgentEdit
+                    (Ctx::Drivers, KeyCode::Enter, _) | (Ctx::Drivers, _, Some('e')) => {
+                        Scr::DriverEdit
                     }
-                    (Ctx::Agents, _, Some('n')) => Scr::AgentNew,
-                    (Ctx::Agents, _, Some('v')) => Scr::AgentValidate,
-                    (Ctx::Agents, _, Some('d')) => Scr::AgentDelegate,
+                    (Ctx::Drivers, _, Some('n')) => Scr::DriverNew,
+                    (Ctx::Drivers, _, Some('v')) => Scr::DriverValidate,
+                    (Ctx::Drivers, _, Some('d')) => Scr::DriverAssign,
                     (Ctx::Accounts, KeyCode::Enter, _) | (Ctx::Accounts, _, Some('t')) => {
                         Scr::AcctTest
                     }
@@ -1641,15 +1646,15 @@ impl Input {
                         return out.msgs.push(ui(UiIntent::Pick(Selection::Next)))
                     }
                     (KeyCode::Enter, _) => Scr::ModelUse,
-                    (_, Some('a')) => Scr::ModelSeat(ModelTarget::Advisor),
-                    (_, Some('r')) => Scr::ModelSeat(ModelTarget::Router),
+                    (_, Some('a')) => Scr::ModelSeat(ModelTarget::Instructor),
+                    (_, Some('r')) => Scr::ModelSeat(ModelTarget::Navigator),
                     (_, Some('s')) => Scr::ModelThisRun,
                     (_, Some('/')) => Scr::ModelFilter,
                     _ => return,
                 };
                 self.screen(a, cx, prompt, out);
             }
-            Ctx::Workflows => {
+            Ctx::Routes => {
                 let a = match (ev.code, c) {
                     (KeyCode::Up, _) | (_, Some('k')) => {
                         return out.msgs.push(ui(UiIntent::Pick(Selection::Prev)))
@@ -1657,7 +1662,7 @@ impl Input {
                     (KeyCode::Down, _) | (_, Some('j')) => {
                         return out.msgs.push(ui(UiIntent::Pick(Selection::Next)))
                     }
-                    (KeyCode::Enter, _) => Scr::WorkflowRun,
+                    (KeyCode::Enter, _) => Scr::RouteRun,
                     _ => return,
                 };
                 self.screen(a, cx, prompt, out);
@@ -1719,13 +1724,13 @@ impl Input {
                 let close = cmd(Command::CloseModal);
                 match id.split_once(':') {
                     Some(("cmd", name)) => {
-                        commands::pick(name, Via::Palette, None, &cx.env(&cx.workflows), out)
+                        commands::pick(name, Via::Palette, None, &cx.env(&cx.routes), out)
                     }
-                    Some(("agent", name)) => {
+                    Some(("driver", name)) => {
                         out.msgs.extend([close, ui(UiIntent::Focus(Pane::Input))]);
-                        prompt.set(&format!("@agent-{name} "));
+                        prompt.set(&format!("@driver-{name} "));
                     }
-                    Some(("run", run)) => {
+                    Some(("shift", run)) => {
                         if let Ok(run) = run.parse() {
                             out.msgs.push(cmd(Command::OpenTranscript(run)));
                         }
@@ -1733,29 +1738,29 @@ impl Input {
                     _ => {}
                 }
             }
-            Scr::AgentNew => {
-                self.entry = Some(Entry::plain(EntryKind::AgentName, "new agent name", ""));
+            Scr::DriverNew => {
+                self.entry = Some(Entry::plain(EntryKind::DriverName, "new driver name", ""));
             }
-            Scr::AgentEdit => match cx.agent_rows.get(sel) {
+            Scr::DriverEdit => match cx.driver_rows.get(sel) {
                 Some((_, Some(path))) => out.jobs.push(Job::EditFile(path.clone())),
                 Some((name, None)) => {
                     self.note = format!("{name} is built in: copy it with n to change it")
                 }
                 None => {}
             },
-            Scr::AgentValidate => {
-                if let Some((name, path)) = cx.agent_rows.get(sel) {
+            Scr::DriverValidate => {
+                if let Some((name, path)) = cx.driver_rows.get(sel) {
                     out.jobs.push(Job::Validate {
                         name: name.clone(),
                         path: path.clone(),
                     });
                 }
             }
-            Scr::AgentDelegate => {
-                if let Some((name, _)) = cx.agent_rows.get(sel) {
+            Scr::DriverAssign => {
+                if let Some((name, _)) = cx.driver_rows.get(sel) {
                     out.msgs
                         .extend([cmd(Command::CloseModal), ui(UiIntent::Focus(Pane::Input))]);
-                    prompt.set(&format!("/delegate {name} "));
+                    prompt.set(&format!("/assign {name} "));
                 }
             }
             Scr::AcctTest => {
@@ -1784,7 +1789,8 @@ impl Input {
                 let target = match a {
                     Scr::ModelSeat(seat) => seat,
                     Scr::ModelThisRun if !matches!(opened, ModelTarget::Run(_)) => {
-                        self.note = "open the picker with /model @agent to change one run".into();
+                        self.note =
+                            "open the picker with /model @driver to change one shift".into();
                         return;
                     }
                     _ => opened,
@@ -1805,20 +1811,20 @@ impl Input {
                     &cx.palette_text,
                 ));
             }
-            Scr::WorkflowRun => match cx.workflow_rows.get(sel) {
-                Some(name) if cx.workflows.contains(name) => {
+            Scr::RouteRun => match cx.route_rows.get(sel) {
+                Some(name) if cx.routes.contains(name) => {
                     out.msgs
                         .extend([cmd(Command::CloseModal), ui(UiIntent::Focus(Pane::Input))]);
-                    prompt.set(&format!("/workflow run {name} "));
+                    prompt.set(&format!("/route run {name} "));
                 }
                 Some(name) => {
-                    self.note = format!("{name} does not parse, /workflow show {name} says why")
+                    self.note = format!("{name} does not parse, /route show {name} says why")
                 }
                 None => {}
             },
             Scr::Outcome(o) => {
                 out.msgs.extend([
-                    cmd(Command::CreateHandoff { outcome: Some(o) }),
+                    cmd(Command::CreateTransfer { outcome: Some(o) }),
                     cmd(Command::Quit { force: false }),
                 ]);
             }
@@ -1836,7 +1842,7 @@ impl Input {
                         .strip_prefix("confirm:cancel:")
                         .and_then(|r| r.parse().ok());
                     out.msgs.push(cmd(
-                        run.map_or(Command::Clear, |run| Command::Cancel { run })
+                        run.map_or(Command::Clear, |run| Command::Cancel { shift: run })
                     ));
                     out.msgs.push(cmd(Command::CloseModal));
                 }
@@ -1922,24 +1928,24 @@ impl Input {
                         id,
                         decision: Decision::Deny,
                     }));
-                    if let Some(run) = self.edit_run(cx) {
+                    if let Some(run) = self.edit_shift(cx) {
                         out.msgs.push(cmd(Command::SendMessage {
-                            run,
+                            shift: run,
                             text: format!("Run this instead: {text}"),
                         }));
                     }
                 }
             }
-            EntryKind::Message(run) if !text.is_empty() => {
-                out.msgs.push(cmd(Command::SendMessage { run, text }))
-            }
+            EntryKind::Message(run) if !text.is_empty() => out
+                .msgs
+                .push(cmd(Command::SendMessage { shift: run, text })),
             EntryKind::Resume(run) if !text.is_empty() => out.msgs.push(cmd(Command::Resume {
-                run,
+                shift: run,
                 message: text,
                 parent: None,
             })),
             EntryKind::ModelFilter => {}
-            EntryKind::AgentName if !text.is_empty() => out.jobs.push(Job::NewAgent(text)),
+            EntryKind::DriverName if !text.is_empty() => out.jobs.push(Job::NewDriver(text)),
             EntryKind::AccountName(provider)
                 if !text.is_empty() && self.oauth_providers.contains(&provider) =>
             {
@@ -2030,8 +2036,8 @@ impl Input {
         }
     }
 
-    fn edit_run(&self, cx: &Context) -> Option<RunId> {
-        cx.lead_run
+    fn edit_shift(&self, cx: &Context) -> Option<ShiftId> {
+        cx.lead_shift
     }
 
     /// An action of the key map, from a key or a button.
@@ -2057,7 +2063,7 @@ impl Input {
             FocusPrev => out.msgs.push(ui(UiIntent::FocusPrev)),
             Submit => {
                 if let Some(line) = prompt.take() {
-                    match commands::send(&line, &cx.env(&cx.workflows)) {
+                    match commands::send(&line, &cx.env(&cx.routes)) {
                         Sent::Msgs(m) => out.msgs.extend(m),
                         Sent::Login(provider, m) => {
                             out.msgs.extend(m);
@@ -2074,12 +2080,12 @@ impl Input {
             }
             OpenTranscript if in_transcript => out.msgs.push(tr(TrOp::Toggle)),
             OpenTranscript if focus == Pane::Log => {
-                if let Some(run) = cx.log_run() {
+                if let Some(run) = cx.log_shift() {
                     out.msgs.push(cmd(Command::OpenTranscript(run)));
                 }
             }
             OpenTranscript => out.msgs.push(ui(UiIntent::Open(focus))),
-            ShowAdvice => out.msgs.push(ui(UiIntent::Open(Pane::Advisor))),
+            ShowAdvice => out.msgs.push(ui(UiIntent::Open(Pane::Instructor))),
             MoveUp | MoveDown if in_transcript => {
                 out.msgs
                     .push(tr(TrOp::Scroll(if action == MoveUp { 1 } else { -1 })));
@@ -2116,10 +2122,10 @@ impl Input {
                 let run = if in_transcript {
                     cx.transcript.as_ref().map(|t| t.run)
                 } else {
-                    cx.selected_run
+                    cx.selected_shift
                 };
                 if let Some(run) = run {
-                    out.msgs.push(cmd(Command::Cancel { run }));
+                    out.msgs.push(cmd(Command::Cancel { shift: run }));
                 }
             }
             RetryRun => {
@@ -2129,36 +2135,36 @@ impl Input {
                         .filter(|t| t.retryable)
                         .map(|t| t.run)
                 } else {
-                    cx.selected_run
+                    cx.selected_shift
                 };
                 if let Some(run) = run {
-                    out.msgs.push(cmd(Command::Retry { run }));
+                    out.msgs.push(cmd(Command::Retry { shift: run }));
                 }
             }
             CompactRun => {
                 if let Some(t) = cx.transcript.as_ref().filter(|t| t.live) {
-                    out.msgs.push(cmd(Command::Compact { run: t.run }));
+                    out.msgs.push(cmd(Command::Compact { shift: t.run }));
                 }
             }
             MessageRun => {
                 let run = if in_transcript {
                     cx.transcript.as_ref().map(|t| t.run)
                 } else {
-                    cx.selected_run
+                    cx.selected_shift
                 };
                 if let Some(run) = run {
                     self.entry = Some(Entry::plain(
                         EntryKind::Message(run),
-                        "message to the run",
+                        "message to the shift",
                         "",
                     ));
                 }
             }
-            ResumeRun => {
+            ResumeShift => {
                 let run = if in_transcript {
                     cx.transcript.as_ref().filter(|t| t.partial).map(|t| t.run)
                 } else {
-                    cx.selected_run
+                    cx.selected_shift
                 };
                 if let Some(run) = run {
                     self.entry = Some(Entry::plain(
@@ -2169,17 +2175,17 @@ impl Input {
                 }
             }
             ToggleBackground | BackgroundWait => {
-                if let Some(run) = cx.selected_run.or(cx.lead_run) {
-                    out.msgs.push(cmd(Command::Background { run }));
+                if let Some(run) = cx.selected_shift.or(cx.lead_shift) {
+                    out.msgs.push(cmd(Command::Background { shift: run }));
                 }
             }
             OpenLeadTranscript => {
-                if let Some(run) = cx.lead_run {
+                if let Some(run) = cx.lead_shift {
                     out.msgs.push(cmd(Command::OpenTranscript(run)));
                 }
             }
             FocusRail => {
-                out.msgs.push(ui(UiIntent::Focus(Pane::Advisor)));
+                out.msgs.push(ui(UiIntent::Focus(Pane::Instructor)));
                 // On a narrow terminal `a` also opens the full rail over the strip.
                 if drawn.areas.rail_open.is_none()
                     && drawn.areas.rail.width < crate::layout::RAIL_FULL
@@ -2188,7 +2194,7 @@ impl Input {
                 }
             }
             JumpPermission => out.msgs.push(ui(UiIntent::ShowPermission)),
-            // "Always" is not offered for a workflow write, so the key does nothing there.
+            // "Always" is not offered for a route write, so the key does nothing there.
             AllowAlways if !cx.permission_always => {}
             Allow | Deny | AllowAlways => {
                 if let Some(id) = cx.permission {
@@ -2211,17 +2217,17 @@ impl Input {
             }
             OpenPalette => out.msgs.push(cmd(Command::OpenPalette)),
             OpenHelp => out.msgs.push(cmd(Command::OpenHelp)),
-            OpenAgents => out.msgs.push(cmd(Command::OpenScreen(Screen::Agents))),
+            OpenDrivers => out.msgs.push(cmd(Command::OpenScreen(Screen::Drivers))),
             OpenAccounts => out.msgs.push(cmd(Command::OpenScreen(Screen::Accounts))),
             OpenRunStatus => {
                 let run = if in_transcript {
                     cx.transcript.as_ref().map(|t| t.run)
                 } else {
-                    cx.selected_run.or(cx.lead_run)
+                    cx.selected_shift.or(cx.lead_shift)
                 };
                 if let Some(run) = run {
                     out.msgs
-                        .push(cmd(Command::OpenScreen(Screen::RunStatus(run))));
+                        .push(cmd(Command::OpenScreen(Screen::ShiftStatus(run))));
                 }
             }
             OpenCost => out.msgs.push(cmd(Command::OpenScreen(Screen::Cost))),
@@ -2236,18 +2242,18 @@ impl Input {
             OpenMenu => {
                 // At the selected card or row, one cell in.
                 let (id, run) = match focus {
-                    Pane::Cards => (HitId::Card(cx.chrome.selected_card), cx.selected_run),
+                    Pane::Cards => (HitId::Card(cx.chrome.selected_card), cx.selected_shift),
                     _ => {
                         let at = cx
                             .chrome
                             .selected_log
-                            .unwrap_or(cx.log_runs.len().saturating_sub(1));
-                        (HitId::LogRow(at), cx.log_run())
+                            .unwrap_or(cx.log_shifts.len().saturating_sub(1));
+                        (HitId::LogRow(at), cx.log_shift())
                     }
                 };
                 if let (Some(r), Some(run)) = (drawn.hits.find(id), run) {
                     out.msgs.push(ui(UiIntent::OpenMenu {
-                        run,
+                        shift: run,
                         col: r.rect.x + 1,
                         row: r.rect.y + 1,
                     }));
@@ -2260,7 +2266,7 @@ impl Input {
                     Pane::Log => Some(HitId::LogRow(
                         cx.chrome
                             .selected_log
-                            .unwrap_or(cx.log_runs.len().saturating_sub(1)),
+                            .unwrap_or(cx.log_shifts.len().saturating_sub(1)),
                     )),
                     _ => None,
                 };

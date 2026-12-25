@@ -40,13 +40,13 @@ fn help_lists_every_top_level_command() {
     let text = stdout(&out);
     for c in [
         "run",
-        "agent",
+        "driver",
         "account",
         "session",
-        "handoff",
-        "ledger",
+        "transfer",
+        "logbook",
         "memory",
-        "workflow",
+        "route",
         "config",
         "init",
         "doctor",
@@ -127,7 +127,7 @@ fn config_init_writes_defaults_once_and_validate_and_show_agree() {
     let json = busfactory(h, &["config", "show", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
     assert_eq!(v["limits"]["max_turns"], 50);
-    assert_eq!(v["router"]["threshold"], 0.85);
+    assert_eq!(v["navigator"]["threshold"], 0.85);
 }
 
 #[test]
@@ -183,11 +183,11 @@ fn validate_exits_3_with_path_and_line_and_the_exact_key_message() {
     assert_eq!(out.status.code(), Some(3));
     assert!(stderr(&out).contains("config.toml:1:"), "{}", stderr(&out));
 
-    fs::write(&file, "[router]\nthreshold = 7.0\n").unwrap();
+    fs::write(&file, "[navigator]\nthreshold = 7.0\n").unwrap();
     let out = busfactory(h, &["config", "validate"]);
     assert_eq!(out.status.code(), Some(3));
     assert!(
-        stderr(&out).contains("config.toml:2: router.threshold"),
+        stderr(&out).contains("config.toml:2: navigator.threshold"),
         "{}",
         stderr(&out)
     );

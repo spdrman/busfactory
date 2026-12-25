@@ -9,10 +9,10 @@ use busfactory_core::*;
 use busfactory_graph::{Graph, Value};
 use common::*;
 
-fn start(a: &mut A, run: RunId, agent: &str, role: Role, model: &str, account: &str) {
-    a.step(Msg::RunStarted {
-        run,
-        agent: agent.parse().unwrap(),
+fn start(a: &mut A, shift: ShiftId, driver: &str, role: Role, model: &str, account: &str) {
+    a.step(Msg::ShiftStarted {
+        shift,
+        driver: driver.parse().unwrap(),
         role,
         parent: None,
         model: ModelId(model.into()),
@@ -32,8 +32,11 @@ fn lead(a: &mut A) {
     );
 }
 
-fn meta(a: &A, run: RunId, key: &str) -> String {
-    let m = a.graph.read_key(&format!("model:run:{run}:meta")).unwrap();
+fn meta(a: &A, shift: ShiftId, key: &str) -> String {
+    let m = a
+        .graph
+        .read_key(&format!("model:shift:{shift}:meta"))
+        .unwrap();
     get(m, key).and_then(as_str).unwrap().to_owned()
 }
 
@@ -109,14 +112,14 @@ fn set_model_lead_changes_defaults_and_logs() {
 }
 
 #[test]
-fn set_model_run_changes_that_run_only() {
+fn set_model_run_changes_that_shift_only() {
     let mut a = app();
     lead(&mut a);
     start(
         &mut a,
         rid(2),
         "grep",
-        Role::Worker,
+        Role::Driver,
         "claude-sonnet-4-5",
         "anthropic-work",
     );
@@ -151,41 +154,41 @@ fn set_model_unknown_alias_changes_nothing() {
 fn set_model_off_for_a_seat() {
     let mut a = app();
     lead(&mut a);
-    let id = set(&mut a, ModelTarget::Advisor, "off");
-    switched(&mut a, id, ModelTarget::Advisor, Ok(None));
+    let id = set(&mut a, ModelTarget::Instructor, "off");
+    switched(&mut a, id, ModelTarget::Instructor, Ok(None));
     let v = assist(&a);
     assert_eq!(
-        get(get(&v, "advisor").unwrap(), "enabled"),
+        get(get(&v, "instructor").unwrap(), "enabled"),
         Some(&Value::Bool(false))
     );
     assert_eq!(
-        get(get(&v, "router").unwrap(), "enabled"),
+        get(get(&v, "navigator").unwrap(), "enabled"),
         Some(&Value::Bool(true)),
-        "the router is untouched"
+        "the navigator is untouched"
     );
-    assert!(logged(&a, "model: advisor -> off"));
+    assert!(logged(&a, "model: instructor -> off"));
 
     // A seat that is switched on again shows its model.
-    let id = set(&mut a, ModelTarget::Advisor, "opus");
+    let id = set(&mut a, ModelTarget::Instructor, "opus");
     switched(
         &mut a,
         id,
-        ModelTarget::Advisor,
+        ModelTarget::Instructor,
         Ok(Some(("claude-opus-4-5", "anthropic-work"))),
     );
     let v = assist(&a);
     assert_eq!(
-        get(get(&v, "advisor").unwrap(), "enabled"),
+        get(get(&v, "instructor").unwrap(), "enabled"),
         Some(&Value::Bool(true))
     );
     assert_eq!(
-        get(get(&v, "advisor").unwrap(), "label").and_then(as_str),
+        get(get(&v, "instructor").unwrap(), "label").and_then(as_str),
         Some("claude-opus-4-5")
     );
 }
 
 #[test]
-fn the_lead_and_a_run_cannot_be_turned_off() {
+fn the_lead_and_a_shift_cannot_be_turned_off() {
     let mut a = app();
     lead(&mut a);
     a.step(Msg::Command(Command::SetModel {

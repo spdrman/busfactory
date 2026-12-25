@@ -39,13 +39,13 @@ pub fn audit_lines(home: &Xdg) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// A stand-in for `busfactory run --workflow <name> --json -- <input>` that plays one scripted
+/// A stand-in for `busfactory run --route <name> --json -- <input>` that plays one scripted
 /// chain, chosen by the input. The input is the last argument, or stdin when that argument is `-`
 /// (what the server uses, so a key in it is never on a command line); `<dir>/input-via.txt` says
 /// which, and `<dir>/input-len.txt` is its length in bytes. `deaf` (when `<dir>/deaf` exists and
 /// the input is on stdin) exits 3 without reading it. `big:<text>` plays a short chain and keeps
-/// the first and last 40 bytes of the input in `<dir>/input-ends.txt`. The chains are `ok`, `slow`, `ask`, `costly`, `step`, `echo:<text>` (puts its input in the output) or `loud` (a long log).
-/// It writes its arguments (the input of an `echo:` step left out, since a test plants a key there) and its environment to `<dir>/argv.txt` and `<dir>/env.txt`, and an
+/// the first and last 40 bytes of the input in `<dir>/input-ends.txt`. The chains are `ok`, `slow`, `ask`, `costly`, `stop`, `echo:<text>` (puts its input in the output) or `loud` (a long log).
+/// It writes its arguments (the input of an `echo:` stop left out, since a test plants a key there) and its environment to `<dir>/argv.txt` and `<dir>/env.txt`, and an
 /// empty `commits.jsonl.zst` to `<dir>/session/`, so a test can tell whether (and how) it was
 /// started. Returns the path of the script.
 #[cfg(unix)]
@@ -74,29 +74,29 @@ env > "DIR/env.txt"
 mkdir -p "DIR/session"
 : > "DIR/session/commits.jsonl.zst"
 ev() { printf '%s\n' "$1"; }
-fin() { ev '{"type":"RunFinished","run":"'"$1"'","status":"'"$2"'","turns":1,"usage":{"input_tokens":'"$3"',"output_tokens":'"$4"',"cost_usd":'"$5"'},"summary":"'"$6"'"}'; }
+fin() { ev '{"type":"ShiftFinished","shift":"'"$1"'","status":"'"$2"'","turns":1,"usage":{"input_tokens":'"$3"',"output_tokens":'"$4"',"cost_usd":'"$5"'},"summary":"'"$6"'"}'; }
 case "$input" in
   ok)
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     sleep 0.4
-    ev '{"type":"RunStarted","run":"C1","agent":"plan"}'
+    ev '{"type":"ShiftStarted","shift":"C1","driver":"plan"}'
     fin C1 completed 1 1 0.01 planned
-    ev '{"type":"RunStarted","run":"C2","agent":"general"}'
+    ev '{"type":"ShiftStarted","shift":"C2","driver":"general"}'
     fin C2 completed 1 1 0.01 built
     fin L1 completed 10 5 0.05 "all done"
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":0}'
     exit 0 ;;
-  step)
+  stop)
     sleep 0.5
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     sleep 30 ;;
   slow)
     trap 'fin L1 cancelled 1 1 0.0 stopped; ev "{\"type\":\"SessionEnd\",\"session\":\"SESSION1\",\"exit_code\":7}"; exit 7' INT
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     while :; do sleep 0.1; done ;;
   ask)
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
-    ev '{"type":"PermissionNeeded","id":"P1","run":"L1","tool":"bash"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
+    ev '{"type":"PermissionNeeded","id":"P1","shift":"L1","tool":"bash"}'
     ev '{"type":"PermissionDecided","id":"P1","decision":"denied","reason":"dont_ask"}'
     fin L1 partial 3 3 0.02 "bash was denied"
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":10}'
@@ -104,13 +104,13 @@ case "$input" in
   deaf) exit 3 ;;
   big:*)
     { printf '%s' "$input" | head -c 40; echo; printf '%s' "$input" | tail -c 40; echo; } > "DIR/input-ends.txt"
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     fin L1 completed 1 1 0.01 "read ${#input} bytes"
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":0}'
     exit 0 ;;
   echo:*)
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
-    printf '{"type":"Stream","text":"the step saw %s and kept going\\n"}\n' "$input"
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
+    printf '{"type":"Stream","text":"the stop saw %s and kept going\\n"}\n' "$input"
     fin L1 completed 1 1 0.01 "echoed $input, then the last line of the report"
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":0}'
     exit 0 ;;
@@ -120,10 +120,10 @@ case "$input" in
     # inside the key.
     key="${input#leak:}"
     pad=$(printf 'x%.0s' $(seq 1 280))
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
-    ev '{"type":"RunStarted","run":"C1","agent":"'"$key"'"}'
-    ev '{"type":"RunFailed","run":"C1","kind":"provider","message":"'"$pad$key"' and more"}'
-    ev '{"type":"RunFinished","run":"C1","status":"'"$key"'","turns":1,"usage":{"input_tokens":1,"output_tokens":1,"cost_usd":0.01},"summary":"s"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"C1","driver":"'"$key"'"}'
+    ev '{"type":"ShiftFailed","shift":"C1","kind":"provider","message":"'"$pad$key"' and more"}'
+    ev '{"type":"ShiftFinished","shift":"C1","status":"'"$key"'","turns":1,"usage":{"input_tokens":1,"output_tokens":1,"cost_usd":0.01},"summary":"s"}'
     fin L1 failed 1 1 0.01 s
     ev '{"type":"SessionEnd","session":"'"$key"'","exit_code":1}'
     exit 1 ;;
@@ -133,7 +133,7 @@ case "$input" in
     key="${input#leakstream:}"
     before=$(printf 'x%.0s' $(seq 1 100))
     after=$(printf '.%.0s' $(seq 1 4070))
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     ev '{"type":"Stream","text":"'"$before$key$after"'\n"}'
     fin L1 failed 1 1 0.01 s
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":1}'
@@ -143,7 +143,7 @@ case "$input" in
     # bytes into the key (the summary is pushed as a newline, the text, a newline).
     key="${input#leaksummary:}"
     after=$(printf '.%.0s' $(seq 1 4073))
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     fin L1 failed 1 1 0.01 "$key$after"
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":1}'
     exit 1 ;;
@@ -152,8 +152,8 @@ case "$input" in
     # with the two newlines the empty summary adds).
     key="${input#leakstray:}"
     after=$(printf '.%.0s' $(seq 1 4071))
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
-    ev '{"type":"RunFailed","run":"NOSUCH","kind":"provider","message":"'"$key$after"'"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
+    ev '{"type":"ShiftFailed","shift":"NOSUCH","kind":"provider","message":"'"$key$after"'"}'
     fin L1 failed 1 1 0.01 ""
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":1}'
     exit 1 ;;
@@ -162,7 +162,7 @@ case "$input" in
     key="${input#splitlive:}"
     c() { printf '%s' "$key" | cut -c"$1"; }
     trap 'fin L1 cancelled 1 1 0.0 stopped; ev "{\"type\":\"SessionEnd\",\"session\":\"SESSION1\",\"exit_code\":7}"; exit 7' INT
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     ev '{"type":"Stream","text":"'"$(c 1-25)"'"}'
     ev '{"type":"Stream","text":"'"$(c 26-)"'"}'
     while :; do sleep 0.1; done ;;
@@ -173,7 +173,7 @@ case "$input" in
     after=$(printf '.%.0s' $(seq 1 4070))
     [ "${input%%:*}" = splitnear ] && after=z
     c() { printf '%s' "$key" | cut -c"$1"; }
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     case "${input%%:*}" in
       split3)
         ev '{"type":"Stream","text":"'"$(c 1-14)"'"}'
@@ -187,7 +187,7 @@ case "$input" in
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":1}'
     exit 1 ;;
   loud)
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     i=0
     while [ $i -lt 3000 ]; do
       ev '{"type":"Stream","text":"filler line of the log number xxxxxxxxxxxxxxxxxxxxxxxx\n"}'
@@ -197,8 +197,8 @@ case "$input" in
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":0}'
     exit 0 ;;
   costly)
-    ev '{"type":"RunStarted","run":"L1","agent":"lead"}'
-    ev '{"type":"RunFailed","run":"L1","kind":"budget","message":"budget exceeded"}'
+    ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
+    ev '{"type":"ShiftFailed","shift":"L1","kind":"budget","message":"budget exceeded"}'
     fin L1 partial 100 100 3.0 "stopped at the budget"
     ev '{"type":"SessionEnd","session":"SESSION1","exit_code":8}'
     exit 8 ;;

@@ -64,7 +64,7 @@ export function ProvidersWorkspace({ api = inTauri() ? controlsApi : null, every
           view={runs}
           actions={{
             busy,
-            start: (workflow, task) => void act(() => api.start(workflow, task)),
+            start: (route, task) => void act(() => api.start(route, task)),
             resume: (run, answer) => void act(() => api.resume(run, answer)),
             cancel: (run) => void act(() => api.cancel(run)),
           }}

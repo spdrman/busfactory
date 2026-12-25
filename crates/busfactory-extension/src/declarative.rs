@@ -155,7 +155,7 @@ impl Engine for Declarative {
     fn start(&mut self, at: SystemTime, info: Value) -> Batch {
         let mut e = self.host_event(
             EventKind::AttemptStarted,
-            Origin::BusfactoryScheduler,
+            Origin::BusfactoryRouteScheduler,
             Visibility::Observed,
             at,
         );
@@ -296,7 +296,7 @@ impl Engine for Declarative {
 
     fn gap(&mut self, channel: Channel, reason: &str, bytes: u64, at: SystemTime) -> Batch {
         let origin = if channel == Channel::Host {
-            Origin::BusfactoryScheduler
+            Origin::BusfactoryRouteScheduler
         } else {
             Origin::CliStream
         };
@@ -388,7 +388,12 @@ impl Declarative {
         } else {
             EventKind::AttemptFailed
         };
-        let mut e = self.host_event(kind, Origin::BusfactoryScheduler, Visibility::Observed, at);
+        let mut e = self.host_event(
+            kind,
+            Origin::BusfactoryRouteScheduler,
+            Visibility::Observed,
+            at,
+        );
         e.data = json!({
             "status": status,
             "reason": reason,

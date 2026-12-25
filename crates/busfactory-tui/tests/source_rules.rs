@@ -73,7 +73,7 @@ fn widgets_cannot_reach_the_graph() {
             }
             "ui.rs" => {
                 assert!(!src.contains("\"model:"), "ui.rs names a model: node");
-                assert!(!src.contains("state::run_key"), "ui.rs reads run nodes");
+                assert!(!src.contains("state::shift_key"), "ui.rs reads run nodes");
             }
             _ => {}
         }

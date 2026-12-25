@@ -1,6 +1,6 @@
 //! The command tools (#473, epic #475): the busfactory commands that change things, one tool each,
 //! each behind its own `--allow` capability. The table below is the whole surface: a tool is listed
-//! only when its capability is on, so a client given `--allow write` for workflows does not also
+//! only when its capability is on, so a client given `--allow write` for routes does not also
 //! get to rewrite memory or install an extension.
 //!
 //! A call starts `busfactory --cwd <project> <command> ...` as a child, so there is no second
@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
+
+use busfactory_core::mcp_tools::{by_name, Confirmation};
 
 use crate::limits::WRITES_PER_MINUTE;
 use crate::{arguments, schema, Server, DRAFT_2020_12};
@@ -47,53 +49,53 @@ enum Kind {
 /// One command: its tool, its capability, what follows `busfactory`, its arguments (name, kind,
 /// required) and whether it changes anything.
 pub(crate) struct Cmd {
-    tool: &'static str,
+    pub(crate) tool: &'static str,
     pub(crate) cap: &'static str,
     argv: &'static [&'static str],
     args: &'static [(&'static str, Kind, bool)],
-    writes: bool,
+    pub(crate) writes: bool,
     /// Whether it deletes, prunes or overwrites, or runs with a force or apply flag.
     destructive: bool,
     about: &'static str,
 }
 
 pub(crate) const CMDS: [Cmd; 17] = [
-    Cmd { tool: "workflow_pack", cap: "workflow-pack", argv: &["workflow", "pack"], writes: true, destructive: true,
-        args: &[("output", Kind::PathOpt("--output"), true), ("description", Kind::Opt("--description"), false), ("with_agents", Kind::Switch("--with-agents"), false), ("force", Kind::Switch("--force"), false), ("names", Kind::PosList, true)],
-        about: "Put workflows into one .busfactory bundle file inside the project (busfactory workflow pack)." },
-    Cmd { tool: "workflow_install", cap: "workflow-install", argv: &["workflow", "install"], writes: true, destructive: true,
+    Cmd { tool: "route_pack", cap: "route-pack", argv: &["route", "pack"], writes: true, destructive: true,
+        args: &[("output", Kind::PathOpt("--output"), true), ("description", Kind::Opt("--description"), false), ("with_drivers", Kind::Switch("--with-drivers"), false), ("force", Kind::Switch("--force"), false), ("names", Kind::PosList, true)],
+        about: "Put routes into one .busfactory bundle file inside the project (busfactory route pack)." },
+    Cmd { tool: "route_install", cap: "route-install", argv: &["route", "install"], writes: true, destructive: true,
         args: &[("user", Kind::Switch("--user"), false), ("force", Kind::Switch("--force"), false), ("file", Kind::Path, true)],
-        about: "Unpack a .busfactory bundle into the project's workflows, or the user's. Gates are never trusted from here (busfactory workflow install)." },
-    Cmd { tool: "workflow_diff", cap: "workflow-diff", argv: &["workflow", "diff"], writes: false, destructive: false,
+        about: "Unpack a .busfactory bundle into the project's routes, or the user's. Gates are never trusted from here (busfactory route install)." },
+    Cmd { tool: "route_diff", cap: "route-diff", argv: &["route", "diff"], writes: false, destructive: false,
         args: &[("a", Kind::Pos, true), ("b", Kind::Pos, true)],
-        about: "Compare two workflows or saved plans (busfactory workflow diff)." },
-    Cmd { tool: "workflow_manifest", cap: "workflow-manifest", argv: &["workflow", "manifest"], writes: true, destructive: false,
+        about: "Compare two routes or saved plans (busfactory route diff)." },
+    Cmd { tool: "route_manifest", cap: "route-manifest", argv: &["route", "manifest"], writes: true, destructive: false,
         args: &[("input", Kind::Stdin("--input"), false), ("rerun_of", Kind::Opt("--rerun-of"), false), ("target", Kind::Pos, true)],
-        about: "Print the run-manifest.json a run of the workflow starts from; the task input is sent on stdin (busfactory workflow manifest)." },
-    Cmd { tool: "workflow_export", cap: "workflow-export", argv: &["workflow", "export"], writes: true, destructive: true,
+        about: "Print the journey-manifest.json a run of the route starts from; the task input is sent on stdin (busfactory route manifest)." },
+    Cmd { tool: "route_export", cap: "route-export", argv: &["route", "export"], writes: true, destructive: true,
         args: &[("dir", Kind::PathOpt("--dir"), false), ("apply", Kind::Opt("--apply"), false), ("target", Kind::Pos, true)],
-        about: "Preview, or with apply (the hash the preview printed) write, the workflow's subagents as agent files (busfactory workflow export)." },
-    Cmd { tool: "agent_new", cap: "agent-new", argv: &["agent", "new"], writes: true, destructive: false,
+        about: "Preview, or with apply (the hash the preview printed) write, the route's drivers as driver files (busfactory route export)." },
+    Cmd { tool: "driver_new", cap: "driver-new", argv: &["driver", "new"], writes: true, destructive: false,
         args: &[("name", Kind::Pos, true)],
-        about: "Write a new agent definition (busfactory agent new)." },
-    Cmd { tool: "agent_import", cap: "agent-import", argv: &["agent", "import"], writes: true, destructive: false,
+        about: "Write a new driver definition (busfactory driver new)." },
+    Cmd { tool: "driver_import", cap: "driver-import", argv: &["driver", "import"], writes: true, destructive: false,
         args: &[("dir", Kind::Path, true)],
-        about: "Import agent files from a directory of the project (busfactory agent import)." },
+        about: "Import driver files from a directory of the project (busfactory driver import)." },
     Cmd { tool: "config_init", cap: "config-init", argv: &["config", "init"], writes: true, destructive: false,
         args: &[],
         about: "Write a default config.toml (busfactory config init)." },
     Cmd { tool: "project_init", cap: "project-init", argv: &["init"], writes: true, destructive: false,
         args: &[],
-        about: "Put the example workflows in .busfactory/workflows (busfactory init)." },
-    Cmd { tool: "handoff_create", cap: "handoff-create", argv: &["handoff", "create"], writes: true, destructive: false,
+        about: "Put the example routes in .busfactory/routes (busfactory init)." },
+    Cmd { tool: "transfer_create", cap: "transfer-create", argv: &["transfer", "create"], writes: true, destructive: false,
         args: &[("outcome", Kind::Opt("--outcome"), false), ("goal", Kind::Opt("--goal"), false), ("now", Kind::Opt("--now"), false)],
-        about: "Write a handoff from the topic's ledger (busfactory handoff create)." },
-    Cmd { tool: "ledger_new", cap: "ledger-new", argv: &["ledger", "new"], writes: true, destructive: false,
+        about: "Write a transfer from the topic's logbook (busfactory transfer create)." },
+    Cmd { tool: "logbook_new", cap: "logbook-new", argv: &["logbook", "new"], writes: true, destructive: false,
         args: &[("topic", Kind::Pos, true)],
-        about: "Start the ledger of a topic (busfactory ledger new)." },
-    Cmd { tool: "ledger_update", cap: "ledger-update", argv: &["ledger", "update"], writes: true, destructive: true,
+        about: "Start the logbook of a topic (busfactory logbook new)." },
+    Cmd { tool: "logbook_update", cap: "logbook-update", argv: &["logbook", "update"], writes: true, destructive: true,
         args: &[("append", Kind::Switch("--append"), false), ("section", Kind::Pos, true), ("text", Kind::Pos, true)],
-        about: "Replace or append to a section of the ledger (busfactory ledger update)." },
+        about: "Replace or append to a section of the logbook (busfactory logbook update)." },
     Cmd { tool: "memory_add", cap: "memory-add", argv: &["memory", "add"], writes: true, destructive: false,
         args: &[("type", Kind::Opt("--type"), false), ("scope", Kind::Opt("--scope"), false), ("text", Kind::Pos, true)],
         about: "Add a memory (busfactory memory add)." },
@@ -125,12 +127,11 @@ pub(crate) fn is_tool(tool: &str) -> bool {
 
 /// Whether `tool` is one of these and changes something, so it asks first.
 pub(crate) fn changes(tool: &str) -> bool {
-    find(tool).is_some_and(|c| c.writes)
+    find(tool).is_some() && by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
 }
 
-/// The tools whose capability `on` says is on.
-pub(crate) fn tools(on: impl Fn(&str) -> bool) -> impl Iterator<Item = Tool> {
-    CMDS.iter().filter(move |c| on(c.cap)).map(|c| {
+pub(crate) fn tools() -> impl Iterator<Item = Tool> {
+    CMDS.iter().map(|c| {
         let strings = json!({ "type": "array", "items": { "type": "string" } });
         let props: Map<String, Value> = c
             .args

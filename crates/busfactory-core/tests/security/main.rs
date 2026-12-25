@@ -15,5 +15,5 @@ mod commands;
 mod environment;
 mod fuzz;
 mod redaction;
+mod route_compile;
 mod sandbox;
-mod workflow_compile;

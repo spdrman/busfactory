@@ -18,12 +18,15 @@ fn stdout(out: &std::process::Output) -> String {
 #[test]
 fn plain_mode_streams_the_text_and_keeps_tool_notices_on_stderr() {
     let home = xdg_temp();
-    let out = busfactory(home.path(), &["run", "--agent", "explore", "map this repo"]);
+    let out = busfactory(
+        home.path(),
+        &["run", "--driver", "explore", "map this repo"],
+    );
     assert!(out.status.success(), "{}", stderr(&out));
     let text = stdout(&out);
     assert!(text.contains("Rust workspace"), "{text}");
     assert!(
-        !text.contains("RunStarted") && !text.starts_with('{'),
+        !text.contains("ShiftStarted") && !text.starts_with('{'),
         "{text}"
     );
     assert!(text.ends_with('\n'));
@@ -36,8 +39,8 @@ fn plain_mode_streams_the_text_and_keeps_tool_notices_on_stderr() {
 #[test]
 fn the_prompt_comes_from_stdin_in_plain_mode_too() {
     for args in [
-        vec!["run", "--agent", "explore"],
-        vec!["run", "--agent", "explore", "-"],
+        vec!["run", "--driver", "explore"],
+        vec!["run", "--driver", "explore", "-"],
     ] {
         let home = xdg_temp();
         let mut child = command(home.path())
@@ -63,7 +66,7 @@ fn the_prompt_comes_from_stdin_in_plain_mode_too() {
 fn no_subcommand_with_stdout_piped_behaves_as_run_and_says_so() {
     let home = xdg_temp();
     let mut child = command(home.path())
-        .args(["--agent", "explore"])
+        .args(["--driver", "explore"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -87,10 +90,14 @@ fn no_subcommand_with_stdout_piped_behaves_as_run_and_says_so() {
     // A prompt on the command line works the same, and --json still gives events.
     let out = busfactory(
         home.path(),
-        &["--json", "--agent", "explore", "map this repo"],
+        &["--json", "--driver", "explore", "map this repo"],
     );
     assert!(out.status.success(), "{}", stderr(&out));
-    assert!(stdout(&out).lines().next().unwrap().contains("RunStarted"));
+    assert!(stdout(&out)
+        .lines()
+        .next()
+        .unwrap()
+        .contains("ShiftStarted"));
 }
 
 #[test]
@@ -104,7 +111,7 @@ fn escape_sequences_in_the_model_text_never_reach_a_pipe() {
     .unwrap();
     for no_color in [None, Some("1")] {
         let mut c = command(home.path());
-        c.args(["run", "--agent", "explore", "--script"])
+        c.args(["run", "--driver", "explore", "--script"])
             .arg(&script)
             .arg("hi");
         if let Some(v) = no_color {
@@ -127,7 +134,7 @@ fn a_default_mode_prompt_is_refused_with_no_tty_in_plain_mode() {
     let script = home.path().join("bash.ron");
     fs::write(&script, r#"[ToolCall(name: "bash", input: {"command": "echo hi > out.txt"}), Stop(ToolUse), Text("done")]"#).unwrap();
     let out = command(home.path())
-        .args(["run", "--agent", "general", "--script"])
+        .args(["run", "--driver", "general", "--script"])
         .arg(&script)
         .arg("hi")
         .output()
@@ -148,7 +155,7 @@ fn hanging_run(home: &Path) -> (std::process::Child, BufReader<std::process::Chi
         .args([
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "--script",
             script.to_str().unwrap(),
@@ -161,7 +168,7 @@ fn hanging_run(home: &Path) -> (std::process::Child, BufReader<std::process::Chi
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut first = String::new();
     out.read_line(&mut first).unwrap();
-    assert!(first.contains("RunStarted"), "{first}");
+    assert!(first.contains("ShiftStarted"), "{first}");
     (child, out)
 }
 
@@ -186,17 +193,17 @@ fn sighup_is_a_graceful_stop_that_exits_7_well_inside_ten_seconds() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert!(lines.len() >= 2, "no RunFinished before the end: {rest}");
+    assert!(lines.len() >= 2, "no ShiftFinished before the end: {rest}");
     let last = &lines[lines.len() - 1];
     assert_eq!(
         (last["type"].as_str(), last["exit_code"].as_i64()),
         (Some("SessionEnd"), Some(7))
     );
-    // The grace path aborts the run, so it can never produce a cancelled `RunFinished`.
+    // The grace path aborts the run, so it can never produce a cancelled `ShiftFinished`.
     let done = &lines[lines.len() - 2];
     assert_eq!(
         (done["type"].as_str(), done["status"].as_str()),
-        (Some("RunFinished"), Some("cancelled")),
+        (Some("ShiftFinished"), Some("cancelled")),
         "{rest}"
     );
     // The session was closed properly: its outcome is on disk.

@@ -1,0 +1,20 @@
+# expect: stop 2: two stops run driver explore as native subagents; give them ids, which become their names
+[[stop]]
+id = "lead"
+driver = "general"
+runtime = "cli.claude"
+prompt = "p {{input}}"
+
+[[stop]]
+driver = "explore"
+runtime = "cli.claude"
+parent = "lead"
+mode = "native"
+prompt = "q"
+
+[[stop]]
+driver = "explore"
+runtime = "cli.claude"
+parent = "lead"
+mode = "native"
+prompt = "r"

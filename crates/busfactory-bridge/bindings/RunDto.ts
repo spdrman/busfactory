@@ -7,7 +7,7 @@ export type RunDto = { id: string,
 /**
  * The fleet's `RunState` wire name: `completed`, `failed`, `open`, ...
  */
-state: string, provider: string | null, last_seen: string | null, events: number, attempts: number, agents: number, tools: number, 
+state: string, provider: string | null, last_seen: string | null, events: number, attempts: number, drivers: number, tools: number, 
 /**
  * Delegation edges by level, in the order observed, correlated, inferred, unavailable.
  */

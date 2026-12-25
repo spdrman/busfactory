@@ -6,8 +6,6 @@ import { Waterfall } from "./Waterfall";
 const VIEWS = { events: "Events", waterfall: "Waterfall" } as const;
 type ViewName = keyof typeof VIEWS;
 
-// The whole run, either as its events in order or as the tree of agents, tools and handoffs on
-// busfactory's clock. Both are virtualised and ask the bridge only for what is on screen.
 export function TimelineView() {
   const [view, setView] = useState<ViewName>(() => loadPref("trace.timeline", "events", (v): v is ViewName => v === "events" || v === "waterfall"));
   return (

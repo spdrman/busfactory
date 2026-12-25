@@ -2,7 +2,7 @@
 # The desktop build of busfactory: the CLI and the GUI together, with a launcher that sets up the project
 # directory. It installs the same `busfactory` binary as the busfactory formula, so the two conflict.
 class BusfactoryGui < Formula
-  desc "Terminal client that drives several LLM providers and agents, with the desktop GUI"
+  desc "Terminal client that drives several LLM providers and drivers, with the desktop GUI"
   homepage "https://github.com/spdrman/busfactory"
   version "@VERSION@"
   license "MIT"

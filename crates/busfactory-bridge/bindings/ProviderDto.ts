@@ -4,7 +4,7 @@ import type { LinkDto } from "./LinkDto";
 
 export type ProviderDto = { id: string, name: string, provider: string, version: string | null, 
 /**
- * Why no step can run on it, when none can.
+ * Why no stop can run on it, when none can.
  */
 blocked: string | null, publisher: string, publisher_url: string, source_url: string, license: string, content_hash: string | null, 
 /**

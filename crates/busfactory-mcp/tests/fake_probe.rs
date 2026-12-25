@@ -22,7 +22,7 @@ fn the_readiness_check_of_a_fake_script_leaves_no_trace_under_load() {
     let _stop_on_exit = Stop(stop.clone());
     let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
     let mut background = Vec::new();
-    // Four threads that fork in a loop, and twice as many busy threads as there are cpus, so a
+    // Four threads that junction in a loop, and twice as many busy threads as there are cpus, so a
     // freshly started shell is slow to get going.
     for _ in 0..4 {
         let stop = stop.clone();

@@ -94,13 +94,13 @@ fn sandbox_check(cfg: Option<&Config>) -> Check {
     check("shell sandbox", true, format!("{name}{net}"))
 }
 
-/// The workflow author's connection to this program's own `busfactory mcp`: the user's `[mcp.busfactory]`
+/// The route author's connection to this program's own `busfactory mcp`: the user's `[mcp.busfactory]`
 /// when there is one, else `<this program> mcp` (no `--allow`, so read-only). It fails when the
 /// program's own path does not resolve, since the author could not start it.
 fn author_check(cfg: Option<&Config>) -> Check {
     if let Some(own) = cfg.and_then(|c| c.mcp.get("busfactory")) {
         return check(
-            "workflow author",
+            "route author",
             true,
             format!(
                 "your [mcp.busfactory]: {} {}",
@@ -111,11 +111,11 @@ fn author_check(cfg: Option<&Config>) -> Check {
     }
     match crate::author::server(false) {
         Ok(own) => check(
-            "workflow author",
+            "route author",
             true,
             format!("{} mcp (read-only, over stdio)", own.command),
         ),
-        Err(e) => check("workflow author", false, e),
+        Err(e) => check("route author", false, e),
     }
 }
 

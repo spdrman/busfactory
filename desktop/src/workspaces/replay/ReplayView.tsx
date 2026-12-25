@@ -116,14 +116,14 @@ export function ReplayView({ run, invoke, jump = null }: { run: string | null; i
       <div className="replay__tables">
         <table aria-label="Events up to the cursor">
           <thead>
-            <tr><th>#</th><th>Event</th><th>Agent</th><th>Evidence</th><th>Note</th></tr>
+            <tr><th>#</th><th>Event</th><th>Driver</th><th>Evidence</th><th>Note</th></tr>
           </thead>
           <tbody>
             {[...state.rows].reverse().map((r) => (
               <tr key={r.event.event_id}>
                 <td>{r.event.position}</td>
                 <td>{r.event.kind}{r.failed ? " (failed)" : ""}</td>
-                <td>{r.event.agent_id ?? "none"}</td>
+                <td>{r.event.driver_id ?? "none"}</td>
                 <td>{r.event.visibility}</td>
                 <td>{r.note}</td>
               </tr>

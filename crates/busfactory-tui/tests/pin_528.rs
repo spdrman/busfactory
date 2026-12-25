@@ -1,6 +1,6 @@
-//! #528: a loaded workflow can be pinned to the main screen. Esc closes menus and prompts but not
+//! #528: a loaded route can be pinned to the main screen. Esc closes menus and prompts but not
 //! the pinned pane; F6 gives it the paging keys, F7 folds it to one line, a run is followed to its
-//! end and its finished lanes stay until /workflow unpin. Measured contrast of the pane's text in
+//! end and its finished lanes stay until /route unpin. Measured contrast of the pane's text in
 //! both themes is printed (cargo test -- --nocapture).
 
 mod common;
@@ -8,19 +8,19 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use busfactory_core::agent::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::remote::{Ask, Remote};
+use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
+use busfactory_core::route::{distribution, HostError, StopOutcome};
 use busfactory_core::tool::Tool;
-use busfactory_core::tools::RunWorkflow;
-use busfactory_core::workflow::host::{Schedule, SchedulePort, VendorStep};
-use busfactory_core::workflow::{distribution, HostError, StepOutcome};
+use busfactory_core::tools::RunRoute;
 use busfactory_core::*;
 use busfactory_testkit::assert_frame;
 use busfactory_tui::app::{sync, terminal_events, CtrlC};
-use busfactory_tui::workflows::{follow, WorkflowFiles};
+use busfactory_tui::routes::{follow, RouteFiles};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers as M};
@@ -29,11 +29,11 @@ use ratatui::style::Color;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-const PLANVIEWER: &str = include_str!("../../../fixtures/workflows/distribution/planviewer.toml");
-const POOL: &str = include_str!("../../../fixtures/workflows/attached/pool-fanout.toml");
-const GROUP: &str = "lane01h to lane13s: 26 steps, 13 at once";
+const PLANVIEWER: &str = include_str!("../../../fixtures/routes/distribution/planviewer.toml");
+const POOL: &str = include_str!("../../../fixtures/routes/attached/pool-fanout.toml");
+const GROUP: &str = "lane01h to lane13s: 26 stops, 13 at once";
 
-fn press(r: &mut Rig, code: K, mods: M, files: Option<&WorkflowFiles>) {
+fn press(r: &mut Rig, code: K, mods: M, files: Option<&RouteFiles>) {
     let done = terminal_events(
         vec![Event::Key(KeyEvent::new(code, mods))],
         &mut r.app,
@@ -44,8 +44,8 @@ fn press(r: &mut Rig, code: K, mods: M, files: Option<&WorkflowFiles>) {
         Instant::now(),
         &mut |app, m| {
             let answer = match (m.inner(), files) {
-                (Msg::Command(Command::WorkflowFile(op)), Some(files)) => {
-                    busfactory_tui::workflows::apply(op, app, files, std::time::UNIX_EPOCH)
+                (Msg::Command(Command::RouteFile(op)), Some(files)) => {
+                    busfactory_tui::routes::apply(op, app, files, std::time::UNIX_EPOCH)
                 }
                 _ => Vec::new(),
             };
@@ -61,40 +61,40 @@ fn press(r: &mut Rig, code: K, mods: M, files: Option<&WorkflowFiles>) {
     r.settle();
 }
 
-fn command(r: &mut Rig, line: &str, files: &WorkflowFiles) {
+fn command(r: &mut Rig, line: &str, files: &RouteFiles) {
     r.type_text(line);
     press(r, K::Enter, M::NONE, Some(files));
 }
 
-fn project(name: &str, text: &str) -> (tempfile::TempDir, WorkflowFiles) {
+fn project(name: &str, text: &str) -> (tempfile::TempDir, RouteFiles) {
     let root = tempfile::tempdir().unwrap();
-    let dir = root.path().join(".busfactory/workflows");
+    let dir = root.path().join(".busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
-    let files = WorkflowFiles {
-        dirs: workflow::dirs(root.path(), Some(&root.path().join("config"))),
+    let files = RouteFiles {
+        dirs: route::dirs(root.path(), Some(&root.path().join("config"))),
         cap: 32_768,
         redactor: Redactor::default(),
     };
     (root, files)
 }
 
-/// planviewer pinned with /workflow pin; the session's own files are the project's.
-fn pinned(size: (u16, u16), theme: Theme) -> (Rig, WorkflowFiles, tempfile::TempDir) {
+/// planviewer pinned with /route pin; the session's own files are the project's.
+fn pinned(size: (u16, u16), theme: Theme) -> (Rig, RouteFiles, tempfile::TempDir) {
     let mut app = session();
-    with_agents(&mut app, &["explore", "general", "plan"]);
+    with_drivers(&mut app, &["explore", "general", "plan"]);
     let (root, files) = project("planviewer", PLANVIEWER);
     let mut r = Rig::new(app, size, theme);
-    command(&mut r, "/workflow pin planviewer", &files);
+    command(&mut r, "/route pin planviewer", &files);
     (r, files, root)
 }
 
 #[test]
-fn pin_528_workflow_pin_draws_the_pane_and_esc_does_not_close_it() {
+fn pin_528_route_pin_draws_the_pane_and_esc_does_not_close_it() {
     let (mut r, _files, _root) = pinned((98, 46), Theme::recording());
     let text = r.text();
     assert!(
-        text.contains("workflow planviewer") && text.contains("pinned"),
+        text.contains("route planviewer") && text.contains("pinned"),
         "{text}"
     );
     assert!(text.contains(GROUP) && text.contains("* read"), "{text}");
@@ -124,27 +124,27 @@ fn pin_528_esc_closes_a_menu_and_a_typed_prompt_but_not_the_pane() {
 #[test]
 fn pin_528_show_is_still_transient_and_pin_is_not_show() {
     let mut app = session();
-    with_agents(&mut app, &["explore", "general", "plan"]);
+    with_drivers(&mut app, &["explore", "general", "plan"]);
     let (_root, files) = project("planviewer", PLANVIEWER);
     let mut r = Rig::new(app, (98, 46), Theme::recording());
-    command(&mut r, "/workflow show planviewer", &files);
+    command(&mut r, "/route show planviewer", &files);
     press(&mut r, K::Esc, M::NONE, None);
     press(&mut r, K::Esc, M::NONE, None);
     assert!(r.ui.flow.is_none());
     assert!(!r.text().contains("pinned"), "{}", r.text());
     // And pin opens no text screen over the file.
-    command(&mut r, "/workflow pin planviewer", &files);
+    command(&mut r, "/route pin planviewer", &files);
     assert_eq!(modal(&r), None);
 }
 
 #[test]
 fn pin_528_unpin_removes_the_pane_and_gives_the_usual_diagram_back() {
     let (mut r, files, _root) = pinned((98, 46), Theme::recording());
-    command(&mut r, "/workflow unpin", &files);
+    command(&mut r, "/route unpin", &files);
     assert!(r.ui.flow.is_none());
     let text = r.text();
     assert!(
-        !text.contains("workflow planviewer") && text.contains("main session"),
+        !text.contains("route planviewer") && text.contains("main session"),
         "{text}"
     );
 }
@@ -269,7 +269,7 @@ fn pin_528_the_pane_text_meets_wcag_aa_in_both_themes() {
     assert!(heading_ratios(Theme::light(), "light") >= 4.5);
 }
 
-// ---- the pin argument of workflow_show_in_session ----
+// ---- the pin argument of route_show_in_session ----
 
 fn show_call(r: &mut Rig, pin: bool) -> serde_json::Value {
     let plan = distribution::plan_with_roster(
@@ -289,7 +289,7 @@ fn show_call(r: &mut Rig, pin: bool) -> serde_json::Value {
         ask: Ask::Present {
             claim: None,
             title: panel["title"].as_str().unwrap().into(),
-            message: "26 steps".into(),
+            message: "26 stops".into(),
             columns: vec![],
             rows: vec![],
             flow: Some(flow),
@@ -319,7 +319,7 @@ fn allowed(r: &mut Rig) {
 #[test]
 fn pin_528_a_pinned_show_in_session_survives_esc_and_its_panel_closing() {
     let mut app = session();
-    with_agents(&mut app, &["explore"]);
+    with_drivers(&mut app, &["explore"]);
     let mut r = Rig::new(app, (98, 46), Theme::recording());
     allowed(&mut r);
     assert_eq!(show_call(&mut r, true)["status"], "shown");
@@ -351,7 +351,7 @@ fn pin_528_a_pinned_show_in_session_survives_esc_and_its_panel_closing() {
 #[test]
 fn pin_528_without_pin_show_in_session_still_closes_on_esc() {
     let mut app = session();
-    with_agents(&mut app, &["explore"]);
+    with_drivers(&mut app, &["explore"]);
     let mut r = Rig::new(app, (98, 46), Theme::recording());
     allowed(&mut r);
     assert_eq!(show_call(&mut r, false)["status"], "shown");
@@ -362,25 +362,25 @@ fn pin_528_without_pin_show_in_session_still_closes_on_esc() {
 
 // ---- a run is followed and its finished lanes stay ----
 
-fn agents() -> IndexMap<AgentName, AgentDef> {
+fn drivers() -> IndexMap<DriverName, DriverDef> {
     let dir = tempfile::tempdir().unwrap();
-    discover(None, dir.path(), None, &[], &[]).unwrap().agents
+    discover(None, dir.path(), None, &[], &[]).unwrap().drivers
 }
 
 struct Port(std::path::PathBuf);
 
 #[async_trait::async_trait]
-impl SchedulePort for Port {
-    fn agents(&self) -> IndexMap<AgentName, AgentDef> {
-        agents()
+impl RoutePort for Port {
+    fn drivers(&self) -> IndexMap<DriverName, DriverDef> {
+        drivers()
     }
     fn project(&self) -> Option<std::path::PathBuf> {
         Some(self.0.clone())
     }
-    fn account(&self, _: &AgentName, _: RunId) -> (String, String) {
+    fn account(&self, _: &DriverName, _: ShiftId) -> (String, String) {
         ("anthropic".into(), "main".into())
     }
-    async fn vendor(&self, _: VendorStep, _: &CancellationToken) -> Result<StepOutcome, HostError> {
+    async fn vendor(&self, _: VendorStop, _: &CancellationToken) -> Result<StopOutcome, HostError> {
         Err(HostError::Failed("no vendor CLI in this test".into()))
     }
 }
@@ -395,8 +395,8 @@ async fn pull(r: &mut Rig, rx: &mut mpsc::Receiver<Dispatch>, client: &str) -> O
     for _ in 0..10 {
         pump(r, rx).await;
         r.ui.attach.settle(Instant::now());
-        if let Ok(pulled) = r.ui.attach.next_step(client, Instant::now()) {
-            if let Some(token) = pulled["step"]["token"].as_str() {
+        if let Ok(pulled) = r.ui.attach.next_stop(client, Instant::now()) {
+            if let Some(token) = pulled["stop"]["token"].as_str() {
                 return Some(token.to_owned());
             }
         }
@@ -406,7 +406,7 @@ async fn pull(r: &mut Rig, rx: &mut mpsc::Receiver<Dispatch>, client: &str) -> O
 
 fn done(r: &mut Rig, client: &str, token: &str) {
     r.ui.attach
-        .step_result(client, token, "done", "did it", Instant::now())
+        .stop_result(client, token, "done", "did it", Instant::now())
         .unwrap();
 }
 
@@ -415,7 +415,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
     let wf: String = POOL
         .lines()
         .filter(|l| !l.starts_with("attach_to") && !l.starts_with("runtime"))
-        .map(|l| match l.strip_prefix("agent = ") {
+        .map(|l| match l.strip_prefix("driver = ") {
             Some(_) => format!("{l}\nruntime = \"attached\"\n"),
             None => format!("{l}\n"),
         })
@@ -423,7 +423,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
         + "\n[limits]\nmax_parallel = 4\n";
     let (root, files) = project("pool-fanout", &wf);
     let mut app = session();
-    with_agents(&mut app, &["explore", "plan"]);
+    with_drivers(&mut app, &["explore", "plan"]);
     let mut r = Rig::new(app, (120, 46), Theme::recording());
     r.ui.journals = Some(root.path().join("runs"));
     r.ui.project = Some(root.path().to_path_buf());
@@ -448,18 +448,18 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
         .unwrap();
 
     // Pinned before there is a run: the plan is on the screen, no state yet.
-    command(&mut r, "/workflow pin pool-fanout", &files);
+    command(&mut r, "/route pin pool-fanout", &files);
     assert!(
-        r.text().contains("workflow pool-fanout") && r.text().contains("pinned"),
+        r.text().contains("route pool-fanout") && r.text().contains("pinned"),
         "{}",
         r.text()
     );
-    command(&mut r, "/workflow pool-fanout the login bug", &files);
+    command(&mut r, "/route pool-fanout the login bug", &files);
 
     let (bridge, mut rx) = mpsc::channel(16);
     let (tx, _msgs) = mpsc::channel(64);
     let orch = Orchestrator::new(Limits::default(), tx.clone());
-    orch.set_roster(Roster::of(agents().values()));
+    orch.set_roster(Roster::of(drivers().values()));
     let hooks = Arc::new(HookRunner::new(
         &Hooks::default(),
         vec![],
@@ -468,12 +468,12 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
         None,
         None,
     ));
-    let tool = RunWorkflow::new(
+    let tool = RunRoute::new(
         orch,
         hooks,
-        workflow::dirs(root.path(), None),
+        route::dirs(root.path(), None),
         Some(bridge),
-        Some(Schedule {
+        Some(RouteSchedule {
             root: root.path().join("runs"),
             grants: Mutex::new(None),
             by: "rom".into(),
@@ -483,7 +483,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
         Some(pool),
     );
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: root.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -500,12 +500,12 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
     });
     let split = pull(&mut r, &mut rx, "claude-a")
         .await
-        .expect("the first step");
+        .expect("the first stop");
     r.ui.refresh_flow();
     r.settle();
     let text = r.text();
     assert!(
-        text.contains("workflow pool-fanout · running") && text.contains("pinned"),
+        text.contains("route pool-fanout · running") && text.contains("pinned"),
         "{text}"
     );
     assert!(text.contains("● running on claude-a"), "{text}");
@@ -529,7 +529,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
     assert!(out.contains("completed"), "{out}");
     assert_eq!(
         r.ui.refresh_flow().as_deref(),
-        Some("workflow pool-fanout completed")
+        Some("route pool-fanout completed")
     );
     r.settle();
     // Unpinned it would be gone here.
@@ -546,7 +546,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
             .await
             .is_err()
     );
-    command(&mut r, "/workflow unpin", &files);
+    command(&mut r, "/route unpin", &files);
     assert!(r.ui.flow.is_none());
 }
 
@@ -557,7 +557,7 @@ fn panes(r: &Rig) -> (usize, usize) {
     let text = r.text();
     let heads = text
         .lines()
-        .filter(|l| l.contains("workflow planviewer ·") && !l.contains("read only"));
+        .filter(|l| l.contains("route planviewer ·") && !l.contains("read only"));
     let pinned = heads.clone().filter(|l| l.contains("pinned")).count();
     (pinned, heads.count() - pinned)
 }
@@ -565,23 +565,26 @@ fn panes(r: &Rig) -> (usize, usize) {
 #[test]
 fn pin_539_the_pinned_header_says_how_to_unpin() {
     let (mut r, _files, _root) = pinned((98, 46), Theme::recording());
-    assert!(r.text().contains("/workflow unpin"), "{}", r.text());
+    assert!(r.text().contains("/route unpin"), "{}", r.text());
     press(&mut r, K::F(6), M::NONE, None);
     assert!(r.text().contains("pinned, focused"), "{}", r.text());
-    assert!(r.text().contains("/workflow unpin"), "{}", r.text());
+    assert!(r.text().contains("/route unpin"), "{}", r.text());
 }
 
 #[test]
 fn pin_539_an_unpinned_show_in_session_opens_above_the_pinned_pane() {
     let mut app = session();
-    with_agents(&mut app, &["explore", "general", "plan"]);
+    with_drivers(&mut app, &["explore", "general", "plan"]);
     let (_root, files) = project("planviewer", PLANVIEWER);
     let mut r = Rig::new(app, (98, 60), Theme::recording());
     allowed(&mut r);
-    command(&mut r, "/workflow pin planviewer", &files);
+    command(&mut r, "/route pin planviewer", &files);
     assert_eq!(panes(&r), (1, 0), "{}", r.text());
     assert_eq!(show_call(&mut r, false)["status"], "shown");
-    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "the show replaced the pinned pane");
+    assert!(
+        r.ui.flow.as_ref().is_some_and(|f| f.pinned),
+        "the show replaced the pinned pane"
+    );
     // The panel's diagram and the pinned pane are both on the screen.
     assert_eq!(panes(&r), (1, 1), "{}", r.text());
     assert!(r.text().contains("pinned"), "{}", r.text());
@@ -590,15 +593,18 @@ fn pin_539_an_unpinned_show_in_session_opens_above_the_pinned_pane() {
 #[test]
 fn pin_539_esc_closes_the_shown_diagram_and_leaves_the_pinned_pane() {
     let mut app = session();
-    with_agents(&mut app, &["explore", "general", "plan"]);
+    with_drivers(&mut app, &["explore", "general", "plan"]);
     let (_root, files) = project("planviewer", PLANVIEWER);
     let mut r = Rig::new(app, (98, 60), Theme::recording());
     allowed(&mut r);
-    command(&mut r, "/workflow pin planviewer", &files);
+    command(&mut r, "/route pin planviewer", &files);
     show_call(&mut r, false);
     press(&mut r, K::Esc, M::NONE, None);
     assert!(r.ui.presented.is_none());
-    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "Esc took the pinned pane");
+    assert!(
+        r.ui.flow.as_ref().is_some_and(|f| f.pinned),
+        "Esc took the pinned pane"
+    );
     assert_eq!(panes(&r), (1, 0), "{}", r.text());
     assert!(r.text().contains(GROUP), "{}", r.text());
 }
@@ -606,16 +612,18 @@ fn pin_539_esc_closes_the_shown_diagram_and_leaves_the_pinned_pane() {
 #[test]
 fn pin_539_a_client_leaving_takes_its_diagram_and_not_the_pinned_pane() {
     let mut app = session();
-    with_agents(&mut app, &["explore", "general", "plan"]);
+    with_drivers(&mut app, &["explore", "general", "plan"]);
     let (_root, files) = project("planviewer", PLANVIEWER);
     let mut r = Rig::new(app, (98, 60), Theme::recording());
     allowed(&mut r);
-    command(&mut r, "/workflow pin planviewer", &files);
+    command(&mut r, "/route pin planviewer", &files);
     show_call(&mut r, false);
     busfactory_tui::remote::handle(
         &mut r.app,
         &mut r.ui,
-        Remote::Disconnected { client: "editor".into() },
+        Remote::Disconnected {
+            client: "editor".into(),
+        },
         false,
         &mut |app, m| app.step(m),
     )
@@ -626,12 +634,15 @@ fn pin_539_a_client_leaving_takes_its_diagram_and_not_the_pinned_pane() {
 }
 
 #[test]
-fn pin_539_the_keyboards_workflow_show_does_not_replace_the_pinned_pane_either() {
+fn pin_539_the_keyboards_route_show_does_not_replace_the_pinned_pane_either() {
     let (mut r, files, _root) = pinned((98, 60), Theme::recording());
-    command(&mut r, "/workflow show planviewer", &files);
+    command(&mut r, "/route show planviewer", &files);
     // The text screen of the file is the first Esc's.
     press(&mut r, K::Esc, M::NONE, None);
-    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "show replaced the pinned pane");
+    assert!(
+        r.ui.flow.as_ref().is_some_and(|f| f.pinned),
+        "show replaced the pinned pane"
+    );
     assert_eq!(panes(&r), (1, 1), "{}", r.text());
     press(&mut r, K::Esc, M::NONE, None);
     assert_eq!(panes(&r), (1, 0), "{}", r.text());
@@ -641,11 +652,11 @@ fn pin_539_the_keyboards_workflow_show_does_not_replace_the_pinned_pane_either()
 #[test]
 fn pin_539_a_pinned_show_still_replaces_the_pinned_pane() {
     let mut app = session();
-    with_agents(&mut app, &["explore", "general", "plan"]);
+    with_drivers(&mut app, &["explore", "general", "plan"]);
     let (_root, files) = project("planviewer", PLANVIEWER);
     let mut r = Rig::new(app, (98, 60), Theme::recording());
     allowed(&mut r);
-    command(&mut r, "/workflow pin planviewer", &files);
+    command(&mut r, "/route pin planviewer", &files);
     assert_eq!(show_call(&mut r, true)["status"], "shown");
     assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned));
     assert_eq!(panes(&r), (1, 0), "{}", r.text());
@@ -654,10 +665,13 @@ fn pin_539_a_pinned_show_still_replaces_the_pinned_pane() {
 #[test]
 fn pin_539_unpin_removes_the_pane_and_keeps_the_shown_diagram() {
     let (mut r, files, _root) = pinned((98, 60), Theme::recording());
-    command(&mut r, "/workflow show planviewer", &files);
+    command(&mut r, "/route show planviewer", &files);
     press(&mut r, K::Esc, M::NONE, None);
-    command(&mut r, "/workflow unpin", &files);
-    assert!(r.ui.flow.as_ref().is_some_and(|f| !f.pinned), "the shown diagram went with the pane");
+    command(&mut r, "/route unpin", &files);
+    assert!(
+        r.ui.flow.as_ref().is_some_and(|f| !f.pinned),
+        "the shown diagram went with the pane"
+    );
     assert!(!r.text().contains("pinned"), "{}", r.text());
     assert_eq!(panes(&r), (0, 1), "{}", r.text());
 }

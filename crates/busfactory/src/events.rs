@@ -53,7 +53,7 @@ impl<'a> Events<'a> {
     /// not list carry their redacted summary (ids, counts, lengths) under the same `type` and `t`.
     pub fn event(&mut self, msg: &Msg, at: SystemTime) -> Vec<Value> {
         let mut all = match msg {
-            Msg::Stream { run, chunks } => {
+            Msg::Stream { shift: run, chunks } => {
                 let text: String = chunks
                     .iter()
                     .filter_map(|c| match c {
@@ -65,7 +65,7 @@ impl<'a> Events<'a> {
                 let mut rest = text.as_str();
                 while !rest.is_empty() {
                     let (head, tail) = rest.split_at(prefix(rest, self.max_bytes.max(4)).len());
-                    parts.push(json!({ "run": run.to_string(), "text": head }));
+                    parts.push(json!({ "shift": run.to_string(), "text": head }));
                     rest = tail;
                 }
                 parts
@@ -84,33 +84,33 @@ impl<'a> Events<'a> {
 
     fn single(&mut self, msg: &Msg) -> Value {
         match msg {
-            Msg::RunStarted {
-                run,
-                agent,
+            Msg::ShiftStarted {
+                shift: run,
+                driver,
                 model,
                 account,
                 ..
             } => json!({
-                "run": run.to_string(),
-                "agent": agent.as_str(),
+                "shift": run.to_string(),
+                "driver": driver.as_str(),
                 "model": model.0.as_str(),
                 "account": account.0.as_str(),
             }),
-            Msg::ToolCallRequested { run, call } => {
+            Msg::ToolCallRequested { shift: run, call } => {
                 let input = self.bounded(&call.input);
                 self.inputs.insert(call.id.0.to_string(), input.clone());
                 json!({
-                    "run": run.to_string(),
+                    "shift": run.to_string(),
                     "call": { "id": call.id.0.to_string(), "name": call.name.as_str(), "input": input },
                 })
             }
             Msg::ToolCallFinished {
-                run,
+                shift: run,
                 call_id,
                 result,
                 duration,
             } => json!({
-                "run": run.to_string(),
+                "shift": run.to_string(),
                 "call_id": call_id.0.to_string(),
                 "ok": !result.is_error,
                 "bytes": result.content.len(),
@@ -118,8 +118,8 @@ impl<'a> Events<'a> {
             }),
             Msg::PermissionNeeded { request } => json!({
                 "id": request.id.to_string(),
-                "agent": request.agent.as_str(),
-                "run": request.run.to_string(),
+                "driver": request.driver.as_str(),
+                "shift": request.shift.to_string(),
                 "tool": request.tool.as_str(),
                 "input": self.inputs.get(&request.call.0.to_string()).cloned().unwrap_or(Value::Null),
                 "summary": request.summary,
@@ -137,18 +137,18 @@ impl<'a> Events<'a> {
                 },
                 "reason": reason,
             }),
-            Msg::RouterAnswered {
-                fork,
+            Msg::NavigatorAnswered {
+                junction,
                 question,
                 answer,
             } => json!({
-                "fork": fork.0,
+                "junction": junction.0,
                 "kind": question.kind.as_str(),
                 "choice": answer.choice,
                 "p": (f64::from(answer.p) * 1e4).round() / 1e4,
                 "verdict": answer.verdict.as_str(),
             }),
-            Msg::AdvisorSpoke {
+            Msg::InstructorSpoke {
                 checkpoint,
                 advice,
                 tokens_read,
@@ -157,8 +157,8 @@ impl<'a> Events<'a> {
                 "advice": prefix(advice, self.max_bytes),
                 "tokens_read": tokens_read,
             }),
-            Msg::RunFinished { run, result } => json!({
-                "run": run.to_string(),
+            Msg::ShiftFinished { shift: run, result } => json!({
+                "shift": run.to_string(),
                 "status": result.status.as_value(),
                 "turns": result.turns,
                 "usage": {
@@ -170,8 +170,8 @@ impl<'a> Events<'a> {
                 "summary_file": result.summary_file,
                 "verified": result.verified,
             }),
-            Msg::RunFailed { run, error } => json!({
-                "run": run.to_string(),
+            Msg::ShiftFailed { shift: run, error } => json!({
+                "shift": run.to_string(),
                 "kind": error.kind.as_str(),
                 "message": error.message,
             }),
@@ -191,7 +191,7 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use super::*;
-    use busfactory_core::{RunId, ToolCall, ToolCallId};
+    use busfactory_core::{ShiftId, ToolCall, ToolCallId};
 
     #[test]
     fn dates_and_timestamps() {
@@ -208,7 +208,7 @@ mod tests {
 
     fn stream(text: &str) -> Msg {
         Msg::Stream {
-            run: RunId::new(),
+            shift: ShiftId::new(),
             chunks: vec![StreamChunk::TextDelta(text.into())],
         }
     }
@@ -227,7 +227,7 @@ mod tests {
             .all(|l| l["text"].as_str().unwrap().len() <= 10));
         // A stream with no text (thinking only) prints nothing.
         let quiet = Msg::Stream {
-            run: RunId::new(),
+            shift: ShiftId::new(),
             chunks: vec![StreamChunk::ThinkingDelta("hmm".into())],
         };
         assert!(ev.event(&quiet, UNIX_EPOCH).is_empty());
@@ -238,7 +238,7 @@ mod tests {
         let r = Redactor::new();
         let mut ev = Events::new(&r, 32);
         let call = |input: Value| Msg::ToolCallRequested {
-            run: RunId::new(),
+            shift: ShiftId::new(),
             call: ToolCall {
                 id: ToolCallId(ulid::Ulid::new()),
                 name: "write".into(),

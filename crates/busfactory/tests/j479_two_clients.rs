@@ -1,5 +1,5 @@
 //! #479 (J8) over a real socket: two clients stay connected to the session's control endpoint at
-//! once, each under its own name, and a workflow's attached steps run on both. The endpoint is the
+//! once, each under its own name, and a route's attached stops run on both. The endpoint is the
 //! shipped one; behind it is the session's loop in miniature (the registry, the pool, the
 //! keyboard's accept). The clients are two `Link`s, the way two `busfactory mcp` processes talk.
 #![cfg(unix)]
@@ -12,17 +12,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use busfactory_control::{private_dir, runtime_dir, Endpoint, Link};
-use busfactory_core::agent::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::{Shared, State};
 use busfactory_core::config::Hooks;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::remote::{Ask, Remote};
+use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
+use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::tool::Tool;
-use busfactory_core::tools::RunWorkflow;
-use busfactory_core::workflow::host::{Schedule, SchedulePort, VendorStep};
-use busfactory_core::workflow::{HostError, StepOutcome};
+use busfactory_core::tools::RunRoute;
 use busfactory_core::{
-    AgentDef, AgentName, HookRunner, Limits, Orchestrator, Redactor, Roster, RunId, ToolCx,
+    DriverDef, DriverName, HookRunner, Limits, Orchestrator, Redactor, Roster, ShiftId, ToolCx,
     ToolLimits,
 };
 use busfactory_mcp::SessionLink;
@@ -34,18 +34,18 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-/// How long a fake client works on a step: longer than its poll interval, so two clients are
-/// always holding a step together when the pool has two to give.
+/// How long a fake client works on a stop: longer than its poll interval, so two clients are
+/// always holding a stop together when the pool has two to give.
 const WORK: Duration = Duration::from_millis(400);
 
-const FANOUT: &str = include_str!("../../../fixtures/workflows/attached/pool-fanout.toml");
+const FANOUT: &str = include_str!("../../../fixtures/routes/attached/pool-fanout.toml");
 
 const ONE_LANE: &str = r#"name = "fan"
 description = "one lane on an attached session"
 
-[[step]]
+[[stop]]
 id = "a"
-agent = "explore"
+driver = "explore"
 runtime = "attached"
 prompt = "Lane A of: {{input}}"
 "#;
@@ -53,30 +53,30 @@ prompt = "Lane A of: {{input}}"
 const OPUS_LANE: &str = r#"name = "fan"
 description = "one lane that needs an opus session"
 
-[[step]]
+[[stop]]
 id = "a"
-agent = "explore"
+driver = "explore"
 runtime = "attached"
 attach_to = "model:opus"
 prompt = "Lane A of: {{input}}"
 "#;
 
-/// What the session saw on its socket and what its clients did with the steps.
+/// What the session saw on its socket and what its clients did with the stops.
 #[derive(Default)]
 struct Seen {
     open: usize,
     most_open: usize,
     connected: Vec<String>,
-    /// (client, prompt), in the order the steps were pulled.
+    /// (client, prompt), in the order the stops were pulled.
     pulled: Vec<(String, String)>,
-    /// Steps pulled and not answered yet: (client, token).
+    /// Stops pulled and not answered yet: (client, token).
     working: Vec<(String, String)>,
     most_at_once: usize,
     most_on_one: usize,
 }
 
 /// The session's loop in miniature: it owns the registry, answers the socket's calls and the
-/// workflow's dispatches, and plays the keyboard (it types every code it is shown).
+/// route's dispatches, and plays the keyboard (it types every code it is shown).
 async fn session_loop(
     mut att: Attachments,
     mut remote: mpsc::Receiver<Remote>,
@@ -110,19 +110,19 @@ async fn session_loop(
                             att.request_attach(client, label.as_deref(), &lineage, (pid, cwd.as_deref(), model.as_deref(), capacity), &requires, claim.as_deref(), now)
                         }
                         Ask::Resume { token } => att.resume(client, &token, now),
-                        Ask::NextStep => att.next_step(client, now).inspect(|out| {
-                            if let Some(step) = out["step"].as_object() {
+                        Ask::NextStop => att.next_stop(client, now).inspect(|out| {
+                            if let Some(stop) = out["stop"].as_object() {
                                 let mut s = seen.lock().unwrap();
-                                s.pulled.push((client.to_owned(), step["prompt"].as_str().unwrap().to_owned()));
-                                s.working.push((client.to_owned(), step["token"].as_str().unwrap().to_owned()));
+                                s.pulled.push((client.to_owned(), stop["prompt"].as_str().unwrap().to_owned()));
+                                s.working.push((client.to_owned(), stop["token"].as_str().unwrap().to_owned()));
                                 s.most_at_once = s.most_at_once.max(s.working.len());
                                 let mine = s.working.iter().filter(|w| w.0 == client).count();
                                 s.most_on_one = s.most_on_one.max(mine);
                             }
                         }),
-                        Ask::StepResult { token, status, summary, .. } => {
+                        Ask::StopResult { token, status, summary, .. } => {
                             seen.lock().unwrap().working.retain(|w| w.1 != token);
-                            att.step_result(client, &token, &status, &summary, now)
+                            att.stop_result(client, &token, &status, &summary, now)
                         }
                         Ask::Status => Ok(att.status()),
                         _ => Ok(json!({})),
@@ -190,9 +190,9 @@ fn rig(cap: usize) -> Rig {
     }
 }
 
-/// One client: attaches under `name` (declaring `model`), then pulls steps and answers each after
-/// `work`. With `drop_on_pull` it leaves as soon as it has pulled a step, without answering.
-fn agent(
+/// One client: attaches under `name` (declaring `model`), then pulls stops and answers each after
+/// `work`. With `drop_on_pull` it leaves as soon as it has pulled a stop, without answering.
+fn driver(
     dir: PathBuf,
     name: &'static str,
     model: Option<&'static str>,
@@ -217,7 +217,7 @@ fn agent(
             std::thread::sleep(Duration::from_millis(5));
         }
         while !stop.load(Ordering::SeqCst) {
-            let pulled = match link.call(name, json!({"op": "next_step"})) {
+            let pulled = match link.call(name, json!({"op": "next_stop"})) {
                 Ok(p) => p,
                 Err(e) if e.contains("rate limit") => {
                     std::thread::sleep(Duration::from_secs(1));
@@ -225,7 +225,7 @@ fn agent(
                 }
                 Err(_) => return,
             };
-            let Some(token) = pulled["step"]["token"].as_str() else {
+            let Some(token) = pulled["stop"]["token"].as_str() else {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             };
@@ -233,27 +233,27 @@ fn agent(
                 return;
             }
             std::thread::sleep(work);
-            let _ = link.call(name, json!({"op": "step_result", "token": token, "status": "done", "summary": format!("lane done on {name}")}));
+            let _ = link.call(name, json!({"op": "stop_result", "token": token, "status": "done", "summary": format!("lane done on {name}")}));
         }
     })
 }
 
-fn agents() -> IndexMap<AgentName, AgentDef> {
+fn drivers() -> IndexMap<DriverName, DriverDef> {
     let dir = tempfile::tempdir().unwrap();
-    discover(None, dir.path(), None, &[], &[]).unwrap().agents
+    discover(None, dir.path(), None, &[], &[]).unwrap().drivers
 }
 
 struct Port;
 
 #[async_trait::async_trait]
-impl SchedulePort for Port {
-    fn agents(&self) -> IndexMap<AgentName, AgentDef> {
-        agents()
+impl RoutePort for Port {
+    fn drivers(&self) -> IndexMap<DriverName, DriverDef> {
+        drivers()
     }
-    fn account(&self, _: &AgentName, _: RunId) -> (String, String) {
+    fn account(&self, _: &DriverName, _: ShiftId) -> (String, String) {
         ("anthropic".into(), "main".into())
     }
-    async fn vendor(&self, _: VendorStep, _: &CancellationToken) -> Result<StepOutcome, HostError> {
+    async fn vendor(&self, _: VendorStop, _: &CancellationToken) -> Result<StopOutcome, HostError> {
         Err(HostError::Failed("no vendor CLI in this test".into()))
     }
 }
@@ -262,14 +262,14 @@ fn tool_for(
     wf: &str,
     bridge: mpsc::Sender<Dispatch>,
     pool: Arc<Shared>,
-) -> (RunWorkflow, ToolCx, tempfile::TempDir) {
+) -> (RunRoute, ToolCx, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let wfs = dir.path().join(".busfactory/workflows");
+    let wfs = dir.path().join(".busfactory/routes");
     std::fs::create_dir_all(&wfs).unwrap();
     std::fs::write(wfs.join("fan.toml"), wf).unwrap();
     let (tx, _rx) = mpsc::channel(64);
     let orch = Orchestrator::new(Limits::default(), tx.clone());
-    orch.set_roster(Roster::of(agents().values()));
+    orch.set_roster(Roster::of(drivers().values()));
     let hooks = Arc::new(HookRunner::new(
         &Hooks::default(),
         vec![],
@@ -278,23 +278,23 @@ fn tool_for(
         None,
         None,
     ));
-    let schedule = Schedule {
+    let timetable = RouteSchedule {
         root: dir.path().join("runs"),
         grants: Mutex::new(None),
         by: "rom".into(),
         redactor: Redactor::new(),
         port: Arc::new(Port),
     };
-    let tool = RunWorkflow::new(
+    let tool = RunRoute::new(
         orch,
         hooks,
-        busfactory_core::workflow::dirs(dir.path(), None),
+        busfactory_core::route::dirs(dir.path(), None),
         Some(bridge),
-        Some(schedule),
+        Some(timetable),
         Some(pool),
     );
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: dir.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -330,7 +330,7 @@ async fn two_clients(rig: &Rig, models: [Option<&'static str>; 2], drop_a: bool)
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
     );
-    let mut threads = vec![agent(
+    let mut threads = vec![driver(
         rig.dir.clone(),
         "claude-a",
         models[0],
@@ -340,7 +340,7 @@ async fn two_clients(rig: &Rig, models: [Option<&'static str>; 2], drop_a: bool)
         stop.clone(),
     )];
     pooled(rig, 1).await;
-    threads.push(agent(
+    threads.push(driver(
         rig.dir.clone(),
         "claude-b",
         models[1],
@@ -363,7 +363,7 @@ impl Clients {
     }
 }
 
-async fn run_fan(tool: &RunWorkflow, cx: &ToolCx) -> String {
+async fn run_fan(tool: &RunRoute, cx: &ToolCx) -> String {
     tokio::time::timeout(
         Duration::from_secs(30),
         tool.call(cx, json!({"name": "fan", "input": "the login bug"})),
@@ -375,17 +375,17 @@ async fn run_fan(tool: &RunWorkflow, cx: &ToolCx) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn j479_two_real_clients_run_four_attached_steps_two_at_a_time() {
+async fn j479_two_real_clients_run_four_attached_stops_two_at_a_time() {
     let rig = rig(8);
     let clients = two_clients(&rig, [None, None], false).await;
-    // The fixture's four lanes, run on the two sessions this test has: its `split` step is an attached
-    // step too (no vendor CLI here), its lanes name no session (the fixture's `workspace-*` and
+    // The fixture's four lanes, run on the two sessions this test has: its `split` stop is an attached
+    // stop too (no vendor CLI here), its lanes name no session (the fixture's `workspace-*` and
     // `model:opus` patterns are for the model test), and four of them may run at once.
     let mut fanout = String::new();
     for line in FANOUT.lines().filter(|l| !l.starts_with("attach_to")) {
         fanout.push_str(&line.replace(
-            "agent = \"plan\"",
-            "agent = \"explore\"\nruntime = \"attached\"",
+            "driver = \"plan\"",
+            "driver = \"explore\"\nruntime = \"attached\"",
         ));
         fanout.push('\n');
     }
@@ -393,7 +393,7 @@ async fn j479_two_real_clients_run_four_attached_steps_two_at_a_time() {
     let (tool, cx, _dir) = tool_for(&fanout, rig.dispatch.clone(), rig.pool.clone());
     clients.go.store(true, Ordering::SeqCst);
     let content = run_fan(&tool, &cx).await;
-    assert!(content.contains("completed, 5 steps"), "{content}");
+    assert!(content.contains("completed, 5 stops"), "{content}");
     {
         let s = rig.seen.lock().unwrap();
         assert_eq!(
@@ -404,10 +404,10 @@ async fn j479_two_real_clients_run_four_attached_steps_two_at_a_time() {
         assert_eq!(s.most_open, 2, "two connections were open at once");
         assert_eq!(
             s.most_at_once, 2,
-            "two sessions run two steps together, the rest wait: {:?}",
+            "two sessions run two stops together, the rest wait: {:?}",
             s.pulled
         );
-        assert_eq!(s.most_on_one, 1, "a session holds one step at a time");
+        assert_eq!(s.most_on_one, 1, "a session holds one stop at a time");
         for lane in ["Lane A", "Lane B", "Lane C", "Lane D"] {
             assert_eq!(
                 s.pulled.iter().filter(|p| p.1.starts_with(lane)).count(),
@@ -435,14 +435,14 @@ async fn j479_two_real_clients_run_four_attached_steps_two_at_a_time() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn j479_a_real_client_that_drops_mid_step_is_retried_on_the_other_exactly_once() {
+async fn j479_a_real_client_that_drops_mid_stop_is_retried_on_the_other_exactly_once() {
     let rig = rig(8);
-    // The step is placed on claude-a, the first session in the pool; claude-a drops the stream after the pull.
+    // The stop is placed on claude-a, the first session in the pool; claude-a drops the stream after the pull.
     let clients = two_clients(&rig, [None, None], true).await;
     let (tool, cx, _dir) = tool_for(ONE_LANE, rig.dispatch.clone(), rig.pool.clone());
     clients.go.store(true, Ordering::SeqCst);
     let content = run_fan(&tool, &cx).await;
-    assert!(content.contains("completed, 1 steps"), "{content}");
+    assert!(content.contains("completed, 1 stops"), "{content}");
     let who: Vec<String> = rig
         .seen
         .lock()
@@ -493,7 +493,7 @@ async fn j479_attach_to_model_matches_what_the_attach_request_named() {
     );
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
 
-    // Over the socket: claude-a runs on sonnet, claude-b on opus, and the step wants opus.
+    // Over the socket: claude-a runs on sonnet, claude-b on opus, and the stop wants opus.
     let rig = rig(8);
     let clients = two_clients(&rig, [Some("sonnet"), Some("opus")], false).await;
     let models: Vec<(String, String)> = rig.pool.with(|p| {
@@ -512,7 +512,7 @@ async fn j479_attach_to_model_matches_what_the_attach_request_named() {
     let (tool, cx, _dir) = tool_for(OPUS_LANE, rig.dispatch.clone(), rig.pool.clone());
     clients.go.store(true, Ordering::SeqCst);
     let content = run_fan(&tool, &cx).await;
-    assert!(content.contains("completed, 1 steps"), "{content}");
+    assert!(content.contains("completed, 1 stops"), "{content}");
     let who: Vec<String> = rig
         .seen
         .lock()
@@ -524,7 +524,7 @@ async fn j479_attach_to_model_matches_what_the_attach_request_named() {
     assert_eq!(
         who,
         ["claude-b"],
-        "only the opus session was given the opus step"
+        "only the opus session was given the opus stop"
     );
     assert_eq!(
         rig.pool.with(|p| p.rows())[0].session.as_deref(),
@@ -541,7 +541,7 @@ async fn j479_finished_rows_are_pruned_when_the_next_run_starts() {
     clients.go.store(true, Ordering::SeqCst);
     for _ in 0..3 {
         let content = run_fan(&tool, &cx).await;
-        assert!(content.contains("completed, 1 steps"), "{content}");
+        assert!(content.contains("completed, 1 stops"), "{content}");
         let rows = rig.pool.with(|p| p.rows());
         assert_eq!(rows.len(), 1, "only the last run's row is kept: {rows:?}");
         assert_eq!(rows[0].state, State::Done);
@@ -550,21 +550,21 @@ async fn j479_finished_rows_are_pruned_when_the_next_run_starts() {
 }
 
 #[test]
-fn j479_a_headless_run_refuses_an_attached_step_before_it_starts() {
+fn j479_a_headless_run_refuses_an_attached_stop_before_it_starts() {
     let home = xdg_temp();
     let h = home.path();
-    let dir = h.join("proj/.busfactory/workflows");
+    let dir = h.join("proj/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("pool-fanout.toml"), FANOUT).unwrap();
-    let out = busfactory(h, &["run", "--workflow", "pool-fanout", "--", "the bug"]);
+    let out = busfactory(h, &["run", "--route", "pool-fanout", "--", "the bug"]);
     assert_ne!(out.status.code(), Some(0), "{}", stderr(&out));
     let err = stderr(&out);
     assert!(
         err.contains("attached") && err.contains("nothing was started"),
         "{err}"
     );
-    // The plan step in front of the lanes never ran: no run was made.
-    let runs = h.join(".local/share/busfactory/workflow-runs");
+    // The plan stop in front of the lanes never ran: no journey was made.
+    let runs = h.join(".local/share/busfactory/route-runs");
     assert!(
         !runs.exists() || std::fs::read_dir(&runs).unwrap().next().is_none(),
         "a run was started: {err}"

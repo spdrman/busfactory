@@ -9,7 +9,7 @@ use busfactory_core::persist::paths::Paths;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use busfactory_core::{BusfactoryError, Msg, PermissionId, Redactor, Roster, RunId, RunMail};
+use busfactory_core::{BusfactoryError, Msg, PermissionId, Redactor, Roster, ShiftId, ShiftMail};
 use busfactory_tui::app::Options;
 use busfactory_tui::input::AccountOp;
 use busfactory_tui::keys::Keymap;
@@ -103,7 +103,7 @@ pub fn options(
         user: None,
         writer: None,
         runs_dir: None,
-        agents_dir: Some(paths.config.join("agents")),
+        drivers_dir: Some(paths.config.join("drivers")),
         validate: None,
         account: None,
         oauth_providers: busfactory_provider::presets::presets()
@@ -111,20 +111,20 @@ pub fn options(
             .filter(|p| crate::oauth::definition(&p.id, None).is_some())
             .map(|p| p.id.clone())
             .collect(),
-        workflows: None,
+        routes: None,
         recorded: None,
         sessions: None,
-        devq: None,
+        depot: None,
         remote: None,
         remote_permission: false,
         remote_attach: (false, false),
         config_file: Some(paths.config_file()),
         control: cfg.control.clone(),
-        steps: None,
+        stops: None,
         remote_kick: None,
         attach_pool: None,
         leadless: None,
-        journals: Some(paths.state.join("workflow-runs")),
+        journals: Some(paths.state.join("route-runs")),
         project: Some(env.cwd.clone()),
     };
     (opts, warnings)
@@ -151,7 +151,7 @@ fn count_session(state: &Path) {
 /// returns at once: a provider verify takes seconds, and the dashboard keeps drawing meanwhile.
 /// The work runs on a thread of its own (`account test` starts a runtime of its own), and what
 /// it did comes back as `Msg::AccountOpDone`, after a `Msg::AccountsReloaded` when the accounts
-/// changed. The key stays a `Secret` until the worker feeds it to `account add` as its stdin.
+/// changed. The key stays a `Secret` until the thread feeds it to `account add` as its stdin.
 fn account_op(
     op: AccountOp,
     tx: tokio::sync::mpsc::Sender<Msg>,
@@ -246,7 +246,7 @@ fn account_op(
             to: provider_login,
             redactor: redactor.clone(),
         };
-        // The only copy of the key outside the keychain: wiped when the worker is done with it.
+        // The only copy of the key outside the keychain: wiped when the thread is done with it.
         let bytes = zeroize::Zeroizing::new(
             key.map(|k| k.expose().clone().into_bytes())
                 .unwrap_or_default(),
@@ -317,9 +317,9 @@ fn account_op(
     shown
 }
 
-/// The worker's `out`: keeps everything for the final line and, for a browser login, sends each
+/// The thread's `out`: keeps everything for the final line and, for a browser login, sends each
 /// finished line to the login modal as it is written (a `try_send`, since the flow writes from
-/// inside its runtime). The lines are redacted like every other text that leaves the worker.
+/// inside its runtime). The lines are redacted like every other text that leaves the thread.
 struct Lines {
     all: Vec<u8>,
     sent: usize,
@@ -365,7 +365,7 @@ fn control(
         "id": id,
         "pid": std::process::id(),
         "cwd": tilde(&ctx.cwd, std::env::var("HOME").ok().as_deref()),
-        "lead": ctx.global.agent.as_deref().unwrap_or("lead"),
+        "lead": ctx.global.driver.as_deref().unwrap_or("lead"),
         "model": ctx.global.model,
         "started": busfactory_core::persist::time::rfc3339(std::time::SystemTime::now()),
     });
@@ -406,7 +406,7 @@ pub fn run(
     global: Global,
     prompt: Option<String>,
     redactor: Redactor,
-    devq: busfactory_tui::devq::Setup,
+    depot: busfactory_tui::depot::Setup,
 ) -> Result<u8, BusfactoryError> {
     let args = RunArgs {
         prompt,
@@ -414,10 +414,10 @@ pub fn run(
     };
     let mut ctx = Ctx::new(global, args, redactor);
     ctx.interactive = true;
-    let started = startup::start(startup::interactive_steps(), &mut ctx)?;
-    let driven = drive(&mut ctx, devq);
-    // The end of the session's continuity work (a handoff if the ledger changed, the index)
-    // needs the runtime, so it comes before the steps stop.
+    let started = startup::start(startup::interactive_stops(), &mut ctx)?;
+    let driven = drive(&mut ctx, depot);
+    // The end of the session's continuity work (a transfer if the logbook changed, the index)
+    // needs the runtime, so it comes before the stops stop.
     crate::continuity::end(&mut ctx);
     let stopped = startup::stop(started, &mut ctx);
     driven?;
@@ -425,7 +425,7 @@ pub fn run(
     Ok(0)
 }
 
-fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), BusfactoryError> {
+fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), BusfactoryError> {
     let (Some(loaded), Some(paths)) = (ctx.loaded.as_ref(), ctx.paths.as_ref()) else {
         return Err(not_ready("config"));
     };
@@ -445,15 +445,15 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
         return Err(not_ready("runtime"));
     };
     let mut opts = opts;
-    opts.steps = ctx.attached_steps.take();
+    opts.stops = ctx.attached_stops.take();
     opts.attach_pool = ctx.attach_pool.take();
     // What the runs the orchestrator starts say arrives here, and the first prompt starts the
     // lead through the launcher like any other run.
     opts.msgs = ctx.rx.take();
     if let (Some(orch), Some(launcher)) = (ctx.orch.clone(), ctx.launcher.clone()) {
-        // The next `delegate` offers the new roster and starts from it.
+        // The next `assign_driver` offers the new roster and starts from it.
         opts.watch = Some(Box::new(move |m| {
-            if let Msg::AgentsReloaded { defs, .. } = m {
+            if let Msg::DriversReloaded { defs, .. } = m {
                 orch.set_roster(Roster::of(defs.iter()));
                 launcher.reload(defs);
             }
@@ -462,19 +462,19 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
     if ctx.global.verbose > 0 {
         opts.mem = Some(busfactory_core::mem::rss_mib);
     }
-    // The workflows on disk: the prompt's `/fix` family reads their names, and `/workflow list`,
+    // The routes on disk: the prompt's `/fix` family reads their names, and `/route list`,
     // `show` and `save` work on these directories.
-    let workflows = busfactory_tui::workflows::WorkflowFiles {
-        dirs: busfactory_core::workflow::dirs(&ctx.cwd, Some(&paths.config)),
+    let routes = busfactory_tui::routes::RouteFiles {
+        dirs: busfactory_core::route::dirs(&ctx.cwd, Some(&paths.config)),
         cap: loaded.config.limits.result_max_bytes,
         redactor: ctx.redactor.clone(),
     };
-    app.step(Msg::WorkflowsLoaded {
-        rows: busfactory_core::workflow::rows(&workflows.dirs),
+    app.step(Msg::RoutesLoaded {
+        rows: busfactory_core::route::rows(&routes.dirs),
         shown: None,
         said: None,
     })?;
-    opts.workflows = Some(workflows);
+    opts.routes = Some(routes);
     // `/runs` reads the recorded runs of external CLIs where `busfactory runs` does.
     opts.recorded = Some(paths.state.join("traces"));
     #[cfg(unix)]
@@ -488,13 +488,13 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
         });
     }
     count_session(&paths.state);
-    opts.devq = Some(devq);
+    opts.depot = Some(depot);
     // Permission answers and messages reach the run that is waiting through its mailbox. The
     // map of which run asked is kept from what the runs say.
-    let workflow_tool = ctx.workflow_tool.clone();
-    // Ends a workflow that runs without a lead when the session does.
+    let route_tool = ctx.route_tool.clone();
+    // Ends a route that runs without a lead when the session does.
     let stop = tokio_util::sync::CancellationToken::new();
-    opts.leadless = workflow_tool.clone().map(|t| (t, stop.clone()));
+    opts.leadless = route_tool.clone().map(|t| (t, stop.clone()));
     let author = ctx.launcher.clone().map(|launcher| {
         let session = ctx
             .session
@@ -509,9 +509,9 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
         ))
     });
     if let Some(orch) = ctx.orch.clone() {
-        let asked: Arc<std::sync::Mutex<HashMap<PermissionId, RunId>>> = Arc::default();
+        let asked: Arc<std::sync::Mutex<HashMap<PermissionId, ShiftId>>> = Arc::default();
         let seen = asked.clone();
-        let lead: Arc<std::sync::Mutex<Option<RunId>>> = Arc::default();
+        let lead: Arc<std::sync::Mutex<Option<ShiftId>>> = Arc::default();
         let lead_seen = lead.clone();
         let mut inner = opts.watch.take();
         opts.watch = Some(Box::new(move |m| {
@@ -522,10 +522,10 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
                 Msg::PermissionNeeded { request } => {
                     seen.lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(request.id, request.run);
+                        .insert(request.id, request.shift);
                 }
-                Msg::RunStarted {
-                    run,
+                Msg::ShiftStarted {
+                    shift: run,
                     role: busfactory_core::Role::Lead,
                     ..
                 } => {
@@ -545,20 +545,20 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(id);
                 if let Some(mail) = run.and_then(|r| o.mailbox(r)) {
-                    let _ = mail.try_send(RunMail::Permission {
+                    let _ = mail.try_send(ShiftMail::Permission {
                         id: *id,
                         decision: *decision,
                     });
                 }
             }
-            Msg::Command(busfactory_core::Command::SendMessage { run, text }) => {
+            Msg::Command(busfactory_core::Command::SendMessage { shift: run, text }) => {
                 let _ = o.message(*run, text.clone());
             }
-            // `/workflow new <goal>` and `edit`: the lead delegates to the workflow author in the
+            // `/route new <goal>` and `edit`: the lead assigns to the route author in the
             // foreground at its next turn boundary, so the draft comes back to it as data. The
-            // task is the server's `author_workflow` prompt when the server has one. `--write`
+            // task is the server's `author_route` prompt when the server has one. `--write`
             // starts the write child for this run (see `author.rs`).
-            Msg::Command(busfactory_core::Command::WorkflowAuthor { goal, write, edit }) => {
+            Msg::Command(busfactory_core::Command::RouteAuthor { goal, write, edit }) => {
                 let run = *lead
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -566,38 +566,38 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
                 {
                     let (goal, edit, write, orch) = (goal.clone(), edit.clone(), *write, o.clone());
                     tokio::spawn(async move {
-                        match author.delegate(&goal, write, edit.as_deref()).await {
+                        match author.assign(&goal, write, edit.as_deref()).await {
                             Ok(call) => {
                                 let _ = mail
-                                    .send(RunMail::Call {
-                                        tool: "delegate".into(),
+                                    .send(ShiftMail::Call {
+                                        tool: "assign_driver".into(),
                                         input: call,
                                     })
                                     .await;
                             }
                             Err(why) => orch.send_later(Msg::IoError {
-                                context: format!("workflow author: {why}"),
+                                context: format!("route author: {why}"),
                                 error: String::new(),
                             }),
                         }
                     });
                 }
             }
-            // `/workflow run <name> <input>` and the shorthands: the lead makes the `workflow`
-            // call at its next turn boundary, so the steps are cards under it.
-            // With no lead running the workflow tool takes it directly: a workflow made only of
-            // attached steps needs none (#530), and any other is refused on the log.
-            Msg::Command(busfactory_core::Command::Workflow { name, input }) => {
+            // `/route run <name> <input>` and the shorthands: the lead makes the `route`
+            // call at its next turn boundary, so the stops are cards under it.
+            // With no lead running the route tool takes it directly: a route made only of
+            // attached stops needs none (#530), and any other is refused on the log.
+            Msg::Command(busfactory_core::Command::Route { name, input }) => {
                 let run = *lead
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(mail) = run.and_then(|r| o.mailbox(r)) {
                     let call = serde_json::json!({"name": name, "input": input});
-                    let _ = mail.try_send(RunMail::Call {
-                        tool: "workflow".into(),
+                    let _ = mail.try_send(ShiftMail::Call {
+                        tool: "route".into(),
                         input: call,
                     });
-                } else if let Some(tool) = workflow_tool.clone() {
+                } else if let Some(tool) = route_tool.clone() {
                     tool.run_without_lead(name, input, &session_stop);
                 }
             }
@@ -722,7 +722,7 @@ mod tests {
     #[test]
     fn keys_prompt_and_state_file_are_settled() {
         let mut cfg = Config::default();
-        cfg.keys.insert("stop_run".into(), "X".into());
+        cfg.keys.insert("stop_shift".into(), "X".into());
         cfg.keys.insert("nonsense".into(), "z".into());
         let env = Env {
             home: Some("/home/me".into()),

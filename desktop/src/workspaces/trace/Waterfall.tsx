@@ -26,8 +26,6 @@ export function Waterfall() {
   const last = items[items.length - 1]?.index ?? 0;
   useEffect(() => setRange([first, last]), [first, last]);
 
-  // An agent picked elsewhere is scrolled to, once; a pick in this view is already on screen, and
-  // folding a subtree afterwards must not drag the view back.
   const picked = selection?.key || null;
   const shown = useRef<string | null>(null);
   const folded = useRef(collapsed);
@@ -49,18 +47,17 @@ export function Waterfall() {
         <span role="status" className="muted">{list.count} rows over {(runMs / 1000).toFixed(3)} s on busfactory's clock</span>
       </div>
       {list.error && <p role="alert" className="timeline__error">{list.error}</p>}
-      <div ref={scroll} className="timeline__scroll" role="treegrid" aria-label="Waterfall of agents, tools and handoffs" aria-rowcount={list.count}>
+      <div ref={scroll} className="timeline__scroll" role="treegrid" aria-label="Waterfall of drivers, tools and driver handoffs" aria-rowcount={list.count}>
         <div className="timeline__space" style={{ height: virtual.getTotalSize() }}>
           {items.map((v) => {
             const s = list.item(v.index);
             const style = { transform: `translateY(${v.start}px)`, height: ROW };
             if (!s) return <div key={v.index} className="span muted" role="row" aria-rowindex={v.index + 1} style={style}>loading...</div>;
-            const agent = s.agent_id === null ? "" : keyOf(s.attempt_id, s.agent_id);
-            const mine = agent !== "" && agent === picked;
+            const driver = s.driver_id === null ? "" : keyOf(s.attempt_id, s.driver_id);
+            const mine = driver !== "" && driver === picked;
             const pick = () => {
-              shown.current = agent || null;
-              // An agent bar picks the agent (the event list narrows to it); the others pick their event.
-              select({ kind: "agent", key: agent, event: s.kind === "agent" ? undefined : (s.event_id ?? undefined) });
+              shown.current = driver || null;
+              select({ kind: "driver", key: driver, event: s.kind === "driver" ? undefined : (s.event_id ?? undefined) });
             };
             const open = s.end_ms === null;
             const from = s.start_ms ?? 0;
@@ -71,9 +68,9 @@ export function Waterfall() {
                 role="row"
                 aria-rowindex={v.index + 1}
                 aria-level={s.depth + 1}
-                aria-expanded={s.kind === "agent" && s.children > 0 ? !s.collapsed : undefined}
+                aria-expanded={s.kind === "driver" && s.children > 0 ? !s.collapsed : undefined}
                 aria-selected={mine}
-                aria-label={`${s.kind} ${s.label}, ${s.status}, ${s.duration}`}
+                aria-label={`${s.kind.replace("_", " ")} ${s.label}, ${s.status}, ${s.duration}`}
                 data-kind={s.kind}
                 data-failed={s.failed}
                 tabIndex={0}
@@ -87,7 +84,7 @@ export function Waterfall() {
                 }}
               >
                 <span className="span__name" role="gridcell" style={{ paddingInlineStart: s.depth * 14 }}>
-                  {s.kind === "agent" && s.children > 0 && (
+                  {s.kind === "driver" && s.children > 0 && (
                     <button
                       type="button"
                       className="chip"
@@ -95,7 +92,7 @@ export function Waterfall() {
                       onKeyDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setCollapsed((c) => (s.collapsed ? c.filter((k) => k !== agent) : [...c, agent]));
+                        setCollapsed((c) => (s.collapsed ? c.filter((k) => k !== driver) : [...c, driver]));
                       }}
                     >
                       {s.collapsed ? "+" : "−"}

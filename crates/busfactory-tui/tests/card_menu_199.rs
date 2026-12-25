@@ -1,9 +1,9 @@
 //! #199: a right click on a card has to open the card menu every time. Found in a real pty at
-//! 98x46 with eight workers streaming: ten of twenty right clicks opened it, strictly every other
+//! 98x46 with eight drivers streaming: ten of twenty right clicks opened it, strictly every other
 //! one. The streaming was a red herring... a right click that lands while a menu is still open
 //! used to only close that menu, so the next one found it closed and opened it again.
 //!
-//! The events here go through `terminal_events` in batches, like the loop does, with worker
+//! The events here go through `terminal_events` in batches, like the loop does, with driver
 //! output and ticks stepped between the press and the release.
 
 mod common;
@@ -13,18 +13,18 @@ use std::time::Instant;
 use busfactory_core::state::SELECTED_CARD;
 use busfactory_core::*;
 use busfactory_provider::StreamChunk;
-use busfactory_testkit::tui::run_id;
+use busfactory_testkit::tui::shift_id;
 use busfactory_tui::app::{terminal_events, CtrlC};
 use busfactory_tui::hit::HitId;
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{Event, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
-/// A lead and eight running workers, `w0` to `w7`, like the mock's EIGHT scenario.
+/// A lead and eight running drivers, `w0` to `w7`, like the mock's EIGHT scenario.
 fn rig8() -> Rig {
     let mut app = session();
     for i in 0..8u128 {
-        worker(
+        driver(
             &mut app,
             2 + i,
             &format!("w{i}"),
@@ -62,13 +62,13 @@ fn batch(r: &mut Rig, events: Vec<Event>) {
     r.settle();
 }
 
-/// What the workers do while the pointer is down: output on every run, then a tick.
+/// What the drivers do while the pointer is down: output on every run, then a tick.
 fn streaming(r: &mut Rig) {
     for i in 0..8 {
         let chunks = vec![StreamChunk::TextDelta("some more output ".into())];
         r.app
             .step(Msg::Stream {
-                run: run_id(2 + i),
+                shift: shift_id(2 + i),
                 chunks,
             })
             .unwrap();
@@ -78,14 +78,14 @@ fn streaming(r: &mut Rig) {
     r.settle();
 }
 
-/// A right click: press, the workers stream, release.
+/// A right click: press, the drivers stream, release.
 fn right_click(r: &mut Rig, at: (u16, u16)) {
     batch(r, vec![event(MouseEventKind::Down(MouseButton::Right), at)]);
     streaming(r);
     batch(r, vec![event(MouseEventKind::Up(MouseButton::Right), at)]);
 }
 
-/// Whether the menu on screen is the one for worker `card`: its title sits right above the first
+/// Whether the menu on screen is the one for driver `card`: its title sits right above the first
 /// item (the card row has the same titles, so the text alone says nothing).
 fn menu_for(r: &Rig, card: u128) -> bool {
     let Some((x, y)) = r.find("Open transcript") else {
@@ -144,20 +144,20 @@ fn a_right_click_on_a_log_row_while_a_menu_is_open_moves_the_menu_to_that_run() 
     let mut r = rig8();
     let at = r.centre(HitId::Card(0));
     right_click(&mut r, at);
-    // The last rows of the log are drawn: take one that belongs to a worker.
-    let runs = busfactory_tui::input::Context::read(&r.app.graph).log_runs;
-    let (row, worker) = (0..runs.len())
+    // The last rows of the log are drawn: take one that belongs to a driver.
+    let runs = busfactory_tui::input::Context::read(&r.app.graph).log_shifts;
+    let (row, driver) = (0..runs.len())
         .rev()
         .filter(|i| r.ui.drawn.hits.find(HitId::LogRow(*i)).is_some())
         .find_map(|i| {
             (0..8u128)
-                .find(|k| runs[i] == Some(run_id(2 + k)))
+                .find(|k| runs[i] == Some(shift_id(2 + k)))
                 .map(|k| (i, k))
         })
-        .expect("a drawn log row of a worker");
+        .expect("a drawn log row of a driver");
     let at = r.centre(HitId::LogRow(row));
     right_click(&mut r, at);
-    assert!(menu_for(&r, worker), "{}", r.text());
+    assert!(menu_for(&r, driver), "{}", r.text());
 }
 
 #[test]

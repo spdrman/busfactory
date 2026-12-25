@@ -1,15 +1,15 @@
 //! H1.3 (#390): the coordinator profile and the Claude Code spellings in a definition. The mcp__
 //! test is the reproduction the issue asks for before the mapping is touched: it says whether a
-//! `mcp__server__tool` entry in `tools` reaches the run's allow-list at all.
+//! `mcp__server__tool` entry in `tools` reaches the shift's allow-list at all.
 
 use std::fs;
 use std::path::Path;
 
-use busfactory_core::agent::def::parse;
-use busfactory_core::agent::validate::{validate_path, ValidateCx};
+use busfactory_core::driver::def::parse;
+use busfactory_core::driver::validate::{validate_path, ValidateCx};
 use busfactory_core::*;
 
-fn def(text: &str) -> (AgentDef, Vec<String>) {
+fn def(text: &str) -> (DriverDef, Vec<String>) {
     parse(
         text,
         DefSource {
@@ -20,7 +20,7 @@ fn def(text: &str) -> (AgentDef, Vec<String>) {
     .unwrap()
 }
 
-fn tools(d: &AgentDef) -> Vec<String> {
+fn tools(d: &DriverDef) -> Vec<String> {
     d.tools
         .allow
         .as_ref()
@@ -30,7 +30,7 @@ fn tools(d: &AgentDef) -> Vec<String> {
         .collect()
 }
 
-fn run_tools(d: &AgentDef, role: Role) -> Vec<String> {
+fn shift_tools(d: &DriverDef, role: Role) -> Vec<String> {
     effective_tools(d, role, 0, false, 3)
         .allow
         .iter()
@@ -39,9 +39,9 @@ fn run_tools(d: &AgentDef, role: Role) -> Vec<String> {
 }
 
 #[test]
-fn an_mcp_double_underscore_entry_reaches_the_run_as_the_colon_pattern() {
+fn an_mcp_double_underscore_entry_reaches_the_shift_as_the_colon_pattern() {
     let (d, _) = def("---\nname: a\ndescription: d\ntools: [read, mcp__files__read_file]\n---\nB");
-    let got = run_tools(&d, Role::Worker);
+    let got = shift_tools(&d, Role::Driver);
     assert!(got.contains(&"mcp:files:read_file".to_owned()), "{got:?}");
     assert!(!got.iter().any(|t| t.contains("__")), "{got:?}");
 }
@@ -53,12 +53,18 @@ fn claude_code_tool_names_become_the_busfactory_ones_in_both_lists() {
     );
     assert_eq!(
         tools(&d),
-        ["read", "web_fetch", "delegate", "delegate", "mcp:srv:do_it"]
+        [
+            "read",
+            "web_fetch",
+            "assign_driver",
+            "assign_driver",
+            "mcp:srv:do_it"
+        ]
     );
     let deny: Vec<_> = d.tools.deny.iter().map(|p| p.tool.to_string()).collect();
     assert_eq!(deny, ["web_fetch", "mcp:srv:bad"]);
     assert!(w.is_empty(), "{w:?}");
-    assert!(run_tools(&d, Role::Lead).contains(&"delegate".to_owned()));
+    assert!(shift_tools(&d, Role::Lead).contains(&"assign_driver".to_owned()));
 }
 
 #[test]
@@ -93,7 +99,7 @@ fn a_name_with_no_counterpart_warns_when_read_and_in_validate_and_is_not_an_erro
 #[test]
 fn the_principal_profile_routes_and_reviews_but_has_no_tool_that_changes_files() {
     let text = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/agents/principal.md"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/drivers/principal.md"),
     )
     .unwrap();
     let (d, w) = def(&text);
@@ -102,24 +108,24 @@ fn the_principal_profile_routes_and_reviews_but_has_no_tool_that_changes_files()
     assert_eq!(
         tools(&d),
         [
-            "delegate",
-            "resume_run",
+            "assign_driver",
+            "resume_shift",
             "send_message",
             "recall",
             "read",
-            "ledger_update",
-            "create_handoff"
+            "logbook_update",
+            "create_transfer"
         ]
     );
-    let got = run_tools(&d, Role::Lead);
+    let got = shift_tools(&d, Role::Lead);
     for t in ["bash", "write", "edit"] {
         assert!(!got.contains(&t.to_owned()), "{t} in {got:?}");
     }
-    assert!(got.contains(&"delegate".to_owned()));
+    assert!(got.contains(&"assign_driver".to_owned()));
 
-    let (lead, _) = def(include_str!("../../../examples/agents/lead.md"));
+    let (lead, _) = def(include_str!("../../../examples/drivers/lead.md"));
     assert!(
-        run_tools(&lead, Role::Lead).contains(&"bash".to_owned()),
+        shift_tools(&lead, Role::Lead).contains(&"bash".to_owned()),
         "the built-in lead keeps every tool"
     );
 }

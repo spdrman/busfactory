@@ -108,7 +108,7 @@ async fn openai_request_has_bearer_auth_user_agent_and_the_right_body() {
     let server = server_with("POST", "/chat/completions", "oa_stream_text").await;
     let mut req = request("hi");
     req.temperature = Some(0.2);
-    req.metadata.run_id = Some("RUN".into());
+    req.metadata.shift_id = Some("RUN".into());
     let _ = collect(
         &*build(Factory::openai(), &server),
         &cred(AuthMethodKind::ApiKey),
@@ -1013,7 +1013,7 @@ async fn cancel_wins_over_a_full_output_channel() {
     // Capacity one and nobody reading: the second chunk blocks.
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
     let watch = tx.clone();
-    let run = tokio::spawn({
+    let shift = tokio::spawn({
         let cancel = cancel.clone();
         async move {
             p.stream(&cred(AuthMethodKind::ApiKey), request("x"), tx, cancel)
@@ -1028,7 +1028,7 @@ async fn cancel_wins_over_a_full_output_channel() {
     .await
     .expect("the channel filled");
     cancel.cancel();
-    let e = tokio::time::timeout(Duration::from_secs(30), run)
+    let e = tokio::time::timeout(Duration::from_secs(30), shift)
         .await
         .expect("cancel ends the call")
         .unwrap()

@@ -1,4 +1,4 @@
-//! `workflow_run`, `run_status` and `run_cancel` (#104), against a stand-in for `busfactory run` that
+//! `route_run`, `execution_status` and `execution_cancel` (#104), against a stand-in for `busfactory run` that
 //! plays a scripted chain (`common::fake_busfactory`). The real binary is exercised in
 //! `crates/busfactory/tests/mcp_server.rs`.
 #![cfg(unix)]
@@ -10,13 +10,13 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use busfactory_core::Redactor;
-use busfactory_mcp::{Caps, RunConfig, Server};
+use busfactory_mcp::{Caps, Server, ShiftConfig};
 use busfactory_testkit::Xdg;
 use serde_json::{json, Value};
 
 const FLOW: &str = "description = \"Plan, then build\"\n\n\
-    [[step]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[step]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
 
 struct Rig {
     server: Server,
@@ -25,18 +25,18 @@ struct Rig {
     rt: tokio::runtime::Runtime,
 }
 
-fn rig_with(tune: impl FnOnce(&mut RunConfig)) -> Rig {
+fn rig_with(tune: impl FnOnce(&mut ShiftConfig)) -> Rig {
     let (server, home) = common::server(
         Caps::new(false, false, true, vec!["bash(cargo *)".into()]).unwrap(),
         Redactor::new(),
     );
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("ship.toml"), FLOW).unwrap();
     let fake_dir = home.path().join("fake");
     fs::create_dir_all(&fake_dir).unwrap();
     let fake = common::fake_busfactory(&fake_dir);
-    let mut cfg = RunConfig::new(fake.clone(), 20.0);
+    let mut cfg = ShiftConfig::new(fake.clone(), 20.0);
     tune(&mut cfg);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -68,7 +68,7 @@ impl Rig {
 
     fn start(&self, input: &str) -> Value {
         self.call(
-            "workflow_run",
+            "route_run",
             json!({ "name": "ship", "scope": "project", "input": input }),
             Instant::now(),
         )
@@ -76,8 +76,8 @@ impl Rig {
 
     fn status(&self, run: &str, wait_ms: u64) -> Value {
         let r = self.call(
-            "run_status",
-            json!({ "run": run, "wait_ms": wait_ms }),
+            "execution_status",
+            json!({ "execution": run, "wait_ms": wait_ms }),
             Instant::now(),
         );
         assert_ne!(r["isError"], true, "{r}");
@@ -116,9 +116,9 @@ fn message(r: &Value) -> String {
         .to_owned()
 }
 
-fn run_id(started: &Value) -> String {
+fn shift_id(started: &Value) -> String {
     assert_ne!(started["isError"], true, "{started}");
-    started["structuredContent"]["run"]
+    started["structuredContent"]["execution"]
         .as_str()
         .unwrap()
         .to_owned()
@@ -132,15 +132,20 @@ fn run_tools_need_the_flag_and_the_session_starts_lazily() {
     assert!(
         !listed
             .iter()
-            .any(|n| n == "workflow_run" || n == "agent_run" || n.starts_with("run_")),
+            .any(|n| n == "route_run" || n == "driver_run" || n.starts_with("run_")),
         "{listed:?}"
     );
-    for tool in ["workflow_run", "agent_run", "run_status", "run_cancel"] {
+    for tool in [
+        "route_run",
+        "driver_run",
+        "execution_status",
+        "execution_cancel",
+    ] {
         let e = server
             .call(
                 None,
                 tool,
-                json!({ "run": "x" }).as_object().cloned(),
+                json!({ "execution": "x" }).as_object().cloned(),
                 Instant::now(),
             )
             .unwrap_err();
@@ -149,7 +154,7 @@ fn run_tools_need_the_flag_and_the_session_starts_lazily() {
 
     // With the flag, a read-only scenario starts nothing: no child, so no session directory.
     let rig = rig();
-    rig.call("workflow_list", json!({}), Instant::now());
+    rig.call("route_list", json!({}), Instant::now());
     let listed: Vec<_> = rig
         .server
         .tools()
@@ -159,17 +164,21 @@ fn run_tools_need_the_flag_and_the_session_starts_lazily() {
     assert_eq!(
         listed[listed.len() - 5..],
         [
-            "workflow_run",
-            "agent_run",
-            "run_status",
-            "run_cancel",
-            "workflow_resume"
+            "route_run",
+            "driver_run",
+            "execution_status",
+            "execution_cancel",
+            "journey_resume"
         ]
     );
     assert!(!rig.fake_dir().join("argv.txt").exists());
     assert!(!rig.fake_dir().join("session").exists());
     // A status for a handle nobody gave out is an error that says so.
-    let r = rig.call("run_status", json!({ "run": "run_nope" }), Instant::now());
+    let r = rig.call(
+        "execution_status",
+        json!({ "execution": "run_nope" }),
+        Instant::now(),
+    );
     assert!(is_error(&r) && message(&r).contains("no run"), "{r}");
     assert!(!rig.fake_dir().join("argv.txt").exists());
 }
@@ -179,7 +188,7 @@ fn a_scripted_chain_goes_from_starting_to_completed_through_status() {
     let rig = rig();
     let started = rig.start("ok");
     assert_eq!(started["structuredContent"]["status"], "starting");
-    let run = run_id(&started);
+    let run = shift_id(&started);
 
     let (done, seen) = rig.until(&run, |b| !b["exit_code"].is_null());
     assert_eq!(seen, ["starting", "running", "completed"], "{seen:?}");
@@ -191,8 +200,8 @@ fn a_scripted_chain_goes_from_starting_to_completed_through_status() {
         .iter()
         .map(|a| {
             (
-                a["step"].as_i64().unwrap(),
-                a["agent"].as_str().unwrap(),
+                a["stop"].as_i64().unwrap(),
+                a["driver"].as_str().unwrap(),
                 a["status"].as_str().unwrap(),
             )
         })
@@ -213,7 +222,7 @@ fn a_scripted_chain_goes_from_starting_to_completed_through_status() {
     // The session the child made is there.
     assert!(rig.fake_dir().join("session/commits.jsonl.zst").exists());
 
-    // What the child was started with: dont-ask, the pre-approval, the workflow, `-` after `--`
+    // What the child was started with: dont-ask, the pre-approval, the route, `-` after `--`
     // (the input is on stdin, see run_input.rs), and never bypass.
     let argv = fs::read_to_string(rig.fake_dir().join("argv.txt")).unwrap();
     let argv: Vec<&str> = argv.lines().collect();
@@ -224,7 +233,7 @@ fn a_scripted_chain_goes_from_starting_to_completed_through_status() {
     };
     assert_eq!(argv[at("--permission-mode") + 1], "dont-ask");
     assert_eq!(argv[at("--allow") + 1], "bash(cargo *)");
-    assert_eq!(argv[at("--workflow") + 1], "ship");
+    assert_eq!(argv[at("--route") + 1], "ship");
     assert_eq!(&argv[argv.len() - 2..], ["--", "-"]);
     assert!(!argv.iter().any(|a| a.contains("bypass")), "{argv:?}");
 }
@@ -233,7 +242,7 @@ fn a_scripted_chain_goes_from_starting_to_completed_through_status() {
 fn wait_ms_is_capped_and_returns_early_on_change() {
     // The cap: a wait of a minute on a run that is not changing returns when the cap is spent.
     let rig = rig_with(|c| c.max_wait = Duration::from_millis(300));
-    let run = run_id(&rig.start("step"));
+    let run = shift_id(&rig.start("stop"));
     let began = Instant::now();
     let body = rig.status(&run, 60_000);
     assert!(
@@ -255,12 +264,16 @@ fn wait_ms_is_capped_and_returns_early_on_change() {
         matches!(body["status"].as_str(), Some("starting" | "running")),
         "{body}"
     );
-    rig.call("run_cancel", json!({ "run": run }), Instant::now());
+    rig.call(
+        "execution_cancel",
+        json!({ "execution": run }),
+        Instant::now(),
+    );
 
     // Early return: with a long cap, a wait that spans the child's first event comes back as
     // soon as it arrives, long before the wait is spent.
     let rig = rig_with(|c| c.max_wait = Duration::from_secs(25));
-    let run = run_id(&rig.start("step"));
+    let run = shift_id(&rig.start("stop"));
     let began = Instant::now();
     let body = rig.status(&run, 20_000);
     assert_eq!(body["status"], "running", "{body}");
@@ -269,15 +282,19 @@ fn wait_ms_is_capped_and_returns_early_on_change() {
         "waited {:?}",
         began.elapsed()
     );
-    rig.call("run_cancel", json!({ "run": run }), Instant::now());
+    rig.call(
+        "execution_cancel",
+        json!({ "execution": run }),
+        Instant::now(),
+    );
 }
 
 #[test]
 fn a_tool_that_would_ask_is_denied_not_queued() {
     let rig = rig();
-    let run = run_id(&rig.start("ask"));
+    let run = shift_id(&rig.start("ask"));
     let (done, seen) = rig.until(&run, |b| !b["exit_code"].is_null());
-    // There is no state in which the run waits for an answer: nothing here can give one.
+    // There is no state in which the shift waits for an answer: nothing here can give one.
     assert!(!seen.iter().any(|s| s.contains("waiting")), "{seen:?}");
     assert_eq!(done["status"], "partial");
     assert!(
@@ -296,37 +313,41 @@ fn a_tool_that_would_ask_is_denied_not_queued() {
 fn the_run_count_and_concurrency_caps_hold() {
     // Concurrency: the default is one at a time.
     let rig = rig();
-    let first = run_id(&rig.start("slow"));
+    let first = shift_id(&rig.start("slow"));
     rig.until(&first, |b| b["status"] == "running");
     let second = rig.start("ok");
     assert!(
         is_error(&second) && message(&second).contains("most at once"),
         "{second}"
     );
-    rig.call("run_cancel", json!({ "run": first }), Instant::now());
+    rig.call(
+        "execution_cancel",
+        json!({ "execution": first }),
+        Instant::now(),
+    );
 
     // The count: with 3, the fourth is an error. Each call is a minute apart for the rate limit.
     let rig = rig_with(|c| {
-        c.max_runs = 3;
-        c.max_concurrent = 3;
+        c.max_executions = 3;
+        c.max_concurrent_executions = 3;
     });
     let t0 = Instant::now();
     for i in 0..3u64 {
         let started = rig.call(
-            "workflow_run",
+            "route_run",
             json!({ "name": "ship", "scope": "project", "input": "ok" }),
             t0 + Duration::from_secs(60 * i),
         );
-        let run = run_id(&started);
+        let run = shift_id(&started);
         rig.until(&run, |b| !b["exit_code"].is_null());
     }
     let fourth = rig.call(
-        "workflow_run",
+        "route_run",
         json!({ "name": "ship", "scope": "project", "input": "ok" }),
         t0 + Duration::from_secs(300),
     );
     assert!(
-        is_error(&fourth) && message(&fourth).contains("--max-runs"),
+        is_error(&fourth) && message(&fourth).contains("--max-executions"),
         "{fourth}"
     );
 }
@@ -334,13 +355,13 @@ fn the_run_count_and_concurrency_caps_hold() {
 #[test]
 fn the_sixth_start_in_a_minute_is_a_rate_limit_error() {
     let rig = rig_with(|c| {
-        c.max_runs = 100;
-        c.max_concurrent = 100;
+        c.max_executions = 100;
+        c.max_concurrent_executions = 100;
     });
     let t0 = Instant::now();
     let start = |now| {
         rig.call(
-            "workflow_run",
+            "route_run",
             json!({ "name": "ship", "scope": "project", "input": "ok" }),
             now,
         )
@@ -358,7 +379,7 @@ fn the_sixth_start_in_a_minute_is_a_rate_limit_error() {
 #[test]
 fn the_process_cost_cap_ends_the_run_with_exit_eight() {
     let rig = rig_with(|c| c.max_cost_usd = 1.0);
-    let run = run_id(&rig.start("costly"));
+    let run = shift_id(&rig.start("costly"));
     let (done, _) = rig.until(&run, |b| !b["exit_code"].is_null());
     assert_eq!(done["exit_code"], 8, "{done}");
     assert_eq!(done["status"], "partial");
@@ -374,7 +395,7 @@ fn the_process_cost_cap_ends_the_run_with_exit_eight() {
     );
     // Its cost spent the cap, so no new run starts.
     let next = rig.call(
-        "workflow_run",
+        "route_run",
         json!({ "name": "ship", "scope": "project", "input": "ok" }),
         Instant::now() + Duration::from_secs(120),
     );
@@ -387,9 +408,13 @@ fn the_process_cost_cap_ends_the_run_with_exit_eight() {
 #[test]
 fn cancel_is_idempotent_and_ends_a_running_chain() {
     let rig = rig();
-    let run = run_id(&rig.start("slow"));
+    let run = shift_id(&rig.start("slow"));
     rig.until(&run, |b| b["status"] == "running");
-    let cancelled = rig.call("run_cancel", json!({ "run": run }), Instant::now());
+    let cancelled = rig.call(
+        "execution_cancel",
+        json!({ "execution": run }),
+        Instant::now(),
+    );
     assert_ne!(cancelled["isError"], true, "{cancelled}");
     let body = &cancelled["structuredContent"];
     assert_eq!(
@@ -398,11 +423,19 @@ fn cancel_is_idempotent_and_ends_a_running_chain() {
         "{body}"
     );
     // Again on the finished run: the same answer.
-    let again = rig.call("run_cancel", json!({ "run": run }), Instant::now());
+    let again = rig.call(
+        "execution_cancel",
+        json!({ "execution": run }),
+        Instant::now(),
+    );
     assert_eq!(again["structuredContent"]["status"], "cancelled");
     assert_eq!(again["structuredContent"]["exit_code"], 7);
     // An unknown handle is an error that says so.
-    let unknown = rig.call("run_cancel", json!({ "run": "run_nope" }), Instant::now());
+    let unknown = rig.call(
+        "execution_cancel",
+        json!({ "execution": "run_nope" }),
+        Instant::now(),
+    );
     assert!(
         is_error(&unknown) && message(&unknown).contains("no run"),
         "{unknown}"
@@ -412,7 +445,7 @@ fn cancel_is_idempotent_and_ends_a_running_chain() {
 #[test]
 fn closing_the_server_cancels_live_runs_and_waits_for_them() {
     let rig = rig();
-    let run = run_id(&rig.start("slow"));
+    let run = shift_id(&rig.start("slow"));
     rig.until(&run, |b| b["status"] == "running");
     let Rig {
         server,
@@ -437,16 +470,16 @@ fn closing_the_server_cancels_live_runs_and_waits_for_them() {
 }
 
 #[test]
-fn a_workflow_that_does_not_validate_or_is_hidden_starts_nothing() {
+fn a_route_that_does_not_validate_or_is_hidden_starts_nothing() {
     let rig = rig();
-    let call = |args: Value| rig.call("workflow_run", args, Instant::now());
-    // Names that are not names, and a workflow that is not there.
+    let call = |args: Value| rig.call("route_run", args, Instant::now());
+    // Names that are not names, and a route that is not there.
     for name in ["../ship", "--cwd", "Ship", ""] {
         let r = call(json!({ "name": name, "scope": "project", "input": "ok" }));
         assert!(is_error(&r), "{name:?}: {r}");
     }
     let r = call(json!({ "name": "nothing", "scope": "project", "input": "ok" }));
-    assert!(is_error(&r) && message(&r).contains("no workflow"), "{r}");
+    assert!(is_error(&r) && message(&r).contains("no route"), "{r}");
     // Empty input.
     let r = call(json!({ "name": "ship", "scope": "project", "input": "  " }));
     assert!(is_error(&r), "{r}");
@@ -457,14 +490,11 @@ fn a_workflow_that_does_not_validate_or_is_hidden_starts_nothing() {
         is_error(&r) && message(&r).contains("not in the user scope"),
         "{r}"
     );
-    // A workflow naming an agent nobody has.
-    let broken = rig
-        .home
-        .path()
-        .join("proj/.busfactory/workflows/broken.toml");
+    // A route naming a driver nobody has.
+    let broken = rig.home.path().join("proj/.busfactory/routes/broken.toml");
     fs::write(
         &broken,
-        "[[step]]\nagent = \"nobody-by-this-name\"\nprompt = \"x\"\n",
+        "[[stop]]\ndriver = \"nobody-by-this-name\"\nprompt = \"x\"\n",
     )
     .unwrap();
     let r = call(json!({ "name": "broken", "scope": "project", "input": "ok" }));
@@ -478,30 +508,30 @@ fn a_workflow_that_does_not_validate_or_is_hidden_starts_nothing() {
     );
 }
 
-// #391: `agent_run` beside `workflow_run`, under the same flag and the same caps.
+// #391: `driver_run` beside `route_run`, under the same flag and the same caps.
 impl Rig {
-    fn start_agent(&self, name: &str, input: &str, now: Instant) -> Value {
-        self.call("agent_run", json!({ "name": name, "input": input }), now)
+    fn start_driver(&self, name: &str, input: &str, now: Instant) -> Value {
+        self.call("driver_run", json!({ "name": name, "input": input }), now)
     }
 }
 
 #[test]
-fn agent_run_is_listed_only_under_the_run_flag_and_after_workflow_run() {
+fn driver_run_is_listed_only_under_the_run_flag_and_after_route_run() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
-    assert!(!server.tools().iter().any(|t| t.name == "agent_run"));
+    assert!(!server.tools().iter().any(|t| t.name == "driver_run"));
     let rig = rig();
     let tools = rig.server.tools();
     let at = |n: &str| tools.iter().position(|t| t.name == n).unwrap_or(usize::MAX);
-    assert_eq!(at("agent_run"), at("workflow_run") + 1);
-    let tool = &tools[at("agent_run")];
+    assert_eq!(at("driver_run"), at("route_run") + 1);
+    let tool = &tools[at("driver_run")];
     assert_eq!(tool.input_schema["required"], json!(["name", "input"]));
     assert_eq!(tool.input_schema["additionalProperties"], false);
 }
 
 #[test]
-fn agent_run_starts_one_agent_as_a_child_with_no_prompts_and_its_input_on_stdin() {
+fn driver_run_starts_one_driver_as_a_child_with_no_prompts_and_its_input_on_stdin() {
     let rig = rig();
-    let run = run_id(&rig.start_agent("general", "ok", Instant::now()));
+    let run = shift_id(&rig.start_driver("general", "ok", Instant::now()));
     let (done, _) = rig.until(&run, |b| !b["exit_code"].is_null());
     assert_eq!(done["exit_code"], 0, "{done}");
     assert_eq!(done["status"], "completed");
@@ -511,11 +541,11 @@ fn agent_run_starts_one_agent_as_a_child_with_no_prompts_and_its_input_on_stdin(
         .map(str::to_owned)
         .collect();
     let has = |pair: [&str; 2]| argv.windows(2).any(|w| w == pair);
-    assert!(has(["--agent", "general"]), "{argv:?}");
+    assert!(has(["--driver", "general"]), "{argv:?}");
     assert!(has(["--permission-mode", "dont-ask"]), "{argv:?}");
     assert!(has(["--allow", "bash(cargo *)"]), "{argv:?}");
     assert!(
-        argv.contains(&"run".to_owned()) && !argv.contains(&"--workflow".to_owned()),
+        argv.contains(&"run".to_owned()) && !argv.contains(&"--route".to_owned()),
         "{argv:?}"
     );
     assert_eq!(argv.last().unwrap(), "-");
@@ -533,41 +563,45 @@ fn agent_run_starts_one_agent_as_a_child_with_no_prompts_and_its_input_on_stdin(
 }
 
 #[test]
-fn agent_run_counts_against_the_same_caps_as_workflow_run() {
-    // --max-runs: a workflow run and an agent run share the count.
+fn driver_run_counts_against_the_same_caps_as_route_run() {
+    // --max-executions: a route run and a driver run share the count.
     let rig = rig_with(|c| {
-        c.max_runs = 2;
-        c.max_concurrent = 2;
+        c.max_executions = 2;
+        c.max_concurrent_executions = 2;
     });
     let t0 = Instant::now();
-    run_id(&rig.start("ok"));
-    run_id(&rig.start_agent("general", "ok", t0 + Duration::from_secs(60)));
-    let third = rig.start_agent("general", "ok", t0 + Duration::from_secs(120));
+    shift_id(&rig.start("ok"));
+    shift_id(&rig.start_driver("general", "ok", t0 + Duration::from_secs(60)));
+    let third = rig.start_driver("general", "ok", t0 + Duration::from_secs(120));
     assert!(
-        is_error(&third) && message(&third).contains("--max-runs"),
+        is_error(&third) && message(&third).contains("--max-executions"),
         "{third}"
     );
 
-    // --max-concurrent-runs: a live agent run holds the slot a workflow run would take.
+    // --max-concurrent-executions: a live driver run holds the slot a route run would take.
     let rig = rig_with(|_| {});
-    let held = run_id(&rig.start_agent("general", "step", Instant::now()));
+    let held = shift_id(&rig.start_driver("general", "stop", Instant::now()));
     let second = rig.start("ok");
     assert!(
-        is_error(&second) && message(&second).contains("--max-concurrent-runs"),
+        is_error(&second) && message(&second).contains("--max-concurrent-executions"),
         "{second}"
     );
-    let again = rig.start_agent("general", "ok", Instant::now() + Duration::from_secs(60));
+    let again = rig.start_driver("general", "ok", Instant::now() + Duration::from_secs(60));
     assert!(
-        is_error(&again) && message(&again).contains("--max-concurrent-runs"),
+        is_error(&again) && message(&again).contains("--max-concurrent-executions"),
         "{again}"
     );
-    rig.call("run_cancel", json!({ "run": held }), Instant::now());
+    rig.call(
+        "execution_cancel",
+        json!({ "execution": held }),
+        Instant::now(),
+    );
 
-    // --max-cost-usd: what finished runs spent is gone from the cap, whichever tool started them.
+    // --max-cost-usd: what finished shifts spent is gone from the cap, whichever tool started them.
     let rig = rig_with(|c| c.max_cost_usd = 0.05);
-    let run = run_id(&rig.start_agent("general", "ok", Instant::now()));
+    let run = shift_id(&rig.start_driver("general", "ok", Instant::now()));
     rig.until(&run, |b| !b["exit_code"].is_null());
-    let next = rig.start_agent("general", "ok", Instant::now() + Duration::from_secs(60));
+    let next = rig.start_driver("general", "ok", Instant::now() + Duration::from_secs(60));
     assert!(
         is_error(&next) && message(&next).contains("--max-cost-usd"),
         "{next}"
@@ -580,19 +614,19 @@ fn agent_run_counts_against_the_same_caps_as_workflow_run() {
 }
 
 #[test]
-fn agent_run_shares_the_start_rate_limit_with_workflow_run() {
+fn driver_run_shares_the_start_rate_limit_with_route_run() {
     let rig = rig_with(|c| {
-        c.max_runs = 100;
-        c.max_concurrent = 100;
+        c.max_executions = 100;
+        c.max_concurrent_executions = 100;
     });
     let t0 = Instant::now();
     for _ in 0..3 {
         assert!(!is_error(&rig.start("ok")));
     }
     for _ in 0..2 {
-        assert!(!is_error(&rig.start_agent("general", "ok", t0)));
+        assert!(!is_error(&rig.start_driver("general", "ok", t0)));
     }
-    let limited = rig.start_agent("general", "ok", t0);
+    let limited = rig.start_driver("general", "ok", t0);
     assert!(
         is_error(&limited) && message(&limited).contains("rate limit"),
         "{limited}"
@@ -600,15 +634,15 @@ fn agent_run_shares_the_start_rate_limit_with_workflow_run() {
 }
 
 #[test]
-fn an_agent_that_is_not_there_or_a_bad_name_or_no_input_starts_nothing() {
+fn a_driver_that_is_not_there_or_a_bad_name_or_no_input_starts_nothing() {
     let rig = rig();
     for name in ["../general", "--cwd", "General", ""] {
-        let r = rig.start_agent(name, "ok", Instant::now());
+        let r = rig.start_driver(name, "ok", Instant::now());
         assert!(is_error(&r), "{name:?}: {r}");
     }
-    let r = rig.start_agent("nobody-by-this-name", "ok", Instant::now());
-    assert!(is_error(&r) && message(&r).contains("no agent"), "{r}");
-    let r = rig.start_agent("general", "  ", Instant::now());
+    let r = rig.start_driver("nobody-by-this-name", "ok", Instant::now());
+    assert!(is_error(&r) && message(&r).contains("no driver"), "{r}");
+    let r = rig.start_driver("general", "  ", Instant::now());
     assert!(is_error(&r), "{r}");
     assert!(
         !rig.fake_dir().join("argv.txt").exists(),

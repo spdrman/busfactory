@@ -1,0 +1,14 @@
+{"account":"fake","driver":"lead","model":"fake-small","msg":"ShiftStarted","parent":null,"role":"lead","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"logbook_update"}],"msg":"Stream","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"section\":\"Goal\",\"text\":\"Move auth to middleware\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"chunks":[{"id":"00000000000000000000000002","k":"tool_start","name":"logbook_update"}],"msg":"Stream","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"chunks":[{"id":"00000000000000000000000002","k":"tool_input","v":"{\"section\":\"In Progress\",\"text\":\"run the migration\\nadd a test\"}"},{"id":"00000000000000000000000002","k":"tool_end"}],"msg":"Stream","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"msg":"UsageUpdate","shift":"01M769A7DTQ7D7DRC4T4PAGMRW","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"call":"00000000000000000000000001","input":{"section":"Goal","text":"Move auth to middleware"},"msg":"ToolCallRequested","name":"logbook_update","needs_permission":false,"shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"call":"00000000000000000000000001","content_len":104,"is_error":false,"ms":8,"msg":"ToolCallFinished","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"call":"00000000000000000000000002","input":{"section":"In Progress","text":"run the migration\nadd a test"},"msg":"ToolCallRequested","name":"logbook_update","needs_permission":false,"shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"call":"00000000000000000000000002","content_len":104,"is_error":false,"ms":4,"msg":"ToolCallFinished","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"chunks":[{"k":"text","v":"The shift_log is up to date."},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}
+{"msg":"UsageUpdate","shift":"01M769A7DTQ7D7DRC4T4PAGMRW","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"msg":"ShiftFinished","result":{"driver":"lead","duration":{"nanos":25203629,"secs":0},"error":null,"shift_id":"01M769A7DTQ7D7DRC4T4PAGMRW","status":"Completed","summary":"","summary_file":null,"summary_len":25,"turns":2,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"shift":"01M769A7DTQ7D7DRC4T4PAGMRW"}

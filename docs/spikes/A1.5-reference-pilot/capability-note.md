@@ -7,7 +7,7 @@ Evidence date 2026-11-15. Every number carries its data quality (invariant 9): *
 | Capability | Evidence | Quality of the evidence |
 |---|---|---|
 | One unmodified `claude -p --output-format stream-json --verbose` as a supervised process (absolute path, argv vector, bounded env, prompt on stdin) | Case 01 and the live run | Recorded real (2.1.311) and one live run on the same version |
-| Lead plus two native subagents, each with a tool, a final result | Case 01 | 12 of 12 delegation edges in the ten recordings are observed (native `tool_use.id`, `task_started.tool_use_id`, `parent_tool_use_id`, `agent_id`); 12 of 12 are also cross-checked by hook events where hooks were recorded |
+| Lead plus two native subagents, each with a tool, a final result | Case 01 | 12 of 12 delegation edges in the ten recordings are observed (native `tool_use.id`, `task_started.tool_use_id`, `parent_tool_use_id`, `driver_id`); 12 of 12 are also cross-checked by hook events where hooks were recorded |
 | A failed tool does not fail the attempt | Case 02 | Recorded real with one changed field (`is_error`) |
 | Wall-time interruption, user cancel (SIGTERM first, kill after the grace period, whole process group) | Cases 03, 04 | Stand-in CLI behind a recorded prefix |
 | Crash and restart: torn tail repaired, new attempt, old attempt kept, open tool flagged `requires_reconciliation` | Case 05 | Stand-in plus the real store |
@@ -31,25 +31,25 @@ Evidence date 2026-11-15. Every number carries its data quality (invariant 9): *
 | Per-child cost and model-level cost | Per-child usage comes from `task_notification` (reported); model-level cost is not exposed. `total_cost_usd` is a list-price **estimate**, billed cost **unknown** |
 | Timestamps on system and hook events | None from the CLI; `observed_at` is busfactory's clock, `occurred_at` stays empty rather than copied |
 | Transcript reading (`transcript_path`) | Not attempted (it lives under the user's config dir) |
-| A full workflow run through the scheduler | Not possible until #288: `repo-review` plans (`runnable_now: false`) |
+| A full route run through the scheduler | Not possible until #288: `repo-review` plans (`runnable_now: false`) |
 | Other CLIs | codex 0.167.0 and kimi 2.5.2 present, gemini not on PATH; no extension until #287 |
 | OpenRouter | Not a CLI, not in scope before #287 |
 
 ## Event-fidelity coverage
 
-From the ten spike recordings fed through the normaliser (with hooks where recorded), 12 of the spec's 21 event kinds are produced (counts here are derived: busfactory counted them from the stored traces): `attempt_started`, `attempt_completed`, `attempt_failed`, `agent_started`, `agent_stopped`, `task_delegated`, `message_chunk`, `tool_started`, `tool_completed`, `tool_failed`, `usage_reported`, `gap_detected`. The cases add `trace_warning` (stderr, unknown event types, store repairs) for 13.
+From the ten spike recordings fed through the normaliser (with hooks where recorded), 12 of the spec's 21 event kinds are produced (counts here are derived: busfactory counted them from the stored traces): `attempt_started`, `attempt_completed`, `attempt_failed`, `driver_started`, `driver_stopped`, `task_delegated`, `message_chunk`, `tool_started`, `tool_completed`, `tool_failed`, `usage_reported`, `gap_detected`. The cases add `trace_warning` (stderr, unknown event types, store repairs) for 13.
 
 Not produced, and why:
 
 | Kind | Reason |
 |---|---|
-| `workflow_started`, `step_scheduled`, `route_decided` | Scheduler (#288) |
+| `journey_started`, `stop_scheduled`, `connection_decided` | Scheduler (#288) |
 | `approval_requested`, `approval_resolved` | Approval gates (#288), plus the untested host approval mode |
 | `checkpoint_written` | Durable state (#289) |
 | `artifact_created` | Worktrees and artifacts (#290) |
 | `auth_required` | The recordings were all signed in. It is covered by `host.rs` tests (a login prompt on stderr, an auth-error result), not by the corpus |
 
-Events by origin across the recordings (derived counts): `cli_stream` 149, `hook` 76, `busfactory_scheduler` 30, `derived` 2. Child ends that the CLI does not report (children die with the process) are `inferred` and say so; a killed stream is a `gap_detected` at the `unavailable` level. Stream types counted but given no event of their own: `hook_started`, `hook_response`, `task_progress`, `task_updated`, `rate_limit_event`.
+Events by origin across the recordings (derived counts): `cli_stream` 149, `hook` 76, `busfactory_route_scheduler` 30, `derived` 2. Child ends that the CLI does not report (children die with the process) are `inferred` and say so; a killed stream is a `gap_detected` at the `unavailable` level. Stream types counted but given no event of their own: `hook_started`, `hook_response`, `task_progress`, `task_updated`, `rate_limit_event`.
 
 ## CLI version constraints
 
