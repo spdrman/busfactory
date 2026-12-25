@@ -104,7 +104,7 @@ async fn a_refused_request_is_logged_with_what_was_wrong_596() {
     let text = logged();
     let line = text
         .lines()
-        .find(|l| l.contains("request refused"))
+        .find(|l| l.contains("request refused") && l.contains("path=/v1/jobs"))
         .unwrap_or_else(|| panic!("nothing logged: {text}"));
     assert!(line.contains("nonsense_field_596"), "{line}");
 }
