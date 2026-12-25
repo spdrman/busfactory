@@ -66,14 +66,14 @@ async fn a_bus_below_the_disk_floor_stays_held_on_a_stale_read_and_is_used_when_
 
 #[tokio::test]
 async fn nothing_is_judged_unschedulable_on_a_stale_bus_list_even_with_a_bus_in_maintenance_776() {
-    let fleet = fleet(&[("small", size(5, 16)), ("mars", size(27, 64))]);
+    let fleet = fleet(&[("small", size(5, 16)), ("mars", size(14, 64))]);
     fleet
         .coordinator
         .set_bus(&operator(), "mars", &maintenance(true))
         .await
         .unwrap();
     let fits_only_mars = fleet.submit("big", 10);
-    let fits_nowhere = fleet.submit("huge", 30);
+    let fits_nowhere = fleet.submit("huge", 16);
     fleet.backend.set_stale_reads(&[("list buses", 12_000)]);
     fleet.tick().await;
     assert_eq!(fleet.state(fits_only_mars), PassengerState::Queued);
