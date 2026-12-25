@@ -6,12 +6,12 @@
      │                 │ │ sites           │ │ worktree        │
      │ ◓ running       │ │ ✓ done          │ │ ✓ done          │
      └─────────────────┘ └─────────────────┘ └─────────────────┘
-                          ┌──────────────────────────────────┐
-              ············│ finds call sites                 │
-                          │ grep                             │
-          ┌ back to Sonnet│ model Haiku 5.5  account acct    │
-          │ review + verif│ cost $0.0000                     │
-          └───────────────│ run 01HF7YAT000000000000000003   │
-                          └──────────────────────────────────┘
+                          ┌────────────────────────────────────┐
+              ············│ finds call sites                   │
+                          │ grep                               │
+          ┌ back to Sonnet│ model Haiku 5.5  account acct      │
+          │ review + verif│ cost $0.0000                       │
+          └───────────────│ shift 01HF7YAT000000000000000003   │
+                          └────────────────────────────────────┘
 
 

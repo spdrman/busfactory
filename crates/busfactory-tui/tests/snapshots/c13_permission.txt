@@ -16,7 +16,7 @@
  │ │ tokens read        0│            │ sharp → runs in code  split → Sonnet         │
  │ │ silent on every     │            └──────────────────────────────────────────────┘
  │ │ routine turn        │
- │ ◇ same error x2 ┌ permission · lead (run 01HF7YAT…) ───────────────────────┐
+ │ ◇ same error x2 ┌ permission · lead (shift 01HF7YAT…) ─────────────────────┐
  │ │ never writes  │ bash                                                     │
  │ │ code itself.  │ $ cargo test -p server auth::                            │
  │ │ Sonnet applies│ cwd ~/app                                                │

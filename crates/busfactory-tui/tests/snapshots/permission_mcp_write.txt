@@ -16,7 +16,7 @@
  │ │ tokens read        0│            │ sharp → runs in code  split → Sonnet         │
  │ │ silent on every     │            └──────────────────────────────────────────────┘
  │ │ routine turn        │
- │ ◇ same error x2 ┌ permission · route-author (run 01HF7YAT…) ───────────────┐
+ │ ◇ same error x2 ┌ permission · route-author (shift 01HF7YAT…) ─────────────┐
  │ │ never writes  │ mcp__busfactory-write__route_create                      │
  │ │ code itself.  │ $ create review (project), 4 stops, no gate              │
  │ │ Sonnet applies│ cwd ~/app                                                │

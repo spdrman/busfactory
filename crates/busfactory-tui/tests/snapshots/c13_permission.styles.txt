@@ -173,8 +173,8 @@
 18 03..18 fg=#bb9af7 bg=#1f2029
 18 18..19 fg=#c0caf5 bg=#1f2029
 18 19..20 fg=#e0af68 bg=#1f2029
-18 20..55 fg=#e0af68 bg=#1f2029 BOLD
-18 55..79 fg=#e0af68 bg=#1f2029
+18 20..57 fg=#e0af68 bg=#1f2029 BOLD
+18 57..79 fg=#e0af68 bg=#1f2029
 18 79..98 fg=#c0caf5 bg=#1a1b26
 19 00..01 fg=#c0caf5 bg=#1a1b26
 19 01..02 fg=#bb9af7 bg=#1f2029
