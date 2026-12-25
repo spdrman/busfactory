@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,8 +45,8 @@ const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 256;
 const MAX_RUNNER_JSON_BYTES: usize = 4 * 1024 * 1024;
 const IDLE: Duration = Duration::from_secs(60);
-const CLAIM: Duration = Duration::from_secs(10);
-const UPLOAD_CLAIM: Duration = Duration::from_secs(30);
+const REFUSED_BODY_TIME: Duration = Duration::from_secs(30);
+const MAX_DRAINING: usize = 8;
 const EVENTS_MAX: Duration = Duration::from_secs(600);
 
 struct Api {
@@ -55,7 +55,7 @@ struct Api {
     staging: Semaphore,
     uploads: Semaphore,
     uploading: Mutex<HashSet<TripId>>,
-    claimed: Mutex<HashMap<String, tokio::time::Instant>>,
+    draining: Semaphore,
     stopping: AtomicBool,
 }
 
@@ -94,7 +94,7 @@ pub async fn serve(
         staging,
         uploads: Semaphore::new(8),
         uploading: Mutex::default(),
-        claimed: Mutex::default(),
+        draining: Semaphore::new(MAX_DRAINING),
         stopping: AtomicBool::new(false),
     });
     const DRAIN: Duration = Duration::from_secs(5);
@@ -809,50 +809,45 @@ impl Api {
         }
         let config = self.coordinator.config();
         let limits = &config.limits;
-        let busy = |why: &str| {
+        let busy = || {
             DepotError::new(
                 ErrorCode::QuotaExceeded,
                 format!(
-                    "{why} (limits.max_concurrent_staging is {}); try again shortly",
+                    "too many uploads at once (limits.max_concurrent_staging is {}); try again shortly",
                     limits.max_concurrent_staging
                 ),
             )
         };
         let limit = parse_bytes(&limits.max_luggage)?;
-        let now = tokio::time::Instant::now();
         if body.is_end_stream() {
-            if let Some(staged) = self.coordinator.restage(digest)? {
+            let (coordinator, digest) = (self.coordinator.clone(), digest.to_string());
+            if let Some(staged) = blocking(move || coordinator.restage(&digest)).await? {
                 return ok(&staged);
             }
             if self.staging.available_permits() == 0 {
-                return Err(busy("too many uploads at once"));
+                return Err(busy());
             }
-            let mut claimed = self.claimed.lock().unwrap_or_else(PoisonError::into_inner);
-            claimed.retain(|_, until| *until > now);
-            if claimed.contains_key(digest) {
-                return Err(busy("the same luggage is being uploaded by another client"));
-            }
-            claimed.insert(digest.to_string(), now + CLAIM);
             return Err(DepotError::new(
                 ErrorCode::LuggageInvalid,
                 "the upload ended inside the manifest",
             ));
         }
         let Ok(_slot) = self.staging.try_acquire() else {
-            let mut drained = 0u64;
-            while drained <= limit + MAX_MANIFEST_BYTES as u64 {
-                let Ok(Some(Ok(frame))) = tokio::time::timeout(IDLE, body.frame()).await else {
-                    break;
-                };
-                drained += frame.data_ref().map_or(0, |data| data.len() as u64);
+            if let Ok(_reading) = self.draining.try_acquire() {
+                let _ = tokio::time::timeout(REFUSED_BODY_TIME, async {
+                    let mut drained = 0u64;
+                    while drained <= limit + MAX_MANIFEST_BYTES as u64 {
+                        let Ok(Some(Ok(frame))) = tokio::time::timeout(IDLE, body.frame()).await
+                        else {
+                            break;
+                        };
+                        drained += frame.data_ref().map_or(0, |data| data.len() as u64);
+                    }
+                })
+                .await;
             }
-            return Err(busy("too many uploads at once"));
+            return Err(busy());
         };
-        self.claimed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(digest.to_string(), now + UPLOAD_CLAIM);
-        let _claim = Claim(&self.claimed, digest);
         let temp = TempFile(
             self.coordinator
                 .staging_dir()
@@ -923,17 +918,6 @@ impl Api {
         .await
         .map_err(|e| DepotError::new(ErrorCode::Internal, format!("checking the upload: {e}")))?;
         ok(&staged?)
-    }
-}
-
-struct Claim<'a>(&'a Mutex<HashMap<String, tokio::time::Instant>>, &'a str);
-
-impl Drop for Claim<'_> {
-    fn drop(&mut self) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(self.1);
     }
 }
 
