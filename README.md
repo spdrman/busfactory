@@ -141,9 +141,9 @@ Everything below is typed in the prompt line of the dashboard. `/` and then `Tab
 | `/build` | `<input>` | shorthand for /route build | no |
 | `/review` | `<input>` | shorthand for /route review | no |
 | `/explore` | `<input>` | shorthand for /route explore | no |
-| `/status` | `[@target]` | a run's numbers, or a seat's (@instructor, @navigator) | no |
+| `/status` | `[@target]` | a shift's numbers, or a seat's (@instructor, @navigator) | no |
 | `/cost` | `[@target]` | the session's cost per run, or one target's status | no |
-| `/log` | `[@target]` | open the run's transcript | no |
+| `/log` | `[@target]` | open the shift's transcript | no |
 | `/cancel` | `[@target]` | cancel the shift (asks first on the lead) | on the lead, yes |
 | `/retry` | `[@target]` | retry a failed or partial shift | no |
 | `/message` | `@target <text>` | send a message to a shift | no |

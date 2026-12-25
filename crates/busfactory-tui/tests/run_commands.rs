@@ -87,7 +87,7 @@ fn retry_is_only_offered_on_failed_or_partial() {
     assert!(type_line(&mut r, "/retry @grep").is_empty());
     assert_eq!(
         r.ui.prompt.notice.as_deref(),
-        Some("/retry is not available: the run is running")
+        Some("/retry is not available: the shift is running")
     );
     for status in ["failed", "partial"] {
         set_status(&mut r, 2, status);

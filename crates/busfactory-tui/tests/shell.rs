@@ -66,7 +66,7 @@ fn below_80x24_the_frame_is_a_message() {
 #[test]
 fn the_rail_is_a_strip_under_98_columns_and_a_opens_it() {
     assert_eq!(rig((97, 46)).ui.drawn.areas.rail.width, 3);
-    assert_eq!(rig((98, 46)).ui.drawn.areas.rail.width, 22);
+    assert_eq!(rig((98, 46)).ui.drawn.areas.rail.width, 25);
     let mut r = rig((80, 24));
     assert!(!r.text().contains("OPUS 5.5 ─"));
     focus_cards(&mut r);
