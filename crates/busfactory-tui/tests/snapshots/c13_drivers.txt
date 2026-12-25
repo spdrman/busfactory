@@ -1,4 +1,4 @@
-┌ drivers ────────────────────────────────────────────────────────────────────────────────────────┐
+┌ drivers ───────────────────────────────────────────────────────────────────────────────────────┐
 │ name               scope     role       model              tools                               │
 │ search             project   driver     haiku              read, grep                          │
 │ grep               project   driver     haiku              read, grep                          │
@@ -41,6 +41,6 @@
 │                                                                                                │
 │                                                                                                │
 │                                                                                                │
-│  [n] New    [e] Edit    [v] Validate    [d] AssignDriver now    [Esc] Close                        │
+│  [n] New    [e] Edit    [v] Validate    [d] Assign now    [Esc] Close                          │
 │                                                                                                │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘

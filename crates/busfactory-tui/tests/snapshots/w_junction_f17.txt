@@ -1,6 +1,6 @@
-┌ JEV · junction layer ────────junctions 1,314─┐
-│ which file     ██████████ 0.50 split │
-│ which tool     █████████▌ 0.94 sharp │
-│ retry or stop  ██████████ 0.58 split │
-│ sharp → runs in code  split → Sonnet │
-└──────────────────────────────────────┘
+V · junction layer ────────junctions 1,3
+ich file     ██████████ 0.50 split
+ich tool     █████████▌ 0.94 sharp
+try or stop  ██████████ 0.58 split
+arp → runs in code  split → Sonnet
+────────────────────────────────────────

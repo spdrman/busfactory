@@ -3,44 +3,44 @@
 
   ■ Sonnet 5.5 · lead
 
- ┌ OPUS 5.5 ──────────┐   route planviewer · Ctrl+O lanes · Esc
- │ instructor · on call  │          ┌ * read ──────────────────────────────────────────────┐
- │                    │          │ explore · haiku                                      │
- │ ◇ before a plan    │          └──────────────────────────────────────────────────────┘
- │ │ reads the whole  │                                      ▾
- │ │ session, every   │          ┌ * connection ─────────────────────────────────────────────┐
- │ │ tool call and    │          │ general · haiku                                      │
- │ │ every result     │          └──────────────────────────────────────────────────────┘
- │ │ last advice:     │    ··································▾
- │ │ calls           0│    ·     ┌ * plan ──────────────────────────────────────────────┐
- │ │ tokens read     0│    ·     │ plan · haiku                                         │
- │ │ silent on every  │    ·     └──────────────────────────────────────────────────────┘
- │ │ routine turn     │    ·                                 ▾
- │ ◇ same error x2    │    ·     ┌ * lane01h to lane13s: 26 stops, 13 at once ──────────┐
- │ │ never writes     │    ·     │ explore, general · haiku                             │
- │ │ code itself.     │    ·     └──────────────────────────────────────────────────────┘
- │ │ Sonnet applies   │    ·                                 ▾
- │ │ the advice.      │    ·     ┌ * review ────────────────────────────────────────────┐
- │ ◇ before done      │    ·     │ general · haiku                                      │◂······
- │                    │    ·     └──────────────────────────────────────────────────────┘      ·
- │                    │    if review.failed·▾································▾ if connection.failed ·
- │                    │      ┌ * fix ──────────────────────┐  ┌ merge ──────────────────────┐  ·
- │                    │      │ general · haiku             │  │ general · haiku             │  ·
- │                    │      └─────────────────────────────┘  └─────────────────────────────┘  ·
- │                    │                       ············································x3····
- │                    │
- │                    │
- │                    │
- │                    │
- └────────────────────┘
+ ┌ OPUS 5.5 ─────────────┐   route planviewer · Ctrl+O lanes · Esc
+ │ instructor · on call  │        ┌ * read ──────────────────────────────────────────────┐
+ │                       │        │ explore · haiku                                      │
+ │ ◇ before a plan       │        └──────────────────────────────────────────────────────┘
+ │ │ reads the whole     │                                    ▾
+ │ │ session, every      │        ┌ * connection ────────────────────────────────────────┐
+ │ │ tool call and       │        │ general · haiku                                      │
+ │ │ every result        │        └──────────────────────────────────────────────────────┘
+ │ │ last advice:        │    ································▾
+ │ │ calls              0│    ·   ┌ * plan ──────────────────────────────────────────────┐
+ │ │ tokens read        0│    ·   │ plan · haiku                                         │
+ │ │ silent on every     │    ·   └──────────────────────────────────────────────────────┘
+ │ │ routine turn        │    ·                               ▾
+ │ ◇ same error x2       │    ·   ┌ * lane01h to lane13s: 26 stops, 13 at once ──────────┐
+ │ │ never writes        │    ·   │ explore, general · haiku                             │
+ │ │ code itself.        │    ·   └──────────────────────────────────────────────────────┘
+ │ │ Sonnet applies      │    ·                               ▾
+ │ │ the advice.         │    ·   ┌ * review ────────────────────────────────────────────┐
+ │ ◇ before done         │    ·   │ general · haiku                                      │◂·····
+ │                       │    ·   └──────────────────────────────────────────────────────┘     ·
+ │                       │   if review.failed·▾·········if connection.failed·▾                 ·
+ │                       │      ┌ * fix ────────────────────┐  ┌ merge ────────────────────┐   ·
+ │                       │      │ general · haiku           │  │ general · haiku           │   ·
+ │                       │      └───────────────────────────┘  └───────────────────────────┘   ·
+ │                       │                      ··········································x3····
+ │                       │
+ │                       │
+ │                       │
+ │                       │
+ └───────────────────────┘
 
 ┌ session log ───────────────────────────────────────────────────────────────────────────────────┐
 │ 22:13:20  busfactory queued lead                                                               │
 │ 22:13:20  lead       started                                                                   │
-│ 22:13:20  busfactory 3 drivers loaded                                                           │
+│ 22:13:20  busfactory 3 drivers loaded                                                          │
 │                                                                                                │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ~/app $ ▌
 
-  drivers [idle]      drivers [0/0]      opus [on call]      jev [ 0 junctions]
+  drivers [idle]      sub-drivers [0/0]      opus [on call]      jev [ 0 junctions]

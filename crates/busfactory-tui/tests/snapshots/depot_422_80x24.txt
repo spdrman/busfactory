@@ -1,11 +1,11 @@
                        BUSFACTORY   ·   SONNET 5.5 LEADS
-──┌ depot: passenger ######## ─────────────────────────────────────────────────────┐──
+──┌ depot: passenger ######## ───────────────────────────────────────────────┐──
   │ connected, updated 0s ago                                                │
-  │ running  trip 1  bus -                                             │
+  │ running  trip 1  bus -                                                   │
   │ command: cargo test --workspace                                          │
   │ 2 cpu 4GiB  image rust  project -                                        │
   │ created 0s ago, started 0s ago, finished -                               │
-  │ [output] parcels(0)  following                                         │
+  │ [output] parcels(0)  following                                           │
   │   running 3 tests                                                        │
   │   test a ... ok                                                          │
   │ ! warning: unused                                                        │
@@ -18,7 +18,7 @@
 ┌ │                                                                          │─┐
 │ │                                                                          │ │
 │ │                                                                          │ │
-│ │ leaving never cancels a passenger                                              │ │
+│ │ leaving never cancels a passenger                                        │ │
 └─│ space o a c R  ? keys  Esc back                                          │─┘
  ~└──────────────────────────────────────────────────────────────────────────┘
- swarm [idle]  subdrivers [0/0]  opus [on call]  jev [ 0 junctions]
+ drivers [idle]  sub-drivers [0/0]  opus [on call]  jev [ 0 junctions]

@@ -19,6 +19,6 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│  [Enter] Use    [a] Instructor    [r] Navigator    [s] This run only               │
+│  [Enter] Use    [a] Instructor    [r] Navigator    [s] This run only         │
 │  [/] Filter    [Esc] Close                                                   │
 └──────────────────────────────────────────────────────────────────────────────┘

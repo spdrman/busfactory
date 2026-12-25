@@ -1,20 +1,20 @@
                                            BUSFACTORY   ·   SONNET 5.5 LEADS
 ──┌ depot ───────────────────────────────────────────────────────────────────────────────────────────────────────────┐──
   │ connected, updated 0s ago                                                                                        │
- ┌│ eligible 16 cpu 32GiB on 2 of 3 buses                                                                          │
+ ┌│ eligible 16 cpu 32GiB on 2 of 3 buses                                                                            │
  ││ reserved on them: 6 cpu 8GiB (+ 1 unknown)                                                                       │
- ││ passengers: 1 waiting, 1 running, 3 settled                                                                            │
- ││   buses                                                                                                        │
+ ││ passengers: 1 waiting, 1 running, 3 settled                                                                      │
+ ││   buses                                                                                                          │
  ││   mars           amd64 ready      [████████░░] 6/8 cpu     [█████░░░░░] 8GiB/16GiB reserved                      │
  ││   nas            amd64 ready      [ unknown  ] ?/8 cpu     [ unknown  ] ?/16GiB reserved                         │
  ││   mercury        amd64 down       [█░░░░░░░░░] 0.001/8 cpu [█░░░░░░░░░] 0GiB/16GiB reserved                      │
- ││ > passengers  sort: newest  show: all                                                                                  │
- ││   passenger      state             dur    bus       cpu/memory   command                                            │
- ││ > 00000005 pending_capacity  -      -            2 4GiB       cargo test --workspace   (no bus has 2 cpu fre… │
- ││   00000004 running           1h35m  mars         2 4GiB       cargo build --release                              │
- ││   00000003 outcome_unknown   1h36m  nas          2 4GiB       make e2e                 (the bus stopped answ… │
- ││   00000002 failed            1m00s  mars         2 4GiB       cargo clippy             (exit status 101)         │
- ││   00000001 succeeded         1m00s  nas          2 4GiB       cargo fmt --check                                  │
+ ││ > passengers  sort: newest  show: all                                                                            │
+ ││   passenger  state             dur    bus          cpu/memory   command                                          │
+ ││ > 00000005   pending_capacity  -      -            2 4GiB       cargo test --workspace   (no bus has 2 cpu free) │
+ ││   00000004   running           1h35m  mars         2 4GiB       cargo build --release                            │
+ ││   00000003   outcome_unknown   1h36m  nas          2 4GiB       make e2e                 (the bus stopped answe… │
+ ││   00000002   failed            1m00s  mars         2 4GiB       cargo clippy             (exit status 101)       │
+ ││   00000001   succeeded         1m00s  nas          2 4GiB       cargo fmt --check                                │
  ││                                                                                                                  │
  ││                                                                                                                  │
  ││                                                                                                                  │
@@ -33,8 +33,8 @@
 ┌ │                                                                                                                  │─┐
 │ │                                                                                                                  │ │
 │ │ 00000005 created 1h ago, started -, finished -                                                                   │ │
-│ │ reason: no bus has 2 cpu free                                                                                 │ │
-│ │ bars are declared seat reservations, not measured use                                                                 │ │
+│ │ reason: no bus has 2 cpu free                                                                                    │ │
+│ │ bars are declared seat reservations, not measured use                                                            │ │
 └─│ Enter open  Tab pane  s sort  f show  / filter  r refresh  ? keys  Esc close                                     │─┘
  ~└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-  swarm [idle]   subdrivers [0/0]   opus [on call]   jev [ 0 junctions]
+  drivers [idle]   sub-drivers [0/0]   opus [on call]   jev [ 0 junctions]

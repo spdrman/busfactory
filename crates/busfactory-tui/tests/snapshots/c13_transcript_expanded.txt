@@ -19,7 +19,7 @@
 │   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx    │
 │   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx    │
 │   … 35 more rows, 4032 bytes in all                                                            │
-│ All green. Compacting before the next stop.                                                    │
+│ All green. Compacting before the next step.                                                    │
 │ ⌁ compacted at 167k                                                                            │
 │ Done.                                                                                          │
 │                                                                                                │

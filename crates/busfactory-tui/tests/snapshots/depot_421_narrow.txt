@@ -1,24 +1,24 @@
 
   ┌ depot ─────────────────────────────────────┐
   │ connected, updated 0s ago                  │
-  │ eligible 16 cpu 32GiB on 2 of 3 buses    │
+  │ eligible 16 cpu 32GiB on 2 of 3 buses      │
   │ reserved on them: 6 cpu 8GiB (+ 1 unknown) │
-  │ passengers: 1 waiting, 1 running, 3 settled      │
-  │   buses                                  │
+  │ passengers: 1 waiting, 1 running, 3 settl… │
+  │   buses                                    │
   │   mars     ready    6/8cpu    8GiB/16GiB … │
   │   nas      ready    ?/8cpu    ?/16GiB rsvd │
   │   mercury  down     0.001/8c… 0GiB/16GiB … │
-  │ > passengers  sort: newest  show: all            │
-  │   passenger      state           bus  command │
-  │ > 00000005 pending_capaci… -       cargo … │
-  │   00000004 running         mars    cargo … │
-  │   00000003 outcome_unknown nas     make e… │
-  │   00000002 failed          mars    cargo … │
-  │   00000001 succeeded       nas     cargo … │
+  │ > passengers  sort: newest  show: all      │
+  │   passenger  state           bus     comm… │
+  │ > 00000005   pending_capaci… -       carg… │
+  │   00000004   running         mars    carg… │
+  │   00000003   outcome_unknown nas     make… │
+  │   00000002   failed          mars    carg… │
+  │   00000001   succeeded       nas     carg… │
   │                                            │
   │ 00000005 created 1h ago, started -, finis… │
-  │ reason: no bus has 2 cpu free           │
-  │ bars are declared seat reservations, not measu… │
+  │ reason: no bus has 2 cpu free              │
+  │ bars are declared seat reservations, not … │
   │ Enter  Tab  s  f  /  r  ? keys  Esc        │
   └────────────────────────────────────────────┘
 

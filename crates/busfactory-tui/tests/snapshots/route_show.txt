@@ -2,7 +2,7 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ┌ review ──────────────────────────────────────────────────────────────────────────────────────────┐
 │ # how the work is spread                                                                         │
-│ 2 stops. Per driver: explore 1, plan 1.                                                           │
+│ 2 stops. Per driver: explore 1, plan 1.                                                          │
 │ Per model: inherit 2. Per runtime: busfactory 2.                                                 │
 │ Widest level: 1 stops, 1 run at once.                                                            │
 │ Leaves nobody reads: 1.                                                                          │
@@ -15,11 +15,11 @@
 │ description = "Find what changed, then review it"                                                │
 │                                                                                                  │
 │ [[stop]]                                                                                         │
-│ driver = "explore"                                                                                │
+│ driver = "explore"                                                                               │
 │ prompt = "Find the code that changed for this and the code around it (callers, tests): {{input}… │
 │                                                                                                  │
 │ [[stop]]                                                                                         │
-│ driver = "plan"                                                                                   │
+│ driver = "plan"                                                                                  │
 │ prompt = "Review this change for bugs, missing tests and risks. Quote file paths and lines. Con… │
 │                                                                                                  │
 │                                                                                                  │
@@ -37,4 +37,4 @@
 │  [Esc] Close                                                                                     │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  ~/app $ ▌
-  drivers [idle]   drivers [0/0]   opus [on call]   jev [ 0 junctions]
+  drivers [idle]      sub-drivers [0/0]      opus [on call]      jev [ 0 junctions]
