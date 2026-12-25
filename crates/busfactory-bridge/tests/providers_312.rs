@@ -96,7 +96,7 @@ fn a_disabled_extension_is_blocked_with_the_reason_and_blocks_its_routes_312() {
     fs::create_dir_all(&flows).unwrap();
     fs::write(
         flows.join("vendor.toml"),
-        "name = \"vendor\"\n[[stop]]\nagent = \"general\"\nruntime = \"cli.codex\"\nprompt = \"{{input}}\"\n",
+        "name = \"vendor\"\n[[stop]]\ndriver = \"general\"\nruntime = \"cli.codex\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
     let missing = &routes(&d, None)[0];
@@ -131,8 +131,8 @@ fn a_disabled_extension_is_blocked_with_the_reason_and_blocks_its_routes_312() {
 
 /// A two stop plan whose second stop moves the first one's output to another provider.
 fn plan() -> Value {
-    let source = "name = \"hand\"\n[[stop]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\
-                  [[stop]]\nagent = \"general\"\nruntime = \"cli.codex\"\nprompt = \"{{prev.summary}}\"\n";
+    let source = "name = \"hand\"\n[[stop]]\ndriver = \"general\"\nprompt = \"{{input}}\"\n\
+                  [[stop]]\ndriver = \"general\"\nruntime = \"cli.codex\"\nprompt = \"{{prev.summary}}\"\n";
     let wf = busfactory_core::route::Route::parse("hand", source).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let drivers = busfactory_core::driver::discover::discover(None, dir.path(), None, &[], &[])

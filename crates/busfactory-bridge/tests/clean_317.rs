@@ -235,7 +235,7 @@ fn what_the_designer_shows_is_clean_and_names_no_directory_317() {
     fs::write(
         flows.join("fix.toml"),
         format!(
-            "name = \"fix\"\ndescription = \"{}\"\n[[stop]]\nagent = \"general\"\nprompt = \"{{{{input}}}}\"\ngate = \"{}\"\n",
+            "name = \"fix\"\ndescription = \"{}\"\n[[stop]]\ndriver = \"general\"\nprompt = \"{{{{input}}}}\"\ngate = \"{}\"\n",
             hostile("Fix it"),
             hostile("make check")
         ),

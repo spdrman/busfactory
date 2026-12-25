@@ -1,10 +1,10 @@
 use super::*;
 
-fn register(passenger: &str) -> Value {
+fn register(ticket: &str) -> Value {
     json!({
-        "id": passenger,
+        "id": ticket,
         "op": "depot_register",
-        "passenger": passenger,
+        "ticket": ticket,
         "trip": "a1",
         "submitter": "claude-a",
         "profile": "rust",
@@ -40,7 +40,7 @@ fn j551_a_register_with_a_missing_field_is_refused_before_the_session_hears_of_i
     let (l, ep) = live("01JCJ5510000000000000000BB");
     let (mut s, mut r) = hello(&ep);
     for field in [
-        "passenger",
+        "ticket",
         "trip",
         "submitter",
         "profile",
@@ -61,7 +61,7 @@ fn j551_a_register_with_a_missing_field_is_refused_before_the_session_hears_of_i
     let answer = ask_line(&mut s, &mut r, v);
     assert_eq!(answer["ok"], false, "{answer}");
     let mut v = register("");
-    v["job"] = json!("");
+    v["ticket"] = json!("");
     let answer = ask_line(&mut s, &mut r, v);
     assert_eq!(answer["ok"], false, "{answer}");
     assert!(!l

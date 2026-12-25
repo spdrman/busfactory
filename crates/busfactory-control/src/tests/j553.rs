@@ -8,7 +8,7 @@ fn j553_cancel_and_retry_are_not_ops_on_the_socket() {
         let v = ask_line(
             &mut s,
             &mut r,
-            json!({"id": op, "op": op, "passenger": "passenger1"}),
+            json!({"id": op, "op": op, "ticket": "ticket1"}),
         );
         assert_eq!(v["ok"], false, "{v}");
         assert!(v.to_string().contains("unknown op"), "{v}");

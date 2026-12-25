@@ -337,7 +337,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         "status" => (Ask::Status, false, false),
         "transcript" => (
             Ask::Transcript {
-                run: v.get("run").and_then(Value::as_str).map(str::to_owned),
+                shift: v.get("run").and_then(Value::as_str).map(str::to_owned),
                 limit: v.get("limit").and_then(Value::as_u64).map(|n| n as usize),
                 since: v.get("since").and_then(Value::as_i64),
             },
@@ -358,7 +358,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             true,
             true,
         ),
-        "cancel" => (Ask::Cancel { run: field("run")? }, true, true),
+        "cancel" => (Ask::Cancel { shift: field("run")? }, true, true),
         "permission" => (
             Ask::Permission {
                 id: field("prompt")?,
@@ -411,14 +411,14 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             false,
         ),
         "attached_journey_status" => (
-            Ask::AttachedJourneyStatus { run: v.get("run").and_then(Value::as_str).map(str::to_owned) },
+            Ask::AttachedJourneyStatus { shift: v.get("run").and_then(Value::as_str).map(str::to_owned) },
             false,
             false,
         ),
-        "attached_journey_cancel" => (Ask::AttachedJourneyCancel { run: field("run")? }, true, false),
+        "attached_journey_cancel" => (Ask::AttachedJourneyCancel { shift: field("run")? }, true, false),
         "attached_journey_resume" => (
             Ask::AttachedJourneyResume {
-                journey_id: field("journey_id")?,
+                shift_id: field("journey_id")?,
                 reconcile: v
                     .get("reconcile")
                     .and_then(Value::as_array)
@@ -460,8 +460,8 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             (Ask::Tool { request: v.clone() }, change, true)
         }
         "depot_register" => {
-            let passenger = field("passenger")?;
-            if passenger.is_empty() {
+            let ticket = field("ticket")?;
+            if ticket.is_empty() {
                 return Err("depot_register: the ticket id is empty".into());
             }
             let argv = v
@@ -472,8 +472,8 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 .ok_or("missing string array field \"argv\"")?;
             (
                 Ask::DepotRegister {
-                    passenger,
-                    attempt: field("attempt")?,
+                    ticket,
+                    trip: field("trip")?,
                     submitter: field("submitter")?,
                     profile: field("profile")?,
                     argv,
