@@ -121,7 +121,7 @@ fn merge(user: Table, project: Table) -> Table {
     for (key, value) in project {
         match (key.as_str(), value) {
             ("account" | "provider" | "timetable" | "control", _) => {}
-            // A project can send more to the depot pool and never pull work back to this machine.
+            // A project can send more to the depot fleet and never pull work back to this machine.
             ("tools", Value::Table(mut tools)) => {
                 tools.remove("depot_local");
                 if let Some(Value::Array(theirs)) = tools.remove("depot_switchboard") {

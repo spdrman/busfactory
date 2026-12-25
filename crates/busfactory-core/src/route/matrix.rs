@@ -252,7 +252,7 @@ fn spent(millis: u64) -> String {
 
 impl Matrix {
     pub fn render(&self, expanded: bool) -> Vec<String> {
-        let mut out = vec![format!("routing matrix: {} ({})", self.name, self.state)];
+        let mut out = vec![format!("placement matrix: {} ({})", self.name, self.state)];
         let mut shown = std::collections::BTreeSet::new();
         for row in &self.rows {
             let line = |label: String, cells: Vec<Cell>, out: &mut Vec<String>| {

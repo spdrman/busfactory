@@ -691,7 +691,7 @@ impl Run {
         Ok(())
     }
 
-    /// Hands a driver handoff's bytes over through `driver handoff::deliver`, and writes the consent spent
+    /// Hands a driver handoff's bytes over through `driver_handoff::deliver`, and writes the consent spent
     /// before returning them, so a restart (or a retry of the journey) never delivers it twice.
     pub fn deliver(
         &mut self,

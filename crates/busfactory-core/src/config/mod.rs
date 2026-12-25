@@ -337,10 +337,10 @@ pub struct Tools {
     pub sandbox: SandboxKind,
     /// With a sandbox on: `false` cuts the network inside it.
     pub sandbox_network: bool,
-    /// `bash` commands that run on the depot pool and not on this machine, first match wins.
+    /// `bash` commands that run on the depot fleet and not on this machine, first match wins.
     /// Empty, the default, routes nothing.
     pub depot_switchboard: Vec<DepotSwitchboard>,
-    /// Commands that stay here even when a route matches: what depot cannot run.
+    /// Commands that stay here even when a switchboard rule matches: what depot cannot run.
     pub depot_local: Vec<String>,
     /// How long a routed call waits, queueing included. It replaces `bash_timeout_secs`.
     pub depot_timeout_secs: u32,

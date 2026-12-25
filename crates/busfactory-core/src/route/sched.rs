@@ -188,7 +188,7 @@ pub struct RouteScheduler {
     approved: BTreeSet<String>,
     /// Data connections the user agreed to, as `from->to`.
     consented: BTreeSet<String>,
-    /// The preview hashes of driver handoffs already delivered. Pass it to `driver handoff::deliver`; it is saved
+    /// The preview hashes of driver handoffs already delivered. Pass it to `driver_handoff::deliver`; it is saved
     /// with the journey, so a restart does not deliver an old consent again.
     pub spent_driver_handoffs: BTreeSet<String>,
     events: Vec<Event>,
@@ -418,7 +418,7 @@ impl RouteScheduler {
 
     /// What a stop is held for: `account:unresolved` (a `busfactory` stop whose account the host has
     /// not set yet; only `set_account` clears it), `approval:<capability>`, `runtime:openrouter` or
-    /// `driver handoff:<from>-><to>`. Show the last three, then `approve`.
+    /// `driver_handoff:<from>-><to>`. Show the last three, then `approve`.
     pub fn pending(&self, stop: &str) -> Vec<String> {
         self.nodes
             .iter()

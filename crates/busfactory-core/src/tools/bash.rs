@@ -320,7 +320,7 @@ impl Bash {
             return Ok(None);
         };
         let refuse = |why: String| ToolError::Denied {
-            reason: format!("depot routing: {why}. Nothing was run"),
+            reason: format!("depot switchboard: {why}. Nothing was run"),
         };
         let parts =
             shell::split(command).map_err(|why| refuse(format!("ambiguous command: {why}")))?;
@@ -588,10 +588,10 @@ impl Tool for Bash {
         let (mut content, truncated) = lock(&out).text();
         match end {
             End::Stopped => return Err(ToolError::Cancelled),
-            // Killing the client only detaches it: the job carries on.
+            // Killing the client only detaches it: the passenger carries on.
             End::Timeout if routed.is_some() => {
                 return Err(ToolError::Io(std::io::Error::other(format!(
-                    "stopped waiting for depot after {secs} s. The job may still be running: check \
+                    "stopped waiting for depot after {secs} s. The passenger may still be running: check \
                      `busfactory depot list` before submitting it again"
                 ))));
             }

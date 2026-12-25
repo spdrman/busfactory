@@ -467,7 +467,7 @@ pub enum Screen {
     /// `/runs`: the recorded runs, one shift's graph and timeline, an inspector or a replay, as
     /// text from `model:runs:shown`.
     Runs,
-    /// `/depot` (#421): the depot pool's drivers and queue. The terminal loop holds its state.
+    /// `/depot` (#421): the depot fleet's buses and queue. The terminal loop holds its state.
     Depot,
     Telemetry,
 }

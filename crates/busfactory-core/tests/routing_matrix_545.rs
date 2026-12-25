@@ -98,7 +98,7 @@ fn a_fan_out_run_with_a_retry_and_a_routed_stop_collapses_to_one_row_and_marks_b
     let seen = on_one_clock(peek(root.path(), id).unwrap());
     let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[], &[]);
     let text = m.render(false).join("\n");
-    assert!(text.starts_with("routing matrix: fan (completed)"), "{text}");
+    assert!(text.starts_with("placement matrix: fan (completed)"), "{text}");
     assert!(
         text.contains("l1 to l3: 3 stops (3 rows, Ctrl+O opens)"),
         "{text}"

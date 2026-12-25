@@ -51,7 +51,7 @@ pub const ALL: [&str; 33] = [
 /// Whether a client may switch `cap` on for itself: run, write, gates and the session tools, and
 /// nothing else. A list of what is allowed, so a capability added later is the keyboard's until
 /// someone decides otherwise (permission, attach, attach-run, present and depot-control are the session's own
-/// say-so and a pool's token).
+/// say-so and a fleet's token).
 pub fn client_can(cap: &str) -> bool {
     matches!(cap, "run" | "write" | "gates")
         || (cap.starts_with("session-") && cap != "session-prune")
@@ -176,7 +176,7 @@ impl Policy {
     }
 
     /// What `busfactory mcp` says it started with (`--allow`), the tools it lists the client now,
-    /// and whether it has a depot pool. Not a change.
+    /// and whether it has a depot fleet. Not a change.
     pub fn report(&mut self, base: &[String], tools: &[String], depot: bool) {
         self.base = base.iter().cloned().collect();
         self.tools = tools.to_vec();
@@ -244,7 +244,7 @@ impl Policy {
                 return Err("gates needs write: shift /mcp allow write first".into());
             }
             if cap == "depot-control" && self.depot == Some(false) {
-                return Err("depot-control needs a depot pool, and this server has none: start it with --depot and a config whose client.token_file names the token file (the config or the token file is what is missing)".into());
+                return Err("depot-control needs a depot fleet, and this server has none: start it with --depot and a config whose client.token_file names the token file (the config or the token file is what is missing)".into());
             }
             if self.on(cap) {
                 return Ok(format!("{cap} is already on"));

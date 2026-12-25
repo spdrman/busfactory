@@ -59,7 +59,7 @@ fn driver_def_corpus_and_crashes_hold() {
 fn transfer_corpus_and_crashes_hold() {
     assert!(
         replay("transfer", checks::transfer) > 0,
-        "no corpus for handoff"
+        "no corpus for transfer"
     );
 }
 
