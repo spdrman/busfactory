@@ -627,6 +627,11 @@ impl Server {
         self
     }
 
+    pub fn with_fleet(mut self, fleet: std::sync::Arc<dyn crate::Fleet>) -> Self {
+        self.fleet = Some(fleet);
+        self
+    }
+
     pub fn with_depot(mut self, depot: Depot) -> Self {
         self.depot = Some(depot);
         self.shared

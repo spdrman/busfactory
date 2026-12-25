@@ -19,6 +19,7 @@ pub mod coordinator;
 mod disk_probe;
 pub mod doctor;
 pub mod executor;
+pub mod fleet_admin;
 pub mod fleet_report;
 pub mod gpu_probe;
 pub mod guard;
