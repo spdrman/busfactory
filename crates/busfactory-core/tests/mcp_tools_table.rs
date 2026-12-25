@@ -64,7 +64,7 @@ fn needs_today(name: &str) -> Needs {
                 &[
                     "route_run",
                     "driver_run",
-                    "shift_status",
+                    "execution_status",
                     "execution_cancel",
                     "journey_resume",
                 ],
