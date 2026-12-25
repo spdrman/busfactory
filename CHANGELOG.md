@@ -7,6 +7,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ### Fixed (depot)
 
+* `depot run --register` no longer fails now and then with "a client named busfactory-depot is already connected". That was its own check a moment earlier, and it waits up to two seconds for it to be gone.
 * `busfactory depot reload` now asks the coordinator over its API, so it works from any client without a Docker CLI, and prints the keys that changed and the ones that need a restart (#772).
 * `busfactory depot run` prints `running on <bus>` with the bus's name when a passenger starts, and prints a queued passenger's reason again when it changed, at most every 30 seconds (#774).
 * A bus now reports how full its Docker disk is, `buses` shows it, and a bus below the free-space floor is held and the queue says `waits for disk on <bus>` (#771, #773). The floor is 10% of the disk or the byte floor, so after a guard update a big disk with less than 10% free is held too: `busfactory doctor` has a `disk-floor` check, and docs/depot/OPERATIONS.md says how to update the guards one bus at a time.
