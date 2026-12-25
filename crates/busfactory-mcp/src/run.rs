@@ -1201,7 +1201,10 @@ impl Server {
                     "stop {stop} is not waiting for approval, so nothing was started"
                 )));
             }
-            if held.iter().any(|h| !h.starts_with("transfer:")) {
+            if held
+                .iter()
+                .any(|h| !h.starts_with(route::driver_handoff::HOLD_PREFIX))
+            {
                 return Ok(self.fail(format!(
                     "stop {stop} is held for the keyboard ({}): a person approves it with busfactory route resume --approve {stop}, not a client; nothing was started",
                     held.join(", ")

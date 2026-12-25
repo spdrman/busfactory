@@ -578,7 +578,7 @@ impl RouteScheduler {
             };
             let connection = format!("{}->{}", self.nodes[from].key, self.nodes[i].key);
             if driver_handoff::needs_consent(&context) && !self.consented.contains(&connection) {
-                holds.push(format!("driver_handoff:{connection}"));
+                holds.push(format!("{}{connection}", driver_handoff::HOLD_PREFIX));
             }
         }
         (decision, holds)
@@ -913,7 +913,7 @@ impl RouteScheduler {
         for h in &holds {
             if let Some(rt) = h.strip_prefix("runtime:") {
                 self.approved.insert(rt.to_owned());
-            } else if let Some(connection) = h.strip_prefix("driver_handoff:") {
+            } else if let Some(connection) = h.strip_prefix(driver_handoff::HOLD_PREFIX) {
                 self.consented.insert(connection.to_owned());
             } else {
                 self.nodes[i].granted.insert(h.clone());
@@ -1251,10 +1251,10 @@ pub fn dry_run(plan: &Value) -> Result<Value, Vec<String>> {
         // What a journey would still need from a person, besides what the plan holds.
         let driver_handoffs: Vec<String> = holds
             .iter()
-            .filter(|h| h.starts_with("driver_handoff:"))
+            .filter(|h| h.starts_with(driver_handoff::HOLD_PREFIX))
             .cloned()
             .collect();
-        holds.retain(|h| !h.starts_with("driver_handoff:") && !h.starts_with("account:"));
+        holds.retain(|h| !h.starts_with(driver_handoff::HOLD_PREFIX) && !h.starts_with("account:"));
         let out: Vec<Value> = s
             .connections
             .iter()

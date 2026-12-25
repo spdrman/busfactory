@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 
 use super::Runtime;
 
+pub const HOLD_PREFIX: &str = "driver_handoff:";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub name: String,

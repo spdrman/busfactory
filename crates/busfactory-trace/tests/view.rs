@@ -429,7 +429,7 @@ fn a_recorded_plan_is_shown_as_intent_next_to_what_ran() {
                 { "key": "plan", "driver": "plan", "mode": "busfactory_managed", "runtime": "busfactory", "prompt": { "sha256": "sha256:p1" } },
                 { "key": "code", "driver": "explore", "mode": "provider_native", "runtime": "claude-code", "prompt": { "sha256": "sha256:p2" } }
             ],
-            "edges": [ { "from": "plan", "to": "code", "kind": "connection", "when": "plan.completed" } ]
+            "connections": [ { "from": "plan", "to": "code", "kind": "connection", "when": "plan.completed" } ]
         })
         .to_string(),
     )
@@ -449,6 +449,31 @@ fn a_recorded_plan_is_shown_as_intent_next_to_what_ran() {
     assert!(g.contains("  connection plan -> code when plan.completed"));
     assert!(view::graph(&load("06-basic"), "06-basic")
         .contains("  not recorded: this run has no plan.json"));
+}
+
+#[test]
+fn a_plan_the_compiler_wrote_shows_every_one_of_its_connections() {
+    let t = Trace::new();
+    let dir = t.write(&[t.ev(1, EventKind::JourneyStarted, |_| {})]);
+    let plan = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/routes/plans/fan-out.plan.json"),
+    )
+    .unwrap();
+    fs::write(dir.path().join("plan.json"), &plan).unwrap();
+    let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    let connections = plan["connections"].as_array().unwrap();
+    assert!(connections.len() > 4);
+    let g = view::graph(&Recorded::load(dir.path()).unwrap(), "p");
+    for c in connections {
+        let line = format!(
+            "  {} {} -> {}",
+            c["kind"].as_str().unwrap(),
+            c["from"].as_str().unwrap(),
+            c["to"].as_str().unwrap()
+        );
+        assert!(g.contains(&line), "{line} is not in\n{g}");
+    }
 }
 
 #[test]
@@ -636,7 +661,7 @@ fn escape_sequences_in_names_ids_and_payloads_reach_the_terminal_as_text() {
         }));
     }
     let dir = t.write(&evs);
-    fs::write(dir.path().join("plan.json"), json!({ "plan_hash": NASTY[0], "stops": [{ "key": NASTY[1], "driver": NASTY[2] }], "edges": [{ "from": NASTY[3], "to": NASTY[4], "kind": NASTY[5], "when": NASTY[6] }] }).to_string()).unwrap();
+    fs::write(dir.path().join("plan.json"), json!({ "plan_hash": NASTY[0], "stops": [{ "key": NASTY[1], "driver": NASTY[2] }], "connections": [{ "from": NASTY[3], "to": NASTY[4], "kind": NASTY[5], "when": NASTY[6] }] }).to_string()).unwrap();
     let rec = Recorded::load(dir.path()).unwrap();
     every_view("nasty", &rec);
     let g = view::graph(&rec, "nasty\u{1b}[31m");

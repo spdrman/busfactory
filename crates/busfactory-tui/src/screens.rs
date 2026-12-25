@@ -4,7 +4,7 @@
 //! so the hit map can be built from it.
 
 use busfactory_core::state::value::{as_list, get};
-use busfactory_core::ShiftId;
+use busfactory_core::{ModelTarget, ShiftId};
 use busfactory_graph::Value;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -755,7 +755,7 @@ pub fn models(
         .and_then(|t| t.as_text())
         .unwrap_or("lead")
         .to_owned();
-    let for_shift = target.starts_with("run ");
+    let for_shift = matches!(ModelTarget::parse(&target), Some(ModelTarget::Run(_)));
     let title = if for_shift {
         "models for this shift".to_owned()
     } else {
