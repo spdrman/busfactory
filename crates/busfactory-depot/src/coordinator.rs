@@ -131,7 +131,7 @@ pub struct Coordinator {
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
     config_path: Mutex<Option<PathBuf>>,
     last_cleanup_ms: Mutex<Option<u64>>,
-    live_services: Mutex<std::collections::HashSet<String>>,
+    live_services: Mutex<Option<(std::collections::HashSet<String>, std::time::Instant)>>,
     uncleaned: Mutex<HashMap<String, (TripId, String)>>,
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_depot_core::api::LastSweep>>,
     reaping: Mutex<reap::Reaping>,
@@ -974,6 +974,7 @@ impl Coordinator {
             self.dispatch_loop(),
             self.upkeep_loop(),
             self.reap_loop(),
+            self.cleanup_loop(),
             self.drive_loop()
         );
     }
@@ -2875,6 +2876,14 @@ impl Coordinator {
         result
     }
 
+    fn set_backend_error(&self, now: Option<String>) {
+        let mut error = lock(&self.backend_error);
+        if *error != now {
+            *error = now;
+            self.touch_all();
+        }
+    }
+
     async fn watch_membership(&self) {
         let now = self.clock.now_ms();
         {
@@ -2904,13 +2913,8 @@ impl Coordinator {
         let asked = std::time::Instant::now();
         let health = self.backend.health().await;
         timings.push((Phase::Health, elapsed_ms(asked)));
-        {
-            let mut error = lock(&self.backend_error);
-            let now = health.as_ref().err().map(|e| e.message.clone());
-            if *error != now {
-                *error = now;
-                self.touch_all();
-            }
+        if let Err(e) = &health {
+            self.set_backend_error(Some(e.message.clone()));
         }
         if health.is_err() {
             for phase in [Phase::Expire, Phase::Gc] {
@@ -2922,6 +2926,7 @@ impl Coordinator {
         let listing = std::time::Instant::now();
         let fleet_observation = self.backend.fleet_observation().await;
         timings.push((Phase::Observation, elapsed_ms(listing)));
+        self.set_backend_error(fleet_observation.as_ref().err().map(|e| e.message.clone()));
         let fleet_observation = fleet_observation.map_err(backend_error)?;
         let stale = self.backend.stale_reads();
         *lock(&self.stale_reads) = stale.clone();
@@ -2938,7 +2943,10 @@ impl Coordinator {
             .into_iter()
             .map(|s| (s.name.clone(), s))
             .collect();
-        *lock(&self.live_services) = services.keys().cloned().collect();
+        *lock(&self.live_services) = Some((
+            services.keys().cloned().collect(),
+            std::time::Instant::now(),
+        ));
         let mut stops = Vec::new();
         for record in records {
             let key = record.passenger.id.to_string();
@@ -3040,10 +3048,6 @@ impl Coordinator {
                     tracing::warn!(error = %e, "work volumes of finished passengers are still waiting to be removed");
                 }
                 swept
-            }
-            Phase::Cleanup => {
-                self.cleanup_pass().await;
-                Ok(())
             }
             Phase::Watch => {
                 self.watch_fleet(buses).await;

@@ -12,6 +12,7 @@ use crate::store;
 
 const SWEEP_EVERY_MS: u64 = 300_000;
 const TRIM_EVERY_MS: u64 = 3_600_000;
+const LIVE_LIST_MAX_AGE: Duration = Duration::from_secs(30);
 pub(super) const BUS_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(super) struct ReadLimit<'a> {
@@ -32,7 +33,7 @@ impl BusDocker for ReadLimit<'_> {
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
         within(
             "list stopped containers",
-            self.limit,
+            self.limit.max(BUS_CALL_TIMEOUT),
             self.bus.stopped_containers(),
         )
         .await
@@ -47,7 +48,12 @@ impl BusDocker for ReadLimit<'_> {
     }
 
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String> {
-        within("list leftovers", self.limit, self.bus.leftovers(service)).await
+        within(
+            "list leftovers",
+            self.limit.max(BUS_CALL_TIMEOUT),
+            self.bus.leftovers(service),
+        )
+        .await
     }
 
     async fn keep_volumes(&self) -> Result<Vec<Resource>, String> {
@@ -55,7 +61,12 @@ impl BusDocker for ReadLimit<'_> {
     }
 
     async fn exited(&self) -> Result<Vec<Exited>, String> {
-        within("list exited containers", self.limit, self.bus.exited()).await
+        within(
+            "list exited containers",
+            self.limit.max(BUS_CALL_TIMEOUT),
+            self.bus.exited(),
+        )
+        .await
     }
 }
 
@@ -199,6 +210,18 @@ impl Coordinator {
             })
     }
 
+    pub(super) async fn cleanup_loop(&self) {
+        loop {
+            let known = lock(&self.live_services)
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() <= LIVE_LIST_MAX_AGE);
+            if known {
+                self.cleanup_pass().await;
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+
     pub async fn cleanup_pass(&self) {
         let Some(janitor) = lock(&self.janitor).clone() else {
             return;
@@ -209,7 +232,10 @@ impl Coordinator {
         }
         let trim = due(&mut lock(&self.last_trim_ms), now, TRIM_EVERY_MS);
         self.retry_unfinished_cleanups(&janitor).await;
-        let mut live = lock(&self.live_services).clone();
+        let mut live = lock(&self.live_services)
+            .as_ref()
+            .map(|(names, _)| names.clone())
+            .unwrap_or_default();
         live.extend(lock(&self.holding).keys().cloned());
         let reads = Duration::from_millis(self.config().limits.docker_call_timeout_ms);
         let live = &live;
