@@ -13,8 +13,9 @@ mod cli_read;
 mod cmd;
 mod confirm;
 mod depot;
-mod depot_fleet;
 mod depot_admin;
+mod depot_fleet;
+mod extension_tools;
 mod hosts;
 mod limits;
 mod more;
@@ -26,7 +27,6 @@ mod session;
 mod setup;
 #[cfg(test)]
 mod table_tests;
-mod extension_tools;
 mod tools_cap;
 mod write;
 
@@ -53,8 +53,8 @@ use audit::AuditLog;
 use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
-pub use depot_fleet::Fleet;
 pub use depot_admin::DepotAdmin;
+pub use depot_fleet::Fleet;
 pub use hosts::SshShell;
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
