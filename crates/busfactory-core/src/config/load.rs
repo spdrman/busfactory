@@ -69,6 +69,16 @@ pub fn parse_file(path: &Path, text: &str) -> Result<(Table, Vec<String>), Confi
                     .to_owned(),
             });
         }
+        if ["tools.", "control.", "depot."]
+            .iter()
+            .any(|table| key.starts_with(table))
+        {
+            return Err(ConfigFileError {
+                path: path.to_owned(),
+                line,
+                message: format!("unknown key {key}"),
+            });
+        }
         warnings.push(match line {
             Some(l) => format!("{}:{l}: unknown key {key}", path.display()),
             None => format!("{}: unknown key {key}", path.display()),
@@ -445,6 +455,22 @@ mod tests {
                 "config.toml:5: unknown key bogus"
             ]
         );
+    }
+
+    #[test]
+    fn an_unknown_key_in_tools_control_or_depot_is_an_error_with_its_line() {
+        for (text, key, line) in [
+            (
+                "[ui]\nmouse = true\n[tools]\nbash_mode = 1\n",
+                "tools.bash_mode",
+                4,
+            ),
+            ("[control]\nbogus = true\n", "control.bogus", 2),
+        ] {
+            let e = parse_file(p(), text).unwrap_err();
+            assert_eq!(e.message, format!("unknown key {key}"));
+            assert_eq!(e.line, Some(line));
+        }
     }
 
     #[test]

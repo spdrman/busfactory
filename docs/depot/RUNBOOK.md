@@ -170,7 +170,7 @@ To upgrade:
 1. Wait for running jobs to finish. A runner that loses the coordinator stops sending output for good.
 2. Back up as above, and keep the old binary (`busfactory.superseded`).
 3. Push the new runner image and put its digest in the coordinator's config.
-4. Install the new binary and start the service. Journal migrations run at start.
+4. Install the new binary and start the service. A journal written by an older release (user_version 1 to 99) is refused, untouched, until it has been converted; later migrations run at start.
 5. `busfactory doctor --depot`, then one real job.
 6. Update the clients' binary.
 

@@ -60,8 +60,8 @@ last log lines before removing the service, and fills gaps in the stored output 
 that starts with exactly what is stored. With neither, the attempt is `outcome_unknown`, and a report that still
 arrives within `limits.report_grace_seconds` (6 hours) settles it.
 
-Every runner and client request carries `depot-protocol: N`. The coordinator serves N and N-1 (2 and 1; no header
-means 1), answers anything else with 426, and puts its own N in every reply. A stopping coordinator answers 503 with
+Every runner and client request carries `depot-protocol: N`. The coordinator serves only its own N (3), a request
+without the header or with another number gets 426, and puts its own N in every reply. A stopping coordinator answers 503 with
 `Retry-After` for five seconds before it exits, and `wait` and `logs --follow` keep reconnecting until the job settles.
 
 ## What the container may do

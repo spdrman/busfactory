@@ -384,6 +384,18 @@ fn service_names_fit_swarm() {
     assert!(JobId::new() > job, "ids sort by creation");
 }
 
+#[test]
+fn a_pool_name_over_the_limit_is_refused_and_the_longest_one_fits() {
+    assert_eq!(MAX_POOL_NAME, 19);
+    let longest = format!("[pool]\nname = \"{}\"\n", "p".repeat(MAX_POOL_NAME));
+    let mut config = DepotConfig::parse(&longest).unwrap();
+    config.validate().unwrap();
+    config.pool.name.push('p');
+    let refused = config.validate().unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidConfig);
+    assert!(refused.message.contains("pool.name"), "{}", refused.message);
+}
+
 fn service(job: JobId, cpu: &str, memory: &str) -> ServiceSpec {
     ServiceSpec {
         pool: "local".into(),
