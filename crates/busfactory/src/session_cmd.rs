@@ -37,7 +37,7 @@ pub fn resume_args(
     if !dir.join("session.json").is_file() {
         return Err(BusfactoryError::Usage(format!("no session {id}")));
     }
-    let journey_id: ShiftId = run
+    let shift: ShiftId = run
         .parse()
         .map_err(|_| BusfactoryError::Usage(format!("run {run}: not a shift id")))?;
     if !dir
@@ -51,12 +51,12 @@ pub fn resume_args(
         )));
     }
     let message = message.filter(|m| !m.trim().is_empty()).ok_or_else(|| {
-        BusfactoryError::Usage("session resume --shift <run> needs a message".into())
+        BusfactoryError::Usage("session resume --run <run> needs a message".into())
     })?;
     Ok(RunArgs {
         prompt: Some(message),
         session_dir: Some(dir),
-        resume: Some(journey_id),
+        resume: Some(shift),
         ..RunArgs::default()
     })
 }
@@ -92,7 +92,7 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
                     let col = |k: &str| r[k].as_str().unwrap_or("-").to_owned();
                     writeln!(
                         out,
-                        "{}  {}  {:>3} runs  {:<10}  ${:.4}  {}",
+                        "{}  {}  {:>3} shifts  {:<10}  ${:.4}  {}",
                         col("id"),
                         col("started_at"),
                         r["runs"],
@@ -238,12 +238,7 @@ pub(crate) fn index(paths: &Paths, rebuild: bool) -> Result<Index, BusfactoryErr
     let path = paths.data.join("index.sqlite");
     let fresh = !path.is_file();
     let mut idx = Index::open(&path)?;
-    let dirs = fs::read_dir(&sessions).map_or(0, |d| {
-        d.flatten()
-            .filter(|e| e.path().join("session.json").is_file())
-            .count()
-    });
-    if (rebuild || fresh || idx.list()?.len() != dirs) && sessions.is_dir() {
+    if (rebuild || fresh || !idx.matches(&sessions)?) && sessions.is_dir() {
         idx.rebuild(&sessions)?;
     }
     Ok(idx)
@@ -315,7 +310,48 @@ fn markdown(run: &str, driver: &str, lines: &[Json]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use busfactory_core::persist::index::Index;
+    use busfactory_core::persist::session::SessionMeta;
+    use busfactory_core::state::SCHEMA;
+    use busfactory_core::SessionId;
     use serde_json::json;
+
+    #[test]
+    fn a_session_the_index_refuses_does_not_make_every_call_rebuild_it() {
+        let home = busfactory_testkit::xdg_temp();
+        let sessions = home.paths.state.join("sessions");
+        let mut fresh = None;
+        for (name, version) in [("fresh", SCHEMA), ("older", SCHEMA - 1)] {
+            let dir = sessions.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let mut meta = SessionMeta::new(
+                SessionId::new(),
+                "2026-12-01T00:00:00.000Z".into(),
+                Some("original".into()),
+                "/p".into(),
+                "lead",
+            );
+            meta.schema_version = version;
+            meta.write(&dir).unwrap();
+            if name == "fresh" {
+                fresh = Some(meta);
+            }
+        }
+        let mut fresh = fresh.unwrap();
+        drop(super::index(&home.paths, false).unwrap());
+
+        fresh.topic = Some("changed in the index only".into());
+        Index::open(&home.paths.data.join("index.sqlite"))
+            .unwrap()
+            .upsert(&fresh, &[])
+            .unwrap();
+
+        let rows = super::index(&home.paths, false).unwrap().list().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["topic"], "changed in the index only");
+    }
 
     #[test]
     fn an_export_says_which_lines_a_client_sent() {
