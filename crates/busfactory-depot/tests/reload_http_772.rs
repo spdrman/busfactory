@@ -23,7 +23,11 @@ fn client_config(fleet: &Fleet, address: SocketAddr, who: &str) -> std::path::Pa
     let tokens = fleet.dir.path().join(format!("{who}.token"));
     std::fs::write(&tokens, token(who)).unwrap();
     let path = fleet.dir.path().join(format!("{who}.toml"));
-    std::fs::write(&path, format!("[client]\nurl = \"http://{address}\"\ntoken_file = {tokens:?}\n")).unwrap();
+    std::fs::write(
+        &path,
+        format!("[client]\nurl = \"http://{address}\"\ntoken_file = {tokens:?}\n"),
+    )
+    .unwrap();
     path
 }
 
@@ -54,7 +58,11 @@ async fn the_reload_command_reaches_the_coordinator_over_http_with_no_docker_on_
     let path = std::env::var_os("PATH");
     std::env::set_var("PATH", no_docker.path());
     let code = tokio::task::spawn_blocking(move || {
-        cli::run(cli::parse(["--config".into(), config.into_os_string(), "reload".into()]))
+        cli::run(cli::parse([
+            "--config".into(),
+            config.into_os_string(),
+            "reload".into(),
+        ]))
     })
     .await
     .unwrap();
@@ -71,7 +79,10 @@ async fn an_operator_token_reloads_over_http_and_gets_what_changed_772() {
     let reply = post_reload(address, "op").await;
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     assert!(reply.contains("limits.retention_days"), "{reply}");
-    let changes = client(&client_config(&fleet, address, "op")).reload().await.unwrap();
+    let changes = client(&client_config(&fleet, address, "op"))
+        .reload()
+        .await
+        .unwrap();
     assert!(changes.changed.is_empty(), "{changes:?}");
     assert_eq!(fleet.coordinator.config().limits.retention_days, 9);
 }
@@ -81,9 +92,16 @@ async fn a_refused_config_comes_back_as_an_error_with_its_reason_772() {
     let fleet = fleet(&[]);
     let address = fleet.serve().await;
     let path = serve_config(&fleet, "[limits\nretention_days = 9\n");
-    let error = client(&client_config(&fleet, address, "op")).reload().await.unwrap_err();
+    let error = client(&client_config(&fleet, address, "op"))
+        .reload()
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidConfig);
-    assert!(error.message.contains(path.to_str().unwrap()), "{}", error.message);
+    assert!(
+        error.message.contains(path.to_str().unwrap()),
+        "{}",
+        error.message
+    );
     assert_eq!(fleet.coordinator.config().limits.retention_days, 7);
 }
 
@@ -92,8 +110,13 @@ async fn a_token_that_is_not_an_operator_is_refused_and_nothing_reloads_772() {
     let fleet = fleet(&[]);
     let address = fleet.serve().await;
     serve_config(&fleet, "[limits]\nretention_days = 9\n");
-    assert!(post_reload(address, "alice").await.starts_with("HTTP/1.1 403"));
-    let error = client(&client_config(&fleet, address, "alice")).reload().await.unwrap_err();
+    assert!(post_reload(address, "alice")
+        .await
+        .starts_with("HTTP/1.1 403"));
+    let error = client(&client_config(&fleet, address, "alice"))
+        .reload()
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert_eq!(fleet.coordinator.config().limits.retention_days, 7);
 }

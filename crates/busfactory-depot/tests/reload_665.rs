@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::restart::{config_command, record_intent};
+use busfactory_depot::restart::record_intent;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::fake::FakeBackend;
@@ -80,24 +80,6 @@ fn restart_needs_a_reason_and_reload_takes_none() {
             .action,
         Some(Action::Reload)
     ));
-}
-
-#[test]
-fn the_config_is_read_from_inside_the_container_not_from_this_host() {
-    assert_eq!(
-        config_command(None),
-        [
-            "exec",
-            "depot-coordinator",
-            "sh",
-            "-c",
-            "cat \"${DEPOT_CONFIG:-/depot/config.toml}\""
-        ]
-    );
-    assert_eq!(
-        config_command(Some(std::path::Path::new("/etc/depot.toml"))),
-        ["exec", "depot-coordinator", "cat", "/etc/depot.toml"]
-    );
 }
 
 #[test]
