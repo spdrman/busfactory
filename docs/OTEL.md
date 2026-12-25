@@ -8,6 +8,8 @@ The local trace stays the source of truth and works with nothing else running. E
 
 The trace id is the route run id and span ids are derived from it, so exporting twice gives the same ids. Usage carries `busfactory.usage.<name>`, `.unit`, `.quality` (`reported`, `derived`, `estimated`, `unknown`) and `.source`; an unknown value is sent with no number. Prompt and route revision ids go on the resource (`busfactory.prompt_revision`, `busfactory.route_revision`), never the prompt text. Every string goes through the redactor first.
 
+A live CLI (#800) gets its own rows through `busfactory_trace::otel_cli::to_otlp(journey, route, rows, redactor)`: one `busfactory.route.run` span for the Journey and one `busfactory.cli` span per CLI under it, with the stop, the attempt, the state (`starting`, `idle`, `working`, `waiting`, `ended`), whether a person is needed, the stall label and the last failure as attributes. Tokens keep `busfactory.usage.<name>` with the quality `derived` (they are summed from the CLI's own transcript) and the cost is `busfactory.usage.cost_usd` with the quality `estimated`. A number that is not known is sent with no value and the quality `unknown`, never as a zero. The prompt, the screen and the account are not sent. A CLI that has not ended is marked `busfactory.complete=false`.
+
 `Completeness` says what is thin before you export: unfinished spans (also marked `busfactory.complete=false`), end events with no start, drivers naming a parent that is not in the trace, attempts with no usage.
 
 ## Turning it on
