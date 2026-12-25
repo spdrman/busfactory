@@ -200,6 +200,7 @@ async fn a_scripted_cli_runs_a_prompt_through_a_permission_to_its_end() {
         model: None,
         permission_mode: PermissionMode::default(),
         mcp_config: PathBuf::from("/state/mcp.json"),
+        allowed_tools: Vec::new(),
         cols: 120,
         rows: 40,
     };

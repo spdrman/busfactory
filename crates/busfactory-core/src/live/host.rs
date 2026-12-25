@@ -44,6 +44,7 @@ pub struct CliLaunch {
     pub model: Option<String>,
     pub permission_mode: PermissionMode,
     pub mcp_config: PathBuf,
+    pub allowed_tools: Vec<String>,
     pub cols: u16,
     pub rows: u16,
 }

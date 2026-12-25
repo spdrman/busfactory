@@ -12,6 +12,8 @@ pub mod cli;
 #[cfg(unix)]
 mod descendants;
 pub mod host;
+#[cfg(unix)]
+pub mod pty;
 #[cfg(target_os = "linux")]
 pub mod reaper;
 
