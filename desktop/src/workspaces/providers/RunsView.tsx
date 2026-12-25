@@ -37,14 +37,14 @@ function StartForm({ view, actions }: { view: ControlsDto; actions: RunActions }
         Task
         <textarea rows={3} value={task} onChange={(e) => setTask(e.target.value)} />
       </label>
-      <Control label="Start run" blocked={blocked} busy={actions.busy} onClick={() => actions.start(route.name, task)} />
+      <Control label="Start journey" blocked={blocked} busy={actions.busy} onClick={() => actions.start(route.name, task)} />
     </form>
   );
 }
 
 function RunCard({ run, actions }: { run: ScheduledRunDto; actions: RunActions }) {
   return (
-    <article className="card" aria-label={`Run ${run.route} ${run.id}`}>
+    <article className="card" aria-label={`Journey ${run.route} ${run.id}`}>
       <h3>
         {run.route}: {run.state.replace(/_/g, " ")}
       </h3>
@@ -111,7 +111,7 @@ function RunCard({ run, actions }: { run: ScheduledRunDto; actions: RunActions }
           <tbody>
             {run.decisions.map((d, i) => (
               <tr key={i}>
-                <td>{d.stop ?? "run"}</td>
+                <td>{d.stop ?? "journey"}</td>
                 <td>{d.reason_code}</td>
                 <td>{d.runtime ?? "none"}</td>
                 <td>{d.mode ?? "none"}</td>
@@ -129,8 +129,8 @@ function RunCard({ run, actions }: { run: ScheduledRunDto; actions: RunActions }
 export function RunsView({ view, actions }: { view: ControlsDto; actions: RunActions }) {
   return (
     <>
-      <section aria-label="Start a run">
-        <h2>Start a run</h2>
+      <section aria-label="Start a journey">
+        <h2>Start a journey</h2>
         <StartForm view={view} actions={actions} />
         <ul>
           {view.launches.map((l, i) => (
@@ -141,9 +141,9 @@ export function RunsView({ view, actions }: { view: ControlsDto; actions: RunAct
           ))}
         </ul>
       </section>
-      <section aria-label="Scheduled runs">
-        <h2>Scheduled runs</h2>
-        {view.runs.length === 0 && <p className="muted">No runs yet.</p>}
+      <section aria-label="Scheduled journeys">
+        <h2>Scheduled journeys</h2>
+        {view.runs.length === 0 && <p className="muted">No journeys yet.</p>}
         {view.runs.map((run) => (
           <RunCard key={run.id} run={run} actions={actions} />
         ))}
@@ -154,7 +154,7 @@ export function RunsView({ view, actions }: { view: ControlsDto; actions: RunAct
         <ul>
           {view.worktrees.map((w) => (
             <li key={`${w.session}/${w.run}`}>
-              Session <code>{w.session}</code>, run <code>{w.run}</code>: <span className="muted">{w.review}</span>
+              Session <code>{w.session}</code>, shift <code>{w.run}</code>: <span className="muted">{w.review}</span>
             </li>
           ))}
         </ul>

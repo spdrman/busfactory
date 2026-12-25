@@ -577,11 +577,11 @@ fn run(
     let held = |why: &str| Some(why.to_owned());
     let carry_on = no_cli.map(str::to_owned).or_else(|| {
         if peek.live {
-            return held("a process is working on this run");
+            return held("a process is working on this journey");
         }
         match out.state.as_str() {
-            "completed" | "cancelled" => held("the run is over; start the route again"),
-            "failed" => held("a failed run has no retry command yet; start the route again"),
+            "completed" | "cancelled" => held("the journey is over; start the route again"),
+            "failed" => held("a failed journey has no retry command yet; start the route again"),
             _ => match routes.iter().find(|w| w.name == name) {
                 None => held("its route is not in this project or your user directory"),
                 Some(w) => w.start_blocked.clone(),

@@ -1,7 +1,3 @@
-//! #313: the recordings the Playwright specs replay in place of Tauri's IPC. They are produced here
-//! by the command layer itself (`Host`), and this test fails when the checked in file no longer
-//! matches what the host answers. `BF_RECORD=1 cargo test --test recordings_313` rewrites it.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -9,15 +5,14 @@ use std::time::{Duration, Instant};
 
 use busfactory_bridge::controls::{ControlsDto, Dirs};
 use busfactory_bridge::designer::Designer;
+use busfactory_core::persist::paths::Paths;
 use busfactory_core::route::durable::{Input, Run};
 use busfactory_core::route::sched::Outcome;
 use busfactory_desktop_lib::controls::{Answer, Controls};
 use busfactory_desktop_lib::host::{Host, Source};
 use serde_json::{json, Value};
 
-/// The replay's run name holds the process id.
 const REPLAY: &str = "fixture-07-deleg-0-1";
-/// How many events of `run-live` each stage after the first adds up to.
 const LIVE: [usize; 3] = [8, 18, 29];
 
 fn trace(name: &str) -> String {
@@ -34,7 +29,6 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
-    /// Asks the host and keeps the exchange. `limit` is not part of the key: the replay ignores it.
     fn ask(&mut self, source: Source, command: Value) -> Value {
         let request = json!({ "schema_version": 1, "command": command }).to_string();
         let response: Value = serde_json::from_str(&self.host.answer(source, &request)).unwrap();
@@ -48,8 +42,6 @@ impl Stage<'_> {
         response
     }
 
-    /// Everything the UI can ask about `run`: the graph and events from the start and from every
-    /// cursor it can be holding, and each node's edge and tools. Returns the head cursor.
     fn run(&mut self, source: Source, run: &str, cursors: &[Value]) -> Value {
         let graph = self.ask(source, json!({ "cmd": "graph", "run": run, "after": null }));
         let delta = &graph["reply"]["delta"];
@@ -69,8 +61,6 @@ impl Stage<'_> {
                 json!({ "cmd": "events", "run": run, "after": after }),
             );
         }
-        // The timeline's first window (#311), the text behind an event a spec picks, and the
-        // replay at its end (#314).
         let rows = self.ask(
             source,
             json!({ "cmd": "rows", "run": run, "offset": 0, "limit": 200, "filter": {
@@ -91,7 +81,6 @@ impl Stage<'_> {
             source,
             json!({ "cmd": "replay", "run": run, "at": null, "speed": 1 }),
         );
-        // Where a step back, a step forward and a jump to a piece of evidence land.
         let total = end["reply"]["replay"]["total"].as_u64().unwrap();
         let found = self.ask(source, json!({ "cmd": "diagnose", "run": run }));
         let mut frames = vec![total.saturating_sub(1), total];
@@ -144,7 +133,6 @@ impl Stage<'_> {
     }
 }
 
-/// One stop as the designer sends a new one.
 fn stop(prompt: &str) -> Value {
     json!({
         "origin": null, "id": null, "driver": "general", "prompt": prompt, "model": null,
@@ -161,9 +149,6 @@ fn draft(stops: Vec<Value>, approvals: Value) -> Value {
     })
 }
 
-/// The designer's side of authoring one route: new, name it, edit it, add a stop, write it and
-/// open it again. The requests are the ones the UI sends (`workspaces/route`), so a change to
-/// what it sends shows up as a miss in the spec.
 fn authoring(root: &Path, project: &Path) -> Value {
     let designer = Designer::new(Some(project.to_path_buf()), root.join("config"));
     let mut out = Vec::new();
@@ -198,8 +183,6 @@ fn authoring(root: &Path, project: &Path) -> Value {
     Value::Array(out)
 }
 
-/// The exit gate's route (exit-gate-313.spec.ts): new, name it, write the prompt, hold shell
-/// for a person's yes, write the file.
 fn authoring_held(root: &Path, project: &Path) -> Value {
     let designer = Designer::new(Some(project.to_path_buf()), root.join("config"));
     let mut out = Vec::new();
@@ -229,7 +212,6 @@ fn authoring_held(root: &Path, project: &Path) -> Value {
     Value::Array(out)
 }
 
-/// A journal for the saved route `name`, advanced once, as `busfactory` would leave it.
 fn journal(dirs: &Dirs, name: &str) -> Run {
     let source = fs::read_to_string(
         dirs.project
@@ -250,8 +232,11 @@ fn journal(dirs: &Dirs, name: &str) -> Run {
     )
     .unwrap();
     let mut run = Run::create(&dirs.runs, &plan).unwrap();
-    // The host names each stop's account before it can be started or held.
-    let keys: Vec<String> = run.scheduler().stops().map(|(k, _)| k.to_owned()).collect();
+    let keys: Vec<String> = run
+        .route_scheduler()
+        .stops()
+        .map(|(k, _)| k.to_owned())
+        .collect();
     for stop in keys {
         run.apply(Input::SetAccount {
             stop,
@@ -262,7 +247,9 @@ fn journal(dirs: &Dirs, name: &str) -> Run {
     }
     run.apply(Input::Advance).unwrap();
     fs::write(
-        dirs.runs.join(run.run_id().to_string()).join("input.txt"),
+        dirs.runs
+            .join(run.journey_id().to_string())
+            .join("input.txt"),
         "task",
     )
     .unwrap();
@@ -281,19 +268,15 @@ fn until(controls: &Controls, what: impl Fn(&ControlsDto) -> bool) -> ControlsDt
     }
 }
 
-/// What the Providers workspace is told while a person starts a run, approves its held stop,
-/// starts a second one and cancels it. The command layer is the host's own (`Controls`); the
-/// `busfactory` it starts is a stand-in that only claims the journal this test writes for it.
 fn controlling(root: &Path, project: &Path) -> Value {
-    let dirs = Dirs {
-        extensions: root.join("data/extensions"),
-        policy: root.join("config/extension-policy.toml"),
+    let paths = Paths {
         config: root.join("config"),
-        project: project.to_path_buf(),
-        runs: root.join("state/route-runs"),
-        worktrees: root.join("cache/worktrees"),
+        data: root.join("data"),
+        state: root.join("state"),
+        cache: root.join("cache"),
+        config_override: None,
     };
-    // `claim` names the journal the next start is "running"; `stay` keeps the process alive.
+    let dirs = busfactory_desktop_lib::dirs(&paths, project.to_path_buf());
     let (claim, stay) = (root.join("claim"), root.join("stay"));
     let cli = root.join("busfactory");
     fs::write(
@@ -316,8 +299,7 @@ fn controlling(root: &Path, project: &Path) -> Value {
         views.push(view);
     };
 
-    // Start: the run stops, held for the approval the route asks for.
-    let first = journal(&dirs, "e2e-gate").run_id().to_string();
+    let first = journal(&dirs, "e2e-gate").journey_id().to_string();
     fs::write(&claim, dir(&first)).unwrap();
     controls.start("e2e-gate", "the release").unwrap();
     let held = until(&controls, idle);
@@ -330,7 +312,6 @@ fn controlling(root: &Path, project: &Path) -> Value {
         held,
     );
 
-    // Approve: the stop runs and the run completes.
     let answer = Answer::Approve {
         stop: stop.key.clone(),
         holds: holds.clone(),
@@ -359,9 +340,8 @@ fn controlling(root: &Path, project: &Path) -> Value {
         controls.overview(),
     );
 
-    // A second run, still going. The test holds its journal, as the real process would.
     let mut live = journal(&dirs, "e2e-review");
-    let second = live.run_id().to_string();
+    let second = live.journey_id().to_string();
     fs::write(&claim, dir(&second)).unwrap();
     fs::write(&stay, "").unwrap();
     controls.start("e2e-review", "the diff").unwrap();
@@ -380,7 +360,6 @@ fn controlling(root: &Path, project: &Path) -> Value {
 
     let providers = busfactory_bridge::controls::providers(&dirs);
     let text = json!({ "providers": providers, "views": views, "calls": calls }).to_string();
-    // uuid v7 run ids change every time; the recording keeps fixed ones.
     serde_json::from_str(
         &text
             .replace(&first, "01900000-0000-7000-8000-000000000001")
@@ -399,7 +378,6 @@ fn record(root: &Path) -> Value {
     let prefix = |n: usize| live.split_inclusive('\n').take(n).collect::<String>();
     put("run-delegation", trace("11-foreground.hooks"));
     put("run-denied", trace("09-denied"));
-    // No capture ends in a cancel, so this one is the killed run with its end status reworded.
     put(
         "run-cancelled",
         trace("15-killed-midrun").replace("\"status\":\"interrupted\"", "\"status\":\"cancelled\""),
@@ -415,7 +393,6 @@ fn record(root: &Path) -> Value {
         host: &host,
         out: Vec::new(),
     };
-    // The replay is written by a thread; wait for all of it.
     let all =
         json!({ "schema_version": 1, "command": { "cmd": "graph", "run": real } }).to_string();
     for tries in 0.. {

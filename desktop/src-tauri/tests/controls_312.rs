@@ -1,11 +1,10 @@
-//! #312: what the app can start, with a stand-in `busfactory` that records its arguments.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use busfactory_bridge::controls::{ControlsDto, Dirs};
+use busfactory_core::persist::paths::Paths;
 use busfactory_core::route::durable::{Input, Run};
 use busfactory_core::route::sched::Outcome;
 use busfactory_desktop_lib::controls::{find_cli, Answer, Controls, MAX_TASK_BYTES};
@@ -16,30 +15,28 @@ fn here(p: &str) -> String {
 }
 
 fn dirs(root: &Path) -> Dirs {
-    let d = Dirs {
-        extensions: root.join("data/extensions"),
-        policy: root.join("config/extension-policy.toml"),
+    let paths = Paths {
         config: root.join("config"),
-        project: root.join("project"),
-        runs: root.join("state/route-runs"),
-        worktrees: root.join("cache/worktrees"),
+        data: root.join("data"),
+        state: root.join("state"),
+        cache: root.join("cache"),
+        config_override: None,
     };
+    let d = busfactory_desktop_lib::dirs(&paths, root.join("project"));
     let flows = d.project.join(".busfactory/routes");
     fs::create_dir_all(&flows).unwrap();
     fs::write(flows.join("hand.toml"), SOURCE).unwrap();
     d
 }
 
-const SOURCE: &str = "name = \"hand\"\n[[stop]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\
-                      [[stop]]\nagent = \"search\"\nprompt = \"{{prev.summary}}\"\n";
+const SOURCE: &str = "name = \"hand\"\n[[stop]]\ndriver = \"general\"\nprompt = \"{{input}}\"\n\
+                      [[stop]]\ndriver = \"search\"\nprompt = \"{{prev.summary}}\"\n";
 
 fn script(path: &Path, body: &str) {
     fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A host over `root` whose `busfactory` writes one argument per line to `argv` and then runs
-/// `then`.
 fn host(root: &Path, then: &str) -> (Controls, PathBuf) {
     let cli = root.join("busfactory");
     let argv = root.join("argv");
@@ -69,7 +66,6 @@ fn finished(c: &Controls) -> ControlsDto {
     })
 }
 
-/// A run of `hand` held for the driver_handoff between its two stops, with no process on it.
 fn held(d: &Dirs) -> (String, String, Vec<String>) {
     let wf = busfactory_core::route::Route::parse("hand", SOURCE).unwrap();
     let empty = tempfile::tempdir().unwrap();
@@ -84,7 +80,11 @@ fn held(d: &Dirs) -> (String, String, Vec<String>) {
     )
     .unwrap();
     let mut run = Run::create(&d.runs, &plan).unwrap();
-    let keys: Vec<String> = run.scheduler().stops().map(|(k, _)| k.to_owned()).collect();
+    let keys: Vec<String> = run
+        .route_scheduler()
+        .stops()
+        .map(|(k, _)| k.to_owned())
+        .collect();
     for (key, provider) in keys.iter().zip(["anthropic", "openai"]) {
         run.apply(Input::SetAccount {
             stop: key.clone(),
@@ -102,11 +102,11 @@ fn held(d: &Dirs) -> (String, String, Vec<String>) {
     })
     .unwrap();
     run.apply(Input::Advance).unwrap();
-    let dir = d.runs.join(run.run_id().to_string());
+    let dir = d.runs.join(run.journey_id().to_string());
     fs::write(dir.join("input.txt"), "task").unwrap();
-    let holds = run.scheduler().pending(&keys[1]);
+    let holds = run.route_scheduler().pending(&keys[1]);
     assert!(!holds.is_empty());
-    (run.run_id().to_string(), keys[1].clone(), holds)
+    (run.journey_id().to_string(), keys[1].clone(), holds)
 }
 
 #[test]
@@ -116,9 +116,9 @@ fn the_webview_gets_the_control_commands_by_name_and_no_plugin_312() {
     for name in [
         "allow-provider-overview",
         "allow-provider-probe",
-        "allow-run-cancel",
-        "allow-run-overview",
-        "allow-route-resume",
+        "allow-journey-cancel",
+        "allow-journey-overview",
+        "allow-journey-resume",
         "allow-route-start",
     ] {
         assert!(granted.contains(&json!(name)), "{name}");
@@ -134,7 +134,6 @@ fn the_webview_gets_the_control_commands_by_name_and_no_plugin_312() {
 fn a_start_runs_the_command_with_its_arguments_built_here_312() {
     let tmp = tempfile::tempdir().unwrap();
     let (c, argv) = host(tmp.path(), "exit 0");
-    // A task that looks like flags stays one argument after `--`.
     c.start("hand", "--approve=x; rm -rf /").unwrap();
     finished(&c);
     let project = c.dirs.project.display().to_string();
@@ -235,9 +234,8 @@ fn only_a_run_this_app_is_on_can_be_cancelled_and_cancel_stops_it_312() {
 #[test]
 fn a_new_run_is_matched_to_its_process_by_the_pid_it_wrote_312() {
     let tmp = tempfile::tempdir().unwrap();
-    let runs = tmp.path().join("state/route-runs");
+    let runs = dirs(tmp.path()).runs;
     let id = "01890000-0000-7000-8000-000000000000";
-    // As the scheduled path does: its pid goes into the run's directory.
     let (c, _) = host(
         tmp.path(),
         &format!(

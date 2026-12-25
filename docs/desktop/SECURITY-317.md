@@ -17,11 +17,11 @@ Ten commands, each granted by name. No argument is a path, a program, an argumen
 | `artifact_open` | `runs` or `fixture`, a run id, an event id, `reveal` or `open`, and `confirmed` | Finds the file the `artifact_created` event names, inside that run's directory after resolving links. Reveal runs `open -R` on macOS, or `xdg-open` on the file's folder. Open runs `open`/`xdg-open` on it, only for text, images and PDF judged by extension and first bytes, never an executable |
 | `designer` | one typed request: list, open, check, save, export or import, naming a route by scope and name | Reads route and driver files. Save writes `<scope>/routes/<name>.toml` only over the revision that was checked, refuses what looks like a credential, and refuses to add or change a gate, whatever the request says. Gates already in the file stay. Export writes into `exports/`. Import writes new route **and driver** files from a bundle, never over one, and refuses gates, built-in driver names and drivers with hooks, `done_when`, a permission mode, an account or an initial prompt |
 | `fixture_start` | nothing | Writes the compiled-in capture into the app's cache |
-| `provider_overview`, `run_overview` | nothing | Reads the extension store, routes, run journals and worktree names |
+| `provider_overview`, `journey_overview` | nothing | Reads the extension store, routes, run journals and worktree names |
 | `provider_probe` | an installed extension id | Runs that extension's CLI with `--version` and `--help` through the extension sandbox |
 | `route_start` | a route name from the list, task text up to 32 KiB | Starts `busfactory route run -- <name> <task>`, at most 4 at once |
-| `journey_resume` | a run id, optionally an approval or reconciliation | Checks the answer against the holds on disk, then starts `busfactory route resume` |
-| `execution_cancel` | a run id | SIGTERM to a process this app started, nothing else |
+| `journey_resume` | a journey id, optionally an approval or reconciliation | Checks the answer against the holds on disk, then starts `busfactory route resume` |
+| `journey_cancel` | a journey id | SIGTERM to a process this app started, nothing else |
 
 The designer writes no shell command: a new or changed `gate` is refused in Rust, so one is only
 written by hand or with `busfactory route install <file> --allow gates`
@@ -33,7 +33,7 @@ written by hand or with `busfactory route install <file> --allow gates`
 - save over a route without its `[approvals]`, or with more capabilities, which asks nothing at all;
 - approve a held stop by repeating the holds the overview shows it;
 - import driver definitions, which carry prompts and tool lists;
-- open a artifact by sending `confirmed: true`. In today's UI the Open button sends it directly,
+- open an artifact by sending `confirmed: true`. In today's UI the Open button sends it directly,
   with no second question.
 
 The page loads only the app's own code (below), and that is what stands between a script and all of

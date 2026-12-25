@@ -8,11 +8,11 @@
     "allow-bridge",
     "allow-designer",
     "allow-fixture-start",
+    "allow-journey-cancel",
+    "allow-journey-overview",
+    "allow-journey-resume",
     "allow-provider-overview",
     "allow-provider-probe",
-    "allow-run-cancel",
-    "allow-run-overview",
-    "allow-route-resume",
     "allow-route-start"
   ]
 }

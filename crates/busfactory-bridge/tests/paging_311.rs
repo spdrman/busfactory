@@ -360,7 +360,7 @@ fn the_waterfall_is_the_driver_tree_with_its_tools_and_transfers_311() {
         shape,
         [
             (Driver, 0, "lead"),
-            (DriverHandoff, 1, "driver_handoff to reader"),
+            (DriverHandoff, 1, "driver handoff to reader"),
             (Driver, 1, "reader"),
             (Tool, 2, "Read"),
             (DriverHandoff, 1, "Agent"),

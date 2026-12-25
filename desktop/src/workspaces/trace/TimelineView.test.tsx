@@ -185,7 +185,7 @@ describe("timeline over a long run", () => {
     await waitFor(() => expect(asked[asked.length - 1]).toMatchObject({ cmd: "rows", filter: { search: "Read", kind: "tool_failed", failures: true } }));
   });
 
-  it("opens a artifact only after a yes, by event id", async () => {
+  it("opens an artifact only after a yes, by event id", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(await screen.findByRole("button", { name: "Reveal" }));

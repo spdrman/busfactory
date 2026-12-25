@@ -1,6 +1,3 @@
-//! Providers and runtime controls (#312). Each command takes ids and text only: no program, no
-//! argument vector and no directory comes from the webview.
-
 use busfactory_bridge::controls::{self, ControlsDto, ProbeDto, ProvidersDto};
 
 use crate::controls::{Answer, Controls};
@@ -24,7 +21,7 @@ pub fn journey_cancel(host: tauri::State<'_, Controls>, journey: String) -> Resu
 }
 
 #[tauri::command(async)]
-pub fn run_overview(host: tauri::State<'_, Controls>) -> ControlsDto {
+pub fn journey_overview(host: tauri::State<'_, Controls>) -> ControlsDto {
     host.overview()
 }
 

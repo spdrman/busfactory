@@ -10,7 +10,7 @@ const RUNTIMES = ["busfactory", "cli.claude", "cli.codex", "cli.gemini", "openro
 const MODES = ["busfactory_managed", "native", "native_or_managed"];
 const CAPABILITIES: Capability[] = ["repo_read", "repo_write", "shell", "network", "assign_driver", "network_write", "git_merge", "destructive_tool"];
 const LIMITS: [keyof RouteLimits, string][] = [
-  ["max_driver_shifts", "Most driver runs"],
+  ["max_driver_shifts", "Most driver shifts"],
   ["max_parallel", "Most in parallel"],
   ["max_wall_seconds", "Most seconds"],
 ];

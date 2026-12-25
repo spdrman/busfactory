@@ -167,7 +167,7 @@ impl Controls {
             if l.child.try_wait().ok().flatten().is_none() {
                 running += 1;
                 if resumed.is_some() && self.run_of(l) == resumed {
-                    return Err("this app is already working on that run".to_owned());
+                    return Err("this app is already working on that journey".to_owned());
                 }
             }
         }
@@ -222,13 +222,13 @@ impl Controls {
 
     /// Carries run `id` on, with the person's answer when it is held.
     pub fn resume(&self, id: &str, answer: Option<Answer>) -> Result<(), String> {
-        let id = Uuid::parse_str(id).map_err(|_| "that is not a run id".to_owned())?;
+        let id = Uuid::parse_str(id).map_err(|_| "that is not a journey id".to_owned())?;
         let run = self
             .overview()
             .runs
             .into_iter()
             .find(|r| r.id == id.to_string())
-            .ok_or_else(|| "there is no such run".to_owned())?;
+            .ok_or_else(|| "there is no such journey".to_owned())?;
         let blocked = match answer {
             Some(_) => run.answer_blocked,
             None => run.resume_blocked,
@@ -240,7 +240,7 @@ impl Controls {
             run.stops
                 .iter()
                 .find(|s| s.key == key)
-                .ok_or_else(|| "the run has no such stop".to_owned())
+                .ok_or_else(|| "the journey has no such stop".to_owned())
         };
         let mut args = vec!["resume".to_owned(), id.to_string()];
         match answer {
@@ -272,7 +272,7 @@ impl Controls {
 
     /// Asks the process this app started for run `id` to stop. It records the cancel itself.
     pub fn cancel(&self, id: &str) -> Result<(), String> {
-        let id = Uuid::parse_str(id).map_err(|_| "that is not a run id".to_owned())?;
+        let id = Uuid::parse_str(id).map_err(|_| "that is not a journey id".to_owned())?;
         for l in self.launches().iter_mut() {
             // `try_wait` first: a reaped child's pid may be someone else's by now.
             if l.child.try_wait().ok().flatten().is_none() && self.run_of(l) == Some(id) {
@@ -286,7 +286,7 @@ impl Controls {
                     });
             }
         }
-        Err("this app is not running that run".to_owned())
+        Err("this app is not running that journey".to_owned())
     }
 
     /// Runs the installed extension's CLI with `--version` and `--help` and says what it can do.

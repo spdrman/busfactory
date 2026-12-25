@@ -28,10 +28,10 @@ test("a route is authored, launched, watched, approved, cancelled and reopened",
 
   await nav(page, "Providers").click();
   const providers = region(page, "Providers");
-  const start = providers.getByRole("region", { name: "Start a run" });
+  const start = providers.getByRole("region", { name: "Start a journey" });
   await start.getByRole("combobox", { name: "Route" }).selectOption("e2e-gate");
   await start.getByRole("textbox", { name: "Task" }).fill("the release");
-  await start.getByRole("button", { name: "Start run" }).click();
+  await start.getByRole("button", { name: "Start journey" }).click();
   const first = card(page, "e2e-gate", host.runId(0));
   await expect(first.getByRole("heading")).toContainText("waiting");
   await expect(first).toContainText("let the stop use shell");
@@ -55,7 +55,7 @@ test("a route is authored, launched, watched, approved, cancelled and reopened",
 
   await start.getByRole("combobox", { name: "Route" }).selectOption("e2e-review");
   await start.getByRole("textbox", { name: "Task" }).fill("the diff");
-  await start.getByRole("button", { name: "Start run" }).click();
+  await start.getByRole("button", { name: "Start journey" }).click();
   const second = card(page, "e2e-review", host.runId(1));
   await expect(second).toContainText("running from this app");
   await second.getByRole("button", { name: "Cancel" }).click();

@@ -24,7 +24,7 @@ unknown.
 - **Controls.** Cancel only reaches runs this app started. No deny, no retry, kept worktrees are listed and not reviewed.
 - **Diagnostics.** Suggestions and their evidence are shown. Nothing proposes or applies a diff, or runs a candidate.
 - **Replay and compare.** Provenance and evaluation rows read "missing", because nothing writes those files beside a trace yet.
-- **Retries, artifacts.** The trace records no retry, and nothing produces a artifact event yet.
+- **Retries, artifacts.** The trace records no retry, and nothing produces an artifact event yet.
 - **Policies** are read only.
 
 The full list per feature is in [DEFERRED.md](../DEFERRED.md).

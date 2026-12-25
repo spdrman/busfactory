@@ -89,7 +89,7 @@ export function InspectorView() {
             <dt>duration</dt><dd>{duration(node.started_at, node.ended_at)}</dd>
             <dt>failed tool calls</dt><dd>{node.tools_failed}</dd>
             <dt>attempt</dt><dd>{node.attempt_id}</dd>
-            <dt>route run</dt><dd>{graph?.journey_id ?? "unknown"}</dd>
+            <dt>journey</dt><dd>{graph?.journey_id ?? "unknown"}</dd>
             <dt>delegated by tool use</dt><dd>{node.via_tool_use_id ?? (node.level === null ? "none" : "unavailable")}</dd>
           </dl>
           <Metrics title="Driver metrics" attempt={node.attempt_id} driver={node.driver_id} />
