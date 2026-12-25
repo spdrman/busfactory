@@ -7,6 +7,7 @@ use busfactory_depot_core::journal_disk::{
     rank, shared_with, Ranked, VolumeProbe, PROBE_MOUNT, PROBE_SCRIPT,
 };
 use busfactory_depot_core::outcome::exit;
+use busfactory_depot_core::{DepotError, ErrorCode};
 
 pub const DEFAULT_PROBE_IMAGE: &str = "python:3.13-slim";
 
@@ -104,33 +105,30 @@ pub fn discover_volumes(mounts_text: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn run(
-    config: Option<&Path>,
-    json: bool,
-    volumes: Vec<PathBuf>,
+pub struct Probed {
+    pub body: serde_json::Value,
+    pub lines: Vec<String>,
+    pub any: bool,
+}
+
+pub fn probe(
+    config: &DepotConfig,
+    volumes: Vec<String>,
     image: Option<String>,
     rounds: usize,
     docker: Option<String>,
     iscsi_config: Option<PathBuf>,
-) -> u8 {
-    let config = match DepotConfig::load(discover(config).as_deref()) {
-        Ok(config) => config,
-        Err(e) => {
-            eprintln!("depot: {} [{}]", e.message, e.code.as_str());
-            return exit::VALIDATION;
-        }
-    };
-    let mut volumes: Vec<String> = volumes
-        .iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
+) -> Result<Probed, DepotError> {
+    let mut volumes = volumes;
     if volumes.is_empty() {
         let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
         volumes = discover_volumes(&mounts);
     }
     if volumes.is_empty() {
-        eprintln!("depot: no volumes to probe here; name them with --volume");
-        return exit::VALIDATION;
+        return Err(DepotError::new(
+            ErrorCode::InvalidArgument,
+            "no volumes to probe here; name them with --volume",
+        ));
     }
     let words: Vec<String> = docker
         .as_deref()
@@ -157,37 +155,73 @@ pub fn run(
     let image = image.unwrap_or_else(|| DEFAULT_PROBE_IMAGE.to_string());
     let (probes, failures) = collect(&ask, &image, &volumes, rounds, &iscsi);
     let ranked = rank(&probes);
-    let chosen = recommended(&config, &ranked);
-    if json {
-        let body = serde_json::json!({
-            "volumes": probes,
-            "ranking": ranked.iter().map(|r| &r.why).collect::<Vec<_>>(),
-            "chosen": chosen.map(|r| &r.path),
-            "pinned": config.server.journal_volume,
-            "failures": failures,
-        });
-        println!("{body}");
-    } else {
-        for (i, r) in ranked.iter().enumerate() {
-            println!("{}. {}", i + 1, r.why);
+    let chosen = recommended(config, &ranked);
+    let body = serde_json::json!({
+        "volumes": probes,
+        "ranking": ranked.iter().map(|r| &r.why).collect::<Vec<_>>(),
+        "chosen": chosen.map(|r| &r.path),
+        "pinned": config.server.journal_volume,
+        "failures": failures,
+    });
+    let mut lines: Vec<String> = ranked
+        .iter()
+        .enumerate()
+        .map(|(i, r)| format!("{}. {}", i + 1, r.why))
+        .collect();
+    lines.extend(failures.iter().map(|failure| format!("failed  {failure}")));
+    lines.push(match (chosen, &config.server.journal_volume) {
+        (Some(r), Some(_)) => format!("would use {} (pinned in the config)", r.path),
+        (Some(r), None) => format!("would use {} (fastest and quietest)", r.path),
+        (None, Some(pin)) => format!(
+            "would use {} (pinned in the config, not probed)",
+            pin.display()
+        ),
+        (None, None) => "nothing could be probed".to_string(),
+    });
+    Ok(Probed {
+        body,
+        lines,
+        any: !probes.is_empty(),
+    })
+}
+
+pub fn run(
+    config: Option<&Path>,
+    json: bool,
+    volumes: Vec<PathBuf>,
+    image: Option<String>,
+    rounds: usize,
+    docker: Option<String>,
+    iscsi_config: Option<PathBuf>,
+) -> u8 {
+    let config = match DepotConfig::load(discover(config).as_deref()) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("depot: {} [{}]", e.message, e.code.as_str());
+            return exit::VALIDATION;
         }
-        for failure in &failures {
-            println!("failed  {failure}");
+    };
+    let volumes = volumes
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    match probe(&config, volumes, image, rounds, docker, iscsi_config) {
+        Ok(probed) => {
+            if json {
+                println!("{}", probed.body);
+            } else {
+                probed.lines.iter().for_each(|line| println!("{line}"));
+            }
+            if probed.any {
+                0
+            } else {
+                exit::INFRASTRUCTURE
+            }
         }
-        match (chosen, &config.server.journal_volume) {
-            (Some(r), Some(_)) => println!("would use {} (pinned in the config)", r.path),
-            (Some(r), None) => println!("would use {} (fastest and quietest)", r.path),
-            (None, Some(pin)) => println!(
-                "would use {} (pinned in the config, not probed)",
-                pin.display()
-            ),
-            (None, None) => println!("nothing could be probed"),
+        Err(e) => {
+            eprintln!("depot: {}", e.message);
+            exit::VALIDATION
         }
-    }
-    if probes.is_empty() {
-        exit::INFRASTRUCTURE
-    } else {
-        0
     }
 }
 

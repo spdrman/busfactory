@@ -665,6 +665,10 @@ pub fn run(cli: DepotCli) -> u8 {
         },
         Some(Action::Config(ConfigAction::Set { key, value })) => {
             match set_client_setting(cli.config.as_deref(), &key, &value) {
+                Ok(path) if cli.json => {
+                    println!("{}", serde_json::json!({"key": key, "path": path}));
+                    0
+                }
                 Ok(path) => {
                     println!("{key} is set in {}", path.display());
                     0

@@ -176,6 +176,39 @@ pub fn render(days: u64, tuning: &Tuning) -> String {
     text
 }
 
+pub fn windows(config: &DepotConfig) -> Result<Vec<(u64, Tuning)>, DepotError> {
+    let journal = config.server.state_dir.join("journal.sqlite");
+    let db = Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| {
+            DepotError::new(
+                ErrorCode::InvalidConfig,
+                format!(
+                    "{}: {e} (run tune on the coordinator's host)",
+                    journal.display()
+                ),
+            )
+        })?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    [7u64, 30]
+        .into_iter()
+        .map(|days| {
+            let since = now.saturating_sub(days * DAY_MS);
+            let trips = load_trips(&db, since)?;
+            let outages = load_outages(&db, since)?;
+            Ok((days, tune(&trips, &outages, &knobs(config, &trips))))
+        })
+        .collect()
+}
+
+pub fn windows_json(windows: &[(u64, Tuning)]) -> serde_json::Value {
+    windows
+        .iter()
+        .map(|(days, tuning)| serde_json::json!({"days": days, "tuning": tuning}))
+        .collect()
+}
+
 pub fn run(config: Option<&std::path::Path>, json: bool) -> u8 {
     let loaded = DepotConfig::load(discover(config).as_deref());
     let config = match loaded {
@@ -185,56 +218,26 @@ pub fn run(config: Option<&std::path::Path>, json: bool) -> u8 {
             return exit::VALIDATION;
         }
     };
-    let journal = config.server.state_dir.join("journal.sqlite");
-    let opened = Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| {
-            DepotError::new(
-                ErrorCode::InvalidConfig,
-                format!("{}: {e}", journal.display()),
-            )
-        });
-    let db = match opened {
-        Ok(db) => db,
-        Err(e) => {
-            eprintln!(
-                "depot: {} (run tune on the coordinator's host) [{}]",
-                e.message,
-                e.code.as_str()
-            );
-            return exit::VALIDATION;
+    match windows(&config) {
+        Ok(windows) if json => {
+            println!("{}", windows_json(&windows));
+            0
         }
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
-    let mut windows = Vec::new();
-    for days in [7u64, 30] {
-        let since = now.saturating_sub(days * DAY_MS);
-        let loaded = load_trips(&db, since).and_then(|trips| {
-            let outages = load_outages(&db, since)?;
-            let tuning = tune(&trips, &outages, &knobs(&config, &trips));
-            Ok(tuning)
-        });
-        match loaded {
-            Ok(tuning) => windows.push((days, tuning)),
-            Err(e) => {
-                eprintln!("depot: {} [{}]", e.message, e.code.as_str());
-                return exit::INFRASTRUCTURE;
+        Ok(windows) => {
+            for (days, tuning) in &windows {
+                print!("{}", render(*days, tuning));
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("depot: {} [{}]", e.message, e.code.as_str());
+            if e.code == ErrorCode::InvalidConfig {
+                exit::VALIDATION
+            } else {
+                exit::INFRASTRUCTURE
             }
         }
     }
-    if json {
-        let body: Vec<_> = windows
-            .iter()
-            .map(|(days, tuning)| serde_json::json!({"days": days, "tuning": tuning}))
-            .collect();
-        println!("{}", serde_json::Value::from(body));
-    } else {
-        for (days, tuning) in &windows {
-            print!("{}", render(*days, tuning));
-        }
-    }
-    0
 }
 
 #[cfg(test)]

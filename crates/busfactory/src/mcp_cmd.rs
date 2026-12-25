@@ -242,7 +242,13 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             .map_err(BusfactoryError::Usage)?;
             server = server.with_setup(Arc::new(setup));
         }
-        server = server.with_depot(depot).with_host_shell(shell);
+        server = server
+            .with_depot(depot)
+            .with_host_shell(shell)
+            .with_depot_admin(Arc::new(busfactory_depot::mcp_admin::Admin {
+                config: g.config.clone(),
+                coordinator: args.coordinator.clone(),
+            }));
     }
     if let Some(why) = depot_off {
         server = server.with_depot_off(why);

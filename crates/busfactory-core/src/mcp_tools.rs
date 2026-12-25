@@ -98,6 +98,19 @@ pub enum ToolId {
     ExtensionVerify,
     ExtensionUpdate,
     ExtensionRemove,
+    DepotReload,
+    DepotRestart,
+    DepotAudit,
+    DepotReport,
+    DepotTune,
+    DepotStateMove,
+    DepotConfigSet,
+    DepotBackupStatus,
+    DepotBackupDrill,
+    DepotBackupRestore,
+    DepotFailover,
+    DepotLabHost,
+    DepotDiskProbe,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -154,7 +167,7 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
     }
 }
 
-pub static TABLE: [Row; 96] = [
+pub static TABLE: [Row; 109] = [
     row(ToolId::RouteList, "route_list", Needs::Always),
     row(ToolId::RouteGet, "route_get", Needs::Always),
     row(ToolId::RouteExplain, "route_explain", Needs::Always),
@@ -525,6 +538,82 @@ pub static TABLE: [Row; 96] = [
         ToolId::ExtensionRemove,
         "extension_remove",
         Needs::Cap("tools"),
+    ),
+    row(
+        ToolId::DepotReload,
+        "depot_reload",
+        Needs::HostsCap("depot-control"),
+    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotRestart,
+            "depot_restart",
+            Needs::HostsCap("depot-control"),
+        )
+    },
+    row(
+        ToolId::DepotAudit,
+        "depot_audit",
+        Needs::HostsCap("depot-control"),
+    ),
+    row(ToolId::DepotReport, "depot_report", Needs::Hosts),
+    row(
+        ToolId::DepotTune,
+        "depot_tune",
+        Needs::HostsCap("depot-control"),
+    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotStateMove,
+            "depot_state_move",
+            Needs::HostsCap("depot-control"),
+        )
+    },
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotConfigSet,
+            "depot_config_set",
+            Needs::HostsCap("depot-control"),
+        )
+    },
+    row(
+        ToolId::DepotBackupStatus,
+        "depot_backup_status",
+        Needs::HostsCap("depot-control"),
+    ),
+    row(
+        ToolId::DepotBackupDrill,
+        "depot_backup_drill",
+        Needs::HostsCap("depot-control"),
+    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotBackupRestore,
+            "depot_backup_restore",
+            Needs::HostsCap("depot-control"),
+        )
+    },
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotFailover,
+            "depot_failover",
+            Needs::HostsCap("depot-control"),
+        )
+    },
+    row(
+        ToolId::DepotLabHost,
+        "depot_lab_host",
+        Needs::HostsCap("depot-control"),
+    ),
+    row(
+        ToolId::DepotDiskProbe,
+        "depot_disk_probe",
+        Needs::HostsCap("depot-control"),
     ),
 ];
 
