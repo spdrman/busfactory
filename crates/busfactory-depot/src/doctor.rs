@@ -607,6 +607,7 @@ pub async fn fix_bus(
                     &crate::roster::BusChange {
                         standing: crate::roster::Standing::In,
                         why,
+                        now: false,
                     },
                 )
                 .await?;
@@ -630,6 +631,7 @@ pub async fn fix_bus(
             let change = crate::roster::BusChange {
                 standing: crate::roster::Standing::In,
                 why,
+                now: false,
             };
             client.set_bus(bus, &change).await?;
             (

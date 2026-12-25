@@ -136,6 +136,7 @@ async fn take_out(rig: &Rig, host: &str) {
     let change = busfactory_depot::roster::BusChange {
         standing: busfactory_depot::roster::Standing::Out,
         why: "test".into(),
+        now: false,
     };
     rig.coordinator
         .set_bus(&operator, host, &change)
@@ -153,6 +154,7 @@ async fn adding_a_control_bus_to_the_roster_is_refused_by_role_and_by_hosting_th
     let add = busfactory_depot::roster::BusChange {
         standing: busfactory_depot::roster::Standing::In,
         why: "test".into(),
+        now: false,
     };
     let mut hosting = bus("HIGARA", Availability::Ready, &[]);
     hosting.hosts_coordinator = true;

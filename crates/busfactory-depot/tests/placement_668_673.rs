@@ -306,6 +306,7 @@ async fn a_bus_removed_on_purpose_does_not_keep_a_big_passenger_waiting() {
     let out = BusChange {
         standing: Standing::Out,
         why: "test".into(),
+        now: false,
     };
     fleet
         .coordinator

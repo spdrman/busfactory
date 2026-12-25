@@ -413,8 +413,8 @@ impl Api {
             (&Method::POST, ["v1", "buses", name]) => {
                 let change: crate::roster::BusChange =
                     read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                c.set_bus(&who, name, &change).await?;
-                Ok(bytes(Bytes::new()))
+                let riding = c.set_bus(&who, name, &change).await?;
+                ok(&serde_json::json!({ "riding": riding }))
             }
             (&Method::POST, ["v1", "buses", name, "role"]) => {
                 let change: crate::roster::RoleChange =

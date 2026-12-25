@@ -54,6 +54,7 @@ async fn a_bus_change_by_the_client_shows_in_the_roster_read_back_669() {
         &BusChange {
             standing: Standing::Out,
             why: "retired".into(),
+            now: false,
         },
     )
     .await

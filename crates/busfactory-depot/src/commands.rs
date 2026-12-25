@@ -138,6 +138,7 @@ fn change_bus(
     name: &str,
     standing: crate::roster::Standing,
     why: &str,
+    now: bool,
     config_path: Option<&Path>,
     json: bool,
 ) -> u8 {
@@ -151,8 +152,9 @@ fn change_bus(
         let change = crate::roster::BusChange {
             standing,
             why: why.to_owned(),
+            now,
         };
-        runtime.block_on(async {
+        let riding = runtime.block_on(async {
             HttpClient::connect_following(&config)
                 .await?
                 .set_bus(name, &change)
@@ -162,11 +164,15 @@ fn change_bus(
             (Some(file), Standing::Out) => crate::buses::remove_from_config(file, name),
             _ => Ok(false),
         }
+        .map(|listed| (listed, riding))
     });
     match done {
-        Ok(listed) => {
+        Ok((listed, riding)) => {
             let said = match standing {
                 Standing::In => format!("{name} is in the fleet: its label is on and the roster says in"),
+                Standing::Maintenance if riding > 0 => format!(
+                    "{name} is draining: it takes no new passengers, {riding} still riding; its label comes off when the last one is done, busfactory depot yard maintain {name} --now stops them at once"
+                ),
                 Standing::Maintenance => format!(
                     "{name} is in maintenance: its label is off and the roster keeps it; busfactory depot bus check-in {name} brings it back"
                 ),
@@ -177,7 +183,7 @@ fn change_bus(
             };
             if json {
                 say_json(
-                    &serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed }),
+                    &serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed, "riding": riding }),
                 );
             } else {
                 say(&said);
@@ -337,19 +343,21 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
     if let Action::Bus(_) | Action::Yard(_) = &action {
         use crate::cli::{BusAction, YardAction};
         use crate::roster::Standing;
-        let (name, standing, why) = match &action {
+        let (name, standing, why, now) = match &action {
             Action::Bus(BusAction::Role {
                 name,
                 role,
                 why,
                 lease,
             }) => return change_role(name, *role, why, lease.as_deref(), config, json),
-            Action::Bus(BusAction::CheckIn { name, why }) => (name, Standing::In, why),
-            Action::Bus(BusAction::CheckOut { name, why }) => (name, Standing::Out, why),
-            Action::Yard(YardAction::Maintain { name, why }) => (name, Standing::Maintenance, why),
+            Action::Bus(BusAction::CheckIn { name, why }) => (name, Standing::In, why, &false),
+            Action::Bus(BusAction::CheckOut { name, why }) => (name, Standing::Out, why, &false),
+            Action::Yard(YardAction::Maintain { name, why, now }) => {
+                (name, Standing::Maintenance, why, now)
+            }
             _ => unreachable!(),
         };
-        return change_bus(name, standing, why, config, json);
+        return change_bus(name, standing, why, *now, config, json);
     }
     if let Action::Audit { since } = &action {
         return show_audit(since, config, coordinator, json);

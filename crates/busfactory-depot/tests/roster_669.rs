@@ -43,8 +43,11 @@ fn bus_check_in_and_yard_maintain_are_depot_actions_with_a_name_and_a_reason() {
     let cli = DepotCli::try_parse_from(["depot", "yard", "maintain", "MARS", "--why", "disk swap"])
         .unwrap();
     match cli.action {
-        Some(Action::Yard(YardAction::Maintain { name, why })) => {
-            assert_eq!((name.as_str(), why.as_str()), ("MARS", "disk swap"))
+        Some(Action::Yard(YardAction::Maintain { name, why, now })) => {
+            assert_eq!(
+                (name.as_str(), why.as_str(), now),
+                ("MARS", "disk swap", false)
+            )
         }
         other => panic!("{other:?}"),
     }
@@ -211,6 +214,7 @@ async fn put(rig: &Rig, host: &str, standing: Standing) {
             &BusChange {
                 standing,
                 why: "test".into(),
+                now: false,
             },
         )
         .await
@@ -359,6 +363,7 @@ async fn a_bus_change_writes_the_roster_the_audit_under_the_operator_and_the_lab
     let change = |standing| BusChange {
         standing,
         why: "disk swap".into(),
+        now: false,
     };
     rig.coordinator
         .set_bus(&operator(), "HIGARA", &change(Standing::Maintenance))
@@ -398,6 +403,7 @@ async fn only_an_operator_changes_a_bus_and_the_name_must_be_a_host_name() {
     let change = BusChange {
         standing: Standing::Out,
         why: "x".into(),
+        now: false,
     };
     let guest = Principal {
         name: "alice".into(),
@@ -532,6 +538,7 @@ async fn a_control_bus_cannot_be_added_back_until_it_is_made_a_bus() {
     let add = BusChange {
         standing: Standing::In,
         why: "x".into(),
+        now: false,
     };
     assert!(rig
         .coordinator
