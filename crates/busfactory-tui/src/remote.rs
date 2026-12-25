@@ -1120,22 +1120,23 @@ fn attached<G: Graph>(
             status,
             summary,
             usage,
-        } => match {
+        } => {
             ui.attach.report_usage(client, token, usage, now).ok();
-            ui.attach.step_result(client, token, status, summary, now)
-        } {
-            Ok(out) => {
-                let line = format!(
-                    "attached ({client}): step {} {}: {}",
-                    out["token"].as_str().unwrap_or(""),
-                    out["state"].as_str().unwrap_or(""),
-                    short(summary, 200)
-                );
-                note_row(app, step, client, line)?;
-                Ok(out)
+            let result = ui.attach.step_result(client, token, status, summary, now);
+            match result {
+                Ok(out) => {
+                    let line = format!(
+                        "attached ({client}): step {} {}: {}",
+                        out["token"].as_str().unwrap_or(""),
+                        out["state"].as_str().unwrap_or(""),
+                        short(summary, 200)
+                    );
+                    note_row(app, step, client, line)?;
+                    Ok(out)
+                }
+                Err(why) => Err(why),
             }
-            Err(why) => Err(why),
-        },
+        }
         Ask::StepAck { token, usage } => match ui.attach.step_ack(client, token, now) {
             Ok(out) => {
                 if out["interrupt"] != true {

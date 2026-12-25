@@ -250,7 +250,7 @@ fn the_manual_attempt_ceiling_is_fifty() {
 }
 
 impl Pool {
-    async fn run_past_its_execution_timeout(&self, job: JobId) {
+    async fn run_past_its_execution_timeout(&self, _job: JobId) {
         self.tick().await;
         self.tick().await;
         self.wait_out(601_000).await;

@@ -22,6 +22,18 @@ pub const LABEL_JOB: &str = "depot.job";
 pub const LABEL_ATTEMPT: &str = "depot.attempt";
 pub const GPU_RESOURCE: &str = "NVIDIA-GPU";
 
+pub fn looks_like_another_coordinator<'a>(
+    label_keys: impl IntoIterator<Item = &'a str>,
+    secret_targets: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    label_keys
+        .into_iter()
+        .any(|key| key.ends_with(".managed") && key != LABEL_MANAGED)
+        && secret_targets
+            .into_iter()
+            .any(|target| target.ends_with("-token"))
+}
+
 /// Swarm stops service names at 63 characters; this is what is left for the pool name next to
 /// `depot-`, a 32 digit job id and `-a999`.
 pub const MAX_POOL_NAME: usize = 19;
@@ -224,6 +236,10 @@ pub trait Backend: Send + Sync {
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError>;
 
     async fn snapshot(&self) -> Result<FleetObservation, BackendError>;
+
+    async fn other_coordinator_services(&self) -> Result<Vec<String>, BackendError> {
+        Ok(Vec::new())
+    }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError>;
 

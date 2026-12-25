@@ -18,7 +18,7 @@ fn alice() -> Principal {
 }
 
 struct Pool {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
@@ -46,7 +46,7 @@ fn pool() -> Pool {
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
     Pool {
-        dir,
+        _dir: dir,
         backend,
         coordinator,
     }

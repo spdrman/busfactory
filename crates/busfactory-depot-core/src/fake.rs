@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::backend::{
-    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
+    looks_like_another_coordinator, Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
     ServiceSpec, FleetObservation, TaskState,
 };
 use crate::clock::{Clock, FakeClock};
@@ -42,6 +42,7 @@ struct State {
     halted: Vec<String>,
     resumers: Vec<std::task::Waker>,
     doubtful: BTreeMap<String, Vec<String>>,
+    foreign: Vec<(String, Vec<String>, Vec<String>)>,
 }
 
 struct Service {
@@ -183,6 +184,14 @@ impl FakeBackend {
             ));
         }
         Ok(state)
+    }
+
+    pub fn add_foreign_service(&self, name: &str, label_keys: &[&str], secret_targets: &[&str]) {
+        self.lock().foreign.push((
+            name.into(),
+            label_keys.iter().map(|k| k.to_string()).collect(),
+            secret_targets.iter().map(|t| t.to_string()).collect(),
+        ));
     }
 
     pub fn add_worker(&self, id: &str, total: ResourceRequest) {
@@ -446,6 +455,21 @@ impl Backend for FakeBackend {
         self.stall().await;
         let state = self.up()?;
         Ok(self.workers_of(&state))
+    }
+
+    async fn other_coordinator_services(&self) -> Result<Vec<String>, BackendError> {
+        Ok(self
+            .up()?
+            .foreign
+            .iter()
+            .filter(|(_, labels, targets)| {
+                looks_like_another_coordinator(
+                    labels.iter().map(String::as_str),
+                    targets.iter().map(String::as_str),
+                )
+            })
+            .map(|(name, _, _)| name.clone())
+            .collect())
     }
 
     async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
