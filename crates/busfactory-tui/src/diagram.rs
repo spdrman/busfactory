@@ -708,7 +708,7 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
         } else {
             row.len() as i32
         };
-        let most = if slots == 1 { 56 } else { 40 };
+        let most = if slots == 1 { 56 } else { 44 };
         let w = ((inner_w - (slots - 1) * 2) / slots).min(most);
         let total = slots * w + (slots - 1) * 2;
         let left = i32::from(GUTTER) + (inner_w - total) / 2;

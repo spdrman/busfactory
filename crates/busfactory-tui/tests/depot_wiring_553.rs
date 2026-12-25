@@ -97,5 +97,5 @@ fn j553_the_log_row_for_a_register_is_tagged_depot() {
     )
     .unwrap();
     let log = out["log"].to_string();
-    assert!(log.contains("depot: registered passenger"), "{log}");
+    assert!(log.contains("depot: registered ticket"), "{log}");
 }
