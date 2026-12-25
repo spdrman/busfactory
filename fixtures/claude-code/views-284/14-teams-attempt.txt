@@ -41,14 +41,14 @@ timeline (sequence, observed by busfactory, reported by the vendor, kind, level,
 #12 2026-11-14T21:21:28.538Z 2026-11-14T21:21:28.538Z message_chunk observed cli_stream driver=ade48dcb641796c9f role=assistant
 #13 2026-11-14T21:21:28.586Z 2026-11-14T21:21:28.586Z driver_stopped observed cli_stream driver=ade48dcb641796c9f status=completed
 #14 2026-11-14T21:21:28.587Z - driver_stopped observed cli_stream driver=ade48dcb641796c9f status=completed corroborates
-#15 2026-11-14T21:21:28.587Z - usage_reported observed cli_stream driver=ade48dcb641796c9f scope=agent
+#15 2026-11-14T21:21:28.587Z - usage_reported observed cli_stream driver=ade48dcb641796c9f scope=driver
 #16 2026-11-14T21:21:28.598Z 2026-11-14T21:21:28.597Z driver_stopped observed cli_stream driver=ade48dcb641796c9f tool_use=toolu_01BqRuN8g5vzwuxF5f443Lgk status=completed corroborates
 #17 2026-11-14T21:21:28.819Z 2026-11-14T21:21:28.812Z tool_started observed cli_stream driver=a391cce54df4a1000 tool_use=toolu_01XjAVV3tU2k7XVja1gaqApd tool=Read
 #18 2026-11-14T21:21:28.858Z 2026-11-14T21:21:28.856Z tool_completed observed cli_stream driver=a391cce54df4a1000 tool_use=toolu_01XjAVV3tU2k7XVja1gaqApd
 #19 2026-11-14T21:21:29.486Z 2026-11-14T21:21:29.485Z message_chunk observed cli_stream driver=a391cce54df4a1000 role=assistant
 #20 2026-11-14T21:21:29.512Z 2026-11-14T21:21:29.512Z driver_stopped observed cli_stream driver=a391cce54df4a1000 status=completed
 #21 2026-11-14T21:21:29.512Z - driver_stopped observed cli_stream driver=a391cce54df4a1000 status=completed corroborates
-#22 2026-11-14T21:21:29.512Z - usage_reported observed cli_stream driver=a391cce54df4a1000 scope=agent
+#22 2026-11-14T21:21:29.512Z - usage_reported observed cli_stream driver=a391cce54df4a1000 scope=driver
 #23 2026-11-14T21:21:29.523Z 2026-11-14T21:21:29.522Z driver_stopped observed cli_stream driver=a391cce54df4a1000 tool_use=toolu_01Bx2LPCJdUVa2FehFuCBVpy status=completed corroborates
 #24 2026-11-14T21:21:30.274Z 2026-11-14T21:21:30.272Z message_chunk observed cli_stream driver=bc9a5a7b-f4e2-45ed-be44-db448b78d6aa role=assistant
 #25 2026-11-14T21:21:30.301Z - usage_reported observed cli_stream driver=bc9a5a7b-f4e2-45ed-be44-db448b78d6aa scope=attempt

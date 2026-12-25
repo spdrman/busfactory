@@ -488,7 +488,7 @@ impl Run {
                 for e in &mine {
                     if e.kind == EventKind::UsageReported
                         && e.corroborates.is_none()
-                        && e.data["scope"] == "agent"
+                        && e.data["scope"] == "driver"
                     {
                         let more: Vec<Metric> =
                             serde_json::from_value(e.data["metrics"].clone()).unwrap_or_default();

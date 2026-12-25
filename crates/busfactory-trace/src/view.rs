@@ -1483,7 +1483,7 @@ pub fn inspect(rec: &Recorded, node: &str) -> Option<String> {
             .filter(|e| {
                 e.kind == EventKind::UsageReported
                     && e.corroborates.is_none()
-                    && e.data["scope"] == "agent"
+                    && e.data["scope"] == "driver"
             })
             .collect();
         if usage.is_empty() {

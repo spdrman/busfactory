@@ -858,7 +858,7 @@ fn fuzz_32000_traces_through_every_view() {
                         e.parent_attempt_id = Some(Uuid::from_u128(rng.below(3) as u128));
                     }
                     if rng.below(4) == 0 {
-                        e.data = json!({ "role": pool[rng.below(pool.len())], "status": pool[rng.below(pool.len())], "reason": "permission_denied", "scope": "agent", "metrics": [{ "name": pool[rng.below(pool.len())], "value": null, "unit": "u", "quality": "unknown", "source": "s" }] });
+                        e.data = json!({ "role": pool[rng.below(pool.len())], "status": pool[rng.below(pool.len())], "reason": "permission_denied", "scope": "driver", "metrics": [{ "name": pool[rng.below(pool.len())], "value": null, "unit": "u", "quality": "unknown", "source": "s" }] });
                     }
                     if rng.below(6) == 0 {
                         e.payload_ref = Some(format!(

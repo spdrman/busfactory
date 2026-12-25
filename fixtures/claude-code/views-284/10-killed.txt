@@ -48,10 +48,10 @@ timeline (sequence, observed by busfactory, reported by the vendor, kind, level,
 #17 2026-11-14T21:19:17.931Z 2026-11-14T21:19:17.932Z message_chunk observed cli_stream driver=ac73a71c36fbd576c role=assistant
 #18 2026-11-14T21:19:17.961Z 2026-11-14T21:19:17.961Z driver_stopped observed cli_stream driver=ad00e31ccc8b7ed63 status=completed corroborates
 #19 2026-11-14T21:19:17.961Z - driver_stopped observed cli_stream driver=ad00e31ccc8b7ed63 status=completed corroborates
-#20 2026-11-14T21:19:17.961Z - usage_reported observed cli_stream driver=ad00e31ccc8b7ed63 scope=agent
+#20 2026-11-14T21:19:17.961Z - usage_reported observed cli_stream driver=ad00e31ccc8b7ed63 scope=driver
 #21 2026-11-14T21:19:17.974Z 2026-11-14T21:19:17.975Z driver_stopped observed cli_stream driver=ac73a71c36fbd576c status=completed corroborates
 #22 2026-11-14T21:19:17.974Z - driver_stopped observed cli_stream driver=ac73a71c36fbd576c status=completed corroborates
-#23 2026-11-14T21:19:17.974Z - usage_reported observed cli_stream driver=ac73a71c36fbd576c scope=agent
+#23 2026-11-14T21:19:17.974Z - usage_reported observed cli_stream driver=ac73a71c36fbd576c scope=driver
 #24 2026-11-14T21:19:18.054Z - usage_reported observed cli_stream driver=213096be-224b-4ec4-a7b6-7ed0ce963984 scope=attempt
 #25 2026-11-14T21:19:18.054Z - usage_reported observed cli_stream driver=213096be-224b-4ec4-a7b6-7ed0ce963984 scope=attempt
 #26 2026-11-14T21:19:18.506Z - gap_detected unavailable cli_stream driver=- reason=stream_truncated

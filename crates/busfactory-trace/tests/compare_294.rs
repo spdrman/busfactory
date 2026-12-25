@@ -237,7 +237,7 @@ fn build(seed: u128, s: &Shape) -> Built {
         Some("lead"),
         None,
         s.wall_ms - 2,
-        json!({ "scope": "agent", "metrics": metrics }),
+        json!({ "scope": "driver", "metrics": metrics }),
         &none,
     );
     add(

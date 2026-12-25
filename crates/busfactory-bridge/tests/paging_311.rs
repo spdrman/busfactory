@@ -94,7 +94,7 @@ fn small() -> Vec<TraceEvent> {
             on(
                 "reader",
                 "",
-                json!({ "scope": "agent", "metrics": [
+                json!({ "scope": "driver", "metrics": [
                 { "name": "total_tokens", "value": 2315.0, "unit": "tokens", "quality": "reported", "source": "task_notification.usage" }
             ] }),
             ),

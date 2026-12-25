@@ -45,10 +45,10 @@ timeline (sequence, observed by busfactory, reported by the vendor, kind, level,
 #16 2026-11-14T21:18:46.797Z 2026-11-14T21:18:46.797Z message_chunk observed cli_stream driver=afece359be7524b1b role=assistant
 #17 2026-11-14T21:18:46.822Z 2026-11-14T21:18:46.822Z driver_stopped observed cli_stream driver=a1c7aad2f3553f7f5 status=completed corroborates
 #18 2026-11-14T21:18:46.822Z - driver_stopped observed cli_stream driver=a1c7aad2f3553f7f5 status=completed corroborates
-#19 2026-11-14T21:18:46.822Z - usage_reported observed cli_stream driver=a1c7aad2f3553f7f5 scope=agent
+#19 2026-11-14T21:18:46.822Z - usage_reported observed cli_stream driver=a1c7aad2f3553f7f5 scope=driver
 #20 2026-11-14T21:18:46.823Z 2026-11-14T21:18:46.824Z driver_stopped observed cli_stream driver=afece359be7524b1b status=completed corroborates
 #21 2026-11-14T21:18:46.823Z - driver_stopped observed cli_stream driver=afece359be7524b1b status=completed corroborates
-#22 2026-11-14T21:18:46.823Z - usage_reported observed cli_stream driver=afece359be7524b1b scope=agent
+#22 2026-11-14T21:18:46.823Z - usage_reported observed cli_stream driver=afece359be7524b1b scope=driver
 #23 2026-11-14T21:18:46.873Z - usage_reported observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba scope=attempt
 #24 2026-11-14T21:18:46.873Z - usage_reported observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba scope=attempt
 #25 2026-11-14T21:18:47.383Z 2026-11-14T21:18:47.383Z message_chunk observed cli_stream driver=ad2fb91a-964e-4b20-811b-f4dca1e293ba role=assistant

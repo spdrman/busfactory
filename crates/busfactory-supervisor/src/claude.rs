@@ -601,7 +601,7 @@ impl Normalizer {
                     );
                     u.driver_id = Some(child.clone());
                     u.data = json!({
-                        "scope": "agent",
+                        "scope": "driver",
                         "cumulative": false,
                         "metrics": [
                             reported(&usage["total_tokens"], "total_tokens", "tokens", "task_notification.usage"),

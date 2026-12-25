@@ -334,7 +334,7 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
         NodeKind::Driver => {
             let ms: Vec<Metric> = live(&mine, EventKind::UsageReported)
                 .iter()
-                .filter(|e| e.data["scope"] == "agent")
+                .filter(|e| e.data["scope"] == "driver")
                 .flat_map(|e| {
                     serde_json::from_value::<Vec<Metric>>(e.data["metrics"].clone())
                         .unwrap_or_default()
