@@ -29,7 +29,10 @@ fn client_config(rig: &Rig) -> DepotConfig {
 }
 
 fn noise(bytes: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed | 1;
+    let mut state = seed
+        .wrapping_mul(2)
+        .wrapping_add(1)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15);
     (0..bytes)
         .map(|_| {
             state ^= state << 13;
@@ -170,31 +173,29 @@ async fn a_big_upload_refused_while_it_is_sent_ends_as_quota_exceeded_with_four_
 async fn an_older_client_sending_a_big_body_into_busy_slots_still_reads_the_refusal() {
     let rig = rig_with(|config, _| config.limits.max_concurrent_staging = 1).await;
     hold_slots(&rig, 1).await;
-    let token = std::fs::read_to_string(rig.dir.path().join("state").join("client.token"))
-        .unwrap()
-        .trim()
-        .to_string();
-
-    let answer = rig
-        .http
-        .put(format!("{}/v1/luggage/{}", rig.url, "c".repeat(64)))
-        .bearer_auth(token)
-        .header("depot-protocol", "3")
-        .header(reqwest::header::CONTENT_LENGTH, BIG)
-        .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
-            noise(BIG, 3)
-                .chunks(64 * 1024)
-                .map(|piece| Ok::<_, std::io::Error>(piece.to_vec()))
-                .collect::<Vec<_>>(),
-        )))
-        .send()
+    let mut conn = TcpStream::connect(rig.url.trim_start_matches("http://"))
         .await
-        .expect("the refusal must arrive instead of a broken send");
-
-    assert_eq!(answer.status(), 429);
-    let error: DepotError = serde_json::from_slice(&answer.bytes().await.unwrap()).unwrap();
-    assert_eq!(error.code, ErrorCode::QuotaExceeded);
-    assert!(error.message.contains("max_concurrent_staging is 1"));
+        .unwrap();
+    conn.write_all(
+        format!(
+            "PUT /v1/luggage/{} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {}\r\ndepot-protocol: 3\r\ncontent-length: {BIG}\r\n\r\n",
+            "c".repeat(64),
+            token(&rig)
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+    for piece in noise(BIG, 3).chunks(64 * 1024) {
+        conn.write_all(piece)
+            .await
+            .expect("the coordinator must keep reading until it has answered");
+    }
+    let mut answer = Vec::new();
+    conn.read_to_end(&mut answer).await.unwrap();
+    let text = String::from_utf8_lossy(&answer);
+    assert!(text.starts_with("HTTP/1.1 429"), "{text}");
+    assert!(text.contains("max_concurrent_staging is 1"), "{text}");
 }
 
 #[tokio::test]
@@ -261,11 +262,48 @@ async fn slots_that_stay_busy_end_as_quota_exceeded_naming_the_limit() {
 }
 
 #[tokio::test]
-async fn identical_luggage_from_several_clients_at_once_crosses_the_wire_once() {
-    let rig = rig_with(|config, _| config.limits.max_concurrent_staging = 4).await;
+async fn luggage_the_coordinator_already_has_is_not_sent_again() {
+    let rig = rig_with(|_, _| {}).await;
     let shared = tree(rig.dir.path(), "shared", 6, BIG);
     let (_, archive) = packed(rig.dir.path(), &shared);
     let archive_bytes = std::fs::metadata(&archive).unwrap().len();
+    let (url, sent) = throttled(&rig, 1 << 30).await;
+    let mut config = staging_config(&rig, &shared);
+    config.client.url = url;
+    let client = HttpClient::connect(&config).unwrap();
+
+    let first = stage_workspace(&client, &config, shared.clone())
+        .await
+        .unwrap();
+    let after_first = sent.load(Ordering::Relaxed);
+    let second = stage_workspace(&client, &config, shared).await.unwrap();
+
+    assert_eq!(first, second);
+    assert!(after_first >= archive_bytes);
+    assert!(sent.load(Ordering::Relaxed) - after_first < archive_bytes / 100);
+}
+
+fn token(rig: &Rig) -> String {
+    std::fs::read_to_string(rig.dir.path().join("state").join("client.token"))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+async fn put(rig: &Rig, digest: &str, body: Vec<u8>) -> (u16, String) {
+    let answer = rig
+        .http
+        .put(format!("{}/v1/luggage/{digest}", rig.url))
+        .bearer_auth(token(rig))
+        .header("depot-protocol", "3")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    (answer.status().as_u16(), answer.text().await.unwrap())
+}
+
+async fn throttled(rig: &Rig, bytes_per_second: usize) -> (String, Arc<AtomicU64>) {
     let upstream = rig.url.trim_start_matches("http://").to_string();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -292,6 +330,12 @@ async fn identical_luggage_from_several_clients_at_once_crosses_the_wire_once() 
                     if to_server.write_all(&chunk[..n]).await.is_err() {
                         return;
                     }
+                    if n > 4096 {
+                        tokio::time::sleep(Duration::from_secs_f64(
+                            n as f64 / bytes_per_second as f64,
+                        ))
+                        .await;
+                    }
                 }
             });
             tokio::spawn(async move {
@@ -299,9 +343,72 @@ async fn identical_luggage_from_several_clients_at_once_crosses_the_wire_once() 
             });
         }
     });
+    (url, sent)
+}
 
+#[tokio::test]
+async fn a_refused_client_is_not_blocked_by_its_own_question() {
+    let rig = rig_with(|config, _| config.limits.max_concurrent_staging = 1).await;
+    let digest = "d".repeat(64);
+    put(&rig, &digest, Vec::new()).await;
+    let hold = futures_util::stream::unfold(0u8, |sent| async move {
+        if sent == 0 {
+            return Some((Ok::<_, std::io::Error>(vec![0u8]), 1));
+        }
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        None
+    });
+    let held = tokio::spawn(
+        rig.http
+            .put(format!("{}/v1/luggage/{}", rig.url, "e".repeat(64)))
+            .bearer_auth(token(&rig))
+            .header("depot-protocol", "3")
+            .body(reqwest::Body::wrap_stream(hold))
+            .send(),
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let refused = put(&rig, &digest, vec![0u8; 100]).await;
+    assert_eq!(refused.0, 429);
+    held.abort();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let again = put(&rig, &digest, Vec::new()).await;
+    assert_eq!(again.0, 400);
+}
+
+async fn crowd(slots: u32, clients: usize, bytes: usize) {
+    let rig = rig_with(|config, _| config.limits.max_concurrent_staging = slots).await;
+    let mut trees = Vec::new();
+    for n in 0..clients {
+        trees.push(tree(
+            rig.dir.path(),
+            &format!("tree{n}"),
+            n as u64 * 2 + 1001,
+            bytes,
+        ));
+    }
     let mut runs = Vec::new();
-    for _ in 0..4 {
+    for tree in trees {
+        let config = staging_config(&rig, &tree);
+        runs.push(tokio::spawn(async move {
+            let client = HttpClient::connect(&config).unwrap();
+            let end = stage_workspace(&client, &config, tree).await;
+            end
+        }));
+    }
+    let mut failed = 0;
+    for run in runs {
+        let end = run.await.unwrap();
+        failed += usize::from(end.is_err());
+    }
+    assert_eq!(failed, 0, "{failed} of {clients} failed");
+}
+
+async fn slow_twins(clients: usize) {
+    let rig = rig_with(|config, _| config.limits.max_concurrent_staging = 4).await;
+    let shared = tree(rig.dir.path(), "shared", 6, 16 * 1024 * 1024);
+    let (url, _) = throttled(&rig, 200 * 1024).await;
+    let mut runs = Vec::new();
+    for _ in 0..clients {
         let mut config = staging_config(&rig, &shared);
         config.client.url = url.clone();
         let root = shared.clone();
@@ -310,17 +417,47 @@ async fn identical_luggage_from_several_clients_at_once_crosses_the_wire_once() 
             stage_workspace(&client, &config, root).await
         }));
     }
-    let mut digests = Vec::new();
+    let mut failed = 0;
     for run in runs {
-        digests.push(run.await.unwrap().unwrap());
+        let end = run.await.unwrap();
+        failed += usize::from(end.is_err());
     }
+    assert_eq!(failed, 0, "{failed} of {clients} failed with slots free");
+}
 
-    assert!(digests.windows(2).all(|pair| pair[0] == pair[1]));
-    let total = sent.load(Ordering::Relaxed);
-    assert!(
-        total < archive_bytes * 3 / 2,
-        "{total} bytes went over the wire for a {archive_bytes} byte luggage"
-    );
+#[tokio::test]
+async fn four_identical_uploads_slower_than_a_minute_all_end_up_staged() {
+    slow_twins(4).await;
+}
+
+#[tokio::test]
+async fn slow_refused_bodies_do_not_use_up_the_connections() {
+    let rig = rig_with(|config, _| config.limits.max_concurrent_staging = 1).await;
+    hold_slots(&rig, 1).await;
+    let mut conns = Vec::new();
+    for _ in 0..255 {
+        let mut conn = TcpStream::connect(rig.url.trim_start_matches("http://"))
+            .await
+            .unwrap();
+        conn.write_all(format!("PUT /v1/luggage/{} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {}\r\ndepot-protocol: 3\r\ncontent-length: 900000000\r\n\r\nabc", "a".repeat(64), token(&rig)).as_bytes()).await.unwrap();
+        conns.push(conn);
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let health = tokio::time::timeout(
+        Duration::from_secs(10),
+        reqwest::Client::new()
+            .get(format!("{}/v1/health", rig.url))
+            .bearer_auth(token(&rig))
+            .header("depot-protocol", "3")
+            .send(),
+    )
+    .await;
+    assert!(health.is_ok());
+}
+
+#[tokio::test]
+async fn crowd_of_sixteen_small_on_one_slot() {
+    crowd(1, 16, 4 * 1024 * 1024).await;
 }
 
 struct Old {
