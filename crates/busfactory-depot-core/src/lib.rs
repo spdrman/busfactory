@@ -16,6 +16,7 @@ pub mod drive_life;
 pub mod error;
 pub mod fake;
 pub mod fake_client;
+pub mod fallback;
 pub mod fleet_watch;
 pub mod hardware;
 pub mod headroom;

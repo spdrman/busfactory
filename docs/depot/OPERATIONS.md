@@ -29,7 +29,9 @@ Disk lifetime is off until a bus switches it on. With `[buses.<name>] drive_coun
 
 ## Profiles that run on either arch
 
-A profile can say `platform = "any"`:
+Every job runs on either arch unless it says otherwise: with no `--platform`, no profile `platform` and a paired image (`rust` and `rust-arm64`), `run`, `submit`, the MCP `depot_submit` tool and a `depot_switchboard` line make the same one-request-with-both-images passenger that `--platform any` makes. A job is tied to one arch only when it passes `--platform amd64` or `--platform arm64`, its profile names one of them, it asks for a GPU, or you name an arch alias such as `rust-arm64` yourself. An image with no partner for the other arch runs on its own arch, and the command prints one line on stderr saying so (the MCP result carries the same text as `note`); it is never refused. Required labels narrow the choice as before, and a warm cache key still pulls the passenger to the bus that holds it. Naming a CPU type with a paired image picks the partner for it, by flag or by profile: `--image rust --platform arm64` runs `rust-arm64`. An alias that names the other arch itself (`rust-arm64` with `--platform amd64`) is still refused, with the message that says which flag or image to use. A profile left without `platform` is portable too, so a profile whose output is a binary for one arch needs `platform = "amd64"` (or `"arm64"`) before clients are upgraded. A build whose output is arch-specific (a binary you ship, a lockfile of native artefacts, a benchmark baseline) has to pass `--platform`, because nothing else says which arch it is for. Against a coordinator older than this one the client sends the old single-arch request and prints a line saying so; an explicit `--platform any` or a profile with `platform = "any"` still stops with the error.
+
+A profile can still say `platform = "any"`, which is now the same as saying nothing:
 
 ```toml
 [profiles.build]
@@ -37,7 +39,7 @@ image = "rust"
 platform = "any"
 ```
 
-A passenger on that profile is the same passenger `--platform any` makes: one request that carries both images of the family (`rust` and `rust-arm64`), and the coordinator picks the arch when it places it. It goes to the other arch when its own is full, held back or gone. This works for `run`, `submit`, the MCP `depot_submit` tool and a `depot_switchboard` line that names the profile and no `platform` of its own, since they all build the request from the profile. Without the line nothing changes.
+A passenger on that profile is the same passenger `--platform any` makes: one request that carries both images of the family (`rust` and `rust-arm64`), and the coordinator picks the arch when it places it. It goes to the other arch when its own is full, held back or gone. This works for `run`, `submit`, the MCP `depot_submit` tool and a `depot_switchboard` line that names the profile and no `platform` of its own, since they all build the request from the profile. Without the line the passenger is portable too, since that is the default.
 
 Four things still pin a passenger to one arch: `--platform amd64` or `--platform arm64` on the command line (or the tool's `platform`), `--gpus` or a profile with `gpus` above 0, an image with no partner for the other arch (`--image` or the profile's `image`), and a profile that says `platform = "amd64"` or `"arm64"`. That last form is a pin, not a no-op: the passenger takes that arch, and the fleet refuses it with the usual "pass --platform" message when the profile's image is built for the other one. A value other than `amd64`, `arm64` and `any` stops the config from loading. `--platform any` on the command line still makes a pinned profile portable.
 

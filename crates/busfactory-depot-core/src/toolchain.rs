@@ -22,6 +22,19 @@ fn channel(root: &Path) -> Option<String> {
     }
 }
 
+pub fn warnings(
+    config: &DepotConfig,
+    request: &crate::PassengerRequest,
+    root: &Path,
+) -> Vec<String> {
+    std::iter::once(request.image.as_str())
+        .chain(request.alternatives.iter().map(|a| a.image.as_str()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|image| warning(config, image, root))
+        .collect()
+}
+
 pub fn warning(config: &DepotConfig, image: &str, root: &Path) -> Option<String> {
     let baked = &config.images.get(image)?.toolchains;
     if baked.is_empty() {
