@@ -189,7 +189,7 @@ fn the_border_between_the_rail_and_the_centre_drags_and_clamps() {
     let mut r = rig((120, 50));
     let handle = r.ui.drawn.hits.find(HitId::RailHandle).unwrap().rect;
     let rail_x = r.ui.drawn.areas.rail.x;
-    assert_eq!(handle.x, rail_x + 22);
+    assert_eq!(handle.x, rail_x + 25);
     let row = handle.y + 5;
 
     let msgs = r.down(handle.x, row);

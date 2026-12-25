@@ -808,7 +808,11 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
             if let Some(said) = said {
                 // On the outer side of the arrow, so it never sits on the rule.
                 let before = cx_b < cx_a;
-                let x = if before { cx_b - 1 } else { cx_b + 2 };
+                let x = if before {
+                    cx_b - 1
+                } else {
+                    (cx_b + 2).min(right_edge + 1 - said.chars().count() as i32)
+                };
                 labels.push((from.row, g, x, before, said));
             }
             (vec![(cx_a, g), (cx_b, g)], ((cx_b, g), "▾"))

@@ -258,7 +258,7 @@ fn a_tall_pop_up_scrolls_with_the_wheel_610() {
     words.push(COMMAND_TAIL);
     let mut r = shown_with((60, 24), &words);
     let (x, y) = r.find("00000001").expect("the passenger id is on screen");
-    r.hover(x + 33, y);
+    r.hover(x + 35, y);
     r.advance(500);
     let text = r.text();
     assert!(text.contains("wheel to scroll"), "{text}");

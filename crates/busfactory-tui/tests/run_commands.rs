@@ -103,7 +103,7 @@ fn retry_is_only_offered_on_failed_or_partial() {
     type_line(&mut r, "/resume @grep go on");
     assert_eq!(
         r.ui.prompt.notice.as_deref(),
-        Some("/resume is not available: the run is running")
+        Some("/resume is not available: the shift is running")
     );
 }
 

@@ -866,7 +866,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
                 th,
                 &sc.pointer,
                 "cancel",
-                "Cancel the lead run?",
+                "Cancel the lead shift?",
                 ("cancel_yes", "Cancel the lead"),
             ),
             t if t.starts_with("status:") => {

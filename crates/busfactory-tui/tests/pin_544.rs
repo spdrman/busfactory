@@ -347,7 +347,7 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
 fn pin_544_a_stop_shows_how_long_it_has_been_in_its_state_and_that_it_was_retried() {
     let mut app = session();
     with_drivers(&mut app, &["explore"]);
-    let mut r = Rig::new(app, (120, 30), Theme::recording());
+    let mut r = Rig::new(app, (123, 30), Theme::recording());
     let since = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
