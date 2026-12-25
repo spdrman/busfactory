@@ -26,7 +26,7 @@ use bollard::query_parameters::{
 };
 use bollard::Docker;
 use busfactory_depot_core::backend::{
-    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
+    looks_like_another_coordinator, Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
     ServiceSpec, FleetObservation, TaskState, GPU_RESOURCE, LABEL_ATTEMPT, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_depot_core::clock::{Clock, SystemClock};
@@ -1137,6 +1137,32 @@ impl Backend for SwarmBackend {
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
         Ok(self.nodes().await?.into_iter().map(|(w, _)| w).collect())
+    }
+
+    async fn other_coordinator_services(&self) -> Result<Vec<String>, BackendError> {
+        let services = self
+            .timed("list services", self.docker().await?.list_services(None))
+            .await
+            .map_err(unavailable("list services"))?;
+        Ok(services
+            .iter()
+            .filter(|s| {
+                let targets = s
+                    .spec
+                    .as_ref()
+                    .and_then(|spec| spec.task_template.as_ref())
+                    .and_then(|task| task.container_spec.as_ref())
+                    .and_then(|container| container.secrets.as_ref())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|secret| secret.file.as_ref()?.name.as_deref());
+                looks_like_another_coordinator(
+                    labels_of(s).into_iter().flat_map(|l| l.keys().map(String::as_str)),
+                    targets,
+                )
+            })
+            .filter_map(|s| s.spec.as_ref()?.name.clone())
+            .collect())
     }
 
     async fn snapshot(&self) -> Result<FleetObservation, BackendError> {

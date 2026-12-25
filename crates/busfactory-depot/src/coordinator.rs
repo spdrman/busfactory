@@ -2329,6 +2329,26 @@ impl Coordinator {
         self.commits.load(Ordering::Relaxed)
     }
 
+    pub async fn refuse_another_coordinator(&self) -> Result<(), DepotError> {
+        let names = match self.backend.other_coordinator_services().await {
+            Ok(names) => names,
+            Err(e) => {
+                tracing::warn!(error = %e, "could not look for another coordinator's services");
+                return Ok(());
+            }
+        };
+        if names.is_empty() {
+            return Ok(());
+        }
+        Err(DepotError::new(
+            ErrorCode::InvalidState,
+            format!(
+                "the Swarm holds services of another coordinator ({}): it has to be drained first, then start this one again",
+                names.join(", ")
+            ),
+        ))
+    }
+
     pub async fn reconcile(&self) -> Result<(), DepotError> {
         self.end_lapsed_role_leases().await;
         let silent = lock(&self.io_watch).expire(self.clock.now_ms(), LOAD_TTL_MS);
