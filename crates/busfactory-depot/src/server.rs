@@ -24,7 +24,7 @@ use futures_util::StreamExt;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full, Limited, StreamBody};
-use hyper::body::{Frame, Incoming};
+use hyper::body::{Body as _, Frame, Incoming};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::pki_types::pem::PemObject;
@@ -45,6 +45,8 @@ const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 256;
 const MAX_RUNNER_JSON_BYTES: usize = 4 * 1024 * 1024;
 const IDLE: Duration = Duration::from_secs(60);
+const REFUSED_BODY_TIME: Duration = Duration::from_secs(30);
+const MAX_DRAINING: usize = 8;
 const EVENTS_MAX: Duration = Duration::from_secs(600);
 
 struct Api {
@@ -53,6 +55,7 @@ struct Api {
     staging: Semaphore,
     uploads: Semaphore,
     uploading: Mutex<HashSet<TripId>>,
+    draining: Semaphore,
     stopping: AtomicBool,
 }
 
@@ -91,6 +94,7 @@ pub async fn serve(
         staging,
         uploads: Semaphore::new(8),
         uploading: Mutex::default(),
+        draining: Semaphore::new(MAX_DRAINING),
         stopping: AtomicBool::new(false),
     });
     const DRAIN: Duration = Duration::from_secs(5);
@@ -803,16 +807,47 @@ impl Api {
                 "the path must name a sha256 digest",
             ));
         }
-        let _slot = self.staging.try_acquire().map_err(|_| {
+        let config = self.coordinator.config();
+        let limits = &config.limits;
+        let busy = || {
             DepotError::new(
                 ErrorCode::QuotaExceeded,
                 format!(
                     "too many uploads at once (limits.max_concurrent_staging is {}); try again shortly",
-                    self.coordinator.config().limits.max_concurrent_staging
+                    limits.max_concurrent_staging
                 ),
             )
-        })?;
-        let limit = parse_bytes(&self.coordinator.config().limits.max_luggage)?;
+        };
+        let limit = parse_bytes(&limits.max_luggage)?;
+        if body.is_end_stream() {
+            let (coordinator, digest) = (self.coordinator.clone(), digest.to_string());
+            if let Some(staged) = blocking(move || coordinator.restage(&digest)).await? {
+                return ok(&staged);
+            }
+            if self.staging.available_permits() == 0 {
+                return Err(busy());
+            }
+            return Err(DepotError::new(
+                ErrorCode::LuggageInvalid,
+                "the upload ended inside the manifest",
+            ));
+        }
+        let Ok(_slot) = self.staging.try_acquire() else {
+            if let Ok(_reading) = self.draining.try_acquire() {
+                let _ = tokio::time::timeout(REFUSED_BODY_TIME, async {
+                    let mut drained = 0u64;
+                    while drained <= limit + MAX_MANIFEST_BYTES as u64 {
+                        let Ok(Some(Ok(frame))) = tokio::time::timeout(IDLE, body.frame()).await
+                        else {
+                            break;
+                        };
+                        drained += frame.data_ref().map_or(0, |data| data.len() as u64);
+                    }
+                })
+                .await;
+            }
+            return Err(busy());
+        };
         let temp = TempFile(
             self.coordinator
                 .staging_dir()
