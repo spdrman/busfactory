@@ -589,6 +589,13 @@ async fn issue_798_a_proof_job_that_fails_and_is_restarted_stops_the_join_with_i
     assert_eq!(failure.step, "proof passenger");
     assert!(failure.why.contains("non-zero exit (3)"), "{}", failure.why);
     assert!(failure.why.contains("proof says no"), "{}", failure.why);
+    let logs = shell
+        .commands()
+        .into_iter()
+        .find(|c| c.contains("service logs depot-proof-mars"))
+        .unwrap();
+    assert!(logs.contains("timeout 10 docker service logs"), "{logs}");
+    assert!(logs.contains("sleep 10"), "{logs}");
     let polls = shell
         .commands()
         .iter()

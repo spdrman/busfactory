@@ -44,7 +44,7 @@ if [ "$2" = ps ]; then
   case "$*" in
     *.Error*) echo "$state $error";;
     *.Node*) case "$outcome" in pending|noroom) echo;; *) echo mars;; esac;;
-    *.ID*) c=$(cat "$d/ids" 2>/dev/null || echo 0); [ -e "$d/churn" ] && c=$((c+1)); echo $c > "$d/ids"; echo "t$c|$state|$image";;
+    *.ID*) c=$(cat "$d/ids" 2>/dev/null || echo 0); c=$((c+1)); echo $c > "$d/ids"; [ -e "$d/churn" ] && echo "t$((c/3))|$state|$image" || echo "t0|$state|$image";;
     *.Image*) echo "$state|$image";;
     *) echo "$state";;
   esac

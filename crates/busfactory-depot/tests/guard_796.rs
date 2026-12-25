@@ -343,7 +343,11 @@ fn issue_796_updating_to_the_image_the_guard_already_runs_is_done_when_swarm_cle
     assert_eq!(updates.len(), 1, "{updates:?}");
     assert!(!updates[0].contains("--env-add"), "{}", updates[0]);
     assert_eq!(service.spec(), spec.replace("OLD", OLD));
-    assert!(service.polls() <= 6, "{}", service.polls());
+    assert!(
+        service.polls() >= 4 && service.polls() <= 6,
+        "{}",
+        service.polls()
+    );
 }
 
 #[test]
