@@ -21,6 +21,25 @@ impl Coordinator {
         }
     }
 
+    pub(super) fn holding_later(&self) -> Vec<(String, Standing)> {
+        match self.readers.get().and_then(|db| roster::all(&db)) {
+            Ok(members) => members
+                .into_iter()
+                .filter(|m| m.standing != Standing::Out)
+                .map(|m| (m.hostname, m.standing))
+                .collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "could not read the roster, using fleet.expected_buses");
+                self.config()
+                    .fleet
+                    .expected_buses
+                    .iter()
+                    .map(|name| (name.clone(), Standing::In))
+                    .collect()
+            }
+        }
+    }
+
     pub(super) async fn watch_fleet(&self, buses: &[BusInfo]) {
         let now = self.clock.now_ms();
         let events = lock(&self.bus_watch).observe(now, buses);
