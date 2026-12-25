@@ -538,7 +538,7 @@
         "reply": {
           "drivers": [
             {
-              "description": "The default session driver. Plans, delegates to workers and answers the user.",
+              "description": "The default session driver. Plans, delegates to drivers and answers the user.",
               "model": "default_model",
               "name": "lead"
             },
@@ -1262,7 +1262,7 @@
         "reply": {
           "drivers": [
             {
-              "description": "The default session driver. Plans, delegates to workers and answers the user.",
+              "description": "The default session driver. Plans, delegates to drivers and answers the user.",
               "model": "default_model",
               "name": "lead"
             },
@@ -1340,7 +1340,7 @@
         "reply": {
           "drivers": [
             {
-              "description": "The default session driver. Plans, delegates to workers and answers the user.",
+              "description": "The default session driver. Plans, delegates to drivers and answers the user.",
               "model": "default_model",
               "name": "lead"
             },
@@ -1973,7 +1973,7 @@
         "reply": {
           "drivers": [
             {
-              "description": "The default session driver. Plans, delegates to workers and answers the user.",
+              "description": "The default session driver. Plans, delegates to drivers and answers the user.",
               "model": "default_model",
               "name": "lead"
             },

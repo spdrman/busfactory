@@ -1,6 +1,3 @@
-// Stands in for the Tauri host: `window.__TAURI_INTERNALS__.invoke` answers from
-// recordings/session.json, which src-tauri/tests/recordings_313.rs produces and checks for drift.
-// A spec moves a run forward (`stage`) or breaks the host (`fail`) to act out what a live one does.
 import { test as base, expect } from "@playwright/test";
 import session from "./recordings/session.json" with { type: "json" };
 
@@ -44,9 +41,8 @@ export class Recorded {
     if (cmd === "designer") return this.design(JSON.parse(args.request!).command);
     const { providers, views, calls } = session.controls;
     if (cmd === "provider_overview") return providers;
-    if (cmd === "run_overview") return views[this.controlled];
+    if (cmd === "journey_overview") return views[this.controlled];
     if (cmd === "route_start" || cmd === "journey_resume" || cmd === "journey_cancel") {
-      // The host took exactly this call when the recording was made, in this order.
       const next = calls[this.controlled];
       if (next?.cmd === cmd && canonical(next.args) === canonical(args)) {
         this.controlled += 1;
@@ -94,7 +90,6 @@ export const test = base.extend<{ host: Recorded }>({
     async ({ page }, use) => {
       const host = new Recorded();
       const errors: string[] = [];
-      // WebKit reports a resize observer that settles a frame late as an error; nothing is wrong.
       page.on("pageerror", (e) => String(e).includes("ResizeObserver loop") || errors.push(String(e)));
       await page.exposeFunction("__bfInvoke", (cmd: string, args: { source?: string; request?: string }) => host.answer(cmd, args ?? {}));
       await page.addInitScript(() => {

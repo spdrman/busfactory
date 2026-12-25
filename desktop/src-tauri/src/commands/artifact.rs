@@ -1,5 +1,3 @@
-//! Reveal or open one artifact (#311).
-
 use std::process::{Command, Stdio};
 
 use crate::artifacts::Action;

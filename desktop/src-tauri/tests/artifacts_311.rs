@@ -1,5 +1,3 @@
-//! #311: a artifact is shown or opened by Rust, from inside its run, and only what is safe opens.
-
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
@@ -95,7 +93,6 @@ fn only_text_images_and_pdf_open_and_never_anything_that_runs_311() {
         "exec.txt",
     ] {
         assert!(open(&dir, bad).is_err(), "{bad} opened");
-        // Revealing is still allowed: it runs nothing.
         plan(&dir, Some(bad), None, Action::Reveal, false).unwrap();
     }
 }
@@ -148,7 +145,6 @@ fn opening_needs_a_yes_and_the_webview_only_names_an_event_311() {
     let want = fs::canonicalize(dir.join("report.md")).unwrap();
     assert_eq!(args, [want.into_os_string()]);
     ask(&id, Action::Reveal, false).unwrap();
-    // Not a artifact event, not an event, and not a path.
     assert!(ask(&events[1].event_id.to_string(), Action::Reveal, false).is_err());
     assert!(ask("report.md", Action::Reveal, false).is_err());
 }

@@ -26,8 +26,6 @@ export function Waterfall() {
   const last = items[items.length - 1]?.index ?? 0;
   useEffect(() => setRange([first, last]), [first, last]);
 
-  // A driver picked elsewhere is scrolled to, once; a pick in this view is already on screen, and
-  // folding a subtree afterwards must not drag the view back.
   const picked = selection?.key || null;
   const shown = useRef<string | null>(null);
   const folded = useRef(collapsed);
@@ -49,7 +47,7 @@ export function Waterfall() {
         <span role="status" className="muted">{list.count} rows over {(runMs / 1000).toFixed(3)} s on busfactory's clock</span>
       </div>
       {list.error && <p role="alert" className="timeline__error">{list.error}</p>}
-      <div ref={scroll} className="timeline__scroll" role="treegrid" aria-label="Waterfall of drivers, tools and driver_handoffs" aria-rowcount={list.count}>
+      <div ref={scroll} className="timeline__scroll" role="treegrid" aria-label="Waterfall of drivers, tools and transfers" aria-rowcount={list.count}>
         <div className="timeline__space" style={{ height: virtual.getTotalSize() }}>
           {items.map((v) => {
             const s = list.item(v.index);
@@ -59,7 +57,6 @@ export function Waterfall() {
             const mine = driver !== "" && driver === picked;
             const pick = () => {
               shown.current = driver || null;
-              // A driver bar picks the driver (the event list narrows to it); the others pick their event.
               select({ kind: "driver", key: driver, event: s.kind === "driver" ? undefined : (s.event_id ?? undefined) });
             };
             const open = s.end_ms === null;
