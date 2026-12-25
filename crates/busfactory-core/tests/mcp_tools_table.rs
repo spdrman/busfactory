@@ -207,8 +207,10 @@ fn every_capability_a_row_needs_is_a_known_one() {
 fn today_s_gates_are_pinned_for_every_tool() {
     for row in TABLE {
         let n = row.name;
-        let retype =
-            RETYPE_ROUTE.contains(&n) || RETYPE_SESSION.contains(&n) || RETYPE_COMMAND.contains(&n) || RETYPE_DEPOT.contains(&n);
+        let retype = RETYPE_ROUTE.contains(&n)
+            || RETYPE_SESSION.contains(&n)
+            || RETYPE_COMMAND.contains(&n)
+            || RETYPE_DEPOT.contains(&n);
         let confirmation = match (EVERY_TIME.contains(&n), retype) {
             (true, _) => Confirmation::RetypeEveryTime,
             (false, true) => Confirmation::Retype,

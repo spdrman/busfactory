@@ -47,6 +47,7 @@ use audit::AuditLog;
 use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
+pub use depot_fleet::Fleet;
 pub use hosts::SshShell;
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
@@ -54,7 +55,6 @@ pub use limits::{
 };
 pub use run::ShiftConfig;
 pub use session::SessionLink;
-pub use depot_fleet::Fleet;
 pub use setup::Setup;
 
 /// Tools per `tools/list` page.
@@ -949,6 +949,7 @@ pub(crate) fn every_tool() -> Vec<Tool> {
     tools.extend(session::tools());
     tools.extend(attach::tools());
     tools.extend(depot::tools());
+    tools.extend(depot_fleet::tools());
     tools.push(hosts::tool());
     tools.extend(setup::tools());
     tools.extend(cmd::tools());

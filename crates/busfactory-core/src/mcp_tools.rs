@@ -73,6 +73,13 @@ pub enum ToolId {
     DepotSetupPlan,
     DepotSetupApply,
     DepotSetupVerify,
+    DepotYardMaintain,
+    DepotBusCheckIn,
+    DepotBusCheckOut,
+    DepotBusRole,
+    DepotGuardUpdate,
+    DepotCacheStatus,
+    DepotCacheDrop,
     RoutePack,
     RouteInstall,
     RouteDiff,
@@ -154,7 +161,7 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
     }
 }
 
-pub static TABLE: [Row; 96] = [
+pub static TABLE: [Row; 103] = [
     row(ToolId::RouteList, "route_list", Needs::Always),
     row(ToolId::RouteGet, "route_get", Needs::Always),
     row(ToolId::RouteExplain, "route_explain", Needs::Always),
@@ -389,6 +396,49 @@ pub static TABLE: [Row; 96] = [
         "depot_setup_verify",
         Needs::HostsCap("depot-setup"),
     ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotYardMaintain,
+            "depot_yard_maintain",
+            Needs::DepotCap("depot-control"),
+        )
+    },
+    row(
+        ToolId::DepotBusCheckIn,
+        "depot_bus_check_in",
+        Needs::DepotCap("depot-control"),
+    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotBusCheckOut,
+            "depot_bus_check_out",
+            Needs::DepotCap("depot-control"),
+        )
+    },
+    row(
+        ToolId::DepotBusRole,
+        "depot_bus_role",
+        Needs::DepotCap("depot-control"),
+    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotGuardUpdate,
+            "depot_guard_update",
+            Needs::DepotCap("depot-control"),
+        )
+    },
+    row(ToolId::DepotCacheStatus, "depot_cache_status", Needs::Depot),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotCacheDrop,
+            "depot_cache_drop",
+            Needs::DepotCap("depot-control"),
+        )
+    },
     Row {
         confirmation: Confirmation::Retype,
         ..row(ToolId::RoutePack, "route_pack", Needs::Cap("route-pack"))

@@ -301,7 +301,7 @@ fn both_protocols_list_the_tools_and_an_unreachable_fleet_is_said_so() {
         );
         assert_eq!(
             names.iter().filter(|n| n.starts_with("depot_")).count(),
-            11,
+            12,
             "{names:?}"
         );
 

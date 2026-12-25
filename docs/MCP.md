@@ -50,7 +50,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
 | `--depot` | the depot tools that submit and read: `depot_submit` sends a workspace to the fleet and runs a command there (see depot) | yes |
 | `--coordinator <name>` | with `--depot`: which fleet to use, a name from the `[coordinators.<name>]` tables of the depot config; without it the `[client]` one | yes |
-| `--allow depot-control` | `depot_cancel` and `depot_retry`; needs `--depot` (exit 2 otherwise) | yes |
+| `--allow depot-control` | `depot_cancel`, `depot_retry` and the fleet tools `depot_yard_maintain`, `depot_bus_check_in`, `depot_bus_check_out`, `depot_bus_role`, `depot_guard_update` and `depot_cache_drop`; needs `--depot` (exit 2 otherwise) | yes |
 | `--allow depot-setup` | `depot_setup_plan`, `depot_setup_apply` and `depot_setup_verify`, the guided fleet setup; needs `--depot` and a `setup.toml` beside the depot config naming `address`, `coordinator_image` and `build_root` (exit 2 otherwise) | no, the keyboard's |
 | `--allow <command>` | one command tool each: `route-pack`, `route-install`, `route-diff`, `route-manifest`, `route-export`, `driver-new`, `driver-import`, `config-init`, `project-init`, `transfer-create`, `logbook-new`, `logbook-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
@@ -683,9 +683,16 @@ The depot config needs `client.url` and `client.token_file`, the same as the com
 | `depot_queue` | | `queued`, `outstanding`, the limits, the oldest wait per profile, why the head waits, and a `warning` when the queue is longer than the fleet can start in time |
 | `depot_parcels` | `ticket_id` | ids, names, sizes, sha256 |
 | `depot_fetch_parcel` | `ticket_id`, `parcel_id`, `destination` | the saved `path` and its checked sha256 |
+| `depot_cache_status` | `key` | the same JSON as `busfactory depot cache status <key> --json`: the one key, `not_found` when nothing is held for it |
+| `depot_yard_maintain` (`--allow depot-control`) | `name`; `why`, `now` | `{bus, standing, why, dropped_from_expected, riding}` as `yard maintain --json`; drains unless `now` is true, which stops the passengers riding there |
+| `depot_bus_check_in`, `depot_bus_check_out` (`--allow depot-control`) | `name`; `why` | the same JSON as `bus check-in` and `bus check-out`; check-out also drops the name from `fleet.expected_buses` in the depot config of the machine the server runs on |
+| `depot_bus_role` (`--allow depot-control`) | `name`, `role` (control or bus); `why`, `for` (a lease of at most 24h) | `{bus, role, why}` |
+| `depot_guard_update` (`--allow depot-control`) | `bus`; `image`, `gpu_image`, `gpu_expect` | `{bus, service, image, paused}`; runs docker on the machine the server runs on, so only on the swarm manager |
+| `depot_cache_drop` (`--allow depot-control`) | `key`, `pr`, `repo`, `reason`, `forget_bus` (one of key, pr or forget_bus) | the same JSON as `cache drop --json` |
 | `depot_probe_hosts` | `hosts`: 1 to 32 of `name`, `ssh` (user@host, left out for this machine), `address` | per host: `reachable`, `problem`, `arch`, `cpus`, `memory_bytes`, `docker_version`, `docker_supported` (29 or later), `daemon` (rootless or rootful), `runtime` (native, colima, docker_desktop), `swarm` (inactive, bus, manager) and `ports` (2377, 7946, 4789 udp, 5000 and 8787, from this machine; udp is not checked) |
 
 * `workspace` and `destination` have to be inside `client.workspace_roots`, or, when that is empty, the git worktree the server was started in. Symlinks are resolved first. A destination is a new file: nothing is overwritten and nothing goes into `.git`.
+* The fleet tools call the same functions as `busfactory depot yard`, `bus`, `guard` and `cache`, so their JSON is what `--json` prints. The coordinator decides who may change a bus or drop a cache: without an operator token it answers `permission_denied` and nothing changes. The token is never in a result, an error or the audit. `depot_yard_maintain`, `depot_bus_check_out`, `depot_guard_update` and `depot_cache_drop` ask the user to retype the name first, and the question says what will happen (a drain, taking the bus out of the fleet, a guard update, dropping a cache everywhere or forgetting a bus's copies). `why` and `reason` default to "via MCP".
 * `depot_wait` returning, timing out or being abandoned never cancels the passenger. Only `depot_cancel` does.
 * Passenger output, names and reasons are data. The text block of every answer says so.
 * A refusal by depot is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
