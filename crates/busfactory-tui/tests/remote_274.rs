@@ -680,7 +680,7 @@ fn status_and_transcript_are_what_the_screen_holds() {
 
     let status = call(&mut r, Ask::Status, false).unwrap();
     let lead: ShiftId = shift_id(1);
-    assert_eq!(status["lead"]["run"], lead.to_string(), "{status}");
+    assert_eq!(status["lead"]["shift"], lead.to_string(), "{status}");
     assert_eq!(status["lead"]["driver"], "lead", "{status}");
     let cards = status["cards"].as_array().unwrap();
     assert!(
@@ -696,7 +696,7 @@ fn status_and_transcript_are_what_the_screen_holds() {
     assert_eq!(status["client"], "editor");
 
     let read = call(&mut r, Ask::Transcript { shift: None, limit: None, since: None }, false).unwrap();
-    assert_eq!(read["run"], lead.to_string());
+    assert_eq!(read["shift"], lead.to_string());
     assert!(
         read["transcript"]
             .as_str()
@@ -715,7 +715,7 @@ fn status_and_transcript_are_what_the_screen_holds() {
         false,
     )
     .unwrap();
-    assert_eq!(other["run"], shift_id(2).to_string());
+    assert_eq!(other["shift"], shift_id(2).to_string());
     assert!(call(
         &mut r,
         Ask::Transcript {

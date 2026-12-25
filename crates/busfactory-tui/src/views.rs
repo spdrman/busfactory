@@ -74,7 +74,7 @@ pub fn permission(store: &Store, t: &mut Tracker) -> Value {
     map([
         ("id", get(first, "id").cloned().unwrap_or(Value::Null)),
         ("driver", get(first, "driver").cloned().unwrap_or(s(""))),
-        ("run", s(&run)),
+        ("shift", s(&run)),
         ("shift_short", s(&short(&run))),
         ("tool", get(first, "tool").cloned().unwrap_or(s(""))),
         // A route write asks every time, so the modal does not offer "always" for it.
@@ -155,9 +155,9 @@ pub fn palette(t: &mut Tracker) -> Value {
             .unwrap_or("")
             .to_owned();
         all.push((
-            format!("run:{id}"),
-            "run",
-            format!("run {driver} {}", short(id)),
+            format!("shift:{id}"),
+            "shift",
+            format!("shift {driver} {}", short(id)),
             status,
         ));
     }
@@ -609,7 +609,7 @@ pub fn transcript(store: &Store, t: &mut Tracker) -> Value {
     let live = st.is_some_and(|x| !x.is_terminal());
     let meta_s = |k: &str| get(&meta, k).and_then(as_str).unwrap_or("").to_owned();
     map([
-        ("run", s(&run)),
+        ("shift", s(&run)),
         ("driver", s(&meta_s("driver"))),
         ("role", s(&meta_s("role"))),
         ("model", s(&meta_s("model"))),
@@ -856,7 +856,7 @@ pub fn cost(t: &mut Tracker) -> Value {
                 c,
                 map([
                     ("driver", s(&driver)),
-                    ("run", s(&short(id))),
+                    ("shift", s(&short(id))),
                     ("status", s(&status)),
                     ("cost", s(&dollars(c))),
                 ]),

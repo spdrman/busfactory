@@ -85,9 +85,9 @@ fn j531_status_of_an_accepted_client_with_no_run_is_an_empty_list_not_an_error()
     let mut r = rig(true);
     attach_and_accept(&mut r);
     let out = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
-    assert_eq!(out["runs"], serde_json::json!([]));
+    assert_eq!(out["journeys"], serde_json::json!([]));
     let why = call(&mut r, Ask::AttachedJourneyStatus { shift: Some("run-nope".into()) }).unwrap_err();
-    assert!(why.contains("no run"), "{why}");
+    assert!(why.contains("no journey"), "{why}");
 }
 
 #[test]
@@ -192,8 +192,8 @@ async fn j531_a_start_names_only_the_run_it_added_never_an_older_one() {
     // must not hand back the older run as if it were this one.
     let (answer, _) = sent_by(&mut r, Ask::AttachedRouteRun { name: "xl".into(), input: "now".into() });
     let answer = answer.unwrap();
-    assert_ne!(answer["run"], older.as_str(), "{answer}");
-    assert!(answer["run"].is_null(), "{answer}");
+    assert_ne!(answer["journey"], older.as_str(), "{answer}");
+    assert!(answer["journey"].is_null(), "{answer}");
 }
 
 // The tool behind the handler: a real RunRoute with no scheduler and no attach handle, so a start
@@ -223,13 +223,13 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
     let (host, _) = (r.ui.leadless.clone().unwrap(), ());
     let id = host.0.run_without_lead("xl", "go", &host.1).to_string();
     let seen = call(&mut r, Ask::AttachedJourneyStatus { shift: Some(id.clone()) }).unwrap();
-    assert_eq!(seen["runs"][0]["route"], "xl", "{seen}");
-    assert_eq!(seen["runs"][0]["run"], id.as_str());
+    assert_eq!(seen["journeys"][0]["route"], "xl", "{seen}");
+    assert_eq!(seen["journeys"][0]["journey"], id.as_str());
     let all = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
-    assert_eq!(all["runs"].as_array().unwrap().len(), 1, "{all}");
+    assert_eq!(all["journeys"].as_array().unwrap().len(), 1, "{all}");
     // An id nobody started.
     let why = call(&mut r, Ask::AttachedJourneyCancel { shift: "run-nope".into() }).unwrap_err();
-    assert!(why.contains("no run"), "{why}");
+    assert!(why.contains("no journey"), "{why}");
     // A run that already ended has nothing to cancel.
     for _ in 0..200 {
         if host.0.leadless_journeys()[0].state != "running" {

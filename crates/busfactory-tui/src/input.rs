@@ -178,7 +178,7 @@ impl Context {
         let transcript = view(TRANSCRIPT).and_then(|t| {
             let flag = |k: &str| matches!(get(t, k), Some(Value::Bool(true)));
             Some(TrCx {
-                run: shift_of(t, "run")?,
+                run: shift_of(t, "shift")?,
                 live: flag("live"),
                 retryable: flag("retryable"),
                 partial: flag("partial"),
@@ -1726,7 +1726,7 @@ impl Input {
                         out.msgs.extend([close, ui(UiIntent::Focus(Pane::Input))]);
                         prompt.set(&format!("@driver-{name} "));
                     }
-                    Some(("run", run)) => {
+                    Some(("shift", run)) => {
                         if let Ok(run) = run.parse() {
                             out.msgs.push(cmd(Command::OpenTranscript(run)));
                         }

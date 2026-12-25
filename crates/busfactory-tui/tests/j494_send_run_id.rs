@@ -46,7 +46,7 @@ fn j494_a_send_to_a_busy_lead_names_the_lead_run_and_its_place_in_line() {
     let (mut app, mut ui) = rig();
     let a = send(&mut app, &mut ui, "first");
     assert_eq!(a["accepted"], true, "{a}");
-    assert_eq!(a["run"], shift_id(1).to_string(), "{a}");
+    assert_eq!(a["shift"], shift_id(1).to_string(), "{a}");
     assert_eq!(a["lead_busy"], true, "{a}");
     assert_eq!(a["position"], 1, "{a}");
 }
@@ -64,7 +64,7 @@ fn j494_two_sends_while_the_lead_runs_get_distinct_ids_and_a_queued_entry_each()
     assert_eq!(queued.len(), 2, "{queued:?}");
     assert_eq!(queued[1]["send"], b["send"]);
     assert_eq!(queued[1]["position"], 2);
-    assert_eq!(queued[1]["run"], shift_id(1).to_string());
+    assert_eq!(queued[1]["shift"], shift_id(1).to_string());
     assert_eq!(queued[1]["client"], "editor");
 }
 
@@ -80,8 +80,8 @@ fn j494_a_send_that_starts_a_run_returns_that_runs_id_at_position_zero() {
     let (mut app, mut ui) = rig();
     let a = send(&mut app, &mut ui, "@driver-search find the call sites");
     let runs = as_list(app.graph.read_key(SHIFTS_ORDER).unwrap()).iter().filter_map(as_str).map(str::to_owned).collect::<Vec<_>>();
-    assert_eq!(a["run"], runs.last().unwrap().as_str(), "{a}");
-    assert_ne!(a["run"], shift_id(1).to_string(), "{a}");
+    assert_eq!(a["shift"], runs.last().unwrap().as_str(), "{a}");
+    assert_ne!(a["shift"], shift_id(1).to_string(), "{a}");
     assert_eq!(a["position"], 0, "{a}");
     assert_eq!(status(&mut app, &mut ui)["queued"], serde_json::json!([]));
 }
@@ -91,7 +91,7 @@ fn j494_a_send_to_an_idle_lead_is_not_queued() {
     let (mut app, mut ui) = rig();
     poke(&mut app, &format!("model:shift:{}:status", shift_id(1)), Value::Str("completed".into()));
     let a = send(&mut app, &mut ui, "again");
-    assert_eq!(a["run"], shift_id(1).to_string(), "{a}");
+    assert_eq!(a["shift"], shift_id(1).to_string(), "{a}");
     assert_eq!(a["lead_busy"], false, "{a}");
     assert_eq!(a["position"], 0, "{a}");
     assert_eq!(status(&mut app, &mut ui)["queued"], serde_json::json!([]));

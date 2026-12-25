@@ -337,7 +337,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         "status" => (Ask::Status, false, false),
         "transcript" => (
             Ask::Transcript {
-                shift: v.get("run").and_then(Value::as_str).map(str::to_owned),
+                shift: v.get("shift").and_then(Value::as_str).map(str::to_owned),
                 limit: v.get("limit").and_then(Value::as_u64).map(|n| n as usize),
                 since: v.get("since").and_then(Value::as_i64),
             },
@@ -358,7 +358,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             true,
             true,
         ),
-        "cancel" => (Ask::Cancel { shift: field("run")? }, true, true),
+        "cancel" => (Ask::Cancel { shift: field("shift")? }, true, true),
         "permission" => (
             Ask::Permission {
                 id: field("prompt")?,
@@ -411,11 +411,11 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             false,
         ),
         "attached_journey_status" => (
-            Ask::AttachedJourneyStatus { shift: v.get("run").and_then(Value::as_str).map(str::to_owned) },
+            Ask::AttachedJourneyStatus { shift: v.get("journey").and_then(Value::as_str).map(str::to_owned) },
             false,
             false,
         ),
-        "attached_journey_cancel" => (Ask::AttachedJourneyCancel { shift: field("run")? }, true, false),
+        "attached_journey_cancel" => (Ask::AttachedJourneyCancel { shift: field("journey")? }, true, false),
         "attached_journey_resume" => (
             Ask::AttachedJourneyResume {
                 shift_id: field("journey_id")?,

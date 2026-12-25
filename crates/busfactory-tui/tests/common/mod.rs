@@ -304,7 +304,7 @@ pub fn log_row(
         ("at", n(at)),
         ("level", s("info")),
         ("actor", s(actor)),
-        ("run", Value::Null),
+        ("shift", Value::Null),
         ("text", s(text)),
     ];
     fields.extend(extra);

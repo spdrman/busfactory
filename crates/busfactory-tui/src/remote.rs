@@ -257,7 +257,7 @@ fn sent(s: Sent) -> Result<Vec<Msg>, String> {
 fn shift_word(run: &str) -> Result<&str, String> {
     let word = run.trim().trim_start_matches('@');
     if word.is_empty() || word.contains(char::is_whitespace) {
-        return Err("run is one word: an id, a prefix of one, a driver name or lead".into());
+        return Err("shift is one word: an id, a prefix of one, a driver name or lead".into());
     }
     Ok(word)
 }
@@ -398,7 +398,7 @@ fn shift_row<G: Graph>(g: &G, run: ShiftId) -> Json {
         .read_key(&shift_key(run, "status"))
         .and_then(as_str)
         .unwrap_or("");
-    let mut row = json!({"run": run.to_string(), "driver": field("driver"), "model": field("model"), "status": status});
+    let mut row = json!({"shift": run.to_string(), "driver": field("driver"), "model": field("model"), "status": status});
     if !field("via").is_empty() {
         row["via"] = json!(field("via"));
         row["client"] = json!(field("client"));
@@ -434,7 +434,7 @@ pub fn status<G: Graph>(
         .iter()
         .map(|p| {
             let f = |k: &str| get(p, k).and_then(as_str).unwrap_or("").to_owned();
-            json!({"id": f("id"), "run": f("shift"), "driver": f("driver"), "tool": f("tool"), "summary": text_of(app, get(p, "summary"))})
+            json!({"id": f("id"), "shift": f("shift"), "driver": f("driver"), "tool": f("tool"), "summary": text_of(app, get(p, "summary"))})
         })
         .collect();
     json!({
@@ -490,7 +490,7 @@ pub fn transcript<G: Graph>(
         .collect();
     log.drain(..log.len().saturating_sub(limit.unwrap_or(LOG_ROWS)));
     Ok(
-        json!({"run": id.to_string(), "transcript": text, "bytes": total, "cut": total > TRANSCRIPT_MAX, "log": log}),
+        json!({"shift": id.to_string(), "transcript": text, "bytes": total, "cut": total > TRANSCRIPT_MAX, "log": log}),
     )
 }
 
@@ -850,10 +850,10 @@ pub fn handle<G: Graph>(
                             let position = if waits { ui.queued.len() + 1 } else { 0 };
                             let run = started.or(runs.first()).cloned();
                             if waits {
-                                ui.queued.push(json!({"send": ui.sends, "position": position, "run": run, "client": name, "text": short(text, 80)}));
+                                ui.queued.push(json!({"send": ui.sends, "position": position, "shift": run, "client": name, "text": short(text, 80)}));
                             }
                             out["send"] = json!(ui.sends);
-                            out["run"] = json!(run);
+                            out["shift"] = json!(run);
                             out["position"] = json!(position);
                             out["lead_busy"] = json!(busy_lead.is_some());
                         }
@@ -1001,29 +1001,29 @@ fn attached<G: Graph>(
                     app,
                     Msg::Command(Command::Route { name: name.clone(), input: input.clone() }),
                 )?;
-                let run = ui.leadless.as_ref().and_then(|(tool, _)| {
+                let journey = ui.leadless.as_ref().and_then(|(tool, _)| {
                     tool.leadless_journeys().get(before..)?.iter().find(|r| r.route == *name).map(|r| r.journey.to_string())
                 });
                 Ok(json!({
                     "state": "starting",
                     "route": name,
-                    "run": run,
-                    "note": "watch it with attached_journey_status and pull its stops with next_stop; run is null when the lead took the start, and then the run is the lead's",
+                    "journey": journey,
+                    "note": "watch it with attached_journey_status and pull its stops with next_stop; journey is null when the lead took the start, and then the lead runs it",
                 }))
             }
         }
         Ask::AttachedJourneyStatus { shift } => {
-            let runs: Vec<Json> = ui.leadless.as_ref().map_or_else(Vec::new, |(tool, _)| {
+            let journeys: Vec<Json> = ui.leadless.as_ref().map_or_else(Vec::new, |(tool, _)| {
                 tool.leadless_journeys()
                     .iter()
                     .filter(|r| shift.as_ref().is_none_or(|want| *want == r.journey.to_string()))
-                    .map(|r| json!({"run": r.journey.to_string(), "route": r.route, "state": r.state, "journal": ui.journal_of(r)}))
+                    .map(|r| json!({"journey": r.journey.to_string(), "route": r.route, "state": r.state, "journal": ui.journal_of(r)}))
                     .collect()
             });
-            match (shift, runs.is_empty()) {
-                (Some(run), true) => Err(format!("no run {}", short(run, 64))),
+            match (shift, journeys.is_empty()) {
+                (Some(journey), true) => Err(format!("no journey {}", short(journey, 64))),
                 _ => Ok(json!({
-                    "runs": runs,
+                    "journeys": journeys,
                     "queue": ui.attach.queue(),
                     "tree": ui.attach.tree(None),
                     "attached_sessions": ui.attach.status()["sessions"],
@@ -1037,26 +1037,26 @@ fn attached<G: Graph>(
                 Some(tool.cancel_journey(id))
             });
             match found {
-                None => Err(format!("no run {}", short(shift, 64))),
-                Some(false) => Err(format!("run {} is not running, so there is nothing to cancel", short(shift, 64))),
+                None => Err(format!("no journey {}", short(shift, 64))),
+                Some(false) => Err(format!("journey {} is not running, so there is nothing to cancel", short(shift, 64))),
                 Some(true) => {
-                    note_row(app, step, client, format!("attached ({client}): cancelled run {}", short(shift, 64)))?;
-                    Ok(json!({"run": shift, "state": "cancelling", "final": true}))
+                    note_row(app, step, client, format!("attached ({client}): cancelled journey {}", short(shift, 64)))?;
+                    Ok(json!({"journey": shift, "state": "cancelling", "final": true}))
                 }
             }
         }
         Ask::AttachedJourneyResume { shift_id, reconcile } => {
             let Some((tool, stop)) = ui.leadless.as_ref() else {
-                return Ok(Err("this session has no run host, so a run cannot be resumed".into()));
+                return Ok(Err("this session has no journey host, so a journey cannot be resumed".into()));
             };
             let journal: uuid::Uuid = match shift_id.parse() {
                 Ok(j) => j,
-                Err(_) => return Ok(Err("shift_id is the journal id (a uuid) the status answer shows as journal".into())),
+                Err(_) => return Ok(Err("journey_id is the journal id (a uuid) the status answer shows as journal".into())),
             };
             match tool.resume_without_lead(journal, reconcile, stop) {
-                Ok(run) => {
-                    note_row(app, step, client, format!("attached ({client}): resumed journal {journal} as run {run}"))?;
-                    Ok(json!({"run": run.to_string(), "state": "running", "journal": journal.to_string()}))
+                Ok(journey) => {
+                    note_row(app, step, client, format!("attached ({client}): resumed journal {journal} as journey {journey}"))?;
+                    Ok(json!({"journey": journey.to_string(), "state": "running", "journal": journal.to_string()}))
                 }
                 Err(why) => Err(why),
             }

@@ -433,7 +433,7 @@ fn the_link_round_trips_and_every_answer_is_redacted() {
     assert!(!why.contains(KEY), "{why}");
     for request in [
         json!({"op": "status"}),
-        json!({"op": "cancel", "run": "search"}),
+        json!({"op": "cancel", "shift": "search"}),
         json!({"op": "transcript"}),
         json!({"op": "permission", "prompt": "x", "decision": "deny"}),
     ] {
@@ -477,8 +477,8 @@ fn j531_the_attached_run_requests_reach_the_session_as_their_own_asks() {
     let run = ask(json!({"op": "attached_route_run", "name": "all-attached", "input": "go"}));
     assert!(run.starts_with("AttachedRouteRun") && run.contains("all-attached") && run.contains("go"), "{run}");
     assert!(ask(json!({"op": "attached_journey_status"})).contains("AttachedJourneyStatus { shift: None }"));
-    assert!(ask(json!({"op": "attached_journey_status", "run": "run-01A"})).contains("run-01A"));
-    assert!(ask(json!({"op": "attached_journey_cancel", "run": "run-01A"})).starts_with("AttachedJourneyCancel"));
+    assert!(ask(json!({"op": "attached_journey_status", "journey": "run-01A"})).contains("run-01A"));
+    assert!(ask(json!({"op": "attached_journey_cancel", "journey": "run-01A"})).starts_with("AttachedJourneyCancel"));
     assert!(ask(json!({"op": "attached_journey_resume", "journey_id": "01JCRUN0000000000000000001"})).starts_with("AttachedJourneyResume"));
     let resumed = ask(json!({"op": "attached_journey_resume", "journey_id": "j", "reconcile": [{"stop": "find", "applied": true}]}));
     assert!(resumed.contains("(\"find\", true)"), "{resumed}");

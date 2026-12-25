@@ -1141,7 +1141,7 @@ pub fn cost(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Point
     let fg = Style::new().fg(th.fg);
     let head = Rect { height: 1, ..inner };
     column(buf, head, 0, 16, "driver", dim);
-    column(buf, head, 17, 10, "run", dim);
+    column(buf, head, 17, 10, "shift", dim);
     column(buf, head, 28, 14, "status", dim);
     column(buf, head, 43, 10, "cost", dim);
     for (i, row) in rows.iter().take(shown).enumerate() {
@@ -1157,7 +1157,7 @@ pub fn cost(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Point
                 .to_owned()
         };
         column(buf, r, 0, 16, &word("driver"), fg);
-        column(buf, r, 17, 10, &word("run"), fg);
+        column(buf, r, 17, 10, &word("shift"), fg);
         column(buf, r, 28, 14, &word("status"), dim);
         column(buf, r, 43, 10, &word("cost"), fg);
     }

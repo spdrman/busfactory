@@ -86,7 +86,7 @@ fn j479_the_slot_is_taken_by_the_first_control_call_and_freed_when_that_client_l
     for (i, op) in [
         json!({"op": "send", "text": "go"}),
         json!({"op": "command", "line": "/help"}),
-        json!({"op": "cancel", "run": "lead"}),
+        json!({"op": "cancel", "shift": "lead"}),
         json!({"op": "permission", "prompt": "1", "decision": "deny"}),
         json!({"op": "transcript"}),
         json!({"op": "capability", "client_token": "cl-x", "capability": "run", "on": true}),
