@@ -127,7 +127,8 @@ pub(crate) fn is_tool(tool: &str) -> bool {
 
 /// Whether `tool` is one of these and changes something, so it asks first.
 pub(crate) fn changes(tool: &str) -> bool {
-    find(tool).is_some() && by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
+    (find(tool).is_some() || crate::more::is_tool(tool))
+        && by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
 }
 
 pub(crate) fn tools() -> impl Iterator<Item = Tool> {
@@ -178,7 +179,7 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
 }
 
 /// A path that stays inside the project: relative, no `..`, no leading dash, not empty.
-fn inside(path: &str) -> bool {
+pub(crate) fn inside(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('-')
         && !path.contains('\0')

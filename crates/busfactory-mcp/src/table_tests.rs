@@ -34,7 +34,7 @@ fn with_nothing_on_only_the_always_rows_are_listed() {
         .map(|r| r.name.to_owned())
         .collect();
     assert_eq!(listed, always);
-    assert_eq!(listed.len(), 28);
+    assert_eq!(listed.len(), 38);
 }
 
 #[test]

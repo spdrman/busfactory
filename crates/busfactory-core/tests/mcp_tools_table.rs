@@ -24,7 +24,9 @@ const RETYPE_SESSION: [&str; 6] = [
     "session_cancel",
     "session_permission",
 ];
-const RETYPE_COMMAND: [&str; 16] = [
+const RETYPE_COMMAND: [&str; 18] = [
+    "driver_eval",
+    "config_edit",
     "route_pack",
     "route_install",
     "route_manifest",
@@ -44,7 +46,8 @@ const RETYPE_COMMAND: [&str; 16] = [
 ];
 const EVERY_TIME: [&str; 2] = ["route_create", "route_update"];
 const COST_CAPPED: [&str; 3] = ["route_run", "journey_resume", "driver_run"];
-const LOOP_GUARDED: [&str; 8] = [
+const LOOP_GUARDED: [&str; 9] = [
+    "driver_eval",
     "route_run",
     "journey_resume",
     "attached_route_run",
@@ -155,6 +158,8 @@ fn needs_today(name: &str) -> Needs {
         ("skill_import", "skill-import"),
         ("session_prune", "session-prune"),
         ("extensions_test", "extensions-test"),
+        ("driver_eval", "driver-eval"),
+        ("config_edit", "config-edit"),
     ];
     match command_caps.iter().find(|(t, _)| *t == name) {
         Some((_, c)) => Needs::Cap(c),

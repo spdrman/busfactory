@@ -163,7 +163,6 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     };
     // `--max-cost-usd` defaults to the configured per-run limit. Reading the config reads no
     // credential; the first run's own process does that, when it starts.
-    let commands = !caps.commands.is_empty();
     let runs = if caps.run {
         let loaded = config::load(
             &paths.config_file(),
@@ -247,9 +246,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     if let Some(why) = depot_off {
         server = server.with_depot_off(why);
     }
-    if commands {
-        server = server.with_commands(std::env::current_exe()?);
-    }
+    server = server.with_commands(std::env::current_exe()?);
     match http {
         Some((bind, token)) => mcp_http::serve(server, bind, args.origin.clone(), token),
         None => busfactory_mcp::serve_stdio(server),
