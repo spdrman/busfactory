@@ -491,7 +491,7 @@ pub struct PassengerArgs {
     #[arg(
         long,
         value_name = "ARCH",
-        help = "amd64, arm64 or any (default: what the image alias is built for)"
+        help = "amd64, arm64 or any (default: any, whichever bus is free; pass amd64 or arm64 when the build output is arch-specific)"
     )]
     pub platform: Option<PlatformChoice>,
     /// The worktree to pack (default: the one around the current directory)

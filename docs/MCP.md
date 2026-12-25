@@ -687,7 +687,7 @@ The depot config needs `client.url` and `client.token_file`, the same as the com
 
 | Tool | Takes | Gives |
 |---|---|---|
-| `depot_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `disk`; `cwd`, `image`, `timeout`, `queue_timeout`, `parcels`, `required_parcels`, `idempotency_key`, `project`, `driver` | `ticket_id`, `attempt_id`, `state`, `luggage`, `idempotency_key`, `deduplicated` |
+| `depot_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `disk`; `cwd`, `image`, `platform` (`amd64` or `arm64`; left out, the job runs on either arch unless its profile, a GPU or its image pins it, so an arch-specific build has to pass it), `timeout`, `queue_timeout`, `parcels`, `required_parcels`, `idempotency_key`, `project`, `driver` | `ticket_id`, `attempt_id`, `state`, `luggage`, `idempotency_key`, `deduplicated`, `note` (one line, when the image has no partner for the other arch or the coordinator is older and the job was pinned) |
 | `depot_status` | `ticket_id` | the passenger: state, reason, trip, bus, request, timestamps, outcome |
 | `depot_passengers` | `state`, `project`, `driver`, `cursor`, `limit` (20, up to 100) | a page of passengers, newest first |
 | `depot_wait` | `ticket_id`, `timeout_ms` (15000, up to 30000) | the passenger and `terminal` |
