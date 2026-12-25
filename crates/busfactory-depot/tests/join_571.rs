@@ -565,3 +565,35 @@ async fn issue_798_a_proof_passenger_that_cannot_start_is_waited_for_a_few_times
         );
     }
 }
+
+#[tokio::test]
+async fn issue_798_a_proof_job_that_fails_and_is_restarted_stops_the_join_with_its_exit_code_and_output(
+) {
+    let inner = world(World::default());
+    let shell = Script::new(move |host, command, input| {
+        if host == "higara"
+            && command.contains("depot-proof-mars")
+            && command.contains("service ps")
+        {
+            Ok(
+                "Ready 1 second ago \nFailed 3 seconds ago \"task: non-zero exit (3)\"\n"
+                    .to_owned(),
+            )
+        } else if host == "higara" && command.contains("service logs depot-proof-mars") {
+            Ok("proof says no\n".to_owned())
+        } else {
+            (inner.answer)(host, command, input)
+        }
+    });
+    let failure = join(&shell, &spec()).await.unwrap_err();
+    assert_eq!(failure.step, "proof passenger");
+    assert!(failure.why.contains("non-zero exit (3)"), "{}", failure.why);
+    assert!(failure.why.contains("proof says no"), "{}", failure.why);
+    let polls = shell
+        .commands()
+        .iter()
+        .filter(|c| c.contains("service ps depot-proof-mars"))
+        .count();
+    assert_eq!(polls, 1);
+    assert!(shell.ran("higara", "docker service rm depot-proof-mars"));
+}
