@@ -187,7 +187,7 @@ impl RunRoute {
         let schedule = self
             .schedule
             .as_ref()
-            .ok_or("this session has no route_scheduler, so a journey cannot be resumed")?;
+            .ok_or("this session has no route scheduler, so a journey cannot be resumed")?;
         let (name, input) = host::saved(&schedule.root, journal)?;
         let state = crate::route::durable::Run::open(&schedule.root, journal)
             .map_err(|e| format!("journey {journal}: {e}"))?
