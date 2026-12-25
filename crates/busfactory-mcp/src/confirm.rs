@@ -225,6 +225,14 @@ impl Server {
             t if crate::depot_admin::is_ours(t) => {
                 format!("Confirm: {}.", crate::depot_admin::announce(t, args))
             }
+            "driver_eval" => format!(
+                "Confirm: run every eval case of the driver {name}: each case starts a run of it, which costs what it costs, and then runs the case's done_when command."
+            ),
+            "config_edit" => format!(
+                "Confirm: set {} in the user config to {}.",
+                args["key"].as_str().unwrap_or("?"),
+                args["value"]
+            ),
             t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
             "route_update" => format!("Confirm: overwrite the route {name}."),
             _ => format!("Confirm: create the route {name}."),

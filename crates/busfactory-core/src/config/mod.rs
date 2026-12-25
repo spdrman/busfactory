@@ -1,6 +1,7 @@
 //! The config file (07 section 3): every table with its default, so an empty file is valid.
 //! Loading, merging and validating live in `load`.
 
+pub mod edit;
 mod load;
 mod timetable;
 

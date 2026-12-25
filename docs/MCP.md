@@ -54,7 +54,7 @@ The values `--allow` takes and the names `/mcp allow` takes are one list (`busfa
 | `--coordinator <name>` | with `--depot`: which fleet to use, a name from the `[coordinators.<name>]` tables of the depot config; without it the `[client]` one | yes |
 | `--allow depot-control` | `depot_cancel`, `depot_retry` and the fleet tools `depot_yard_maintain`, `depot_bus_check_in`, `depot_bus_check_out`, `depot_bus_role`, `depot_guard_update` and `depot_cache_drop`; needs `--depot` (exit 2 otherwise) | yes |
 | `--allow depot-setup` | `depot_setup_plan`, `depot_setup_apply` and `depot_setup_verify`, the guided fleet setup; needs `--depot` and a `setup.toml` beside the depot config naming `address`, `coordinator_image` and `build_root` (exit 2 otherwise) | no, the keyboard's |
-| `--allow <command>` | one command tool each: `route-pack`, `route-install`, `route-diff`, `route-manifest`, `route-export`, `driver-new`, `driver-import`, `config-init`, `project-init`, `transfer-create`, `logbook-new`, `logbook-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |
+| `--allow <command>` | one command tool each: `route-pack`, `route-install`, `route-diff`, `route-manifest`, `route-export`, `driver-new`, `driver-import`, `config-init`, `project-init`, `transfer-create`, `logbook-new`, `logbook-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test`, `driver-eval`, `config-edit` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |
 | `--origin <value>` | one more `Origin` the HTTP server accepts (repeatable, needs `--http`) | yes |
@@ -93,6 +93,15 @@ These sit on the default surface too, each with the same `readOnlyHint`, an `out
 | `logbook_show {topic?}` | `logbook show` | the logbook of a topic, section by section |
 | `memory_recall {query, k?}` | `memory recall` | the best matches in the memory, logbook and transfer files. The index is built in memory for the call, so nothing on disk changes |
 | `recorded_runs_list`, `recorded_runs_inspect {run, node?, event?}` | `runs list`, `runs inspect` | the recorded runs under the state directory's `traces`, which a client cannot point elsewhere |
+| `recorded_runs_replay {run, events?}` | `runs replay` | one recorded run replayed offline as text, or with `events` the stored JSON lines; cut at 64 KiB of text or 1000 events, with `truncated` set |
+| `recorded_runs_compare {a, b, result_a?, result_b?}` | `runs compare` | the JSON of `--json runs compare`; the evaluation results are objects in the call, never file paths |
+| `recorded_runs_repro {run}` | `runs repro` | the JSON of `--json runs repro` |
+| `recorded_runs_rerun {run}` | `runs rerun` | says what the command says (a rerun is not available yet) and starts nothing |
+| `saved_session_log {id}` | `session log` | the commits of a saved session, oldest first, at most 1000 |
+| `saved_session_replay {id}` | `session replay` | `{hash}`, as `--json session replay` |
+| `saved_session_resume {id, run?, message?}` | `session resume` | loads the session in memory and answers the summary `--json session resume` prints; `run` and `message` are refused as the command refuses them |
+| `saved_session_export {id, format?}` | `session export` | the transcripts as Markdown or redacted JSON lines, cut at 64 KiB; it returns the text and writes no `export/` file |
+| `driver_validate {path?}`, `skill_validate` | `driver validate`, `skill validate` | the report of `--json driver validate` and `--json skill validate`; findings are an answer, so a report with `ok: false` is not an error. They run the `busfactory` binary of this server, because the check needs the providers of the build |
 | `config_path`, `config_show`, `config_validate` | `config path`, `config show`, `config validate` | where the config lives, the merged config, and whether the files load (`ok: false` with the reason when not) |
 | `timetable_print {name?, bin?}` | `timetable print` | the crontab line, launchd plist and systemd units of a `[[timetable]]`. Installs and writes nothing; `bin` has to be an absolute path |
 | `doctor` | `doctor` | the build, whether the config loads and whether the directories exist. It skips the keychain and provider checks of the command, since those need a credential lookup |
@@ -185,6 +194,10 @@ These run a busfactory command that changes something, for a client that was giv
 | `skill_import {dir}` | `skill-import` | `skill import` |
 | `session_prune {older_than?}` | `session-prune` | `session prune` |
 | `extensions_test {target}` | `extensions-test` | `extensions test` |
+| `driver_eval {name, timeout_secs?}` | `driver-eval` | `driver eval`, with the cases of `.busfactory/evals/<name>/` only; it asks first, says it starts one run of the driver per case and then each case's `done_when`, and the scorecard comes back as `--json driver eval` prints it. At most 5 starts a minute, 600 seconds in all |
+| `config_edit {key, value}` | `config-edit` | sets one `table.name` of the user `config.toml` in `ui`, `persist` or `memory`, keeping the comments and the rest of the file; it asks first and says the key and the value |
+
+`driver-eval` and `config-edit` are the keyboard's to grant, like the other command capabilities: a client cannot switch them on for itself. `config_edit` can never widen what a session may do. It refuses every table but `ui`, `persist` and `memory`, so permissions, `control.mcp_allow`, accounts, providers, tools, hooks, limits and directory settings stay with the person; after the edit the whole config is loaded again, and if anything outside the edited table would differ, or the file would no longer load, nothing is written. A value that looks like a credential is refused, and neither the audit line nor an error carries it.
 
 A call starts `busfactory --cwd <project> <command> ...` as a child of the server, so there is one implementation of each command and this page does not describe a second one. The answer is `{command, exit_code, stdout, stderr}` (the last 32 KiB of each, redacted), and a non-zero exit is an `isError` with the stderr. What every call passes, in order:
 
@@ -522,7 +535,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `config show` | `config_show` | `default` (read-only) | - | - |
 | `config validate` | `config_validate` | `default` (read-only) | - | - |
 | `config init` | `config_init` | `config-init` | - | - |
-| `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
+| `config edit` | `config_edit` | `config-edit` | - | - |
 | `timetable print` | `timetable_print` | `default` (read-only) | - | - |
 | `transfer list` | `transfer_list` | `default` (read-only) | - | - |
 | `transfer show` | `transfer_show` | `default` (read-only) | - | - |
@@ -537,13 +550,13 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `driver show` | `driver_show` | `default` (read-only) | - | - |
 | `driver where` | `driver_where` | `default` (read-only) | - | - |
 | `driver stats` | `driver_stats` | `default` (read-only) | - | - |
-| `driver validate` | - | - | a lint of files on disk against the accounts and providers of this build, and no tool writes a driver file, so `driver_show` (the parsed definition) is what a client needs | - |
+| `driver validate` | `driver_validate` | `default` (read-only) | - | - |
 | `driver new` | `driver_new` | `driver-new` | - | - |
 | `driver import` | `driver_import` | `driver-import` | - | - |
-| `driver eval` | - | - | starts model runs to score a driver, which no cap counts; `driver_run` under `--allow run` is the way in that keeps the run caps | - |
+| `driver eval` | `driver_eval` | `driver-eval` | - | - |
 | `skill list` | `skill_list` | `default` (read-only) | - | - |
 | `skill show` | `skill_show` | `default` (read-only) | - | - |
-| `skill validate` | - | - | a lint of skill files on disk, and no tool writes a skill, so `skill_show` is what a client needs | - |
+| `skill validate` | `skill_validate` | `default` (read-only) | - | - |
 | `skill import` | `skill_import` | `skill-import` | - | - |
 | `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
 | `account list` | `account_list` | `default` (read-only) | - | - |
@@ -555,10 +568,10 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `account revoke` | - | - | forgets a key, and no key crosses MCP | - |
 | `session list` | `saved_session_list` | `default` (read-only) | - | - |
 | `session show` | `saved_session_show` | `default` (read-only) | - | - |
-| `session export` | - | - | its default form writes `export/<run>.md` into the session directory, so it is not a read; `saved_session_show` gives the data | - |
-| `session log` | - | - | prints the commit records of a session (intent and what changed), which no client asked for yet; `saved_session_show` gives the runs and their usage | - |
-| `session replay` | - | - | only computes and prints a hash of the message log, a check for people debugging the store | - |
-| `session resume` | - | - | opens the session on the terminal, which is a screen | - |
+| `session export` | `saved_session_export` | `default` (read-only) | - | - |
+| `session log` | `saved_session_log` | `default` (read-only) | - | - |
+| `session replay` | `saved_session_replay` | `default` (read-only) | - | - |
+| `session resume` | `saved_session_resume` | `default` (read-only) | - | - |
 | `session prune` | `session_prune` | `session-prune` | - | - |
 | `route list` | `route_list` | `default` (read-only) | - | - |
 | `route show` | `route_get` | `default` (read-only) | - | - |
@@ -573,10 +586,10 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `route export` | `route_export` | `route-export` | - | - |
 | `runs list` | `recorded_runs_list` | `default` (read-only) | - | - |
 | `runs inspect` | `recorded_runs_inspect` | `default` (read-only) | - | - |
-| `runs replay` | - | - | `recorded_runs_inspect` already answers with the timeline and, with `event`, one recorded event | - |
-| `runs compare` | - | - | reads two evaluation result files from paths the client would name, and a client does not get to point the server at a file | - |
-| `runs repro` | - | - | says what a rerun would need, and `runs rerun` is refused for now, so there is nothing a client could do with it | - |
-| `runs rerun` | - | - | starts a model run again outside the run caps; a client starts a fresh one with `route_run` or `driver_run` under `--allow run` | - |
+| `runs replay` | `recorded_runs_replay` | `default` (read-only) | - | - |
+| `runs compare` | `recorded_runs_compare` | `default` (read-only) | - | - |
+| `runs repro` | `recorded_runs_repro` | `default` (read-only) | - | - |
+| `runs rerun` | `recorded_runs_rerun` | `default` (read-only) | - | - |
 | `sessions list` | - | - | asks the `claude` binary for its sessions, which starts a process (the live ones are `session_list` under `--allow session-list`) | - |
 | `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
 | `sessions send` | - | - | types text into another session's prompt, and only a person confirms the exact text at the keyboard | - |

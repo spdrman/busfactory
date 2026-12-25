@@ -341,7 +341,8 @@ pub struct McpArgs {
     /// depot-control (needs --depot), depot-setup (needs --depot), or one command tool each (docs/MCP.md, Command tools):
     /// route-pack, route-install, route-diff, route-manifest, route-export,
     /// driver-new, driver-import, config-init, project-init, transfer-create, logbook-new,
-    /// logbook-update, memory-add, memory-index, skill-import, session-prune, extensions-test
+    /// logbook-update, memory-add, memory-index, skill-import, session-prune, extensions-test,
+    /// driver-eval, config-edit
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a

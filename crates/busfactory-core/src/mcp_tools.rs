@@ -23,6 +23,16 @@ pub enum ToolId {
     MemoryRecall,
     RecordedRunsList,
     RecordedRunsInspect,
+    RecordedRunsReplay,
+    RecordedRunsCompare,
+    RecordedRunsRepro,
+    RecordedRunsRerun,
+    SavedSessionLog,
+    SavedSessionReplay,
+    SavedSessionResume,
+    SavedSessionExport,
+    DriverValidate,
+    SkillValidate,
     ConfigPath,
     ConfigShow,
     ConfigValidate,
@@ -39,6 +49,8 @@ pub enum ToolId {
     ExecutionStatus,
     ExecutionCancel,
     JourneyResume,
+    DriverEval,
+    ConfigEdit,
     SessionList,
     SessionStatus,
     SessionSend,
@@ -174,7 +186,7 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
     }
 }
 
-pub static TABLE: [Row; 116] = [
+pub static TABLE: [Row; 128] = [
     row(ToolId::RouteList, "route_list", Needs::Always),
     row(ToolId::RouteGet, "route_get", Needs::Always),
     row(ToolId::RouteExplain, "route_explain", Needs::Always),
@@ -212,6 +224,44 @@ pub static TABLE: [Row; 116] = [
         "recorded_runs_inspect",
         Needs::Always,
     ),
+    row(
+        ToolId::RecordedRunsReplay,
+        "recorded_runs_replay",
+        Needs::Always,
+    ),
+    row(
+        ToolId::RecordedRunsCompare,
+        "recorded_runs_compare",
+        Needs::Always,
+    ),
+    row(
+        ToolId::RecordedRunsRepro,
+        "recorded_runs_repro",
+        Needs::Always,
+    ),
+    row(
+        ToolId::RecordedRunsRerun,
+        "recorded_runs_rerun",
+        Needs::Always,
+    ),
+    row(ToolId::SavedSessionLog, "saved_session_log", Needs::Always),
+    row(
+        ToolId::SavedSessionReplay,
+        "saved_session_replay",
+        Needs::Always,
+    ),
+    row(
+        ToolId::SavedSessionResume,
+        "saved_session_resume",
+        Needs::Always,
+    ),
+    row(
+        ToolId::SavedSessionExport,
+        "saved_session_export",
+        Needs::Always,
+    ),
+    row(ToolId::DriverValidate, "driver_validate", Needs::Always),
+    row(ToolId::SkillValidate, "skill_validate", Needs::Always),
     row(ToolId::ConfigPath, "config_path", Needs::Always),
     row(ToolId::ConfigShow, "config_show", Needs::Always),
     row(ToolId::ConfigValidate, "config_validate", Needs::Always),
@@ -260,6 +310,15 @@ pub static TABLE: [Row; 116] = [
         cost: Cost::Capped,
         loop_guard: LoopGuard::Guarded,
         ..row(ToolId::JourneyResume, "journey_resume", Needs::Cap("run"))
+    },
+    Row {
+        confirmation: Confirmation::Retype,
+        loop_guard: LoopGuard::Guarded,
+        ..row(ToolId::DriverEval, "driver_eval", Needs::Cap("driver-eval"))
+    },
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(ToolId::ConfigEdit, "config_edit", Needs::Cap("config-edit"))
     },
     row(
         ToolId::SessionList,

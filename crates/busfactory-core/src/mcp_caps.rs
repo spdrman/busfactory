@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write).
-pub const ALL: [&str; 33] = [
+pub const ALL: [&str; 35] = [
     "write",
     "gates",
     "run",
@@ -44,6 +44,8 @@ pub const ALL: [&str; 33] = [
     "skill-import",
     "session-prune",
     "extensions-test",
+    "driver-eval",
+    "config-edit",
     // The tool and extension tools (#477): the keyboard's too (client_can).
     "tools",
 ];

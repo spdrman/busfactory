@@ -8,6 +8,7 @@ mod audit;
 mod capability;
 #[cfg(test)]
 mod caps_all_tests;
+mod child;
 mod cli_read;
 mod cmd;
 mod confirm;
@@ -16,6 +17,7 @@ mod depot_fleet;
 mod depot_admin;
 mod hosts;
 mod limits;
+mod more;
 pub mod prompts;
 mod read;
 pub mod resources;
@@ -184,7 +186,7 @@ impl Caps {
             "depot-control" => &mut self.depot_control,
             "depot-setup" => &mut self.depot_setup,
             "tools" => &mut self.tools,
-            other if cmd::CMDS.iter().any(|c| c.cap == other) => {
+            other if cmd::CMDS.iter().any(|c| c.cap == other) || more::CAPS.contains(&other) => {
                 if on {
                     self.commands.insert(other.to_owned());
                 } else {
@@ -657,6 +659,7 @@ impl Server {
             "journey_resume" => self.journey_resume(args, now, run),
             "execution_status" | "execution_cancel" => self.run_tool(name, args, run),
             n if cmd::is_tool(n) => self.command_tool(n, args, now),
+            n if more::is_tool(n) => self.more_tool(n, args, now),
             n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
@@ -960,6 +963,7 @@ pub(crate) fn every_tool() -> Vec<Tool> {
     tools.push(hosts::tool());
     tools.extend(setup::tools());
     tools.extend(cmd::tools());
+    tools.extend(more::tools());
     tools.extend(tools_cap::tools());
     tools
 }
