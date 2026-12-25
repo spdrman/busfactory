@@ -1651,7 +1651,6 @@ async fn send(
         .map(str::to_string);
     let pattern = |required| move |glob| ParcelPattern { glob, required };
     let any = passenger.platform == Some(PlatformChoice::Any);
-    let gpus = passenger.gpus;
     let platform = match passenger.platform {
         Some(PlatformChoice::Amd64) => Some(Platform { arch: Arch::Amd64 }),
         Some(PlatformChoice::Arm64) => Some(Platform { arch: Arch::Arm64 }),
@@ -1727,13 +1726,7 @@ async fn send(
             .as_deref()
             .and_then(|name| config.profile(name).ok())
             .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
-    let known = config
-        .with_fleet_images(
-            spec.profile.as_deref().filter(|_| !any),
-            platform.is_some() || (!any && gpus > 0),
-            client,
-        )
-        .await;
+    let known = config.with_fleet_images(client).await;
     let (mut request, note) = if any {
         (known.any_arch(spec)?, None)
     } else {

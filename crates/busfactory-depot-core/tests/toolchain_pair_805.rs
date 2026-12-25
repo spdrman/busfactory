@@ -4,7 +4,8 @@ use busfactory_depot_core::{Arch, Platform};
 
 fn config(amd: &[&str], arm: &[&str]) -> DepotConfig {
     let mut config = DepotConfig::default();
-    for (alias, arch, toolchains) in [("rust", Arch::Amd64, amd), ("rust-arm64", Arch::Arm64, arm)] {
+    for (alias, arch, toolchains) in [("rust", Arch::Amd64, amd), ("rust-arm64", Arch::Arm64, arm)]
+    {
         config.images.insert(
             alias.into(),
             Image {
@@ -43,7 +44,10 @@ fn a_partner_without_the_pinned_toolchain_gets_its_own_warning_805() {
     assert_eq!(request.alternatives.len(), 2);
     let said = warnings(&config, &request, tree().path());
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("rust-arm64") && said[0].contains("1.80"), "{said:?}");
+    assert!(
+        said[0].contains("rust-arm64") && said[0].contains("1.80"),
+        "{said:?}"
+    );
 }
 
 #[test]

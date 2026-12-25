@@ -443,14 +443,7 @@ async fn answer(
                 .as_deref()
                 .and_then(|name| depot.config.profile(name).ok())
                 .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
-            let known = depot
-                .config
-                .with_fleet_images(
-                    profile.as_deref(),
-                    platform.is_some() || gpus > 0,
-                    &*depot.client,
-                )
-                .await;
+            let known = depot.config.with_fleet_images(&*depot.client).await;
             let (mut request, note) = known.request_noted(PassengerSpec {
                 argv: strings(name, m, "argv")?,
                 profile,

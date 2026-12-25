@@ -1291,6 +1291,25 @@ impl DepotConfig {
             })
             .or_else(|| self.images.get(&image).map(|i| i.platform))
             .unwrap_or_default();
+        let named = flagged
+            || matches!(
+                from_profile,
+                Some(ProfilePlatform::Amd64 | ProfilePlatform::Arm64)
+            );
+        let partner = format!("{image}-{}", platform.arch.as_str());
+        let image = match self.images.get(&image) {
+            Some(own)
+                if named
+                    && own.platform != platform
+                    && self
+                        .images
+                        .get(&partner)
+                        .is_some_and(|p| p.platform == platform) =>
+            {
+                partner
+            }
+            _ => image,
+        };
         let request = PassengerRequest {
             argv: spec.argv,
             cwd: spec.cwd.unwrap_or_else(|| ".".into()),
@@ -1380,25 +1399,11 @@ impl DepotConfig {
 
     pub async fn with_fleet_images(
         &self,
-        profile: Option<&str>,
-        pinned: bool,
         client: &dyn DepotClient,
     ) -> Self {
         let mut config = self.clone();
-        let portable = !pinned
-            && !profile
-                .and_then(|name| self.profile(name).ok())
-                .is_some_and(|p| {
-                    p.gpus > 0
-                        || matches!(
-                            p.platform,
-                            Some(ProfilePlatform::Amd64 | ProfilePlatform::Arm64)
-                        )
-                });
-        if portable {
-            if let Ok(fleet) = client.images().await {
-                config.images = fleet.images;
-            }
+        if let Ok(fleet) = client.images().await {
+            config.images = fleet.images;
         }
         config
     }

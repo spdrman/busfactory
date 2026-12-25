@@ -464,15 +464,17 @@ impl DepotClient for HttpClient {
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
         let body = serde_json::to_vec(request)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("request: {e}")))?;
-        Self::json(self.call(Method::POST, &["passengers"]).body(body)).await.map_err(|e| {
-            if e.message.contains("unknown field `alternatives`") {
-                return DepotError::new(
-                    ErrorCode::InvalidArgument,
-                    busfactory_depot_core::fallback::OLDER_COORDINATOR,
-                );
-            }
-            e
-        })
+        Self::json(self.call(Method::POST, &["passengers"]).body(body))
+            .await
+            .map_err(|e| {
+                if e.message.contains("unknown field `alternatives`") {
+                    return DepotError::new(
+                        ErrorCode::InvalidArgument,
+                        busfactory_depot_core::fallback::OLDER_COORDINATOR,
+                    );
+                }
+                e
+            })
     }
 
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
