@@ -87,13 +87,13 @@ fn a_permission_allow_and_a_message_drive_the_session() {
     let home = xdg_temp();
     let mut s = Session::start(home.path());
     let started = s.until("ShiftStarted");
-    let run = started["run"].as_str().unwrap().to_owned();
+    let run = started["shift"].as_str().unwrap().to_owned();
 
     let needed = s.until("PermissionNeeded");
     assert_eq!(needed["tool"], "bash");
     assert_eq!(needed["input"]["command"], "echo ran > ran.txt");
     // The message waits for the next turn; the allow lets the tool run now.
-    s.send(&json!({"type": "SendMessage", "run": run, "text": "remember-marker please"}));
+    s.send(&json!({"type": "SendMessage", "shift": run, "text": "remember-marker please"}));
     s.send(&json!({"type": "Permission", "id": needed["id"], "decision": "allow"}));
 
     let (rest, code) = s.rest();

@@ -174,6 +174,44 @@ fn busfactory_mcp_drives_a_live_session_through_its_socket() {
 }
 
 #[test]
+fn the_shift_a_client_names_reaches_the_session_as_it_was_written() {
+    for p in Protocol::BOTH {
+        let home = xdg_temp();
+        let run = short_run();
+        let rt = runtime();
+        let seen: Seen = Arc::default();
+        let ep = session(&rt, run.path(), "01JCE2E0000000000000000001", seen.clone());
+        let mut c = client(
+            home.path(),
+            run.path(),
+            p,
+            &["--allow", "session-status", "--allow", "session-command", "--confirm", "never"],
+        );
+        let cancelled = c
+            .call("session_cancel", json!({"shift": "01JCSHIFT0000000000000000A"}))
+            .expect("session_cancel");
+        assert_ne!(cancelled["isError"], true, "{p:?}: {cancelled}");
+        let read = c
+            .call("session_transcript", json!({"shift": "01JCSHIFT0000000000000000B", "limit": 3}))
+            .expect("session_transcript");
+        assert_ne!(read["isError"], true, "{p:?}: {read}");
+        assert!(
+            wait_for(&seen, "Cancel { shift: \"01JCSHIFT0000000000000000A\" }"),
+            "{:?}",
+            seen.lock().unwrap()
+        );
+        assert!(
+            wait_for(&seen, "Transcript { shift: Some(\"01JCSHIFT0000000000000000B\")"),
+            "{:?}",
+            seen.lock().unwrap()
+        );
+        let (done, _) = c.finish();
+        assert!(done.status.success(), "{p:?}: {}", done.stderr);
+        drop(ep);
+    }
+}
+
+#[test]
 fn with_several_live_sessions_and_no_id_the_server_refuses_and_lists_them() {
     let home = xdg_temp();
     let run = short_run();

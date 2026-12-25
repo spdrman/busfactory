@@ -65,7 +65,7 @@ impl<'a> Events<'a> {
                 let mut rest = text.as_str();
                 while !rest.is_empty() {
                     let (head, tail) = rest.split_at(prefix(rest, self.max_bytes.max(4)).len());
-                    parts.push(json!({ "run": run.to_string(), "text": head }));
+                    parts.push(json!({ "shift": run.to_string(), "text": head }));
                     rest = tail;
                 }
                 parts
@@ -91,7 +91,7 @@ impl<'a> Events<'a> {
                 account,
                 ..
             } => json!({
-                "run": run.to_string(),
+                "shift": run.to_string(),
                 "driver": driver.as_str(),
                 "model": model.0.as_str(),
                 "account": account.0.as_str(),
@@ -100,7 +100,7 @@ impl<'a> Events<'a> {
                 let input = self.bounded(&call.input);
                 self.inputs.insert(call.id.0.to_string(), input.clone());
                 json!({
-                    "run": run.to_string(),
+                    "shift": run.to_string(),
                     "call": { "id": call.id.0.to_string(), "name": call.name.as_str(), "input": input },
                 })
             }
@@ -110,7 +110,7 @@ impl<'a> Events<'a> {
                 result,
                 duration,
             } => json!({
-                "run": run.to_string(),
+                "shift": run.to_string(),
                 "call_id": call_id.0.to_string(),
                 "ok": !result.is_error,
                 "bytes": result.content.len(),
@@ -119,7 +119,7 @@ impl<'a> Events<'a> {
             Msg::PermissionNeeded { request } => json!({
                 "id": request.id.to_string(),
                 "driver": request.driver.as_str(),
-                "run": request.shift.to_string(),
+                "shift": request.shift.to_string(),
                 "tool": request.tool.as_str(),
                 "input": self.inputs.get(&request.call.0.to_string()).cloned().unwrap_or(Value::Null),
                 "summary": request.summary,
@@ -158,7 +158,7 @@ impl<'a> Events<'a> {
                 "tokens_read": tokens_read,
             }),
             Msg::ShiftFinished { shift: run, result } => json!({
-                "run": run.to_string(),
+                "shift": run.to_string(),
                 "status": result.status.as_value(),
                 "turns": result.turns,
                 "usage": {
@@ -171,7 +171,7 @@ impl<'a> Events<'a> {
                 "verified": result.verified,
             }),
             Msg::ShiftFailed { shift: run, error } => json!({
-                "run": run.to_string(),
+                "shift": run.to_string(),
                 "kind": error.kind.as_str(),
                 "message": error.message,
             }),

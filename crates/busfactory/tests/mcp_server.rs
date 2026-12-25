@@ -481,7 +481,7 @@ fn the_create_update_conflict_scenario_matches_its_golden_transcript() {
 fn finished(c: &mut McpClient, run: &str) -> Value {
     for _ in 0..120 {
         let r = c
-            .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+            .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
             .expect("execution_status");
         assert_ne!(r["isError"], true, "{r}");
         let body = &r["structuredContent"];
@@ -533,7 +533,7 @@ fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
             started["structuredContent"]["status"], "starting",
             "{started}"
         );
-        let run = started["structuredContent"]["run"]
+        let run = started["structuredContent"]["execution"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -545,10 +545,10 @@ fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
         // How many polls it took depends on timing, so the golden file starts here: the final
         // status, a cancel of the finished run (which changes nothing), and an unknown handle.
         c.transcript = common::transcript::Transcript::new(home.path());
-        c.call("execution_status", json!({ "run": run }))
+        c.call("execution_status", json!({ "execution": run }))
             .expect("execution_status");
         let cancelled = c
-            .call("execution_cancel", json!({ "run": run }))
+            .call("execution_cancel", json!({ "execution": run }))
             .expect("execution_cancel");
         assert_eq!(
             cancelled["structuredContent"]["status"], "completed",
@@ -557,7 +557,7 @@ fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
         let unknown = c
             .call(
                 "execution_status",
-                json!({ "run": "run-00000000000000000000000000" }),
+                json!({ "execution": "run-00000000000000000000000000" }),
             )
             .expect("unknown");
         assert_eq!(unknown["isError"], true, "{unknown}");
@@ -580,7 +580,7 @@ fn the_run_resources_scenario_matches_its_golden_transcript() {
                 json!({ "name": "ship", "scope": "project", "input": "the repo" }),
             )
             .expect("route_run");
-        let run = started["structuredContent"]["run"]
+        let run = started["structuredContent"]["execution"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -764,7 +764,7 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
             started["structuredContent"]["status"], "starting",
             "{p:?}: {started}"
         );
-        let run = started["structuredContent"]["run"]
+        let run = started["structuredContent"]["execution"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -772,7 +772,7 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
         let mut seen = vec!["starting".to_owned()];
         let done = loop {
             let r = c
-                .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+                .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
                 .expect("execution_status");
             tools.push("execution_status");
             assert_ne!(r["isError"], true, "{p:?}: {r}");
@@ -814,7 +814,7 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
         );
 
         let cancelled = c
-            .call("execution_cancel", json!({ "run": run }))
+            .call("execution_cancel", json!({ "execution": run }))
             .expect("execution_cancel");
         tools.push("execution_cancel");
         assert_eq!(
@@ -875,6 +875,6 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
         assert!(audit
             .iter()
             .filter(|l| l["tool"] == "route_run")
-            .all(|l| l["run"].is_string() || l["ok"] == true));
+            .all(|l| l["execution"].is_string() || l["ok"] == true));
     }
 }

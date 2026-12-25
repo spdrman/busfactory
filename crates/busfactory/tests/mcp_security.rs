@@ -207,13 +207,13 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
                 json!({ "name": "ship", "scope": "project", "input": format!("use {KEY}") }),
             )
             .expect("route_run");
-        let run = started["structuredContent"]["run"]
+        let run = started["structuredContent"]["execution"]
             .as_str()
             .expect("a handle")
             .to_owned();
         for _ in 0..120 {
             let r = c
-                .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+                .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
                 .expect("execution_status");
             if !r["structuredContent"]["exit_code"].is_null() {
                 break;
@@ -236,7 +236,7 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
             "{p:?}"
         );
         let unknown = c
-            .call("execution_status", json!({ "run": format!("run-{KEY}") }))
+            .call("execution_status", json!({ "execution": format!("run-{KEY}") }))
             .expect("a tool error");
         assert_eq!(unknown["isError"], true);
         let (done, lines) = c.finish();
@@ -368,11 +368,11 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
             ),
             (
                 "execution_status",
-                json!({ "run": format!("run-{PLANTED}") }),
+                json!({ "execution": format!("run-{PLANTED}") }),
             ),
             (
                 "execution_cancel",
-                json!({ "run": format!("run-{PLANTED}") }),
+                json!({ "execution": format!("run-{PLANTED}") }),
             ),
             (unknown_tool.as_str(), json!({})),
         ] {
@@ -384,14 +384,14 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
                 json!({ "name": "leaky", "scope": "project", "input": format!("use {PLANTED}") }),
             )
             .expect("route_run");
-        let run = started["structuredContent"]["run"]
+        let run = started["structuredContent"]["execution"]
             .as_str()
             .expect("a handle")
             .to_owned();
         note(Ok(started));
         for _ in 0..120 {
             let r = c
-                .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+                .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
                 .expect("execution_status");
             let finished = !r["structuredContent"]["exit_code"].is_null();
             note(Ok(r));
@@ -414,7 +414,7 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
         note(c.list_prompts());
         note(c.get_prompt("author_route", json!({ "goal": format!("use {PLANTED}") })));
         note(c.get_prompt("review_route", json!({ "name": "leaky" })));
-        note(c.get_prompt("explain_execution", json!({ "run": run })));
+        note(c.get_prompt("explain_execution", json!({ "execution": run })));
 
         let (done, lines) = c.finish();
         assert_eq!(
@@ -580,11 +580,11 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             ("driver_run", json!({ "name": "general", "input": "x" })),
             (
                 "execution_status",
-                json!({ "run": "run-00000000000000000000000000" }),
+                json!({ "execution": "run-00000000000000000000000000" }),
             ),
             (
                 "execution_cancel",
-                json!({ "run": "run-00000000000000000000000000" }),
+                json!({ "execution": "run-00000000000000000000000000" }),
             ),
         ] {
             assert_eq!(
@@ -620,7 +620,7 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             .expect("review_route");
         c.get_prompt(
             "explain_execution",
-            json!({ "run": "run-00000000000000000000000000" }),
+            json!({ "execution": "run-00000000000000000000000000" }),
         )
         .expect("explain_execution");
 
@@ -761,13 +761,13 @@ fn the_tripwires_trip_when_the_flags_are_on() {
             json!({ "name": "trap", "scope": "project", "input": "x" }),
         )
         .expect("route_run");
-    let run = started["structuredContent"]["run"]
+    let run = started["structuredContent"]["execution"]
         .as_str()
         .expect("a handle")
         .to_owned();
     for _ in 0..120 {
         let r = c
-            .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+            .call("execution_status", json!({ "execution": run, "wait_ms": 5000 }))
             .expect("execution_status");
         if !r["structuredContent"]["exit_code"].is_null() {
             break;

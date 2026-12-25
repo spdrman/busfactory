@@ -1,6 +1,6 @@
 //! The control channel (06 section 2): with `--json`, stdin after the prompt is one JSON object
 //! per line, `{"type":"Permission","id":"...","decision":"allow"}` or
-//! `{"type":"SendMessage","run":"...","text":"..."}`. That is how an outer orchestrator, or a
+//! `{"type":"SendMessage","shift":"...","text":"..."}`. That is how an outer orchestrator, or a
 //! test, drives a headless session.
 
 use std::io::BufRead;
@@ -58,7 +58,7 @@ pub fn parse(line: &str) -> Result<Control, String> {
             Ok(Control::Permission { id, decision })
         }
         "SendMessage" => {
-            let run = field("run")?.parse().map_err(|e| format!("run: {e}"))?;
+            let run = field("shift")?.parse().map_err(|e| format!("shift: {e}"))?;
             let text = field("text")?;
             if text.len() > MAX_TEXT {
                 return Err(format!("text is over {MAX_TEXT} bytes"));
@@ -123,7 +123,7 @@ mod tests {
         );
         assert_eq!(
             parse(&format!(
-                r#"{{"type":"SendMessage","run":"{run}","text":"keep going"}}"#
+                r#"{{"type":"SendMessage","shift":"{run}","text":"keep going"}}"#
             )),
             Ok(Control::SendMessage {
                 run,
@@ -140,7 +140,7 @@ mod tests {
             r#"{"type":"Quit"}"#,
             r#"{"type":"Permission","id":"x","decision":"allow"}"#,
             r#"{"type":"Permission","id":"01JC0000000000000000000000","decision":"maybe"}"#,
-            r#"{"type":"SendMessage","run":"01JC0000000000000000000000"}"#,
+            r#"{"type":"SendMessage","shift":"01JC0000000000000000000000"}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -167,13 +167,13 @@ mod tests {
                 "Login",
                 "Route",
             ] {
-                let v = serde_json::json!({"type": kind, "text": line, "line": line, "run": run.to_string()});
+                let v = serde_json::json!({"type": kind, "text": line, "line": line, "shift": run.to_string()});
                 let why = parse(&v.to_string()).expect_err(kind);
                 assert!(why.contains("unknown type"), "{kind}: {why}");
             }
             // As the text of a message it is only ever text, and parsed back it is unchanged.
             let v =
-                serde_json::json!({"type": "SendMessage", "run": run.to_string(), "text": line});
+                serde_json::json!({"type": "SendMessage", "shift": run.to_string(), "text": line});
             assert_eq!(
                 parse(&v.to_string()),
                 Ok(Control::SendMessage {

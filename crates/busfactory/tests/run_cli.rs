@@ -67,7 +67,16 @@ fn explore_prints_the_msg_sequence_and_records_a_replayable_fixture() {
     assert_eq!(started["driver"], "explore");
     assert_eq!(started["model"], "fake-small");
     assert_eq!(started["account"], "fake");
-    assert!(started["run"].as_str().unwrap().len() >= 26);
+    assert!(started["shift"].as_str().unwrap().len() >= 26);
+    for line in &lines {
+        assert!(line.get("run").is_none(), "{line}");
+    }
+    let own: Vec<&serde_json::Value> = lines
+        .iter()
+        .filter(|l| ["Stream", "ToolCallRequested", "ToolCallFinished", "UsageUpdate", "ShiftFinished"].contains(&l["type"].as_str().unwrap()))
+        .collect();
+    assert!(!own.is_empty());
+    assert!(own.iter().all(|l| l["shift"] == started["shift"]), "{own:?}");
     assert!(started["t"].as_str().unwrap().ends_with('Z'));
     let req = lines
         .iter()

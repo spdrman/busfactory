@@ -149,7 +149,7 @@ fn session_resume_continues_a_run_with_its_history() {
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     let lines = ndjson(&out);
-    let run = lines.iter().find(|l| l["type"] == "ShiftStarted").unwrap()["run"]
+    let run = lines.iter().find(|l| l["type"] == "ShiftStarted").unwrap()["shift"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -176,7 +176,7 @@ fn session_resume_continues_a_run_with_its_history() {
     let lines = ndjson(&out);
     let done = lines.iter().find(|l| l["type"] == "ShiftFinished").unwrap();
     assert_eq!(done["summary"], "resumed ok");
-    assert_eq!(done["run"], run.as_str());
+    assert_eq!(done["shift"], run.as_str());
     assert_eq!(lines.last().unwrap()["session"], session.as_str());
 
     // The saved conversation holds both rounds.

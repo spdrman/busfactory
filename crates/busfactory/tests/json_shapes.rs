@@ -75,7 +75,7 @@ fn the_events_the_fake_run_does_not_produce_validate_too() {
     for e in [
         json!({"type":"NavigatorAnswered","t":"2026-11-07T23:48:05.012Z","junction":1315,"kind":"which_file","choice":"src/auth.ts","p":0.94,"verdict":"sharp"}),
         json!({"type":"InstructorSpoke","t":"2026-11-07T23:48:05.012Z","checkpoint":"before_plan","advice":"plan skips auth","tokens_read":122000}),
-        json!({"type":"PermissionNeeded","t":"2026-11-07T23:48:05.012Z","id":"01JC0000000000000000000000","run":"01JC0000000000000000000001","tool":"bash","input":{"command":"cargo test"}}),
+        json!({"type":"PermissionNeeded","t":"2026-11-07T23:48:05.012Z","id":"01JC0000000000000000000000","shift":"01JC0000000000000000000001","tool":"bash","input":{"command":"cargo test"}}),
         json!({"type":"PermissionDecided","t":"2026-11-07T23:48:05.012Z","id":"01JC0000000000000000000000","decision":"denied","reason":"no tty"}),
     ] {
         assert_valid("run-event", &e);
