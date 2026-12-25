@@ -134,10 +134,10 @@ impl State {
             exit_code: s.exit_code,
             message: match s.task {
                 TaskState::Pending(PendingReason::InsufficientResources) => {
-                    Some("no suitable bus (insufficient resources)".into())
+                    Some("no suitable node (insufficient resources)".into())
                 }
                 TaskState::Pending(PendingReason::NoSuitableBus) => {
-                    Some("no suitable bus".into())
+                    Some("no suitable node".into())
                 }
                 _ => None,
             },
@@ -474,7 +474,7 @@ impl Backend for FakeBackend {
 
     async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
         self.stall().await;
-        self.lag("luggage");
+        self.lag("fleet_observation");
         let state = self.up()?;
         Ok(FleetObservation {
             buses: self.buses_of(&state),

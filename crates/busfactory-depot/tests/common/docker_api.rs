@@ -138,7 +138,7 @@ fn answer(
                 "LocalNodeState": if api.swarm_active { "active" } else { "inactive" },
                 "ControlAvailable": api.swarm_active}}),
         ),
-        ("GET", ["buses"]) => reply(200, json!(api.buses)),
+        ("GET", ["nodes"]) => reply(200, json!(api.buses)),
         ("GET", ["secrets"]) => reply(200, json!(api.secrets)),
         ("POST", ["secrets", "create"]) => {
             let spec: Value = serde_json::from_slice(body).unwrap();

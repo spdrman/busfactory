@@ -150,7 +150,7 @@ async fn a_coordinator_that_cannot_be_connected_to_is_an_error_not_a_panic() {
         images: images(),
         connect: Box::new(|_| Err(busfactory_depot_core::DepotError::new(busfactory_depot_core::ErrorCode::ManagerUnavailable, "no route"))),
     };
-    assert!(broken.buses().await.unwrap_err().contains("no switchboard_rule"));
+    assert!(broken.buses().await.unwrap_err().contains("no route"));
 }
 
 #[tokio::test]

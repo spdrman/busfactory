@@ -28,7 +28,7 @@ fn a_reload_applies_the_new_limits_without_a_restart() {
     let reloaded = coordinator.reload("coordinator").unwrap();
     assert_eq!(coordinator.config().limits.retention_days, 9);
     assert_eq!(coordinator.config().fleet.expected_buses, ["MARS"]);
-    assert_eq!(reloaded.changed, ["limits.retention_days", "fleet.expected_buses"]);
+    assert_eq!(reloaded.changed, ["fleet.expected_buses", "limits.retention_days"]);
 }
 
 #[test]

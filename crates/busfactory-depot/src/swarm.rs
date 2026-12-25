@@ -126,7 +126,7 @@ fn read_task(task: &Task) -> (TaskState, Option<i32>) {
             // "Full right now" and "never fits" read the same; the coordinator tells them apart.
             TaskState::Pending(if err.contains("insufficient resources") {
                 PendingReason::InsufficientResources
-            } else if err.starts_with("no suitable bus") {
+            } else if err.starts_with("no suitable node") {
                 PendingReason::NoSuitableBus
             } else {
                 PendingReason::Other
@@ -491,7 +491,7 @@ impl SwarmBackend {
 
     async fn running_containers(&self, tasks: &[Task]) -> Result<Vec<(String, String)>, BackendError> {
         let hostnames: HashMap<String, String> = self
-            .timed("list nodes", self.docker().await?.list_nodes(None))
+            .timed("list buses", self.docker().await?.list_nodes(None))
             .await
             .map_err(unavailable("list buses"))?
             .into_iter()
@@ -559,7 +559,7 @@ impl SwarmBackend {
 
     async fn ready_buses(&self) -> Result<HashSet<String>, BackendError> {
         let buses = self
-            .timed("list nodes", self.docker().await?.list_nodes(None))
+            .timed("list buses", self.docker().await?.list_nodes(None))
             .await
             .map_err(unavailable("list buses"))?;
         Ok(buses
@@ -629,7 +629,7 @@ impl SwarmBackend {
             return Ok(());
         };
         let hostnames: HashMap<String, String> = self
-            .timed("list nodes", self.docker().await?.list_nodes(None))
+            .timed("list buses", self.docker().await?.list_nodes(None))
             .await
             .map_err(unavailable("list buses"))?
             .into_iter()
@@ -881,7 +881,7 @@ impl SwarmBackend {
                 };
                 let mut why = Vec::new();
                 if spec.labels.as_ref().and_then(|l| l.get(key)) != Some(value) {
-                    why.push(format!("no node label {key}={value}"));
+                    why.push(format!("no bus label {key}={value}"));
                 }
                 if !engine_ok {
                     why.push(format!("Docker Engine older than {MIN_ENGINE_MAJOR}"));
@@ -986,7 +986,7 @@ impl SwarmBackend {
 
     async fn change_labels(&self, hostname: &str, add: bool) -> Result<(), BackendError> {
         let docker = self.docker().await?;
-        let buses = docker.list_nodes(None).await.map_err(unavailable("list nodes"))?;
+        let buses = docker.list_nodes(None).await.map_err(unavailable("list buses"))?;
         let bus = buses
             .into_iter()
             .filter(|n| {
@@ -1169,7 +1169,7 @@ impl Backend for SwarmBackend {
         let docker = self.docker().await?;
         self.calls.fetch_add(1, Ordering::Relaxed);
         let buses = self
-            .timed("list nodes", docker.list_nodes(None))
+            .timed("list buses", docker.list_nodes(None))
             .await
             .map_err(unavailable("list buses"))?;
         let services = self

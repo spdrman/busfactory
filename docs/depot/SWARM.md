@@ -12,7 +12,7 @@
 
 | Manager says | depot says |
 |---|---|
-| pending, "insufficient resources" or "no suitable bus" | `pending_capacity` |
+| pending, "insufficient resources" or "no suitable node" | `pending_capacity` |
 | `complete` | collect, exit code 0 |
 | `failed` with `task: non-zero exit (N)` | collect, exit code N (137 is a suspected memory kill) |
 | `failed` with anything else, `rejected` | `infrastructure_failed` |

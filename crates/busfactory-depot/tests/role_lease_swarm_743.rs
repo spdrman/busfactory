@@ -36,8 +36,8 @@ async fn a_replaced_bus_gets_the_label_and_not_the_dead_one_with_its_hostname_74
         .unwrap()
         .calls
         .iter()
-        .filter(|call| call.starts_with("POST /buses/"))
+        .filter(|call| call.starts_with("POST /nodes/"))
         .cloned()
         .collect();
-    assert_eq!(updates, ["POST /buses/newest/update"]);
+    assert_eq!(updates, ["POST /nodes/newest/update"]);
 }

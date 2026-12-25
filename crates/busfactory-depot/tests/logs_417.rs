@@ -29,7 +29,7 @@ async fn a_fleet_with_runners_starts_the_runner_and_keeps_the_token_out_of_sight
     .await;
     let a = rig.start(request("a", &[])).await;
     assert_eq!(a.spec.command, [RUNNER_PATH]);
-    assert_eq!(a.spec.env.keys().collect::<Vec<_>>(), [TRIP_ENV, URL_ENV]);
+    assert_eq!(a.spec.env.keys().collect::<Vec<_>>(), [URL_ENV, TRIP_ENV]);
     let targets: Vec<&str> = a.spec.secrets.iter().map(|s| s.target.as_str()).collect();
     assert_eq!(targets, ["depot-token", "depot-ca"]);
     assert_eq!(a.spec.secrets[1].data.as_deref(), Some("the fleet CA"));

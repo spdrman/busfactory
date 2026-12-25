@@ -72,7 +72,7 @@ async fn a_slow_observation_is_named_apart_from_health_734() {
     let slow = queue.slow_pass.clone().unwrap();
     assert!(slow.observation_ms >= 120, "{slow:?}");
     assert!(slow.health_ms < 100, "{slow:?}");
-    assert_eq!(slow.slowest_phase.as_deref(), Some("fleet_observation"));
+    assert_eq!(slow.slowest_phase.as_deref(), Some("observation"));
     assert_eq!(slow.slowest_call.as_deref(), Some("fleet_observation"));
     assert!(queue.slow_passes.unwrap().contains("fleet_observation"));
 }
@@ -186,7 +186,7 @@ async fn engine(delays: &[(&'static str, u64)]) -> SwarmBackend {
 async fn the_docker_call_that_took_the_time_is_named_and_forgotten_once_read_734() {
     for (path, name) in [
         ("GET /info", "docker info"),
-        ("GET /buses", "list buses"),
+        ("GET /nodes", "list buses"),
         ("GET /services", "list services"),
         ("GET /tasks", "list tasks"),
     ] {

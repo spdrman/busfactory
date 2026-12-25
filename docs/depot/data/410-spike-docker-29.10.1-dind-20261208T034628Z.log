@@ -31,7 +31,7 @@ CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
 03:49:58 bf-lab-spike-b: mem 47144960/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.00 total=76958|io: some avg10=0.22 avg60=0.47 avg300=0.14 total=515790|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
 03:49:58 one 'node ls' through the manager took 0s
 03:50:29 over-guard: state=pending bus= exit= tasks=1
-03:50:31 over-guard: message='pending task scheduling' err='no suitable bus (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
+03:50:31 over-guard: message='pending task scheduling' err='no suitable node (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
 CHECK AC17  PASS a guard shrinks what Swarm will place on a bus (1.5 GiB pends on the 1 GiB bus)
 03:50:32 $ na stats --no-stream --format {{.Name}} mem={{.MemUsage}}
 depot-guard-a.1.opqx15jwqw3fjrxywp0jxdvkm mem=408KiB / 31.18GiB
@@ -48,7 +48,7 @@ bf-lab-spike-a
 03:52:58 short: state=failed bus=bf-lab-spike-b exit=5 tasks=1
 03:53:00 short: message='started' err='task: non-zero exit (5)'
 03:53:05 waiting: state=pending bus= exit= tasks=1
-03:53:07 waiting: message='pending task scheduling' err='no suitable bus (insufficient resources on 2 buses)'
+03:53:07 waiting: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
 CHECK AC4   PASS manager restart keeps services and task ids
 CHECK AC4   PASS outcomes of bus tasks are right after the restart
 CHECK AC4   PASS nothing ran twice

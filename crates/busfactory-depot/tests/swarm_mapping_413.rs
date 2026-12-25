@@ -188,7 +188,7 @@ async fn task_records_map_to_states_without_inventing_exit_codes() {
         (
             "pending",
             "",
-            "no suitable bus (insufficient resources on 2 buses)",
+            "no suitable node (insufficient resources on 2 nodes)",
             T::Pending(P::InsufficientResources),
             None,
         ),

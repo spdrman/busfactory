@@ -50,7 +50,7 @@ These come from what Swarm did in the lab. None of them needs a scheduler of our
 3. **A create error means "unknown".** One create came back `DeadlineExceeded` and the service existed and
    ran. Look it up by name first. A second create with the same name is refused with 409.
 4. **Work out `unschedulable` itself.** "Full right now" and "never fits" both read
-   `no suitable bus (insufficient resources on 2 buses)`. Constraint mismatches read differently. A missing
+   `no suitable node (insufficient resources on 2 nodes)`. Constraint mismatches read differently. A missing
    image ends as `rejected`.
 5. **Collect before `service rm`.** Logs go with the service. With rotation at 2 x 64 KiB, 955 of 20000 lines
    were left and nothing said so, so the runner has to ship its own logs and count what it drops.

@@ -45,7 +45,7 @@ bf-lab-i5-a           ready     yes       2 cpu, 31.2 GiB         2 cpu, 0.1 GiB
 depot: detached; passenger 01a25432-6a49-729c-b0a4-73a062539e58 goes on. Come back with: busfactory depot wait 01a25432-6a49-729c-b0a4-73a062539e58
 passenger      01a25432-6a49-729c-b0a4-73a062539e58
 state    pending_capacity
-reason   no suitable bus (insufficient resources on 2 buses)
+reason   no suitable node (insufficient resources on 2 nodes)
 command  sh -c echo bob 4; sleep 20
 wants    2 cpu, 0.1 GiB
 trip  1

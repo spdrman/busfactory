@@ -21,7 +21,7 @@ CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
 01:15:47 
 01:15:47 ==== e10_headroom_guard
 01:16:13 over-guard: state=pending bus= exit= tasks=1
-01:16:15 over-guard: message='pending task scheduling' err='no suitable bus (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
+01:16:15 over-guard: message='pending task scheduling' err='no suitable node (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
 CHECK AC17  PASS a guard shrinks what Swarm will place on a bus (1.5 GiB pends on the 1 GiB bus)
 01:16:16 $ na stats --no-stream --format {{.Name}} mem={{.MemUsage}}
 depot-guard-a.1.1ollxr5jvmqbif02bfg5ihfld mem=404KiB / 31.18GiB
@@ -30,14 +30,14 @@ depot-guard-a.1.1ollxr5jvmqbif02bfg5ihfld mem=404KiB / 31.18GiB
 01:17:10 placement:  1 bf-lab-spike-a; 2 bf-lab-spike-b;
 CHECK AC1   PASS three 2-CPU passengers: one on A, two on B, nothing pinned
 01:17:22 s4: state=pending bus= exit= tasks=1
-01:17:24 s4: message='pending task scheduling' err='no suitable bus (insufficient resources on 2 buses)'
+01:17:24 s4: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
 CHECK AC1   PASS the fourth passenger stays pending (no overcommit)
-CHECK AC3   SEEN temporarily full reads: 'no suitable bus (insufficient resources on 2 buses)'
+CHECK AC3   SEEN temporarily full reads: 'no suitable node (insufficient resources on 2 nodes)'
 CHECK AC2   PASS after s1 finished (service NOT removed) the same task ran, no resubmission
 01:18:00 s4: state=complete bus=bf-lab-spike-a exit=0 tasks=1
 01:18:02 s4: message='finished' err=''
 01:18:25 s6: state=pending bus= exit= tasks=1
-01:18:27 s6: message='pending task scheduling' err='no suitable bus (insufficient resources on 2 buses)'
+01:18:27 s6: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
 01:18:27 $ na service rm s2 s3 s5
 s2
 s3
@@ -46,23 +46,23 @@ CHECK AC2   PASS removing services also releases seat reservations
 01:18:53 
 01:18:53 ==== e30_never_fits
 01:19:18 too-many-cpus: state=pending bus= exit= tasks=1
-01:19:20 too-many-cpus: message='pending task scheduling' err='no suitable bus (insufficient resources on 2 buses)'
-CHECK AC3   SEEN too-many-cpus: pending 'no suitable bus (insufficient resources on 2 buses)'
+01:19:20 too-many-cpus: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN too-many-cpus: pending 'no suitable node (insufficient resources on 2 nodes)'
 01:19:26 too-much-mem: state=pending bus= exit= tasks=1
-01:19:28 too-much-mem: message='pending task scheduling' err='no suitable bus (insufficient resources on 2 buses)'
-CHECK AC3   SEEN too-much-mem: pending 'no suitable bus (insufficient resources on 2 buses)'
+01:19:28 too-much-mem: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN too-much-mem: pending 'no suitable node (insufficient resources on 2 nodes)'
 01:19:35 over-guards: state=pending bus= exit= tasks=1
-01:19:37 over-guards: message='pending task scheduling' err='no suitable bus (insufficient resources on 2 buses)'
-CHECK AC3   SEEN over-guards: pending 'no suitable bus (insufficient resources on 2 buses)'
+01:19:37 over-guards: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN over-guards: pending 'no suitable node (insufficient resources on 2 nodes)'
 01:19:48 bad-label: state=pending bus= exit= tasks=1
-01:19:51 bad-label: message='pending task scheduling' err='no suitable bus (scheduling constraints not satisfied on 2 buses)'
-CHECK AC3   SEEN bad-label: pending 'no suitable bus (scheduling constraints not satisfied on 2 buses)'
+01:19:51 bad-label: message='pending task scheduling' err='no suitable node (scheduling constraints not satisfied on 2 nodes)'
+CHECK AC3   SEEN bad-label: pending 'no suitable node (scheduling constraints not satisfied on 2 nodes)'
 01:19:57 bad-arch: state=pending bus= exit= tasks=1
-01:19:59 bad-arch: message='pending task scheduling' err='no suitable bus (scheduling constraints not satisfied on 2 buses)'
+01:19:59 bad-arch: message='pending task scheduling' err='no suitable node (scheduling constraints not satisfied on 2 nodes)'
 CHECK AC3   SEEN bad-arch: pending 'no suitable node (scheduling constraints not satisfied on 2 nodes)'
 01:20:07 mixed: state=pending bus= exit= tasks=1
-01:20:10 mixed: message='pending task scheduling' err='no suitable bus (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
-CHECK AC3   SEEN mixed: pending 'no suitable bus (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
+01:20:10 mixed: message='pending task scheduling' err='no suitable node (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
+CHECK AC3   SEEN mixed: pending 'no suitable node (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
 CHECK AC3   PASS oversized passengers never started a container
 01:20:22 
 01:20:22 ==== e40_limits
@@ -167,7 +167,7 @@ stubborn
 CHECK AC4   SEEN the seat reservation is held while the removed container is still stopping
 CHECK AC4   FAIL removed container still running after 60 s
 01:37:23 next: state=pending bus= exit= tasks=1
-01:37:24 next: message='pending task scheduling' err='no suitable bus (insufficient resources on 2 buses)'
+01:37:24 next: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
 01:38:27 warning: passenger containers still running
 01:38:27 
 01:38:27 ==== e80_manager_restart
@@ -221,15 +221,15 @@ CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
 CHECK AC17  PASS a guard shrinks what Swarm will place on a bus (1.5 GiB pends on the 1 GiB bus)
 CHECK AC1   PASS three 2-CPU passengers: one on A, two on B, nothing pinned
 CHECK AC1   PASS the fourth passenger stays pending (no overcommit)
-CHECK AC3   SEEN temporarily full reads: 'no suitable bus (insufficient resources on 2 buses)'
+CHECK AC3   SEEN temporarily full reads: 'no suitable node (insufficient resources on 2 nodes)'
 CHECK AC2   PASS after s1 finished (service NOT removed) the same task ran, no resubmission
 CHECK AC2   PASS removing services also releases seat reservations
-CHECK AC3   SEEN too-many-cpus: pending 'no suitable bus (insufficient resources on 2 buses)'
-CHECK AC3   SEEN too-much-mem: pending 'no suitable bus (insufficient resources on 2 buses)'
-CHECK AC3   SEEN over-guards: pending 'no suitable bus (insufficient resources on 2 buses)'
-CHECK AC3   SEEN bad-label: pending 'no suitable bus (scheduling constraints not satisfied on 2 buses)'
+CHECK AC3   SEEN too-many-cpus: pending 'no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN too-much-mem: pending 'no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN over-guards: pending 'no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN bad-label: pending 'no suitable node (scheduling constraints not satisfied on 2 nodes)'
 CHECK AC3   SEEN bad-arch: pending 'no suitable node (scheduling constraints not satisfied on 2 nodes)'
-CHECK AC3   SEEN mixed: pending 'no suitable bus (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
+CHECK AC3   SEEN mixed: pending 'no suitable node (insufficient resources on 1 bus; scheduling constraints not satisfied on 1 bus)'
 CHECK AC3   PASS oversized passengers never started a container
 CHECK AC4   PASS CPU quota is the limit (50000/100000)
 CHECK AC4   PASS memory.max is the limit

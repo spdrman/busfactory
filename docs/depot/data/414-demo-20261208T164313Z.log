@@ -46,7 +46,7 @@ bf-lab-i14-b          ready     yes       4 cpu, 31.2 GiB         4 cpu, 0.2 GiB
 depot: detached; passenger 01a25695-6d11-75fc-bbbf-dfe9a4da53c5 goes on. Come back with: busfactory depot wait 01a25695-6d11-75fc-bbbf-dfe9a4da53c5
 passenger      01a25695-6d11-75fc-bbbf-dfe9a4da53c5
 state    pending_capacity
-reason   no suitable bus (insufficient resources on 2 buses)
+reason   no suitable node (insufficient resources on 2 nodes)
 command  sh -c echo bob 4; sleep 20
 wants    2 cpu, 0.1 GiB
 trip  1

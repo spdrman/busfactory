@@ -33,7 +33,7 @@ async fn issue_724_buses_carry_what_the_engine_says_about_the_bus() {
     };
     assert_eq!(
         engine("n1"),
-        json!({"version": "29.10.1", "os": "linux", "arch": "x86_64", "role": "bus",
+        json!({"version": "29.10.1", "os": "linux", "arch": "x86_64", "role": "worker",
                "state": "ready", "availability": "active", "addr": "10.0.0.2"})
     );
     assert_eq!(engine("m1")["role"], "manager");
