@@ -920,8 +920,8 @@ impl R<'_> {
             Command::LogbookUpdate { section, text } => {
                 if ["goal", "now", "in_progress"].contains(&section.as_str()) {
                     let v = self.store.inline_or_handle(text);
-                    let l = with(self.cur(SHIFT_LOG), section, v);
-                    self.put(SHIFT_LOG, l);
+                    let l = with(self.cur(LOGBOOK), section, v);
+                    self.put(LOGBOOK, l);
                 } else {
                     self.log("warn", "unknown logbook section");
                 }

@@ -178,7 +178,7 @@ pub struct Case {
 /// The nine shift inputs, the order list and the log row of a new shift.
 pub fn new_shift_keys() -> Vec<&'static str> {
     vec![
-        "model:runs:order",
+        "model:shifts:order",
         "model:log",
         "model:shift:<id>:meta",
         "model:shift:<id>:status",

@@ -78,7 +78,7 @@ fn every_key_of_03_section_5_exists() {
         "model:drivers:defs",
         "model:drivers:warnings",
         "model:accounts",
-        "model:runs:order",
+        "model:shifts:order",
         "model:tools:pending",
         "model:permissions:open",
         "model:navigator:junctions",

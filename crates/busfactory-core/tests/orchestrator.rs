@@ -458,7 +458,7 @@ fn a_mention_in_a_prompt_is_a_forced_background_delegate_of_the_lead() {
         text: "hello".into(),
     })
     .unwrap();
-    let lead = as_str(&as_list(a.graph.read_key("model:runs:order").unwrap())[0].clone())
+    let lead = as_str(&as_list(a.graph.read_key("model:shifts:order").unwrap())[0].clone())
         .unwrap()
         .parse::<ShiftId>()
         .unwrap();
@@ -467,7 +467,7 @@ fn a_mention_in_a_prompt_is_a_forced_background_delegate_of_the_lead() {
         text: "@driver-explore find the parser".into(),
     })
     .unwrap();
-    let order = as_list(a.graph.read_key("model:runs:order").unwrap()).to_vec();
+    let order = as_list(a.graph.read_key("model:shifts:order").unwrap()).to_vec();
     assert_eq!(order.len(), 2);
     let child = as_str(&order[1]).unwrap();
     let meta = a
@@ -501,7 +501,7 @@ fn two_mentions_in_a_prompt_start_two_delegates_of_the_lead() {
         text: "hello".into(),
     })
     .unwrap();
-    let lead = as_str(&as_list(a.graph.read_key("model:runs:order").unwrap())[0].clone())
+    let lead = as_str(&as_list(a.graph.read_key("model:shifts:order").unwrap())[0].clone())
         .unwrap()
         .parse::<ShiftId>()
         .unwrap();
@@ -510,7 +510,7 @@ fn two_mentions_in_a_prompt_start_two_delegates_of_the_lead() {
         text: "Use @driver-explore and @driver-plan on the parser".into(),
     })
     .unwrap();
-    let order = as_list(a.graph.read_key("model:runs:order").unwrap()).to_vec();
+    let order = as_list(a.graph.read_key("model:shifts:order").unwrap()).to_vec();
     assert_eq!(order.len(), 3, "the lead and one delegate per mention");
     let drivers: Vec<String> = order[1..]
         .iter()

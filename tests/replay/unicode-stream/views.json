@@ -321,7 +321,7 @@
       "cost": {
         "Str": "$0.0003"
       },
-      "shift_log": "Null",
+      "logbook": "Null",
       "mem": "Null",
       "navigator": {
         "Map": {

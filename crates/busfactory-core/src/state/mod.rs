@@ -39,7 +39,7 @@ pub const ROUTE_DRAFT: &str = "model:route:draft";
 /// The text `/runs` opens (#284): `{title, text}`, the rendering of a recorded run. Not a static
 /// input: the first `/runs` creates it, so a session that never opens it replays as before.
 pub const RECORDED_SHOWN: &str = "model:recorded:shown";
-pub const SHIFTS_ORDER: &str = "model:runs:order";
+pub const SHIFTS_ORDER: &str = "model:shifts:order";
 pub const TOOLS_PENDING: &str = "model:tools:pending";
 pub const PERMISSIONS_OPEN: &str = "model:permissions:open";
 /// True for the whole session when `bypass` is on, so the status bar can show `BYPASS`.
@@ -50,7 +50,7 @@ pub const NAVIGATOR_JUNCTIONS: &str = "model:navigator:junctions";
 pub const INSTRUCTOR_STATE: &str = "model:instructor:state";
 pub const INSTRUCTOR_ADVICE: &str = "model:instructor:advice";
 pub const LOG: &str = "model:log";
-pub const SHIFT_LOG: &str = "model:shift_log";
+pub const LOGBOOK: &str = "model:logbook";
 pub const TRANSFER_LATEST: &str = "model:transfer:latest";
 pub const LIMITS: &str = "model:limits";
 pub const LAST_MSG: &str = "model:last_msg";
@@ -234,7 +234,7 @@ pub fn register<G: Graph>(g: &mut G) -> Vec<NodeKey> {
         (INSTRUCTOR_ADVICE, list(vec![])),
         (LOG, empty_handle("log")),
         (
-            SHIFT_LOG,
+            LOGBOOK,
             map([("goal", s("")), ("now", s("")), ("in_progress", s(""))]),
         ),
         (TRANSFER_LATEST, Value::Null),
