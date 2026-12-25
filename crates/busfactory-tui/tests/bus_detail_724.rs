@@ -154,6 +154,7 @@ fn with_bus() -> DepotView {
             limits: None,
             io_top: Default::default(),
             drive_life: Default::default(),
+            seats: Default::default(),
         },
         observed_at_ms: T0,
     }

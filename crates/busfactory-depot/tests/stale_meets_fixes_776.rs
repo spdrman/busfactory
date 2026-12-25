@@ -48,7 +48,8 @@ async fn the_label_of_a_draining_bus_stays_while_a_stale_list_hides_its_passenge
 }
 
 #[tokio::test]
-async fn a_bus_below_the_disk_floor_stays_held_on_a_stale_read_and_is_used_when_the_figures_recover_776() {
+async fn a_bus_below_the_disk_floor_stays_held_on_a_stale_read_and_is_used_when_the_figures_recover_776(
+) {
     let fleet = fleet(&[("w1", size(4, 8))]);
     fleet.coordinator.report_disk("w1", GIB, 100 * GIB);
     let passenger = fleet.submit("a", 1);
@@ -72,7 +73,7 @@ async fn nothing_is_judged_unschedulable_on_a_stale_bus_list_even_with_a_bus_in_
         .await
         .unwrap();
     let fits_only_mars = fleet.submit("big", 10);
-    let fits_nowhere = fleet.submit("huge", 40);
+    let fits_nowhere = fleet.submit("huge", 30);
     fleet.backend.set_stale_reads(&[("list buses", 12_000)]);
     fleet.tick().await;
     assert_eq!(fleet.state(fits_only_mars), PassengerState::Queued);
