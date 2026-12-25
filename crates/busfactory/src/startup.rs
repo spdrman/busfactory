@@ -1003,6 +1003,7 @@ impl Step for EnterLoop {
                 reconcile: ctx.run.reconcile.clone(),
                 resume: ctx.run.carry_on,
                 max_parallel: ctx.run.max_parallel,
+                headless: false,
             })),
             by: std::env::var("USER")
                 .ok()

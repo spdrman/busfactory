@@ -229,6 +229,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             input,
             approve,
             max_parallel,
+            headless,
             script,
         })) => {
             // The same session as `busfactory run --route <name> <input>`.
@@ -237,10 +238,18 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 route: Some(name),
                 approve,
                 max_parallel,
+                headless,
                 script,
                 ..RunArgs::default()
             };
             headless::run(cli.global, args, redactor.clone())
+        }
+        Some(Command::Route(RouteCmd::Approve { name })) => {
+            Err(BusfactoryError::Usage(format!("not built: approve {name}")))
+        }
+        Some(Command::Route(RouteCmd::Ps)) => Err(BusfactoryError::Usage("not built: ps".into())),
+        Some(Command::Route(RouteCmd::Stop { journey })) => {
+            Err(BusfactoryError::Usage(format!("not built: stop {journey}")))
         }
         Some(Command::Route(RouteCmd::Resume {
             journey_id,
@@ -248,6 +257,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             applied,
             not_applied,
             max_parallel,
+            headless,
             script,
         })) => {
             let root = cli.global.paths()?.state.join("route-runs");
@@ -265,6 +275,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 reconcile,
                 carry_on: Some(journey_id),
                 max_parallel,
+                headless,
                 script,
                 ..RunArgs::default()
             };

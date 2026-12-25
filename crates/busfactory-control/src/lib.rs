@@ -15,10 +15,14 @@
 #[cfg(unix)]
 mod endpoint;
 #[cfg(unix)]
+mod journey;
+#[cfg(unix)]
 mod link;
 
 #[cfg(unix)]
 pub use endpoint::Endpoint;
+#[cfg(unix)]
+pub use journey::{JourneyClient, JourneyLink, Operator};
 #[cfg(unix)]
 pub use link::Link;
 

@@ -86,6 +86,7 @@ pub struct Grants {
     pub resume: Option<Uuid>,
     /// Run at most this many stops at once, below the route's own limit (`--max-parallel`).
     pub max_parallel: Option<u32>,
+    pub headless: bool,
 }
 
 /// How a session runs routes on the route scheduler.

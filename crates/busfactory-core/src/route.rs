@@ -60,10 +60,18 @@ pub struct Route {
     pub limits: Option<RouteLimits>,
     /// `[approvals] required_for`: what needs a person's yes before it happens.
     pub approvals: Vec<Capability>,
+    pub live: Option<LiveConfig>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct LiveConfig {
+    pub permission_mode: crate::live::PermissionMode,
+    pub mcp: Vec<crate::live::LiveCap>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Stop {
+    pub live: bool,
     /// Overrides the driver's model for this stop (#309).
     pub model: Option<String>,
     /// The stop's key (`Route::key`), worked out once when the file is read.
@@ -433,6 +441,7 @@ impl Route {
                 isolation: raw.isolation,
                 output: raw.output,
                 attach_to: raw.attach_to,
+                live: false,
             });
         }
         let keys = stop_keys(
@@ -476,6 +485,7 @@ impl Route {
             connections,
             limits: file.limits,
             approvals: file.approvals.map(|a| a.required_for).unwrap_or_default(),
+            live: None,
         };
         graph::check(&wf)?;
         Ok(wf)
