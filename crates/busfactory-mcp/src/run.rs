@@ -1071,7 +1071,7 @@ impl Server {
         let stops = parsed.stops.iter().map(|s| s.driver.to_string()).collect();
 
         // The plan says what holds a stop for the keyboard, and the most runs the route can start.
-        let plan = if approve.is_empty() && runner != "scheduler" {
+        let plan = if approve.is_empty() && runner != "route_scheduler" {
             None
         } else {
             match self.plan_for(&parsed, &file) {
@@ -1102,7 +1102,7 @@ impl Server {
         // A scheduled route counts the most driver runs it can start (connections back and retries
         // included), and the most it runs at once.
         let (width, charge) = match &plan {
-            Some(plan) if runner == "scheduler" => (
+            Some(plan) if runner == "route_scheduler" => (
                 parsed
                     .limits
                     .as_ref()

@@ -663,7 +663,7 @@ impl Server {
     /// `{routes:[{name, scope, path, description, ok, runnable, bundle?, error?}]}`, paths
     /// relative to the project or to `~`. `bundle` is the `.busfactory` file a route came from;
     /// `ok` and `runnable` are false for a broken file, for a bundled route with a gate and for one
-    /// no runner can start; `runner` is `chain` or `scheduler` (#480) for the rest.
+    /// no runner can start; `runner` is `chain` or `route_scheduler` (#480) for the rest.
     fn list_routes(&self) -> Value {
         let dirs = route::dirs(&self.project, Some(&self.config));
         let shorten = |text: &str| self.shorten(text);
@@ -914,7 +914,7 @@ pub(crate) fn every_tool() -> Vec<Tool> {
             "description": { "type": "string" },
             "ok": { "type": "boolean" },
             "runnable": { "type": "boolean" },
-            "runner": { "type": "string", "enum": ["chain", "scheduler"] },
+            "runner": { "type": "string", "enum": ["chain", "route_scheduler"] },
             "bundle": { "type": "string" },
             "error": { "type": "string" },
         },

@@ -246,8 +246,8 @@ fn j480_route_list_says_which_runner_a_route_uses_and_calls_none_not_runnable() 
             .clone()
     };
     for (name, runner) in [
-        ("fan-out", "scheduler"),
-        ("repo-review", "scheduler"),
+        ("fan-out", "route_scheduler"),
+        ("repo-review", "route_scheduler"),
         ("chain", "chain"),
     ] {
         assert_eq!(row(name)["runnable"], true, "{name}: {}", row(name));
