@@ -341,9 +341,9 @@ fn a_listing_marks_an_older_bundle_and_keeps_the_rest_763() {
     assert!(found.iter().any(|f| f.name == "loose" && f.parsed.is_ok()));
 }
 
-fn party(step: &str, runtime: Runtime, provider: &str, account: &str) -> Party {
+fn party(stop: &str, runtime: Runtime, provider: &str, account: &str) -> Party {
     Party {
-        step: step.into(),
+        stop: stop.into(),
         runtime,
         provider: provider.into(),
         account: account.into(),
@@ -353,7 +353,7 @@ fn party(step: &str, runtime: Runtime, provider: &str, account: &str) -> Party {
 fn crossing() -> (DriverTransfer, Vec<(String, Vec<u8>)>) {
     let t = DriverTransfer {
         context: Context {
-            shift_id: "run-1".into(),
+            journey_id: "run-1".into(),
             plan_hash: "sha256:plan-1".into(),
             from: party("draft", Runtime::CodexCli, "openai", "chatgpt-1"),
             to: party("review", Runtime::ClaudeCli, "anthropic", "claude-1"),
