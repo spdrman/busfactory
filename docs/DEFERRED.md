@@ -223,7 +223,7 @@ Cut from the reduced scope, still wanted:
 
 - **Evals result type.** PR #398 (branch `feat/293-evals`, #293 / A3.3) is open now and has `EvaluationResult` in `crates/busfactory-trace/src/eval.rs`, but I wrote the `driver eval` scorecard before it and did not merge the two: the scorecard is its own minimal JSON (`scorecard_version` as a string, `agent`, `summary`, `cases[]` with `result`, `reason` and the two exit codes) and `EvaluationResult` is one row per case with `result_version` as a `u32`, a verdict (pass, fail, incomplete), checks and a run context. They should converge later: each case row becomes an `EvaluationResult` with `done_when` as a deterministic check, and the scorecard keeps only the summary, with the version types lined up. It is a different crate and a separate command, so it is a follow-up once #398 lands.
 - **Cases only judge by exit codes.** A case passes when the run exits 0 and its `done_when` exits 0. Output matching, scoring and cost or turn budgets per case are not there. Cases run in the project directory, not a scratch copy, so a case whose driver writes files leaves them there.
-- **Learning extraction uses the lead's model** for workers too, one call per finished worker run (at most four a session). A per-driver extraction model is not wired.
+- **Learning extraction uses the lead's model** for drivers too, one call per finished driver shift (at most four a session). A per-driver extraction model is not wired.
 - **Roster suffix is read once at session start.** A driver reload (`reload_on_change`, TUI) rebuilds the roster without it until the next session.
 - **`driver stats` reads the session index**, so runs of a session that was killed before it ended are not counted until `busfactory session list --rebuild` or the next start rebuilds the index.
 
@@ -419,7 +419,7 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 * **No per-route queue timeout, environment or parcels.** They come from the depot config only.
 * **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real fleet.
 * **Lab only:** two buses in the approved dind lab on MARS, physical hosts not tried.
-* **"Stop unconfirmed" is remembered in the coordinator process** (a worker that was not ready when the removal was asked for). After a restart the task record is the only evidence left.
+* **"Stop unconfirmed" is remembered in the coordinator process** (a bus that was not ready when the removal was asked for). After a restart the task record is the only evidence left.
 
 ## #424 depot final acceptance
 
