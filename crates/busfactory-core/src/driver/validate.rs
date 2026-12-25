@@ -78,7 +78,7 @@ pub(super) const KNOWN_TOOLS: [&str; 25] = [
 ];
 
 pub const CLAUDE_CODE_TOOLS: [&str; 18] = [
-    "driver",
+    "agent",
     "askuserquestion",
     "bashoutput",
     "enterplanmode",

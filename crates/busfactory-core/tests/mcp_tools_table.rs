@@ -290,6 +290,7 @@ fn a_claude_code_name_loads_with_a_warning_in_both_lists_and_a_typo_does_not() {
         assert!(tools_of(&driver("tools", name)).is_ok(), "{name}");
     }
     assert!(is_claude_code_tool("TodoWrite"));
+    assert!(is_claude_code_tool("Agent"));
     assert!(!is_claude_code_tool("teleport"));
     assert!(!tool_is_known("teleport"));
     assert!(tool_is_known("web_fetch") && tool_is_known("mcp:other:x"));
