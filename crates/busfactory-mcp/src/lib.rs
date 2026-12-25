@@ -392,7 +392,7 @@ impl Server {
     /// `drivers.extra_dirs` from the config are not read here.
     fn roster(&self) -> Result<Vec<DriverName>, String> {
         let user = self.config.join("drivers");
-        busfactory_core::agent::discover::discover(None, &self.project, Some(&user), &[], &[])
+        busfactory_core::driver::discover::discover(None, &self.project, Some(&user), &[], &[])
             .map(|found| found.drivers.into_keys().collect())
             .map_err(|e| format!("driver discovery failed: {e}"))
     }

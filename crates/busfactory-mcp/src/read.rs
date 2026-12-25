@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use busfactory_core::agent::{self, def::model_str, def::to_json, Scope};
+use busfactory_core::driver::{self, def::model_str, def::to_json, Scope};
 use busfactory_core::config::Limits;
 use busfactory_core::live_tools::LiveTools;
 use busfactory_core::route::compile::{capability_problems, compile, PLAN_VERSION};
@@ -463,8 +463,8 @@ impl Server {
 
     /// The driver definitions of this project and user, and the built-ins. A bad definition is
     /// skipped, as in the CLI. The server never reads `drivers.extra_dirs`, which lives in config.
-    pub(crate) fn discovered(&self) -> agent::discover::Discovered {
-        agent::discover::discover(
+    pub(crate) fn discovered(&self) -> driver::discover::Discovered {
+        driver::discover::discover(
             None,
             &self.project,
             Some(&self.config.join("drivers")),

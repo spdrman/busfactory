@@ -33,7 +33,7 @@ pub(super) type Answer = Option<Result<CallToolResult, ErrorData>>;
 
 pub(crate) fn tools() -> Vec<Tool> {
     [
-        agent::tools(),
+        driver::tools(),
         skill::tools(),
         account::tools(),
         session::tools(),
@@ -50,7 +50,7 @@ pub(crate) fn tools() -> Vec<Tool> {
 
 /// `None` is a name that is not one of these tools.
 pub(crate) fn call(server: &Server, name: &str, args: &Value) -> Answer {
-    agent::call(server, name, args)
+    driver::call(server, name, args)
         .or_else(|| skill::call(server, name, args))
         .or_else(|| account::call(server, name, args))
         .or_else(|| session::call(server, name, args))

@@ -1,7 +1,7 @@
 //! `driver show`, `driver where` and `driver stats`.
 
-use busfactory_core::agent::def::to_json;
-use busfactory_core::agent::discover::scope_dirs;
+use busfactory_core::driver::def::to_json;
+use busfactory_core::driver::discover::scope_dirs;
 use busfactory_core::DriverName;
 use rmcp::model::Tool;
 use serde_json::{json, Value};
@@ -39,8 +39,8 @@ pub(super) fn tools() -> Vec<Tool> {
             "Completed, partial and failed runs, turns and cost of one driver over its newest runs, from the saved sessions.",
             json!({ "name": { "type": "string" }, "last": { "type": "integer", "minimum": 1, "maximum": 1000 } }),
             &["name"],
-            json!({ "driver": { "type": "string" }, "runs": { "type": "integer" }, "completed": { "type": "integer" }, "partial": { "type": "integer" }, "failed": { "type": "integer" }, "other": { "type": "integer" }, "turns": { "type": "integer" }, "cost_usd": { "type": "number" } }),
-            &["driver", "runs", "completed", "partial", "failed", "other", "turns", "cost_usd"],
+            json!({ "driver": { "type": "string" }, "shifts": { "type": "integer" }, "completed": { "type": "integer" }, "partial": { "type": "integer" }, "failed": { "type": "integer" }, "other": { "type": "integer" }, "turns": { "type": "integer" }, "cost_usd": { "type": "number" } }),
+            &["driver", "shifts", "completed", "partial", "failed", "other", "turns", "cost_usd"],
         ),
     ]
 }
@@ -75,8 +75,8 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
             Ok(server.data_result(
                 "the shift statistics of a driver",
                 json!({
-                    "driver": wanted.as_str(), "runs": stats.runs, "completed": stats.completed, "partial": stats.partial,
-                    "failed": stats.failed, "other": stats.runs - stats.completed - stats.partial - stats.failed,
+                    "driver": wanted.as_str(), "shifts": stats.shifts, "completed": stats.completed, "partial": stats.partial,
+                    "failed": stats.failed, "other": stats.shifts - stats.completed - stats.partial - stats.failed,
                     "turns": stats.turns, "cost_usd": stats.cost_usd,
                 }),
             ))
@@ -84,7 +84,7 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         "driver_where" => take(args, name, &[]).map(|_| {
             let mut rows = vec![];
             let dirs = scope_dirs(&server.project, Some(&server.config.join("drivers")), &[]);
-            if !dirs.iter().any(|(s, _)| *s == busfactory_core::agent::Scope::Project) {
+            if !dirs.iter().any(|(s, _)| *s == busfactory_core::driver::Scope::Project) {
                 rows.push(json!({ "scope": "project", "path": null, "exists": null }));
             }
             rows.extend(dirs.iter().map(|(s, d)| {

@@ -1133,7 +1133,7 @@ impl Server {
 
     /// The plan `parsed` (read from `file`) compiles to against this project's drivers.
     fn plan_for(&self, parsed: &route::Route, file: &str) -> Result<Value, String> {
-        let drivers = busfactory_core::agent::discover::discover(
+        let drivers = busfactory_core::driver::discover::discover(
             None,
             &self.project,
             Some(&self.config.join("drivers")),
@@ -1221,7 +1221,7 @@ impl Server {
             .as_u64()
             .unwrap_or(u64::MAX);
         let started = durable::peek(&runs.cfg.journals, id).map_or(0, |p| {
-            p.scheduler
+            p.route_scheduler
                 .events()
                 .iter()
                 .filter(|e| e.kind == EventKind::Started)
