@@ -85,7 +85,7 @@ fn every_graph_node_and_attempt_reads_the_same_in_the_tui_313() {
     let mut edges = 0;
     for run in runs(&mut bridge) {
         let text = tui(RunsQuery::Inspect {
-            shift: run.id.clone(),
+            run: run.id.clone(),
             node: None,
         });
         let delta = graph(&mut bridge, &run.id);
