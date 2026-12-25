@@ -1177,7 +1177,7 @@ pub fn load(dirs: &[PathBuf], name: &str) -> Result<Route, String> {
             .cloned()
             .map_err(|why| match found.runner() {
                 // The route scheduler can start it, only not from here (#499).
-                Ok(_) => format!("{why}; run it with busfactory route journey {name} <input>"),
+                Ok(_) => format!("{why}; run it with busfactory route run {name} <input>"),
                 Err(_) => why,
             }),
     }

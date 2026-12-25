@@ -106,7 +106,7 @@ pub enum BundleError {
     #[error("routes/{0}.toml: {1}")]
     Route(String, String),
     #[error("drivers/{0}.md: {1}")]
-    Agent(String, String),
+    Driver(String, String),
     #[error("{0}: {1}")]
     Io(String, String),
     #[error("{0} holds a control character (an escape sequence would reach a terminal)")]
@@ -222,8 +222,12 @@ fn place(path: &str, kind: &Kind) -> Result<String, BundleError> {
         .unwrap_or_else(|| Err(outside()))
 }
 
-/// The entries of the tar, with every header check: `(path, data)` of each file in archive order.
-fn entries(bytes: &[u8]) -> Result<Vec<(String, &[u8])>, BundleError> {
+/// The entries of the tar, with every header check: `(path, data)` of each file in archive order. A
+/// file outside the layout is left out and the first such is put in `outside`.
+fn entries<'a>(
+    bytes: &'a [u8],
+    outside: &mut Option<BundleError>,
+) -> Result<Vec<(String, &'a [u8])>, BundleError> {
     if bytes.len() > MAX_BUNDLE_BYTES {
         return Err(BundleError::TooBig(bytes.len() as u64));
     }
@@ -301,10 +305,19 @@ fn entries(bytes: &[u8]) -> Result<Vec<(String, &[u8])>, BundleError> {
         if path.split('/').any(|c| c == "..") {
             return Err(BundleError::Traversal(path));
         }
-        let key = place(&path, &kind)?;
-        if !seen.insert(key) {
-            return Err(BundleError::Duplicate(path));
-        }
+        let in_layout = match place(&path, &kind) {
+            Ok(key) => {
+                if !seen.insert(key) {
+                    return Err(BundleError::Duplicate(path));
+                }
+                true
+            }
+            Err(e @ BundleError::Outside(_)) => {
+                outside.get_or_insert(e);
+                false
+            }
+            Err(e) => return Err(e),
+        };
         let size = octal(&h[124..136], "size")?;
         if size > MAX_FILE_BYTES as u64 {
             return Err(BundleError::EntryTooBig(path, size));
@@ -323,7 +336,9 @@ fn entries(bytes: &[u8]) -> Result<Vec<(String, &[u8])>, BundleError> {
             .get(at + BLOCK..at + BLOCK + size)
             .ok_or_else(|| BundleError::Truncated(format!("{path} is cut short")))?;
         at += BLOCK + size.div_ceil(BLOCK) * BLOCK;
-        out.push((path, data));
+        if in_layout {
+            out.push((path, data));
+        }
     }
 }
 
@@ -362,7 +377,27 @@ pub fn read(bytes: &[u8], redactor: &Redactor) -> Result<Bundle, BundleError> {
 fn read_named(bytes: &[u8], redactor: &Redactor, name: &str) -> Result<Bundle, BundleError> {
     let mut manifest = None;
     let (mut routes, mut drivers, mut readme) = (Vec::new(), Vec::new(), None);
-    for (path, data) in entries(bytes)? {
+    let mut outside = None;
+    let found = entries(bytes, &mut outside)?;
+    let marked = found
+        .iter()
+        .find(|(path, _)| path == "manifest.toml")
+        .and_then(|(_, data)| std::str::from_utf8(data).ok())
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|table| table.get("format")?.as_integer());
+    if let Some(said) = marked.and_then(|format| {
+        version_refusal(
+            Path::new(name),
+            u64::try_from(format).unwrap_or(0),
+            u64::from(FORMAT),
+        )
+    }) {
+        return Err(BundleError::Version(said));
+    }
+    if let Some(refused) = outside {
+        return Err(refused);
+    }
+    for (path, data) in found {
         let text = std::str::from_utf8(data).map_err(|_| BundleError::NotUtf8(path.clone()))?;
         if redactor.redact(text) != text {
             return Err(BundleError::Credential(path));
@@ -393,13 +428,6 @@ fn read_named(bytes: &[u8], redactor: &Redactor, name: &str) -> Result<Bundle, B
         toml::from_str(&manifest).map_err(|e| BundleError::Manifest(e.message().to_owned()))?;
     if control(&manifest.name) || control(&manifest.description) {
         return Err(BundleError::Control("manifest.toml".into()));
-    }
-    if let Some(said) = version_refusal(
-        Path::new(name),
-        u64::from(manifest.format),
-        u64::from(FORMAT),
-    ) {
-        return Err(BundleError::Version(said));
     }
     if !valid_name(&manifest.name) {
         return Err(BundleError::BadName(esc(&manifest.name)));
@@ -442,12 +470,12 @@ fn read_named(bytes: &[u8], redactor: &Redactor, name: &str) -> Result<Bundle, B
             scope: Scope::Project,
         };
         let (d, _) = def::parse(text, source)
-            .map_err(|e| BundleError::Agent(name.clone(), e.to_string()))?;
+            .map_err(|e| BundleError::Driver(name.clone(), e.to_string()))?;
         if serde_json::to_value(&d).is_ok_and(|v| control_in(&v)) {
             return Err(BundleError::Control(format!("drivers/{name}.md")));
         }
         if d.name.as_str() != name {
-            return Err(BundleError::Agent(
+            return Err(BundleError::Driver(
                 name.clone(),
                 format!("the definition is named {}", d.name),
             ));

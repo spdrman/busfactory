@@ -273,6 +273,25 @@ fn a_and_r_set_the_seats() {
 }
 
 #[test]
+fn the_picker_opened_for_a_shift_says_so_and_offers_this_shift_only() {
+    let mut r = rig();
+    open(&mut r, ModelTarget::Run(shift_id(2)));
+    let shown = r.text();
+    assert!(shown.contains("models for this shift"), "{shown}");
+    let enabled = r.cell_of("This shift only");
+
+    r.app.step(Msg::Command(Command::CloseModal)).unwrap();
+    open(&mut r, ModelTarget::Lead);
+    let shown = r.text();
+    assert!(shown.contains("models for the lead"), "{shown}");
+    assert_ne!(
+        r.cell_of("This shift only"),
+        enabled,
+        "the button is dimmed when there is no shift to narrow it to"
+    );
+}
+
+#[test]
 fn s_sets_only_the_targeted_run() {
     let mut r = rig();
     open(&mut r, ModelTarget::Run(shift_id(2)));

@@ -639,7 +639,7 @@ fn cli_json_errors_are_errors() {
         (d.max_turns, &d.model),
         (Some(3), &ModelRef::Alias("sonnet".into()))
     );
-    assert_eq!(ok.warnings, ["--agents r: unknown key `extra`"]);
+    assert_eq!(ok.warnings, ["--drivers r: unknown key `extra`"]);
 }
 
 #[test]

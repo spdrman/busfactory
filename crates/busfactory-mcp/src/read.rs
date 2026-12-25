@@ -29,7 +29,7 @@ pub(crate) fn schema(v: Value) -> Arc<JsonObject> {
 
 /// The five read tools, in the epic's table order (after `route_list`).
 pub(crate) fn tools() -> Vec<Tool> {
-    /// The shape of a compiled plan (`docs/schemas/route/plan-v1.json`).
+    /// The shape of a compiled plan (`docs/schemas/route/plan-v2.json`).
     fn plan_schema() -> Value {
         let object = json!({ "type": "object" });
         let list = json!({ "type": "array" });

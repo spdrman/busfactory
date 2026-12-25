@@ -812,14 +812,18 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                     .map_or_else(|| "-".into(), |p| text(p, "sha256")),
             );
         }
-        let edges = plan
-            .get("edges")
+        let connections = plan
+            .get("connections")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
-        if edges.len() > 1000 {
-            let _ = writeln!(s, "  {} edges; the first 1000 follow", edges.len());
+        if connections.len() > 1000 {
+            let _ = writeln!(
+                s,
+                "  {} connections; the first 1000 follow",
+                connections.len()
+            );
         }
-        for e in edges.iter().take(1000) {
+        for e in connections.iter().take(1000) {
             let when = e
                 .get("when")
                 .and_then(Value::as_str)

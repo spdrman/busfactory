@@ -1,4 +1,4 @@
-//! #530: an all-attached route needs no lead. With nobody leading, `/route journey` reaches
+//! #530: an all-attached route needs no lead. With nobody leading, `/route run` reaches
 //! the route tool through a synthetic root (no model, no account), the stops go to the attached
 //! session, and the report lands on the session log. These run it on the route scheduler and on the chain
 //! runner against a scripted attached client, with no provider account behind it.
@@ -281,7 +281,7 @@ async fn the_chain_runner_hosts_it_too_when_there_is_no_route_scheduler() {
 
 #[tokio::test]
 async fn attached_stops_keep_their_cost_and_turn_cap_exemption() {
-    // A cap of no journeys at all: a model journey could not start, an attached stop still does.
+    // A cap of no shifts at all: a model shift could not start, an attached stop still does.
     let limits = Limits {
         max_concurrent_shifts: 0,
         max_shifts_per_session: 0,

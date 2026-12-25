@@ -470,6 +470,41 @@ fn j495_the_transcript_request_carries_limit_and_since_to_the_ask() {
 }
 
 #[test]
+fn a_key_the_op_does_not_read_is_refused_and_never_reaches_the_session() {
+    let (l, _ep) = live("01JCLINK00000000000000000C");
+    let link = Link::new(l.dir.clone(), None);
+    let refused = link
+        .call("editor", json!({"op": "transcript", "run": "R1"}))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("unknown key") && refused.contains("run"),
+        "{refused}"
+    );
+    let refused = link
+        .call(
+            "editor",
+            json!({"op": "cancel", "shift": "R1", "run": "R1"}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("unknown key") && refused.contains("run"),
+        "{refused}"
+    );
+    let kept = link
+        .call(
+            "editor",
+            json!({"op": "transcript", "shift": "R1", "limit": 5, "since": 1}),
+        )
+        .unwrap();
+    assert!(
+        kept["ask"].as_str().unwrap().contains("limit: Some(5)"),
+        "{kept}"
+    );
+}
+
+#[test]
 fn j531_the_attached_run_requests_reach_the_session_as_their_own_asks() {
     let (l, _ep) = live("01JCLINK00000000000000000D");
     let link = Link::new(l.dir.clone(), None);

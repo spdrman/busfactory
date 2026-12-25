@@ -439,7 +439,7 @@ pub fn routes(dirs: &Dirs, no_cli: Option<&str>) -> Vec<RouteDto> {
 /// A hold in words. A driver_handoff says what would move and where.
 fn hold(dir: &Path, accounts: &BTreeMap<String, (String, String)>, id: String) -> HoldDto {
     let text = if let Some((from, to)) = id
-        .strip_prefix("driver_handoff:")
+        .strip_prefix(busfactory_core::route::driver_handoff::HOLD_PREFIX)
         .and_then(|e| e.split_once("->"))
     {
         let size = std::fs::metadata(dir.join(format!("out-{from}.txt"))).map_or_else(

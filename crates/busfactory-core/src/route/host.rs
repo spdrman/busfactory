@@ -1,4 +1,4 @@
-//! The route scheduler's product host (#427): what `route journey` drives. It walks a compiled plan with
+//! The route scheduler's product host (#427): what `route run` drives. It walks a compiled plan with
 //! the Jev route scheduler (#288) through the durable journal (#289), runs each stop the route scheduler
 //! starts, and stops where a person is needed. The caller supplies the parts this crate cannot
 //! have: the drivers, the account a stop runs under and the vendor CLI extension host (#286).
@@ -60,7 +60,7 @@ pub trait RoutePort: Send + Sync {
         None
     }
 
-    /// The provider and account a `busfactory` stop of `driver` journeys under. The route scheduler uses it to
+    /// The provider and account a `busfactory` stop of `driver` runs under. The route scheduler uses it to
     /// decide on OpenRouter approval and on consent for a driver handoff.
     fn account(&self, driver: &DriverName, lead: ShiftId) -> (String, String);
 
@@ -337,7 +337,7 @@ pub async fn run(
                 approve.remove(at);
                 for hold in journey.route_scheduler().pending(key) {
                     if let Some((from, to)) = hold
-                        .strip_prefix("driver_handoff:")
+                        .strip_prefix(driver_handoff::HOLD_PREFIX)
                         .and_then(|e| e.split_once("->"))
                     {
                         consented.insert((to.to_owned(), from.to_owned()));
@@ -468,7 +468,7 @@ pub async fn run(
                 }),
                 runtime if runtime != Runtime::Busfactory && grants.route.is_empty() => {
                     Err(HostError::Failed(format!(
-                        "a {} stop runs only from `busfactory route journey`",
+                        "a {} stop runs only from `busfactory route run`",
                         runtime.as_str()
                     )))
                 }
@@ -611,7 +611,7 @@ pub async fn run(
                     );
                     for (from, _) in holds
                         .iter()
-                        .filter_map(|h| h.strip_prefix("driver_handoff:")?.split_once("->"))
+                        .filter_map(|h| h.strip_prefix(driver_handoff::HOLD_PREFIX)?.split_once("->"))
                     {
                         if let Some(j) = wf.index(from) {
                             let text = summaries.get(from).map_or("", String::as_str);

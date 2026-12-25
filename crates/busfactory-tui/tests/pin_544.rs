@@ -415,7 +415,7 @@ fn pin_544_a_stop_shows_how_long_it_has_been_in_its_state_and_that_it_was_retrie
             {"key": "a", "driver": "explore", "model": "inherit", "status": "running", "session": "claude-a", "since_ms": since, "attempts": 3},
             {"key": "b", "driver": "explore", "model": "inherit", "status": "queued", "since_ms": since, "attempts": 1}
         ],
-        "edges": [{"from": "a", "to": "b"}],
+        "connections": [{"from": "a", "to": "b"}],
         "groups": [],
         "path": [0, 1]
     });

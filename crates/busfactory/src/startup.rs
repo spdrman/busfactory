@@ -843,6 +843,7 @@ impl Step for EnterLoop {
             // Counts only (H1.5): the suffix never carries a word a past run wrote.
             match Index::open(&index_file) {
                 Ok(idx) => {
+                    let failed = std::cell::RefCell::new(None);
                     roster.text =
                         busfactory_core::driver::roster::text_with(drivers.drivers.values(), |n| {
                             let s = idx
@@ -850,9 +851,15 @@ impl Step for EnterLoop {
                                     n.as_str(),
                                     busfactory_core::driver::roster::RECENT_SHIFTS,
                                 )
+                                .inspect_err(|e| {
+                                    failed.borrow_mut().get_or_insert_with(|| e.to_string());
+                                })
                                 .ok()?;
                             Some((s.shifts, s.completed))
-                        })
+                        });
+                    if let Some(e) = failed.into_inner() {
+                        eprintln!("busfactory: warning: roster stats: {e}");
+                    }
                 }
                 Err(e) => eprintln!("busfactory: warning: roster stats: {e}"),
             }

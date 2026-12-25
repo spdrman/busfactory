@@ -117,9 +117,9 @@ Stdin after the prompt is a control channel when `--json` is set: lines like `{"
 | `route list` | `[{name, path, description, stops, scope, bundle, source, runnable, not_runnable?}]`, or `{name, path, error, scope, bundle, source, runnable}` for a broken file or a refused bundle |
 | `route show` | `{name, path, description, stops:[{driver, prompt, gate?, on_fail?}], source, not_runnable?}` |
 | `route validate` | `{ok, errors:[{path, stop, field, message}], warnings:[..]}` |
-| `route plan --dry-run` | the compiled plan, `docs/schemas/route/plan-v1.json` (or the validate shape with `ok: false` and exit 12) |
+| `route plan --dry-run` | the compiled plan, `docs/schemas/route/plan-v2.json` (or the validate shape with `ok: false` and exit 12) |
 | `route diff` | `{same, a, b, changes:[{path, a, b}]}`, `a` and `b` the two plan hashes |
-| `route manifest` | `journey-manifest.json`, `docs/schemas/route/journey-manifest-v1.json` (always JSON) |
+| `route manifest` | `journey-manifest.json`, `docs/schemas/route/journey-manifest-v2.json` (always JSON) |
 | `route export` | `{dir, files, diff, hash}`, or `{written}` with `--apply` |
 | `account list` | `[{name, provider, label, auth:"keyring|env|file|none", default_model, status}]` |
 | `account test` | `{name, ok, label, org, models:[..], latency_ms}` or `{name, ok:false, error:{kind, message}}` |

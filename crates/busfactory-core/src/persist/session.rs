@@ -210,7 +210,7 @@ impl SessionWriter {
 
     /// Records `msg` in `msgs.jsonl.zst` (redacted) and in its shift's transcript.
     pub fn msg(&mut self, msg: &Msg, at: SystemTime) -> io::Result<()> {
-        // A prompt while the lead shifts is mailed to it, from the keyboard or from a client: its
+        // A prompt while the lead is on shift is mailed to it, from the keyboard or from a client: its
         // transcript gets the line, with the client's tag when there is one. A slash line and an
         // `@driver-` mention are commands, not messages.
         if let Msg::SubmitPrompt { text } = msg.inner() {

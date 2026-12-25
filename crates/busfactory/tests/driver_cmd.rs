@@ -144,6 +144,40 @@ fn list_includes_cli_definitions_first() {
 }
 
 #[test]
+fn a_bad_inline_definition_names_the_flag_that_carried_it() {
+    let home = xdg_temp();
+    let out = busfactory(
+        home.path(),
+        &[
+            "--drivers",
+            r#"{"reviewer":{"prompt":"p"}}"#,
+            "driver",
+            "list",
+            "--names",
+        ],
+    );
+    let said =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("--drivers"), "{said}");
+    assert!(!said.contains("--agents"), "{said}");
+
+    let out = busfactory(
+        home.path(),
+        &[
+            "--drivers",
+            r#"{"reviewer":{"description":"d","prompt":"p","extra":1}}"#,
+            "driver",
+            "list",
+            "--names",
+        ],
+    );
+    let said =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("--drivers reviewer"), "{said}");
+    assert!(!said.contains("--agents"), "{said}");
+}
+
+#[test]
 fn show_prints_a_built_in_as_a_file_you_can_copy_and_as_json() {
     let home = xdg_temp();
     let out = busfactory(home.path(), &["driver", "show", "explore"]);

@@ -24,7 +24,7 @@ pub fn setup(config: Option<&Path>, coordinator: Option<&str>, open: bool) -> Se
 
 pub fn open(config: Option<&Path>, coordinator: Option<&str>) -> u8 {
     if !std::io::stdout().is_terminal() {
-        eprintln!("depot: the screen needs a terminal; `busfactory depot list` and `buses` print the same");
+        eprintln!("depot: the screen needs a terminal; `busfactory depot passengers` and `buses` print the same");
         return exit::VALIDATION;
     }
     // A mistyped config is said here, before the terminal is taken over.

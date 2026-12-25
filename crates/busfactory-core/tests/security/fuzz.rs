@@ -1,6 +1,6 @@
 //! 10 section 1 (Fuzz): the four targets' checks run against every committed corpus file and
 //! every crash fixture, on every push. A crash a nightly run finds is saved under
-//! `fixtures/fuzz/<target>/` and the next shift of this test reproduces it.
+//! `fixtures/fuzz/<target>/` and the next run of this test reproduces it.
 
 use std::path::{Path, PathBuf};
 
@@ -77,6 +77,29 @@ fn tool_pattern_corpus_and_crashes_hold() {
         replay("tool_pattern", checks::tool_pattern) > 0,
         "no corpus for tool_pattern"
     );
+}
+
+#[test]
+fn every_saved_crash_folder_names_a_target_that_replays_it() {
+    let replayed = ["driver_def", "transfer", "redactor", "tool_pattern"];
+    for dir in [root().join("fuzz/corpus"), root().join("fixtures/fuzz")] {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(
+                root()
+                    .join("fuzz/fuzz_targets")
+                    .join(format!("{name}.rs"))
+                    .is_file(),
+                "{} is not a fuzz target",
+                entry.path().display()
+            );
+            assert!(
+                name == "commands_send" || replayed.contains(&name.as_str()),
+                "{} is never replayed by this test",
+                entry.path().display()
+            );
+        }
+    }
 }
 
 /// The repository's own fixtures are seeds too, so a change to a parser that breaks one of them

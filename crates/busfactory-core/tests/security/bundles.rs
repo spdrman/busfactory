@@ -550,7 +550,7 @@ fn a_driver_file_that_does_not_parse_or_names_another_driver_is_refused() {
         entry("routes/review.toml", b'0', REVIEW.as_bytes()),
         entry("drivers/helper.md", b'0', b"no front matter"),
     ]);
-    assert!(matches!(refused(&bad), BundleError::Agent(_, _)));
+    assert!(matches!(refused(&bad), BundleError::Driver(_, _)));
     let other = tar(&[
         entry("manifest.toml", b'0', m),
         entry("routes/review.toml", b'0', REVIEW.as_bytes()),
@@ -560,7 +560,7 @@ fn a_driver_file_that_does_not_parse_or_names_another_driver_is_refused() {
             b"---\nname: explore\ndescription: shadows a built-in\n---\nx\n",
         ),
     ]);
-    assert!(matches!(refused(&other), BundleError::Agent(_, _)));
+    assert!(matches!(refused(&other), BundleError::Driver(_, _)));
 }
 
 /// A small, fixed PRNG, so a failure names the seed and replays.

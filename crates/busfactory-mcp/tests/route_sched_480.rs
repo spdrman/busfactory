@@ -26,6 +26,10 @@ const REVIEW: &str = include_str!("../../../fixtures/routes/graph/repo-review.to
 const CHAIN: &str = "description = \"Plan, then build\"\n\n\
     [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
     [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
+const CROSSING: &str = "name = \"crossing\"\ndescription = \"Draft, then review on another account\"\n\n\
+    [[stop]]\nid = \"draft\"\ndriver = \"plan\"\nrequires = [\"repo_read\"]\nprompt = \"Draft: {{input}}\"\n\n\
+    [[stop]]\nid = \"review\"\ndriver = \"explore\"\nrequires = [\"repo_read\"]\nprompt = \"Review: {{stops.draft.summary}}\"\n\n\
+    [[connection]]\nfrom = \"draft\"\nto = \"review\"\n";
 const OPENROUTER: &str = "description = \"One stop on openrouter\"\n\n\
     [[stop]]\ndriver = \"plan\"\nruntime = \"openrouter\"\nprompt = \"Plan this: {{input}}\"\n";
 
@@ -581,6 +585,43 @@ fn j480_a_client_cannot_approve_a_stop_held_for_the_keyboard() {
     // Resuming without an approval is fine: the child stops at build again and says so.
     let run = handle(&r.call("journey_resume", json!({ "journey_id": id })));
     assert!(!r.argv().iter().any(|a| a == "--approve"), "{:?}", r.argv());
+    r.cancel(&run);
+}
+
+#[test]
+fn j480_a_client_approves_a_driver_handoff_and_the_journey_goes_on() {
+    let r = rig(|c| c.max_concurrent_executions = 2);
+    fs::write(
+        r.home.path().join("proj/.busfactory/routes/crossing.toml"),
+        CROSSING,
+    )
+    .unwrap();
+    let mut journal = r.journal(CROSSING);
+    for (stop, account) in [("draft", "main"), ("review", "other")] {
+        journal
+            .apply(Input::SetAccount {
+                stop: stop.into(),
+                provider: "anthropic".into(),
+                account: account.into(),
+            })
+            .unwrap();
+    }
+    journal.apply(Input::Advance).unwrap();
+    done(&mut journal, "draft");
+    journal.apply(Input::Advance).unwrap();
+    let id = journal.journey_id().to_string();
+    drop(journal);
+
+    let resumed = r.call(
+        "journey_resume",
+        json!({ "journey_id": id, "approve": ["review"] }),
+    );
+    let run = handle(&resumed);
+    let argv = r.argv();
+    assert!(
+        argv.windows(2).any(|w| w == ["--approve", "review"]),
+        "{argv:?}"
+    );
     r.cancel(&run);
 }
 

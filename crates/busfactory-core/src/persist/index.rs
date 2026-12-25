@@ -7,10 +7,10 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 
 use super::fs::create_private_dir;
@@ -19,6 +19,8 @@ use super::transcript::RunMeta;
 use crate::state::SCHEMA as SESSION_SCHEMA;
 
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+const VERSION: i64 = 1;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, cwd TEXT,
@@ -34,6 +36,37 @@ CREATE TABLE IF NOT EXISTS memory_files (path TEXT PRIMARY KEY, scope TEXT, kind
 
 pub(crate) fn io_err(e: rusqlite::Error) -> io::Error {
     io::Error::other(format!("index.sqlite: {e}"))
+}
+
+fn prepare(conn: &mut Connection) -> io::Result<()> {
+    let version =
+        |conn: &Connection| conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+    if version(conn).map_err(io_err)? != VERSION {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(io_err)?;
+        if version(&tx).map_err(io_err)? != VERSION {
+            tx.execute_batch(
+                "DROP TABLE IF EXISTS memory_fts; DROP TABLE IF EXISTS memory_files;
+                 DROP TABLE IF EXISTS runs; DROP TABLE IF EXISTS sessions;",
+            )
+            .map_err(io_err)?;
+            tx.execute_batch(SCHEMA).map_err(io_err)?;
+            tx.pragma_update(None, "user_version", VERSION)
+                .map_err(io_err)?;
+        }
+        tx.commit().map_err(io_err)?;
+    }
+    conn.execute_batch(SCHEMA).map_err(io_err)
+}
+
+fn current_sessions(
+    sessions_dir: &Path,
+) -> io::Result<impl Iterator<Item = (PathBuf, SessionMeta)>> {
+    Ok(fs::read_dir(sessions_dir)?.flatten().filter_map(|e| {
+        let meta = SessionMeta::read(&e.path()).ok()?;
+        (meta.schema_version >= SESSION_SCHEMA).then(|| (e.path(), meta))
+    }))
 }
 
 /// One driver's track record (H1.5): shifts counted by status, with the turns and cost they used.
@@ -67,11 +100,11 @@ impl Index {
         if let Some(dir) = path.parent() {
             create_private_dir(dir)?;
         }
-        let conn = Connection::open(path).map_err(io_err)?;
+        let mut conn = Connection::open(path).map_err(io_err)?;
         conn.busy_timeout(BUSY_TIMEOUT).map_err(io_err)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;")
             .map_err(io_err)?;
-        conn.execute_batch(SCHEMA).map_err(io_err)?;
+        prepare(&mut conn)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -83,8 +116,8 @@ impl Index {
     /// An index that lives in memory only: nothing on disk is created or changed, so a read-only
     /// caller can `rebuild` or `sync` it and ask, and the file on disk stays as it is.
     pub fn in_memory() -> io::Result<Self> {
-        let conn = Connection::open_in_memory().map_err(io_err)?;
-        conn.execute_batch(SCHEMA).map_err(io_err)?;
+        let mut conn = Connection::open_in_memory().map_err(io_err)?;
+        prepare(&mut conn)?;
         Ok(Self { conn })
     }
 
@@ -135,7 +168,7 @@ impl Index {
         tx.commit().map_err(io_err)
     }
 
-    /// What the `shifts` table holds for `driver`: its newest `last` shifts, counted by status. Only
+    /// What the `runs` table holds for `driver`: its newest `last` shifts, counted by status. Only
     /// counts, sums and the status word are read, never a shift's summary.
     pub fn driver_stats(&self, driver: &str, last: u32) -> io::Result<DriverStats> {
         let mut stmt = self
@@ -186,19 +219,25 @@ impl Index {
             .execute_batch("DELETE FROM runs; DELETE FROM sessions;")
             .map_err(io_err)?;
         let mut found = 0;
-        for entry in fs::read_dir(sessions_dir)?.flatten() {
-            let Ok(meta) = SessionMeta::read(&entry.path()) else {
-                continue;
-            };
-            if meta.schema_version >= SESSION_SCHEMA {
-                self.upsert(&meta, &read_runs(&entry.path()))?;
-                found += 1;
-            }
+        for (dir, meta) in current_sessions(sessions_dir)? {
+            self.upsert(&meta, &read_runs(&dir))?;
+            found += 1;
         }
         Ok(found)
     }
 
-    /// `[{id, started_at, ended_at, topic, shifts, outcome, cost_usd}]`, newest first (06
+    /// Whether the index holds as many sessions as `sessions_dir` has that this release reads. A
+    /// session an older release wrote is not counted, so it never makes the index look stale.
+    pub fn matches(&self, sessions_dir: &Path) -> io::Result<bool> {
+        let on_disk = current_sessions(sessions_dir).map_or(0, Iterator::count);
+        let indexed: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))
+            .map_err(io_err)?;
+        Ok(i64::try_from(on_disk).is_ok_and(|n| n == indexed))
+    }
+
+    /// `[{id, started_at, ended_at, topic, runs, outcome, cost_usd}]`, newest first (06
     /// section 4).
     pub fn list(&self) -> io::Result<Vec<Value>> {
         let mut stmt = self
@@ -224,7 +263,7 @@ impl Index {
         rows.collect::<Result<_, _>>().map_err(io_err)
     }
 
-    /// `{session, shifts: [{id, driver, status, turns, usage}]}` for one session.
+    /// `{session, runs: [{id, driver, status, turns, usage}]}` for one session.
     pub fn show(&self, id: &str) -> io::Result<Option<Value>> {
         let Some(session) = self.list()?.into_iter().find(|s| s["id"] == id) else {
             return Ok(None);
@@ -434,5 +473,64 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0]["id"], "S1");
         assert_eq!(list[0]["runs"], 1);
+    }
+
+    fn previous_release_file(path: &Path) {
+        let driver = ["ag", "ent"].concat();
+        Connection::open(path)
+            .unwrap()
+            .execute_batch(&format!(
+                "
+CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at TEXT, ended_at TEXT, cwd TEXT,
+    topic TEXT, lead_{driver} TEXT, outcome TEXT, cost_usd REAL, runs INTEGER);
+CREATE TABLE runs (id TEXT PRIMARY KEY, session_id TEXT, parent_id TEXT, {driver} TEXT,
+    role TEXT, model TEXT, account TEXT, status TEXT, started_at TEXT, ended_at TEXT, turns INTEGER,
+    input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, summary_head TEXT);
+CREATE VIRTUAL TABLE memory_fts USING fts5(path, scope, kind, content,
+    tokenize = 'porter unicode61');
+CREATE TABLE memory_files (path TEXT PRIMARY KEY, scope TEXT, kind TEXT, mtime INTEGER,
+    hash TEXT);
+INSERT INTO sessions (id, started_at, runs, cost_usd) VALUES ('OLD', '2026-10-01T00:00:00.000Z', 1, 0.5);
+INSERT INTO runs (id, session_id, {driver}, status, turns, cost_usd) VALUES ('R0', 'OLD', 'scribe', 'completed', 1, 0.5);
+INSERT INTO memory_files VALUES ('a.md', 'user', 'memory', 1, 'h');
+"
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_file_the_previous_release_wrote_is_rebuilt_and_answers_with_the_new_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite");
+        previous_release_file(&path);
+
+        let mut idx = Index::open(&path).unwrap();
+        assert!(idx.list().unwrap().is_empty());
+        assert_eq!(
+            idx.driver_stats("scribe", 20).unwrap(),
+            DriverStats::default()
+        );
+        let kept: i64 = idx
+            .conn
+            .query_row("SELECT count(*) FROM memory_files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 0, "the memory tables start empty too");
+        idx.upsert(
+            &session("S1", "2026-11-01T00:00:00.000Z"),
+            &[run("R1", 0.5)],
+        )
+        .unwrap();
+        assert_eq!(
+            idx.show("S1").unwrap().unwrap()["runs"][0]["driver"],
+            "explore"
+        );
+        drop(idx);
+
+        let again = Index::open(&path).unwrap();
+        assert_eq!(
+            again.list().unwrap().len(),
+            1,
+            "a file of the current version is left alone"
+        );
     }
 }

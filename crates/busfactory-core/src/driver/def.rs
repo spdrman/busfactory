@@ -1,6 +1,6 @@
 //! Parsing one driver definition (01 section 1.1).
 //!
-//! The frontmatter is read with `yaml-rust2` into a JSON map, so `--agents '<json>'` and a
+//! The frontmatter is read with `yaml-rust2` into a JSON map, so `--drivers '<json>'` and a
 //! Markdown file go through the same field handling. Keys are normalised to snake_case first,
 //! which is how the Claude Code camelCase spellings are accepted.
 
@@ -35,7 +35,7 @@ pub enum DefError {
     UnknownTool { field: String, tool: String },
     #[error(transparent)]
     Name(#[from] InvalidDriverName),
-    #[error("--agents: {0}")]
+    #[error("--drivers: {0}")]
     Cli(String),
 }
 
@@ -78,7 +78,7 @@ pub fn parse(text: &str, source: DefSource) -> Result<(DriverDef, Vec<String>), 
     from_fields(fields, body, source)
 }
 
-/// Build a definition from already-parsed fields. `--agents` JSON enters here too.
+/// Build a definition from already-parsed fields. `--drivers` JSON enters here too.
 pub(crate) fn from_fields(
     raw: Map<String, Value>,
     body: &str,

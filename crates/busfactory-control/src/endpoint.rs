@@ -323,6 +323,56 @@ fn reported(v: &Value) -> busfactory_core::attach::Reported {
     }
 }
 
+/// The keys each op reads besides `op` and `id`; a request that carries another one is refused, so
+/// a client that still names a field by an old word gets an error and not another answer.
+fn keys_of(op: &str) -> Option<&'static [&'static str]> {
+    Some(match op {
+        "status" | "next_stop" => &[],
+        "transcript" => &["shift", "limit", "since"],
+        "send" => &["text"],
+        "command" => &["line"],
+        "cancel" => &["shift"],
+        "permission" => &["prompt", "decision"],
+        "attach" => &[
+            "claim", "label", "lineage", "pid", "cwd", "requires", "model", "capacity",
+        ],
+        "resume" => &["client_token"],
+        "stop_result" => &[
+            "token",
+            "status",
+            "summary",
+            "input_tokens",
+            "output_tokens",
+            "model",
+        ],
+        "stop_ack" => &["token", "input_tokens", "output_tokens", "model"],
+        "stop_tool_call" => &["token", "name"],
+        "attached_route_run" => &["name", "input"],
+        "attached_journey_status" | "attached_journey_cancel" => &["journey"],
+        "attached_journey_resume" => &["journey_id", "reconcile"],
+        "capability" => &["client_token", "capability", "on"],
+        "capabilities" => &["client_token", "base", "tools", "depot"],
+        "tool" => &[
+            "action",
+            "pattern",
+            "description",
+            "drivers",
+            "grants",
+            "save",
+        ],
+        "depot_register" => &[
+            "ticket",
+            "trip",
+            "submitter",
+            "profile",
+            "argv",
+            "workspace",
+        ],
+        "present" => &["claim", "title", "message", "columns", "flow", "rows"],
+        _ => return None,
+    })
+}
+
 /// One request line as an `Ask`, whether it changes the session, and whether it needs the controller
 /// slot. Attaching, the capabilities read, resuming and the stop calls never take the slot.
 fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
@@ -333,6 +383,14 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             .ok_or_else(|| format!("missing string field {k:?}"))
     };
     let op = field("op")?;
+    if let (Some(keys), Some(sent)) = (keys_of(&op), v.as_object()) {
+        if let Some(key) = sent
+            .keys()
+            .find(|k| !["op", "id"].contains(&k.as_str()) && !keys.contains(&k.as_str()))
+        {
+            return Err(format!("{op}: unknown key {key:?}"));
+        }
+    }
     Ok(match op.as_str() {
         "status" => (Ask::Status, false, false),
         "transcript" => (

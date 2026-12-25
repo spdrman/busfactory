@@ -1,5 +1,5 @@
 //! #499: a route the chain runner will not walk but the route scheduler runs says how to start it, so
-//! `/route journey` in a session that cannot schedule does not just stop at "nothing was started".
+//! `/route run` in a session that cannot schedule does not just stop at "nothing was started".
 
 use busfactory_core::route;
 
@@ -24,10 +24,10 @@ fn j499_load_of_a_route_scheduler_route_says_to_run_it_with_the_cli() {
     let why = route::load(&dirs, "planviewer").unwrap_err();
     assert!(why.contains("nothing was started"), "{why}");
     assert!(
-        why.contains("busfactory route journey planviewer <input>"),
+        why.contains("busfactory route run planviewer <input>"),
         "{why}"
     );
     // A route neither runner can start gets no such advice.
     let why = route::load(&dirs, "hosted").unwrap_err();
-    assert!(!why.contains("busfactory route journey"), "{why}");
+    assert!(!why.contains("busfactory route run"), "{why}");
 }

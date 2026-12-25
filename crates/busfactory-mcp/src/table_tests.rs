@@ -70,3 +70,63 @@ fn the_server_needs_a_session_for_exactly_the_session_capabilities() {
         assert_eq!(caps.session(), session_caps.contains(&cap), "{cap}");
     }
 }
+
+#[test]
+fn every_argument_the_mcp_page_names_is_one_the_tool_takes() {
+    let page = include_str!("../../../docs/MCP.md");
+    let tools = every_tool();
+    let mut fenced = false;
+    let mut wrong = Vec::new();
+    for line in page.lines() {
+        if line.starts_with("```") {
+            fenced = !fenced;
+        }
+        if fenced {
+            continue;
+        }
+        for span in line.split('`').skip(1).step_by(2) {
+            let Some((name, rest)) = span.split_once(" {") else {
+                continue;
+            };
+            let Some(inner) = rest.strip_suffix('}') else {
+                continue;
+            };
+            let Some(tool) = tools.iter().find(|t| t.name == name) else {
+                continue;
+            };
+            let documented: BTreeSet<String> = inner
+                .split(',')
+                .filter_map(|a| a.trim().trim_end_matches('?').split(':').next())
+                .map(|a| a.trim().to_owned())
+                .filter(|a| !a.is_empty())
+                .collect();
+            let takes: BTreeSet<String> = tool
+                .input_schema
+                .get("properties")
+                .and_then(|p| p.as_object())
+                .map(|p| p.keys().cloned().collect())
+                .unwrap_or_default();
+            let required: BTreeSet<String> = tool
+                .input_schema
+                .get("required")
+                .and_then(|r| r.as_array())
+                .map(|r| {
+                    r.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for extra in documented.difference(&takes) {
+                wrong.push(format!(
+                    "{name}: the page names {extra}, the tool takes {takes:?}"
+                ));
+            }
+            for missing in required.difference(&documented) {
+                wrong.push(format!(
+                    "{name}: the tool needs {missing}, the page does not name it"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

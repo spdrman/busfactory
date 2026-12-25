@@ -283,6 +283,58 @@ fn kit() -> Vec<u8> {
     .unwrap()
 }
 
+fn tar_entry(out: &mut Vec<u8>, path: &str, data: &[u8]) {
+    let mut h = [0u8; 512];
+    h[..path.len()].copy_from_slice(path.as_bytes());
+    h[100..108].copy_from_slice(b"0000644\0");
+    h[108..116].copy_from_slice(b"0000000\0");
+    h[116..124].copy_from_slice(b"0000000\0");
+    h[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+    h[136..148].copy_from_slice(b"00000000000\0");
+    h[156] = b'0';
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[263..265].copy_from_slice(b"00");
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u32 = h.iter().map(|b| u32::from(*b)).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    out.extend_from_slice(&h);
+    out.extend_from_slice(data);
+    out.resize(out.len().div_ceil(512) * 512, 0);
+}
+
+fn kit_of_the_previous_release() -> Vec<u8> {
+    let routes = ["work", "flows"].concat();
+    let driver = ["ag", "ent"].concat();
+    let stop = ["st", "ep"].concat();
+    let manifest = format!(
+        "format = 1\nname = \"kit\"\ndescription = \"one\"\n{routes} = [\"explore\"]\n{driver}s = []\n"
+    );
+    let route = format!("[[{stop}]]\n{driver} = \"explore\"\nprompt = \"Look: {{{{input}}}}\"\n");
+    let mut out = Vec::new();
+    tar_entry(&mut out, "manifest.toml", manifest.as_bytes());
+    tar_entry(
+        &mut out,
+        &format!("{routes}/explore.toml"),
+        route.as_bytes(),
+    );
+    out.extend([0u8; 1024]);
+    out
+}
+
+#[test]
+fn a_bundle_the_previous_release_packed_is_called_older_not_misplaced_763() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("kit.busfactory");
+    std::fs::write(&path, kit_of_the_previous_release()).unwrap();
+    let before = tree(tmp.path());
+    let said = bundle::read_file(&path, &Redactor::new())
+        .err()
+        .expect("refused")
+        .to_string();
+    assert_eq!(said, format!("{} {OLDER}", path.display()));
+    assert_eq!(tree(tmp.path()), before);
+}
+
 fn kit_with_format(digit: u8) -> Vec<u8> {
     let mut bytes = kit();
     let at = bytes.windows(9).position(|w| w == b"format = ").unwrap() + 9;
