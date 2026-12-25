@@ -11,7 +11,7 @@
 //! primary gate is the deterministic checks. Human and model scores are secondary, never change the
 //! verdict, and a model score is refused unless the suite switched model judging on.
 //!
-//! A case may name an `agent` it targets (the per-driver evals of #392). #293 does not build those:
+//! A case may name a `driver` it targets (the per-driver evals of #392). #293 does not build those:
 //! the field is read, written and evaluated like any other case, so a per-driver suite does not need a
 //! new schema version.
 

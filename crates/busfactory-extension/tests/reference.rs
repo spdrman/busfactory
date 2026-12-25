@@ -259,7 +259,7 @@ fn expected_json(o: &busfactory_extension::conformance::Observed) -> String {
 }
 
 /// #334: the reference extension is regenerated as schema 2 with the typed `--model` and `--agents`
-/// the route compiler and the scheduler need, and nothing else about its argv changed.
+/// the route compiler and the route scheduler need, and nothing else about its argv changed.
 #[test]
 fn issue_334_the_reference_extension_is_schema_2_with_a_typed_model_and_drivers() {
     use busfactory_extension::manifest::ValueKind;

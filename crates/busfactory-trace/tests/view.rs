@@ -463,7 +463,7 @@ fn a_busfactory_managed_child_attempt_is_labelled_as_linked_by_the_scheduler() {
         }),
     ]);
     let g = view::graph(&Recorded::load(dir.path()).unwrap(), "m");
-    assert!(g.contains("lineage: busfactory-managed child of attempt 00000000-0000-0000-0000-000000000002 (linked by the scheduler)"), "{g}");
+    assert!(g.contains("lineage: busfactory-managed child of attempt 00000000-0000-0000-0000-000000000002 (linked by the route scheduler)"), "{g}");
     assert!(g.contains("lineage: provider-native"));
 }
 

@@ -222,7 +222,7 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
             .and_then(|e| e.parent_attempt_id)
         {
             Some(pa) => Known::Value(format!(
-                "busfactory-managed child of attempt {pa} (linked by the scheduler)"
+                "busfactory-managed child of attempt {pa} (linked by the route scheduler)"
             )),
             None => Known::Value("provider-native: no parent attempt".into()),
         },

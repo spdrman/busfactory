@@ -916,7 +916,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                 Some(pa) => {
                     let _ = writeln!(
                         s,
-                        "  lineage: busfactory-managed child of attempt {pa} (linked by the scheduler)"
+                        "  lineage: busfactory-managed child of attempt {pa} (linked by the route scheduler)"
                     );
                 }
                 None => s.push_str(
