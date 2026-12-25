@@ -730,7 +730,7 @@ impl Coordinator {
         who: &Principal,
         name: &str,
         change: &roster::BusChange,
-    ) -> Result<(), DepotError> {
+    ) -> Result<usize, DepotError> {
         Self::operator_naming_a_host(who, name)?;
         if change.standing == roster::Standing::In {
             let config = self.config();
@@ -771,7 +771,9 @@ impl Coordinator {
                 self.backend.drop_node_label(name).await
             }
         };
-        applied.map_err(|e| DepotError::new(ErrorCode::ManagerUnavailable, e.message))
+        applied
+            .map(|()| 0)
+            .map_err(|e| DepotError::new(ErrorCode::ManagerUnavailable, e.message))
     }
 
     pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {

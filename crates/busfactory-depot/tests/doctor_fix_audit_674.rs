@@ -125,6 +125,7 @@ async fn label_drift_fix_is_refused_for_a_bus_the_roster_has_out_674() {
     let out = BusChange {
         standing: Standing::Out,
         why: "maintenance".into(),
+        now: false,
     };
     HttpClient::connect(&config)
         .unwrap()
@@ -153,6 +154,7 @@ async fn label_drift_fix_runs_for_a_bus_the_roster_has_in_and_is_audited_674() {
     let member = BusChange {
         standing: Standing::In,
         why: "joined".into(),
+        now: false,
     };
     HttpClient::connect(&config)
         .unwrap()
@@ -212,6 +214,7 @@ async fn label_drift_fix_calls_swarm_with_its_hostname_when_the_roster_key_diffe
     let member = BusChange {
         standing: Standing::In,
         why: "joined".into(),
+        now: false,
     };
     let _ = HttpClient::connect(&config)
         .unwrap()
@@ -360,6 +363,7 @@ async fn roster_config_diff_fix_leaves_a_bus_in_maintenance_or_out_alone_674() {
             &BusChange {
                 standing: Standing::Maintenance,
                 why: "disk swap".into(),
+                now: false,
             },
         )
         .await
@@ -370,6 +374,7 @@ async fn roster_config_diff_fix_leaves_a_bus_in_maintenance_or_out_alone_674() {
             &BusChange {
                 standing: Standing::Out,
                 why: "retired".into(),
+                now: false,
             },
         )
         .await

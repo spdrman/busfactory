@@ -422,6 +422,8 @@ pub enum YardAction {
             help = "Why, kept in the roster and the audit"
         )]
         why: String,
+        #[arg(long)]
+        now: bool,
     },
 }
 

@@ -138,6 +138,7 @@ fn change_bus(
     name: &str,
     standing: crate::roster::Standing,
     why: &str,
+    now: bool,
     config_path: Option<&Path>,
     json: bool,
 ) -> u8 {
@@ -151,6 +152,7 @@ fn change_bus(
         let change = crate::roster::BusChange {
             standing,
             why: why.to_owned(),
+            now,
         };
         runtime.block_on(async {
             HttpClient::connect_following(&config)
@@ -337,19 +339,21 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
     if let Action::Bus(_) | Action::Yard(_) = &action {
         use crate::cli::{BusAction, YardAction};
         use crate::roster::Standing;
-        let (name, standing, why) = match &action {
+        let (name, standing, why, now) = match &action {
             Action::Bus(BusAction::Role {
                 name,
                 role,
                 why,
                 lease,
             }) => return change_role(name, *role, why, lease.as_deref(), config, json),
-            Action::Bus(BusAction::CheckIn { name, why }) => (name, Standing::In, why),
-            Action::Bus(BusAction::CheckOut { name, why }) => (name, Standing::Out, why),
-            Action::Yard(YardAction::Maintain { name, why }) => (name, Standing::Maintenance, why),
+            Action::Bus(BusAction::CheckIn { name, why }) => (name, Standing::In, why, &false),
+            Action::Bus(BusAction::CheckOut { name, why }) => (name, Standing::Out, why, &false),
+            Action::Yard(YardAction::Maintain { name, why, now }) => {
+                (name, Standing::Maintenance, why, now)
+            }
             _ => unreachable!(),
         };
-        return change_bus(name, standing, why, config, json);
+        return change_bus(name, standing, why, *now, config, json);
     }
     if let Action::Audit { since } = &action {
         return show_audit(since, config, coordinator, json);
