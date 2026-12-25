@@ -223,16 +223,7 @@ impl Coordinator {
         }
     }
 
-    pub async fn cleanup_pass(&self) {
-        let Some(janitor) = lock(&self.janitor).clone() else {
-            return;
-        };
-        let now = self.clock.now_ms();
-        if !due(&mut lock(&self.last_cleanup_ms), now, SWEEP_EVERY_MS) {
-            return;
-        }
-        let trim = due(&mut lock(&self.last_trim_ms), now, TRIM_EVERY_MS);
-        self.retry_unfinished_cleanups(&janitor).await;
+    fn riding_services(&self) -> Option<std::collections::HashSet<String>> {
         let mut live = lock(&self.live_services)
             .as_ref()
             .map(|(names, _)| names.clone())
@@ -243,18 +234,31 @@ impl Coordinator {
             .filter(|s| s.is_outstanding())
             .collect();
         let fleet = self.config().fleet.name.clone();
-        let riding = self
-            .readers
-            .get()
-            .and_then(|db| store::in_states(&db, &outstanding))
-            .unwrap_or_default();
+        let riding = store::in_states(&*self.readers.get().ok()?, &outstanding).ok()?;
         live.extend(
             riding
                 .iter()
                 .map(|r| service_name(&fleet, r.passenger.id, r.passenger.trip.number)),
         );
+        Some(live)
+    }
+
+    pub async fn cleanup_pass(&self) {
+        let Some(janitor) = lock(&self.janitor).clone() else {
+            return;
+        };
+        let now = self.clock.now_ms();
+        if !due(&mut lock(&self.last_cleanup_ms), now, SWEEP_EVERY_MS) {
+            return;
+        }
+        let trim = due(&mut lock(&self.last_trim_ms), now, TRIM_EVERY_MS);
+        self.retry_unfinished_cleanups(&janitor).await;
+        if self.riding_services().is_none() {
+            tracing::warn!("the clean-up round is skipped: the journal could not be read");
+            return;
+        }
+        let live = &|| self.riding_services();
         let reads = Duration::from_millis(self.config().limits.docker_call_timeout_ms);
-        let live = &live;
         let policy = &janitor.policy;
         futures_util::future::join_all(janitor.buses.iter().map(|(hostname, bus)| async move {
             let bus = ReadLimit {

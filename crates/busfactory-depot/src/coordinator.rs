@@ -76,6 +76,7 @@ const STALLED_PASSES: usize = 3;
 const PASS_WINDOW: usize = 200;
 const MAINTAIN_WAIT_PASS_BUDGETS: u32 = 10;
 const WAITS_FOR_ANSWER: &str = "waits for an answer from the manager";
+const WAITS_FOR_ANSWER_AFTER_MS: u64 = 60_000;
 
 type OverBudget = Option<(u64, busfactory_depot_core::slow_pass::SlowPass)>;
 const AUTO_RETRY_BASE_MS: i64 = 30_000;
@@ -95,6 +96,7 @@ pub struct Coordinator {
     recent_passes_ms: Mutex<VecDeque<u64>>,
     pass_window_ms: Mutex<VecDeque<u64>>,
     stale_reads: Mutex<Vec<(String, u64)>>,
+    placement_held: Mutex<Option<(u64, String)>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
     over_budget: Mutex<OverBudget>,
@@ -459,6 +461,7 @@ impl Coordinator {
             recent_passes_ms: Mutex::default(),
             pass_window_ms: Mutex::default(),
             stale_reads: Mutex::default(),
+            placement_held: Mutex::default(),
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
             over_budget: Mutex::default(),
@@ -2432,6 +2435,9 @@ impl Coordinator {
             .iter()
             .map(|(call, age_ms)| format!("{call} {} s old", age_ms / 1000))
             .collect();
+        status.placement_wait = lock(&self.placement_held)
+            .as_ref()
+            .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));
         status.buses = reply.buses.iter().map(fleet::bus_use).collect();
         status.report_fields = busfactory_depot_core::api::REPORT_FIELDS
             .iter()
@@ -2821,7 +2827,15 @@ impl Coordinator {
         let result = self.pass(started, &mut timings).await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         *lock(&self.last_pass_ms) = Some(duration_ms);
-        self.note_pass(duration_ms);
+        let waited_on_reads: u64 = match self.backend.stale_reads().is_empty() {
+            true => 0,
+            false => timings
+                .iter()
+                .filter(|(phase, _)| matches!(phase, Phase::Health | Phase::Observation))
+                .map(|(_, ms)| *ms)
+                .sum(),
+        };
+        self.note_pass(duration_ms.saturating_sub(waited_on_reads));
         let slowest_call = self.backend.take_slowest_call();
         let slow = (duration_ms >= self.config().limits.pass_budget_ms).then(|| {
             let timed = |wanted: Phase| {
@@ -2968,6 +2982,7 @@ impl Coordinator {
         self.set_backend_error(fleet_observation.as_ref().err().map(|e| e.message.clone()));
         let fleet_observation = fleet_observation.map_err(backend_error)?;
         let stale = self.backend.stale_reads();
+        let placement_wait = self.backend.placement_wait();
         *lock(&self.stale_reads) = stale.clone();
         let followed = std::time::Instant::now();
         let outstanding: Vec<PassengerState> = PassengerState::ALL
@@ -3022,13 +3037,23 @@ impl Coordinator {
         self.record_observed()?;
         timings.push((Phase::Follow, elapsed_ms(followed)));
         let dispatched = std::time::Instant::now();
-        let placed = if !stale.is_empty() {
-            let held = "nothing is placed: waiting for an answer from the manager";
-            if self.news("placement-stale", held) {
-                tracing::warn!("{held}");
+        let placed = if let Some(why) = placement_wait {
+            let now = self.clock.now_ms();
+            let since = {
+                let mut held = lock(&self.placement_held);
+                let since = held.as_ref().map_or(now, |(since, _)| *since);
+                *held = Some((since, why.clone()));
+                since
+            };
+            if self.news("placement-stale", &why) {
+                tracing::warn!("nothing is placed: {why}");
             }
-            self.wait_for_answer()
+            match now.saturating_sub(since) >= WAITS_FOR_ANSWER_AFTER_MS {
+                true => self.wait_for_answer(),
+                false => Ok(()),
+            }
         } else {
+            *lock(&self.placement_held) = None;
             self.settled("placement-stale");
             self.dispatch(&buses).await
         };
