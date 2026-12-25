@@ -13,7 +13,7 @@ fn the_safe_sections_take_the_new_values_and_the_changed_keys_are_listed() {
     let reloaded = before.reloaded(next);
     assert_eq!(reloaded.config.limits.retention_days, 9);
     assert_eq!(reloaded.config.fleet.expected_buses, ["MARS", "NAS"]);
-    assert_eq!(reloaded.changed, ["limits.retention_days", "fleet.expected_buses"]);
+    assert_eq!(reloaded.changed, ["fleet.expected_buses", "limits.retention_days"]);
     assert!(reloaded.restart_needed.is_empty());
 }
 
