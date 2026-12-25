@@ -181,6 +181,7 @@ pub fn update_bus(bus: &str, image: &str, gpu: Option<(&str, u32)>) -> Result<St
     let wait = r#"(
 n=0
 quiet=0
+last=
 while [ "$n" -lt 60 ]; do
   reading=$(docker service inspect --format '{{if .UpdateStatus}}{{.UpdateStatus.State}} {{.UpdateStatus.StartedAt}}{{end}}' "$guard")
   state=${reading%% *}
@@ -193,7 +194,11 @@ while [ "$n" -lt 60 ]; do
       docker service ps "$guard" --no-trunc --format '{{.CurrentState}} {{.Error}}' | head -n 3 >&2
       exit 1;;
   esac
-  task=$(docker service ps "$guard" --filter desired-state=running --no-trunc --format '{{.CurrentState}}|{{.Image}}' | head -n 1)
+  task=$(docker service ps "$guard" --filter desired-state=running --no-trunc --format '{{.ID}}|{{.CurrentState}}|{{.Image}}' | head -n 1)
+  id=${task%%|*}
+  task=${task#*|}
+  [ "$id" = "$last" ] || quiet=0
+  last=$id
   case "$task" in
     Running*)
       if [ -z "$state" ] && [ "${task#*|}" = "$(docker service inspect --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' "$guard")" ]; then
@@ -206,6 +211,7 @@ while [ "$n" -lt 60 ]; do
       quiet=0
       node=$(docker service inspect --format '{{range .Spec.TaskTemplate.Placement.Constraints}}{{.}}{{"\n"}}{{end}}' "$guard" | sed -n 's/^node.hostname *== *//p' | head -n 1)
       [ -n "$node" ] || node=$(docker service ps "$guard" --no-trunc --format '{{.Node}}' | grep -v '^$' | head -n 1)
+      node=$(docker node ls --format '{{.Hostname}}' | grep -i -x -F "$node" | head -n 1)
       if [ -n "$node" ]; then
         reading=$(docker node inspect --format '{{.Spec.Availability}} {{.Status.State}}' "$node")
         availability=${reading%% *}

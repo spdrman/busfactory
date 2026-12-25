@@ -173,7 +173,7 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
             crate::guard::update_command(&guard, &seat_reservation, image, true, None)
         ),
         None => format!(
-            "docker service update {seat_reservation} {guard} >/dev/null 2>&1 || docker service create --detach --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} {} sleep infinity",
+            "docker service update --detach {seat_reservation} {guard} >/dev/null 2>&1 || docker service create --detach --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} {} sleep infinity",
             spec.helper_image
         ),
     };
