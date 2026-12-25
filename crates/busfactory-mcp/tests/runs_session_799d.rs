@@ -31,14 +31,21 @@ const READ: [&str; 10] = [
     "skill_validate",
 ];
 
-const GATED: [(&str, &str); 2] = [("driver_eval", "driver-eval"), ("config_edit", "config-edit")];
+const GATED: [(&str, &str); 2] = [
+    ("driver_eval", "driver-eval"),
+    ("config_edit", "config-edit"),
+];
 
 fn call(server: &Server, tool: &str, args: Value) -> Result<CallToolResult, rmcp::ErrorData> {
     server.call(None, tool, args.as_object().cloned(), Instant::now())
 }
 
 fn names(server: &Server) -> Vec<String> {
-    server.tools().into_iter().map(|t| t.name.to_string()).collect()
+    server
+        .tools()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect()
 }
 
 #[test]
@@ -64,7 +71,11 @@ fn a_gated_tool_is_listed_only_with_its_capability() {
     let listed = names(&server);
     for (name, _) in GATED {
         assert!(!listed.contains(&name.to_owned()), "{name}");
-        assert_eq!(call(&server, name, json!({})).unwrap_err().code.0, -32602, "{name}");
+        assert_eq!(
+            call(&server, name, json!({})).unwrap_err().code.0,
+            -32602,
+            "{name}"
+        );
     }
     for (name, cap) in GATED {
         let mut caps = Caps::default();
@@ -73,7 +84,10 @@ fn a_gated_tool_is_listed_only_with_its_capability() {
         let listed = names(&server);
         assert!(listed.contains(&name.to_owned()), "{name} with {cap}");
         for (other, _) in GATED.iter().filter(|(n, _)| *n != name) {
-            assert!(!listed.contains(&(*other).to_owned()), "{other} came with {cap}");
+            assert!(
+                !listed.contains(&(*other).to_owned()),
+                "{other} came with {cap}"
+            );
         }
     }
 }
@@ -89,7 +103,12 @@ fn a_secret_in_an_edit_is_refused_and_is_in_neither_the_result_nor_the_audit() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "[ui]\ntheme = \"recording\"\n").unwrap();
     let before = fs::read(&file).unwrap();
-    let r = call(&server, "config_edit", json!({ "key": "ui.theme", "value": KEY })).unwrap();
+    let r = call(
+        &server,
+        "config_edit",
+        json!({ "key": "ui.theme", "value": KEY }),
+    )
+    .unwrap();
     assert_eq!(r.is_error, Some(true));
     assert!(!serde_json::to_string(&r).unwrap().contains(KEY));
     assert_eq!(before, fs::read(&file).unwrap());
@@ -126,11 +145,20 @@ fn an_export_longer_than_the_cap_is_cut_and_says_so() {
     let lines: Vec<String> = (0..400).map(line).collect();
     fs::write(run.join("transcript.jsonl"), lines.join("\n")).unwrap();
     for format in ["jsonl", "md"] {
-        let r = call(&server, "saved_session_export", json!({ "id": SESSION, "format": format })).unwrap();
+        let r = call(
+            &server,
+            "saved_session_export",
+            json!({ "id": SESSION, "format": format }),
+        )
+        .unwrap();
         assert_ne!(r.is_error, Some(true), "{format}");
         let body = r.structured_content.unwrap();
         assert_eq!(body["truncated"], true, "{format}");
-        assert!(body.to_string().len() < 160 * 1024, "{format}: {}", body.to_string().len());
+        assert!(
+            body.to_string().len() < 160 * 1024,
+            "{format}: {}",
+            body.to_string().len()
+        );
     }
     assert!(!dir.join("export").exists());
 }
