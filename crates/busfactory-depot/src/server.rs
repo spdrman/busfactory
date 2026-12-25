@@ -320,6 +320,9 @@ impl Api {
     async fn take_load(&self, bus: &str, request: Request<Incoming>) -> Result<Reply, DepotError> {
         let report: LoadReport = read_json(request.into_body(), MAX_JSON_BYTES).await?;
         self.coordinator.report_load(bus, report.load);
+        if let Some((free, total)) = report.disk_free_bytes.zip(report.disk_total_bytes) {
+            self.coordinator.report_disk(bus, free, total);
+        }
         if let Some(bytes) = report.mem_available_bytes {
             self.coordinator.report_memory_available(bus, bytes);
         }

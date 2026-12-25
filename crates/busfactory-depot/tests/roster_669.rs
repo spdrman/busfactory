@@ -143,6 +143,8 @@ fn bus(host: &str, reasons: &[&str]) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
     }
 }
 

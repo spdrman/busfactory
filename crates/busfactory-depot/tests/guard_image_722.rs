@@ -47,6 +47,8 @@ fn bus(hostname: &str, label: Option<&str>, arch: Arch) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
     }
 }
 

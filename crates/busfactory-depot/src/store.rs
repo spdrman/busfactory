@@ -777,6 +777,17 @@ pub fn note_cache_bytes(
     .map_err(internal)
 }
 
+pub fn cache_bytes_by_bus(
+    db: &Connection,
+) -> Result<std::collections::HashMap<String, u64>, DepotError> {
+    db.prepare("SELECT bus, SUM(COALESCE(bytes, 0)) FROM cache_key_buses GROUP BY bus")
+        .map_err(internal)?
+        .query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.max(0) as u64)))
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)
+}
+
 pub fn cache_overview(db: &Connection) -> Result<Vec<CacheKeyInfo>, DepotError> {
     let mut keys: Vec<CacheKeyInfo> = db
         .prepare(

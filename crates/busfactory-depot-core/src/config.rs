@@ -429,10 +429,19 @@ pub struct Limits {
     pub report_grace_seconds: u64,
     pub max_disk: Option<String>,
     pub disk_floor_percent: u8,
-    pub disk_floor_bytes: String,
+    pub disk_floor_bytes: Option<String>,
     pub max_auto_retries: u32,
     pub max_auto_retries_per_hour: u32,
     pub pass_budget_ms: u64,
+}
+
+impl Limits {
+    pub fn floor_bytes(&self, total: u64) -> u64 {
+        match &self.disk_floor_bytes {
+            Some(set) => parse_bytes(set).unwrap_or(0),
+            None => (20 << 30).min(total / 4),
+        }
+    }
 }
 
 impl Default for Limits {
@@ -457,7 +466,7 @@ impl Default for Limits {
             report_grace_seconds: 21_600,
             max_disk: None,
             disk_floor_percent: 10,
-            disk_floor_bytes: "20GiB".into(),
+            disk_floor_bytes: None,
             max_auto_retries: 2,
             max_auto_retries_per_hour: 20,
             pass_budget_ms: 2_000,
@@ -906,8 +915,9 @@ impl DepotConfig {
         if let Some(max) = &self.limits.max_disk {
             parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
         }
-        parse_bytes(&self.limits.disk_floor_bytes)
-            .map_err(|e| invalid(format!("limits.disk_floor_bytes: {e}")))?;
+        if let Some(floor) = &self.limits.disk_floor_bytes {
+            parse_bytes(floor).map_err(|e| invalid(format!("limits.disk_floor_bytes: {e}")))?;
+        }
         if self.limits.disk_floor_percent > 100 {
             return Err(invalid(
                 "limits.disk_floor_percent is a percentage from 0 to 100".into(),

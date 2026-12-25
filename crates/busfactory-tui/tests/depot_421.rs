@@ -109,6 +109,8 @@ fn bus(
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
         load: None,
     }
 }

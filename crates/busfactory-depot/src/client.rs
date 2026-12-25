@@ -245,6 +245,8 @@ impl HttpClient {
             &LoadReport {
                 load: *load,
                 mem_available_bytes: None,
+                disk_free_bytes: None,
+                disk_total_bytes: None,
                 gpu,
                 hardware: None,
                 io_top: None,

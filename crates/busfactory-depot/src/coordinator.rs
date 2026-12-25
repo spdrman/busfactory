@@ -108,6 +108,7 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (BusLoad, u64)>>,
+    disks: Mutex<HashMap<String, (u64, u64, u64)>>,
     hold_log: crate::holdback::HoldLog,
     mem_available: Mutex<HashMap<String, (u64, u64)>>,
     backoff: Mutex<busfactory_depot_core::headroom::Backoff>,
@@ -465,6 +466,7 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            disks: Mutex::default(),
             hold_log: Default::default(),
             mem_available: Mutex::default(),
             backoff: Mutex::new(backoff),
@@ -579,6 +581,21 @@ impl Coordinator {
         lease: Option<&RoleLeaseChange>,
     ) -> Result<(), DepotError> {
         use busfactory_depot_core::config::Role;
+        let hostname = match self.backend.buses().await {
+            Ok(buses) if !buses.iter().any(|w| w.hostname.eq_ignore_ascii_case(name)) => {
+                let mut named = buses.iter().filter(|w| {
+                    w.host
+                        .as_deref()
+                        .is_some_and(|host| host.eq_ignore_ascii_case(name))
+                });
+                named
+                    .next()
+                    .filter(|_| named.next().is_none())
+                    .map(|w| w.hostname.clone())
+            }
+            _ => None,
+        };
+        let name = hostname.as_deref().unwrap_or(name);
         if change.role == Role::Bus && self.config().server.reserve.is_none() {
             let buses = self.backend.buses().await.map_err(|e| {
                 DepotError::new(
@@ -836,6 +853,19 @@ impl Coordinator {
                 &reloaded.config.fleet.name,
                 serde_json::json!({ "changed": reloaded.changed, "restart_needed": reloaded.restart_needed }),
             );
+        }
+        let config = self.config();
+        for w in lock(&self.seen_buses).iter_mut() {
+            let budget = budget_of(&config, w);
+            let disk = DiskInfo {
+                budget,
+                ..w.disk.unwrap_or_default()
+            };
+            w.disk = (budget.is_some()
+                || disk.reserved > 0
+                || disk.free.is_some()
+                || disk.total.is_some())
+            .then_some(disk);
         }
         self.wake.notify_one();
         Ok(reloaded)
@@ -2175,22 +2205,54 @@ impl Coordinator {
             .unwrap_or_default()
     }
 
+    fn floor_hold(&self, bus: &BusInfo) -> Option<String> {
+        let limits = &self.config().limits;
+        let disk = bus.disk?;
+        let mut why = disk.below_floor(
+            limits.disk_floor_percent,
+            limits.floor_bytes(disk.total.unwrap_or(0)),
+        )?;
+        if let Some(cache) = bus.disk_cache_bytes {
+            why.push_str(&format!(
+                ", {} of it held by saved build caches",
+                format_bytes(cache)
+            ));
+        }
+        Some(why)
+    }
+
     fn overlay_disk(&self, buses: &mut [BusInfo], placed: &[Record]) {
         let config = self.config();
-        let limits = &config.limits;
-        let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
+        let now = self.clock.now_ms();
+        let reports = lock(&self.disks).clone();
+        let cached = self
+            .readers
+            .get()
+            .and_then(|db| store::cache_bytes_by_bus(&db))
+            .unwrap_or_default();
         for w in buses {
-            let budget = [w.display_name(), w.hostname.as_str(), w.id.as_str()]
-                .into_iter()
-                .find_map(|name| config.buses.get(name))
-                .and_then(|bus| parse_bytes(bus.disk.as_deref()?).ok());
+            let budget = budget_of(&config, w);
+            w.disk_cache_bytes = cached
+                .get(&w.id)
+                .or_else(|| cached.get(&w.hostname))
+                .copied()
+                .filter(|bytes| *bytes > 0);
             let reserved: u64 = placed
                 .iter()
                 .map(|r| &r.passenger)
                 .filter(|passenger| passenger.trip.bus_id.as_deref() == Some(w.id.as_str()))
                 .filter_map(|passenger| passenger.request.disk_bytes)
                 .sum();
-            let seen = w.disk.unwrap_or_default();
+            let mut seen = w.disk.unwrap_or_default();
+            if let Some((free, total, _)) = reports
+                .get(&w.id)
+                .filter(|(_, _, at)| now.saturating_sub(*at) <= LOAD_TTL_MS)
+            {
+                seen.free = Some(*free);
+                seen.total = Some(*total);
+            }
+            w.disk_note = (seen.free.is_none() || seen.total.is_none())
+                .then(|| "disk not reported".to_owned());
             if budget.is_none() && reserved == 0 && seen.free.is_none() && seen.total.is_none() {
                 continue;
             }
@@ -2201,7 +2263,7 @@ impl Coordinator {
             };
             w.disk = Some(disk);
             if w.availability == Availability::Ready {
-                if let Some(why) = disk.below_floor(limits.disk_floor_percent, floor_bytes) {
+                if let Some(why) = self.floor_hold(w) {
                     w.availability = Availability::Draining;
                     w.availability_reason.get_or_insert(why);
                 }
@@ -2238,6 +2300,10 @@ impl Coordinator {
             .map(|f| (*f).to_string())
             .collect();
         status
+    }
+
+    pub fn report_disk(&self, bus: &str, free: u64, total: u64) {
+        lock(&self.disks).insert(bus.to_string(), (free, total, self.clock.now_ms()));
     }
 
     pub fn report_load(&self, bus: &str, load: BusLoad) {
@@ -4423,6 +4489,16 @@ impl Coordinator {
                         ));
                     }
                 }
+                for n in buses.iter().filter(|n| {
+                    n.eligible
+                        && n.availability == Availability::Draining
+                        && arches.contains(&n.platform.arch)
+                        && requires.iter().all(|r| n.labels.contains(r))
+                }) {
+                    if let Some(why) = self.floor_hold(n) {
+                        reason.push_str(&format!("; waits for disk on {} ({why})", n.hostname));
+                    }
+                }
                 if let Some(holder) = holder_waited_for {
                     reason.push_str(&format!(
                         "; waits up to {}s for {holder}, which holds the cache volume of key {}",
@@ -5065,6 +5141,12 @@ fn out_buses_holding(
         })
         .map(|w| (w.hostname.clone(), w.ineligible_reasons.join(", ")))
         .collect()
+}
+
+fn budget_of(config: &DepotConfig, bus: &BusInfo) -> Option<u64> {
+    [bus.hostname.as_str(), bus.id.as_str(), bus.display_name()]
+        .into_iter()
+        .find_map(|name| parse_bytes(config.buses.get(name)?.disk.as_deref()?).ok())
 }
 
 fn never_fits(
