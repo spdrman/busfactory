@@ -1,0 +1,238 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use busfactory_core::driver::discover::discover;
+use busfactory_core::live::{
+    Ask, Asked, Caps, Journeys, Link, LiveCap, LiveCli, PermissionMode, Slots, StopRun,
+};
+use busfactory_core::route::host::{run, Grants, LiveSetup, RoutePort, RouteSchedule, VendorStop};
+use busfactory_core::route::sched::JourneyState;
+use busfactory_core::route::{GateCall, GateVerdict, HostError, Route, StopHost, StopOutcome};
+use busfactory_core::{DriverDef, DriverName, Redactor, ShiftId};
+use busfactory_testkit::live_cli::{FakeCliHost, Play};
+use indexmap::IndexMap;
+use serde_json::json;
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct Link800(Mutex<Vec<(Uuid, mpsc::Sender<Asked>)>>);
+
+impl Link for Link800 {
+    fn open(
+        &self,
+        cli: Uuid,
+        _: &[LiveCap],
+        asked: mpsc::Sender<Asked>,
+    ) -> std::io::Result<PathBuf> {
+        self.0.lock().unwrap().push((cli, asked));
+        Ok(PathBuf::from("/state/mcp.json"))
+    }
+
+    fn bind(&self, _: Uuid, _: u32) {}
+
+    fn close(&self, _: Uuid) {}
+}
+
+struct Port {
+    journeys: Arc<Journeys>,
+    vendor_calls: Mutex<u32>,
+}
+
+#[async_trait::async_trait]
+impl RoutePort for Port {
+    fn drivers(&self) -> IndexMap<DriverName, DriverDef> {
+        let dir = tempfile::tempdir().unwrap();
+        discover(None, dir.path(), None, &[], &[]).unwrap().drivers
+    }
+
+    fn account(&self, _: &DriverName, _: ShiftId) -> (String, String) {
+        ("anthropic".into(), "main".into())
+    }
+
+    fn live(&self, stop: &str) -> Option<LiveSetup> {
+        Some(LiveSetup {
+            journeys: self.journeys.clone(),
+            run: StopRun {
+                stop: stop.to_owned(),
+                attempt: 1,
+                prompt: String::new(),
+                exe: PathBuf::from("/opt/claude"),
+                cwd: PathBuf::from("/repo"),
+                env: Vec::new(),
+                model: None,
+                permission_mode: PermissionMode::default(),
+                caps: Vec::new(),
+                account: "main".to_owned(),
+                writes: false,
+            },
+        })
+    }
+
+    async fn vendor(&self, _: VendorStop, _: &CancellationToken) -> Result<StopOutcome, HostError> {
+        *self.vendor_calls.lock().unwrap() += 1;
+        Err(HostError::Failed(
+            "a live stop went to the headless child".into(),
+        ))
+    }
+}
+
+struct NoStops;
+
+#[async_trait::async_trait]
+impl StopHost for NoStops {
+    async fn run(
+        &self,
+        _: &DriverName,
+        _: Option<&str>,
+        _: String,
+    ) -> Result<StopOutcome, HostError> {
+        Err(HostError::Failed("no native stop here".into()))
+    }
+
+    async fn gate(&self, _: &str, _: &GateCall<'_>) -> Result<GateVerdict, HostError> {
+        Ok(GateVerdict::Pass)
+    }
+}
+
+const ROUTE: &str = r#"
+[[stop]]
+driver = "explore"
+runtime = "cli.claude"
+prompt = "look at {{input}}"
+
+[[stop]]
+driver = "general"
+runtime = "cli.claude"
+prompt = "do: {{prev.summary}}"
+"#;
+
+fn setup(max_journeys: usize) -> (Arc<Port>, Arc<FakeCliHost>, Arc<Link800>, tempfile::TempDir) {
+    let state = tempfile::tempdir().unwrap();
+    let host = Arc::new(FakeCliHost::new(vec![
+        vec![
+            Play::Hook(json!({ "hook_event_name": "SessionStart" })),
+            Play::AwaitPrompt,
+            Play::AwaitPerson,
+            Play::Hook(json!({ "hook_event_name": "Stop" })),
+        ],
+        vec![
+            Play::Hook(json!({ "hook_event_name": "SessionStart" })),
+            Play::AwaitPrompt,
+            Play::AwaitPerson,
+            Play::Hook(json!({ "hook_event_name": "Stop" })),
+        ],
+    ]));
+    let link = Arc::new(Link800::default());
+    let caps = Caps {
+        journeys: max_journeys,
+        shifts: 8,
+        clis_per_account: 4,
+    };
+    let mut journeys = Journeys::new(
+        host.clone(),
+        link.clone(),
+        Slots::new(state.path()).unwrap(),
+        caps,
+    );
+    journeys.poll = Duration::from_millis(10);
+    journeys.grace = Duration::ZERO;
+    let port = Arc::new(Port {
+        journeys: Arc::new(journeys),
+        vendor_calls: Mutex::new(0),
+    });
+    (port, host, link, state)
+}
+
+fn schedule(root: &std::path::Path, port: Arc<Port>) -> RouteSchedule {
+    RouteSchedule {
+        root: root.to_owned(),
+        grants: Mutex::new(Some(Grants {
+            route: "t".into(),
+            ..Grants::default()
+        })),
+        by: "rom".into(),
+        redactor: Redactor::new(),
+        port,
+    }
+}
+
+async fn drive(
+    schedule: &RouteSchedule,
+) -> Result<busfactory_core::route::host::Scheduled, String> {
+    let wf = Route::parse("t", ROUTE).unwrap();
+    run(
+        &wf,
+        ROUTE,
+        "the task",
+        schedule,
+        &NoStops,
+        ShiftId::new(),
+        &CancellationToken::new(),
+        schedule.take("t", true),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn live_stops_run_in_live_clis_hand_on_their_summary_and_close_the_journey() {
+    let (port, host, link, _state) = setup(4);
+    let root = tempfile::tempdir().unwrap();
+    let schedule = schedule(root.path(), port.clone());
+    let pilot = {
+        let (host, link) = (host.clone(), link.clone());
+        tokio::spawn(async move {
+            let mut prompts = Vec::new();
+            for n in 0..2 {
+                while host.started().len() <= n || link.0.lock().unwrap().len() <= n {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                let (cli, tx) = link.0.lock().unwrap()[n].clone();
+                let (reply, answer) = oneshot::channel();
+                tx.send(Asked {
+                    cli,
+                    ask: Ask::NextStop {},
+                    reply,
+                })
+                .await
+                .unwrap();
+                prompts.push(
+                    answer.await.unwrap().unwrap()["prompt"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                );
+                let (reply, answer) = oneshot::channel();
+                let ask = Ask::Result {
+                    completed: true,
+                    summary: format!("out{n}"),
+                };
+                tx.send(Asked { cli, ask, reply }).await.unwrap();
+                answer.await.unwrap().unwrap();
+                host.started()[n].person_typed(b"x").await.unwrap();
+            }
+            prompts
+        })
+    };
+    let done = tokio::time::timeout(Duration::from_secs(5), drive(&schedule))
+        .await
+        .expect("the journey ended")
+        .unwrap();
+    assert_eq!(done.state, JourneyState::Completed, "{:?}", done.report);
+    assert_eq!(*port.vendor_calls.lock().unwrap(), 0);
+    assert_eq!(pilot.await.unwrap(), ["look at the task", "do: out0"]);
+    let snapshot = port.journeys.snapshot();
+    assert_eq!(snapshot[&done.journey_id].state, JourneyState::Completed);
+    assert_eq!(snapshot[&done.journey_id].clis.len(), 2);
+}
+
+#[tokio::test]
+async fn a_journey_past_the_limit_is_refused_before_its_first_stop() {
+    let (port, host, _link, _state) = setup(0);
+    let root = tempfile::tempdir().unwrap();
+    let why = drive(&schedule(root.path(), port)).await.unwrap_err();
+    assert!(why.contains("limits.max_live_journeys"), "{why}");
+    assert!(host.started().is_empty());
+}

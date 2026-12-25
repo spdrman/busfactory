@@ -31,6 +31,7 @@ use super::{
 };
 use crate::driver::DriverDef;
 use crate::ids::{DriverName, ShiftId};
+use crate::live::{Journeys, StopRun};
 use crate::persist::fs::write_private;
 use crate::run::ShiftStatus;
 use crate::Redactor;
@@ -64,12 +65,21 @@ pub trait RoutePort: Send + Sync {
     /// decide on OpenRouter approval and on consent for a driver handoff.
     fn account(&self, driver: &DriverName, lead: ShiftId) -> (String, String);
 
+    fn live(&self, _stop: &str) -> Option<LiveSetup> {
+        None
+    }
+
     /// Runs a vendor CLI stop through its installed extension.
     async fn vendor(
         &self,
         stop: VendorStop,
         cancel: &CancellationToken,
     ) -> Result<StopOutcome, HostError>;
+}
+
+pub struct LiveSetup {
+    pub journeys: Arc<Journeys>,
+    pub run: StopRun,
 }
 
 /// What the person said on the command line, for the one journey of the route they named. A model
