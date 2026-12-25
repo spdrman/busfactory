@@ -1,35 +1,35 @@
 replay of 10-killed: 28 recorded events, offline (no provider, no process; the recorded run, not a new one)
-#1 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
-#2 observed cli_stream: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 started as lead
-#3 observed cli_stream: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 delegates via toolu_01A3m8EQKHuoGPMYqcqMpgzp (reader-a)
-#4 observed cli_stream: agent ac73a71c36fbd576c started, child of 213096be-224b-4ec4-a7b6-7ed0ce963984 via toolu_01A3m8EQKHuoGPMYqcqMpgzp
-#5 observed cli_stream: agent ac73a71c36fbd576c stopped: async_launched
-#6 observed cli_stream: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 delegates via toolu_0113PoJDXYhwWQ7mHShFgWXB (reader-b)
-#7 observed cli_stream: agent ad00e31ccc8b7ed63 started, child of 213096be-224b-4ec4-a7b6-7ed0ce963984 via toolu_0113PoJDXYhwWQ7mHShFgWXB
-#8 observed cli_stream: agent ad00e31ccc8b7ed63 stopped: async_launched
-#9 observed cli_stream: agent ac73a71c36fbd576c starts tool toolu_014HWHqq6rufdHNqiF2eeAcn Read
+#1 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
+#2 observed cli_stream: driver 213096be-224b-4ec4-a7b6-7ed0ce963984 started as lead
+#3 observed cli_stream: driver 213096be-224b-4ec4-a7b6-7ed0ce963984 delegates via toolu_01A3m8EQKHuoGPMYqcqMpgzp (reader-a)
+#4 observed cli_stream: driver ac73a71c36fbd576c started, child of 213096be-224b-4ec4-a7b6-7ed0ce963984 via toolu_01A3m8EQKHuoGPMYqcqMpgzp
+#5 observed cli_stream: driver ac73a71c36fbd576c stopped: async_launched
+#6 observed cli_stream: driver 213096be-224b-4ec4-a7b6-7ed0ce963984 delegates via toolu_0113PoJDXYhwWQ7mHShFgWXB (reader-b)
+#7 observed cli_stream: driver ad00e31ccc8b7ed63 started, child of 213096be-224b-4ec4-a7b6-7ed0ce963984 via toolu_0113PoJDXYhwWQ7mHShFgWXB
+#8 observed cli_stream: driver ad00e31ccc8b7ed63 stopped: async_launched
+#9 observed cli_stream: driver ac73a71c36fbd576c starts tool toolu_014HWHqq6rufdHNqiF2eeAcn Read
 #10 observed cli_stream: tool toolu_014HWHqq6rufdHNqiF2eeAcn completed
-#11 observed cli_stream: agent ad00e31ccc8b7ed63 starts tool toolu_0127XJ7mfXkUEmRevHJAizRU Read
+#11 observed cli_stream: driver ad00e31ccc8b7ed63 starts tool toolu_0127XJ7mfXkUEmRevHJAizRU Read
 #12 observed cli_stream: tool toolu_0127XJ7mfXkUEmRevHJAizRU completed
 #13 unavailable cli_stream: gap: reasoning_not_exposed
-#14 observed cli_stream: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 message chunk
-#15 observed cli_stream: agent ad00e31ccc8b7ed63 message chunk
+#14 observed cli_stream: driver 213096be-224b-4ec4-a7b6-7ed0ce963984 message chunk
+#15 observed cli_stream: driver ad00e31ccc8b7ed63 message chunk
 #16 unavailable cli_stream: gap: reasoning_not_exposed
-#17 observed cli_stream: agent ac73a71c36fbd576c message chunk
-#18 observed cli_stream: agent_stopped confirms #8; no change
-#19 observed cli_stream: agent_stopped confirms #8; no change
+#17 observed cli_stream: driver ac73a71c36fbd576c message chunk
+#18 observed cli_stream: driver_stopped confirms #8; no change
+#19 observed cli_stream: driver_stopped confirms #8; no change
 #20 observed cli_stream: usage reported (agent)
-#21 observed cli_stream: agent_stopped confirms #5; no change
-#22 observed cli_stream: agent_stopped confirms #5; no change
+#21 observed cli_stream: driver_stopped confirms #5; no change
+#22 observed cli_stream: driver_stopped confirms #5; no change
 #23 observed cli_stream: usage reported (agent)
 #24 observed cli_stream: usage reported (attempt)
 #25 observed cli_stream: usage reported (attempt)
 #26 unavailable cli_stream: gap: stream_truncated
-#27 observed busfactory_scheduler: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 stopped: process_exited
-#28 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended interrupted
+#27 observed busfactory_route_scheduler: driver 213096be-224b-4ec4-a7b6-7ed0ce963984 stopped: process_exited
+#28 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended interrupted
 final state
 run 10-killed
-  workflow run 00000000-0000-0000-0000-000002820001
+  route run 00000000-0000-0000-0000-000002820001
   provider org.devshell.busfactory.reference-cli
   recorded 28 events, observed 2026-11-14T21:19:15.491Z to 2026-11-14T21:19:18.506Z (busfactory clock)
   data quality: every line read
@@ -47,11 +47,11 @@ attempt 00000000-0000-0000-0000-000002820002 interrupted  [observed 2]
   usage cost_usd 0.00083856 usd (estimated, result.total_cost_usd (client-side list-price estimate))
   usage billed_cost_usd unknown usd (unknown, not reported by the CLI)
   lineage: provider-native, as the CLI's stream and hooks show it
-  agent 213096be-224b-4ec4-a7b6-7ed0ce963984 lead, process_exited  messages 1 observed  [observed 2]
-  | agent ac73a71c36fbd576c reader-a, async_launched  messages 1 observed  [observed 4]
+  driver 213096be-224b-4ec4-a7b6-7ed0ce963984 lead, process_exited  messages 1 observed  [observed 2]
+  | driver ac73a71c36fbd576c reader-a, async_launched  messages 1 observed  [observed 4]
   |   edge observed one channel (cli_stream) via toolu_01A3m8EQKHuoGPMYqcqMpgzp sources #3 observed/cli_stream #4 observed/cli_stream
   | | tool toolu_014HWHqq6rufdHNqiF2eeAcn Read: completed  [observed 2]
-  | agent ad00e31ccc8b7ed63 reader-b, async_launched  messages 1 observed  [observed 4]
+  | driver ad00e31ccc8b7ed63 reader-b, async_launched  messages 1 observed  [observed 4]
   |   edge observed one channel (cli_stream) via toolu_0113PoJDXYhwWQ7mHShFgWXB sources #6 observed/cli_stream #7 observed/cli_stream
   | | tool toolu_0127XJ7mfXkUEmRevHJAizRU Read: completed  [observed 2]
 gaps (what the trace does not show)

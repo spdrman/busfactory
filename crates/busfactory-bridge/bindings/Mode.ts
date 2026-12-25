@@ -2,7 +2,7 @@
 
 /**
  * Who owns a stop's execution (spec section 2.3). `native` is a subagent inside its parent's
- * vendor process; `busfactory_managed` is a run busfactory starts and tracks itself; `native_or_managed`
+ * vendor process; `busfactory_managed` is a journey busfactory starts and tracks itself; `native_or_managed`
  * lets the routing policy (`jev`) pick, deterministically.
  */
 export type Mode = "busfactory_managed" | "native" | "native_or_managed";

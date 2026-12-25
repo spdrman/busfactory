@@ -616,11 +616,11 @@ fn hook_lines_become_trace_events_and_no_text_reaches_the_store() {
     let rec = Recorded::load(&dir).unwrap();
     let kinds: Vec<_> = rec.events.iter().map(|e| format!("{:?}", e.kind)).collect();
     for k in [
-        "AgentStarted",
+        "DriverStarted",
         "ToolStarted",
         "ToolCompleted",
         "TaskDelegated",
-        "AgentStopped",
+        "DriverStopped",
     ] {
         assert!(kinds.iter().any(|x| x == k), "{k} missing in {kinds:?}");
     }

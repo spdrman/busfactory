@@ -9,7 +9,7 @@
 //! | `tool_use` named `Agent` or `Task` (or `PreToolUse` for one) | `task_delegated` |
 //! | any other `tool_use` (or `PreToolUse`) | `tool_started` |
 //! | `tool_result` (or `PostToolUse`, `PostToolUseFailure`) | `tool_completed` / `tool_failed`; for a delegation, `driver_stopped` of the child |
-//! | `system/task_started` (or `SubagentStart`, or a child message seen first) | `driver_started` of the child, keyed on `driver_id` / `task_id` |
+//! | `system/task_started` (or `SubagentStart`, or a child message seen first) | `driver_started` of the child, keyed on `agent_id` / `task_id` |
 //! | `system/task_updated` with a final status, `task_notification`, `SubagentStop` | `driver_stopped` |
 //! | `task_notification.usage`, each `result` | `usage_reported` (driver / attempt, vendor-reported; cost `estimated`) |
 //! | `system/permission_denied` | `tool_failed` with reason `permission_denied` |
@@ -673,7 +673,7 @@ impl Normalizer {
         const MAX_BLOCKS: usize = 1_024;
 
         let via = text(v, "parent_tool_use_id");
-        let named = text(v, "driver_id");
+        let named = text(v, "agent_id");
         let driver = named
             .clone()
             .or_else(|| {
@@ -954,7 +954,7 @@ impl Normalizer {
             .to_owned();
         l.native_type = Some(short(&format!("hook/{event}")));
         l.session_id = text(&v, "session_id");
-        let named = text(&v, "driver_id");
+        let named = text(&v, "agent_id");
         let driver = named
             .clone()
             .or_else(|| self.lead.clone())

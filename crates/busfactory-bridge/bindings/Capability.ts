@@ -4,4 +4,4 @@
  * What a stop needs to be allowed to do, and what `[approvals]` can hold back. Each one maps to
  * the driver tools that grant it (`compile::capability_problems`).
  */
-export type Capability = "repo_read" | "repo_write" | "shell" | "network" | "delegate" | "network_write" | "git_merge" | "destructive_tool";
+export type Capability = "repo_read" | "repo_write" | "shell" | "network" | "assign_driver" | "network_write" | "git_merge" | "destructive_tool";

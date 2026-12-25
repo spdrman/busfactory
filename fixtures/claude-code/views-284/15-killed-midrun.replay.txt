@@ -1,22 +1,22 @@
 replay of 15-killed-midrun: 15 recorded events, offline (no provider, no process; the recorded run, not a new one)
-#1 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
-#2 observed cli_stream: agent b9e1f467-095e-4945-84ba-12e90536fb30 started as lead
-#3 observed cli_stream: agent b9e1f467-095e-4945-84ba-12e90536fb30 delegates via toolu_01LXiivzcBE9A5bA3rsBxAS9 (reader-a)
-#4 observed cli_stream: agent a718fd2cb8d6a06a0 started, child of b9e1f467-095e-4945-84ba-12e90536fb30 via toolu_01LXiivzcBE9A5bA3rsBxAS9
-#5 observed cli_stream: agent a718fd2cb8d6a06a0 message chunk
-#6 observed cli_stream: agent b9e1f467-095e-4945-84ba-12e90536fb30 delegates via toolu_01FpE8DdVW9iUxbz2fL1TTPs (reader-b)
-#7 observed cli_stream: agent ad104ff9b55122a27 started, child of b9e1f467-095e-4945-84ba-12e90536fb30 via toolu_01FpE8DdVW9iUxbz2fL1TTPs
-#8 observed cli_stream: agent ad104ff9b55122a27 message chunk
-#9 observed cli_stream: agent a718fd2cb8d6a06a0 starts tool toolu_016gxuvDM7gGDyxyqV9fTuQU Read
+#1 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
+#2 observed cli_stream: driver b9e1f467-095e-4945-84ba-12e90536fb30 started as lead
+#3 observed cli_stream: driver b9e1f467-095e-4945-84ba-12e90536fb30 delegates via toolu_01LXiivzcBE9A5bA3rsBxAS9 (reader-a)
+#4 observed cli_stream: driver a718fd2cb8d6a06a0 started, child of b9e1f467-095e-4945-84ba-12e90536fb30 via toolu_01LXiivzcBE9A5bA3rsBxAS9
+#5 observed cli_stream: driver a718fd2cb8d6a06a0 message chunk
+#6 observed cli_stream: driver b9e1f467-095e-4945-84ba-12e90536fb30 delegates via toolu_01FpE8DdVW9iUxbz2fL1TTPs (reader-b)
+#7 observed cli_stream: driver ad104ff9b55122a27 started, child of b9e1f467-095e-4945-84ba-12e90536fb30 via toolu_01FpE8DdVW9iUxbz2fL1TTPs
+#8 observed cli_stream: driver ad104ff9b55122a27 message chunk
+#9 observed cli_stream: driver a718fd2cb8d6a06a0 starts tool toolu_016gxuvDM7gGDyxyqV9fTuQU Read
 #10 observed cli_stream: tool toolu_016gxuvDM7gGDyxyqV9fTuQU completed
 #11 unavailable cli_stream: gap: stream_truncated
-#12 inferred derived: agent a718fd2cb8d6a06a0 stopped: ended_with_process
-#13 inferred derived: agent ad104ff9b55122a27 stopped: ended_with_process
-#14 observed busfactory_scheduler: agent b9e1f467-095e-4945-84ba-12e90536fb30 stopped: process_exited
-#15 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended interrupted
+#12 inferred derived: driver a718fd2cb8d6a06a0 stopped: ended_with_process
+#13 inferred derived: driver ad104ff9b55122a27 stopped: ended_with_process
+#14 observed busfactory_route_scheduler: driver b9e1f467-095e-4945-84ba-12e90536fb30 stopped: process_exited
+#15 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended interrupted
 final state
 run 15-killed-midrun
-  workflow run 00000000-0000-0000-0000-000002820001
+  route run 00000000-0000-0000-0000-000002820001
   provider org.devshell.busfactory.reference-cli
   recorded 15 events, observed 2026-11-14T21:34:22.867Z to 2026-11-14T21:34:25.073Z (busfactory clock)
   data quality: every line read
@@ -27,11 +27,11 @@ execution (what the trace shows)
 attempt 00000000-0000-0000-0000-000002820002 interrupted  [observed 2]
   usage: not reported (unknown)
   lineage: provider-native, as the CLI's stream and hooks show it
-  agent b9e1f467-095e-4945-84ba-12e90536fb30 lead, process_exited  messages none recorded (unavailable)  [observed 2]
-  | agent a718fd2cb8d6a06a0 reader-a, ended_with_process  messages 1 observed  [observed 1, inferred 1]
+  driver b9e1f467-095e-4945-84ba-12e90536fb30 lead, process_exited  messages none recorded (unavailable)  [observed 2]
+  | driver a718fd2cb8d6a06a0 reader-a, ended_with_process  messages 1 observed  [observed 1, inferred 1]
   |   edge observed one channel (cli_stream) via toolu_01LXiivzcBE9A5bA3rsBxAS9 sources #3 observed/cli_stream #4 observed/cli_stream
   | | tool toolu_016gxuvDM7gGDyxyqV9fTuQU Read: completed  [observed 2]
-  | agent ad104ff9b55122a27 reader-b, ended_with_process  messages 1 observed  [observed 1, inferred 1]
+  | driver ad104ff9b55122a27 reader-b, ended_with_process  messages 1 observed  [observed 1, inferred 1]
   |   edge observed one channel (cli_stream) via toolu_01FpE8DdVW9iUxbz2fL1TTPs sources #6 observed/cli_stream #7 observed/cli_stream
 gaps (what the trace does not show)
   #11 stream_truncated (unavailable) attempt 00000000-0000-0000-0000-000002820002
