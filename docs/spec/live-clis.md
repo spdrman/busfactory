@@ -181,7 +181,7 @@ Another process reaches the owner of a Journey through the Journey's operator so
 
 * The first tab is the screen there is now. Each Journey of this process gets a tab when it starts, and so does each live Journey of this project that another process owns, marked read-only.
 * A tab shows the Stops and their states, the CLIs with state, time, tokens and cost, the questions waiting for a person, and the `Screen` of the chosen CLI without its colours.
-* Switching a tab changes what is drawn. No Journey, CLI or socket knows which tab is in front.
+* Switching a tab changes what is drawn. No Journey, CLI or socket knows which tab is in front. Ctrl+Left and Ctrl+Right go to the previous and next tab and Alt+1 to Alt+9 to a tab by its number. On a Journey's tab Up and Down choose the CLI, Enter gives the keyboard, `w` closes and Esc goes back to the first tab.
 * A tab whose Journey needs a person has a mark in its title, and the mark is a character, not only a colour.
 * **Keys to a CLI.** Enter on a CLI in `waiting` or `idle` gives it the keyboard. A line above it says so and names `Ctrl+]`, the only key busfactory keeps, to take the keyboard back. Until then every key, Ctrl+C and Esc included, goes to the CLI.
 * **Closing.** `Registry::may_close` says whether a tab can go. If the Journey is still going, a dialog offers to stop it and close, or to keep it. Keep is the default. A read-only tab closes at once and stops nothing.
@@ -190,7 +190,7 @@ Another process reaches the owner of a Journey through the Journey's operator so
 
 `JourneyEvent` is the one feed. The tab, the telemetry view, OTEL and MCP all read what `Registry` makes of it.
 
-* The owner writes its `Journey` as `<journey>/live.json`, 0600, by rename, at most once a second. Another process reads that, and takes the Journey for live only while its lock is held. It holds no prompt, no screen text and no token. The file can be deleted at any time.
+* The owner writes its `Journey` as `<journey>/live.json`, 0600, by rename, at most once a second. Another process reads that, and takes the Journey for live only while its lock is held: the lock is `<journey>/live.lock`, which the writer takes when it starts. A question or note a CLI wrote is cut to 200 characters in the file. It holds no prompt, no screen text and no token. The file can be deleted at any time.
 * Hook events also go through the existing `Normalizer` into the trace under `<state>/traces/<journey>/`, metadata only, so `/runs` and the OTEL export work as they do for a headless Stop.
 * Cost is `cost.total_cost_usd` from the status line. Claude Code computes it itself, so it is kept and shown as an estimate. Tokens are the sum of the usage numbers in the CLI's own transcript, one per message id. What is missing is shown as unknown, never as zero. After a `/clear` both go on counting from what was there.
 * The view lists every CLI of every Journey: state, time in the state, time per Stop, tokens, cost, stalled, last failure. `execution_status` gets the same rows in an optional `clis` field.

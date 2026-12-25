@@ -1,3 +1,4 @@
+use busfactory_core::ids::AccountName;
 use busfactory_core::live::{CliEnd, CliState, CliTelemetry, Usage, Wait};
 use busfactory_core::redact::Redactor;
 use busfactory_trace::otel_cli::to_otlp;
@@ -233,7 +234,9 @@ fn an_ended_cli_has_an_end_and_a_status() {
 fn a_failure_is_redacted_and_no_prompt_or_screen_field_exists() {
     let mut failed = row(1, CliState::Idle);
     failed.failure = Some("rate_limit sk-secret-123".to_owned());
-    let body = to_otlp(JOURNEY, "fix", &[failed], &Redactor::new());
+    let redactor = Redactor::new();
+    redactor.register(&AccountName("acct".into()), "sk-secret-123");
+    let body = to_otlp(JOURNEY, "fix", &[failed], &redactor);
     let text = body.to_string();
     assert!(!text.contains("sk-secret-123"));
     assert!(text.contains("rate_limit"));

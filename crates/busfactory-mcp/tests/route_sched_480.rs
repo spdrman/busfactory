@@ -778,7 +778,9 @@ fn j480_route_resume_refuses_a_run_planned_in_another_project() {
 
 #[test]
 fn j800_4_status_carries_the_clis_of_a_journey_whose_owner_holds_its_lock() {
-    use busfactory_core::live::{Caps, Change, CliEvent, CliState, JourneyEvent, LiveFile, Registry, Usage};
+    use busfactory_core::live::{
+        Caps, Change, CliEvent, CliState, JourneyEvent, LiveFile, Registry, Usage,
+    };
     let r = rig(|c| c.max_concurrent_executions = 3);
     let mut journal = r.journal(REVIEW);
     let run = handle(&r.run_flow("repo-review", json!({})));
@@ -788,17 +790,57 @@ fn j800_4_status_carries_the_clis_of_a_journey_whose_owner_holds_its_lock() {
     assert!(before.get("clis").is_none(), "{before}");
 
     let (id, cli) = (journal.journey_id(), uuid::Uuid::from_u128(11));
-    let mut registry = Registry::new(Caps { journeys: 4, shifts: 8, clis_per_account: 4 });
+    let mut registry = Registry::new(Caps {
+        journeys: 4,
+        shifts: 8,
+        clis_per_account: 4,
+    });
     let tell = |registry: &mut Registry, at_unix_ms: u64, change: Change| {
-        registry.apply(&JourneyEvent { journey: id, at_unix_ms, change });
+        registry.apply(&JourneyEvent {
+            journey: id,
+            at_unix_ms,
+            change,
+        });
     };
-    tell(&mut registry, 0, Change::Started { route: "repo-review".into(), project: "/repo".into() });
-    let started = Change::CliStarted { cli, stop: "lead".into(), attempt: 1, account: "claude".into() };
+    tell(
+        &mut registry,
+        0,
+        Change::Started {
+            route: "repo-review".into(),
+            project: "/repo".into(),
+        },
+    );
+    let started = Change::CliStarted {
+        cli,
+        stop: "lead".into(),
+        attempt: 1,
+        account: "claude".into(),
+    };
     tell(&mut registry, 1_000, started);
-    let working = CliEvent::State { state: CliState::Working };
-    tell(&mut registry, 2_000, Change::Cli { cli, event: working });
-    let usage = Usage { input_tokens: 90, output_tokens: 10, ..Usage::default() };
-    tell(&mut registry, 3_000, Change::Cli { cli, event: CliEvent::Usage { usage } });
+    let working = CliEvent::State {
+        state: CliState::Working,
+    };
+    tell(
+        &mut registry,
+        2_000,
+        Change::Cli {
+            cli,
+            event: working,
+        },
+    );
+    let usage = Usage {
+        input_tokens: 90,
+        output_tokens: 10,
+        ..Usage::default()
+    };
+    tell(
+        &mut registry,
+        3_000,
+        Change::Cli {
+            cli,
+            event: CliEvent::Usage { usage },
+        },
+    );
 
     let dir = r.home.paths.state.join("route-runs").join(id.to_string());
     let mut owner = LiveFile::own(&dir).unwrap();
@@ -808,7 +850,10 @@ fn j800_4_status_carries_the_clis_of_a_journey_whose_owner_holds_its_lock() {
     assert_eq!(row["stop"], "lead", "{with}");
     assert_eq!(row["state"]["state"], "working", "{with}");
     assert_eq!(row["usage"]["input_tokens"], 90, "{with}");
-    assert!(row["usage"]["estimated_cost_usd"].is_null(), "an unknown cost is null, not 0: {with}");
+    assert!(
+        row["usage"]["estimated_cost_usd"].is_null(),
+        "an unknown cost is null, not 0: {with}"
+    );
     assert!(with["route_scheduler"]["stops"].is_array(), "{with}");
 
     drop(owner);

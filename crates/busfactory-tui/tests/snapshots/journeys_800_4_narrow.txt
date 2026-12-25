@@ -1,0 +1,24 @@
+ 1 main [2 fix] 3 review  4 release
+fix  running  10m00s  /work/shop
+  stop        try state                      in state time    tokens  cost~
+> build       #1  working                    9m58s    9m59s   45.1k   ~$0.42
+  test        #1  idle                       9m57s    9m59s   ?       ?
+screen of build, plain text
+> run the tests
+Running cargo test
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  w close  Esc main
