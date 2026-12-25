@@ -32,7 +32,7 @@ export class Recorded {
   readonly misses: string[] = [];
 
   /** The recorded id of the `nth` run the controls started. */
-  readonly runId = (nth: 0 | 1) => (session.controls.calls[nth * 2 + 1].args as { run: string }).run;
+  readonly runId = (nth: 0 | 1) => (session.controls.calls[nth * 2 + 1].args as { journey: string }).journey;
 
   answer(cmd: string, args: { source?: string; request?: string; [key: string]: unknown }): unknown {
     this.invoked.push(cmd);
