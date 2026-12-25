@@ -138,12 +138,8 @@ fn input_schema(tool: &str) -> Value {
     })
 }
 
-/// Cancel and retry are listed, and so callable, only with `control` (`--allow depot-control`).
-pub(crate) fn tools(control: bool) -> impl Iterator<Item = Tool> {
-    let listed = TOOLS
-        .iter()
-        .filter(move |(name, ..)| control || !matches!(*name, "depot_cancel" | "depot_retry"));
-    listed.map(|&(name, reads, destroys, about)| {
+pub(crate) fn tools() -> impl Iterator<Item = Tool> {
+    TOOLS.iter().map(|&(name, reads, destroys, about)| {
         Tool::new(name, about, schema(input_schema(name)))
             .with_raw_output_schema(schema(
                 json!({ "$schema": DRAFT_2020_12, "type": "object" }),

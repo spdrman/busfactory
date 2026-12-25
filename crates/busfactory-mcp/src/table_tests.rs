@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use busfactory_core::mcp_caps::ALL;
 use busfactory_core::mcp_tools::{by_name, Confirmation, Needs, TABLE};
 
-use crate::{cmd, listing, Caps};
+use crate::{cmd, every_tool, listing, Caps};
 
 fn everything() -> Caps {
     let mut caps = Caps::default();
@@ -15,10 +15,7 @@ fn everything() -> Caps {
 
 #[test]
 fn every_listed_tool_has_a_row_and_every_row_is_listed() {
-    let listed: BTreeSet<String> = listing(&everything(), true, true, true, true)
-        .iter()
-        .map(|t| t.name.to_string())
-        .collect();
+    let listed: BTreeSet<String> = every_tool().iter().map(|t| t.name.to_string()).collect();
     let rows: BTreeSet<String> = TABLE.iter().map(|r| r.name.to_owned()).collect();
     let without_row: Vec<_> = listed.difference(&rows).collect();
     let without_tool: Vec<_> = rows.difference(&listed).collect();
@@ -44,7 +41,7 @@ fn with_nothing_on_only_the_always_rows_are_listed() {
         .map(|r| r.name.to_owned())
         .collect();
     assert_eq!(listed, always);
-    assert_eq!(listed.len(), 27);
+    assert_eq!(listed.len(), 28);
 }
 
 #[test]

@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use smol_str::SmolStr;
 use yaml_rust2::{Yaml, YamlLoader};
 
-use super::validate::KNOWN_TOOLS;
+use super::validate::tool_exists;
 use super::{
     AgentDef, CheckpointSpec, DefSource, DoneSpec, Effort, HookKind, HookSet, HookSpec, ModelRef,
     PermissionMode, Role, RouterSpec, ToolPattern, ToolPolicy,
@@ -31,6 +31,8 @@ pub enum DefError {
     Missing(&'static str),
     #[error("field `{field}`: expected {want}")]
     Field { field: String, want: &'static str },
+    #[error("field `{field}`: `{tool}` is not a tool busfactory has")]
+    UnknownTool { field: String, tool: String },
     #[error(transparent)]
     Name(#[from] InvalidAgentName),
     #[error("--agents: {0}")]
@@ -126,22 +128,6 @@ pub(crate) fn from_fields(
         }
         None => Vec::new(),
     };
-
-    // A name with no counterpart (`TodoWrite`, `NotebookEdit`, `WebSearch`) does nothing: say so
-    // here, where both `agent validate` and a run's startup read the warnings.
-    for (field, list) in [
-        ("tools", allow.as_deref().unwrap_or_default()),
-        ("disallowed_tools", &deny[..]),
-    ] {
-        for p in list {
-            if !KNOWN_TOOLS.contains(&p.tool.as_str()) && !p.tool.starts_with("mcp") {
-                warnings.push(format!(
-                    "`{field}` lists `{}`, which busfactory has no tool for, so it is ignored",
-                    p.tool
-                ));
-            }
-        }
-    }
 
     let model = match string(&mut m, "model")? {
         None => ModelRef::Inherit,
@@ -667,6 +653,12 @@ fn patterns(field: &'static str, v: Value) -> Result<Vec<ToolPattern>, DefError>
                     other => other.to_owned(),
                 }
             };
+            if !tool_exists(&tool) {
+                return Err(DefError::UnknownTool {
+                    field: field.into(),
+                    tool,
+                });
+            }
             Ok(ToolPattern {
                 tool: tool.into(),
                 spec: spec.map(SmolStr::from),

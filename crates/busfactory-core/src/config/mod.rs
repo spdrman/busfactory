@@ -638,6 +638,16 @@ impl Config {
                 );
             }
         }
+        for text in &self.tools.allow {
+            if let Ok(p) = text.parse::<crate::agent::ToolPattern>() {
+                if !crate::agent::validate::tool_exists(&p.tool) {
+                    bad(
+                        "tools.allow",
+                        format!("{text:.60}: `{}` is not a tool busfactory has", p.tool),
+                    );
+                }
+            }
+        }
         for (i, s) in self.schedules.iter().enumerate() {
             for (field, why) in s.problems() {
                 bad(&format!("schedule.{i}.{field}"), why);

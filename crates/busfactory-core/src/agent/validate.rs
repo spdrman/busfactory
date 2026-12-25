@@ -77,6 +77,19 @@ pub(super) const KNOWN_TOOLS: [&str; 25] = [
     "skill",
 ];
 
+pub fn tool_exists(tool: &str) -> bool {
+    let name = crate::mcp::allow_name(tool);
+    let Some(rest) = name.strip_prefix("mcp:") else {
+        return name.starts_with("mcp__") || KNOWN_TOOLS.contains(&&*name);
+    };
+    match rest.split_once(':') {
+        Some((server, name)) if server == "busfactory" || server == crate::mcp::WRITE_SERVER => {
+            crate::mcp_tools::provides(name)
+        }
+        _ => true,
+    }
+}
+
 /// 01 section 6.1.
 const HOOK_EVENTS: [&str; 11] = [
     "session_start",
@@ -230,7 +243,9 @@ pub fn validate_path(path: &Path, cx: &ValidateCx) -> Report {
             Err(e) => {
                 let field = match &e {
                     DefError::Missing(f) => *f,
-                    DefError::Field { field, .. } => field.as_str(),
+                    DefError::Field { field, .. } | DefError::UnknownTool { field, .. } => {
+                        field.as_str()
+                    }
                     DefError::Name(_) => "name",
                     _ => "frontmatter",
                 };

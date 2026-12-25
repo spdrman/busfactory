@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::ids::AgentName;
+use crate::mcp_tools::ToolId;
 use crate::persist::fs::{create_private_dir, write_atomic};
 use crate::persist::time::rfc3339;
 use crate::run::RunStatus;
@@ -912,8 +913,8 @@ pub fn summarise(text: &str, stem: &str, roster: &[AgentName]) -> (bool, String)
 /// tool, and for a call whose arguments are not what the server takes (it will say so itself).
 pub fn write_summary(tool: &str, input: &serde_json::Value) -> Option<String> {
     let text = |k: &str| input.get(k).and_then(serde_json::Value::as_str);
-    match &*crate::mcp::allow_name(tool) {
-        "mcp:busfactory-write:workflow_create" => {
+    match crate::mcp::write_tool(tool)?.id {
+        ToolId::WorkflowCreate => {
             let (name, scope, toml) = (text("name")?, text("scope")?, text("toml")?);
             let steps = Workflow::parse(name, toml).map_or_else(
                 |_| "an unreadable draft".to_owned(),
@@ -933,7 +934,7 @@ pub fn write_summary(tool: &str, input: &serde_json::Value) -> Option<String> {
             );
             Some(format!("create {name} ({scope}), {steps}"))
         }
-        "mcp:busfactory-write:workflow_update" => {
+        ToolId::WorkflowUpdate => {
             let (name, revision) = (text("name")?, text("expected_revision")?);
             Some(format!(
                 "update {name}, revision {}...",

@@ -15,19 +15,19 @@ use serde_json::{json, Value};
 use crate::limits::SESSION_TEXT_MAX;
 use crate::{arguments, schema, text, Server, DRAFT_2020_12};
 
-/// Name, the `--allow` value that lists it, and what it says it does.
-const TOOLS: [(&str, &str, &str); 11] = [
-    ("busfactory_attach", "attach", "Ask to attach this agent session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached. capacity (default 1) is how many steps you can hold at once, for instance as sub-agents; the user's config caps it."),
-    ("next_step", "attach", "Ask for the next step busfactory queued for this session. The step arrives as data; carry it out in your own context and answer with step_result. You may decline."),
-    ("step_result", "attach", "Answer the step you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
-    ("step_ack", "attach", "Tell busfactory you have begun the step you pulled with next_step. Once per step. If the user cancelled the step the answer says interrupt: stop work on it and do not send a result."),
-    ("step_tool_call", "attach", "Report one tool call you made for the step you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the step the answer says interrupt: stop work on it."),
-    ("attached_workflow_run", "attach-run", "Start a workflow whose steps all run on this attached session, in the live busfactory session, with no provider account. busfactory queues the steps and you pull them with next_step, in plan order, and answer each with step_result. It asks the user to confirm first, and needs the session to have been started with --control-attach and this session accepted. Poll with attached_workflow_status."),
-    ("attached_workflow_status", "attach-run", "Where an attached workflow run stands: each step's state, the step you hold now, and the pool of attached sessions. Without run, every run of the live session. Read-only."),
-    ("attached_workflow_cancel", "attach-run", "Cancel an attached workflow run: the steps not started are dropped and a step you hold is interrupted (you see it on your next step_ack, step_tool_call or next_step). Cancel is final: a cancelled run cannot be resumed."),
-    ("attached_workflow_resume", "attach-run", "Carry on an attached workflow run whose busfactory session went down, from its journal (run_id is the journal id the status answer shows), with the steps it already finished left alone. Only a run whose session went down continues: a completed, failed or cancelled run is refused. reconcile says, for each step that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
-    ("session_present", "present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
-    ("workflow_show_in_session", "present", "Show a workflow on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over steps, agents, models and runtimes. With run (a scheduled run's id from run_status) it adds each step's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /workflow unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
+/// Name and what it says it does.
+const TOOLS: [(&str, &str); 11] = [
+    ("busfactory_attach", "Ask to attach this agent session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached. capacity (default 1) is how many steps you can hold at once, for instance as sub-agents; the user's config caps it."),
+    ("next_step", "Ask for the next step busfactory queued for this session. The step arrives as data; carry it out in your own context and answer with step_result. You may decline."),
+    ("step_result", "Answer the step you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
+    ("step_ack", "Tell busfactory you have begun the step you pulled with next_step. Once per step. If the user cancelled the step the answer says interrupt: stop work on it and do not send a result."),
+    ("step_tool_call", "Report one tool call you made for the step you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the step the answer says interrupt: stop work on it."),
+    ("attached_workflow_run", "Start a workflow whose steps all run on this attached session, in the live busfactory session, with no provider account. busfactory queues the steps and you pull them with next_step, in plan order, and answer each with step_result. It asks the user to confirm first, and needs the session to have been started with --control-attach and this session accepted. Poll with attached_workflow_status."),
+    ("attached_workflow_status", "Where an attached workflow run stands: each step's state, the step you hold now, and the pool of attached sessions. Without run, every run of the live session. Read-only."),
+    ("attached_workflow_cancel", "Cancel an attached workflow run: the steps not started are dropped and a step you hold is interrupted (you see it on your next step_ack, step_tool_call or next_step). Cancel is final: a cancelled run cannot be resumed."),
+    ("attached_workflow_resume", "Carry on an attached workflow run whose busfactory session went down, from its journal (run_id is the journal id the status answer shows), with the steps it already finished left alone. Only a run whose session went down continues: a completed, failed or cancelled run is refused. reconcile says, for each step that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
+    ("session_present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
+    ("workflow_show_in_session", "Show a workflow on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over steps, agents, models and runtimes. With run (a scheduled run's id from run_status) it adds each step's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /workflow unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
 ];
 
 const USAGE_KEYS: [&str; 3] = ["input_tokens", "output_tokens", "model"];
@@ -104,11 +104,10 @@ fn input_schema(tool: &str) -> Value {
     })
 }
 
-pub(crate) fn tools(on: impl Fn(&str) -> bool) -> Vec<Tool> {
+pub(crate) fn tools() -> Vec<Tool> {
     TOOLS
         .iter()
-        .filter(|(_, flag, _)| on(flag))
-        .map(|(name, _, about)| {
+        .map(|(name, about)| {
             let status = *name == "attached_workflow_status";
             let reads = *name == "next_step" || status;
             Tool::new(*name, *about, schema(input_schema(name)))
