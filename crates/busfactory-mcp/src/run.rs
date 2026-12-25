@@ -234,7 +234,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "session": { "type": ["string", "null"] },
             "tail": { "type": "string" },
             "verified": { "type": "boolean" },
-            "scheduler": scheduler,
+            "route_scheduler": scheduler,
             "distribution": { "type": "object" },
         },
         "required": ["run", "status", "stop", "attempts", "usage", "exit_code", "session", "tail", "verified"],
@@ -243,7 +243,7 @@ pub(crate) fn tools() -> Vec<Tool> {
     vec![
         Tool::new(
             "route_run",
-            "Start a route as a run and return a handle at once. A route that uses connections, parents, isolation or other runtimes goes to the scheduler, and execution_status then shows its stops. approve names stops whose hold is yours to give; a stop the route holds for the keyboard cannot be approved here. Nothing prompts: a tool call that would ask for permission is denied unless the server was started with a matching --allow-tool. Poll with execution_status. A route with a stop of runtime \"attached\" is refused here, because this starts a child process that has no attached session: run it on your own attached session with attached_route_run (--allow attach-run) instead.",
+            "Start a route as a run and return a handle at once. A route that uses connections, parents, isolation or other runtimes goes to the route scheduler, and execution_status then shows its stops. approve names stops whose hold is yours to give; a stop the route holds for the keyboard cannot be approved here. Nothing prompts: a tool call that would ask for permission is denied unless the server was started with a matching --allow-tool. Poll with execution_status. A route with a stop of runtime \"attached\" is refused here, because this starts a child process that has no attached session: run it on your own attached session with attached_route_run (--allow attach-run) instead.",
             schema(json!({
                 "$schema": DRAFT_2020_12,
                 "type": "object",
@@ -804,7 +804,7 @@ impl Runs {
         if v.journal.is_none() && entry.scheduled && !v.ended {
             v.journal = journal_of(&self.cfg.journals, entry.pid, entry.since);
         }
-        let scheduler = v.journal.and_then(|j| self.scheduler_view(j));
+        let scheduler = v.journal.and_then(|j| self.route_scheduler_view(j));
         let tail = v.tail_text(redactor);
         let attempts: Vec<Value> = v
             .attempts
@@ -835,13 +835,13 @@ impl Runs {
             ),
         });
         if let Some(s) = scheduler {
-            body["scheduler"] = s;
+            body["route_scheduler"] = s;
         }
         Some(body)
     }
 
     /// The stops of a scheduled run as its journal has them (see `durable::Peek::view`).
-    pub(crate) fn scheduler_view(&self, id: Uuid) -> Option<Value> {
+    pub(crate) fn route_scheduler_view(&self, id: Uuid) -> Option<Value> {
         let peek = durable::peek(&self.cfg.journals, id).ok()?;
         Some(peek.view(id, &self.plan_of(id)?))
     }
@@ -1162,7 +1162,7 @@ impl Server {
         let Ok(id) = text("journey_resume", map, "journey_id")?.parse::<Uuid>() else {
             return Ok(self.fail("journey_id is the id of a scheduled journey, as execution_status shows it"));
         };
-        let Some(sched) = runs.scheduler_view(id) else {
+        let Some(sched) = runs.route_scheduler_view(id) else {
             return Ok(self.fail("no scheduled journey with that id on this machine"));
         };
         if sched["live"] == true {
@@ -1330,7 +1330,7 @@ impl Server {
     /// The plan a scheduled run was pinned to (named by the `scheduler` of its `execution_status` `body`), with
     /// how many sessions are attached now. `None` for a run that is not on the scheduler.
     pub(crate) fn pinned_plan(&self, body: &Value, tool: &str) -> Option<Value> {
-        let id = body["scheduler"]["journey_id"].as_str()?.parse().ok()?;
+        let id = body["route_scheduler"]["journey_id"].as_str()?.parse().ok()?;
         let mut plan = self.runs.as_ref()?.plan_of(id)?;
         self.attached_now(tool, &mut plan);
         Some(plan)
@@ -1402,7 +1402,7 @@ impl Server {
                 if let Some(plan) = self.pinned_plan(&body, "execution_status") {
                     body["distribution"] =
                         busfactory_core::route::distribution::distribution(&plan);
-                    self.place_stops("execution_status", &mut body["scheduler"], &plan);
+                    self.place_stops("execution_status", &mut body["route_scheduler"], &plan);
                 }
                 Ok(self.done(body))
             }

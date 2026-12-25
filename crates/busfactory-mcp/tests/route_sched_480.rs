@@ -223,7 +223,7 @@ fn fan_out_held(run: &mut Run) {
 }
 
 fn stop<'a>(status: &'a Value, key: &str) -> &'a Value {
-    status["scheduler"]["stops"]
+    status["route_scheduler"]["stops"]
         .as_array()
         .unwrap_or_else(|| panic!("no scheduler stops in {status}"))
         .iter()
@@ -279,9 +279,9 @@ fn j480_route_run_starts_a_parent_and_isolation_route_and_run_status_reports_its
     // The lead is held for the route's own approvals, and the isolated audit under it is queued.
     journal.apply(Input::Advance).unwrap();
     accounts(&mut journal, &["audit"]);
-    let status = r.status_until(&run, |b| b["scheduler"]["stops"].is_array());
+    let status = r.status_until(&run, |b| b["route_scheduler"]["stops"].is_array());
     assert_eq!(
-        status["scheduler"]["journey_id"],
+        status["route_scheduler"]["journey_id"],
         journal.journey_id().to_string(),
         "{status}"
     );
@@ -295,7 +295,7 @@ fn j480_route_run_starts_a_parent_and_isolation_route_and_run_status_reports_its
             .is_some_and(|h| !h.is_empty()),
         "{status}"
     );
-    assert_eq!(status["scheduler"]["running"], json!([]), "{status}");
+    assert_eq!(status["route_scheduler"]["running"], json!([]), "{status}");
     r.cancel(&run);
 }
 
@@ -305,8 +305,8 @@ fn j480_run_status_lists_the_stops_running_at_once_and_never_more_than_the_cap()
     let mut journal = r.journal(FAN_OUT);
     let run = handle(&r.run_flow("fan-out", json!({})));
     fan_out_running(&mut journal);
-    let status = r.status_until(&run, |b| b["scheduler"]["stops"].is_array());
-    let running = status["scheduler"]["running"].as_array().unwrap();
+    let status = r.status_until(&run, |b| b["route_scheduler"]["stops"].is_array());
+    let running = status["route_scheduler"]["running"].as_array().unwrap();
     assert_eq!(running, &[json!("code"), json!("tests")], "{status}");
     assert!(running.len() <= 2, "the cap is 2: {status}");
     for key in ["code", "tests"] {
@@ -314,7 +314,7 @@ fn j480_run_status_lists_the_stops_running_at_once_and_never_more_than_the_cap()
     }
     assert_eq!(stop(&status, "plan")["status"], "done", "{status}");
     assert_eq!(stop(&status, "build")["status"], "queued", "{status}");
-    assert_eq!(status["scheduler"]["live"], true, "{status}");
+    assert_eq!(status["route_scheduler"]["live"], true, "{status}");
     r.cancel(&run);
 }
 
@@ -449,9 +449,9 @@ fn j480_route_resume_continues_an_interrupted_run() {
         .unwrap()
         .contains("BUSFACTORY_MAX_COST_USD=20"));
 
-    let status = r.status_until(&run, |b| b["scheduler"]["stops"].is_array());
-    assert_eq!(status["scheduler"]["journey_id"], id, "{status}");
-    assert_eq!(status["scheduler"]["live"], false, "{status}");
+    let status = r.status_until(&run, |b| b["route_scheduler"]["stops"].is_array());
+    assert_eq!(status["route_scheduler"]["journey_id"], id, "{status}");
+    assert_eq!(status["route_scheduler"]["live"], false, "{status}");
     assert_eq!(stop(&status, "code")["status"], "interrupted", "{status}");
     assert_eq!(stop(&status, "plan")["status"], "done", "{status}");
     r.cancel(&run);
@@ -663,15 +663,15 @@ fn j480_run_status_ignores_a_journal_whose_pid_file_is_older_than_the_child() {
     std::thread::sleep(Duration::from_millis(500));
     let status = r.call("execution_status", json!({ "run": run }))["structuredContent"].clone();
     assert!(
-        status.get("scheduler").is_none_or(Value::is_null),
+        status.get("route_scheduler").is_none_or(Value::is_null),
         "{status}"
     );
     // The same pid, written after the child started, is the child's.
     drop(stale);
     let mine = claimed_journal(&r, &pid, Duration::ZERO);
-    let status = r.status_until(&run, |b| b["scheduler"]["stops"].is_array());
+    let status = r.status_until(&run, |b| b["route_scheduler"]["stops"].is_array());
     assert_eq!(
-        status["scheduler"]["journey_id"],
+        status["route_scheduler"]["journey_id"],
         mine.journey_id().to_string(),
         "{status}"
     );
@@ -692,7 +692,7 @@ fn j480_run_status_of_a_driver_run_never_looks_for_a_journal() {
             ["structuredContent"]
             .clone();
         assert!(
-            status.get("scheduler").is_none_or(Value::is_null),
+            status.get("route_scheduler").is_none_or(Value::is_null),
             "{status}"
         );
     }

@@ -428,7 +428,7 @@ impl Server {
                             match self.compiled(name, m)? {
                                 Ok(plan) => {
                                     let mut diagram = flow(&plan, None);
-                                    diagram["run"] = row["journal"].clone();
+                                    diagram["journey"] = row["journal"].clone();
                                     diagram["state"] = row["state"].clone();
                                     (panel(&plan, None), plan["distribution"].clone(), diagram)
                                 }
@@ -437,7 +437,7 @@ impl Server {
                         }
                         Some(mut body) => {
                             let Some(plan) = self.pinned_plan(&body, name) else {
-                                return Ok(self.fail("that run has no stop view: only a run on the scheduler does, see execution_status"));
+                                return Ok(self.fail("that run has no stop view: only a run on the route scheduler does, see execution_status"));
                             };
                             if plan["route"]["name"] != m["name"] {
                                 return Ok(self.fail(format!(
@@ -448,11 +448,11 @@ impl Server {
                                     m["name"].as_str().unwrap_or("that route")
                                 )));
                             }
-                            self.place_stops(name, &mut body["scheduler"], &plan);
-                            let mut diagram = flow(&plan, Some(&body["scheduler"]));
-                            diagram["run"] = body["scheduler"]["journey_id"].clone();
+                            self.place_stops(name, &mut body["route_scheduler"], &plan);
+                            let mut diagram = flow(&plan, Some(&body["route_scheduler"]));
+                            diagram["journey"] = body["route_scheduler"]["journey_id"].clone();
                             (
-                                panel(&plan, Some(&body["scheduler"])),
+                                panel(&plan, Some(&body["route_scheduler"])),
                                 distribution(&plan),
                                 diagram,
                             )

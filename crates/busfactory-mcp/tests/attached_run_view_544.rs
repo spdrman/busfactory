@@ -67,7 +67,7 @@ fn j544_an_attached_run_id_is_accepted_and_the_screen_is_told_which_journal_to_f
     let sent = link.sent.lock().unwrap().clone();
     let flow = &sent[0]["flow"];
     assert_eq!(flow["name"], "pool-fanout", "{flow}");
-    assert_eq!(flow["run"], JOURNAL, "{flow}");
+    assert_eq!(flow["journey"], JOURNAL, "{flow}");
     assert_eq!(flow["pin"], true, "{flow}");
 }
 

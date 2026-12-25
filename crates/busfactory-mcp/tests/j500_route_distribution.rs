@@ -405,7 +405,7 @@ fn j500_a_live_run_on_two_attached_sessions_shows_each_stops_state_and_run_statu
             ))
             .unwrap();
         let body = r.structured_content.unwrap();
-        if body["scheduler"]["stops"].is_array() || Instant::now() > until {
+        if body["route_scheduler"]["stops"].is_array() || Instant::now() > until {
             break body;
         }
     };
@@ -414,7 +414,7 @@ fn j500_a_live_run_on_two_attached_sessions_shows_each_stops_state_and_run_statu
     assert_eq!(d["stops"], 5, "{status}");
     assert_eq!(d["widest_level"]["at_once"], 2, "{status}");
     assert_eq!(
-        status["scheduler"]["running"],
+        status["route_scheduler"]["running"],
         json!(["lane-a", "lane-b"]),
         "{status}"
     );
@@ -506,13 +506,13 @@ fn j518_the_present_request_carries_the_diagram_and_a_runs_states() {
     let until = Instant::now() + std::time::Duration::from_secs(10);
     while !ask("execution_status", json!({ "run": run, "wait_ms": 300 }))
         .structured_content
-        .unwrap()["scheduler"]["stops"]
+        .unwrap()["route_scheduler"]["stops"]
         .is_array()
         && Instant::now() < until
     {}
     ask("route_show_in_session", json!({ "name": "pool-fanout", "run": run }));
     let flow = link.sent.lock().unwrap()[0]["flow"].clone();
-    assert!(flow["run"].is_string(), "{flow}");
+    assert!(flow["journey"].is_string(), "{flow}");
     let stop = |key: &str| {
         flow["stops"]
             .as_array()
@@ -552,12 +552,12 @@ fn j500_a_running_attached_stop_names_the_session_it_is_on_in_run_status_and_on_
         let body = ask("execution_status", json!({ "run": run, "wait_ms": 300 }))
             .structured_content
             .unwrap();
-        if body["scheduler"]["stops"].is_array() || Instant::now() > until {
+        if body["route_scheduler"]["stops"].is_array() || Instant::now() > until {
             break body;
         }
     };
     undeclared_in_schema(&s, "execution_status", &status);
-    let stops = status["scheduler"]["stops"].as_array().unwrap();
+    let stops = status["route_scheduler"]["stops"].as_array().unwrap();
     let session = |key: &str| {
         stops.iter().find(|r| r["stop"] == key).unwrap_or_else(|| panic!("no {key}: {status}"))
             ["session"]
