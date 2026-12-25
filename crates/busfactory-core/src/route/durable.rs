@@ -28,10 +28,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::compile::content_hash;
+use super::compile::{content_hash, plan_refusal};
 use super::driver_handoff::{self, TransferRecord, Context, DriverHandoffError};
 use super::sched::{Action, Outcome, JourneyState, RouteScheduler, Status};
-use crate::persist::fs::create_private_dir;
+use crate::persist::fs::{create_private_dir, version_refusal};
+
+pub const JOURNAL_VERSION: u32 = 2;
 
 /// What the host tells a journey. `Begin` opens an attempt and only `Run` writes it.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -90,6 +92,8 @@ pub enum Input {
 /// One journal line.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Record {
+    #[serde(default)]
+    pub version: u32,
     pub id: Uuid,
     pub seq: u64,
     pub at_unix_ms: u64,
@@ -179,6 +183,13 @@ fn records(path: &Path, file: &mut File) -> Result<(Vec<Record>, u64), DurableEr
         }
         let r: Record = serde_json::from_slice(line)
             .map_err(|e| journal_error(path, format!("line {}: {e}", out.len() + 1)))?;
+        if let Some(said) = version_refusal(
+            path,
+            u64::from(r.version),
+            u64::from(JOURNAL_VERSION),
+        ) {
+            return Err(DurableError::Refused(said));
+        }
         out.push(r);
         good += line.len() as u64;
     }
@@ -324,6 +335,9 @@ pub fn peek(root: &Path, journey_id: Uuid) -> Result<Peek, DurableError> {
     open_private(&plan_path, OpenOptions::new().read(true))?.read_to_string(&mut text)?;
     let plan: Value =
         serde_json::from_str(&text).map_err(|e| journal_error(&plan_path, e.to_string()))?;
+    if let Some(said) = plan_refusal(&plan, &plan_path) {
+        return Err(DurableError::Refused(said));
+    }
     let mut route_scheduler = RouteScheduler::new(&plan).map_err(DurableError::Plan)?;
     // A shared lock is refused while a writer has the exclusive one, and goes with the handle.
     let lock = open_private(&dir.join("lock"), OpenOptions::new().read(true))?;
@@ -571,6 +585,9 @@ impl Run {
         open_private(&plan_path, OpenOptions::new().read(true))?.read_to_string(&mut text)?;
         let plan: Value =
             serde_json::from_str(&text).map_err(|e| journal_error(&plan_path, e.to_string()))?;
+        if let Some(said) = plan_refusal(&plan, &plan_path) {
+            return Err(DurableError::Refused(said));
+        }
         let mut sched = RouteScheduler::new(&plan).map_err(DurableError::Plan)?;
         // The latest attempt that got as far as its first record: a crash in `retry` before the
         // new attempt's `Begin` was synced leaves an empty file, which is not an attempt.
@@ -653,6 +670,7 @@ impl Run {
             ));
         }
         let mut r = Record {
+            version: JOURNAL_VERSION,
             id: Uuid::now_v7(),
             seq: self.seq + 1,
             at_unix_ms: match PINNED_CLOCK.load(std::sync::atomic::Ordering::Relaxed) {

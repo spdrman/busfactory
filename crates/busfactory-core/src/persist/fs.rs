@@ -1,9 +1,24 @@
 //! Private files: everything busfactory writes under a session is readable by its owner only
 //! (07 section 1). Directories get `0700`, files `0600`; other platforms get the defaults.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+pub fn version_refusal(path: &Path, found: u64, current: u64) -> Option<String> {
+    match found.cmp(&current) {
+        Ordering::Equal => None,
+        Ordering::Less => Some(format!(
+            "{} was written by an older release and can't be continued",
+            path.display()
+        )),
+        Ordering::Greater => Some(format!(
+            "{} was written by a newer release, this one reads up to version {current}",
+            path.display()
+        )),
+    }
+}
 
 /// `create_dir_all` with mode `0700` on every directory it creates.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {

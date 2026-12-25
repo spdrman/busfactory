@@ -109,7 +109,7 @@ pub fn transcript_body(cols: u16, rows: u16) -> (usize, usize) {
 }
 
 /// Current value of `eng:schema_version`.
-pub const SCHEMA: i64 = 1;
+pub const SCHEMA: i64 = 2;
 /// A snapshot is due after this many messages, or `PERSIST_EVERY_MS` since the last one.
 pub const PERSIST_EVERY_MSGS: i64 = 64;
 pub const PERSIST_EVERY_MS: i64 = 30_000;

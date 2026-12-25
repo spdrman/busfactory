@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::commits::{self, CommitLog, CommitRecord};
 use super::frames::FrameWriter;
-use super::fs::{create_private_dir, write_atomic};
+use super::fs::{create_private_dir, version_refusal, write_atomic};
 use super::transcript::{run_of, RunMeta, Transcript};
 use crate::app::App;
 use crate::config::Persist;
@@ -24,6 +24,10 @@ use crate::redact::Redactor;
 use crate::replay::msg_to_json;
 use crate::state::migrate;
 use crate::state::{PERSIST_DUE, SCHEMA};
+
+fn unsigned(version: i64) -> u64 {
+    u64::try_from(version).unwrap_or(0)
+}
 use busfactory_graph::Value;
 
 pub const SNAPSHOT: &str = "graph.snapshot.json.zst";
@@ -103,6 +107,20 @@ pub fn write_snapshot(dir: &Path, snap: &Snapshot) -> io::Result<()> {
     )
 }
 
+pub fn check_current(dir: &Path) -> io::Result<()> {
+    let Ok(meta) = SessionMeta::read(dir) else {
+        return Ok(());
+    };
+    match version_refusal(
+        &dir.join("session.json"),
+        unsigned(meta.schema_version),
+        unsigned(SCHEMA),
+    ) {
+        Some(said) => Err(io::Error::other(said)),
+        None => Ok(()),
+    }
+}
+
 pub fn read_snapshot(dir: &Path) -> io::Result<Snapshot> {
     let raw = fs::read(dir.join(SNAPSHOT))?;
     let json = zstd::stream::decode_all(raw.as_slice())?;
@@ -112,9 +130,15 @@ pub fn read_snapshot(dir: &Path) -> io::Result<Snapshot> {
 /// What `session resume` needs: the snapshot, brought up to the current schema, and the logged
 /// commits after it.
 pub fn load(dir: &Path) -> Result<(Snapshot, Vec<CommitRecord>), BusfactoryError> {
+    check_current(dir)?;
     let snap = read_snapshot(dir)?;
-    let snap = migrate::chain(migrate::version_of(&snap), snap)
-        .map_err(|e| BusfactoryError::Usage(e.to_string()))?;
+    if let Some(said) = version_refusal(
+        &dir.join(SNAPSHOT),
+        unsigned(migrate::version_of(&snap)),
+        unsigned(SCHEMA),
+    ) {
+        return Err(io::Error::other(said).into());
+    }
     let tail = commits::read_all(dir)?
         .into_iter()
         .filter(|r| r.time > snap.now)
@@ -144,6 +168,7 @@ impl SessionWriter {
         persist: &Persist,
         result_max: usize,
     ) -> io::Result<Self> {
+        check_current(dir)?;
         create_private_dir(&dir.join("runs"))?;
         let now = Instant::now();
         Ok(Self {

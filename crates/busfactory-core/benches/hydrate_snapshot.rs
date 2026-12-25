@@ -5,7 +5,6 @@
 
 use std::time::Instant;
 
-use busfactory_core::state::migrate::{chain, version_of};
 use busfactory_core::App;
 use busfactory_graph::mini::MiniGraph;
 use busfactory_graph::{Graph, Snapshot};
@@ -48,7 +47,6 @@ fn main() {
                 let mut fresh = App::new(MiniGraph::new(), || 0);
                 let start = Instant::now();
                 let snap: Snapshot = serde_json::from_str(&json).unwrap();
-                let snap = chain(version_of(&snap), snap).unwrap();
                 fresh.hydrate(snap, &[]).unwrap();
                 start.elapsed().as_nanos() as f64 / 1000.0
             })

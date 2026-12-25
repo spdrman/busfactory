@@ -9,6 +9,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. Update the coordinator first, then the guard and runner images, then every client, and only then use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).
 
+### Changed
+
+* Everything busfactory writes to disk carries a version number that went up in this release (#763): the session graph (schema 2, with its commit log and message files), the route journal, the plan (`manifest_version` and the compiler marker 2), the trace envelope (schema 3), the `.busfactory` bundle (format 2), the consent preview and the journey manifest. A file from an older release is refused with one sentence that names it and says it can't be continued. It is never changed or deleted. A newer one still says it is newer, and session lists, shift tables and bundle listings skip or mark an old entry instead of failing as a whole.
+
 ### Added (depot)
 
 * The slow reconcile pass warning says where the time went (#734): the tick lock, `health` and the snapshot are timed on their own, the slowest Docker call is named, and the host's io pressure is read. `queue --json` carries the same numbers under `slow_pass`.

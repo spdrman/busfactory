@@ -73,7 +73,7 @@
       ]
     }
   },
-  "compiler": "busfactory-route-compiler/1",
+  "compiler": "busfactory-route-compiler/2",
   "connections": [
     {
       "from": "plan",
@@ -275,9 +275,9 @@
     "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.route.plan",
-  "manifest_version": 1,
+  "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:c9c4a0e10b7a185a505a8bcc9110f9f82a3ad7725671473f5b11b3bc8271fa12",
+  "plan_hash": "sha256:7abb2a8f0f8d44193f79faf37e4655956ffa8dadb3456adb33a5cc8dbbefcafa",
   "plan_only_because": "route fan-out uses [[connection]], [limits], [approvals], which the route_scheduler (#288) runs and the chain runner does not; nothing was started (busfactory route plan fan-out --dry-run shows the plan)",
   "prompts": {
     "sha256:08269f2c3d3d2a6a5b7737608ed69e126479ff271b2c0cfc4e4b8dee75a62e94": "Find the code this plan touches: {{prev.summary}}",

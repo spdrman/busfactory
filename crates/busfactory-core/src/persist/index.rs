@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use super::fs::create_private_dir;
 use super::session::{read_runs, SessionMeta};
 use super::transcript::RunMeta;
+use crate::state::SCHEMA as SESSION_SCHEMA;
 
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -186,7 +187,10 @@ impl Index {
             .map_err(io_err)?;
         let mut found = 0;
         for entry in fs::read_dir(sessions_dir)?.flatten() {
-            if let Ok(meta) = SessionMeta::read(&entry.path()) {
+            let Ok(meta) = SessionMeta::read(&entry.path()) else {
+                continue;
+            };
+            if meta.schema_version >= SESSION_SCHEMA {
                 self.upsert(&meta, &read_runs(&entry.path()))?;
                 found += 1;
             }

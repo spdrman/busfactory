@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use busfactory_core::route::compile::{compile, plan_hash};
+use busfactory_core::route::compile::{compile, plan_hash, plan_refusal};
 use busfactory_core::route::manifest::{diff, journey_manifest, Change, JourneyFacts};
 use busfactory_core::route::{self, native, validate, Problem, Route};
 use busfactory_core::text::strip_ansi;
@@ -443,6 +443,9 @@ fn saved_plan(path: &Path) -> Result<Value, BusfactoryError> {
             "{}: not a saved plan (busfactory route plan --dry-run --json)",
             path.display()
         )));
+    }
+    if let Some(said) = plan_refusal(&plan, path) {
+        return Err(BusfactoryError::Usage(said));
     }
     if plan["plan_hash"].as_str() != Some(plan_hash(&plan).as_str()) {
         eprintln!("busfactory: warning: {} was edited after it was planned: its plan_hash does not match its content", path.display());

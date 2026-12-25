@@ -30,7 +30,7 @@
       "const": "busfactory.run-manifest"
     },
     "manifest_version": {
-      "const": 1
+      "const": 2
     },
     "trace_schema_version": {
       "$ref": "#/$defs/known"
