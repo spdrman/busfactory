@@ -5,6 +5,12 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Added (mcp)
+
+* `/mcp allow all` switches on every capability the keyboard may grant, `/mcp deny all` switches every one off, and `mcp_allow = ["all"]` in `[control]` does the same from the start of a session (`/mcp save` writes it when `all` is on). `all` also covers a capability a later version adds, and the text shown when you switch it on says so, so check what a new release adds before you keep it in your config. A `/mcp deny <cap>` while `all` is on turns it into the list of the others. `all` is the whole session's and stays the keyboard's: `/mcp allow all <client>` is refused and a client cannot switch it on for itself (#799).
+* `/mcp status` starts with what is still off (`3 of 33 capabilities are off: ...` or `nothing is off`) and whether `all` is on (#799).
+* `busfactory mcp --allow` takes its values from the same list as `/mcp allow`, and a test fails when an MCP tool names a capability that is not in it, unless it is a documented read tool (#799).
+
 ### Fixed (depot)
 
 * `busfactory depot run` no longer ends with "cannot reach the coordinator" when more uploads start together than `limits.max_concurrent_staging` allows. The coordinator used to answer `quota_exceeded` and close the connection while the client was still sending a big body, so the client saw a broken send and never read the answer (#801). The client now asks first with an empty request, waits with a backoff for up to a minute while the slots are busy and ends with `quota_exceeded` and the limit if they stay busy, and after a broken send it asks again before it reports the coordinator as unreachable. The coordinator reads and drops the body of a refused upload (up to the luggage limit) so older clients get the answer too, and a waiting client now asks again at least every second. Luggage that is already staged is answered without a slot and is not sent again. A refused body is read for at most 30 seconds, and for at most 8 connections at a time. A real network failure keeps its message. Older clients work against the new coordinator, and the new client works against a 0.4.2 coordinator, which only lacks the shortcut for luggage it already has.

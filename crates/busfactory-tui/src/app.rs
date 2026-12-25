@@ -757,7 +757,13 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     .into_iter()
     .filter(|(_, on)| *on)
     .map(|(name, _)| name.to_owned())
-    .chain(c.mcp_allow.iter().map(|cap| format!("mcp {cap}")))
+    .chain(c.mcp_allow.iter().map(|cap| {
+        if cap == busfactory_core::mcp_caps::EVERYTHING {
+            "mcp all (every capability, also ones added later)".to_owned()
+        } else {
+            format!("mcp {cap}")
+        }
+    }))
     .collect();
     if !from_file.is_empty() {
         let said = format!(

@@ -139,7 +139,7 @@ fast = "kimi/kimi-k2-turbo"
 present = false
 attach = false
 permission = false
-mcp_allow = []
+mcp_allow = []         # or ["all"]: every capability, and any a later version adds
 
 [[account]]            # see 04 section 6
 name = "anthropic-work"

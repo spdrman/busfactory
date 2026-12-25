@@ -1208,7 +1208,7 @@ pub fn parse_mcp(args: &str) -> Result<McpCmd, String> {
         (Some("save"), None, None, None) => Ok(McpCmd::Save),
         (Some("lock"), None, None, None) => Ok(McpCmd::Lock),
         (Some("unlock"), None, None, None) => Ok(McpCmd::Unlock),
-        _ => Err(format!("usage: /mcp allow <cap> [client] | deny <cap> [client] | status | save | lock | unlock. Capabilities: {}", busfactory_core::mcp_caps::ALL.join(", "))),
+        _ => Err(format!("usage: /mcp allow <cap> [client] | deny <cap> [client] | status | save | lock | unlock. Capabilities: {}", busfactory_core::mcp_caps::choices())),
     }
 }
 
