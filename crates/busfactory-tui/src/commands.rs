@@ -184,7 +184,7 @@ pub const REGISTRY: &[Spec] = &[
         run: |c, out| match (c.via, menu_shift(c)) {
             (Via::Menu, Some(run)) => command(
                 out,
-                Command::Fork { prompt: format!("continue the work of run {run}"), parent: Some(run), shift: None },
+                Command::Fork { prompt: format!("continue the work of shift {run}"), parent: Some(run), shift: None },
             ),
             _ => prompt_line(c, out),
         },
@@ -703,7 +703,7 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "copy_id",
         args: "",
-        help: "copy the run's id",
+        help: "copy the shift's id",
         asks: "",
         label: "Copy id",
         hint: "",
@@ -718,7 +718,7 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "copy_result",
         args: "",
-        help: "copy the run's result",
+        help: "copy the shift's result",
         asks: "",
         label: "Copy result",
         hint: "",
@@ -1039,7 +1039,7 @@ impl Env<'_> {
     fn lacking(&self, name: &str, needs: u8, run: Option<ShiftId>) -> Option<String> {
         let missing = |bit: u8| needs & bit != 0;
         if missing(RUNS) && self.runs.is_empty() {
-            return Some("no run yet".into());
+            return Some("no shift yet".into());
         }
         if missing(ROUTES) && !self.routes.iter().any(|w| w == name) {
             return Some(format!("no route named {name}"));
@@ -1301,7 +1301,7 @@ pub fn parse_target<'a>(args: &'a str, env: &Env) -> Result<(ModelTarget, &'a st
                     .collect();
                 match hits[..] {
                     [one] => ModelTarget::Run(*one),
-                    [] => return Err(format!("no driver or run matches @{name}")),
+                    [] => return Err(format!("no driver or shift matches @{name}")),
                     _ => {
                         let list: Vec<String> = hits.iter().map(|r| r.to_string()).collect();
                         return Err(format!("@{name} matches {}", list.join(", ")));
@@ -1856,7 +1856,7 @@ mod tests {
         .any(|(n, _)| n == "/fix"));
         assert_eq!(slash_offered(&env).len(), 25);
         let spec = find("open").unwrap();
-        assert_eq!(env.unmet(spec, None).as_deref(), Some("no run yet"));
+        assert_eq!(env.unmet(spec, None).as_deref(), Some("no shift yet"));
     }
 
     /// A session with a lead and three drivers in different states, for the per-shift commands.

@@ -70,7 +70,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
                     .as_deref()
                     .and_then(|root| route::durable::watch(root, run))
                 else {
-                    return toast(ui, &format!("no run {run} to draw a timeline of"));
+                    return toast(ui, &format!("no journey {run} to draw a timeline of"));
                 };
                 let mut flow = route::distribution::flow(&plan, Some(&seen));
                 flow["journey"] = seen["journey_id"].clone();
@@ -84,7 +84,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
                 f.timeline = true;
                 f.routing = false;
             } else {
-                return toast(ui, "no route is drawn, give a run: /route timeline <run>");
+                return toast(ui, "no route is drawn, give a journey: /route timeline <journey>");
             }
             ui.refresh_flow();
         }
@@ -131,7 +131,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
                     .and_then(|r| ui.journal_of(&r))
                     .or_else(|| uuid::Uuid::parse_str(run).ok().map(|j| j.to_string()));
                 let Some(journal) = journal else {
-                    let said = format!("no run {run} to follow");
+                    let said = format!("no journey {run} to follow");
                     ui.toast = Some((said, std::time::Instant::now()));
                     return;
                 };

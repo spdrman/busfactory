@@ -484,7 +484,7 @@ fn tip_lines(id: HitId, v: &Views) -> Option<Vec<String>> {
             word(t, "account")
         ));
         out.push(format!("cost {}", word(t, "cost")));
-        out.push(format!("run {run}"));
+        out.push(format!("shift {run}"));
         out
     };
     match id {

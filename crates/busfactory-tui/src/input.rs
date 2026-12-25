@@ -1785,7 +1785,7 @@ impl Input {
                 let target = match a {
                     Scr::ModelSeat(seat) => seat,
                     Scr::ModelThisRun if !matches!(opened, ModelTarget::Run(_)) => {
-                        self.note = "open the picker with /model @driver to change one run".into();
+                        self.note = "open the picker with /model @driver to change one shift".into();
                         return;
                     }
                     _ => opened,
@@ -2150,7 +2150,7 @@ impl Input {
                 if let Some(run) = run {
                     self.entry = Some(Entry::plain(
                         EntryKind::Message(run),
-                        "message to the run",
+                        "message to the shift",
                         "",
                     ));
                 }

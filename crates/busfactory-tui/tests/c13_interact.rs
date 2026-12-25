@@ -274,7 +274,7 @@ fn a_permission_request_opens_the_modal_and_y_n_a_answer_it() {
     let r = rig_with(app);
     assert_eq!(modal(&r).as_deref(), Some("permission"));
     let text = r.text();
-    assert!(text.contains("permission · lead (run "), "{text}");
+    assert!(text.contains("permission · lead (shift "), "{text}");
     assert!(
         text.contains("cargo test")
             && text.contains("Allow once")
@@ -322,7 +322,7 @@ fn several_prompts_queue_and_a_background_run_is_named() {
     let mut r = rig_with(app);
     let text = r.text();
     assert!(text.contains("1 of 2"), "{text}");
-    assert!(text.contains("background run grep"), "{text}");
+    assert!(text.contains("background shift grep"), "{text}");
     assert!(r.text().contains("! 2 permission waiting (p)"));
     r.press('y');
     assert!(

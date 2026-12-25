@@ -288,7 +288,7 @@ pub fn permission(
     let driver = text(v, "driver");
     let run = text(v, "shift_short");
     let of = int(v, "of");
-    let mut title = format!("permission · {driver} (run {run})");
+    let mut title = format!("permission · {driver} (shift {run})");
     if of > 1 {
         title.push_str(&format!(" · {} of {of}", int(v, "index")));
     }
@@ -330,7 +330,7 @@ pub fn permission(
     }
     let y = 1 + summary.len() as u16;
     let who = if flag(v, "background") {
-        format!("background run {driver} {run}  ·  cwd {cwd}")
+        format!("background shift {driver} {run}  ·  cwd {cwd}")
     } else {
         format!("cwd {cwd}")
     };
@@ -757,7 +757,7 @@ pub fn models(
         .to_owned();
     let for_shift = target.starts_with("run ");
     let title = if for_shift {
-        "models for this run".to_owned()
+        "models for this shift".to_owned()
     } else {
         format!("models for the {target}")
     };
@@ -884,7 +884,7 @@ pub fn models(
             ("model_use", "Enter", "Use", any),
             ("seat_instructor", "a", "Instructor", any),
             ("seat_navigator", "r", "Navigator", any),
-            ("this_shift", "s", "This run only", any && for_shift),
+            ("this_shift", "s", "This shift only", any && for_shift),
             ("filter", "/", "Filter", true),
             ("cancel", "Esc", "Close", true),
         ],

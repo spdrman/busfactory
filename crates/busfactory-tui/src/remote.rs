@@ -274,7 +274,7 @@ fn resolve(run: Option<&str>, cx: &Context) -> Result<ShiftId, String> {
         ModelTarget::Lead => env
             .lead
             .ok_or_else(|| "the session has no lead yet".to_owned()),
-        _ => Err("the instructor and the navigator are seats, not runs".into()),
+        _ => Err("the instructor and the navigator are seats, not shifts".into()),
     }
 }
 

@@ -373,7 +373,7 @@ fn a_tooltip_comes_after_500_ms_at_rest_and_changes_nothing_underneath() {
     r.advance(1);
     let tip = r.frame();
     for line in [
-        format!("run {}", shift_id(3)),
+        format!("shift {}", shift_id(3)),
         "cost $0.0000".to_owned(),
         "model Haiku 5.5  account acct".to_owned(),
         "finds call sites".to_owned(),
@@ -427,7 +427,7 @@ fn space_shows_the_tooltip_of_the_selection_and_any_key_hides_it() {
     r.key(KeyCode::Tab);
     r.press(' ');
     assert!(
-        r.text().contains(&format!("run {}", shift_id(2))),
+        r.text().contains(&format!("shift {}", shift_id(2))),
         "{}",
         r.text()
     );
