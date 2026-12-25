@@ -85,7 +85,7 @@ dry run. These parts are not in it:
   variable. This comes with the host wiring too.
 - **Linux unattended runs** wait for the subreaper helper (#352, PR #370). The scheduler starts
   nothing itself, so it has no code that depends on it.
-- **The #104 MCP caps** (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`) are not inputs to
+- **The #104 MCP caps** (`--max-executions`, `--max-concurrent-executions`, `--max-cost-usd`) are not inputs to
   `max_driver_shifts` / `max_parallel` yet.
 - **Cost and latency preference** (spec 5.2 rule 6): nothing has evidence-backed numbers, so there is
   no ranking rather than a made-up one.

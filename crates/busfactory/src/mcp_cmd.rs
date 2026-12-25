@@ -69,17 +69,17 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             "--allow depot-setup needs --depot: it adds to the depot tools".into(),
         ));
     }
-    let capped = args.max_shifts.is_some()
-        || args.max_concurrent_shifts.is_some()
+    let capped = args.max_executions.is_some()
+        || args.max_concurrent_executions.is_some()
         || args.max_cost_usd.is_some();
     if capped && !caps.run {
         return Err(BusfactoryError::Usage(
-            "--max-runs, --max-concurrent-runs and --max-cost-usd need --allow run".into(),
+            "--max-executions, --max-concurrent-executions and --max-cost-usd need --allow run".into(),
         ));
     }
-    if args.max_shifts == Some(0) || args.max_concurrent_shifts == Some(0) {
+    if args.max_executions == Some(0) || args.max_concurrent_executions == Some(0) {
         return Err(BusfactoryError::Usage(
-            "--max-runs and --max-concurrent-runs are at least 1".into(),
+            "--max-executions and --max-concurrent-executions are at least 1".into(),
         ));
     }
     if args
@@ -172,8 +172,8 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             args.max_cost_usd
                 .unwrap_or(loaded.config.limits.max_cost_usd),
         );
-        runs.max_shifts = args.max_shifts.unwrap_or(runs.max_shifts);
-        runs.max_concurrent = args.max_concurrent_shifts.unwrap_or(runs.max_concurrent);
+        runs.max_executions = args.max_executions.unwrap_or(runs.max_executions);
+        runs.max_concurrent_executions = args.max_concurrent_executions.unwrap_or(runs.max_concurrent_executions);
         Some(runs)
     } else {
         None

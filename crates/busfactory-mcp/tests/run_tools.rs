@@ -316,8 +316,8 @@ fn the_run_count_and_concurrency_caps_hold() {
 
     // The count: with 3, the fourth is an error. Each call is a minute apart for the rate limit.
     let rig = rig_with(|c| {
-        c.max_shifts = 3;
-        c.max_concurrent = 3;
+        c.max_executions = 3;
+        c.max_concurrent_executions = 3;
     });
     let t0 = Instant::now();
     for i in 0..3u64 {
@@ -335,7 +335,7 @@ fn the_run_count_and_concurrency_caps_hold() {
         t0 + Duration::from_secs(300),
     );
     assert!(
-        is_error(&fourth) && message(&fourth).contains("--max-runs"),
+        is_error(&fourth) && message(&fourth).contains("--max-executions"),
         "{fourth}"
     );
 }
@@ -343,8 +343,8 @@ fn the_run_count_and_concurrency_caps_hold() {
 #[test]
 fn the_sixth_start_in_a_minute_is_a_rate_limit_error() {
     let rig = rig_with(|c| {
-        c.max_shifts = 100;
-        c.max_concurrent = 100;
+        c.max_executions = 100;
+        c.max_concurrent_executions = 100;
     });
     let t0 = Instant::now();
     let start = |now| {
@@ -544,31 +544,31 @@ fn driver_run_starts_one_driver_as_a_child_with_no_prompts_and_its_input_on_stdi
 
 #[test]
 fn driver_run_counts_against_the_same_caps_as_route_run() {
-    // --max-runs: a route run and a driver run share the count.
+    // --max-executions: a route run and a driver run share the count.
     let rig = rig_with(|c| {
-        c.max_shifts = 2;
-        c.max_concurrent = 2;
+        c.max_executions = 2;
+        c.max_concurrent_executions = 2;
     });
     let t0 = Instant::now();
     shift_id(&rig.start("ok"));
     shift_id(&rig.start_driver("general", "ok", t0 + Duration::from_secs(60)));
     let third = rig.start_driver("general", "ok", t0 + Duration::from_secs(120));
     assert!(
-        is_error(&third) && message(&third).contains("--max-runs"),
+        is_error(&third) && message(&third).contains("--max-executions"),
         "{third}"
     );
 
-    // --max-concurrent-runs: a live driver run holds the slot a route run would take.
+    // --max-concurrent-executions: a live driver run holds the slot a route run would take.
     let rig = rig_with(|_| {});
     let held = shift_id(&rig.start_driver("general", "stop", Instant::now()));
     let second = rig.start("ok");
     assert!(
-        is_error(&second) && message(&second).contains("--max-concurrent-runs"),
+        is_error(&second) && message(&second).contains("--max-concurrent-executions"),
         "{second}"
     );
     let again = rig.start_driver("general", "ok", Instant::now() + Duration::from_secs(60));
     assert!(
-        is_error(&again) && message(&again).contains("--max-concurrent-runs"),
+        is_error(&again) && message(&again).contains("--max-concurrent-executions"),
         "{again}"
     );
     rig.call("execution_cancel", json!({ "execution": held }), Instant::now());
@@ -592,8 +592,8 @@ fn driver_run_counts_against_the_same_caps_as_route_run() {
 #[test]
 fn driver_run_shares_the_start_rate_limit_with_route_run() {
     let rig = rig_with(|c| {
-        c.max_shifts = 100;
-        c.max_concurrent = 100;
+        c.max_executions = 100;
+        c.max_concurrent_executions = 100;
     });
     let t0 = Instant::now();
     for _ in 0..3 {

@@ -75,7 +75,7 @@ while :; do sleep 0.1; done
     }
     let mut cfg = ShiftConfig::new(fake, 20.0);
     // Room for the worst case of a fan-out (12 runs), which the default of 10 does not have.
-    cfg.max_shifts = 100;
+    cfg.max_executions = 100;
     tune(&mut cfg);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -260,7 +260,7 @@ fn j480_route_list_says_which_runner_a_route_uses_and_calls_none_not_runnable() 
 
 #[test]
 fn j480_route_run_starts_a_parent_and_isolation_route_and_run_status_reports_its_stops() {
-    let r = rig(|c| c.max_concurrent = 3);
+    let r = rig(|c| c.max_concurrent_executions = 3);
     let mut journal = r.journal(REVIEW);
     let started = r.run_flow("repo-review", json!({}));
     let run = handle(&started);
@@ -301,7 +301,7 @@ fn j480_route_run_starts_a_parent_and_isolation_route_and_run_status_reports_its
 
 #[test]
 fn j480_run_status_lists_the_stops_running_at_once_and_never_more_than_the_cap() {
-    let r = rig(|c| c.max_concurrent = 2);
+    let r = rig(|c| c.max_concurrent_executions = 2);
     let mut journal = r.journal(FAN_OUT);
     let run = handle(&r.run_flow("fan-out", json!({})));
     fan_out_running(&mut journal);
@@ -357,13 +357,13 @@ fn j480_a_fan_out_wider_than_max_concurrent_runs_is_held_to_the_cap() {
     r.cancel(&run);
 
     // With room for two it starts at its own width.
-    let r = rig(|c| c.max_concurrent = 2);
+    let r = rig(|c| c.max_concurrent_executions = 2);
     let run = handle(&r.run_flow("fan-out", json!({})));
     assert!(max_parallel_is(&r, "2"), "{:?}", r.argv());
     r.cancel(&run);
 
     // Room for three, two of it taken by a live fan-out: the next one gets what is left.
-    let r = rig(|c| c.max_concurrent = 3);
+    let r = rig(|c| c.max_concurrent_executions = 3);
     let first = handle(&r.run_flow("fan-out", json!({})));
     assert!(max_parallel_is(&r, "2"), "{:?}", r.argv());
     let second = handle(&r.run_flow("fan-out", json!({})));
@@ -374,13 +374,13 @@ fn j480_a_fan_out_wider_than_max_concurrent_runs_is_held_to_the_cap() {
 
 #[test]
 fn j480_a_run_is_refused_when_live_runs_already_fill_the_cap() {
-    let r = rig(|c| c.max_concurrent = 2);
+    let r = rig(|c| c.max_concurrent_executions = 2);
     let wide = handle(&r.run_flow("fan-out", json!({})));
     // The fan-out takes both slots (its width), so nothing else starts, not even one chain.
     let refused = r.run_flow("chain", json!({}));
     assert!(is_error(&refused), "{refused}");
     assert!(
-        message(&refused).contains("--max-concurrent-runs"),
+        message(&refused).contains("--max-concurrent-executions"),
         "{}",
         message(&refused)
     );
@@ -391,14 +391,14 @@ fn j480_a_run_is_refused_when_live_runs_already_fill_the_cap() {
 fn j480_max_runs_counts_the_worst_case_driver_runs_of_a_scheduler_route() {
     // fan-out has four stops and a connection back that may be taken twice: at most 4 + 2 * 4 = 12 runs.
     let r = rig(|c| {
-        c.max_shifts = 13;
-        c.max_concurrent = 3;
+        c.max_executions = 13;
+        c.max_concurrent_executions = 3;
     });
     let first = handle(&r.run_flow("fan-out", json!({})));
     let again = r.run_flow("fan-out", json!({}));
     assert!(is_error(&again), "{again}");
     assert!(
-        message(&again).contains("--max-runs"),
+        message(&again).contains("--max-executions"),
         "{}",
         message(&again)
     );
@@ -406,14 +406,14 @@ fn j480_max_runs_counts_the_worst_case_driver_runs_of_a_scheduler_route() {
     let chain = handle(&r.run_flow("chain", json!({})));
     let last = r.run_flow("chain", json!({}));
     assert!(is_error(&last), "{last}");
-    assert!(message(&last).contains("--max-runs"), "{}", message(&last));
+    assert!(message(&last).contains("--max-executions"), "{}", message(&last));
     r.cancel(&first);
     r.cancel(&chain);
 }
 
 #[test]
 fn j480_route_resume_continues_an_interrupted_run() {
-    let r = rig(|c| c.max_concurrent = 2);
+    let r = rig(|c| c.max_concurrent_executions = 2);
     let mut journal = r.journal(FAN_OUT);
     fan_out_running(&mut journal);
     let id = journal.journey_id().to_string();
@@ -472,7 +472,7 @@ fn j480_route_resume_continues_an_interrupted_run() {
 
 #[test]
 fn j480_route_resume_counts_against_the_run_caps() {
-    let r = rig(|c| c.max_concurrent = 2);
+    let r = rig(|c| c.max_concurrent_executions = 2);
     let mut journal = r.journal(FAN_OUT);
     fan_out_running(&mut journal);
     let id = journal.journey_id().to_string();
@@ -482,7 +482,7 @@ fn j480_route_resume_counts_against_the_run_caps() {
     let refused = r.call("journey_resume", json!({ "journey_id": id }));
     assert!(is_error(&refused), "{refused}");
     assert!(
-        message(&refused).contains("--max-concurrent-runs"),
+        message(&refused).contains("--max-concurrent-executions"),
         "{}",
         message(&refused)
     );
@@ -500,28 +500,28 @@ fn j480_a_resume_is_charged_the_worst_case_left() {
         journal.journey_id().to_string()
     };
     let r = rig(|c| {
-        c.max_shifts = 8;
-        c.max_concurrent = 3;
+        c.max_executions = 8;
+        c.max_concurrent_executions = 3;
     });
     let id = stopped(&r);
     let refused = r.call("journey_resume", json!({ "journey_id": id }));
     assert!(is_error(&refused), "{refused}");
     assert!(
-        message(&refused).contains("--max-runs"),
+        message(&refused).contains("--max-executions"),
         "{}",
         message(&refused)
     );
     assert!(!r.started(), "nothing was started");
     let r = rig(|c| {
-        c.max_shifts = 9;
-        c.max_concurrent = 3;
+        c.max_executions = 9;
+        c.max_concurrent_executions = 3;
     });
     let id = stopped(&r);
     let run = handle(&r.call("journey_resume", json!({ "journey_id": id })));
     let again = r.run_flow("chain", json!({}));
     assert!(is_error(&again), "{again}");
     assert!(
-        message(&again).contains("--max-runs"),
+        message(&again).contains("--max-executions"),
         "{}",
         message(&again)
     );
@@ -531,7 +531,7 @@ fn j480_a_resume_is_charged_the_worst_case_left() {
 #[test]
 fn j480_a_client_cannot_approve_a_stop_held_for_the_keyboard() {
     // build is held for shell and repo_write by the route's own [approvals].
-    let r = rig(|c| c.max_concurrent = 2);
+    let r = rig(|c| c.max_concurrent_executions = 2);
     let refused = r.run_flow("fan-out", json!({ "approve": ["build"] }));
     assert!(is_error(&refused), "{refused}");
     assert!(
@@ -576,7 +576,7 @@ fn j480_a_client_cannot_approve_a_stop_held_for_the_keyboard() {
 
 #[test]
 fn j480_approve_names_stops_for_the_child_only_when_nothing_holds_them_for_the_keyboard() {
-    let r = rig(|c| c.max_concurrent = 2);
+    let r = rig(|c| c.max_concurrent_executions = 2);
     let run = handle(&r.run_flow("fan-out", json!({ "approve": ["code"] })));
     let argv = r.argv();
     assert!(
@@ -654,7 +654,7 @@ fn claimed_journal(r: &Rig, pid: &str, age: Duration) -> Run {
 
 #[test]
 fn j480_run_status_ignores_a_journal_whose_pid_file_is_older_than_the_child() {
-    let r = rig(|c| c.max_concurrent = 3);
+    let r = rig(|c| c.max_concurrent_executions = 3);
     let run = handle(&r.run_flow("fan-out", json!({})));
     let pid = child_pid(&r);
     // Another journey's journal that names the same pid (pids are reused), written an hour before.
@@ -701,7 +701,7 @@ fn j480_run_status_of_a_driver_run_never_looks_for_a_journal() {
 
 #[test]
 fn j480_route_resume_refuses_a_run_planned_in_another_project() {
-    let r = rig(|c| c.max_concurrent = 2);
+    let r = rig(|c| c.max_concurrent_executions = 2);
     // Planned from a route this project does not have.
     let mut elsewhere = r.journal(&FAN_OUT.replace("name = \"fan-out\"", "name = \"elsewhere\""));
     fan_out_running(&mut elsewhere);

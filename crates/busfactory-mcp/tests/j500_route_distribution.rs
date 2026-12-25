@@ -336,8 +336,8 @@ fn live_journey(
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let mut cfg = ShiftConfig::new(exe, 20.0);
-    cfg.max_shifts = 100;
-    cfg.max_concurrent = 3;
+    cfg.max_executions = 100;
+    cfg.max_concurrent_executions = 3;
     let server = server.with_runs(cfg);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

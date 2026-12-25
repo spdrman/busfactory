@@ -50,10 +50,10 @@ const FAILURE_BYTES: usize = 300;
 pub struct ShiftConfig {
     /// The `busfactory` binary each run starts.
     pub program: PathBuf,
-    /// `--max-runs`: runs one process may start.
-    pub max_shifts: u32,
-    /// `--max-concurrent-runs`.
-    pub max_concurrent: u32,
+    /// `--max-executions`: runs one process may start.
+    pub max_executions: u32,
+    /// `--max-concurrent-executions`.
+    pub max_concurrent_executions: u32,
     /// `--max-cost-usd`: what the finished runs of this process may have cost in total, and so
     /// the cost limit the next run is started with is whatever is left.
     pub max_cost_usd: f64,
@@ -70,8 +70,8 @@ impl ShiftConfig {
     pub fn new(program: PathBuf, max_cost_usd: f64) -> Self {
         Self {
             program,
-            max_shifts: 10,
-            max_concurrent: 1,
+            max_executions: 10,
+            max_concurrent_executions: 1,
             max_cost_usd,
             max_wait: MAX_WAIT,
             cancel_grace: Duration::from_secs(10),
@@ -115,9 +115,9 @@ struct View {
 
 struct Entry {
     view: Mutex<View>,
-    /// What this run counts for against `--max-runs`: one, or the most driver runs its route can start.
+    /// What this run counts for against `--max-executions`: one, or the most driver runs its route can start.
     charge: u32,
-    /// How many of the `--max-concurrent-runs` slots it holds while it lives: the width it was started with.
+    /// How many of the `--max-concurrent-executions` slots it holds while it lives: the width it was started with.
     width: u32,
     /// A route's child runs on the scheduler and keeps a journal; a driver's never does, so nothing
     /// looks for one.
@@ -140,10 +140,10 @@ pub(crate) struct Start {
     pub input: String,
     /// The driver of each stop, to number the attempts the events report.
     pub stops: Vec<String>,
-    /// How many stops it may run at once (1 for a chain or a driver); cut to what `--max-concurrent-runs`
+    /// How many stops it may run at once (1 for a chain or a driver); cut to what `--max-concurrent-executions`
     /// leaves when the child starts.
     pub width: u32,
-    /// What it counts for against `--max-runs`.
+    /// What it counts for against `--max-executions`.
     pub charge: u32,
     /// It is a route (a chain runs on the scheduler too), so it leaves a journal.
     pub scheduled: bool,
@@ -633,10 +633,10 @@ impl Runs {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         // A scheduled route counts the most driver runs it can start, so a fan-out of 20 cannot go past it.
         let used: u32 = entries.values().map(|e| e.charge).sum();
-        if used + s.charge > self.cfg.max_shifts {
+        if used + s.charge > self.cfg.max_executions {
             return Err(format!(
-                "this server has started {used} of its {} runs and this one counts {} (--max-runs); start a new server for more",
-                self.cfg.max_shifts, s.charge
+                "this server has started {used} of its {} runs and this one counts {} (--max-executions); start a new server for more",
+                self.cfg.max_executions, s.charge
             ));
         }
         // The slots the live runs hold are their widths; what is left is the most this one may run at
@@ -645,13 +645,13 @@ impl Runs {
         let live: Vec<&Arc<Entry>> = entries.values().filter(|e| !e.ended()).collect();
         let budget = self
             .cfg
-            .max_concurrent
+            .max_concurrent_executions
             .saturating_sub(live.iter().map(|e| e.width).sum());
         if budget == 0 {
             return Err(format!(
-                "{} run(s) are live and hold every slot, the most at once is {} (--max-concurrent-runs)",
+                "{} run(s) are live and hold every slot, the most at once is {} (--max-concurrent-executions)",
                 live.len(),
-                self.cfg.max_concurrent
+                self.cfg.max_concurrent_executions
             ));
         }
         let width = s.width.min(budget);

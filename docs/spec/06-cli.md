@@ -176,7 +176,7 @@ An MCP server for other programs to read routes through. It starts read-only, sp
 | `--allow-tool <pattern>` | pre-approve a tool for runs (repeatable) |
 | `--http <ip:port>` | Streamable HTTP on a loopback address instead of stdio; any other address is exit 2 |
 | `--origin <origin>` | accept this `Origin` as well as the loopback ones (needs `--http`) |
-| `--max-runs`, `--max-concurrent-runs`, `--max-cost-usd` | parse, and exit 2 with "not available yet" |
+| `--max-executions`, `--max-concurrent-executions`, `--max-cost-usd` | parse, and exit 2 with "not available yet" |
 
 The tools, resources and prompts are in `docs/MCP.md`. Logging goes to stderr, and each call leaves a redacted line under `<state>/logs/mcp/`.
 

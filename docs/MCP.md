@@ -33,7 +33,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow gates` | a written route may carry `gate` commands; needs `write` (exit 2 otherwise) | yes |
 | `--allow run` | `route_run`, `driver_run`, `execution_status`, `execution_cancel` and `journey_resume` | yes |
 | `--allow-tool <pattern>` | pre-approves a tool for runs (the only pre-approvals a run gets) | yes |
-| `--max-runs N`, `--max-concurrent-runs N`, `--max-cost-usd X` | the run caps below (10, 1 and `limits.max_cost_usd`); need `--allow run` | yes |
+| `--max-executions N`, `--max-concurrent-executions N`, `--max-cost-usd X` | the execution caps below (10, 1 and `limits.max_cost_usd`); need `--allow run` | yes |
 | `--max-route-stops N` | the most stops `route_create` and `route_update` accept (default 32, at least 1); needs `--allow write`. The 64 KiB size cap does not move | yes |
 | `--no-provenance` | leave the `# written through busfactory mcp` line out of written files | yes |
 | `--confirm elicit\|never` | whether a write or a run asks you first when the client can be asked; `elicit` is the default, see Confirmation | yes |
@@ -137,7 +137,7 @@ Once a scheduled run has planned, `execution_status` gains `route_scheduler: {jo
 
 *Approval.* `approve` is the MCP form of `--approve <stop>`, with one difference: a client can only give the yes that the route does not keep for a person. A stop that the route's own `[approvals]` holds (and any other hold that is not a transfer consent) is held for the keyboard, and `route_run` or `journey_resume` with that stop in `approve` is an `isError` that starts nothing; so is naming a stop the route does not have, or one that is not waiting. The answer to "did this cut-off stop happen" (`--applied`, `--not-applied`) is a person's too, and there is no MCP form of it.
 
-*Caps.* The three caps count what the route scheduler runs. `--max-runs` is charged one run for a chain and, for a scheduled route, the most driver runs its plan says it can start (`envelope.worst_case_driver_shifts`, so routes back and retries count; a resume is charged the stops it has left), and a start that would pass the cap is an `isError`. `--max-concurrent-runs` bounds the stops that may run at once as well as the live runs: each live run holds as many slots as stops it may run at once, a scheduled run is started with `--max-parallel` set to its width, cut to what is left when it is wider (the plan and its hash are not touched; the route scheduler records the cap in the run's journal), and one that finds no slot left is an `isError`. `running` never lists more than the cap. `busfactory route run|resume` and `run --route` take `--max-parallel N` for the same purpose; it only ever lowers the route's own limit. `journey_resume` only resumes a run of a route this project has, that a run may start (the gate trust of `route_run`) and that has not changed since it was planned. `--max-cost-usd` goes to the child as its cost cap, so every stop it starts spends from the one budget. The rate limit, `--confirm` (a resume asks for the name of the route the run was planned from) and `--allow run` apply as before.
+*Caps.* The three caps count what the route scheduler runs. `--max-executions` is charged one execution for a chain and, for a scheduled route, the most driver runs its plan says it can start (`envelope.worst_case_driver_shifts`, so routes back and retries count; a resume is charged the stops it has left), and a start that would pass the cap is an `isError`. `--max-concurrent-executions` bounds the stops that may run at once as well as the live runs: each live run holds as many slots as stops it may run at once, a scheduled run is started with `--max-parallel` set to its width, cut to what is left when it is wider (the plan and its hash are not touched; the route scheduler records the cap in the run's journal), and one that finds no slot left is an `isError`. `running` never lists more than the cap. `busfactory route run|resume` and `run --route` take `--max-parallel N` for the same purpose; it only ever lowers the route's own limit. `journey_resume` only resumes a run of a route this project has, that a run may start (the gate trust of `route_run`) and that has not changed since it was planned. `--max-cost-usd` goes to the child as its cost cap, so every stop it starts spends from the one budget. The rate limit, `--confirm` (a resume asks for the name of the route the run was planned from) and `--allow run` apply as before.
 
 `status` is the lead's final status in `snake_case` once the process has ended (`completed`, `partial`, `failed`, `cancelled`, `denied`), `starting` and `running` before that. `exit_code` is the exit code of `busfactory run` (06 section 3, so 8 for a budget and 7 for an interrupt). What the server redacts of a child's events: the strings of an attempt (its name, status and failure), the run id and the session are redacted whole, as the child sent them, before they are stored (the failure before its 300 byte cut). The text for the tail and the log (the stream, a summary, a failure of no attempt, stdout and stderr lines) is stored raw, about 28 to 36 KiB more than what is shown, and is redacted when it is read: the whole buffer goes through the redactor first and is cut to the last 4 KiB (the tail) or the last 256 KiB (the log) after. So a key the child sent in pieces over several stream events, a private key block sent a line at a time and a token of any length are whole when the redactor sees them, and a cut falls in text that is already replaced. The result goes through the redactor once more on the way out. What this does not cover:
 
@@ -153,8 +153,8 @@ Once a scheduled run has planned, `execution_status` gains `route_scheduler: {jo
 
 The caps are process flags, so a model can neither see nor change them:
 
-* `--max-runs` (10): the eleventh `route_run` is an `isError`.
-* `--max-concurrent-runs` (1): a second run while one is live is an `isError`.
+* `--max-executions` (10): the eleventh `route_run` is an `isError`.
+* `--max-concurrent-executions` (1): a second execution while one is live is an `isError`.
 * `--max-cost-usd` (`limits.max_cost_usd`): the sum of the finished runs' `cost_usd`. Each run starts with what is left of it as its own limit, so a run that would overspend ends with the budget reason and exit code 8; once it is spent no run starts.
 * 5 `route_run` and `driver_run` calls a minute, together.
 
@@ -193,7 +193,7 @@ A call starts `busfactory --cwd <project> <command> ...` as a child of the serve
 * The child runs without `BUSFACTORY_I_KNOW`, with no stdin unless the tool sends an input, and is stopped after 120 seconds.
 * The audit line is tagged `via: "mcp"`.
 
-`extensions install` and `extensions update` are `extension_install` and `extension_update` under `--allow tools` (see Tools and extensions). Left out on purpose: `driver eval`, `runs rerun` and `sessions fork` start model runs that the run caps do not count (their rows say so). `route run` and `route resume` are `route_run` and `journey_resume` under `--allow run`, which #484 (J10, #480) provides. A headless `run` is `driver_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
+`extensions install` and `extensions update` are `extension_install` and `extension_update` under `--allow tools` (see Tools and extensions). Left out on purpose: `driver eval`, `runs rerun` and `sessions fork` start model runs that the execution caps do not count (their rows say so). `route run` and `route resume` are `route_run` and `journey_resume` under `--allow run`, which #484 (J10, #480) provides. A headless `run` is `driver_run` under `--allow run`, which keeps the run caps (`--max-executions`, `--max-concurrent-executions`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
 
 ## Scheduled runs
 
@@ -221,7 +221,7 @@ What a scheduler should do with the exit code of `busfactory run` (06 section 3)
 | 6, 10 | a tool was denied, or the run failed or ended partial | alert someone; add an `--allow` or fix the prompt |
 | 1, 2 | unexpected error, usage error | alert someone |
 
-Two limits to know. A run started this way is its own process, so `--max-runs` and `--max-concurrent-runs` do not see it; a scheduler that fires twice at once runs twice, and the cost limit is per run. And on Linux an unattended run still waits for the descendant sweep (#352).
+Two limits to know. A run started this way is its own process, so `--max-executions` and `--max-concurrent-executions` do not see it; a scheduler that fires twice at once runs twice, and the cost limit is per run. And on Linux an unattended run still waits for the descendant sweep (#352).
 
 ## Live sessions (`--allow session-*`)
 
@@ -417,7 +417,7 @@ run, the plan it was pinned to; only a run on the route scheduler has one). It i
 ```
 
 `models` counts the stop's own model, or its driver's, or `unset`. `widest_level` is the level (longest path from the entry over
-sequence and connection connections, never a loop or retry) with the most stops, and `at_once` how many of them run together: the smaller of its
+sequence and route connections, never a loop or retry) with the most stops, and `at_once` how many of them run together: the smaller of its
 width, `max_parallel` (one when the route names none) and `max_driver_shifts`; `capped_by` names the cap that bit, or is null. Native
 drivers run inside their parent's stop and are on no level. A leaf nobody reads is a stop no other stop follows, reads or assigns
 to. `attached_sessions` is null for a route with no attached stop; otherwise `needed` is the plan's (#479), `attached` how many

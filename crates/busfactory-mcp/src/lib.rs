@@ -57,7 +57,7 @@ pub use session::SessionLink;
 
 /// Tools per `tools/list` page.
 const PAGE: usize = 50;
-const NO_DEPOT: &str = "The depot tools are not on: start the server as `busfactory mcp --depot` (add `--allow depot-control` to cancel and retry). It finds the fleet through the depot config or the DEPOT_COORDINATOR_URL environment variable, and `busfactory depot doctor` says which coordinator answers.";
+const NO_DEPOT: &str = "The depot tools are not on: start the server as `busfactory mcp --depot` (add `--allow depot-control` to cancel and retry). It finds the fleet through the depot config or the DEPOT_COORDINATOR_URL environment variable, and `busfactory doctor --depot` says which coordinator answers.";
 
 pub(crate) const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 

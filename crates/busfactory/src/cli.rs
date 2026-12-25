@@ -314,12 +314,12 @@ pub struct McpArgs {
     /// Accept this Origin as well as the loopback ones (repeatable, needs --http)
     #[arg(long, value_name = "ORIGIN", action = ArgAction::Append, requires = "http")]
     pub origin: Vec<String>,
-    /// Runs one process may start (default 10; needs --allow run)
+    /// Executions one process may start (default 10; needs --allow run)
     #[arg(long, value_name = "N")]
-    pub max_shifts: Option<u32>,
-    /// Runs that may be live at once (default 1; needs --allow run)
+    pub max_executions: Option<u32>,
+    /// Executions that may be live at once (default 1; needs --allow run)
     #[arg(long, value_name = "N")]
-    pub max_concurrent_shifts: Option<u32>,
+    pub max_concurrent_executions: Option<u32>,
     /// What the runs of this process may cost in total (default limits.max_cost_usd; needs --allow run)
     #[arg(long, value_name = "USD")]
     pub max_cost_usd: Option<f64>,
