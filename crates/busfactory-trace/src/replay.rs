@@ -6,6 +6,8 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use busfactory_core::persist::fs::version_refusal;
+use busfactory_core::workflow::manifest::RUN_MANIFEST_VERSION;
 use serde_json::Value;
 
 use crate::compare::Known;
@@ -132,6 +134,16 @@ pub fn provenance(dir: &Path) -> Vec<(String, Known<String>)> {
             .and_then(|b| {
                 serde_json::from_slice::<Value>(&b)
                     .map_err(|e| format!("run-manifest.json is not JSON: {e}"))
+            })
+            .and_then(|m| {
+                match version_refusal(
+                    Path::new("run-manifest.json"),
+                    m["manifest_version"].as_u64().unwrap_or(0),
+                    u64::from(RUN_MANIFEST_VERSION),
+                ) {
+                    Some(said) => Err(said),
+                    None => Ok(m),
+                }
             })
     };
     let m = match read {

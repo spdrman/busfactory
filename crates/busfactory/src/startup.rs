@@ -21,7 +21,7 @@ use busfactory_core::persist::fs::create_private_dir;
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::persist::retention::prune_if_due;
-use busfactory_core::persist::session::{read_runs, SessionMeta, SessionWriter};
+use busfactory_core::persist::session::{check_current, read_runs, SessionMeta, SessionWriter};
 use busfactory_core::workflow::host::{Grants, Schedule};
 use busfactory_core::{
     expand, parse_mentions, AccountName, AccountRegistry, AccountView, AgentName, App, AutoHandoff,
@@ -374,6 +374,7 @@ impl Step for OpenSession {
             .session_dir
             .clone()
             .unwrap_or_else(|| paths.state.join("sessions").join(id.to_string()));
+        check_current(&dir)?;
         create_private_dir(&dir.join("runs"))?;
         // Resuming a run goes on in its own session: same id and start, the same meta file.
         let old = ctx

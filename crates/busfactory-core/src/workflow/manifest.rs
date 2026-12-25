@@ -12,6 +12,8 @@ use serde_json::{json, Map, Value};
 
 use super::compile::content_hash;
 
+pub const RUN_MANIFEST_VERSION: u32 = 2;
+
 /// What the caller knows about the run that is about to start. Each `Err` says why a value is
 /// not known.
 #[derive(Clone, Debug)]
@@ -120,7 +122,7 @@ pub fn run_manifest(plan: &Value, facts: &RunFacts) -> Value {
     let worktree = steps.iter().any(|s| s["isolation"] == "git_worktree");
     json!({
         "kind": "busfactory.run-manifest",
-        "manifest_version": 1,
+        "manifest_version": RUN_MANIFEST_VERSION,
         "trace_schema_version": unknown("the trace store (#282) sets it when the run is recorded"),
         "workflow": {
             "name": plan["workflow"]["name"],

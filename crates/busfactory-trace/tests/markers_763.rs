@@ -62,7 +62,10 @@ fn an_older_trace_is_refused_with_one_sentence_and_left_as_it_was_763() {
     run_at(&dir, 2);
     let before = fs::read(dir.join("events.jsonl")).unwrap();
     let said = open(&dir).err().expect("refused").to_string();
-    assert_eq!(said, format!("{} {OLDER}", dir.join("events.jsonl").display()));
+    assert_eq!(
+        said,
+        format!("{} {OLDER}", dir.join("events.jsonl").display())
+    );
     assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), before);
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     let (events, report) = TraceStore::read(&dir).unwrap();
@@ -81,9 +84,14 @@ fn a_fresh_trace_is_written_as_version_3_and_a_newer_one_is_not_read_763() {
     })
     .unwrap();
     drop(s);
-    let line: Value =
-        serde_json::from_str(fs::read_to_string(dir.join("events.jsonl")).unwrap().lines().next().unwrap())
-            .unwrap();
+    let line: Value = serde_json::from_str(
+        fs::read_to_string(dir.join("events.jsonl"))
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(line["schema_version"], 3);
     let (events, report) = TraceStore::read(&dir).unwrap();
     assert_eq!(events.len(), 1);
@@ -121,16 +129,24 @@ fn an_older_run_manifest_is_named_in_every_row_and_a_fresh_one_is_read_763() {
     let tmp = tempfile::tempdir().unwrap();
     manifest_at(tmp.path(), 1);
     let before = fs::read(tmp.path().join("run-manifest.json")).unwrap();
-    let sentence = format!("{} {OLDER}", tmp.path().join("run-manifest.json").display());
+    let sentence = format!("run-manifest.json {OLDER}");
     let rows = provenance(tmp.path());
     assert_eq!(rows.len(), 10);
-    assert!(rows.iter().all(|(_, k)| *k == Known::Gap(sentence.clone())), "{rows:?}");
-    assert_eq!(fs::read(tmp.path().join("run-manifest.json")).unwrap(), before);
+    assert!(
+        rows.iter().all(|(_, k)| *k == Known::Gap(sentence.clone())),
+        "{rows:?}"
+    );
+    assert_eq!(
+        fs::read(tmp.path().join("run-manifest.json")).unwrap(),
+        before
+    );
 
     manifest_at(tmp.path(), 2);
     assert!(!gaps(tmp.path()).iter().any(|g| g.contains(OLDER)));
     let rows = provenance(tmp.path());
-    assert!(rows.iter().any(|(n, k)| n == "workflow_version" && *k == Known::Value("1.2.0".into())));
+    assert!(rows
+        .iter()
+        .any(|(n, k)| n == "workflow_version" && *k == Known::Value("1.2.0".into())));
 
     manifest_at(tmp.path(), 3);
     assert!(gaps(tmp.path()).iter().all(|g| g.contains("newer")));

@@ -30,7 +30,7 @@
       "const": "busfactory.workflow.plan"
     },
     "manifest_version": {
-      "const": 1
+      "const": 2
     },
     "compiler": {
       "type": "string"

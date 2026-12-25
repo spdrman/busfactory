@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use busfactory_core::text::strip_ansi;
-use busfactory_core::workflow::compile::{compile, plan_hash};
+use busfactory_core::workflow::compile::{compile, plan_hash, plan_refusal};
 use busfactory_core::workflow::manifest::{diff, run_manifest, Change, RunFacts};
 use busfactory_core::workflow::{self, native, validate, Problem, Workflow};
 use busfactory_core::{AgentDef, AgentName, BusfactoryError, Redactor};
@@ -447,6 +447,9 @@ fn saved_plan(path: &Path) -> Result<Value, BusfactoryError> {
             "{}: not a saved plan (busfactory workflow plan --dry-run --json)",
             path.display()
         )));
+    }
+    if let Some(said) = plan_refusal(&plan, path) {
+        return Err(BusfactoryError::Usage(said));
     }
     if plan["plan_hash"].as_str() != Some(plan_hash(&plan).as_str()) {
         eprintln!("busfactory: warning: {} was edited after it was planned: its plan_hash does not match its content", path.display());

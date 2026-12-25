@@ -76,12 +76,7 @@ pub enum StoreError {
     Io(io::Error),
     /// Another writer holds the run.
     Locked(PathBuf),
-    /// The run was written by schema 1, which orders by an integer `sequence`. Nothing is read,
-    /// repaired or appended: the format was never released, so there is no migration.
-    OldSchema {
-        dir: PathBuf,
-        lines: u64,
-    },
+    OldSchema(PathBuf),
     /// An event whose id is not a uuid v7, the key the trace orders by.
     NotUuidV7(Uuid),
     /// An event that would not sort after the last one written: the id space is exhausted (a
@@ -97,12 +92,10 @@ impl std::fmt::Display for StoreError {
         match self {
             Self::Io(e) => write!(f, "trace store: {e}"),
             Self::Locked(p) => write!(f, "trace store {} is held by another writer", p.display()),
-            Self::OldSchema { dir, lines } => write!(
+            Self::OldSchema(events) => write!(
                 f,
-                "trace store {} holds {lines} schema 1 lines (integer sequence numbers); this build \
-                 reads schema 2, where events order by their uuid v7 id. Move the run aside and \
-                 record it again",
-                dir.display()
+                "{} was written by an older release and can't be continued",
+                events.display()
             ),
             Self::NotUuidV7(id) => write!(
                 f,
@@ -239,8 +232,11 @@ impl TraceStore {
                     seen.insert(e.event_id);
                 }
                 _ => {
-                    let old = serde_json::from_slice::<Value>(line)
-                        .is_ok_and(|v| v["schema_version"] == 1);
+                    let old = serde_json::from_slice::<Value>(line).is_ok_and(|v| {
+                        v["schema_version"]
+                            .as_u64()
+                            .is_some_and(|s| s < u64::from(SCHEMA_VERSION))
+                    });
                     if old {
                         old_lines += 1;
                     }
@@ -248,12 +244,8 @@ impl TraceStore {
                 }
             }
         }
-        // Before anything is repaired or written: a schema 1 run is left exactly as it is.
         if old_lines > 0 {
-            return Err(StoreError::OldSchema {
-                dir: dir.to_owned(),
-                lines: old_lines,
-            });
+            return Err(StoreError::OldSchema(dir.join(EVENTS)));
         }
         let total = raw.len() as u64;
         if good_len < total {

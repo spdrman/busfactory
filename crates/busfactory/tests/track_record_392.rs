@@ -193,7 +193,7 @@ fn past_run(home: &Path, n: u32, agent: &str, status: &str, cost: f64, summary: 
     write(
         &dir.join("session.json"),
         &json!({
-            "schema_version": 1, "id": format!("S{n:03}"), "started": format!("2026-11-0{n}T00:00:00.000Z"),
+            "schema_version": 2, "id": format!("S{n:03}"), "started": format!("2026-11-0{n}T00:00:00.000Z"),
             "topic": null, "cwd": proj(home), "lead": "lead", "outcome": null, "ended": null,
         })
         .to_string(),

@@ -285,7 +285,7 @@ fn a_recorded_view_orders_out_of_order_lines_by_id_328() {
     let mut text = String::new();
     for n in [3u16, 1, 2] {
         let mut v = serde_json::to_value(ev(v7(MS, n), EventKind::MessageChunk)).unwrap();
-        v["schema_version"] = 2.into();
+        v["schema_version"] = 3.into();
         text.push_str(&format!("{v}\n"));
     }
     let rec = Recorded::from_bytes(std::path::Path::new("run"), text.as_bytes());

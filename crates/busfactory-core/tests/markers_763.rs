@@ -106,7 +106,10 @@ fn a_fresh_session_loads_and_a_newer_one_still_says_it_is_newer_763() {
     session_at(&fresh, "fresh-1", SCHEMA);
     std::fs::remove_file(fresh.join("commits.jsonl.zst")).unwrap();
     let (snap, tail) = load(&fresh).unwrap();
-    assert_eq!(snap.inputs.get(SCHEMA_VERSION), Some(&GraphValue::I64(SCHEMA)));
+    assert_eq!(
+        snap.inputs.get(SCHEMA_VERSION),
+        Some(&GraphValue::I64(SCHEMA))
+    );
     assert!(tail.is_empty());
     SessionWriter::open(&fresh, Redactor::new(), &Persist::default(), 1024).unwrap();
 
@@ -127,7 +130,12 @@ fn the_session_index_skips_an_older_session_and_lists_the_rest_763() {
     session_at(&sessions.join("fresh"), "fresh-1", SCHEMA);
     let mut index = Index::open(&tmp.path().join("index.sqlite")).unwrap();
     assert_eq!(index.rebuild(&sessions).unwrap(), 1);
-    let ids: Vec<Value> = index.list().unwrap().iter().map(|s| s["id"].clone()).collect();
+    let ids: Vec<Value> = index
+        .list()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].clone())
+        .collect();
     assert_eq!(ids, vec![json!("fresh-1")]);
 }
 
@@ -184,7 +192,10 @@ fn an_older_journal_is_refused_with_one_sentence_and_left_as_it_was_763() {
         v.as_object_mut().unwrap().remove("version");
     });
     let before = tree(tmp.path());
-    let said = Run::open(tmp.path(), id).err().expect("refused").to_string();
+    let said = Run::open(tmp.path(), id)
+        .err()
+        .expect("refused")
+        .to_string();
     assert_eq!(said, format!("{} {OLDER}", journal.display()));
     let peeked = peek(tmp.path(), id).err().expect("refused").to_string();
     assert_eq!(peeked, said);
@@ -196,16 +207,24 @@ fn a_fresh_journal_opens_and_a_newer_one_still_says_it_is_newer_763() {
     let tmp = tempfile::tempdir().unwrap();
     let id = started_run(tmp.path());
     let journal = journal_of(tmp.path(), id);
-    let first: Value =
-        serde_json::from_str(std::fs::read_to_string(&journal).unwrap().lines().next().unwrap())
-            .unwrap();
+    let first: Value = serde_json::from_str(
+        std::fs::read_to_string(&journal)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(first["version"], 2);
     Run::open(tmp.path(), id).unwrap();
     peek(tmp.path(), id).unwrap();
 
     rewrite_journal(&journal, |v| v["version"] = json!(99));
     let before = tree(tmp.path());
-    let said = Run::open(tmp.path(), id).err().expect("refused").to_string();
+    let said = Run::open(tmp.path(), id)
+        .err()
+        .expect("refused")
+        .to_string();
     assert!(said.contains("newer"), "{said}");
     assert_eq!(tree(tmp.path()), before);
 }
@@ -220,7 +239,10 @@ fn an_older_plan_is_refused_with_one_sentence_and_left_as_it_was_763() {
     old["compiler"] = json!("busfactory-workflow-compiler/1");
     std::fs::write(&plan_path, serde_json::to_vec(&old).unwrap()).unwrap();
     let before = tree(tmp.path());
-    let said = Run::open(tmp.path(), id).err().expect("refused").to_string();
+    let said = Run::open(tmp.path(), id)
+        .err()
+        .expect("refused")
+        .to_string();
     assert_eq!(said, format!("{} {OLDER}", plan_path.display()));
     let peeked = peek(tmp.path(), id).err().expect("refused").to_string();
     assert_eq!(peeked, said);
@@ -242,14 +264,17 @@ fn a_fresh_plan_says_version_2_and_a_newer_one_still_says_it_is_newer_763() {
     newer["compiler"] = json!("busfactory-workflow-compiler/3");
     std::fs::write(&plan_path, serde_json::to_vec(&newer).unwrap()).unwrap();
     let said = peek(tmp.path(), id).err().expect("refused").to_string();
-    assert!(said.contains("newer") && said.contains("plan.json"), "{said}");
+    assert!(
+        said.contains("newer") && said.contains("plan.json"),
+        "{said}"
+    );
 }
 
 fn kit() -> Vec<u8> {
     bundle::pack(
         "kit",
         "one",
-        &[("one".to_owned(), workflow::EXAMPLES[3].1.to_owned())],
+        &[("explore".to_owned(), workflow::EXAMPLES[3].1.to_owned())],
         &[],
         None,
         &Redactor::new(),
@@ -303,8 +328,16 @@ fn a_listing_marks_an_older_bundle_and_keeps_the_rest_763() {
     std::fs::write(tmp.path().join("loose.toml"), ONE_READ).unwrap();
     let found = workflow::list_in(tmp.path(), "project");
     let old = found.iter().find(|f| f.name == "old.busfactory").unwrap();
-    assert!(old.parsed.as_ref().err().unwrap().to_string().contains(OLDER));
-    assert!(found.iter().any(|f| f.name == "one" && f.parsed.is_ok()));
+    assert!(old
+        .parsed
+        .as_ref()
+        .err()
+        .unwrap()
+        .to_string()
+        .contains(OLDER));
+    assert!(found
+        .iter()
+        .any(|f| f.name == "explore" && f.parsed.is_ok()));
     assert!(found.iter().any(|f| f.name == "loose" && f.parsed.is_ok()));
 }
 

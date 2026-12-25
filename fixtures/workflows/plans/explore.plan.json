@@ -42,7 +42,7 @@
     "required_for": [],
     "steps": {}
   },
-  "compiler": "busfactory-workflow-compiler/1",
+  "compiler": "busfactory-workflow-compiler/2",
   "edges": [
     {
       "from": "search",
@@ -180,9 +180,9 @@
     "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.workflow.plan",
-  "manifest_version": 1,
+  "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:4bb2ce5449b6b3ee62bcbb7fb041ff02d1e32e60521e6b6bf22ab9dbafa8032a",
+  "plan_hash": "sha256:866ff73f305e88ee2bb3d1545195fb44267bac6e0d388d8448ea1634b39abc55",
   "plan_only_because": null,
   "prompts": {
     "sha256:3210248d918cd22c6e0298105892f6195d304bf300e55db1dc13bc9b7a216b64": "Find the call sites and tests that touch what was found: {{prev.summary}}",

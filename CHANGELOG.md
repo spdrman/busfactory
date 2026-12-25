@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Changed
+
+* Everything busfactory writes to disk has a version step (#763): the session graph (schema 2, with its commit log and message files), the workflow journal, the plan (`manifest_version` and the compiler marker 2), the trace envelope (schema 3), the `.busfactory` bundle (format 2), the consent preview and the run manifest. A file from an older release is refused with one sentence that names it and says it can't be continued. It is never changed or deleted. A newer one still says it is newer, and session lists, run tables and bundle listings skip or mark an old entry instead of failing as a whole.
+
 ## [0.4.1] - 2026-12-24
 
 The depot pool gets better at using the machines it has: a node that only looks busy takes jobs again, a job can run on either architecture, and the pool says where its time, disk and memory go. Update the coordinator first, then the guard and runner images, then every client, and only then use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

@@ -55,7 +55,7 @@ fn events_normalised_with_a_clock_that_steps_back_still_ascend_319() {
 }
 
 #[test]
-fn the_recorded_fixture_traces_are_schema_2_with_ascending_v7_ids_319() {
+fn the_recorded_fixture_traces_are_schema_3_with_ascending_v7_ids_319() {
     let root =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/traces-284");
     let mut checked = 0;
@@ -67,7 +67,7 @@ fn the_recorded_fixture_traces_are_schema_2_with_ascending_v7_ids_319() {
         let mut last: Option<Uuid> = None;
         for line in text.lines() {
             let v: Value = serde_json::from_str(line).unwrap();
-            assert_eq!(v["schema_version"], 2, "{}", file.display());
+            assert_eq!(v["schema_version"], 3, "{}", file.display());
             assert!(v.get("sequence").is_none(), "{}", file.display());
             let id: Uuid = v["event_id"].as_str().unwrap().parse().unwrap();
             assert_eq!(id.get_version_num(), 7, "{}", file.display());

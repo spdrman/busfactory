@@ -168,7 +168,7 @@ fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
 
     let manifest = json!({
         "kind": "busfactory.run-manifest",
-        "manifest_version": 1,
+        "manifest_version": 2,
         "workflow": { "name": "review", "revision": { "value": "1.2.0" }, "plan_hash": "sha256:ab" },
         "busfactory": { "version": { "value": "0.2.1" } },
         "host": { "os": { "value": "linux" }, "arch": { "value": "x86_64" } },

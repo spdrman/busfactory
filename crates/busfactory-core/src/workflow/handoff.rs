@@ -61,8 +61,12 @@ pub struct Consent {
     pub at_unix: u64,
 }
 
+pub const HANDOFF_VERSION: u32 = 2;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferRecord {
+    #[serde(default)]
+    pub version: u32,
     pub kind: String,
     pub id: String,
     pub transfer: DriverTransfer,
@@ -86,6 +90,10 @@ pub enum HandoffError {
     WrongContext,
     #[error("this consent was already used")]
     Spent,
+    #[error("this consent record was written by an older release and can't be continued")]
+    Older,
+    #[error("this consent record was written by a newer release, this one reads up to version {HANDOFF_VERSION}")]
+    Newer,
     #[error("{0} is not what the user was shown")]
     Changed(String),
 }
@@ -166,6 +174,7 @@ pub fn preview(t: &DriverTransfer) -> Value {
     };
     json!({
         "kind": "busfactory.workflow.handoff.preview",
+        "version": HANDOFF_VERSION,
         "context": t.context,
         "items": t.items,
         "total_bytes": total,
@@ -214,6 +223,7 @@ pub fn record(
         (true, Decision::Declined { .. }) => State::Declined,
     };
     Ok(TransferRecord {
+        version: HANDOFF_VERSION,
         kind: "busfactory.workflow.handoff".into(),
         id: id.to_owned(),
         preview_sha256,
@@ -238,6 +248,11 @@ pub fn deliver(
     contents: Vec<(String, Vec<u8>)>,
     spent: &mut BTreeSet<String>,
 ) -> Result<Vec<(String, Vec<u8>)>, HandoffError> {
+    match a.version.cmp(&HANDOFF_VERSION) {
+        std::cmp::Ordering::Less => return Err(HandoffError::Older),
+        std::cmp::Ordering::Greater => return Err(HandoffError::Newer),
+        std::cmp::Ordering::Equal => {}
+    }
     match a.consent.state {
         State::Granted => {}
         State::NotNeeded if !needs_consent(&a.transfer.context) => {}

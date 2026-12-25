@@ -313,6 +313,7 @@ fn replay_compare_and_diagnostics_replies_are_clean_317() {
     fs::write(
         dir.join("run-manifest.json"),
         json!({
+            "manifest_version": 2,
             "execution": { "rerun_of": fact("run-0") },
             "workflow": { "name": fact("ship"), "revision": { "unknown": hostile("why") },
                           "plan_hash": { "not_applicable": hostile("none") } },

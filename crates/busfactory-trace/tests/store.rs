@@ -452,7 +452,7 @@ fn a_line_of_another_schema_version_is_not_read_as_an_event() {
         s.append(one(ev(0, EventKind::AttemptStarted))).unwrap();
     }
     let mut v = serde_json::to_value(ev(5, EventKind::AttemptCompleted)).unwrap();
-    v["schema_version"] = json!(3);
+    v["schema_version"] = json!(4);
     let mut f = fs::OpenOptions::new()
         .append(true)
         .open(dir.join("events.jsonl"))

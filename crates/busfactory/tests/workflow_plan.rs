@@ -219,6 +219,39 @@ fn workflow_diff_names_what_changed_between_two_revisions() {
 }
 
 #[test]
+fn a_saved_plan_from_an_older_release_is_refused_and_left_as_it_was_763() {
+    let home = xdg_temp();
+    let h = home.path();
+    install(
+        h,
+        "fixtures/workflows/graph/repo-review.toml",
+        "repo-review",
+    );
+    let mut plan = json_of(&busfactory(
+        h,
+        &["--json", "workflow", "plan", "repo-review", "--dry-run"],
+    ));
+    plan["manifest_version"] = 1.into();
+    plan["compiler"] = "busfactory-workflow-compiler/1".into();
+    let saved = h.join("old.plan.json");
+    fs::write(&saved, plan.to_string()).unwrap();
+    let before = fs::read(&saved).unwrap();
+    let out = command(h)
+        .args(["--json", "workflow", "diff"])
+        .arg(&saved)
+        .arg("repo-review")
+        .output()
+        .unwrap();
+    assert_ne!(out.status.code(), Some(0));
+    let said = format!(
+        "{} was written by an older release and can't be continued",
+        saved.display()
+    );
+    assert!(stderr(&out).contains(&said), "{}", stderr(&out));
+    assert_eq!(fs::read(&saved).unwrap(), before);
+}
+
+#[test]
 fn workflow_manifest_pins_the_input_by_hash_and_marks_what_is_unknown() {
     let home = xdg_temp();
     let h = home.path();

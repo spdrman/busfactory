@@ -11,7 +11,7 @@ use busfactory_core::agent::{self, def::model_str, def::to_json, Scope};
 use busfactory_core::config::Limits;
 use busfactory_core::live_tools::LiveTools;
 use busfactory_core::run::result::escape_markers;
-use busfactory_core::workflow::compile::{capability_problems, compile};
+use busfactory_core::workflow::compile::{capability_problems, compile, PLAN_VERSION};
 use busfactory_core::workflow::{self, Workflow};
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use rmcp::ErrorData;
@@ -40,7 +40,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "type": "object",
             "properties": {
                 "kind": { "const": "busfactory.workflow.plan" },
-                "manifest_version": { "const": 1 },
+                "manifest_version": { "const": PLAN_VERSION },
                 "compiler": text,
                 "workflow": object,
                 "entry": text,

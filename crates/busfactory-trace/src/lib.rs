@@ -42,7 +42,7 @@ use uuid::Uuid;
 
 /// The envelope version written by this build. A reader refuses a line with any other. Version 2
 /// dropped the integer `sequence` of version 1: events order by their uuid v7 `event_id` (#319).
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 /// Bumped whenever what reaches the store before redaction changes (fields dropped, rules added),
 /// so an old trace says which rules it was written under.
 pub const REDACTION_VERSION: u32 = 1;

@@ -6,6 +6,7 @@
 //! or the order a map happens to iterate in, so the same input gives the same bytes anywhere.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use indexmap::IndexMap;
 use serde_json::{json, Map, Value};
@@ -17,7 +18,26 @@ use super::{handoff, reads, Capability, Mode, Problem, Runtime, Workflow};
 use crate::agent::def::{model_str, to_json};
 use crate::agent::{AgentDef, Scope};
 use crate::ids::AgentName;
+use crate::persist::fs::version_refusal;
 use crate::Redactor;
+
+pub const PLAN_VERSION: u32 = 2;
+
+pub fn plan_refusal(plan: &Value, path: &Path) -> Option<String> {
+    let compiler = plan["compiler"]
+        .as_str()
+        .and_then(|c| c.rsplit('/').next())
+        .and_then(|n| n.parse::<u64>().ok())
+        .unwrap_or(0);
+    let version = plan["manifest_version"].as_u64().unwrap_or(0);
+    let current = u64::from(PLAN_VERSION);
+    let found = if version.min(compiler) < current {
+        version.min(compiler)
+    } else {
+        version.max(compiler)
+    };
+    version_refusal(path, found, current)
+}
 
 /// `sha256:<hex>` of `text` with CRLF line ends read as LF, so a checkout that converts line ends
 /// does not change a version.
@@ -649,8 +669,8 @@ pub fn compile(
     let plan_only = wf.plan_only();
     let mut plan = json!({
         "kind": "busfactory.workflow.plan",
-        "manifest_version": 1,
-        "compiler": "busfactory-workflow-compiler/1",
+        "manifest_version": PLAN_VERSION,
+        "compiler": format!("busfactory-workflow-compiler/{PLAN_VERSION}"),
         "workflow": {
             "name": wf.name,
             "revision": wf.revision,

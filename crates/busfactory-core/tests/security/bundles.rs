@@ -58,7 +58,7 @@ fn raw_entry(path: &[u8], kind: u8, data: &[u8], link: &str) -> Vec<u8> {
 fn manifest(workflows: &[&str]) -> Vec<u8> {
     let list: Vec<String> = workflows.iter().map(|w| format!("\"{w}\"")).collect();
     format!(
-        "format = 1\nname = \"kit\"\nworkflows = [{}]\n",
+        "format = 2\nname = \"kit\"\nworkflows = [{}]\n",
         list.join(", ")
     )
     .into_bytes()
@@ -267,7 +267,7 @@ fn names_outside_the_name_rule_are_refused() {
         entry(
             "manifest.toml",
             b'0',
-            b"format = 1\nname = \"Bad Kit\"\nworkflows = [\"review\"]\n",
+            b"format = 2\nname = \"Bad Kit\"\nworkflows = [\"review\"]\n",
         ),
         entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
     ]);
@@ -351,10 +351,18 @@ fn a_manifest_that_does_not_match_the_contents_is_refused() {
         entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
     ]);
     assert!(matches!(refused(&absent), BundleError::Manifest(_)));
+    let newer = tar(&[
+        entry(
+            "manifest.toml",
+            b'0',
+            b"format = 3\nname = \"kit\"\nworkflows = [\"review\"]\n",
+        ),
+        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+    ]);
+    assert!(matches!(refused(&newer), BundleError::Version(_)));
     for m in [
-        "format = 2\nname = \"kit\"\nworkflows = [\"review\"]\n",
         "name = \"kit\"\nworkflows = [\"review\"]\n",
-        "format = 1\nname = \"kit\"\nworkflows = [\"review\"]\nrun = \"rm -rf ~\"\n",
+        "format = 2\nname = \"kit\"\nworkflows = [\"review\"]\nrun = \"rm -rf ~\"\n",
         "not toml = =",
     ] {
         let bytes = tar(&[
@@ -483,7 +491,7 @@ fn text_a_redactor_would_change_is_refused_and_never_echoed() {
         format!("token {key}").as_bytes(),
     )));
     let m =
-        format!("format = 1\nname = \"kit\"\ndescription = \"{key}\"\nworkflows = [\"review\"]\n");
+        format!("format = 2\nname = \"kit\"\ndescription = \"{key}\"\nworkflows = [\"review\"]\n");
     assert!(matches!(
         refused(&tar(&[
             entry("manifest.toml", b'0', m.as_bytes()),
@@ -545,7 +553,7 @@ fn a_workflow_over_32_steps_or_that_does_not_parse_is_refused() {
 
 #[test]
 fn an_agent_file_that_does_not_parse_or_names_another_agent_is_refused() {
-    let m = b"format = 1\nname = \"kit\"\nworkflows = [\"review\"]\nagents = [\"helper\"]\n";
+    let m = b"format = 2\nname = \"kit\"\nworkflows = [\"review\"]\nagents = [\"helper\"]\n";
     let bad = tar(&[
         entry("manifest.toml", b'0', m),
         entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
@@ -696,7 +704,7 @@ fn install_into(
 }
 
 fn with_agent(name: &str, def: &str) -> Vec<u8> {
-    let m = format!("format = 1\nname = \"kit\"\nworkflows = [\"x\"]\nagents = [\"{name}\"]\n");
+    let m = format!("format = 2\nname = \"kit\"\nworkflows = [\"x\"]\nagents = [\"{name}\"]\n");
     let flow = format!("[[step]]\nagent = \"{name}\"\nprompt = \"{{{{input}}}}\"\n");
     tar(&[
         entry("manifest.toml", b'0', m.as_bytes()),
@@ -797,7 +805,7 @@ fn control_characters_in_bundled_text_are_refused_and_never_echoed() {
     }
     // Raw bytes too, in a README and the manifest's description.
     let _ = refused(&with(entry("README", b'0', b"hi \x1b[2J")));
-    let m = b"format = 1\nname = \"kit\"\ndescription = \"a\\u001b]0;t\\u0007\"\nworkflows = [\"review\"]\n";
+    let m = b"format = 2\nname = \"kit\"\ndescription = \"a\\u001b]0;t\\u0007\"\nworkflows = [\"review\"]\n";
     assert!(matches!(
         refused(&tar(&[
             entry("manifest.toml", b'0', m),
@@ -976,7 +984,7 @@ fn the_manifest_agents_list_has_to_match_the_agent_files() {
         entry("agents/helper.md", b'0', def.as_bytes()),
     ]);
     assert!(matches!(refused(&unlisted), BundleError::Manifest(_)));
-    let m = b"format = 1\nname = \"kit\"\nworkflows = [\"review\"]\nagents = [\"helper\"]\n";
+    let m = b"format = 2\nname = \"kit\"\nworkflows = [\"review\"]\nagents = [\"helper\"]\n";
     let absent = tar(&[
         entry("manifest.toml", b'0', m),
         entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
