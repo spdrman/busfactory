@@ -138,11 +138,13 @@ fn world(w: World) -> Script {
                     "Pending 1 second ago\n".into()
                 }
             }
-            ("higara", c) if c.contains("depot-proof-mars") && c.contains("service create") => {
+            ("higara", c)
+                if c.starts_with("docker service ps") && c.contains("depot-proof-mars") =>
+            {
                 if w.proof_ok {
-                    String::new()
+                    "Complete 1 second ago \n".into()
                 } else {
-                    return Err("task failed".into());
+                    "Failed 1 second ago \"task failed\"\n".into()
                 }
             }
             _ => String::new(),
@@ -189,7 +191,8 @@ async fn a_fresh_bus_joins_gets_a_guard_proves_itself_and_only_then_is_labelled(
         .find(|c| c.contains("service create") && c.contains("depot-proof-mars"))
         .unwrap();
     assert!(proof.contains("--mode replicated-job"), "{proof}");
-    assert!(proof.contains("--detach=false"), "{proof}");
+    assert!(proof.contains("--detach "), "{proof}");
+    assert!(!proof.contains("--detach=false"), "{proof}");
     assert!(
         proof.contains("--constraint node.hostname==mars"),
         "{proof}"
@@ -515,6 +518,49 @@ async fn issue_798_the_guard_is_created_detached_and_one_that_cannot_start_fails
                 .iter()
                 .any(|c| c.contains("docker service create --detach --name depot-guard-mars")),
             "{image:?}: {:?}",
+            shell.commands()
+        );
+    }
+}
+
+#[tokio::test]
+async fn issue_798_a_proof_passenger_that_cannot_start_is_waited_for_a_few_times_cleaned_up_and_shows_the_tasks_error(
+) {
+    for (answer, shown) in [
+        (
+            "Rejected 1 second ago \"failed to resolve reference: not found\"\n",
+            "failed to resolve reference",
+        ),
+        (
+            "Pending 3 seconds ago \"no suitable node (insufficient resources on 1 node)\"\n",
+            "no suitable node",
+        ),
+    ] {
+        let inner = world(World::default());
+        let shell = Script::new(move |host, command, input| {
+            if host == "higara"
+                && command.contains("depot-proof-mars")
+                && command.contains("service ps")
+            {
+                Ok(answer.to_owned())
+            } else {
+                (inner.answer)(host, command, input)
+            }
+        });
+        let failure = join(&shell, &spec()).await.unwrap_err();
+        assert_eq!(failure.step, "proof passenger", "{shown}");
+        assert!(failure.why.contains(shown), "{shown}: {}", failure.why);
+        assert!(
+            shell.ran("higara", "docker service rm depot-proof-mars"),
+            "{shown}"
+        );
+        assert!(!shell.ran("higara", "--label-add"), "{shown}");
+        assert!(
+            shell
+                .commands()
+                .iter()
+                .any(|c| c.contains("service create --detach --name depot-proof-mars")),
+            "{shown}: {:?}",
             shell.commands()
         );
     }
