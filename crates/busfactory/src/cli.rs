@@ -300,8 +300,8 @@ pub struct McpArgs {
     /// Ask the user to retype the route name before a create, an update or a run, when the
     /// client can be asked (elicit, the default), or never
     ///
-    /// A client that did not declare elicitation is never asked. `never` keeps the flags as the
-    /// only gate, for scripted use.
+    /// A client that did not declare elicitation is refused, and nothing is written or started.
+    /// `never` keeps the flags as the only gate, for scripted use.
     #[arg(long, value_enum, default_value_t = ConfirmMode::Elicit)]
     pub confirm: ConfirmMode,
     /// Serve Streamable HTTP on this loopback address instead of stdio (a non-loopback address

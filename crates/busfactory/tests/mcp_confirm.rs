@@ -29,6 +29,9 @@ fn args() -> Value {
 fn client(home: &Path, p: Protocol, elicitation: bool, extra: &[&str]) -> McpClient {
     fs::create_dir_all(home.join("proj/.busfactory")).unwrap();
     let mut flags = vec!["--allow", "write"];
+    if !extra.contains(&"--confirm") {
+        flags.extend(["--confirm", "elicit"]);
+    }
     flags.extend_from_slice(extra);
     let mut c = McpClient::spawn(mcp_command(home, &flags), p, home);
     if elicitation {
@@ -52,21 +55,64 @@ fn text(result: &Value) -> String {
 }
 
 #[test]
-fn a_client_without_elicitation_sees_no_confirmation() {
+fn a_client_that_cannot_show_a_form_is_refused_and_nothing_is_written() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
         let mut c = client(home.path(), p, false, &[]);
         let r = c.call("route_create", args()).expect("route_create");
-        assert!(!is_error(&r), "{p:?}: {r}");
         assert!(
-            r.get("resultType").is_none_or(|t| t == "complete"),
+            is_error(&r) && text(&r).contains("nothing was written or started"),
             "{p:?}: {r}"
         );
+        assert!(c.elicitations.is_empty(), "{p:?}");
+        assert!(!ship_file(home.path()).exists(), "{p:?}");
+    }
+}
+
+#[test]
+fn a_tool_that_asks_is_refused_when_its_target_cannot_be_found() {
+    for p in Protocol::BOTH {
+        let home = xdg_temp();
+        let mut c = client(home.path(), p, true, &["--allow", "run"]);
+        c.answer_elicitation = Some(Box::new(
+            |_| json!({ "action": "accept", "content": { "name": "ship", "max_cost_usd": 1.0 } }),
+        ));
+        for (tool, arguments) in [
+            (
+                "journey_resume",
+                json!({ "journey_id": "0194a1b2-0000-7000-8000-000000000000" }),
+            ),
+            ("journey_resume", json!({ "journey_id": "" })),
+            ("journey_resume", json!({ "journey_id": null })),
+            ("journey_resume", json!({ "journey_id": 7 })),
+            (
+                "journey_resume",
+                json!({ "shift_id": "0194a1b2-0000-7000-8000-000000000000" }),
+            ),
+            (
+                "route_run",
+                json!({ "name": "", "scope": "project", "input": "x" }),
+            ),
+            (
+                "route_run",
+                json!({ "name": 7, "scope": "project", "input": "x" }),
+            ),
+            ("route_run", json!({ "scope": "project", "input": "x" })),
+        ] {
+            let r = c.call(tool, arguments.clone()).unwrap();
+            assert!(
+                is_error(&r) && text(&r).contains("nothing was written or started"),
+                "{p:?} {tool} {arguments}: {r}"
+            );
+            assert!(
+                r.get("inputRequests").is_none(),
+                "{p:?} {tool} {arguments}: {r}"
+            );
+        }
         assert!(
             c.elicitations.is_empty(),
-            "{p:?}: a client that never declared elicitation was asked"
+            "{p:?}: a question was put for a call with no target"
         );
-        assert!(ship_file(home.path()).exists(), "{p:?}");
     }
 }
 

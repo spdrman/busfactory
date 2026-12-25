@@ -1,8 +1,10 @@
 //! The server's own question before a write or a run (E12, #107). When a client declared
 //! `elicitation` (form mode), `route_create`, `route_update`, `route_run` and `driver_run` ask the
 //! user to retype the route name (and, for a run, to accept a cost under the process cap)
-//! before anything is written or started. A client without the capability, and
-//! `--confirm never`, keep the epic's behaviour: the flags are the only gate.
+//! before anything is written or started. A client without the capability is refused, and so is a
+//! call whose target the question can't name (missing, empty, wrong type, unknown): a question that
+//! cannot be put is never read as a question that is not due. Only `--confirm never` leaves the
+//! flags as the only gate.
 //!
 //! Two shapes, one form:
 //!
@@ -132,9 +134,9 @@ impl Server {
         self
     }
 
-    /// The form to put in front of the user for this call, or `None` when no question is due:
-    /// confirmation is off, the tool is not one of the three, or it has no `name` to retype (the
-    /// tool will refuse that call on its own).
+    /// The form to put in front of the user for this call, or `None` when it can't be put: confirmation
+    /// is off, the tool asks nothing, or the target to retype is missing. `confirm` refuses the call in
+    /// the last case, so a `None` for a tool that asks is never a go-ahead.
     ///
     /// `name` is a string of exactly the route's length. rmcp's form schema has no `pattern`
     /// keyword, so the exact text is enforced here on the answer; the length bounds only stop a
@@ -240,7 +242,7 @@ impl Server {
         }
         if tool == "journey_resume" {
             // The run names no route in its arguments: the one its journal was planned from.
-            let id = args.get("shift_id")?.as_str()?.parse().ok()?;
+            let id = args.get("journey_id")?.as_str()?.parse().ok()?;
             let plan = self.runs.as_ref()?.plan_of(id)?;
             return plan["route"]["name"]
                 .as_str()
@@ -363,8 +365,8 @@ impl Server {
     /// The stop `call_tool` runs before `call`: `None` lets the call go on, `Some(response)` is
     /// the whole answer (`input_required`, or an `isError` result that says why).
     ///
-    /// A client that did not declare `elicitation` is never asked, and neither is a call to a
-    /// tool that is off (the `-32602` for that comes from `call`).
+    /// A client that did not declare `elicitation` is refused, and so is a call whose target the form
+    /// can't name. A call to a tool that is off is let through (the `-32602` for that comes from `call`).
     pub(crate) async fn confirm(
         &self,
         request: &CallToolRequestParams,
@@ -383,13 +385,37 @@ impl Server {
         {
             return None;
         }
-        let declared = context.client_capabilities().and_then(|c| c.elicitation);
-        if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
-            return None;
-        }
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
-        let form = self.confirmation_form(tool, &args)?;
         let started = Instant::now();
+        let declared = context.client_capabilities().and_then(|c| c.elicitation);
+        let can_ask = declared.is_some_and(|e| e.form.is_some() || e.url.is_none());
+        let form = self.confirmation_form(tool, &args);
+        let unasked = match (&form, can_ask) {
+            (_, false) => Some(
+                "this tool asks the user first and the client did not declare that it can show a form, so nothing was written or started (start the server with --confirm never to run without the question)",
+            ),
+            (None, true) => Some(
+                "the call names no target the confirmation can ask about (the argument is missing, empty, of the wrong type or names nothing this server knows), so nothing was written or started",
+            ),
+            (Some(_), true) => None,
+        };
+        if let Some(why) = unasked {
+            self.audit.record(
+                client,
+                addr,
+                "confirm/refused",
+                Some(tool),
+                None,
+                None,
+                &args,
+                false,
+                started.elapsed(),
+            );
+            return Some(CallToolResponse::from(CallToolResult::error(vec![
+                ContentBlock::text(why),
+            ])));
+        }
+        let form = form?;
         let stateless = context
             .protocol_version()
             .is_some_and(|v| !v.has_initialize());
