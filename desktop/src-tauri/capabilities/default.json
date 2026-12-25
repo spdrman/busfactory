@@ -12,7 +12,7 @@
     "allow-provider-probe",
     "allow-run-cancel",
     "allow-run-overview",
-    "allow-workflow-resume",
-    "allow-workflow-start"
+    "allow-route-resume",
+    "allow-route-start"
   ]
 }

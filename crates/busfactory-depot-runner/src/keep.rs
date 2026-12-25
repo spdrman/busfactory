@@ -4,7 +4,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use busfactory_depot_core::report::{KeepReport, KeepStart};
-use busfactory_depot_core::snapshot::{EntryKind, LuggageManifest};
+use busfactory_depot_core::luggage::{EntryKind, LuggageManifest};
 use serde::{Deserialize, Serialize};
 
 pub const STATE_FILE: &str = ".depot/manifest.json";
@@ -14,7 +14,7 @@ const MARKER_FILE: &str = ".depot/state.json";
 const REPAIR_DEPTH: usize = 3;
 
 pub struct Settings {
-    pub attempt: String,
+    pub trip: String,
     pub key: String,
     pub image: String,
     pub generation: u32,
@@ -24,11 +24,11 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn from_env(attempt: &str) -> Self {
+    pub fn from_env(trip: &str) -> Self {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
         let number = |name: &str| var(name).parse().unwrap_or(0);
         Self {
-            attempt: attempt.to_string(),
+            trip: trip.to_string(),
             key: var("DEPOT_KEEP_KEY"),
             image: var("DEPOT_KEEP_IMAGE"),
             generation: number("DEPOT_KEEP_GENERATION").max(1),
@@ -45,7 +45,7 @@ struct Marker {
     generation: u32,
     image: String,
     key: String,
-    attempt: String,
+    trip: String,
     strikes: u32,
 }
 
@@ -116,7 +116,7 @@ pub fn begin(work: &Path, settings: &Settings) -> Result<KeepReport, String> {
             generation,
             image: settings.image.clone(),
             key: settings.key.clone(),
-            attempt: settings.attempt.clone(),
+            trip: settings.trip.clone(),
             strikes,
         },
     )?;

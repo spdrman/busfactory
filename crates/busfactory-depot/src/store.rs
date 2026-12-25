@@ -1,12 +1,12 @@
-//! The coordinator's journal: jobs, attempts, events, retained output and staged snapshots, in one
+//! The coordinator's journal: passengers, trips, events, retained output and staged luggage, in one
 //! SQLite file (WAL, full sync, so an id that was returned survives a kill).
 
 use std::path::{Path, PathBuf};
 
-use busfactory_depot_core::api::{ArtifactInfo, CacheCopy, CacheKeyInfo};
+use busfactory_depot_core::api::{ParcelInfo, CacheCopy, CacheKeyInfo};
 use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream, Termination};
 use busfactory_depot_core::{
-    AttemptStatus, DepotError, ErrorCode, JobId, JobRequest, JobState, JobStatus,
+    TripStatus, DepotError, ErrorCode, TicketId, PassengerRequest, PassengerState, PassengerStatus,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -14,22 +14,22 @@ const BASELINE_VERSION: u32 = 100;
 
 const BASELINE: &[&str] = &["
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    CREATE TABLE jobs (
+    CREATE TABLE passengers (
         id TEXT PRIMARY KEY,
         principal TEXT NOT NULL,
         idempotency_key TEXT NOT NULL,
         request TEXT NOT NULL,
-        attempt_id TEXT NOT NULL,
+        trip_id TEXT NOT NULL,
         created_ms INTEGER NOT NULL,
         UNIQUE (principal, idempotency_key)
     );
-    CREATE TABLE attempts (
+    CREATE TABLE trips (
         id TEXT PRIMARY KEY,
-        job_id TEXT NOT NULL REFERENCES jobs (id),
+        ticket_id TEXT NOT NULL REFERENCES passengers (id),
         number INTEGER NOT NULL,
         state TEXT NOT NULL,
         reason TEXT,
-        worker_id TEXT,
+        bus_id TEXT,
         created_ms INTEGER NOT NULL,
         updated_ms INTEGER NOT NULL,
         started_ms INTEGER,
@@ -37,40 +37,40 @@ const BASELINE: &[&str] = &["
         outcome TEXT,
         confirmed INTEGER NOT NULL DEFAULT 0,
         logs_truncated INTEGER NOT NULL DEFAULT 0,
-        UNIQUE (job_id, number)
+        UNIQUE (ticket_id, number)
     );
     CREATE TABLE events (
         id TEXT PRIMARY KEY,
-        attempt_id TEXT NOT NULL,
+        trip_id TEXT NOT NULL,
         at_ms INTEGER NOT NULL,
         state TEXT NOT NULL,
         reason TEXT
     );
     CREATE TABLE logs (
-        attempt_id TEXT NOT NULL,
+        trip_id TEXT NOT NULL,
         seq INTEGER NOT NULL,
         stream TEXT NOT NULL,
         data TEXT NOT NULL,
         at_ms INTEGER NOT NULL,
-        PRIMARY KEY (attempt_id, seq)
+        PRIMARY KEY (trip_id, seq)
     );
-    CREATE TABLE snapshots (digest TEXT PRIMARY KEY, bytes INTEGER NOT NULL, created_ms INTEGER NOT NULL);
+    CREATE TABLE luggage (digest TEXT PRIMARY KEY, bytes INTEGER NOT NULL, created_ms INTEGER NOT NULL);
 ", "
-    ALTER TABLE attempts ADD COLUMN report TEXT;
-    ALTER TABLE attempts ADD COLUMN log_bytes INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE attempts ADD COLUMN purged INTEGER NOT NULL DEFAULT 0;
-    CREATE TABLE artifacts (
-        attempt_id TEXT NOT NULL,
+    ALTER TABLE trips ADD COLUMN report TEXT;
+    ALTER TABLE trips ADD COLUMN log_bytes INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE trips ADD COLUMN purged INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE parcels (
+        trip_id TEXT NOT NULL,
         id TEXT NOT NULL,
         name TEXT NOT NULL,
         size INTEGER NOT NULL,
         sha256 TEXT NOT NULL,
-        PRIMARY KEY (attempt_id, id)
+        PRIMARY KEY (trip_id, id)
     );
 ", "
-    ALTER TABLE attempts ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE trips ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
 ", "
-    CREATE TABLE nodes (
+    CREATE TABLE buses (
         id TEXT PRIMARY KEY,
         hostname TEXT NOT NULL,
         arch TEXT NOT NULL,
@@ -83,7 +83,7 @@ const BASELINE: &[&str] = &["
         gone INTEGER NOT NULL DEFAULT 0
     );
 ", "
-    ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
+    ALTER TABLE trips ADD COLUMN freed_bytes INTEGER;
 ", "
     CREATE TABLE audit (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -103,20 +103,20 @@ const BASELINE: &[&str] = &["
         at_ms INTEGER NOT NULL
     );
 ", "
-    ALTER TABLE attempts ADD COLUMN leftover_note TEXT;
+    ALTER TABLE trips ADD COLUMN leftover_note TEXT;
 ", "
-    ALTER TABLE attempts ADD COLUMN log_seq INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE trips ADD COLUMN log_seq INTEGER NOT NULL DEFAULT 0;
 ", "
-    ALTER TABLE attempts ADD COLUMN intent TEXT;
-    CREATE TABLE cooling (worker TEXT PRIMARY KEY, until_ms INTEGER NOT NULL);
+    ALTER TABLE trips ADD COLUMN intent TEXT;
+    CREATE TABLE cooling (bus TEXT PRIMARY KEY, until_ms INTEGER NOT NULL);
 ", "
-    ALTER TABLE attempts ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
-    ALTER TABLE attempts ADD COLUMN not_before_ms INTEGER;
-    ALTER TABLE attempts ADD COLUMN avoid_worker TEXT;
+    ALTER TABLE trips ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE trips ADD COLUMN not_before_ms INTEGER;
+    ALTER TABLE trips ADD COLUMN avoid_bus TEXT;
 ", "
     ALTER TABLE roster ADD COLUMN role TEXT;
 ", "
-    ALTER TABLE jobs ADD COLUMN cache_key TEXT;
+    ALTER TABLE passengers ADD COLUMN cache_key TEXT;
     CREATE TABLE cache_keys (
         principal TEXT NOT NULL,
         platform TEXT NOT NULL,
@@ -129,21 +129,21 @@ const BASELINE: &[&str] = &["
         last_used_ms INTEGER NOT NULL,
         PRIMARY KEY (principal, platform, key)
     );
-    CREATE TABLE cache_key_nodes (
+    CREATE TABLE cache_key_buses (
         principal TEXT NOT NULL,
         platform TEXT NOT NULL,
         key TEXT NOT NULL,
-        node TEXT NOT NULL,
+        bus TEXT NOT NULL,
         volume TEXT NOT NULL,
         bytes INTEGER,
         updated_ms INTEGER NOT NULL,
-        PRIMARY KEY (principal, platform, key, node),
+        PRIMARY KEY (principal, platform, key, bus),
         FOREIGN KEY (principal, platform, key) REFERENCES cache_keys (principal, platform, key) ON DELETE CASCADE
     );
 ", "
     ALTER TABLE cache_keys ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0;
 ", "
-    ALTER TABLE cache_key_nodes ADD COLUMN doomed INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE cache_key_buses ADD COLUMN doomed INTEGER NOT NULL DEFAULT 0;
 ", "
     ALTER TABLE cache_keys ADD COLUMN destroy_reason TEXT;
     ALTER TABLE cache_keys ADD COLUMN destroy_started_ms INTEGER;
@@ -156,23 +156,23 @@ const BASELINE: &[&str] = &["
         PRIMARY KEY (principal, platform, key)
     );
 ", "
-    CREATE TABLE cache_forgotten_nodes (
-        node TEXT PRIMARY KEY,
+    CREATE TABLE cache_forgotten_buses (
+        bus TEXT PRIMARY KEY,
         forgotten_ms INTEGER NOT NULL
     );
 "];
 
 const MIGRATIONS: &[&str] = &[];
 
-/// A job's current attempt joined to the job, in the order [`job_row`] reads.
-const SELECT_JOB: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
-    a.id, a.number, a.state, a.reason, a.worker_id, a.created_ms, a.updated_ms,
+/// A passenger's current trip joined to the passenger, in the order [`passenger_row`] reads.
+const SELECT_PASSENGER: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
+    a.id, a.number, a.state, a.reason, a.bus_id, a.created_ms, a.updated_ms,
     a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note
-    FROM jobs j JOIN attempts a ON a.id = j.attempt_id";
+    FROM passengers j JOIN trips a ON a.id = j.trip_id";
 
-/// A job and whether the backend has been seen to hold its current attempt.
+/// A passenger and whether the backend has been seen to hold its current trip.
 pub struct Record {
-    pub job: JobStatus,
+    pub passenger: PassengerStatus,
     pub confirmed: bool,
 }
 
@@ -223,7 +223,7 @@ impl Readers {
             None => open_reader(&self.path)?,
         };
         Ok(Reader {
-            pool: self,
+            fleet: self,
             db: Some(db),
         })
     }
@@ -241,7 +241,7 @@ impl Drop for Reader<'_> {
     fn drop(&mut self) {
         let Some(db) = self.db.take() else { return };
         let mut idle = self
-            .pool
+            .fleet
             .idle
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -251,7 +251,7 @@ impl Drop for Reader<'_> {
     }
 }
 
-pub fn open(path: &Path, pool: &str) -> Result<Connection, DepotError> {
+pub fn open(path: &Path, fleet: &str) -> Result<Connection, DepotError> {
     let mut db = Connection::open(path).map_err(internal)?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(internal)?;
@@ -298,19 +298,19 @@ pub fn open(path: &Path, pool: &str) -> Result<Connection, DepotError> {
         tx.commit().map_err(internal)?;
     }
     db.execute(
-        "INSERT OR IGNORE INTO meta (key, value) VALUES ('pool', ?1)",
-        [pool],
+        "INSERT OR IGNORE INTO meta (key, value) VALUES ('fleet', ?1)",
+        [fleet],
     )
     .map_err(internal)?;
     let owner: String = db
-        .query_row("SELECT value FROM meta WHERE key = 'pool'", [], |r| {
+        .query_row("SELECT value FROM meta WHERE key = 'fleet'", [], |r| {
             r.get(0)
         })
         .map_err(internal)?;
-    if owner != pool {
+    if owner != fleet {
         return Err(DepotError::new(
             ErrorCode::InvalidConfig,
-            format!("this state directory belongs to pool {owner:?}, not {pool:?}"),
+            format!("this state directory belongs to fleet {owner:?}, not {fleet:?}"),
         ));
     }
     Ok(db)
@@ -321,7 +321,7 @@ pub fn int(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
 
-fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
+fn passenger_row(r: &Row<'_>) -> rusqlite::Result<Record> {
     fn bad(e: impl std::error::Error + Send + Sync + 'static) -> rusqlite::Error {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
     }
@@ -330,8 +330,8 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
         r.get::<_, Option<i64>>(i)
             .map(|v| v.map(|v| u64::try_from(v).unwrap_or(0)))
     };
-    let state: JobState = r.get::<_, String>(6)?.parse().map_err(bad)?;
-    let request: JobRequest = serde_json::from_str(&r.get::<_, String>(2)?).map_err(bad)?;
+    let state: PassengerState = r.get::<_, String>(6)?.parse().map_err(bad)?;
+    let request: PassengerRequest = serde_json::from_str(&r.get::<_, String>(2)?).map_err(bad)?;
     let outcome = r
         .get::<_, Option<String>>(13)?
         .map(|o| serde_json::from_str(&o))
@@ -341,15 +341,15 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
         .get::<_, Option<String>>(15)?
         .and_then(|text| serde_json::from_str(&text).ok());
     Ok(Record {
-        job: JobStatus {
+        passenger: PassengerStatus {
             id: r.get::<_, String>(0)?.parse().map_err(bad)?,
             state,
             reason: r.get(7)?,
-            attempt: AttemptStatus {
+            trip: TripStatus {
                 id: r.get::<_, String>(4)?.parse().map_err(bad)?,
                 number: r.get(5)?,
                 state,
-                worker_id: r.get(8)?,
+                bus_id: r.get(8)?,
                 created_at_ms: ms(9)?,
                 started_at_ms: maybe_ms(11)?,
                 finished_at_ms: maybe_ms(12)?,
@@ -360,7 +360,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
                 leftover_note: r.get(17)?,
                 cache_start: report.as_ref().and_then(|r| r.keep).map(|k| k.start),
-                reserved_memory_bytes: Some(request.reservation().memory_bytes),
+                reserved_memory_bytes: Some(request.seat_reservation().memory_bytes),
             },
             request,
             principal: r.get(1)?,
@@ -373,25 +373,25 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
     })
 }
 
-pub fn job(db: &Connection, id: JobId) -> Result<Option<Record>, DepotError> {
+pub fn passenger(db: &Connection, id: TicketId) -> Result<Option<Record>, DepotError> {
     db.query_row(
-        &format!("{SELECT_JOB} WHERE j.id = ?1"),
+        &format!("{SELECT_PASSENGER} WHERE j.id = ?1"),
         [id.to_string()],
-        job_row,
+        passenger_row,
     )
     .optional()
     .map_err(internal)
 }
 
-pub fn job_by_key(
+pub fn passenger_by_key(
     db: &Connection,
     principal: &str,
     key: &str,
 ) -> Result<Option<Record>, DepotError> {
     db.query_row(
-        &format!("{SELECT_JOB} WHERE j.principal = ?1 AND j.idempotency_key = ?2"),
+        &format!("{SELECT_PASSENGER} WHERE j.principal = ?1 AND j.idempotency_key = ?2"),
         [principal, key],
-        job_row,
+        passenger_row,
     )
     .optional()
     .map_err(internal)
@@ -403,13 +403,13 @@ pub fn list(
     principal: Option<&str>,
     query: &busfactory_depot_core::api::ListQuery,
     limit: u32,
-) -> Result<Vec<JobStatus>, DepotError> {
+) -> Result<Vec<PassengerStatus>, DepotError> {
     let sql = format!(
-        "{SELECT_JOB}
+        "{SELECT_PASSENGER}
          WHERE (?1 IS NULL OR j.principal = ?1)
            AND (?2 IS NULL OR a.state = ?2)
            AND (?3 IS NULL OR json_extract(j.request, '$.project') = ?3)
-           AND (?4 IS NULL OR json_extract(j.request, '$.agent') = ?4)
+           AND (?4 IS NULL OR json_extract(j.request, '$.driver') = ?4)
            AND (?5 IS NULL OR j.id < ?5)
          ORDER BY j.id DESC LIMIT ?6"
     );
@@ -418,34 +418,34 @@ pub fn list(
         .query_map(
             params![
                 principal,
-                query.state.map(JobState::as_str),
+                query.state.map(PassengerState::as_str),
                 query.project,
-                query.agent,
+                query.driver,
                 query.cursor.map(|c| c.to_string()),
                 limit,
             ],
-            job_row,
+            passenger_row,
         )
         .map_err(internal)?;
-    rows.map(|r| r.map(|r| r.job))
+    rows.map(|r| r.map(|r| r.passenger))
         .collect::<Result<_, _>>()
         .map_err(internal)
 }
 
-/// Current attempts in any of `states`, oldest attempt first: the dispatch order. One marked `gone`
-/// (unknown, and the pool holds nothing of it any more) is left out: there is nothing to follow and
+/// Current trips in any of `states`, oldest trip first: the dispatch order. One marked `gone`
+/// (unknown, and the fleet holds nothing of it any more) is left out: there is nothing to follow and
 /// it takes no slot.
-pub fn in_states(db: &Connection, states: &[JobState]) -> Result<Vec<Record>, DepotError> {
+pub fn in_states(db: &Connection, states: &[PassengerState]) -> Result<Vec<Record>, DepotError> {
     let marks = vec!["?"; states.len()].join(",");
     let mut statement = db
         .prepare(&format!(
-            "{SELECT_JOB} WHERE a.state IN ({marks}) AND a.gone = 0 ORDER BY a.id"
+            "{SELECT_PASSENGER} WHERE a.state IN ({marks}) AND a.gone = 0 ORDER BY a.id"
         ))
         .map_err(internal)?;
     let rows = statement
         .query_map(
             rusqlite::params_from_iter(states.iter().map(|s| s.as_str())),
-            job_row,
+            passenger_row,
         )
         .map_err(internal)?;
     rows.collect::<Result<_, _>>().map_err(internal)
@@ -454,17 +454,17 @@ pub fn in_states(db: &Connection, states: &[JobState]) -> Result<Vec<Record>, De
 pub fn logs(
     db: &Connection,
     dir: &Path,
-    attempt: &str,
+    trip: &str,
     cursor: u64,
     max_bytes: usize,
 ) -> Result<(Vec<LogChunk>, u64, bool), DepotError> {
     let mut statement = db
         .prepare(
-            "SELECT seq, stream, data, at_ms FROM logs WHERE attempt_id = ?1 AND seq > ?2 ORDER BY seq",
+            "SELECT seq, stream, data, at_ms FROM logs WHERE trip_id = ?1 AND seq > ?2 ORDER BY seq",
         )
         .map_err(internal)?;
     let rows = statement
-        .query_map(params![attempt, int(cursor)], |r| {
+        .query_map(params![trip, int(cursor)], |r| {
             Ok(LogChunk {
                 seq: u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0),
                 stream: if r.get::<_, String>(1)? == "stderr" {
@@ -479,9 +479,9 @@ pub fn logs(
         .map_err(internal)?;
     let mut all = rows.collect::<Result<Vec<_>, _>>().map_err(internal)?;
     let from = all.last().map_or(cursor, |c| c.seq);
-    let acknowledged = acknowledged_log(db, attempt)?;
+    let acknowledged = acknowledged_log(db, trip)?;
     all.extend(
-        read_log_file(dir, attempt)
+        read_log_file(dir, trip)
             .into_iter()
             .filter(|c| c.seq > from && c.seq <= acknowledged),
     );
@@ -496,20 +496,20 @@ pub fn logs(
     }
     let truncated = db
         .query_row(
-            "SELECT logs_truncated FROM attempts WHERE id = ?1",
-            [attempt],
+            "SELECT logs_truncated FROM trips WHERE id = ?1",
+            [trip],
             |r| r.get(0),
         )
         .map_err(internal)?;
-    Ok((page, last_log(db, attempt)?, truncated))
+    Ok((page, last_log(db, trip)?, truncated))
 }
 
-fn log_file(dir: &Path, attempt: &str) -> PathBuf {
-    dir.join("logs").join(format!("{attempt}.jsonl"))
+fn log_file(dir: &Path, trip: &str) -> PathBuf {
+    dir.join("logs").join(format!("{trip}.jsonl"))
 }
 
-fn read_log_file(dir: &Path, attempt: &str) -> Vec<LogChunk> {
-    let Ok(text) = std::fs::read_to_string(log_file(dir, attempt)) else {
+fn read_log_file(dir: &Path, trip: &str) -> Vec<LogChunk> {
+    let Ok(text) = std::fs::read_to_string(log_file(dir, trip)) else {
         return Vec::new();
     };
     let mut last = 0;
@@ -528,18 +528,18 @@ fn read_log_file(dir: &Path, attempt: &str) -> Vec<LogChunk> {
 
 pub fn clamp_logs(db: &Connection, dir: &Path) -> Result<(), DepotError> {
     let rows: Vec<(String, i64)> = db
-        .prepare("SELECT id, log_seq FROM attempts WHERE purged = 0 AND log_seq > 0")
+        .prepare("SELECT id, log_seq FROM trips WHERE purged = 0 AND log_seq > 0")
         .map_err(internal)?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(internal)?
         .collect::<Result<_, _>>()
         .map_err(internal)?;
-    for (attempt, seq) in rows {
-        let intact = repair_log_file(dir, &attempt);
+    for (trip, seq) in rows {
+        let intact = repair_log_file(dir, &trip);
         if intact < u64::try_from(seq).unwrap_or(0) {
             db.execute(
-                "UPDATE attempts SET log_seq = ?2 WHERE id = ?1",
-                params![attempt, int(intact)],
+                "UPDATE trips SET log_seq = ?2 WHERE id = ?1",
+                params![trip, int(intact)],
             )
             .map_err(internal)?;
         }
@@ -547,8 +547,8 @@ pub fn clamp_logs(db: &Connection, dir: &Path) -> Result<(), DepotError> {
     Ok(())
 }
 
-fn repair_log_file(dir: &Path, attempt: &str) -> u64 {
-    let file = log_file(dir, attempt);
+fn repair_log_file(dir: &Path, trip: &str) -> u64 {
+    let file = log_file(dir, trip);
     let Ok(bytes) = std::fs::read(&file) else {
         return 0;
     };
@@ -574,18 +574,18 @@ fn repair_log_file(dir: &Path, attempt: &str) -> u64 {
     last
 }
 
-pub fn remove_log_file(dir: &Path, attempt: &str) -> std::io::Result<bool> {
-    match std::fs::remove_file(log_file(dir, attempt)) {
+pub fn remove_log_file(dir: &Path, trip: &str) -> std::io::Result<bool> {
+    match std::fs::remove_file(log_file(dir, trip)) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
 }
 
-fn acknowledged_log(db: &Connection, attempt: &str) -> Result<u64, DepotError> {
+fn acknowledged_log(db: &Connection, trip: &str) -> Result<u64, DepotError> {
     db.query_row(
-        "SELECT log_seq FROM attempts WHERE id = ?1",
-        [attempt],
+        "SELECT log_seq FROM trips WHERE id = ?1",
+        [trip],
         |r| r.get::<_, i64>(0),
     )
     .map(|v| u64::try_from(v).unwrap_or(0))
@@ -595,22 +595,22 @@ fn acknowledged_log(db: &Connection, attempt: &str) -> Result<u64, DepotError> {
     })
 }
 
-pub fn entered_ms(db: &Connection, attempt: &str, state: JobState) -> Result<Option<u64>, DepotError> {
+pub fn entered_ms(db: &Connection, trip: &str, state: PassengerState) -> Result<Option<u64>, DepotError> {
     db.query_row(
-        "SELECT MAX(at_ms) FROM events WHERE attempt_id = ?1 AND state = ?2",
-        params![attempt, state.as_str()],
+        "SELECT MAX(at_ms) FROM events WHERE trip_id = ?1 AND state = ?2",
+        params![trip, state.as_str()],
         |r| r.get::<_, Option<i64>>(0),
     )
     .map(|v| v.map(|v| u64::try_from(v).unwrap_or(0)))
     .map_err(internal)
 }
 
-pub fn last_log(db: &Connection, attempt: &str) -> Result<u64, DepotError> {
-    let kept = acknowledged_log(db, attempt)?;
+pub fn last_log(db: &Connection, trip: &str) -> Result<u64, DepotError> {
+    let kept = acknowledged_log(db, trip)?;
     let legacy = db
         .query_row(
-            "SELECT COALESCE(MAX(seq), 0) FROM logs WHERE attempt_id = ?1",
-            [attempt],
+            "SELECT COALESCE(MAX(seq), 0) FROM logs WHERE trip_id = ?1",
+            [trip],
             |r| r.get::<_, i64>(0),
         )
         .map(|v| u64::try_from(v).unwrap_or(0))
@@ -621,11 +621,11 @@ pub fn last_log(db: &Connection, attempt: &str) -> Result<u64, DepotError> {
 pub fn add_log(
     db: &Connection,
     dir: &Path,
-    attempt: &str,
+    trip: &str,
     chunk: &LogChunk,
 ) -> Result<(), DepotError> {
-    let file = log_file(dir, attempt);
-    let io = |e: std::io::Error| DepotError::new(ErrorCode::Internal, format!("job output: {e}"));
+    let file = log_file(dir, trip);
+    let io = |e: std::io::Error| DepotError::new(ErrorCode::Internal, format!("passenger output: {e}"));
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
@@ -638,81 +638,81 @@ pub fn add_log(
         .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()))
         .map_err(io)?;
     db.execute(
-        "UPDATE attempts SET log_seq = MAX(log_seq, ?2) WHERE id = ?1",
-        params![attempt, int(chunk.seq)],
+        "UPDATE trips SET log_seq = MAX(log_seq, ?2) WHERE id = ?1",
+        params![trip, int(chunk.seq)],
     )
     .map_err(internal)?;
     Ok(())
 }
 
-pub fn note_reason(db: &Connection, attempt: &str, reason: &str) -> Result<(), DepotError> {
+pub fn note_reason(db: &Connection, trip: &str, reason: &str) -> Result<(), DepotError> {
     db.execute(
-        "UPDATE attempts SET reason = ?2 WHERE id = ?1 AND state = 'cancel_requested' AND reason IS NOT ?2",
-        params![attempt, reason],
+        "UPDATE trips SET reason = ?2 WHERE id = ?1 AND state = 'cancel_requested' AND reason IS NOT ?2",
+        params![trip, reason],
     )
     .map(drop)
     .map_err(internal)
 }
 
-pub fn note_leftover(db: &Connection, attempt: &str, reason: &str) -> Result<bool, DepotError> {
+pub fn note_leftover(db: &Connection, trip: &str, reason: &str) -> Result<bool, DepotError> {
     db.execute(
-        "UPDATE attempts SET reason = CASE WHEN reason IS NULL THEN ?2 ELSE reason || '; ' || ?2 END
+        "UPDATE trips SET reason = CASE WHEN reason IS NULL THEN ?2 ELSE reason || '; ' || ?2 END
          WHERE id = ?1 AND finished_ms IS NOT NULL AND instr(COALESCE(reason, ''), ?3) = 0",
-        params![attempt, reason, crate::removal::STAMP],
+        params![trip, reason, crate::removal::STAMP],
     )
     .map(|rows| rows > 0)
     .map_err(internal)
 }
 
-pub fn clear_leftover(db: &Connection, attempt: &str) -> Result<bool, DepotError> {
+pub fn clear_leftover(db: &Connection, trip: &str) -> Result<bool, DepotError> {
     db.execute(
-        "UPDATE attempts SET reason = CASE
+        "UPDATE trips SET reason = CASE
              WHEN instr(reason, '; ' || ?2) > 0 THEN substr(reason, 1, instr(reason, '; ' || ?2) - 1)
              ELSE NULL END
          WHERE id = ?1 AND instr(COALESCE(reason, ''), ?2) > 0",
-        params![attempt, crate::removal::STAMP],
+        params![trip, crate::removal::STAMP],
     )
     .map(|rows| rows > 0)
     .map_err(internal)
 }
 
-pub fn set_freed(db: &Connection, attempt: &str, bytes: u64) -> Result<(), DepotError> {
+pub fn set_freed(db: &Connection, trip: &str, bytes: u64) -> Result<(), DepotError> {
     db.execute(
-        "UPDATE attempts SET freed_bytes = ?2 WHERE id = ?1",
-        params![attempt, int(bytes)],
+        "UPDATE trips SET freed_bytes = ?2 WHERE id = ?1",
+        params![trip, int(bytes)],
     )
     .map(drop)
     .map_err(internal)
 }
 
-pub fn intent(db: &Connection, attempt: &str) -> Result<Option<String>, DepotError> {
-    db.query_row("SELECT intent FROM attempts WHERE id = ?1", [attempt], |r| r.get(0))
+pub fn intent(db: &Connection, trip: &str) -> Result<Option<String>, DepotError> {
+    db.query_row("SELECT intent FROM trips WHERE id = ?1", [trip], |r| r.get(0))
         .map_err(internal)
 }
 
-pub fn keep_intent(db: &Connection, attempt: &str, intent: &str) -> Result<(), DepotError> {
+pub fn keep_intent(db: &Connection, trip: &str, intent: &str) -> Result<(), DepotError> {
     db.execute(
-        "UPDATE attempts SET intent = COALESCE(intent, ?2) WHERE id = ?1",
-        params![attempt, intent],
+        "UPDATE trips SET intent = COALESCE(intent, ?2) WHERE id = ?1",
+        params![trip, intent],
     )
     .map(drop)
     .map_err(internal)
 }
 
-pub fn note_doubtful(db: &Connection, attempt: &str, nodes: &[String]) -> Result<(), DepotError> {
+pub fn note_doubtful(db: &Connection, trip: &str, buses: &[String]) -> Result<(), DepotError> {
     db.execute(
-        "UPDATE attempts SET intent = intent || '|doubtful:' || ?2
+        "UPDATE trips SET intent = intent || '|doubtful:' || ?2
          WHERE id = ?1 AND intent IS NOT NULL AND instr(intent, '|') = 0",
-        params![attempt, nodes.join(",")],
+        params![trip, buses.join(",")],
     )
     .map(drop)
     .map_err(internal)
 }
 
-pub fn doubtful_removals(db: &Connection) -> Result<Vec<(JobId, u32, Vec<String>)>, DepotError> {
+pub fn doubtful_removals(db: &Connection) -> Result<Vec<(TicketId, u32, Vec<String>)>, DepotError> {
     let mut statement = db
         .prepare(
-            "SELECT job_id, number, substr(intent, instr(intent, '|doubtful:') + 10) FROM attempts
+            "SELECT ticket_id, number, substr(intent, instr(intent, '|doubtful:') + 10) FROM trips
              WHERE finished_ms IS NULL AND instr(intent, '|doubtful:') > 0",
         )
         .map_err(internal)?;
@@ -720,30 +720,30 @@ pub fn doubtful_removals(db: &Connection) -> Result<Vec<(JobId, u32, Vec<String>
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, String>(2)?)))
         .map_err(internal)?;
     rows.map(|row| {
-        let (job, number, nodes) = row.map_err(internal)?;
-        Ok((job.parse()?, number, nodes.split(',').map(str::to_string).collect()))
+        let (passenger, number, buses) = row.map_err(internal)?;
+        Ok((passenger.parse()?, number, buses.split(',').map(str::to_string).collect()))
     })
     .collect()
 }
 
-pub fn note_cache_node(
+pub fn note_cache_bus(
     db: &Connection,
     principal: &str,
     platform: &str,
     key: &str,
-    node: &str,
+    bus: &str,
     volume: &str,
     now_ms: u64,
 ) -> Result<(), DepotError> {
     db.execute(
-        "INSERT INTO cache_key_nodes (principal, platform, key, node, volume, updated_ms)
+        "INSERT INTO cache_key_buses (principal, platform, key, bus, volume, updated_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (principal, platform, key, node) DO UPDATE SET
+         ON CONFLICT (principal, platform, key, bus) DO UPDATE SET
             volume = excluded.volume, updated_ms = excluded.updated_ms, doomed = 0",
-        params![principal, platform, key, node, volume, int(now_ms)],
+        params![principal, platform, key, bus, volume, int(now_ms)],
     )
     .map_err(internal)?;
-    db.execute("DELETE FROM cache_forgotten_nodes WHERE node = ?1", [node])
+    db.execute("DELETE FROM cache_forgotten_buses WHERE bus = ?1", [bus])
         .map_err(internal)?;
     db.execute(
         "UPDATE cache_keys SET last_used_ms = ?4 WHERE principal = ?1 AND platform = ?2 AND key = ?3",
@@ -751,9 +751,9 @@ pub fn note_cache_node(
     )
     .map_err(internal)?;
     db.execute(
-        "UPDATE cache_key_nodes SET doomed = 1
-         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node != ?4",
-        params![principal, platform, key, node],
+        "UPDATE cache_key_buses SET doomed = 1
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND bus != ?4",
+        params![principal, platform, key, bus],
     )
     .map(drop)
     .map_err(internal)
@@ -764,13 +764,13 @@ pub fn note_cache_bytes(
     principal: &str,
     platform: &str,
     key: &str,
-    node: &str,
+    bus: &str,
     bytes: u64,
 ) -> Result<(), DepotError> {
     db.execute(
-        "UPDATE cache_key_nodes SET bytes = ?5
-         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node = ?4",
-        params![principal, platform, key, node, int(bytes)],
+        "UPDATE cache_key_buses SET bytes = ?5
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND bus = ?4",
+        params![principal, platform, key, bus, int(bytes)],
     )
     .map(drop)
     .map_err(internal)
@@ -803,15 +803,15 @@ pub fn cache_overview(db: &Connection) -> Result<Vec<CacheKeyInfo>, DepotError> 
         .map_err(internal)?;
     let mut statement = db
         .prepare(
-            "SELECT node, volume, bytes, doomed, updated_ms FROM cache_key_nodes
-             WHERE principal = ?1 AND platform = ?2 AND key = ?3 ORDER BY updated_ms, node",
+            "SELECT bus, volume, bytes, doomed, updated_ms FROM cache_key_buses
+             WHERE principal = ?1 AND platform = ?2 AND key = ?3 ORDER BY updated_ms, bus",
         )
         .map_err(internal)?;
     for key in &mut keys {
         key.copies = statement
             .query_map(params![key.principal, key.platform, key.key], |r| {
                 Ok(CacheCopy {
-                    node: r.get(0)?,
+                    bus: r.get(0)?,
                     volume: r.get(1)?,
                     bytes: r.get::<_, Option<i64>>(2)?.unwrap_or(0).max(0) as u64,
                     doomed: r.get(3)?,
@@ -910,39 +910,39 @@ pub fn check_key_may_run(db: &Connection, principal: &str, platform: &str, key: 
     }
 }
 
-pub fn forget_node_copies(db: &Connection, node: &str) -> Result<Vec<(String, String)>, DepotError> {
+pub fn forget_bus_copies(db: &Connection, bus: &str) -> Result<Vec<(String, String)>, DepotError> {
     let gone: Vec<(String, String)> = db
-        .prepare("SELECT key, volume FROM cache_key_nodes WHERE node = ?1")
+        .prepare("SELECT key, volume FROM cache_key_buses WHERE bus = ?1")
         .map_err(internal)?
-        .query_map([node], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map([bus], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(internal)?
         .collect::<Result<_, _>>()
         .map_err(internal)?;
-    db.execute("DELETE FROM cache_key_nodes WHERE node = ?1", [node]).map_err(internal)?;
+    db.execute("DELETE FROM cache_key_buses WHERE bus = ?1", [bus]).map_err(internal)?;
     Ok(gone)
 }
 
-pub fn mark_nodes_forgotten(db: &Connection, nodes: &[String], now_ms: u64) -> Result<(), DepotError> {
-    for node in nodes {
+pub fn mark_buses_forgotten(db: &Connection, buses: &[String], now_ms: u64) -> Result<(), DepotError> {
+    for bus in buses {
         db.execute(
-            "INSERT OR REPLACE INTO cache_forgotten_nodes (node, forgotten_ms) VALUES (?1, ?2)",
-            params![node, int(now_ms)],
+            "INSERT OR REPLACE INTO cache_forgotten_buses (bus, forgotten_ms) VALUES (?1, ?2)",
+            params![bus, int(now_ms)],
         )
         .map_err(internal)?;
     }
     Ok(())
 }
 
-pub fn unforget_nodes(db: &Connection, nodes: &[String]) -> Result<(), DepotError> {
-    for node in nodes {
-        db.execute("DELETE FROM cache_forgotten_nodes WHERE node = ?1", [node])
+pub fn unforget_buses(db: &Connection, buses: &[String]) -> Result<(), DepotError> {
+    for bus in buses {
+        db.execute("DELETE FROM cache_forgotten_buses WHERE bus = ?1", [bus])
             .map_err(internal)?;
     }
     Ok(())
 }
 
-pub fn forgotten_nodes(db: &Connection) -> Result<std::collections::HashSet<String>, DepotError> {
-    db.prepare("SELECT node FROM cache_forgotten_nodes")
+pub fn forgotten_buses(db: &Connection) -> Result<std::collections::HashSet<String>, DepotError> {
+    db.prepare("SELECT bus FROM cache_forgotten_buses")
         .map_err(internal)?
         .query_map([], |r| r.get(0))
         .map_err(internal)?
@@ -955,11 +955,11 @@ pub fn forget_cache_copy(
     principal: &str,
     platform: &str,
     key: &str,
-    node: &str,
+    bus: &str,
 ) -> Result<(), DepotError> {
     db.execute(
-        "DELETE FROM cache_key_nodes WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node = ?4",
-        params![principal, platform, key, node],
+        "DELETE FROM cache_key_buses WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND bus = ?4",
+        params![principal, platform, key, bus],
     )
     .map(drop)
     .map_err(internal)
@@ -981,7 +981,7 @@ pub fn cache_holder(
     key: &str,
 ) -> Result<Option<String>, DepotError> {
     db.query_row(
-        "SELECT node FROM cache_key_nodes
+        "SELECT bus FROM cache_key_buses
          WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND doomed = 0
          ORDER BY updated_ms DESC LIMIT 1",
         params![principal, platform, key],
@@ -993,16 +993,16 @@ pub fn cache_holder(
 
 pub fn settle_cache_key(
     db: &Connection,
-    attempt: &str,
-    next: JobState,
+    trip: &str,
+    next: PassengerState,
     oomed: bool,
 ) -> Result<(), DepotError> {
     let found: Option<(String, String, String, bool, bool)> = db
         .query_row(
             "SELECT j.principal, j.cache_key, j.request, a.started_ms IS NOT NULL, a.report IS NOT NULL
-             FROM attempts a JOIN jobs j ON j.id = a.job_id
+             FROM trips a JOIN passengers j ON j.id = a.ticket_id
              WHERE a.id = ?1 AND j.cache_key IS NOT NULL",
-            [attempt],
+            [trip],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()
@@ -1012,12 +1012,12 @@ pub fn settle_cache_key(
     };
     let dirty = oomed
         || match next {
-            JobState::TimedOut | JobState::Cancelled => ran,
-            JobState::InfrastructureFailed | JobState::OutcomeUnknown => true,
-            JobState::Succeeded | JobState::Failed => !reported,
+            PassengerState::TimedOut | PassengerState::Cancelled => ran,
+            PassengerState::InfrastructureFailed | PassengerState::OutcomeUnknown => true,
+            PassengerState::Succeeded | PassengerState::Failed => !reported,
             _ => return Ok(()),
         };
-    let request: JobRequest = serde_json::from_str(&request).map_err(internal)?;
+    let request: PassengerRequest = serde_json::from_str(&request).map_err(internal)?;
     let arch = request.platform.arch.as_str();
     let sql = if dirty {
         "UPDATE cache_keys SET state = 'dirty', strikes = strikes + 1
@@ -1063,11 +1063,11 @@ pub fn note_generation(
     .map_err(internal)
 }
 
-pub fn set_cooling(db: &Connection, worker: &str, until_ms: u64) -> Result<(), DepotError> {
+pub fn set_cooling(db: &Connection, bus: &str, until_ms: u64) -> Result<(), DepotError> {
     db.execute(
-        "INSERT INTO cooling (worker, until_ms) VALUES (?1, ?2)
-         ON CONFLICT (worker) DO UPDATE SET until_ms = excluded.until_ms",
-        params![worker, int(until_ms)],
+        "INSERT INTO cooling (bus, until_ms) VALUES (?1, ?2)
+         ON CONFLICT (bus) DO UPDATE SET until_ms = excluded.until_ms",
+        params![bus, int(until_ms)],
     )
     .map(drop)
     .map_err(internal)
@@ -1075,33 +1075,33 @@ pub fn set_cooling(db: &Connection, worker: &str, until_ms: u64) -> Result<(), D
 
 pub fn cooling(db: &Connection, now_ms: u64) -> Result<std::collections::HashMap<String, u64>, DepotError> {
     let mut statement = db
-        .prepare("SELECT worker, until_ms FROM cooling WHERE until_ms > ?1")
+        .prepare("SELECT bus, until_ms FROM cooling WHERE until_ms > ?1")
         .map_err(internal)?;
     let rows = statement
         .query_map([int(now_ms)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
         .map_err(internal)?;
-    rows.map(|row| row.map(|(worker, until)| (worker, until.max(0) as u64)).map_err(internal))
+    rows.map(|row| row.map(|(bus, until)| (bus, until.max(0) as u64)).map_err(internal))
         .collect()
 }
 
-pub fn set_leftover(db: &Connection, attempt: &str, note: Option<&str>) -> Result<(), DepotError> {
-    db.execute("UPDATE attempts SET leftover_note = ?2 WHERE id = ?1", params![attempt, note])
+pub fn set_leftover(db: &Connection, trip: &str, note: Option<&str>) -> Result<(), DepotError> {
+    db.execute("UPDATE trips SET leftover_note = ?2 WHERE id = ?1", params![trip, note])
         .map(drop)
         .map_err(internal)
 }
 
 pub fn leftover_notes(db: &Connection) -> Result<Vec<(String, String)>, DepotError> {
     let mut statement = db
-        .prepare("SELECT id, leftover_note FROM attempts WHERE leftover_note IS NOT NULL")
+        .prepare("SELECT id, leftover_note FROM trips WHERE leftover_note IS NOT NULL")
         .map_err(internal)?;
     let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
     rows.collect::<Result<_, _>>().map_err(internal)
 }
 
-pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, DepotError> {
+pub fn report(db: &Connection, trip: &str) -> Result<Option<FinalReport>, DepotError> {
     db.query_row(
-        "SELECT report FROM attempts WHERE id = ?1",
-        [attempt],
+        "SELECT report FROM trips WHERE id = ?1",
+        [trip],
         |r| r.get::<_, Option<String>>(0),
     )
     .map_err(internal)?
@@ -1109,10 +1109,10 @@ pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, Dep
     .transpose()
 }
 
-pub(crate) fn set_request(db: &Connection, job: JobId, request: &JobRequest) -> Result<(), DepotError> {
+pub(crate) fn set_request(db: &Connection, passenger: TicketId, request: &PassengerRequest) -> Result<(), DepotError> {
     db.execute(
-        "UPDATE jobs SET request = ?2 WHERE id = ?1",
-        params![job.to_string(), serde_json::to_string(request).map_err(internal)?],
+        "UPDATE passengers SET request = ?2 WHERE id = ?1",
+        params![passenger.to_string(), serde_json::to_string(request).map_err(internal)?],
     )
     .map(drop)
     .map_err(internal)
@@ -1135,13 +1135,13 @@ pub(crate) fn measured_peak(report: &FinalReport) -> Option<u64> {
 pub fn recent_peaks(
     db: &Connection,
     principal: &str,
-    like: &JobRequest,
+    like: &PassengerRequest,
     limit: usize,
 ) -> Result<(Vec<u64>, Vec<u32>), DepotError> {
-    let like_keys: Vec<String> = like.arms().iter().map(JobRequest::similarity_key).collect();
+    let like_keys: Vec<String> = like.arms().iter().map(PassengerRequest::similarity_key).collect();
     let mut statement = db
         .prepare(
-            "SELECT j.request, a.report FROM jobs j JOIN attempts a ON a.id = j.attempt_id
+            "SELECT j.request, a.report FROM passengers j JOIN trips a ON a.id = j.trip_id
              WHERE j.principal = ?1 AND a.report IS NOT NULL
              ORDER BY a.finished_ms DESC, a.id DESC LIMIT 400",
         )
@@ -1155,7 +1155,7 @@ pub fn recent_peaks(
     for row in rows {
         let (request, report) = row.map_err(internal)?;
         let (Ok(request), Ok(report)) = (
-            serde_json::from_str::<JobRequest>(&request),
+            serde_json::from_str::<PassengerRequest>(&request),
             serde_json::from_str::<FinalReport>(&report),
         ) else {
             continue;
@@ -1173,13 +1173,13 @@ pub fn recent_peaks(
     Ok((peaks, starved))
 }
 
-pub fn artifacts(db: &Connection, attempt: &str) -> Result<Vec<ArtifactInfo>, DepotError> {
+pub fn parcels(db: &Connection, trip: &str) -> Result<Vec<ParcelInfo>, DepotError> {
     let mut statement = db
-        .prepare("SELECT id, name, size, sha256 FROM artifacts WHERE attempt_id = ?1 ORDER BY name")
+        .prepare("SELECT id, name, size, sha256 FROM parcels WHERE trip_id = ?1 ORDER BY name")
         .map_err(internal)?;
     let rows = statement
-        .query_map([attempt], |r| {
-            Ok(ArtifactInfo {
+        .query_map([trip], |r| {
+            Ok(ParcelInfo {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 size: u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
@@ -1222,12 +1222,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = open(&dir.path().join("journal.sqlite"), "p").unwrap();
         db.execute(
-            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms) VALUES ('j', 'ci', 'k', '{}', 'a', 1)",
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES ('j', 'ci', 'k', '{}', 'a', 1)",
             [],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO attempts (id, job_id, number, state, created_ms, updated_ms) VALUES ('a', 'j', 1, 'cancel_requested', 1, 1)",
+            "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms) VALUES ('a', 'j', 1, 'cancel_requested', 1, 1)",
             [],
         )
         .unwrap();
@@ -1235,7 +1235,7 @@ mod tests {
         let before = db.total_changes();
         note_reason(&db, "a", "stop not confirmed").unwrap();
         assert_eq!(db.total_changes(), before);
-        note_reason(&db, "a", "stop not confirmed on another node").unwrap();
+        note_reason(&db, "a", "stop not confirmed on another bus").unwrap();
         assert_eq!(db.total_changes(), before + 1);
     }
 
@@ -1244,8 +1244,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
-            "CREATE TABLE attempts (id TEXT, log_seq INTEGER NOT NULL DEFAULT 0, purged INTEGER NOT NULL DEFAULT 0);
-             INSERT INTO attempts (id, log_seq) VALUES ('a', 3), ('b', 2), ('c', 4);",
+            "CREATE TABLE trips (id TEXT, log_seq INTEGER NOT NULL DEFAULT 0, purged INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO trips (id, log_seq) VALUES ('a', 3), ('b', 2), ('c', 4);",
         )
         .unwrap();
         let chunk = |seq| LogChunk {
@@ -1254,13 +1254,13 @@ mod tests {
             data: format!("line {seq}\n"),
             at_ms: 0,
         };
-        let sync = |attempt: &str, upto: u64| {
+        let sync = |trip: &str, upto: u64| {
             let tx = Connection::open_in_memory().unwrap();
-            tx.execute_batch("CREATE TABLE attempts (id TEXT, log_seq INTEGER DEFAULT 0)")
+            tx.execute_batch("CREATE TABLE trips (id TEXT, log_seq INTEGER DEFAULT 0)")
                 .unwrap();
             for seq in 1..=upto {
-                tx.execute("INSERT INTO attempts (id) VALUES (?1)", [attempt]).unwrap();
-                add_log(&tx, dir.path(), attempt, &chunk(seq)).unwrap();
+                tx.execute("INSERT INTO trips (id) VALUES (?1)", [trip]).unwrap();
+                add_log(&tx, dir.path(), trip, &chunk(seq)).unwrap();
             }
         };
         sync("a", 3);
@@ -1273,7 +1273,7 @@ mod tests {
         clamp_logs(&db, dir.path()).unwrap();
 
         let stored = |id: &str| -> i64 {
-            db.query_row("SELECT log_seq FROM attempts WHERE id = ?1", [id], |r| r.get(0))
+            db.query_row("SELECT log_seq FROM trips WHERE id = ?1", [id], |r| r.get(0))
                 .unwrap()
         };
         assert_eq!(stored("a"), 2);
@@ -1289,8 +1289,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
-            "CREATE TABLE attempts (id TEXT, log_seq INTEGER NOT NULL DEFAULT 0, purged INTEGER NOT NULL DEFAULT 0);
-             INSERT INTO attempts (id, log_seq) VALUES ('a', 3);",
+            "CREATE TABLE trips (id TEXT, log_seq INTEGER NOT NULL DEFAULT 0, purged INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO trips (id, log_seq) VALUES ('a', 3);",
         )
         .unwrap();
         let line = |seq: u64| {
@@ -1310,7 +1310,7 @@ mod tests {
         clamp_logs(&db, dir.path()).unwrap();
 
         let stored: i64 = db
-            .query_row("SELECT log_seq FROM attempts WHERE id = 'a'", [], |r| r.get(0))
+            .query_row("SELECT log_seq FROM trips WHERE id = 'a'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(stored, 3);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);

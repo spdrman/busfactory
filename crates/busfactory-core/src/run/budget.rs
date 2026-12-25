@@ -1,9 +1,9 @@
-//! The three limits that end a run (01 section 1.1): turns, tokens and money. A definition may
+//! The three limits that end a shift (01 section 1.1): turns, tokens and money. A definition may
 //! set its own; whatever it leaves out comes from `[limits]`.
 
 use crate::config::Limits;
 
-/// `max_turns`, `max_tokens_total` and `max_cost_usd`, already resolved for one run.
+/// `max_turns`, `max_tokens_total` and `max_cost_usd`, already resolved for one shift.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Budgets {
     pub max_turns: u32,

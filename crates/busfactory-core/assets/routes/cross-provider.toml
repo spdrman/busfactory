@@ -1,0 +1,17 @@
+name = "cross-provider"
+description = "Draft on one provider's CLI, review on another's; the driver_handoff needs your yes"
+
+# The two stops run on different official CLIs, so the first stop's summary is a driver_handoff: busfactory
+# shows what would move and to whom, and it moves only after you say yes (#360). Both CLIs use
+# their own sign-in; nothing is shared between them.
+[[stop]]
+id = "draft"
+driver = "explore"
+runtime = "cli.codex"
+prompt = "Draft a short answer to this: {{input}}"
+
+[[stop]]
+id = "review"
+driver = "explore"
+runtime = "cli.claude"
+prompt = "Review this draft and say what is wrong with it: {{prev.summary}}"

@@ -1,36 +1,36 @@
-//! What the coordinator asks of a container pool. Swarm implements it (#413);
+//! What the coordinator asks of a container fleet. Swarm implements it (#413);
 //! [`crate::fake::FakeBackend`] stands in for it in tests. Only the coordinator calls it.
 //!
-//! Every implementation creates one service per attempt in `replicated-job` mode with one
-//! replica, `restart-condition none`, reservation equal to limit, a PID limit, `--init` and an
-//! image pinned by digest, and never touches a service that lacks this pool's labels.
+//! Every implementation creates one service per trip in `replicated-passenger` mode with one
+//! replica, `restart-condition none`, seat reservation equal to limit, a PID limit, `--init` and an
+//! image pinned by digest, and never touches a service that lacks this fleet's labels.
 
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::id::{AttemptId, JobId};
+use crate::id::{TripId, TicketId};
 use crate::report::LogChunk;
 use crate::resources::ResourceRequest;
-use crate::state::JobState;
-use crate::worker::{Platform, WorkerInfo};
+use crate::state::PassengerState;
+use crate::bus::{Platform, BusInfo};
 
 pub const LABEL_MANAGED: &str = "depot.managed";
-pub const LABEL_POOL: &str = "depot.pool";
-pub const LABEL_JOB: &str = "depot.job";
-pub const LABEL_ATTEMPT: &str = "depot.attempt";
+pub const LABEL_FLEET: &str = "depot.fleet";
+pub const LABEL_PASSENGER: &str = "depot.passenger";
+pub const LABEL_TRIP: &str = "depot.trip";
 pub const GPU_RESOURCE: &str = "NVIDIA-GPU";
 
-/// Swarm stops service names at 63 characters; this is what is left for the pool name next to
-/// `depot-`, a 32 digit job id and `-a999`.
-pub const MAX_POOL_NAME: usize = 19;
-pub const MAX_ATTEMPTS: u32 = 50;
+/// Swarm stops service names at 63 characters; this is what is left for the fleet name next to
+/// `depot-`, a 32 digit passenger id and `-a999`.
+pub const MAX_FLEET_NAME: usize = 19;
+pub const MAX_TRIPS: u32 = 50;
 
-/// `depot-<pool>-<job>-a<attempt>`. Deterministic, so a crash after create is found again by name.
-/// The job id goes in without hyphens, because Swarm stops service names at 63 characters.
-pub fn service_name(pool: &str, job: JobId, attempt_number: u32) -> String {
-    format!("depot-{pool}-{}-a{attempt_number}", job.0.simple())
+/// `depot-<fleet>-<passenger>-a<trip>`. Deterministic, so a crash after create is found again by name.
+/// The passenger id goes in without hyphens, because Swarm stops service names at 63 characters.
+pub fn service_name(fleet: &str, passenger: TicketId, trip_number: u32) -> String {
+    format!("depot-{fleet}-{}-a{trip_number}", passenger.0.simple())
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,10 +53,10 @@ impl std::fmt::Debug for SecretMount {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceSpec {
-    pub pool: String,
-    pub job_id: JobId,
-    pub attempt_id: AttemptId,
-    pub attempt_number: u32,
+    pub fleet: String,
+    pub ticket_id: TicketId,
+    pub trip_id: TripId,
+    pub trip_number: u32,
     /// `repository@sha256:<digest>`.
     pub image: String,
     pub command: Vec<String>,
@@ -76,7 +76,7 @@ pub struct ServiceSpec {
 }
 
 impl ServiceSpec {
-    pub fn reservation(&self) -> ResourceRequest {
+    pub fn seat_reservation(&self) -> ResourceRequest {
         ResourceRequest {
             nano_cpus: self.resources.nano_cpus,
             memory_bytes: self
@@ -86,16 +86,16 @@ impl ServiceSpec {
     }
 
     pub fn name(&self) -> String {
-        service_name(&self.pool, self.job_id, self.attempt_number)
+        service_name(&self.fleet, self.ticket_id, self.trip_number)
     }
 
     /// The ownership labels the service carries.
     pub fn labels(&self) -> BTreeMap<String, String> {
         [
             (LABEL_MANAGED, "true".to_string()),
-            (LABEL_POOL, self.pool.clone()),
-            (LABEL_JOB, self.job_id.to_string()),
-            (LABEL_ATTEMPT, self.attempt_id.to_string()),
+            (LABEL_FLEET, self.fleet.clone()),
+            (LABEL_PASSENGER, self.ticket_id.to_string()),
+            (LABEL_TRIP, self.trip_id.to_string()),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
@@ -108,8 +108,8 @@ impl ServiceSpec {
 #[serde(rename_all = "snake_case")]
 pub enum PendingReason {
     InsufficientResources,
-    /// Constraints or platform rule out every node right now.
-    NoSuitableNode,
+    /// Constraints or platform rule out every bus right now.
+    NoSuitableBus,
     ImagePull,
     Other,
 }
@@ -123,37 +123,37 @@ pub enum TaskState {
     /// The container exited zero. Not success on its own: the runner's report decides.
     Complete,
     Failed,
-    /// The node refused the task.
+    /// The bus refused the task.
     Rejected,
     Shutdown,
-    /// The node holding it stopped answering.
+    /// The bus holding it stopped answering.
     Orphaned,
     /// The service exists and no task is visible.
     Unknown,
 }
 
 impl TaskState {
-    /// Where an attempt stands given this observation. A finished container only means there is
+    /// Where a trip stands given this observation. A finished container only means there is
     /// something to collect; a lost one means the outcome is unknown.
-    pub fn job_state(self) -> JobState {
+    pub fn passenger_state(self) -> PassengerState {
         match self {
-            Self::Pending(PendingReason::InsufficientResources | PendingReason::NoSuitableNode) => {
-                JobState::PendingCapacity
+            Self::Pending(PendingReason::InsufficientResources | PendingReason::NoSuitableBus) => {
+                PassengerState::PendingCapacity
             }
             Self::Pending(PendingReason::ImagePull | PendingReason::Other) | Self::Starting => {
-                JobState::Starting
+                PassengerState::Starting
             }
-            Self::Running => JobState::Running,
-            Self::Complete | Self::Failed => JobState::Collecting,
-            Self::Rejected => JobState::InfrastructureFailed,
-            Self::Shutdown | Self::Orphaned | Self::Unknown => JobState::OutcomeUnknown,
+            Self::Running => PassengerState::Running,
+            Self::Complete | Self::Failed => PassengerState::Collecting,
+            Self::Rejected => PassengerState::InfrastructureFailed,
+            Self::Shutdown | Self::Orphaned | Self::Unknown => PassengerState::OutcomeUnknown,
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FleetObservation {
-    pub workers: Vec<WorkerInfo>,
+    pub buses: Vec<BusInfo>,
     pub services: Vec<ServiceObservation>,
 }
 
@@ -162,7 +162,7 @@ pub struct ServiceObservation {
     pub name: String,
     pub labels: BTreeMap<String, String>,
     pub task: TaskState,
-    pub worker_id: Option<String>,
+    pub bus_id: Option<String>,
     pub exit_code: Option<i32>,
     /// The engine's own words: its pending message or task error.
     pub message: Option<String>,
@@ -182,7 +182,7 @@ pub enum Pull {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leftover {
     pub service: String,
-    pub worker: String,
+    pub bus: String,
     pub container: String,
 }
 
@@ -192,7 +192,7 @@ pub enum BackendErrorKind {
     Unavailable,
     /// A service of this name exists: inspect and adopt it.
     AlreadyExists,
-    /// The service exists and is not this pool's. Nothing was changed.
+    /// The service exists and is not this fleet's. Nothing was changed.
     NotOwned,
     /// The request was refused and nothing was created.
     Rejected,
@@ -221,16 +221,16 @@ pub trait Backend: Send + Sync {
     /// Reaches the manager; the text names what answered, e.g. engine and API versions.
     async fn health(&self) -> Result<String, BackendError>;
 
-    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError>;
+    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError>;
 
-    async fn snapshot(&self) -> Result<FleetObservation, BackendError>;
+    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError>;
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError>;
 
-    /// `None` when no service of this pool has the name.
+    /// `None` when no service of this fleet has the name.
     async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError>;
 
-    /// Every service carrying this pool's labels, for reconciliation.
+    /// Every service carrying this fleet's labels, for reconciliation.
     async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError>;
 
     /// The task's output so far, at most `max_bytes`. Gone once the service is removed.
@@ -247,7 +247,7 @@ pub trait Backend: Send + Sync {
         Vec::new()
     }
 
-    fn remember_doubtful(&self, _name: &str, _nodes: Vec<String>) {}
+    fn remember_doubtful(&self, _name: &str, _buses: Vec<String>) {}
 
     async fn restore_node_label(&self, _hostname: &str) -> Result<(), BackendError> {
         Ok(())
@@ -257,7 +257,7 @@ pub trait Backend: Send + Sync {
         Ok(())
     }
 
-    fn set_node_roles(&self, _roles: Vec<(String, crate::config::Role)>) {}
+    fn set_bus_roles(&self, _roles: Vec<(String, crate::config::Role)>) {}
 
     fn calls(&self) -> u64 {
         0
@@ -271,7 +271,7 @@ pub trait Backend: Send + Sync {
         Ok(())
     }
 
-    async fn prepull(&self, _image: &str, _worker_id: &str) -> Result<Pull, BackendError> {
+    async fn prepull(&self, _image: &str, _bus_id: &str) -> Result<Pull, BackendError> {
         Ok(Pull::Pulled)
     }
 
@@ -279,10 +279,10 @@ pub trait Backend: Send + Sync {
         Ok(Vec::new())
     }
 
-    async fn remove_container(&self, _worker: &str, _container: &str) -> Result<(), BackendError> {
+    async fn remove_container(&self, _bus: &str, _container: &str) -> Result<(), BackendError> {
         Err(BackendError::new(
             BackendErrorKind::Rejected,
-            "this backend cannot reach a node's engine",
+            "this backend cannot reach a bus's engine",
         ))
     }
 }

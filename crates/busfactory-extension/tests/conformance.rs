@@ -302,7 +302,7 @@ mod labels {
     fn engine(q: UsageQuality) -> Declarative {
         let m = Manifest::parse(&super::common::template_manifest()).unwrap();
         let a = AttemptRef {
-            workflow_run_id: Uuid::from_u128(1),
+            journey_id: Uuid::from_u128(1),
             attempt_id: Uuid::from_u128(2),
             parent_attempt_id: None,
             provider_extension: m.id.clone(),

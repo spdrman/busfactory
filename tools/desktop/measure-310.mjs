@@ -2,8 +2,8 @@
 // docs/desktop/B1.5-phase1-gate.md name. Run by measure-310.sh; prints one JSON line.
 import fs from "node:fs";
 
-const [dataset, agents, runsDir, app] = process.argv.slice(2);
-const want = Math.min(Number(agents), 200);
+const [dataset, drivers, runsDir, app] = process.argv.slice(2);
+const want = Math.min(Number(drivers), 200);
 const base = `http://127.0.0.1:${process.env.DRIVER_PORT ?? 4444}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -40,18 +40,18 @@ const median = (v) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)];
 const p95 = (v) => [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.ceil(v.length * 0.95) - 1)];
 const round = (v) => Math.round(v);
 
-// What the window showed when a step failed.
+// What the window showed when a stop failed.
 process.on("uncaughtException", async (e) => {
   console.log(`${dataset}: ${e.stack}`);
   try {
-    console.log(await wd("POST", `${session}/execute/sync`, { script: `const T = document.querySelector('section[aria-label="Trace"]'); return JSON.stringify({ agents: T.querySelectorAll(".agent").length, rows: T.querySelectorAll('[role="row"][aria-label^="Event "]').length, last: Math.max(0, ...[...T.querySelectorAll('[role="row"][aria-label^="Event "]')].map((r) => parseInt(r.getAttribute("aria-label").slice(6), 10))), highestPainted: Math.max(0, ...Object.keys(window.__painted ?? {}).map(Number)), scroll: ((s) => s && [s.scrollTop, s.scrollHeight, s.clientHeight])(T.querySelector(".timeline__scroll")), timeline: [...T.querySelectorAll('[role="status"]')].map((e) => e.textContent), banner: document.querySelector(".banner")?.textContent, graph: T.querySelector(".graph__bar")?.textContent, size: [innerWidth, innerHeight], canvas: [T.querySelector(".graph__canvas")?.offsetWidth, T.querySelector(".graph__canvas")?.offsetHeight] });`, args: [] }));
+    console.log(await wd("POST", `${session}/execute/sync`, { script: `const T = document.querySelector('section[aria-label="Trace"]'); return JSON.stringify({ drivers: T.querySelectorAll(".driver").length, rows: T.querySelectorAll('[role="row"][aria-label^="Event "]').length, last: Math.max(0, ...[...T.querySelectorAll('[role="row"][aria-label^="Event "]')].map((r) => parseInt(r.getAttribute("aria-label").slice(6), 10))), highestPainted: Math.max(0, ...Object.keys(window.__painted ?? {}).map(Number)), scroll: ((s) => s && [s.scrollTop, s.scrollHeight, s.clientHeight])(T.querySelector(".timeline__scroll")), timeline: [...T.querySelectorAll('[role="status"]')].map((e) => e.textContent), banner: document.querySelector(".banner")?.textContent, graph: T.querySelector(".graph__bar")?.textContent, size: [innerWidth, innerHeight], canvas: [T.querySelector(".graph__canvas")?.offsetWidth, T.querySelector(".graph__canvas")?.offsetHeight] });`, args: [] }));
   } catch (again) {
     console.log(`no page state: ${again.message}`);
   }
   process.exit(1);
 });
 
-const step = (name) => console.log(`${dataset}: ${name}`);
+const stop = (name) => console.log(`${dataset}: ${name}`);
 // The shell can take longer than the session to appear, and the start-up fixture replay takes the
 // window when it lands, so a run is only picked once both are done.
 const sync = (script) => wd("POST", `${session}/execute/sync`, { script, args: [] });
@@ -64,7 +64,7 @@ await page(`await until(() => document.querySelector('select[aria-label="Recorde
 const events = fs.readFileSync(`${runsDir}/run-1/events.jsonl`, "utf8").trimEnd().split("\n");
 const total = events.length;
 
-step("first render");
+stop("first render");
 // First render: five runs, each opened for the first time.
 const first = [];
 const skeleton = [];
@@ -78,7 +78,7 @@ for (let i = 1; i <= 5; i++) {
     sel.dispatchEvent(new Event("change", { bubbles: true }));
     await painted();
     const shell = performance.now() - t0;
-    await until(() => T.querySelectorAll(".agent").length >= want && rows().length > 0, "first render");
+    await until(() => T.querySelectorAll(".driver").length >= want && rows().length > 0, "first render");
     await painted();
     return [performance.now() - t0, shell];`, `run-${i}`, want);
   first.push(r[0]);
@@ -89,15 +89,15 @@ const t0 = Date.now();
 await page(`await until(() => lastPosition() >= arguments[0], "tail");`, total);
 const tailMs = Date.now() - t0;
 
-step("selection");
+stop("selection");
 const selections = await page(`
   const out = [];
-  const n = T.querySelectorAll(".agent__main").length;
+  const n = T.querySelectorAll(".driver__main").length;
   for (let i = 0; i < 120; i++) {
-    const b = T.querySelectorAll(".agent__main")[(i * 7 + 1) % n];
+    const b = T.querySelectorAll(".driver__main")[(i * 7 + 1) % n];
     const node = b.closest(".react-flow__node");
     const id = node.dataset.id.slice(node.dataset.id.indexOf("/") + 1);
-    const lead = b.getAttribute("aria-label").startsWith("Agent lead");
+    const lead = b.getAttribute("aria-label").startsWith("Driver lead");
     const t = performance.now();
     b.click();
     await until(() => {
@@ -109,7 +109,7 @@ const selections = await page(`
   }
   return out;`);
 
-step("pan and zoom");
+stop("pan and zoom");
 const frames = await page(`
   const pane = T.querySelector(".react-flow__pane");
   const box = pane.getBoundingClientRect();
@@ -133,8 +133,8 @@ console.log(
   }),
 );
 
-// Selecting agents narrowed the event list to one of them (#311), which would hide every other
-// agent's appends: show all again and go back to the tail.
+// Selecting drivers narrowed the event list to one of them (#311), which would hide every other
+// driver's appends: show all again and go back to the tail.
 await page(`
   [...T.querySelectorAll("button")].find((b) => b.textContent.includes("only, show all"))?.click();
   await until(() => ![...T.querySelectorAll("button")].some((b) => b.textContent.includes("only, show all")), "the whole list");
@@ -143,7 +143,7 @@ await page(`
   await painted();`, total);
 
 // Live append: events written to the run on screen, timed from the write to the paint of their row.
-const agentIds = [...new Set(events.map((l) => JSON.parse(l).agent_id).filter(Boolean))];
+const driverIds = [...new Set(events.map((l) => JSON.parse(l).driver_id).filter(Boolean))];
 const template = events.map((l) => JSON.parse(l)).find((e) => e.kind === "tool_started");
 const file = fs.openSync(`${runsDir}/run-5/events.jsonl`, "a");
 let written = 0;
@@ -154,7 +154,7 @@ function append(n) {
     const k = written + i;
     const pair = Math.floor(k / 2);
     const ms = (1_800_100_000_000 + k).toString(16).padStart(12, "0");
-    const e = { ...template, event_id: `${ms.slice(0, 8)}-${ms.slice(8)}-7000-8000-000000000000`, kind: k % 2 ? "tool_completed" : "tool_started", agent_id: agentIds[(pair * 7) % agentIds.length], native: { tool_use_id: `live-${pair}` }, data: k % 2 ? null : { tool: "Read" } };
+    const e = { ...template, event_id: `${ms.slice(0, 8)}-${ms.slice(8)}-7000-8000-000000000000`, kind: k % 2 ? "tool_completed" : "tool_started", driver_id: driverIds[(pair * 7) % driverIds.length], native: { tool_use_id: `live-${pair}` }, data: k % 2 ? null : { tool: "Read" } };
     text += JSON.stringify(e) + "\n";
   }
   fs.writeSync(file, text);
@@ -185,7 +185,7 @@ async function stream(perSecond, seconds) {
   }
 }
 
-step("live append");
+stop("live append");
 const liveFrom = written;
 await stream(50, 60);
 await page(`await until(() => window.__painted[arguments[0]], "live rows");`, total + written);
@@ -199,7 +199,7 @@ for (let k = liveFrom; k < written; k++) {
   else missed++;
 }
 
-step("burst");
+stop("burst");
 await page(`window.__gap = 0;`);
 await stream(500, 10);
 const burstEnd = Date.now();
@@ -207,11 +207,11 @@ await page(`await until(() => window.__painted[arguments[0]], "burst");`, total 
 const caught = await page(`return [window.__painted[arguments[0]], window.__gap];`, total + written);
 
 // The p95 of each 5 s of appends, to tell a steady cost from a stall.
-step(`p95 per 250 appends: ${Array.from({ length: Math.ceil(latency.length / 250) }, (_, i) => p95(latency.slice(i * 250, (i + 1) * 250))).join(" ")}`);
+stop(`p95 per 250 appends: ${Array.from({ length: Math.ceil(latency.length / 250) }, (_, i) => p95(latency.slice(i * 250, (i + 1) * 250))).join(" ")}`);
 console.log(
   JSON.stringify({
     dataset,
-    agents: Number(agents),
+    drivers: Number(drivers),
     events: total,
     first_render_ms: { median: round(median(first)), all: first.map(round) },
     first_state_painted_ms: round(Math.max(...skeleton)),

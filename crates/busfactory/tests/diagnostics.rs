@@ -32,12 +32,12 @@ fn log_text(home: &Path) -> String {
 #[test]
 fn the_log_level_follows_the_flags_and_busfactory_log_adds_directives() {
     let quiet = xdg_temp();
-    let out = busfactory(quiet.path(), &["-q", "run", "--agent", "explore", "hi"]);
+    let out = busfactory(quiet.path(), &["-q", "run", "--driver", "explore", "hi"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(log_text(quiet.path()).is_empty(), "-q logs only errors");
 
     let loud = xdg_temp();
-    let out = busfactory(loud.path(), &["-vv", "run", "--agent", "explore", "hi"]);
+    let out = busfactory(loud.path(), &["-vv", "run", "--driver", "explore", "hi"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let text = log_text(loud.path());
     assert!(text.contains("DEBUG") || text.contains("INFO"), "{text}");
@@ -48,7 +48,7 @@ fn the_log_level_follows_the_flags_and_busfactory_log_adds_directives() {
     let filtered = xdg_temp();
     let out = command(filtered.path())
         .env("BUSFACTORY_LOG", "trace")
-        .args(["run", "--agent", "explore", "hi"])
+        .args(["run", "--driver", "explore", "hi"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
@@ -61,7 +61,7 @@ fn the_log_level_follows_the_flags_and_busfactory_log_adds_directives() {
     let bad = xdg_temp();
     let out = command(bad.path())
         .env("BUSFACTORY_LOG", "loud=sometimes")
-        .args(["run", "--agent", "explore", "hi"])
+        .args(["run", "--driver", "explore", "hi"])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -85,7 +85,7 @@ fn old_log_files_rotate_and_only_log_files_kept_remain() {
         .unwrap();
     drop(file);
 
-    let out = busfactory(home.path(), &["-vv", "run", "--agent", "explore", "hi"]);
+    let out = busfactory(home.path(), &["-vv", "run", "--driver", "explore", "hi"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let mut names: Vec<String> = fs::read_dir(&dir)
         .unwrap()
@@ -120,7 +120,7 @@ fn trace_writes_chrome_trace_events_for_every_kind_of_span() {
             "--trace",
             trace.to_str().unwrap(),
             "run",
-            "--agent",
+            "--driver",
             "explore",
             "map this repo",
         ],
@@ -141,7 +141,7 @@ fn trace_writes_chrome_trace_events_for_every_kind_of_span() {
     assert!(commits.iter().all(|e| e["args"]["intent"].is_string()
         && e["args"]["changed"].is_u64()
         && e["args"]["recompute_us"].is_u64()));
-    assert!(commits.iter().any(|e| e["args"]["intent"] == "RunStarted"));
+    assert!(commits.iter().any(|e| e["args"]["intent"] == "ShiftStarted"));
 
     let provider = named("provider_call");
     assert_eq!(provider.len(), 2, "two turns, two requests");
@@ -163,7 +163,7 @@ fn trace_writes_chrome_trace_events_for_every_kind_of_span() {
 #[test]
 fn without_trace_nothing_is_written_and_no_span_reaches_the_log() {
     let home = xdg_temp();
-    let out = busfactory(home.path(), &["-vvv", "run", "--agent", "explore", "hi"]);
+    let out = busfactory(home.path(), &["-vvv", "run", "--driver", "explore", "hi"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(!log_text(home.path()).contains("recompute_us"));
     assert!(!log_text(home.path()).contains("provider_call"));
@@ -176,7 +176,7 @@ fn limits_and_the_outcome_come_from_the_environment() {
     let home = xdg_temp();
     let show = command(home.path())
         .env("BUSFACTORY_MAX_SPAWN_DEPTH", "1")
-        .env("BUSFACTORY_MAX_CONCURRENT_RUNS", "2")
+        .env("BUSFACTORY_MAX_CONCURRENT_SHIFTS", "2")
         .args(["config", "show", "--json"])
         .output()
         .unwrap();
@@ -184,7 +184,7 @@ fn limits_and_the_outcome_come_from_the_environment() {
     assert_eq!(
         (
             v["limits"]["max_spawn_depth"].as_u64(),
-            v["limits"]["max_concurrent_runs"].as_u64()
+            v["limits"]["max_concurrent_shifts"].as_u64()
         ),
         (Some(1), Some(2))
     );
@@ -198,7 +198,7 @@ fn limits_and_the_outcome_come_from_the_environment() {
 
     let out = command(home.path())
         .env("BUSFACTORY_OUTCOME", "partial_plus")
-        .args(["run", "--json", "--agent", "explore", "hi"])
+        .args(["run", "--json", "--driver", "explore", "hi"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
@@ -216,7 +216,7 @@ fn limits_and_the_outcome_come_from_the_environment() {
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(session["handoff_outcome"], "PARTIAL_PLUS");
+    assert_eq!(session["transfer_outcome"], "PARTIAL_PLUS");
 
     // The flag wins over the variable.
     let out = command(home.path())
@@ -224,7 +224,7 @@ fn limits_and_the_outcome_come_from_the_environment() {
         .args([
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "--outcome",
             "SUCCEEDED",
@@ -244,7 +244,7 @@ fn limits_and_the_outcome_come_from_the_environment() {
     )
     .unwrap();
     assert!(
-        text.contains("\"handoff_outcome\": \"SUCCEEDED\""),
+        text.contains("\"transfer_outcome\": \"SUCCEEDED\""),
         "{text}"
     );
 }
@@ -258,7 +258,7 @@ fn the_environment_is_never_listed_in_the_log() {
             "sk-from-the-environment-123456",
         )
         .env("SOME_OTHER_VARIABLE", "marker-value-should-not-appear")
-        .args(["-vvv", "run", "--agent", "explore", "hi"])
+        .args(["-vvv", "run", "--driver", "explore", "hi"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
@@ -303,7 +303,7 @@ fn doctor_lists_kept_worktrees_and_reads_the_session_numbers() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("R1"));
     fs::remove_dir_all(home.path().join(".cache")).unwrap();
 
-    let run = busfactory(home.path(), &["run", "--json", "--agent", "explore", "hi"]);
+    let run = busfactory(home.path(), &["run", "--json", "--driver", "explore", "hi"]);
     let id = ndjson(&run).last().unwrap()["session"]
         .as_str()
         .unwrap()
@@ -414,7 +414,7 @@ fn every_shell_gets_a_script_and_the_help_prints_the_key_map() {
         assert!(out.status.success(), "{shell}: {}", stderr(&out));
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(
-            text.contains("agent list --names") || text.contains("list --names"),
+            text.contains("driver list --names") || text.contains("list --names"),
             "{shell}"
         );
         assert!(text.len() > 2000, "{shell}");
@@ -440,7 +440,7 @@ fn the_names_helpers_list_one_name_per_line() {
         home.path(),
         "[[account]]\nname = \"work\"\nprovider = \"fake\"\nauth = { env = \"WORK_KEY\" }\n",
     );
-    let wf = home.path().join("proj/.busfactory/workflows");
+    let wf = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&wf).unwrap();
     fs::write(wf.join("fix.toml"), "").unwrap();
     fs::write(wf.join("review.toml"), "").unwrap();
@@ -453,8 +453,8 @@ fn the_names_helpers_list_one_name_per_line() {
             .collect()
     };
     assert_eq!(names(&["account", "list", "--names"]), ["work"]);
-    assert_eq!(names(&["workflow", "list", "--names"]), ["fix", "review"]);
-    assert!(names(&["agent", "list", "--names"]).contains(&"explore".to_owned()));
+    assert_eq!(names(&["route", "list", "--names"]), ["fix", "review"]);
+    assert!(names(&["driver", "list", "--names"]).contains(&"explore".to_owned()));
     assert!(names(&["session", "list", "--names"]).is_empty());
 }
 

@@ -3,7 +3,7 @@ use std::process::Command;
 
 use busfactory_depot::guard::{choose_image, material_command, update_command};
 use busfactory_depot::setup_config::SetupSettings;
-use busfactory_depot_core::worker::Arch;
+use busfactory_depot_core::bus::Arch;
 
 const AMD64: &str = "higara:5000/depot-guard@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ARM64: &str = "higara:5000/depot-guard@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -17,12 +17,12 @@ fn images() -> BTreeMap<String, String> {
 }
 
 #[test]
-fn guard_update_is_a_depot_action_with_a_node_and_an_optional_image_667() {
+fn guard_update_is_a_depot_action_with_a_bus_and_an_optional_image_667() {
     use busfactory_depot::cli::{Action, DepotCli, GuardAction};
     use clap::Parser;
     let cli = DepotCli::try_parse_from(["depot", "guard", "update", "mars", "--image", AMD64]).unwrap();
     match cli.action {
-        Some(Action::Guard(GuardAction::Update { node, image, .. })) => assert_eq!((node.as_str(), image.as_deref()), ("mars", Some(AMD64))),
+        Some(Action::Guard(GuardAction::Update { bus, image, .. })) => assert_eq!((bus.as_str(), image.as_deref()), ("mars", Some(AMD64))),
         other => panic!("{other:?}"),
     }
     let cli = DepotCli::try_parse_from(["depot", "guard", "update", "mars"]).unwrap();
@@ -33,11 +33,11 @@ fn guard_update_is_a_depot_action_with_a_node_and_an_optional_image_667() {
 }
 
 #[test]
-fn the_in_place_update_swaps_image_command_env_secret_and_configs_without_touching_the_reservation_667() {
+fn the_in_place_update_swaps_image_command_env_secret_and_configs_without_touching_the_seat_reservation_667() {
     let command = update_command("depot-guard-mars", "", AMD64, false, None);
     assert!(command.contains(&format!("--image {AMD64}")), "{command}");
     assert!(command.contains("busfactory depot probe --node"), "{command}");
-    assert!(command.contains("--env-add NODE_ID={{.Node.ID}}"), "{command}");
+    assert!(command.contains("--env-add BUS_ID={{.Node.ID}}"), "{command}");
     assert!(command.contains("--secret-add source=depot-guard-token,target=depot-guard-token"), "{command}");
     assert!(command.contains("--config-add source=depot-guard-config,target=/etc/depot/config.toml"), "{command}");
     assert!(command.contains("--config-add source=depot-ca,target=/etc/depot/ca.pem"), "{command}");
@@ -47,7 +47,7 @@ fn the_in_place_update_swaps_image_command_env_secret_and_configs_without_touchi
 }
 
 #[test]
-fn the_update_join_runs_keeps_its_reservation_and_stays_quiet_667() {
+fn the_update_join_runs_keeps_its_seat_reservation_and_stays_quiet_667() {
     let command = update_command("depot-guard-mars", "--reserve-cpu 1 --reserve-memory 4GiB", AMD64, true, None);
     assert!(command.contains("--reserve-cpu 1 --reserve-memory 4GiB --image"), "{command}");
     assert!(command.trim_end().ends_with(">/dev/null 2>&1"), "{command}");
@@ -70,7 +70,7 @@ fn setup_creates_the_guard_secret_and_both_configs_once_from_the_managers_own_fi
 }
 
 #[test]
-fn an_image_comes_from_the_flag_then_the_nodes_architecture_then_the_single_image_667() {
+fn an_image_comes_from_the_flag_then_the_buses_architecture_then_the_single_image_667() {
     const SINGLE: &str = "registry:5000/depot-guard@sha256:cccc";
     let single = Some(SINGLE);
     assert_eq!(choose_image(Some(ARM64), &images(), single, Some(Arch::Amd64)).unwrap(), ARM64);
@@ -154,7 +154,7 @@ fn run_with_fake_docker(command: &str, missing: &str) -> (bool, String) {
 
 #[test]
 fn guard_update_changes_nothing_when_the_secret_or_a_config_is_missing_667() {
-    let command = busfactory_depot::guard::update_node("mars", AMD64, None).unwrap();
+    let command = busfactory_depot::guard::update_bus("mars", AMD64, None).unwrap();
     for (missing, name) in [("secret inspect depot-guard-token", "depot-guard-token"), ("config inspect depot-ca", "depot-ca"), ("config inspect depot-guard-config", "depot-guard-config")] {
         let (ok, said) = run_with_fake_docker(&command, missing);
         assert!(!ok, "{said}");
@@ -170,15 +170,15 @@ fn guard_update_changes_nothing_when_the_secret_or_a_config_is_missing_667() {
 fn a_guard_that_runs_the_card_probe_gets_root_the_engine_socket_and_the_probe_flags_658() {
     let command = update_command("depot-guard-mars", "", AMD64, false, Some(("192.168.0.10:5000/depot-gpu@sha256:aa", 1)));
     assert!(command.contains("--user 0 --mount-add type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock --image"), "{command}");
-    assert!(command.contains("--node \\\"\\$NODE_ID\\\" --gpu-image 192.168.0.10:5000/depot-gpu@sha256:aa --gpu-expect 1'"), "{command}");
+    assert!(command.contains("--bus \\\"\\$BUS_ID\\\" --gpu-image 192.168.0.10:5000/depot-gpu@sha256:aa --gpu-expect 1'"), "{command}");
     let plain = update_command("depot-guard-mars", "", AMD64, false, None);
     assert!(!plain.contains("docker.sock") && !plain.contains("--gpu-image") && !plain.contains("--user"), "{plain}");
-    assert!(busfactory_depot::guard::update_node("mars", AMD64, Some(("bad image;rm", 1))).is_err());
+    assert!(busfactory_depot::guard::update_bus("mars", AMD64, Some(("bad image;rm", 1))).is_err());
 }
 
 #[test]
 fn guard_update_finds_the_guard_join_made_when_given_the_swarm_hostname_667() {
-    let command = busfactory_depot::guard::update_node("MARS", AMD64, None).unwrap();
+    let command = busfactory_depot::guard::update_bus("MARS", AMD64, None).unwrap();
     let (ok, said) = run_with_fake_docker(&command, "nothing-is-missing");
     assert!(ok, "{said}");
     let update = said.lines().find(|l| l.starts_with("service update") && l.contains("--image")).unwrap_or_default();
@@ -187,8 +187,8 @@ fn guard_update_finds_the_guard_join_made_when_given_the_swarm_hostname_667() {
 }
 
 #[test]
-fn guard_update_says_so_and_touches_nothing_when_the_node_has_no_guard_667() {
-    let command = busfactory_depot::guard::update_node("jupiter", AMD64, None).unwrap();
+fn guard_update_says_so_and_touches_nothing_when_the_bus_has_no_guard_667() {
+    let command = busfactory_depot::guard::update_bus("jupiter", AMD64, None).unwrap();
     let (ok, said) = run_with_fake_docker(&command, "nothing-is-missing");
     assert!(!ok, "{said}");
     assert!(said.contains("depot-guard-jupiter") && said.contains("join"), "{said}");

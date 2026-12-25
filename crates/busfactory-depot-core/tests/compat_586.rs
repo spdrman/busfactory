@@ -21,7 +21,7 @@ fn a_manifest_from_a_coordinator_without_the_new_fields_gets_the_default_report_
 #[test]
 fn a_report_from_a_runner_without_the_new_fields_still_reads() {
     let report: FinalReport = serde_json::from_str(&golden("final_report.json")).unwrap();
-    assert_eq!(report.job_id.to_string().len(), 36);
+    assert_eq!(report.ticket_id.to_string().len(), 36);
 }
 
 #[test]

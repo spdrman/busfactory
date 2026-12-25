@@ -9,7 +9,7 @@ use busfactory_core::skill::{self, SkillSet};
 use busfactory_core::BusfactoryError;
 use serde_json::{json, Value};
 
-use crate::agent_cmd::{print_report, scope_name, Env};
+use crate::driver_cmd::{print_report, scope_name, Env};
 use crate::cli::{Global, SkillCmd};
 
 pub fn skill(cmd: &SkillCmd, g: &Global) -> Result<u8, BusfactoryError> {
@@ -82,7 +82,7 @@ fn show(env: &Env, g: &Global, name: &str) -> Result<u8, BusfactoryError> {
 
 fn validate(env: &Env, g: &Global) -> Result<u8, BusfactoryError> {
     let mut report = env.skill_set().findings;
-    report.merge(env.agent_skill_report(None));
+    report.merge(env.driver_skill_report(None));
     report.ok = report.errors.is_empty();
     if g.json {
         println!(

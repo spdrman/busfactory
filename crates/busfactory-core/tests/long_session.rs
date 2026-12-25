@@ -1,8 +1,8 @@
-//! 08 section 5: a session of 12 simulated hours with 300 runs stays under 500 MiB resident,
+//! 08 section 5: a session of 12 simulated hours with 300 shifts stays under 500 MiB resident,
 //! and every cap in the table holds all the way through. The clock is a counter the test moves
 //! (no sleeping), `eng:mem` is sampled every 10 simulated seconds as the TUI loop does, and the
-//! providers are not involved: each run is a `RunStarted`, a stream of `Msg::Stream`s and a
-//! `RunFinished`, which is all the store and the graph ever see of it.
+//! providers are not involved: each shift is a `ShiftStarted`, a stream of `Msg::Stream`s and a
+//! `ShiftFinished`, which is all the store and the graph ever see of it.
 //!
 //! The resident number comes from `/proc/self/statm`, so it is only asserted on Linux (the
 //! containers); elsewhere the caps are still checked. This file holds one test on purpose: the
@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use busfactory_core::persist::session::{write_snapshot, SNAPSHOT};
 use busfactory_core::state::derive::transcript_rows;
-use busfactory_core::state::run_key;
+use busfactory_core::state::shift_key;
 use busfactory_core::state::store::{LOG_RING, SUMMARY_HEAD, TAIL_MAX};
 use busfactory_core::*;
 use busfactory_graph::mini::MiniGraph;
@@ -25,7 +25,7 @@ use busfactory_testkit::xdg_temp;
 
 const HOURS: u64 = 12;
 const RUNS: usize = 300;
-/// `max_concurrent_runs`.
+/// `max_concurrent_shifts`.
 const CONCURRENT: usize = 8;
 const SAMPLE_EVERY_MS: u64 = 10_000;
 const WIDTH: usize = 100;
@@ -41,7 +41,7 @@ fn rss_mib() -> Option<u32> {
 }
 
 struct Live {
-    run: RunId,
+    shift: ShiftId,
     entry: u64,
     streamed: usize,
 }
@@ -70,50 +70,50 @@ fn twelve_hours_and_three_hundred_runs_stay_inside_every_cap() {
     };
 
     while t < total_ms {
-        // A new run each `gap_ms`; the oldest one ends when eight are running.
+        // A new shift each `gap_ms`; the oldest one ends when eight are running.
         if t >= started as u64 * gap_ms && started < RUNS {
             if live.len() == CONCURRENT {
                 let old = live.pop_front().unwrap();
                 finish(&mut app, &old);
                 finished += 1;
-                assert_finished_run_is_only_a_head(&app, &old);
+                assert_finished_shift_is_only_a_head(&app, &old);
             }
-            let run = RunId::new();
-            app.step(Msg::RunStarted {
-                run,
-                agent: "worker".parse().unwrap(),
-                role: Role::Worker,
+            let shift = ShiftId::new();
+            app.step(Msg::ShiftStarted {
+                shift,
+                driver: "driver".parse().unwrap(),
+                role: Role::Driver,
                 parent: None,
                 model: ModelId("m".into()),
                 account: AccountName("a".into()),
             })
             .unwrap();
-            let entry = match app.graph.read_key(&run_key(run, "blocks")) {
+            let entry = match app.graph.read_key(&shift_key(shift, "blocks")) {
                 Some(Value::Handle(h)) => h.id,
-                other => panic!("no transcript handle for the new run: {other:?}"),
+                other => panic!("no transcript handle for the new shift: {other:?}"),
             };
-            // The transcript view is open on every thirtieth run, as a derived of its own.
+            // The transcript view is open on every thirtieth shift, as a derived of its own.
             if started % 30 == 0 {
-                let key = format!("view:transcript:{run}:lines");
+                let key = format!("view:transcript:{shift}:lines");
                 app.graph.derived(
                     &key.as_str().into(),
-                    transcript_rows(app.store.clone(), run.to_string(), WIDTH),
+                    transcript_rows(app.store.clone(), shift.to_string(), WIDTH),
                 );
             }
             live.push_back(Live {
-                run,
+                shift,
                 entry,
                 streamed: 0,
             });
             started += 1;
         }
 
-        // Each running run streams a batch per step; the tail seals blocks past 64 KiB.
+        // Each running shift streams a batch per step; the tail seals blocks past 64 KiB.
         for l in &mut live {
             let batch = text(t as usize / 1000);
             l.streamed += batch.len();
             app.step(Msg::Stream {
-                run: l.run,
+                shift: l.shift,
                 chunks: vec![StreamChunk::TextDelta(batch)],
             })
             .unwrap();
@@ -136,7 +136,7 @@ fn twelve_hours_and_three_hundred_runs_stay_inside_every_cap() {
         samples += 1;
 
         // The caps, at every step: the log ring, the commit ring, and the store holding no more
-        // than what the running runs hold plus a 2 KiB head for each run ever started.
+        // than what the running shifts hold plus a 2 KiB head for each shift ever started.
         let stats = app.store.stats();
         assert!(
             stats.log_rows <= LOG_RING,
@@ -151,11 +151,11 @@ fn twelve_hours_and_three_hundred_runs_stay_inside_every_cap() {
         let held: usize = live.iter().map(|l| l.streamed).sum();
         assert!(
             stats.content_bytes <= held + started * SUMMARY_HEAD,
-            "the store holds {} bytes; running runs streamed {held}, {started} heads",
+            "the store holds {} bytes; running shifts streamed {held}, {started} heads",
             stats.content_bytes
         );
         peak_content = peak_content.max(stats.content_bytes);
-        // The wrapped-line cache holds blocks of runs that are still running, at the one width.
+        // The wrapped-line cache holds blocks of shifts that are still running, at the one width.
         assert!(stats.wrap_width == 0 || stats.wrap_width == WIDTH);
         assert!(
             stats.wrap_blocks
@@ -172,7 +172,7 @@ fn twelve_hours_and_three_hundred_runs_stay_inside_every_cap() {
     while let Some(old) = live.pop_front() {
         finish(&mut app, &old);
         finished += 1;
-        assert_finished_run_is_only_a_head(&app, &old);
+        assert_finished_shift_is_only_a_head(&app, &old);
     }
     assert_eq!((started, finished), (RUNS, RUNS));
     assert_eq!(
@@ -185,10 +185,10 @@ fn twelve_hours_and_three_hundred_runs_stay_inside_every_cap() {
     let stats = app.store.stats();
     assert_eq!(stats.log_rows, LOG_RING);
     assert_eq!(app.graph.commit_log().len(), COMMIT_HISTORY_CAP);
-    assert_eq!(stats.wrap_blocks, 0, "finished runs keep no wrapped lines");
+    assert_eq!(stats.wrap_blocks, 0, "finished shifts keep no wrapped lines");
     assert!(
         stats.content_bytes <= RUNS * SUMMARY_HEAD,
-        "{} bytes left for {RUNS} finished runs",
+        "{} bytes left for {RUNS} finished shifts",
         stats.content_bytes
     );
 
@@ -247,12 +247,12 @@ fn twelve_hours_and_three_hundred_runs_stay_inside_every_cap() {
 }
 
 fn finish<G: Graph>(app: &mut App<G>, l: &Live) {
-    app.step(Msg::RunFinished {
-        run: l.run,
-        result: RunResult {
-            run_id: l.run,
-            agent: "worker".parse().unwrap(),
-            status: RunStatus::Completed,
+    app.step(Msg::ShiftFinished {
+        shift: l.shift,
+        result: ShiftResult {
+            shift_id: l.shift,
+            driver: "driver".parse().unwrap(),
+            status: ShiftStatus::Completed,
             turns: 1,
             usage: Usage::default(),
             summary: String::new(),
@@ -266,16 +266,16 @@ fn finish<G: Graph>(app: &mut App<G>, l: &Live) {
     .unwrap();
 }
 
-/// A finished run drops its `Conversation` (the run task ends) and its store content: no
+/// A finished shift drops its `Conversation` (the shift task ends) and its store content: no
 /// blocks, no tail, and a head of at most 2 KiB.
-fn assert_finished_run_is_only_a_head<G: Graph>(app: &App<G>, l: &Live) {
+fn assert_finished_shift_is_only_a_head<G: Graph>(app: &App<G>, l: &Live) {
     assert!(
         app.store.blocks(l.entry).is_empty(),
-        "blocks kept for a finished run"
+        "blocks kept for a finished shift"
     );
     assert!(
         app.store.tail(l.entry).is_empty(),
-        "tail kept for a finished run"
+        "tail kept for a finished shift"
     );
     assert!(app.store.head(l.entry).len() <= SUMMARY_HEAD);
     assert!(

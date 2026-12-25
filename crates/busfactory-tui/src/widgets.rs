@@ -9,7 +9,7 @@ use ratatui::text::Span;
 use ratatui::widgets::{Block, Borders, Clear, Widget};
 
 use crate::hit::Segment;
-use crate::layout::LEDGER_COLS;
+use crate::layout::LOGBOOK_COLS;
 use crate::theme::{Interact, Theme};
 
 const SPINNER: [&str; 4] = ["◐", "◓", "◑", "◒"];
@@ -168,8 +168,8 @@ fn role_colour(role: &str, th: &Theme) -> Color {
     match role {
         "lead" => th.lead,
         "swarm" => th.swarm,
-        "router" => th.router,
-        "advisor" => th.advisor,
+        "navigator" => th.navigator,
+        "instructor" => th.instructor,
         "error" => th.error,
         "warn" => th.warn,
         "dim" => th.dim_text,
@@ -249,7 +249,7 @@ pub fn rail(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) -> Vec<Rect> {
         fill(buf, area, th.bg);
         for (i, m) in marks.iter().enumerate() {
             let colour = if flag(m, "active") {
-                th.advisor
+                th.instructor
             } else {
                 th.dim_text
             };
@@ -277,7 +277,7 @@ pub fn rail(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) -> Vec<Rect> {
         buf,
         area,
         text(v, "title"),
-        if off { th.dim_text } else { th.advisor },
+        if off { th.dim_text } else { th.instructor },
         th,
     );
     let inner = Rect {
@@ -299,11 +299,11 @@ pub fn rail(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) -> Vec<Rect> {
             dim
         } else if active {
             Style::new()
-                .fg(th.advisor)
+                .fg(th.instructor)
                 .bg(th.highlight)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::new().fg(th.advisor)
+            Style::new().fg(th.instructor)
         };
         let row = Rect {
             y: inner.y + y,
@@ -363,13 +363,13 @@ pub fn rail(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) -> Vec<Rect> {
                             buf,
                             y,
                             &format!("{lead} {seen}"),
-                            Style::new().fg(th.advisor),
+                            Style::new().fg(th.instructor),
                         );
                         y += 1;
                         any = true;
                     }
                     if !any {
-                        timeline(buf, y, th.g("»"), Style::new().fg(th.advisor));
+                        timeline(buf, y, th.g("»"), Style::new().fg(th.instructor));
                         y += 1;
                     }
                 }
@@ -418,7 +418,7 @@ pub fn lead_box(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
         return;
     }
     let border = if flag(v, "highlight") {
-        th.advisor
+        th.instructor
     } else {
         th.lead
     };
@@ -474,8 +474,8 @@ pub fn lead_box(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
     }
 }
 
-/// A router bar: `round(p * 10)` cells with a `▌` half cell, the rest in `rest`.
-fn fork_bar(p: f64, fg: Color, rest: Option<Color>, th: &Theme) -> Vec<(String, Style)> {
+/// A navigator bar: `round(p * 10)` cells with a `▌` half cell, the rest in `rest`.
+fn junction_bar(p: f64, fg: Color, rest: Option<Color>, th: &Theme) -> Vec<(String, Style)> {
     let halves = (p.clamp(0.0, 1.0) * 20.0).round() as usize;
     let (full, half) = (halves / 2, halves % 2);
     let left = 10 - full - half;
@@ -492,9 +492,9 @@ fn fork_bar(p: f64, fg: Color, rest: Option<Color>, th: &Theme) -> Vec<(String, 
 }
 
 /// `footer` is false on a compact terminal (under 30 rows). `lead` is what a split goes to.
-pub fn fork_layer(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme, footer: bool, lead: &str) {
+pub fn junction_layer(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme, footer: bool, lead: &str) {
     if !flag(v, "enabled") {
-        let inner = padded(buf, area, "router · off", th.dim_text, th);
+        let inner = padded(buf, area, "navigator · off", th.dim_text, th);
         put(
             buf,
             inner,
@@ -505,8 +505,8 @@ pub fn fork_layer(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme, footer: b
         );
         return;
     }
-    let inner = padded(buf, area, text(v, "title"), th.router, th);
-    let forks = format!("forks {}", thousands(int(v, "forks")));
+    let inner = padded(buf, area, text(v, "title"), th.navigator, th);
+    let junctions = format!("junctions {}", thousands(int(v, "junctions")));
     put_right(
         buf,
         Rect {
@@ -516,8 +516,8 @@ pub fn fork_layer(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme, footer: b
             width: area.width.saturating_sub(2),
         },
         0,
-        &forks,
-        Style::new().fg(th.router).add_modifier(Modifier::BOLD),
+        &junctions,
+        Style::new().fg(th.navigator).add_modifier(Modifier::BOLD),
     );
     for (i, row) in as_list(get(v, "rows").unwrap_or(&Value::Null))
         .iter()
@@ -529,14 +529,14 @@ pub fn fork_layer(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme, footer: b
         let (fg, rest) = if split {
             (th.split, Some(th.split_rest))
         } else {
-            (th.router, None)
+            (th.navigator, None)
         };
         let Some(p) = real(row, "p") else {
             put(buf, inner, 15, y, "···", Style::new().fg(th.dim_text));
             continue;
         };
         let mut x = 15;
-        for (s, style) in fork_bar(p, fg, rest, th) {
+        for (s, style) in junction_bar(p, fg, rest, th) {
             x = put(buf, inner, x, y, &s, style);
         }
         let x = put(
@@ -610,10 +610,10 @@ pub fn card_rects(area: Rect, len: usize, start: usize) -> Vec<(usize, Rect)> {
         .collect()
 }
 
-/// One worker card inside `rect`.
+/// One driver card inside `rect`.
 pub fn card(buf: &mut Buffer, rect: Rect, c: &Value, th: &Theme) {
-    let border = if text(c, "border") == "advisor" {
-        th.advisor
+    let border = if text(c, "border") == "instructor" {
+        th.instructor
     } else {
         th.swarm
     };
@@ -713,8 +713,8 @@ pub fn card_counts(
     }
 }
 
-/// The label above the cards: `delegate to subagents · <model>`.
-pub fn delegate_label(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
+/// The label above the cards: `assign to drivers · <model>`.
+pub fn assign_label(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
     let model = text(v, "swarm_model_label");
     if model.is_empty() {
         return;
@@ -725,7 +725,7 @@ pub fn delegate_label(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
         area,
         x,
         0,
-        "delegate to subagents · ",
+        "assign to drivers · ",
         Style::new().fg(th.dim_text),
     );
     put(buf, area, x, 0, model, Style::new().fg(th.swarm));
@@ -733,7 +733,7 @@ pub fn delegate_label(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
 
 pub fn return_box(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme) {
     let border = if flag(v, "highlight") {
-        th.advisor
+        th.instructor
     } else {
         th.lead
     };
@@ -784,7 +784,7 @@ pub fn session_log(
     let scroll = scroll.min(lines.len().saturating_sub(h));
     let end = lines.len() - scroll;
     let first = end.saturating_sub(h);
-    // Room for the actor column, and for the router columns on a router row.
+    // Room for the actor column, and for the navigator columns on a navigator row.
     let width = usize::from(inner.width).saturating_sub(1);
     for (y, line) in lines[first..end].iter().enumerate() {
         let y = y as u16;
@@ -836,7 +836,7 @@ pub fn session_log(
             Style::new().fg(th.fg),
         );
         if let Some((p, word)) = cols {
-            let style = Style::new().fg(if split { th.split } else { th.router });
+            let style = Style::new().fg(if split { th.split } else { th.navigator });
             let wx = inner.width.saturating_sub(word.chars().count() as u16 + 1);
             put(buf, inner, wx, y, &word, style);
             put(
@@ -976,7 +976,7 @@ pub fn prompt(
                     } else {
                         x
                     };
-                    put(buf, area, at, y, th.g("▌"), Style::new().fg(th.router));
+                    put(buf, area, at, y, th.g("▌"), Style::new().fg(th.navigator));
                 } else {
                     buf.set_style(
                         Rect {
@@ -1059,7 +1059,7 @@ fn badge(th: &Theme) -> Style {
     Style::new().fg(th.warn).add_modifier(Modifier::BOLD)
 }
 
-/// A panel an attached agent asked for (#322): read only, plain text, drawn over `area` and badged
+/// A panel an attached driver asked for (#322): read only, plain text, drawn over `area` and badged
 /// `[mcp <client>]`. It takes no key; Esc closes it and the keyboard has the focus throughout.
 pub fn presented(buf: &mut Buffer, area: Rect, p: &busfactory_core::attach::Presented, th: &Theme) {
     Clear.render(area, buf);
@@ -1187,14 +1187,14 @@ pub fn status_bar(
 ) -> Vec<(Segment, Rect)> {
     fill(buf, area, th.bg);
     let sw = get(v, "swarm").unwrap_or(&Value::Null);
-    let sub = get(v, "subagents").unwrap_or(&Value::Null);
-    let adv = get(v, "advisor").unwrap_or(&Value::Null);
-    let rt = get(v, "router").unwrap_or(&Value::Null);
-    let router = if flag(rt, "enabled") {
+    let sub = get(v, "drivers").unwrap_or(&Value::Null);
+    let adv = get(v, "instructor").unwrap_or(&Value::Null);
+    let rt = get(v, "navigator").unwrap_or(&Value::Null);
+    let navigator = if flag(rt, "enabled") {
         format!(
-            "{} [ {} forks]",
+            "{} [ {} junctions]",
             text(rt, "label"),
-            thousands(int(rt, "forks"))
+            thousands(int(rt, "junctions"))
         )
     } else {
         format!("{} · off", text(rt, "label"))
@@ -1206,24 +1206,24 @@ pub fn status_bar(
             th.swarm,
         ),
         (
-            Segment::Subagents,
-            format!("subagents [{}/{}]", int(sub, "running"), int(sub, "total")),
+            Segment::Drivers,
+            format!("drivers [{}/{}]", int(sub, "running"), int(sub, "total")),
             th.fg,
         ),
         (
-            Segment::Advisor,
+            Segment::Instructor,
             format!("{} [{}]", text(adv, "label"), text(adv, "state")),
-            th.advisor,
+            th.instructor,
         ),
-        (Segment::Router, router, th.router),
+        (Segment::Navigator, navigator, th.navigator),
     ];
     let mut hits = Vec::new();
     // Wide gaps as in the recording while the bar has nothing else to say; tighter ones once
-    // the ledger needs the room.
+    // the logbook needs the room.
     let alerting = !as_list(get(v, "alerts").unwrap_or(&Value::Null)).is_empty();
     let (mut x, gap) = match area.width {
         _ if alerting => (1, 2),
-        w if w >= LEDGER_COLS => (2, 3),
+        w if w >= LOGBOOK_COLS => (2, 3),
         w if w >= 98 => (2, 6),
         _ => (1, 2),
     };
@@ -1238,7 +1238,7 @@ pub fn status_bar(
         hits.push((*seg, at(x, w)));
         x = put(buf, area, x, 0, s, Style::new().fg(*colour)) + gap;
     }
-    // The right side, from the edge in: memory, BYPASS, a permission alert, then the ledger in
+    // The right side, from the edge in: memory, BYPASS, a permission alert, then the logbook in
     // what is left. `right` is where the next item ends; nothing may reach the segments at `x`.
     let mut right = area.width.saturating_sub(1);
     let place = |buf: &mut Buffer, right: &mut u16, s: &str, style: Style| -> Option<Rect> {
@@ -1267,14 +1267,14 @@ pub fn status_bar(
             hits.push((seg, rect));
         }
     }
-    if area.width >= LEDGER_COLS {
-        if let Some(l) = get(v, "ledger").filter(|l| !matches!(l, Value::Null)) {
-            let full = format!("ledger: {} · now: {}", text(l, "goal"), text(l, "now"));
+    if area.width >= LOGBOOK_COLS {
+        if let Some(l) = get(v, "logbook").filter(|l| !matches!(l, Value::Null)) {
+            let full = format!("logbook: {} · now: {}", text(l, "goal"), text(l, "now"));
             let room = usize::from(right.saturating_sub(x));
             if room >= 12 {
                 let shown = clip(&full, room - 1);
                 if let Some(rect) = place(buf, &mut right, &shown, Style::new().fg(th.dim_text)) {
-                    hits.push((Segment::Ledger, rect));
+                    hits.push((Segment::Logbook, rect));
                 }
             }
         }

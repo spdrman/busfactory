@@ -281,7 +281,7 @@ fn the_reference_extension_publishes_installs_and_tests_like_any_other() {
         "--fixtures",
     ]);
     assert_eq!(t.status.code(), Some(0), "{}", text(&t));
-    assert!(text(&t).contains("pass  native-subagent: matches its expected events"));
+    assert!(text(&t).contains("pass  native-driver: matches its expected events"));
 }
 
 /// The spec's command list and `busfactory extensions --help` say the same thing.
@@ -411,7 +411,7 @@ fn issue_334_install_shows_the_typed_flags_the_host_will_fill() {
         "{out}"
     );
     assert!(
-        out.contains("typed --agents: agent_list, filled by the host"),
+        out.contains("typed --drivers: driver_list, filled by the host"),
         "{out}"
     );
 }

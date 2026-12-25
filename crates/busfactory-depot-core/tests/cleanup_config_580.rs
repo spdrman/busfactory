@@ -1,6 +1,6 @@
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::resources::parse_bytes;
-use busfactory_depot_core::worker::DiskInfo;
+use busfactory_depot_core::bus::DiskInfo;
 
 #[test]
 fn the_defaults_keep_a_few_images_and_cap_the_state_dir() {

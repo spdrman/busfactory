@@ -1,5 +1,5 @@
 //! C1.3: what keys and the mouse do on the prompt, the transcript, the permission modal, the
-//! palette, the agents and accounts screens and the outcome question. Each mouse action is
+//! palette, the drivers and accounts screens and the outcome question. Each mouse action is
 //! tested against the key with the same meaning (05 section 6.1): the messages must be equal.
 
 mod common;
@@ -7,7 +7,7 @@ mod common;
 use busfactory_core::state::value::as_str;
 use busfactory_core::*;
 use busfactory_graph::{Graph, Value};
-use busfactory_testkit::tui::run_id;
+use busfactory_testkit::tui::shift_id;
 use busfactory_tui::hit::HitId;
 use busfactory_tui::input::{AccountOp, Clip, Job};
 use busfactory_tui::Theme;
@@ -110,22 +110,22 @@ fn up_and_down_walk_the_history_and_esc_clears() {
 }
 
 #[test]
-fn tab_opens_a_completion_popup_for_commands_and_agents() {
+fn tab_opens_a_completion_popup_for_commands_and_drivers() {
     let mut app = session();
-    with_agents(&mut app, &["search", "grep"]);
+    with_drivers(&mut app, &["search", "grep"]);
     let mut r = rig_with(app);
     r.press('/');
     r.key(K::Tab);
     let text = r.text();
     for c in [
         "/fork",
-        "/delegate",
+        "/assign",
         "/compact",
         "/clear",
-        "/handoff",
-        "/ledger",
+        "/transfer",
+        "/logbook",
         "/model",
-        "/advisor",
+        "/instructor",
     ] {
         assert!(text.contains(c), "the popup lacks {c}");
     }
@@ -138,7 +138,7 @@ fn tab_opens_a_completion_popup_for_commands_and_agents() {
     for _ in 0..help {
         r.key(K::Tab);
     }
-    for c in ["/workflow", "/agents", "/accounts", "/help"] {
+    for c in ["/route", "/drivers", "/accounts", "/help"] {
         assert!(
             r.text().contains(c),
             "the popup lacks {c} after walking down"
@@ -150,15 +150,15 @@ fn tab_opens_a_completion_popup_for_commands_and_agents() {
     for c in ["/depot", "/mcp"] {
         assert!(r.text().contains(c), "the popup lacks {c} at the end");
     }
-    // One more wraps to the first, and one after that is /delegate.
+    // One more wraps to the first, and one after that is /assign.
     r.key(K::Tab);
     r.key(K::Tab);
     r.key(K::Enter);
-    assert_eq!(r.ui.prompt.text, "/delegate ");
+    assert_eq!(r.ui.prompt.text, "/assign ");
     r.ui.prompt.escape();
-    r.type_text("@agent-gr");
+    r.type_text("@driver-gr");
     r.key(K::Tab);
-    assert_eq!(r.ui.prompt.text, "@agent-grep ");
+    assert_eq!(r.ui.prompt.text, "@driver-grep ");
     // The popup can be clicked.
     r.ui.prompt.escape();
     r.press('/');
@@ -170,7 +170,7 @@ fn tab_opens_a_completion_popup_for_commands_and_agents() {
 #[test]
 fn every_slash_command_becomes_a_command() {
     let mut app = session();
-    with_agents(&mut app, &["search"]);
+    with_drivers(&mut app, &["search"]);
     let mut r = rig_with(app);
     let mut run = |line: &str| {
         r.ui.prompt.set(line);
@@ -179,20 +179,20 @@ fn every_slash_command_becomes_a_command() {
     };
     assert!(run("/fork try again").contains("SubmitPrompt { text: \"/fork try again\" }"));
     assert!(run("/compact").contains("/compact"));
-    assert!(run("/delegate search map it").contains("Delegate"));
-    assert_eq!(run("/handoff"), "Command(CreateHandoff { outcome: None })");
-    assert!(run("/ledger now ship").contains("LedgerUpdate"));
+    assert!(run("/assign search map it").contains("AssignDriver"));
+    assert_eq!(run("/transfer"), "Command(CreateTransfer { outcome: None })");
+    assert!(run("/logbook now ship").contains("LogbookUpdate"));
     assert_eq!(
         run("/model opus"),
         "Command(SetModel { target: Lead, model: \"opus\" })"
     );
     assert_eq!(
-        run("/advisor opus"),
-        "Command(SetModel { target: Advisor, model: \"opus\" })"
+        run("/instructor opus"),
+        "Command(SetModel { target: Instructor, model: \"opus\" })"
     );
-    assert!(run("/workflow review the diff").contains("Workflow"));
-    assert_eq!(run("/agents"), "Command(OpenScreen(Agents))");
-    assert_eq!(modal(&r).as_deref(), Some("agents"));
+    assert!(run("/route review the diff").contains("Route"));
+    assert_eq!(run("/drivers"), "Command(OpenScreen(Drivers))");
+    assert_eq!(modal(&r).as_deref(), Some("drivers"));
     r.key(K::Esc);
     let mut r2 = rig();
     r2.ui.prompt.set("/accounts");
@@ -306,7 +306,7 @@ fn a_permission_request_opens_the_modal_and_y_n_a_answer_it() {
 #[test]
 fn several_prompts_queue_and_a_background_run_is_named() {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "grep",
@@ -485,7 +485,7 @@ fn r_x_m_c_and_capital_r_follow_the_state_of_the_run() {
     }
     // A partial run: R resumes it with a message you can change.
     let mut app = tool_app();
-    finish(&mut app, 1, RunStatus::Partial);
+    finish(&mut app, 1, ShiftStatus::Partial);
     let mut r = rig_with(app);
     assert!(r.press('R').is_empty());
     assert!(r.text().contains("resume with: continue"));
@@ -520,7 +520,7 @@ fn square_brackets_step_the_view_through_graph_time() {
 fn a_finished_runs_transcript_streams_back_from_disk() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "grep",
@@ -529,8 +529,8 @@ fn a_finished_runs_transcript_streams_back_from_disk() {
         "running",
     );
     text_stream(&mut app, 2, "in memory");
-    finish(&mut app, 2, RunStatus::Completed);
-    let run = run_id(2);
+    finish(&mut app, 2, ShiftStatus::Completed);
+    let run = shift_id(2);
     let lines = [
         r#"{"type":"message","role":"user","blocks":[{"type":"text","text":"finds call sites"}]}"#,
         r#"{"type":"message","role":"assistant","blocks":[{"type":"text","text":"Searching."},{"type":"tool_use","id":"c1","name":"grep","input":{"pattern":"fn main"}}]}"#,
@@ -563,7 +563,7 @@ fn a_finished_runs_transcript_streams_back_from_disk() {
 #[test]
 fn the_lines_of_the_open_transcript_are_a_store_handle_that_moves_with_the_text() {
     let mut r = tr_rig();
-    let key = format!("view:transcript:{}:lines", run_id(1));
+    let key = format!("view:transcript:{}:lines", shift_id(1));
     let handle = |r: &Rig| match r
         .app
         .graph
@@ -580,7 +580,7 @@ fn the_lines_of_the_open_transcript_are_a_store_handle_that_moves_with_the_text(
     assert!(
         r.app
             .graph
-            .read_key(&format!("view:transcript:{}:lines", run_id(2)))
+            .read_key(&format!("view:transcript:{}:lines", shift_id(2)))
             .is_none(),
         "only the open run has one"
     );
@@ -589,7 +589,7 @@ fn the_lines_of_the_open_transcript_are_a_store_handle_that_moves_with_the_text(
 #[test]
 fn a_stream_commit_wraps_only_the_tail_of_a_100k_line_transcript() {
     let mut app = busfactory_testkit::tui::heavy_app();
-    app.step(Msg::Command(Command::OpenTranscript(run_id(1))))
+    app.step(Msg::Command(Command::OpenTranscript(shift_id(1))))
         .unwrap();
     let mut r = rig_with(app);
     assert!(
@@ -609,7 +609,7 @@ fn a_stream_commit_wraps_only_the_tail_of_a_100k_line_transcript() {
 #[test]
 fn scrolling_away_pauses_following_and_a_button_jumps_back() {
     let mut app = busfactory_testkit::tui::heavy_app();
-    app.step(Msg::Command(Command::OpenTranscript(run_id(1))))
+    app.step(Msg::Command(Command::OpenTranscript(shift_id(1))))
         .unwrap();
     let mut r = rig_with(app);
     assert!(!r.text().contains("jump to latest"));
@@ -679,7 +679,7 @@ fn drag_double_and_triple_click_select_and_ctrl_c_copies() {
 #[test]
 fn ctrl_c_with_nothing_selected_still_cancels_on_the_dashboard() {
     let mut app = session();
-    worker(&mut app, 2, "search", "maps the repo", Some(0.2), "running");
+    driver(&mut app, 2, "search", "maps the repo", Some(0.2), "running");
     let mut r = rig_with(app);
     r.app.step(Msg::Ui(UiIntent::Focus(Pane::Cards))).unwrap();
     r.settle();
@@ -705,27 +705,27 @@ fn transcript_buttons_do_what_their_keys_do() {
     }
 }
 
-// ---- palette, agents, accounts, outcome -----------------------------------------------------
+// ---- palette, drivers, accounts, outcome -----------------------------------------------------
 
 #[test]
-fn the_palette_is_fuzzy_over_commands_agents_and_runs() {
+fn the_palette_is_fuzzy_over_commands_drivers_and_runs() {
     let mut app = session();
-    with_agents(&mut app, &["search", "grep", "audit"]);
+    with_drivers(&mut app, &["search", "grep", "audit"]);
     app.step(Msg::Command(Command::OpenPalette)).unwrap();
     let mut r = rig_with(app);
     let text = r.text();
-    for want in ["agents screen", "delegate to audit", "run lead"] {
+    for want in ["drivers screen", "assign to audit", "run lead"] {
         assert!(text.contains(want), "{want}: {text}");
     }
     r.type_text("aud");
     let text = r.text();
     assert!(
-        text.contains("delegate to audit") && !text.contains("agents screen"),
+        text.contains("assign to audit") && !text.contains("drivers screen"),
         "{text}"
     );
     let msgs = names(&r.key(K::Enter));
     assert!(msgs.iter().any(|m| m.contains("CloseModal")));
-    assert_eq!(r.ui.prompt.text, "@agent-audit ");
+    assert_eq!(r.ui.prompt.text, "@driver-audit ");
     // A command from the palette, by key and by click.
     let open = |r: &mut Rig| {
         r.app.step(Msg::Command(Command::OpenPalette)).unwrap();
@@ -755,10 +755,10 @@ fn the_palette_is_fuzzy_over_commands_agents_and_runs() {
 }
 
 #[test]
-fn the_agents_screen_has_n_e_v_d() {
+fn the_drivers_screen_has_n_e_v_d() {
     let mut app = session();
-    with_agents(&mut app, &["search", "grep"]);
-    app.step(Msg::Command(Command::OpenScreen(Screen::Agents)))
+    with_drivers(&mut app, &["search", "grep"]);
+    app.step(Msg::Command(Command::OpenScreen(Screen::Drivers)))
         .unwrap();
     let mut r = rig_with(app);
     let text = r.text();
@@ -780,7 +780,7 @@ fn the_agents_screen_has_n_e_v_d() {
     r.press('e');
     assert_eq!(
         r.jobs,
-        [Job::EditFile("/p/.busfactory/agents/search.md".into())]
+        [Job::EditFile("/p/.busfactory/drivers/search.md".into())]
     );
     r.jobs.clear();
     r.press('v');
@@ -789,33 +789,33 @@ fn the_agents_screen_has_n_e_v_d() {
     r.press('n');
     r.type_text("planner");
     r.key(K::Enter);
-    assert_eq!(r.jobs, [Job::NewAgent("planner".into())]);
-    // `d` leaves for the prompt with the delegate typed.
+    assert_eq!(r.jobs, [Job::NewDriver("planner".into())]);
+    // `d` leaves for the prompt with the assign typed.
     r.jobs.clear();
     r.press('d');
     assert_eq!(modal(&r), None);
-    assert_eq!(r.ui.prompt.text, "/delegate search ");
+    assert_eq!(r.ui.prompt.text, "/assign search ");
     // The buttons are the same actions.
     let mut app = session();
-    with_agents(&mut app, &["search", "grep"]);
-    app.step(Msg::Command(Command::OpenScreen(Screen::Agents)))
+    with_drivers(&mut app, &["search", "grep"]);
+    app.step(Msg::Command(Command::OpenScreen(Screen::Drivers)))
         .unwrap();
     let mut r = rig_with(app);
     r.click(HitId::ListRow(1));
     r.click(HitId::Button("edit"));
     assert_eq!(
         r.jobs,
-        [Job::EditFile("/p/.busfactory/agents/grep.md".into())]
+        [Job::EditFile("/p/.busfactory/drivers/grep.md".into())]
     );
 }
 
 #[test]
-fn new_agents_are_written_from_a_template_and_a_bad_name_is_refused() {
+fn new_drivers_are_written_from_a_template_and_a_bad_name_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (mut validate, mut account) = (None, None);
     let mut note = String::new();
     let opened = busfactory_tui::app::run_job(
-        Job::NewAgent("planner".into()),
+        Job::NewDriver("planner".into()),
         Some(dir.path()),
         &mut validate,
         &mut account,
@@ -838,7 +838,7 @@ fn new_agents_are_written_from_a_template_and_a_bad_name_is_refused() {
         "the template is a valid definition"
     );
     assert!(busfactory_tui::app::run_job(
-        Job::NewAgent("../x".into()),
+        Job::NewDriver("../x".into()),
         Some(dir.path()),
         &mut validate,
         &mut account,
@@ -971,7 +971,7 @@ fn quitting_asks_how_it_went_unless_nothing_finished() {
     // A completed run: q asks; the four outcomes, `!` and Esc.
     let mk = || {
         let mut app = session();
-        worker(&mut app, 2, "search", "maps", Some(1.0), "completed");
+        driver(&mut app, 2, "search", "maps", Some(1.0), "completed");
         let mut r = rig_with(app);
         r.app.step(Msg::Ui(UiIntent::Focus(Pane::Cards))).unwrap();
         r.settle();

@@ -10,7 +10,7 @@ use crate::backend::{
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
 use crate::resources::ResourceRequest;
-use crate::worker::{Availability, Platform, WorkerInfo};
+use crate::bus::{Availability, Platform, BusInfo};
 
 pub struct FakeBackend {
     clock: Arc<FakeClock>,
@@ -19,7 +19,7 @@ pub struct FakeBackend {
 
 #[derive(Default)]
 struct State {
-    workers: Vec<WorkerInfo>,
+    buses: Vec<BusInfo>,
     services: BTreeMap<String, Service>,
     unavailable: bool,
     next_create: Option<BackendErrorKind>,
@@ -47,7 +47,7 @@ struct State {
 struct Service {
     spec: ServiceSpec,
     task: TaskState,
-    worker: Option<String>,
+    bus: Option<String>,
     exit_code: Option<i32>,
     oom: Option<bool>,
     logs: Vec<LogChunk>,
@@ -55,21 +55,21 @@ struct Service {
 }
 
 impl State {
-    fn reserved(&self, worker: &str) -> ResourceRequest {
+    fn reserved(&self, bus: &str) -> ResourceRequest {
         self.services
             .values()
-            .filter(|s| s.worker.as_deref() == Some(worker))
+            .filter(|s| s.bus.as_deref() == Some(bus))
             .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
             .fold(ResourceRequest::default(), |sum, s| ResourceRequest {
-                nano_cpus: sum.nano_cpus + s.spec.reservation().nano_cpus,
-                memory_bytes: sum.memory_bytes + s.spec.reservation().memory_bytes,
+                nano_cpus: sum.nano_cpus + s.spec.seat_reservation().nano_cpus,
+                memory_bytes: sum.memory_bytes + s.spec.seat_reservation().memory_bytes,
             })
     }
 
-    fn gpus_used(&self, worker: &str) -> u32 {
+    fn gpus_used(&self, bus: &str) -> u32 {
         self.services
             .values()
-            .filter(|s| s.worker.as_deref() == Some(worker))
+            .filter(|s| s.bus.as_deref() == Some(bus))
             .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
             .map(|s| s.spec.gpus)
             .sum()
@@ -85,7 +85,7 @@ impl State {
         for name in pending {
             let (want, platform, gpus) = {
                 let s = &self.services[&name].spec;
-                (s.reservation(), s.platform, s.gpus)
+                (s.seat_reservation(), s.platform, s.gpus)
             };
             let pinned: Vec<&str> = self.services[&name]
                 .spec
@@ -93,8 +93,8 @@ impl State {
                 .iter()
                 .filter_map(|c| c.strip_prefix("node.id=="))
                 .collect();
-            let candidates: Vec<&WorkerInfo> = self
-                .workers
+            let candidates: Vec<&BusInfo> = self
+                .buses
                 .iter()
                 .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[], gpus))
                 .filter(|w| pinned.iter().all(|id| *id == w.id))
@@ -107,10 +107,10 @@ impl State {
                     memory_bytes: w.total.memory_bytes.saturating_sub(used.memory_bytes),
                 })
             });
-            let (task, worker) = match chosen {
+            let (task, bus) = match chosen {
                 Some(w) => (TaskState::Running, Some(w.id.clone())),
                 None if candidates.is_empty() => {
-                    (TaskState::Pending(PendingReason::NoSuitableNode), None)
+                    (TaskState::Pending(PendingReason::NoSuitableBus), None)
                 }
                 None => (
                     TaskState::Pending(PendingReason::InsufficientResources),
@@ -119,7 +119,7 @@ impl State {
             };
             if let Some(s) = self.services.get_mut(&name) {
                 s.task = task;
-                s.worker = worker;
+                s.bus = bus;
             }
         }
     }
@@ -129,14 +129,14 @@ impl State {
             name: name.to_string(),
             labels: s.spec.labels(),
             task: s.task,
-            worker_id: s.worker.clone(),
+            bus_id: s.bus.clone(),
             exit_code: s.exit_code,
             message: match s.task {
                 TaskState::Pending(PendingReason::InsufficientResources) => {
-                    Some("no suitable node (insufficient resources)".into())
+                    Some("no suitable bus (insufficient resources)".into())
                 }
-                TaskState::Pending(PendingReason::NoSuitableNode) => {
-                    Some("no suitable node".into())
+                TaskState::Pending(PendingReason::NoSuitableBus) => {
+                    Some("no suitable bus".into())
                 }
                 _ => None,
             },
@@ -160,12 +160,12 @@ impl FakeBackend {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn workers_of(&self, state: &State) -> Vec<WorkerInfo> {
+    fn buses_of(&self, state: &State) -> Vec<BusInfo> {
         let now = self.clock.now_ms();
         state
-            .workers
+            .buses
             .iter()
-            .map(|w| WorkerInfo {
+            .map(|w| BusInfo {
                 reserved: Some(state.reserved(&w.id)),
                 observed_at_ms: now,
                 ..w.clone()
@@ -185,9 +185,9 @@ impl FakeBackend {
         Ok(state)
     }
 
-    pub fn add_worker(&self, id: &str, total: ResourceRequest) {
+    pub fn add_bus(&self, id: &str, total: ResourceRequest) {
         let mut state = self.lock();
-        state.workers.push(WorkerInfo {
+        state.buses.push(BusInfo {
             id: id.into(),
             hostname: id.into(),
             platform: Platform::default(),
@@ -216,8 +216,8 @@ impl FakeBackend {
 
     pub fn set_disk(&self, id: &str, free: u64, total: u64) {
         let mut state = self.lock();
-        for w in state.workers.iter_mut().filter(|w| w.id == id) {
-            w.disk = Some(crate::worker::DiskInfo {
+        for w in state.buses.iter_mut().filter(|w| w.id == id) {
+            w.disk = Some(crate::bus::DiskInfo {
                 free: Some(free),
                 total: Some(total),
                 ..Default::default()
@@ -227,7 +227,7 @@ impl FakeBackend {
 
     pub fn set_gpus(&self, id: &str, total: u32) {
         let mut state = self.lock();
-        if let Some(w) = state.workers.iter_mut().find(|w| w.id == id) {
+        if let Some(w) = state.buses.iter_mut().find(|w| w.id == id) {
             w.gpus.total = total;
         }
     }
@@ -238,13 +238,13 @@ impl FakeBackend {
         }
     }
 
-    pub fn remove_worker(&self, id: &str) {
-        self.lock().workers.retain(|w| w.id != id);
+    pub fn remove_bus(&self, id: &str) {
+        self.lock().buses.retain(|w| w.id != id);
     }
 
     pub fn set_availability(&self, id: &str, availability: Availability) {
-        for worker in self.lock().workers.iter_mut().filter(|w| w.id == id) {
-            worker.availability = availability;
+        for bus in self.lock().buses.iter_mut().filter(|w| w.id == id) {
+            bus.availability = availability;
         }
     }
 
@@ -252,9 +252,9 @@ impl FakeBackend {
         self.lock().removals_fail = fail;
     }
 
-    pub fn add_worker_info(&self, worker: WorkerInfo) {
+    pub fn add_bus_info(&self, bus: BusInfo) {
         let mut state = self.lock();
-        state.workers.push(worker);
+        state.buses.push(bus);
         state.place();
     }
 
@@ -309,7 +309,7 @@ impl FakeBackend {
         }
     }
 
-    pub fn doubtful_nodes(&self, name: &str) -> Vec<String> {
+    pub fn doubtful_buses(&self, name: &str) -> Vec<String> {
         self.lock().doubtful.get(name).cloned().unwrap_or_default()
     }
 
@@ -329,10 +329,10 @@ impl FakeBackend {
         self.lock().removals
     }
 
-    pub fn set_leftover(&self, service: &str, worker: &str, container: &str) {
+    pub fn set_leftover(&self, service: &str, bus: &str, container: &str) {
         self.lock().leftovers.push(Leftover {
             service: service.into(),
-            worker: worker.into(),
+            bus: bus.into(),
             container: container.into(),
         });
     }
@@ -416,12 +416,12 @@ impl FakeBackend {
 }
 
 impl FakeBackend {
-    fn exact_node(&self, name: &str) -> Result<(), BackendError> {
+    fn exact_bus(&self, name: &str) -> Result<(), BackendError> {
         let state = self.lock();
-        let near = state.workers.iter().any(|w| w.hostname.eq_ignore_ascii_case(name));
-        let exact = state.workers.iter().any(|w| w.hostname == name);
+        let near = state.buses.iter().any(|w| w.hostname.eq_ignore_ascii_case(name));
+        let exact = state.buses.iter().any(|w| w.hostname == name);
         if near && !exact {
-            return Err(BackendError::new(BackendErrorKind::Rejected, format!("no node named {name}")));
+            return Err(BackendError::new(BackendErrorKind::Rejected, format!("no bus named {name}")));
         }
         Ok(())
     }
@@ -430,11 +430,11 @@ impl FakeBackend {
 #[async_trait]
 impl Backend for FakeBackend {
     async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.exact_node(hostname)
+        self.exact_bus(hostname)
     }
 
     async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.exact_node(hostname)
+        self.exact_bus(hostname)
     }
 
     async fn health(&self) -> Result<String, BackendError> {
@@ -442,18 +442,18 @@ impl Backend for FakeBackend {
         self.up().map(|_| "fake backend".to_string())
     }
 
-    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
         self.stall().await;
         let state = self.up()?;
-        Ok(self.workers_of(&state))
+        Ok(self.buses_of(&state))
     }
 
-    async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
         self.stall().await;
-        self.lag("snapshot");
+        self.lag("luggage");
         let state = self.up()?;
         Ok(FleetObservation {
-            workers: self.workers_of(&state),
+            buses: self.buses_of(&state),
             services: state
                 .services
                 .iter()
@@ -481,7 +481,7 @@ impl Backend for FakeBackend {
             Service {
                 spec: spec.clone(),
                 task: TaskState::Pending(PendingReason::Other),
-                worker: None,
+                bus: None,
                 exit_code: None,
                 oom: None,
                 logs: Vec::new(),
@@ -495,10 +495,10 @@ impl Backend for FakeBackend {
         }
     }
 
-    async fn prepull(&self, image: &str, worker_id: &str) -> Result<Pull, BackendError> {
+    async fn prepull(&self, image: &str, bus_id: &str) -> Result<Pull, BackendError> {
         let mut state = self.up()?;
         state.pull_calls += 1;
-        let key = (image.to_string(), worker_id.to_string());
+        let key = (image.to_string(), bus_id.to_string());
         let next = match state.pulls.get(&key) {
             None => Pull::Pulling,
             Some(Pull::Pulling) if state.failing_pulls => Pull::Failed("pull access denied".into()),
@@ -513,12 +513,12 @@ impl Backend for FakeBackend {
         Ok(self.up()?.leftovers.clone())
     }
 
-    async fn remove_container(&self, worker: &str, container: &str) -> Result<(), BackendError> {
+    async fn remove_container(&self, bus: &str, container: &str) -> Result<(), BackendError> {
         let mut state = self.up()?;
         if state.container_removal_refused {
             return Err(BackendError::new(BackendErrorKind::Rejected, "refused"));
         }
-        state.removed_containers.push((worker.into(), container.into()));
+        state.removed_containers.push((bus.into(), container.into()));
         state.leftovers.retain(|l| l.container != container);
         Ok(())
     }
@@ -573,11 +573,11 @@ impl Backend for FakeBackend {
     }
 
     fn doubtful(&self, name: &str) -> Vec<String> {
-        self.doubtful_nodes(name)
+        self.doubtful_buses(name)
     }
 
-    fn remember_doubtful(&self, name: &str, nodes: Vec<String>) {
-        self.lock().doubtful.insert(name.to_string(), nodes);
+    fn remember_doubtful(&self, name: &str, buses: Vec<String>) {
+        self.lock().doubtful.insert(name.to_string(), buses);
     }
 
     async fn settle_work_volumes(&self) -> Result<(), BackendError> {
@@ -601,17 +601,17 @@ impl Backend for FakeBackend {
                     format!("{name} is removed but its task is not confirmed stopped"),
                 ));
             }
-            let answering = |state: &State, node: &str| {
+            let answering = |state: &State, bus: &str| {
                 state
-                    .workers
+                    .buses
                     .iter()
-                    .any(|w| w.id == node && !matches!(w.availability, Availability::Down | Availability::Unknown))
+                    .any(|w| w.id == bus && !matches!(w.availability, Availability::Down | Availability::Unknown))
             };
             let away: Vec<String> = state
                 .services
                 .get(name)
-                .and_then(|s| s.worker.clone())
-                .filter(|w| state.workers.iter().any(|x| &x.id == w) && !answering(&state, w))
+                .and_then(|s| s.bus.clone())
+                .filter(|w| state.buses.iter().any(|x| &x.id == w) && !answering(&state, w))
                 .into_iter()
                 .collect();
             if !away.is_empty() {
@@ -622,11 +622,11 @@ impl Backend for FakeBackend {
             let unconfirmed = state
                 .doubtful
                 .get(name)
-                .is_some_and(|nodes| nodes.iter().any(|n| !answering(&state, n)));
+                .is_some_and(|buses| buses.iter().any(|n| !answering(&state, n)));
             if unconfirmed {
                 return Err(BackendError::new(
                     BackendErrorKind::Ambiguous,
-                    format!("{name} is removed but its worker is not ready, so the stop is unconfirmed"),
+                    format!("{name} is removed but its bus is not ready, so the stop is unconfirmed"),
                 ));
             }
             state.doubtful.remove(name);

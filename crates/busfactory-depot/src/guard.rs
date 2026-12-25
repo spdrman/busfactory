@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use busfactory_depot_core::worker::{Arch, WorkerInfo};
+use busfactory_depot_core::bus::{Arch, BusInfo};
 
 use crate::bootstrap::{word, API_PORT};
 use crate::join::plain;
@@ -11,7 +11,7 @@ pub fn digest_pinned(image: &str) -> bool {
         .is_some_and(|(repository, digest)| !repository.is_empty() && digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-pub fn update_command(guard: &str, reservation: &str, image: &str, quiet: bool, gpu: Option<(&str, u32)>) -> String {
+pub fn update_command(guard: &str, seat_reservation: &str, image: &str, quiet: bool, gpu: Option<(&str, u32)>) -> String {
     let (cards, socket) = gpu.map_or_else(
         || (String::new(), String::new()),
         |(gpu_image, expect)| {
@@ -21,10 +21,10 @@ pub fn update_command(guard: &str, reservation: &str, image: &str, quiet: bool, 
             )
         },
     );
-    let reservation = if reservation.is_empty() { String::new() } else { format!("{reservation} ") };
+    let seat_reservation = if seat_reservation.is_empty() { String::new() } else { format!("{seat_reservation} ") };
     let silence = if quiet { " >/dev/null 2>&1" } else { "" };
     format!(
-        "docker service update --detach --secret-rm depot-guard-token {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-guard-config {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-ca {guard} >/dev/null 2>&1; docker service update --detach {reservation}{socket}--image {image} --args \"sh -c 'busfactory depot probe --node \\\"\\$NODE_ID\\\"{cards}'\" --env-add NODE_ID={{{{.Node.ID}}}} --env-add DEPOT_CONFIG=/etc/depot/config.toml --secret-add source=depot-guard-token,target=depot-guard-token --config-add source=depot-guard-config,target=/etc/depot/config.toml --config-add source=depot-ca,target=/etc/depot/ca.pem {guard}{silence}"
+        "docker service update --detach --secret-rm depot-guard-token {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-guard-config {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-ca {guard} >/dev/null 2>&1; docker service update --detach {seat_reservation}{socket}--image {image} --args \"sh -c 'busfactory depot probe --node \\\"\\$BUS_ID\\\"{cards}'\" --env-add BUS_ID={{{{.Node.ID}}}} --env-add DEPOT_CONFIG=/etc/depot/config.toml --secret-add source=depot-guard-token,target=depot-guard-token --config-add source=depot-guard-config,target=/etc/depot/config.toml --config-add source=depot-ca,target=/etc/depot/ca.pem {guard}{silence}"
     )
 }
 
@@ -41,26 +41,26 @@ pub fn material_command(scratch: &str, name: &str) -> String {
     )
 }
 
-pub fn names_of<'a>(worker: &'a WorkerInfo, workers: &[WorkerInfo]) -> Vec<&'a str> {
-    let label = worker
+pub fn names_of<'a>(bus: &'a BusInfo, buses: &[BusInfo]) -> Vec<&'a str> {
+    let label = bus
         .host
         .as_deref()
-        .filter(|label| workers.iter().filter(|w| w.host.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(label))).count() == 1);
-    std::iter::once(worker.hostname.as_str()).chain(label).collect()
+        .filter(|label| buses.iter().filter(|w| w.host.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(label))).count() == 1);
+    std::iter::once(bus.hostname.as_str()).chain(label).collect()
 }
 
-pub fn target(node: &str, workers: &[WorkerInfo], services: &[String]) -> (String, Option<Arch>) {
-    let labelled: Vec<&WorkerInfo> = workers.iter().filter(|w| w.host.as_deref().is_some_and(|label| label.eq_ignore_ascii_case(node))).collect();
-    let worker = workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(node)).or(match labelled[..] {
+pub fn target(bus: &str, buses: &[BusInfo], services: &[String]) -> (String, Option<Arch>) {
+    let labelled: Vec<&BusInfo> = buses.iter().filter(|w| w.host.as_deref().is_some_and(|label| label.eq_ignore_ascii_case(bus))).collect();
+    let bus = buses.iter().find(|w| w.hostname.eq_ignore_ascii_case(bus)).or(match labelled[..] {
         [one] => Some(one),
         _ => None,
     });
-    let names: Vec<&str> = std::iter::once(node).chain(worker.map(|w| names_of(w, workers)).unwrap_or_default()).collect();
+    let names: Vec<&str> = std::iter::once(bus).chain(bus.map(|w| names_of(w, buses)).unwrap_or_default()).collect();
     let guard = names
         .iter()
         .find_map(|name| services.iter().find_map(|s| s.strip_prefix("depot-guard-").filter(|listed| listed.eq_ignore_ascii_case(name))))
-        .unwrap_or(node);
-    (guard.to_owned(), worker.map(|w| w.platform.arch))
+        .unwrap_or(bus);
+    (guard.to_owned(), bus.map(|w| w.platform.arch))
 }
 
 pub fn image_for(arch: Option<Arch>, images: &BTreeMap<String, String>, single: Option<&str>) -> Option<String> {
@@ -72,15 +72,15 @@ pub fn choose_image(flag: Option<&str>, images: &BTreeMap<String, String>, singl
         Some(flag) => flag.to_owned(),
         None => image_for(arch, images, single).ok_or_else(|| match arch {
             Some(arch) => format!("no guard image for {arch}: build and push one with tools/depot-guard-image.sh --push {arch} <registry> on an {arch} machine and list the digest it prints under [guard_images] {arch} in setup.toml, or pass that digest as --image", arch = arch.as_str()),
-            None => "the node's architecture is not known, so pass --image".to_owned(),
+            None => "the bus's architecture is not known, so pass --image".to_owned(),
         })?,
     };
     plain("guard image", &image, "/:@")?;
     Ok(image)
 }
 
-pub fn update_node(node: &str, image: &str, gpu: Option<(&str, u32)>) -> Result<String, String> {
-    plain("node", node, "")?;
+pub fn update_bus(bus: &str, image: &str, gpu: Option<(&str, u32)>) -> Result<String, String> {
+    plain("bus", bus, "")?;
     plain("guard image", image, "/:@")?;
     if let Some((gpu_image, _)) = gpu {
         plain("gpu image", gpu_image, "/:@")?;
@@ -91,9 +91,9 @@ pub fn update_node(node: &str, image: &str, gpu: Option<(&str, u32)>) -> Result<
             format!("docker {kind} inspect {name} >/dev/null 2>&1 || {{ echo 'the swarm has no {kind} {name}: run depot-setup with a guard image first, or make it as docs/depot/INSTALL.md says' >&2; exit 1; }}; ")
         })
         .collect::<String>();
-    let named = format!("depot-guard-{node}");
+    let named = format!("depot-guard-{bus}");
     let find = format!(
-        "guard=$(docker service ls --format '{{{{.Name}}}}' | grep -i -x -F '{named}' | head -n 1); [ -n \"$guard\" ] || {{ echo 'the swarm has no guard service {named} in any letter case: run join for the node once' >&2; exit 1; }}; "
+        "guard=$(docker service ls --format '{{{{.Name}}}}' | grep -i -x -F '{named}' | head -n 1); [ -n \"$guard\" ] || {{ echo 'the swarm has no guard service {named} in any letter case: run join for the bus once' >&2; exit 1; }}; "
     );
     Ok(format!("{present}{find}{}", update_command("\"$guard\"", "", image, false, gpu)))
 }

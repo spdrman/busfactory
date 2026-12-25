@@ -401,7 +401,7 @@ async fn the_extension_runs_a_recorded_codex_turn_through_the_sandbox_and_the_su
     )
     .unwrap();
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: m.id.clone(),
@@ -483,7 +483,7 @@ async fn live_codex_one_short_turn() {
     )
     .unwrap();
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::now_v7(),
+        journey_id: Uuid::now_v7(),
         attempt_id: Uuid::now_v7(),
         parent_attempt_id: None,
         provider_extension: m.id.clone(),

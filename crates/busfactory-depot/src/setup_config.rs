@@ -3,15 +3,15 @@ use std::sync::{Arc, Mutex};
 
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::defaults::{PoolDefaults, SHIPPED};
+use busfactory_depot_core::defaults::{FleetDefaults, SHIPPED};
 use busfactory_depot_core::error::DepotError;
 use busfactory_depot_core::probe::{HostReport, HostShell, HostSpec};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::connect::{ClientSetup, Files};
-use crate::executor::{ClientCheck, PoolExecutor};
-use crate::setup::PoolSetup;
+use crate::executor::{ClientCheck, FleetExecutor};
+use crate::setup::FleetSetup;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,7 +63,7 @@ impl SetupSettings {
     pub fn parse(text: &str) -> Result<Self, String> {
         let settings: Self = toml::from_str(text).map_err(|e| e.message().to_owned())?;
         for (arch, image) in &settings.guard_images {
-            arch.parse::<busfactory_depot_core::worker::Arch>().map_err(|e| format!("guard_images.{arch}: {e}"))?;
+            arch.parse::<busfactory_depot_core::bus::Arch>().map_err(|e| format!("guard_images.{arch}: {e}"))?;
             if !crate::guard::digest_pinned(image) {
                 return Err(format!("guard_images.{arch} must be pinned by digest (name@sha256:<64 hex>), the way a runner image is approved"));
             }
@@ -96,7 +96,7 @@ impl ConfiguredSetup {
         let path = dir.join("setup.toml");
         let text = std::fs::read_to_string(&path).map_err(|e| {
             format!(
-                "depot-setup needs {} (address, coordinator_image and build_root of the pool to set up): {e}",
+                "depot-setup needs {} (address, coordinator_image and build_root of the fleet to set up): {e}",
                 path.display()
             )
         })?;
@@ -104,9 +104,9 @@ impl ConfiguredSetup {
         Ok(Self { settings, depot, depot_path: depot_path.to_path_buf(), shell, connect })
     }
 
-    fn pool_setup(&self, reports: &[HostReport]) -> Result<PoolSetup, String> {
+    fn fleet_setup(&self, reports: &[HostReport]) -> Result<FleetSetup, String> {
         let settings = &self.settings;
-        let defaults = PoolDefaults::layered(SHIPPED, None, None).map_err(|e| e.message)?;
+        let defaults = FleetDefaults::layered(SHIPPED, None, None).map_err(|e| e.message)?;
         let material = settings
             .material_dir
             .clone()
@@ -137,11 +137,11 @@ impl ConfiguredSetup {
                 (spec, r.clone())
             })
             .collect();
-        let executor = PoolExecutor {
+        let executor = FleetExecutor {
             shell: self.shell.clone(),
             hosts,
             defaults: defaults.clone(),
-            pool: self.depot.pool.name.clone(),
+            fleet: self.depot.fleet.name.clone(),
             address: settings.address.clone(),
             public_name: settings.public_name.clone().unwrap_or_else(|| settings.address.clone()),
             material_dir: material.clone(),
@@ -152,7 +152,7 @@ impl ConfiguredSetup {
             verify_ref: settings.verify_ref.clone(),
             build_root: settings.build_root.clone(),
             queue: settings.queue.clone(),
-            node_label: self.depot.pool.node_label.clone(),
+            node_label: self.depot.fleet.node_label.clone(),
             helper_image: settings.helper_image.clone(),
             guard_image: settings.guard_image.clone(),
             guard_images: settings.guard_images.clone(),
@@ -163,7 +163,7 @@ impl ConfiguredSetup {
             built: Mutex::default(),
             secrets: Mutex::default(),
         };
-        Ok(PoolSetup { defaults, executor: Arc::new(executor), check, state: material.join("setup-state.json"), files: files(), client: client() })
+        Ok(FleetSetup { defaults, executor: Arc::new(executor), check, state: material.join("setup-state.json"), files: files(), client: client() })
     }
 }
 
@@ -174,21 +174,21 @@ fn refused(why: String) -> Value {
 #[async_trait::async_trait]
 impl busfactory_mcp::Setup for ConfiguredSetup {
     fn plan(&self, reports: &[HostReport]) -> Value {
-        match self.pool_setup(reports) {
+        match self.fleet_setup(reports) {
             Ok(setup) => busfactory_mcp::Setup::plan(&setup, reports),
             Err(why) => refused(why),
         }
     }
 
     async fn apply(&self, reports: &[HostReport]) -> Value {
-        match self.pool_setup(reports) {
+        match self.fleet_setup(reports) {
             Ok(setup) => busfactory_mcp::Setup::apply(&setup, reports).await,
             Err(why) => refused(why),
         }
     }
 
     async fn verify(&self) -> Value {
-        match self.pool_setup(&[]) {
+        match self.fleet_setup(&[]) {
             Ok(setup) => busfactory_mcp::Setup::verify(&setup).await,
             Err(why) => refused(why),
         }

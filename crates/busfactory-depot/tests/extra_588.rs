@@ -5,13 +5,13 @@ mod rig;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use busfactory_depot::cli::{Action, JobArgs};
+use busfactory_depot::cli::{Action, PassengerArgs};
 use busfactory_depot::commands::run_with;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::snapshot::{pack, PackOptions, LuggageManifest};
-use busfactory_depot_core::{ErrorCode, JobState};
+use busfactory_depot_core::luggage::{pack, PackOptions, LuggageManifest};
+use busfactory_depot_core::{ErrorCode, PassengerState};
 use reqwest::StatusCode;
 use rig::{request, rig, Rig};
 
@@ -40,17 +40,17 @@ async fn get(rig: &Rig, url: &str, token: &str) -> (StatusCode, Vec<u8>) {
 }
 
 #[tokio::test]
-async fn j588_a_job_naming_an_extra_snapshot_nobody_staged_is_refused() {
+async fn j588_a_passenger_naming_an_extra_luggage_nobody_staged_is_refused() {
     let rig = rig().await;
     let (main, _) = staged(&rig, "main", "main").await;
     let mut wants = request("a", &[]);
-    wants.snapshot = Some(main);
-    wants.extra_snapshots = BTreeMap::from([("APP_DIR".to_string(), "e".repeat(64))]);
+    wants.luggage = Some(main);
+    wants.extra_luggage = BTreeMap::from([("APP_DIR".to_string(), "e".repeat(64))]);
     let refused = rig
         .coordinator
         .submit(&rig::operator(), &wants)
         .unwrap_err();
-    assert_eq!(refused.code, ErrorCode::SnapshotInvalid, "{refused}");
+    assert_eq!(refused.code, ErrorCode::LuggageInvalid, "{refused}");
 }
 
 #[tokio::test]
@@ -60,8 +60,8 @@ async fn j588_the_runner_is_told_about_the_extras_and_can_fetch_each_by_name() {
     let (app, app_archive) = staged(&rig, "app", "the app").await;
     let (docs, _) = staged(&rig, "docs", "the docs").await;
     let mut wants = request("a", &[]);
-    wants.snapshot = Some(main);
-    wants.extra_snapshots = BTreeMap::from([
+    wants.luggage = Some(main);
+    wants.extra_luggage = BTreeMap::from([
         ("APP_DIR".to_string(), app.clone()),
         ("DOCS_DIR".to_string(), docs.clone()),
     ]);
@@ -70,12 +70,12 @@ async fn j588_the_runner_is_told_about_the_extras_and_can_fetch_each_by_name() {
     let (status, body) = get(&rig, &format!("{}/manifest", a.base), &a.token).await;
     assert_eq!(status, StatusCode::OK);
     let manifest: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(manifest["extra_snapshots"]["APP_DIR"], app);
-    assert_eq!(manifest["extra_snapshots"]["DOCS_DIR"], docs);
+    assert_eq!(manifest["extra_luggage"]["APP_DIR"], app);
+    assert_eq!(manifest["extra_luggage"]["DOCS_DIR"], docs);
 
     let (status, body) = get(
         &rig,
-        &format!("{}/snapshot/extra/APP_DIR/manifest", a.base),
+        &format!("{}/luggage/extra/APP_DIR/manifest", a.base),
         &a.token,
     )
     .await;
@@ -85,7 +85,7 @@ async fn j588_the_runner_is_told_about_the_extras_and_can_fetch_each_by_name() {
 
     let (status, body) = get(
         &rig,
-        &format!("{}/snapshot/extra/APP_DIR/archive", a.base),
+        &format!("{}/luggage/extra/APP_DIR/archive", a.base),
         &a.token,
     )
     .await;
@@ -94,14 +94,14 @@ async fn j588_the_runner_is_told_about_the_extras_and_can_fetch_each_by_name() {
 
     let (status, _) = get(
         &rig,
-        &format!("{}/snapshot/extra/OTHER_DIR/manifest", a.base),
+        &format!("{}/luggage/extra/OTHER_DIR/manifest", a.base),
         &a.token,
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = get(
         &rig,
-        &format!("{}/snapshot/extra/APP_DIR/manifest", a.base),
+        &format!("{}/luggage/extra/APP_DIR/manifest", a.base),
         "not-the-token",
     )
     .await;
@@ -109,21 +109,21 @@ async fn j588_the_runner_is_told_about_the_extras_and_can_fetch_each_by_name() {
 }
 
 #[tokio::test]
-async fn j588_a_snapshot_only_an_unfinished_job_names_as_extra_outlives_the_retention() {
+async fn j588_a_luggage_only_an_unfinished_passenger_names_as_extra_outlives_the_retention() {
     let rig = rig().await;
     let state = rig.coordinator.config().server.state_dir.clone();
     let (app, _) = staged(&rig, "app", "the app").await;
     let (spare, _) = staged(&rig, "spare", "nobody uses this").await;
     let mut wants = request("a", &[]);
-    wants.extra_snapshots = BTreeMap::from([("APP_DIR".to_string(), app.clone())]);
+    wants.extra_luggage = BTreeMap::from([("APP_DIR".to_string(), app.clone())]);
     wants.execution_timeout_seconds = 80_000;
     let a = rig.start(wants).await;
-    assert_eq!(rig.state(a.job), JobState::Running);
+    assert_eq!(rig.state(a.passenger), PassengerState::Running);
 
     rig.clock.advance(8 * DAY_MS);
     rig.coordinator.reconcile().await.unwrap();
 
-    let file = |digest: &str| state.join("snapshots").join(format!("{digest}.tar.zst"));
+    let file = |digest: &str| state.join("luggage").join(format!("{digest}.tar.zst"));
     assert!(!file(&spare).exists());
     assert!(file(&app).exists());
 }
@@ -148,40 +148,40 @@ fn source(dir: &std::path::Path, name: &str, content: &str) -> PathBuf {
     path
 }
 
-fn job(workspace: PathBuf, extra: &[String]) -> JobArgs {
-    JobArgs {
+fn passenger(workspace: PathBuf, extra: &[String]) -> PassengerArgs {
+    PassengerArgs {
         image: Some("rust".into()),
         cpu: Some("1".into()),
         memory: Some("1GiB".into()),
         workspace: Some(workspace),
         extra_workspaces: extra.to_vec(),
         argv: vec!["npx".into(), "playwright".into(), "test".into()],
-        ..JobArgs::default()
+        ..PassengerArgs::default()
     }
 }
 
 async fn submit(
     dir: &std::path::Path,
     extra: &[String],
-) -> (u8, FakeClient, Vec<busfactory_depot_core::JobStatus>) {
+) -> (u8, FakeClient, Vec<busfactory_depot_core::PassengerStatus>) {
     let tests = source(dir, "tests", "the specs");
     let mut config = config();
     config.client.workspace_roots = vec![dir.to_path_buf()];
     let fake = FakeClient::new(config.clone());
     let code = run_with(
-        Action::Submit(job(tests, extra)),
+        Action::Submit(passenger(tests, extra)),
         &config,
         &fake,
         false,
         dir,
     )
     .await;
-    let jobs = fake
+    let passengers = fake
         .list(&Default::default())
         .await
         .unwrap()
-        .jobs;
-    (code, fake, jobs)
+        .passengers;
+    (code, fake, passengers)
 }
 
 #[tokio::test]
@@ -193,19 +193,19 @@ async fn j588_extra_workspace_stages_each_tree_and_names_it_by_its_variable() {
         format!("APP_DIR={}", app.display()),
         format!("DOCS_DIR={}", docs.display()),
     ];
-    let (code, fake, jobs) = submit(dir.path(), &extra).await;
+    let (code, fake, passengers) = submit(dir.path(), &extra).await;
     assert_eq!(code, 0);
-    assert_eq!(jobs.len(), 1);
-    let request = fake.status(jobs[0].id).await.unwrap().request;
-    assert!(request.snapshot.is_some());
+    assert_eq!(passengers.len(), 1);
+    let request = fake.status(passengers[0].id).await.unwrap().request;
+    assert!(request.luggage.is_some());
     assert_eq!(
-        request.extra_snapshots.keys().collect::<Vec<_>>(),
+        request.extra_luggage.keys().collect::<Vec<_>>(),
         ["APP_DIR", "DOCS_DIR"]
     );
     let digests: std::collections::BTreeSet<_> = request
-        .extra_snapshots
+        .extra_luggage
         .values()
-        .chain(request.snapshot.as_ref())
+        .chain(request.luggage.as_ref())
         .collect();
     assert_eq!(digests.len(), 3);
 }
@@ -221,11 +221,11 @@ async fn j588_extra_workspace_that_is_not_name_equals_directory_stops_before_any
         format!("APP_DIR={}", dir.path().join("missing").display()),
         format!("APP_DIR={}", dir.path().join("..").display()),
     ] {
-        let (code, _, jobs) = submit(dir.path(), std::slice::from_ref(&bad)).await;
+        let (code, _, passengers) = submit(dir.path(), std::slice::from_ref(&bad)).await;
         assert_ne!(code, 0, "{bad}");
-        assert!(jobs.is_empty(), "{bad}");
+        assert!(passengers.is_empty(), "{bad}");
     }
-    let (code, _, jobs) = submit(
+    let (code, _, passengers) = submit(
         dir.path(),
         &[
             format!("APP_DIR={}", app.display()),
@@ -234,5 +234,5 @@ async fn j588_extra_workspace_that_is_not_name_equals_directory_stops_before_any
     )
     .await;
     assert_ne!(code, 0, "one name twice");
-    assert!(jobs.is_empty());
+    assert!(passengers.is_empty());
 }

@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use busfactory_depot_core::report::{PassengerManifest, ATTEMPT_ENV, URL_ENV};
-use busfactory_depot_core::snapshot::{pack, PackOptions};
-use busfactory_depot_core::{AttemptId, JobId};
+use busfactory_depot_core::report::{PassengerManifest, TRIP_ENV, URL_ENV};
+use busfactory_depot_core::luggage::{pack, PackOptions};
+use busfactory_depot_core::{TripId, TicketId};
 use tempfile::TempDir;
 
-const TOKEN: &str = "attempt-token-697";
+const TOKEN: &str = "trip-token-697";
 
 struct Volume {
     root: TempDir,
@@ -48,35 +48,35 @@ impl Volume {
             },
         )
         .unwrap();
-        let attempt_id = AttemptId::new();
-        let id = attempt_id.to_string();
+        let trip_id = TripId::new();
+        let id = trip_id.to_string();
         let manifest = PassengerManifest {
-            job_id: JobId::new(),
-            attempt_id,
+            ticket_id: TicketId::new(),
+            trip_id,
             argv: vec!["sh".into(), "-c".into(), command.into()],
             cwd: ".".into(),
             env: BTreeMap::new(),
-            snapshot: Some(packed.manifest.digest()),
-            extra_snapshots: BTreeMap::new(),
+            luggage: Some(packed.manifest.digest()),
+            extra_luggage: BTreeMap::new(),
             execution_timeout_seconds: 60,
-            artifacts: Vec::new(),
+            parcels: Vec::new(),
             max_log_bytes: 1 << 20,
-            max_artifact_bytes: 1 << 20,
+            max_parcel_bytes: 1 << 20,
             report_retry_seconds: 1,
             max_memory_stall_seconds: None,
         };
-        stub.attempts.lock().unwrap().insert(
+        stub.trips.lock().unwrap().insert(
             id.clone(),
-            stub::Attempt {
+            stub::Trip {
                 token: TOKEN.into(),
                 manifest: Some(manifest),
-                snapshot: Some((packed.manifest, std::fs::read(&archive).unwrap())),
+                luggage: Some((packed.manifest, std::fs::read(&archive).unwrap())),
                 ..Default::default()
             },
         );
         let out = Command::new(env!("CARGO_BIN_EXE_depot-runner"))
             .env(URL_ENV, format!("http://{}", stub.address))
-            .env(ATTEMPT_ENV, &id)
+            .env(TRIP_ENV, &id)
             .env("DEPOT_TOKEN_FILE", self.root.path().join("token"))
             .env("DEPOT_CA_FILE", self.root.path().join("ca"))
             .env("DEPOT_WORK_DIR", self.work())
@@ -155,7 +155,7 @@ fn a_file_in_target_survives_the_next_run_697() {
 }
 
 #[test]
-fn an_unchanged_source_file_keeps_its_mtime_and_the_rest_follows_the_snapshot_697() {
+fn an_unchanged_source_file_keeps_its_mtime_and_the_rest_follows_the_luggage_697() {
     let volume = Volume::new();
     let files = tree(&[("keep", "same"), ("edit", "old"), ("drop", "gone soon")]);
     volume.run(files.path(), "true");
@@ -173,7 +173,7 @@ fn an_unchanged_source_file_keeps_its_mtime_and_the_rest_follows_the_snapshot_69
 }
 
 #[test]
-fn a_file_the_job_made_in_src_is_gone_on_the_next_run_and_an_edited_one_is_restored_697() {
+fn a_file_the_passenger_made_in_src_is_gone_on_the_next_run_and_an_edited_one_is_restored_697() {
     let volume = Volume::new();
     let files = tree(&[("a", "original"), ("sub/b", "deep")]);
     volume.run(
@@ -210,14 +210,14 @@ fn a_lost_manifest_rebuilds_src_and_keeps_target_697() {
 }
 
 #[test]
-fn the_attempt_scratch_goes_but_src_target_and_the_manifest_stay_697() {
+fn the_trip_scratch_goes_but_src_target_and_the_manifest_stay_697() {
     let volume = Volume::new();
     let files = tree(&[("a", "1")]);
-    std::fs::create_dir_all(volume.work().join("stale-attempt/tmp")).unwrap();
+    std::fs::create_dir_all(volume.work().join("stale-trip/tmp")).unwrap();
     let id = volume.run(files.path(), "true");
     let work = volume.work();
     assert!(!work.join(&id).exists());
-    assert!(!work.join("stale-attempt").exists());
+    assert!(!work.join("stale-trip").exists());
     assert!(work.join("src/a").exists());
     assert!(work.join(".depot/manifest.json").exists());
 }

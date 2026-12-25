@@ -32,5 +32,5 @@ run docker build --platform "linux/$arch" -f docker/depot-guard/Dockerfile -t "$
 if [ "$push" = 1 ]; then
   run docker push "$tag"
   run docker image inspect --format '{{index .RepoDigests 0}}' "$tag"
-  echo "put that digest under [guard_images] $arch in setup.toml, then run busfactory depot guard update <node> on the manager"
+  echo "put that digest under [guard_images] $arch in setup.toml, then run busfactory depot guard update <bus> on the manager"
 fi

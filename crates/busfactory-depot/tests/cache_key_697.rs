@@ -6,7 +6,7 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{ErrorCode, JobId, JobRequest, ResourceRequest};
+use busfactory_depot_core::{ErrorCode, TicketId, PassengerRequest, ResourceRequest};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -19,7 +19,7 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     config: DepotConfig,
     dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
@@ -27,11 +27,11 @@ struct Pool {
     coordinator: Arc<Coordinator>,
 }
 
-fn pool() -> Pool {
+fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 4_000_000_000,
@@ -50,7 +50,7 @@ fn pool() -> Pool {
     );
     let coordinator =
         Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
-    Pool {
+    Fleet {
         config,
         dir,
         clock,
@@ -59,7 +59,7 @@ fn pool() -> Pool {
     }
 }
 
-fn request(key: &str, extra: Value) -> JobRequest {
+fn request(key: &str, extra: Value) -> PassengerRequest {
     let mut body = json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -73,24 +73,24 @@ fn request(key: &str, extra: Value) -> JobRequest {
     serde_json::from_value(body).unwrap()
 }
 
-fn journal(pool: &Pool) -> Connection {
-    Connection::open(pool.dir.path().join("state").join("journal.sqlite")).unwrap()
+fn journal(fleet: &Fleet) -> Connection {
+    Connection::open(fleet.dir.path().join("state").join("journal.sqlite")).unwrap()
 }
 
-fn stored_key(pool: &Pool, job: JobId) -> Option<String> {
-    journal(pool)
+fn stored_key(fleet: &Fleet, passenger: TicketId) -> Option<String> {
+    journal(fleet)
         .query_row(
-            "SELECT cache_key FROM jobs WHERE id = ?1",
-            [job.to_string()],
+            "SELECT cache_key FROM passengers WHERE id = ?1",
+            [passenger.to_string()],
             |r| r.get(0),
         )
         .unwrap()
 }
 
 #[test]
-fn a_submit_stores_the_key_on_the_job_and_records_the_key_697() {
-    let pool = pool();
-    let job = pool
+fn a_submit_stores_the_key_on_the_passenger_and_records_the_key_697() {
+    let fleet = fleet();
+    let passenger = fleet
         .coordinator
         .submit(
             &alice(),
@@ -100,12 +100,12 @@ fn a_submit_stores_the_key_on_the_job_and_records_the_key_697() {
             ),
         )
         .unwrap()
-        .job_id;
+        .ticket_id;
     assert_eq!(
-        stored_key(&pool, job),
+        stored_key(&fleet, passenger),
         Some(pr_key("spdrman/busfactory", 12))
     );
-    let row: (String, String, String, Option<i64>, Option<String>) = journal(&pool)
+    let row: (String, String, String, Option<i64>, Option<String>) = journal(&fleet)
         .query_row(
             "SELECT principal, platform, key, pr, repo FROM cache_keys",
             [],
@@ -121,9 +121,9 @@ fn a_submit_stores_the_key_on_the_job_and_records_the_key_697() {
 
 #[test]
 fn the_same_pr_number_in_two_repos_is_two_keys_with_their_own_repo_697() {
-    let pool = pool();
+    let fleet = fleet();
     for (id, repo) in [("one", "acme/widgets"), ("two", "acme/gadgets")] {
-        pool.coordinator
+        fleet.coordinator
             .submit(
                 &alice(),
                 &request(
@@ -133,7 +133,7 @@ fn the_same_pr_number_in_two_repos_is_two_keys_with_their_own_repo_697() {
             )
             .unwrap();
     }
-    let rows: Vec<(String, String)> = journal(&pool)
+    let rows: Vec<(String, String)> = journal(&fleet)
         .prepare("SELECT key, repo FROM cache_keys ORDER BY repo")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -150,10 +150,10 @@ fn the_same_pr_number_in_two_repos_is_two_keys_with_their_own_repo_697() {
 }
 
 #[test]
-fn two_jobs_on_a_key_share_one_key_row_and_other_principals_get_their_own_697() {
-    let pool = pool();
+fn two_passengers_on_a_key_share_one_key_row_and_other_principals_get_their_own_697() {
+    let fleet = fleet();
     for (who, id) in [("alice", "one"), ("alice", "two"), ("bob", "three")] {
-        pool.coordinator
+        fleet.coordinator
             .submit(
                 &Principal {
                     name: who.into(),
@@ -163,7 +163,7 @@ fn two_jobs_on_a_key_share_one_key_row_and_other_principals_get_their_own_697() 
             )
             .unwrap();
     }
-    let rows: i64 = journal(&pool)
+    let rows: i64 = journal(&fleet)
         .query_row("SELECT COUNT(*) FROM cache_keys", [], |r| r.get(0))
         .unwrap();
     assert_eq!(rows, 2);
@@ -171,14 +171,14 @@ fn two_jobs_on_a_key_share_one_key_row_and_other_principals_get_their_own_697() 
 
 #[test]
 fn an_unkeyed_submit_stores_no_key_and_makes_no_key_row_697() {
-    let pool = pool();
-    let job = pool
+    let fleet = fleet();
+    let passenger = fleet
         .coordinator
         .submit(&alice(), &request("one", json!({})))
         .unwrap()
-        .job_id;
-    assert_eq!(stored_key(&pool, job), None);
-    let rows: i64 = journal(&pool)
+        .ticket_id;
+    assert_eq!(stored_key(&fleet, passenger), None);
+    let rows: i64 = journal(&fleet)
         .query_row("SELECT COUNT(*) FROM cache_keys", [], |r| r.get(0))
         .unwrap();
     assert_eq!(rows, 0);
@@ -186,13 +186,13 @@ fn an_unkeyed_submit_stores_no_key_and_makes_no_key_row_697() {
 
 #[test]
 fn the_same_idempotency_key_with_another_cache_key_is_a_conflict_697() {
-    let pool = pool();
+    let fleet = fleet();
     let first = request("same", json!({"cache_key": "feature-x"}));
-    let job = pool.coordinator.submit(&alice(), &first).unwrap();
-    let again = pool.coordinator.submit(&alice(), &first).unwrap();
+    let passenger = fleet.coordinator.submit(&alice(), &first).unwrap();
+    let again = fleet.coordinator.submit(&alice(), &first).unwrap();
     assert!(again.deduplicated);
-    assert_eq!(again.job_id, job.job_id);
-    let other = pool
+    assert_eq!(again.ticket_id, passenger.ticket_id);
+    let other = fleet
         .coordinator
         .submit(
             &alice(),
@@ -200,7 +200,7 @@ fn the_same_idempotency_key_with_another_cache_key_is_a_conflict_697() {
         )
         .unwrap_err();
     assert_eq!(other.code, ErrorCode::IdempotencyConflict);
-    let unkeyed = pool
+    let unkeyed = fleet
         .coordinator
         .submit(&alice(), &request("same", json!({})))
         .unwrap_err();
@@ -208,14 +208,14 @@ fn the_same_idempotency_key_with_another_cache_key_is_a_conflict_697() {
 }
 
 #[test]
-fn a_status_shows_the_key_the_job_was_submitted_with_697() {
-    let pool = pool();
-    let job = pool
+fn a_status_shows_the_key_the_passenger_was_submitted_with_697() {
+    let fleet = fleet();
+    let passenger = fleet
         .coordinator
         .submit(&alice(), &request("one", json!({"cache_key": "feature-x"})))
         .unwrap()
-        .job_id;
-    let status = pool.coordinator.status(&alice(), job).unwrap();
+        .ticket_id;
+    let status = fleet.coordinator.status(&alice(), passenger).unwrap();
     assert_eq!(
         serde_json::to_value(&status.request).unwrap()["cache_key"],
         "feature-x"
@@ -224,14 +224,14 @@ fn a_status_shows_the_key_the_job_was_submitted_with_697() {
 
 #[test]
 fn a_journal_from_an_older_release_is_refused_and_left_alone_697() {
-    let pool = pool();
-    let Pool {
+    let fleet = fleet();
+    let Fleet {
         config,
         dir,
         clock,
         backend,
         coordinator,
-    } = pool;
+    } = fleet;
     drop(coordinator);
     let path = dir.path().join("state").join("journal.sqlite");
     for version in [1, 12, 17, 99] {
@@ -259,14 +259,14 @@ fn a_journal_from_an_older_release_is_refused_and_left_alone_697() {
 
 #[test]
 fn a_fresh_journal_starts_at_the_baseline_and_a_newer_one_is_refused_697() {
-    let pool = pool();
-    let Pool {
+    let fleet = fleet();
+    let Fleet {
         config,
         dir,
         clock,
         backend,
         coordinator,
-    } = pool;
+    } = fleet;
     drop(coordinator);
     let path = dir.path().join("state").join("journal.sqlite");
     let db = Connection::open(&path).unwrap();

@@ -1,10 +1,10 @@
 //! Tool registry, effective allow-list and the executor that enforces it (01 section 9, 09
 //! section 2, D-05). The allow-list is checked here, before dispatch, so a tool never sees a
-//! call the run was not granted.
+//! call the shift was not granted.
 
 mod bash;
 mod continuity;
-mod delegate;
+mod assign_driver;
 mod lifecycle;
 mod memory;
 pub(crate) mod policy;
@@ -14,7 +14,7 @@ mod shell;
 mod skill;
 mod user;
 mod web;
-mod workflow;
+mod route;
 mod write;
 
 use std::collections::BTreeMap;
@@ -26,7 +26,7 @@ use std::time::Duration;
 use busfactory_provider::ToolSpec;
 use serde_json::Value;
 
-use crate::agent::{AgentDef, PermissionMode, Role, ToolPattern};
+use crate::driver::{DriverDef, PermissionMode, Role, ToolPattern};
 use crate::msg::Decision;
 use crate::permission::{self, Verdict};
 use crate::redact::Redactor;
@@ -34,9 +34,9 @@ use crate::tool::{Tool, ToolCx, ToolError, ToolOutput};
 
 pub(crate) use bash::{kill_group, scrubbed_env, Tail};
 pub use bash::{Bash, JobView};
-pub use continuity::{CreateHandoff, LedgerUpdate, Recall};
-pub use delegate::Delegate;
-pub use lifecycle::{Fork, ResumeRun, SendMessage};
+pub use continuity::{CreateTransfer, LogbookUpdate, Recall};
+pub use assign_driver::AssignDriver;
+pub use lifecycle::{Fork, ResumeShift, SendMessage};
 pub use memory::{MemoryAppend, MemoryRead, MemoryWrite};
 pub use policy::{normalise_command, spec_matches};
 pub use readonly::{Glob, Grep, Ls, Read};
@@ -46,10 +46,10 @@ pub use shell::ShellDeny;
 pub use skill::SkillTool;
 pub use user::{AskUser, EnterPlanMode, ExitPlanMode, Plan, ReportArtifact};
 pub use web::{Fetched, WebFetch, WebFetcher};
-pub use workflow::{LeadlessRun, RunWorkflow};
+pub use route::{LeadlessJourney, RunRoute};
 pub use write::{Edit, Write};
 
-/// The tools a run may call: allow patterns with the denies that still need a runtime check.
+/// The tools a shift may call: allow patterns with the denies that still need a runtime check.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct EffectiveTools {
     pub allow: Vec<ToolPattern>,
@@ -58,10 +58,10 @@ pub struct EffectiveTools {
 }
 
 /// Works out the tool list for one run: the role's tool set, narrowed by the definition's
-/// `allow`, with every deny applied before it (deny wins). Background runs lose the interactive
-/// tools, and `delegate` disappears at `max_spawn_depth` (01 section 4.4).
+/// `allow`, with every deny applied before it (deny wins). Background shifts lose the interactive
+/// tools, and `assign_driver` disappears at `max_spawn_depth` (01 section 4.4).
 pub fn effective_tools(
-    def: &AgentDef,
+    def: &DriverDef,
     role: Role,
     depth: u8,
     background: bool,
@@ -81,11 +81,11 @@ pub fn effective_tools(
     ];
     const LEAD_ONLY: [&str; 11] = [
         "fork",
-        "workflow",
-        "resume_run",
+        "route",
+        "resume_shift",
         "send_message",
-        "ledger_update",
-        "create_handoff",
+        "logbook_update",
+        "create_transfer",
         "recall",
         "ask_user",
         "plan",
@@ -94,15 +94,15 @@ pub fn effective_tools(
     ];
     const INTERACTIVE: [&str; 3] = ["ask_user", "enter_plan_mode", "exit_plan_mode"];
 
-    let mcp = matches!(role, Role::Lead | Role::Worker);
+    let mcp = matches!(role, Role::Lead | Role::Driver);
     let mut names: Vec<&str> = match role {
-        Role::Lead | Role::Worker => COMMON.to_vec(),
-        Role::Advisor => vec!["read", "glob", "grep", "ls"],
-        Role::Router => vec![],
+        Role::Lead | Role::Driver => COMMON.to_vec(),
+        Role::Instructor => vec!["read", "glob", "grep", "ls"],
+        Role::Navigator => vec![],
     };
-    if matches!(role, Role::Lead | Role::Worker) {
+    if matches!(role, Role::Lead | Role::Driver) {
         if depth < max_spawn_depth {
-            names.push("delegate");
+            names.push("assign_driver");
         }
         if def.memory.is_some() {
             names.extend(["memory_read", "memory_write", "memory_append"]);
@@ -129,7 +129,7 @@ pub fn effective_tools(
             .cloned()
             .collect(),
     };
-    // MCP tools are the server's, not part of any role's set: an agent that lists no tools
+    // MCP tools are the server's, not part of any role's set: a driver that lists no tools
     // gets whatever servers are configured, and a list reaches them with `mcp:*` or a name.
     if mcp && def.tools.allow.is_none() {
         allow.push(ToolPattern {
@@ -166,7 +166,7 @@ fn names_tool(entry: &str, name: &str) -> bool {
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: BTreeMap<String, Arc<dyn Tool>>,
-    /// Tools added after the executor was built: the write child of `/workflow new --write` is
+    /// Tools added after the executor was built: the write child of `/route new --write` is
     /// started when the owner asks for it, long after the registry went into an `Arc`.
     late: Mutex<BTreeMap<String, Arc<dyn Tool>>>,
 }
@@ -214,7 +214,7 @@ impl ToolRegistry {
             .or_else(|| lock(&self.late).get(name).cloned())
     }
 
-    /// Schemas for the tools the run may call. Names outside `eff` are never shown.
+    /// Schemas for the tools the shift may call. Names outside `eff` are never shown.
     pub fn specs(&self, eff: &EffectiveTools) -> Vec<ToolSpec> {
         let late = lock(&self.late);
         self.tools
@@ -340,7 +340,7 @@ impl ToolExecutor {
         &self.gate.live
     }
 
-    /// Whether a prompt can be answered at all (headless runs cannot).
+    /// Whether a prompt can be answered at all (headless shifts cannot).
     pub fn tty(&self) -> bool {
         self.gate.tty
     }
@@ -417,7 +417,7 @@ impl ToolExecutor {
                 };
                 let mut summary = match (
                     main.and_then(Value::as_str),
-                    crate::workflow::write_summary(name, &adm.input),
+                    crate::route::write_summary(name, &adm.input),
                 ) {
                     (Some(s), _) => format!("{name}: {s}"),
                     (None, Some(line)) => format!("{name}: {line}"),
@@ -437,7 +437,7 @@ impl ToolExecutor {
                 match answer {
                     Decision::Deny => return Err(denied("permission denied")),
                     Decision::Allow => {}
-                    // A workflow write asks again next time, so "always" is "once" for it.
+                    // A route write asks again next time, so "always" is "once" for it.
                     Decision::AllowSession if held => {
                         self.gate.live.approve_matching(&adm.subjects);
                     }
@@ -473,10 +473,10 @@ impl ToolExecutor {
         }
 
         let tool_cx = adm.cx.as_ref().unwrap_or(cx);
-        let out = if name == "workflow" {
+        let out = if name == "route" {
             // It stops its own step on a cancel and then journals it (#289, #313); dropping the
-            // call at once would leave the run reading as still going. The wait is bounded: past
-            // the 5 s a vendor CLI gets before its kill, and short of the 10 s a headless run
+            // call at once would leave the shift reading as still going. The wait is bounded: past
+            // the 5 s a vendor CLI gets before its kill, and short of the 10 s a headless shift
             // gives a cancel before it gives up.
             const GRACE: Duration = Duration::from_secs(8);
             tokio::select! {
@@ -582,7 +582,7 @@ impl ToolExecutor {
                             .map_or_else(|| PathBuf::from("/"), std::path::Path::to_path_buf)
                     };
                     tool_cx = Some(ToolCx {
-                        run: cx.run,
+                        shift: cx.shift,
                         cwd: base,
                         cancel: cx.cancel.clone(),
                         limits: cx.limits,

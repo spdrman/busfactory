@@ -151,10 +151,10 @@ fn j479_attach_and_capability_reads_never_take_the_slot() {
     for (i, op) in [
         json!({"op": "attach", "label": "a"}),
         json!({"op": "resume", "client_token": "cl-x"}),
-        json!({"op": "next_step"}),
-        json!({"op": "step_ack", "token": "st-1"}),
-        json!({"op": "step_tool_call", "token": "st-1", "name": "Read"}),
-        json!({"op": "step_result", "token": "st-1", "status": "done", "summary": "ok"}),
+        json!({"op": "next_stop"}),
+        json!({"op": "stop_ack", "token": "st-1"}),
+        json!({"op": "stop_tool_call", "token": "st-1", "name": "Read"}),
+        json!({"op": "stop_result", "token": "st-1", "status": "done", "summary": "ok"}),
         json!({"op": "capabilities", "base": [], "tools": [], "depot": false}),
         json!({"op": "status"}),
     ]
@@ -256,7 +256,7 @@ fn j479_connections_are_capped() {
 }
 
 #[test]
-fn j479_step_results_do_not_use_up_the_controllers_changes() {
+fn j479_stop_results_do_not_use_up_the_controllers_changes() {
     let (_l, ep) = live("01JCJ4790000000000000000ZZ");
     let (mut a, mut ar) = joined(&ep, "claude-a");
     let (mut b, mut br) = joined(&ep, "claude-b");
@@ -264,7 +264,7 @@ fn j479_step_results_do_not_use_up_the_controllers_changes() {
         let v = ask_line(
             &mut a,
             &mut ar,
-            json!({"id": i, "op": "step_result", "token": "st-1", "status": "done", "summary": "ok"}),
+            json!({"id": i, "op": "stop_result", "token": "st-1", "status": "done", "summary": "ok"}),
         );
         assert_eq!(v["ok"], true, "{v}");
     }
@@ -275,12 +275,12 @@ fn j479_step_results_do_not_use_up_the_controllers_changes() {
     );
     assert_eq!(
         v["ok"], true,
-        "another client's step results used up the changes of the one that controls: {v}"
+        "another client's stop results used up the changes of the one that controls: {v}"
     );
 }
 
 #[test]
-fn j479_a_connections_own_step_results_are_still_limited() {
+fn j479_a_connections_own_stop_results_are_still_limited() {
     let (_l, ep) = live("01JCJ4790000000000000000YY");
     let (mut a, mut ar) = joined(&ep, "claude-a");
     let (mut b, mut br) = joined(&ep, "claude-b");
@@ -288,21 +288,21 @@ fn j479_a_connections_own_step_results_are_still_limited() {
         let v = ask_line(
             &mut a,
             &mut ar,
-            json!({"id": i, "op": "step_result", "token": "st-1", "status": "done", "summary": "ok"}),
+            json!({"id": i, "op": "stop_result", "token": "st-1", "status": "done", "summary": "ok"}),
         );
         assert_eq!(v["ok"], true, "{v}");
     }
     let v = ask_line(
         &mut a,
         &mut ar,
-        json!({"id": 99, "op": "step_result", "token": "st-1", "status": "done", "summary": "ok"}),
+        json!({"id": 99, "op": "stop_result", "token": "st-1", "status": "done", "summary": "ok"}),
     );
     assert_eq!(v["ok"], false, "{v}");
     assert!(v["error"].as_str().unwrap().contains("rate limit"), "{v}");
     let v = ask_line(
         &mut b,
         &mut br,
-        json!({"id": 1, "op": "step_result", "token": "st-2", "status": "done", "summary": "ok"}),
+        json!({"id": 1, "op": "stop_result", "token": "st-2", "status": "done", "summary": "ok"}),
     );
     assert_eq!(
         v["ok"], true,

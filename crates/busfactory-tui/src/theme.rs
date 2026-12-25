@@ -15,8 +15,8 @@ pub struct Theme {
     pub highlight: Color,
     pub lead: Color,
     pub swarm: Color,
-    pub router: Color,
-    pub advisor: Color,
+    pub navigator: Color,
+    pub instructor: Color,
     pub ok: Color,
     pub warn: Color,
     pub error: Color,
@@ -57,8 +57,8 @@ impl Theme {
             highlight: Color::Rgb(0x2a, 0x2b, 0x3d),
             lead: Color::Rgb(0xf0, 0xa0, 0x70),
             swarm: Color::Rgb(0x7a, 0xa2, 0xf7),
-            router: Color::Rgb(0x9e, 0xce, 0x6a),
-            advisor: Color::Rgb(0xbb, 0x9a, 0xf7),
+            navigator: Color::Rgb(0x9e, 0xce, 0x6a),
+            instructor: Color::Rgb(0xbb, 0x9a, 0xf7),
             ok: Color::Rgb(0x9e, 0xce, 0x6a),
             warn: Color::Rgb(0xe0, 0xaf, 0x68),
             error: Color::Rgb(0xf7, 0x76, 0x8e),
@@ -84,8 +84,8 @@ impl Theme {
             highlight: Color::Rgb(0xe2, 0xe5, 0xf2),
             lead: Color::Rgb(0x9a, 0x42, 0x08),
             swarm: Color::Rgb(0x22, 0x50, 0xc0),
-            router: Color::Rgb(0x2a, 0x64, 0x10),
-            advisor: Color::Rgb(0x6a, 0x3c, 0xc4),
+            navigator: Color::Rgb(0x2a, 0x64, 0x10),
+            instructor: Color::Rgb(0x6a, 0x3c, 0xc4),
             ok: Color::Rgb(0x2a, 0x64, 0x10),
             warn: Color::Rgb(0x84, 0x52, 0x00),
             error: Color::Rgb(0xb0, 0x1c, 0x3c),
@@ -111,8 +111,8 @@ impl Theme {
             highlight: Color::Reset,
             lead: Color::Reset,
             swarm: Color::Reset,
-            router: Color::Reset,
-            advisor: Color::Reset,
+            navigator: Color::Reset,
+            instructor: Color::Reset,
             ok: Color::Reset,
             warn: Color::Reset,
             error: Color::Reset,
@@ -172,8 +172,8 @@ impl Theme {
             highlight: near(self.highlight),
             lead: near(self.lead),
             swarm: near(self.swarm),
-            router: near(self.router),
-            advisor: near(self.advisor),
+            navigator: near(self.navigator),
+            instructor: near(self.instructor),
             ok: near(self.ok),
             warn: near(self.warn),
             error: near(self.error),
@@ -299,7 +299,7 @@ mod tests {
         }
         for t in [Theme::recording(), Theme::light()] {
             for c in [
-                t.bg, t.panel, t.fg, t.dim, t.lead, t.swarm, t.router, t.advisor, t.split,
+                t.bg, t.panel, t.fg, t.dim, t.lead, t.swarm, t.navigator, t.instructor, t.split,
             ] {
                 if let Color::Rgb(r, g, b) = c {
                     samples.push([r, g, b]);

@@ -16,11 +16,11 @@ use busfactory_trace::{project, AttemptRef, EventIds, EventKind, Origin, TraceEv
 use serde_json::json;
 use uuid::Uuid;
 
-/// A run of `agents` agents and `calls` tool calls. Agent `i` is delegated by agent `(i - 1) / fan`,
-/// so `fan` sets the depth: `agents` gives a flat star, 4 gives a tree several levels deep.
-fn dataset(agents: usize, calls: usize, fan: usize) -> Vec<TraceEvent> {
+/// A run of `drivers` drivers and `calls` tool calls. Driver `i` is delegated by driver `(i - 1) / fan`,
+/// so `fan` sets the depth: `drivers` gives a flat star, 4 gives a tree several levels deep.
+fn dataset(drivers: usize, calls: usize, fan: usize) -> Vec<TraceEvent> {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(310),
+        journey_id: Uuid::from_u128(310),
         attempt_id: Uuid::from_u128(311),
         parent_attempt_id: None,
         provider_extension: "claude-code".into(),
@@ -42,29 +42,29 @@ fn dataset(agents: usize, calls: usize, fan: usize) -> Vec<TraceEvent> {
         f(&mut e);
         out.push(e);
     };
-    let name = |i: usize| format!("agent-{i:04}");
+    let name = |i: usize| format!("driver-{i:04}");
     push(EventKind::AttemptStarted, &|_| {});
-    push(EventKind::AgentStarted, &|e| {
-        e.agent_id = Some(name(0));
+    push(EventKind::DriverStarted, &|e| {
+        e.driver_id = Some(name(0));
         e.data = json!({ "role": "lead" });
     });
-    for i in 1..agents {
+    for i in 1..drivers {
         let (parent, deleg) = (name((i - 1) / fan), format!("deleg-{i:04}"));
         push(EventKind::TaskDelegated, &|e| {
-            e.agent_id = Some(parent.clone());
+            e.driver_id = Some(parent.clone());
             e.native.tool_use_id = Some(deleg.clone());
         });
-        push(EventKind::AgentStarted, &|e| {
-            e.agent_id = Some(name(i));
-            e.parent_agent_id = Some(parent.clone());
+        push(EventKind::DriverStarted, &|e| {
+            e.driver_id = Some(name(i));
+            e.parent_driver_id = Some(parent.clone());
             e.parent_tool_use_id = Some(deleg.clone());
-            e.data = json!({ "role": format!("worker-{}", i % 8) });
+            e.data = json!({ "role": format!("driver-{}", i % 8) });
         });
     }
     for k in 0..calls {
-        let (who, id) = (name(k * 7 % agents), format!("tool-{k:06}"));
+        let (who, id) = (name(k * 7 % drivers), format!("tool-{k:06}"));
         push(EventKind::ToolStarted, &|e| {
-            e.agent_id = Some(who.clone());
+            e.driver_id = Some(who.clone());
             e.native.tool_use_id = Some(id.clone());
             e.data = json!({ "tool": (["Read", "Grep", "Edit", "Bash"][k % 4]) });
         });
@@ -74,7 +74,7 @@ fn dataset(agents: usize, calls: usize, fan: usize) -> Vec<TraceEvent> {
             EventKind::ToolCompleted
         };
         push(end, &|e| {
-            e.agent_id = Some(who.clone());
+            e.driver_id = Some(who.clone());
             e.native.tool_use_id = Some(id.clone());
         });
     }
@@ -158,7 +158,7 @@ fn catch_up(
         let d = graph(bridge, cursor.clone(), limit).unwrap();
         calls += 1;
         for n in d.nodes {
-            held.insert(n.agent_id.clone(), n);
+            held.insert(n.driver_id.clone(), n);
         }
         *cursor = d.next;
         if !d.more {
@@ -180,7 +180,7 @@ fn following_a_run_event_by_event_ends_where_replaying_it_does_310() {
         catch_up(&mut bridge, &mut cursor, &mut held, None);
     }
     let want = project(&events);
-    assert_eq!(held.len(), want.agents.len());
+    assert_eq!(held.len(), want.drivers.len());
     for edge in &want.edges {
         let n = &held[&edge.child];
         assert_eq!(n.parent, edge.parent);
@@ -188,13 +188,13 @@ fn following_a_run_event_by_event_ends_where_replaying_it_does_310() {
         assert_eq!(n.cross_checked, edge.cross_checked);
         assert_eq!(n.sources as usize, edge.sources.len());
     }
-    for a in &want.agents {
-        let n = &held[&a.agent_id];
+    for a in &want.drivers {
+        let n = &held[&a.driver_id];
         assert_eq!((&n.role, &n.status), (&a.role, &a.status));
         let tools = want
             .tools
             .iter()
-            .filter(|t| t.agent_id.as_ref() == Some(&a.agent_id));
+            .filter(|t| t.driver_id.as_ref() == Some(&a.driver_id));
         assert_eq!(n.tools as usize, tools.count());
         assert!(n.started_at.is_some() && n.provider.is_some());
     }
@@ -227,7 +227,7 @@ fn an_append_reads_only_what_was_appended_and_sends_only_what_changed_310() {
         .is_empty());
     append(&path, tail);
     let d = graph(&mut bridge, cursor, None).unwrap();
-    assert_eq!(d.nodes.len(), 1, "one tool call touches one agent");
+    assert_eq!(d.nodes.len(), 1, "one tool call touches one driver");
     assert_eq!(bridge.bytes_read(), first + text.len() as u64);
 }
 
@@ -262,18 +262,18 @@ fn an_edge_lists_its_event_ids_and_an_unnamed_parent_says_unavailable_310() {
     let mut events = dataset(3, 0, 3);
     // Nothing says who delegated the last child.
     let last = events.last_mut().unwrap();
-    last.parent_agent_id = None;
+    last.parent_driver_id = None;
     last.parent_tool_use_id = None;
     let root = tempfile::tempdir().unwrap();
     write_run(root.path(), &events);
     let mut bridge = Bridge::new(root.path());
     let d = graph(&mut bridge, None, None).unwrap();
     assert_eq!(d.parent_unavailable, PARENT_UNAVAILABLE);
-    let node = |id: &str| d.nodes.iter().find(|n| n.agent_id == id).unwrap();
-    assert_eq!(node("agent-0000").level, None);
-    assert_eq!(node("agent-0001").level, Some(Visibility::Observed));
-    assert_eq!(node("agent-0002").level, Some(Visibility::Unavailable));
-    assert_eq!(node("agent-0002").parent, None);
+    let node = |id: &str| d.nodes.iter().find(|n| n.driver_id == id).unwrap();
+    assert_eq!(node("driver-0000").level, None);
+    assert_eq!(node("driver-0001").level, Some(Visibility::Observed));
+    assert_eq!(node("driver-0002").level, Some(Visibility::Unavailable));
+    assert_eq!(node("driver-0002").parent, None);
     let Ok(Reply::Edge {
         edge,
         total_sources,
@@ -281,8 +281,8 @@ fn an_edge_lists_its_event_ids_and_an_unnamed_parent_says_unavailable_310() {
         &mut bridge,
         Command::Edge {
             run: "run-a".into(),
-            attempt_id: node("agent-0001").attempt_id.clone(),
-            child: "agent-0001".into(),
+            attempt_id: node("driver-0001").attempt_id.clone(),
+            child: "driver-0001".into(),
         },
     )
     else {
@@ -300,7 +300,7 @@ fn an_edge_lists_its_event_ids_and_an_unnamed_parent_says_unavailable_310() {
 }
 
 #[test]
-fn an_agents_tools_come_in_pages_310() {
+fn a_drivers_tools_come_in_pages_310() {
     let root = tempfile::tempdir().unwrap();
     write_run(root.path(), &dataset(1, 450, 1));
     let mut bridge = Bridge::new(root.path());
@@ -309,12 +309,12 @@ fn an_agents_tools_come_in_pages_310() {
     assert_eq!((n.tools, n.tools_failed, n.tools_open), (450, 5, 0));
     let mut seen = Vec::new();
     while seen.len() < 450 {
-        let Ok(Reply::AgentTools { tools, total, .. }) = ask(
+        let Ok(Reply::DriverTools { tools, total, .. }) = ask(
             &mut bridge,
-            Command::AgentTools {
+            Command::DriverTools {
                 run: "run-a".into(),
                 attempt_id: n.attempt_id.clone(),
-                agent_id: n.agent_id.clone(),
+                driver_id: n.driver_id.clone(),
                 offset: seen.len() as u32,
                 limit: None,
             },
@@ -331,14 +331,14 @@ fn an_agents_tools_come_in_pages_310() {
 
 #[test]
 fn medium_and_large_stay_bounded_and_are_read_once_310() {
-    for (agents, calls, fan) in [(50, 4_900, 4), (500, 49_000, 500), (500, 49_000, 4)] {
-        let events = dataset(agents, calls, fan);
+    for (drivers, calls, fan) in [(50, 4_900, 4), (500, 49_000, 500), (500, 49_000, 4)] {
+        let events = dataset(drivers, calls, fan);
         let root = tempfile::tempdir().unwrap();
         let path = write_run(root.path(), &events);
         let mut bridge = Bridge::new(root.path());
         let (mut cursor, mut held) = (None, BTreeMap::new());
         assert_eq!(catch_up(&mut bridge, &mut cursor, &mut held, None), 1);
-        assert_eq!(held.len(), agents);
+        assert_eq!(held.len(), drivers);
         assert_eq!(
             held.values().map(|n| n.tools as usize).sum::<usize>(),
             calls
@@ -372,7 +372,7 @@ fn medium_and_large_stay_bounded_and_are_read_once_310() {
 #[ignore = "writes datasets for the real-webview measurement"]
 fn write_measurement_datasets_310() {
     let out = PathBuf::from(std::env::var("BUSFACTORY_DATASETS").expect("BUSFACTORY_DATASETS"));
-    for (name, agents, calls, fan) in [
+    for (name, drivers, calls, fan) in [
         ("medium-flat", 50, 4_900, 50),
         ("medium-nested", 50, 4_900, 3),
         ("large-flat", 500, 49_000, 500),
@@ -382,7 +382,7 @@ fn write_measurement_datasets_310() {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("events.jsonl"),
-            lines(&dataset(agents, calls, fan)),
+            lines(&dataset(drivers, calls, fan)),
         )
         .unwrap();
     }

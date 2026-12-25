@@ -1,6 +1,6 @@
 //! #421: `busfactory depot` on a real terminal against a real coordinator and HTTP API over the
-//! fake backend: the screen lists the pool's worker and job, and leaving gives the terminal back
-//! without touching the job.
+//! fake backend: the screen lists the fleet's bus and passenger, and leaving gives the terminal back
+//! without touching the passenger.
 
 #![cfg(unix)]
 
@@ -18,9 +18,9 @@ use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::config::{DepotConfig, Image, JobSpec};
+use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobState, ResourceRequest};
+use busfactory_depot_core::{PassengerState, ResourceRequest};
 
 const TOKEN: &str = "alice-token-0123456789";
 
@@ -35,11 +35,11 @@ impl Drop for Kill {
 }
 
 #[test]
-fn the_screen_shows_a_real_pool_and_leaving_restores_the_terminal() {
+fn the_screen_shows_a_real_fleet_and_leaving_restores_the_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "kestrel",
         ResourceRequest {
             nano_cpus: 8_000_000_000,
@@ -94,13 +94,13 @@ fn the_screen_shows_a_real_pool_and_leaving_restores_the_terminal() {
     let client =
         HttpClient::connect(&DepotConfig::load(Some(depot_toml.as_path())).unwrap()).unwrap();
     let request = DepotConfig::default()
-        .request(JobSpec {
+        .request(PassengerSpec {
             argv: vec!["zanzibar".into()],
             profile: Some("lint".into()),
-            ..JobSpec::default()
+            ..PassengerSpec::default()
         })
         .unwrap();
-    let job = runtime.block_on(client.submit(&request)).unwrap().job_id;
+    let passenger = runtime.block_on(client.submit(&request)).unwrap().ticket_id;
 
     let master =
         rustix::pty::openpt(rustix::pty::OpenptFlags::RDWR | rustix::pty::OpenptFlags::NOCTTY)
@@ -178,9 +178,9 @@ fn the_screen_shows_a_real_pool_and_leaving_restores_the_terminal() {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    let state = runtime.block_on(client.status(job)).unwrap().state;
+    let state = runtime.block_on(client.status(passenger)).unwrap().state;
     assert!(
-        !matches!(state, JobState::CancelRequested | JobState::Cancelled),
+        !matches!(state, PassengerState::CancelRequested | PassengerState::Cancelled),
         "{state:?}"
     );
 }

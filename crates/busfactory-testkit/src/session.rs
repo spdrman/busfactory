@@ -10,7 +10,7 @@ use busfactory_provider::fake::FAKE_KEY;
 use busfactory_provider::StreamChunk;
 use tempfile::TempDir;
 
-use crate::tui::{run_id, NOW};
+use crate::tui::{shift_id, NOW};
 
 /// A throw-away `$HOME` with the four XDG directories under it. Nothing reads the process
 /// environment: `paths` is resolved from the temp tree, so tests can run side by side.
@@ -118,25 +118,25 @@ fn line(i: usize) -> String {
     format!("line {i:06} the quick brown fox jumps over the lazy dog and keeps going a while\n")
 }
 
-fn stream(run: RunId, text: String) -> Msg {
+fn stream(shift: ShiftId, text: String) -> Msg {
     Msg::Stream {
-        run,
+        shift,
         chunks: vec![StreamChunk::TextDelta(text)],
     }
 }
 
-/// The reference session of 03 section 11: eight runs, 100,000 transcript lines (about 7 MB)
+/// The reference session of 03 section 11: eight shifts, 100,000 transcript lines (about 7 MB)
 /// on the first, 500 lines on each of the others, and 2,000 log rows. Run ids, the clock and
 /// every text are fixed, so two calls leave the same snapshot hash. Generic over the backend
 /// so the conformance and bench code can build it on each.
-pub fn big_session<G: Graph>(mk: fn() -> G) -> (App<G>, Vec<RunId>) {
+pub fn big_session<G: Graph>(mk: fn() -> G) -> (App<G>, Vec<ShiftId>) {
     let mut app = App::new(mk(), || NOW);
-    let runs: Vec<RunId> = (1..=8).map(run_id).collect();
-    for r in &runs {
-        app.step(Msg::RunStarted {
-            run: *r,
-            agent: "worker".parse().unwrap(),
-            role: Role::Worker,
+    let shifts: Vec<ShiftId> = (1..=8).map(shift_id).collect();
+    for r in &shifts {
+        app.step(Msg::ShiftStarted {
+            shift: *r,
+            driver: "driver".parse().unwrap(),
+            role: Role::Driver,
             parent: None,
             model: ModelId("m".into()),
             account: AccountName("a".into()),
@@ -147,12 +147,12 @@ pub fn big_session<G: Graph>(mk: fn() -> G) -> (App<G>, Vec<RunId>) {
     for i in 0..100_000 {
         chunk.push_str(&line(i));
         if chunk.len() >= 4096 {
-            app.step(stream(runs[0], std::mem::take(&mut chunk)))
+            app.step(stream(shifts[0], std::mem::take(&mut chunk)))
                 .unwrap();
         }
     }
-    app.step(stream(runs[0], chunk)).unwrap();
-    for r in &runs[1..] {
+    app.step(stream(shifts[0], chunk)).unwrap();
+    for r in &shifts[1..] {
         app.step(stream(*r, line(0).repeat(500))).unwrap();
     }
     for i in 0..2000 {
@@ -162,5 +162,5 @@ pub fn big_session<G: Graph>(mk: fn() -> G) -> (App<G>, Vec<RunId>) {
         })
         .unwrap();
     }
-    (app, runs)
+    (app, shifts)
 }

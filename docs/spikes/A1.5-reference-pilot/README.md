@@ -17,7 +17,7 @@ The Claude spike did not fail, so the clause "failing the Claude spike blocks th
 | Gate item | Result | Evidence |
 |---|---|---|
 | Claude CLI native-subagent spike and compliance decision | Met, with an open owner decision | #281; one live run in this PR saw it again on 2.1.311 (two observed edges, 29 events; report committed as `live-report-2026-11-15.json`) |
-| Valid manifest | Met | #283: `workflow plan --dry-run` is byte-stable; case 09 reads it |
+| Valid manifest | Met | #283: `route plan --dry-run` is byte-stable; case 09 reads it |
 | Trustworthy event and graph replay | Met for stream evidence; hook delivery in a live run is not shown (see amendment E4) | cases 01 to 10, 12 of 12 edges observed and hook cross-checked on the recordings |
 | Baseline benchmark | Met as a capability comparison, **not** as a timing benchmark | [benchmark.md](benchmark.md); latency is n=1 per run, no median or p95 |
 
@@ -54,7 +54,7 @@ No other defect turned up in the ten cases.
 
 | # | Amendment | Why |
 |---|---|---|
-| E1 | The reference extension cannot be declarative-only. Claude's normaliser is stateful: it keeps tool-use to agent maps, dedupes across the stream and hook channels, and has a `finish` step at process exit. Spec 6.3's `normalize(event) -> Vec<TraceEvent>` has no place for that state, and "declarative manifests by default" cannot express it. Proposal: the normaliser is a per-attempt stateful object with `start`, `stream_line`, `hook_line`, `stderr_line`, `gap` and `finish` (what `busfactory_supervisor::Normalizer` has now). The host owns the engine for the built-in Claude parser; third-party extensions get a WASI component with the same shape, and a declarative mode only for CLIs whose events are one-line-one-event | Cases 01, 05, 06 and 07 depend on that state |
+| E1 | The reference extension cannot be declarative-only. Claude's normaliser is stateful: it keeps tool-use to driver maps, dedupes across the stream and hook channels, and has a `finish` step at process exit. Spec 6.3's `normalize(event) -> Vec<TraceEvent>` has no place for that state, and "declarative manifests by default" cannot express it. Proposal: the normaliser is a per-attempt stateful object with `start`, `stream_line`, `hook_line`, `stderr_line`, `gap` and `finish` (what `busfactory_supervisor::Normalizer` has now). The host owns the engine for the built-in Claude parser; third-party extensions get a WASI component with the same shape, and a declarative mode only for CLIs whose events are one-line-one-event | Cases 01, 05, 06 and 07 depend on that state |
 | E2 | The prompt goes on stdin, never in argv. The spec's `argv = ["-p", "{prompt}", ...]` is wrong for the manifest. The supervisor already refuses argv prompts (`the_prompt_goes_to_stdin_and_never_to_argv`) | Argv shows in `ps` and in logs |
 | E3 | The manifest declares the environment allowlist (`CLAUDE_CONFIG_DIR` for Claude) and the host strips `CLAUDECODE` and `CLAUDE_CODE_*`. Credential-shaped names are refused | #281 condition 5, `cli::bounded_env` |
 | E4 | `capability_probes` must be able to say "needs hook delivery", and the host needs a defined way to receive hook payloads. In the live run the supervisor saw the stream only (`cross_checked: false`); the hooks in the recordings came from a project settings file the spike wrote. How a live run gets hooks without writing into the user's `.claude/` is untested (the inline `--settings` route is still untried) | Live mode result, #281 |
@@ -80,7 +80,7 @@ Approval persistence (persist the whole pending decision before surfacing it) is
 - No deterministic re-execution: `busfactory runs rerun` is refused, and replay is the recording.
 - No vendor-state resume.
 - No timing benchmark: latency is one sample per run, from the spike (derived) plus one live observation, and I did not queue anything on Mercury.
-- No review of a real pull request: the recorded streams are the spike's two-subagent read tasks, which are repo-review shaped (a lead delegating lookups) but are not a PR review. The `repo-review` workflow compiles and plans, but it is plan-only (`runnable_now: false`) until the scheduler lands (#288), so no workflow ran end to end.
+- No review of a real pull request: the recorded streams are the spike's two-subagent read tasks, which are repo-review shaped (a lead delegating lookups) but are not a PR review. The `repo-review` route compiles and plans, but it is plan-only (`runnable_now: false`) until the scheduler lands (#288), so no route ran end to end.
 - No interactive approval through busfactory (`--permission-prompts host` is untested).
 - No other CLI: codex 0.167.0 and kimi 2.5.2 are installed and logged in here, gemini is not on PATH; live mode records versions only because their extensions are #287.
 

@@ -118,7 +118,7 @@ Node keys are `<namespace>:<entity>:<id>:<field>`. The namespaces are the layeri
 
 | Namespace | Owner | Holds |
 |---|---|---|
-| `model:` | `busfactory-core` | facts: definitions, accounts (redacted), runs, tool calls, permissions, router forks, advisor calls, ledger/handoff state, limits |
+| `model:` | `busfactory-core` | facts: definitions, accounts (redacted), runs, tool calls, permissions, navigator junctions, instructor calls, logbook/transfer state, limits |
 | `ctrl:` | `busfactory-tui` (and the headless driver) | focus, selection, scroll offsets, modal, palette text, filter text |
 | `view:` | `busfactory-tui` | derived nodes each widget renders from |
 | `eng:` | `busfactory-core` | substrate: clock, tick counter, persist-due flag, schema version |
@@ -128,27 +128,27 @@ Model inputs (abbreviated; the full list is `state/mod.rs`):
 ```
 model:session:id                      Str
 model:session:topic                   Str
-model:agents:defs                     List<Map>        every AgentDef, serialised (no prompt bodies: Handle)
-model:agents:warnings                 List<Str>
+model:drivers:defs                     List<Map>        every DriverDef, serialised (no prompt bodies: Handle)
+model:drivers:warnings                 List<Str>
 model:accounts                        List<Map>        {name, provider, label, default_model, key_ref}  NO SECRETS
-model:run:<id>:meta                   Map              agent, role, parent, depth, model, account, label, started_at
-model:run:<id>:status                 Str              RunStatus
+model:run:<id>:meta                   Map              driver, role, parent, depth, model, account, label, started_at
+model:run:<id>:status                 Str              ShiftStatus
 model:run:<id>:turns                  I64
 model:run:<id>:usage                  Map
 model:run:<id>:progress               F64 | Null
 model:run:<id>:blocks                 Handle           transcript block store (section 8)
 model:run:<id>:tail                   Str              the streaming tail text (bounded, section 8)
 model:run:<id>:error                  Map | Null
-model:runs:order                      List<Str>        RunIds in creation order
+model:runs:order                      List<Str>        ShiftIds in creation order
 model:tools:pending                   List<Map>        approved tool calls waiting for the executor
 model:permissions:open                List<Map>        PermissionRequest
-model:router:forks                    I64              lifetime counter
-model:router:last:<kind>              Map              {choice, p, verdict, at}
-model:advisor:state                   Map              {status: on_call|reading|advising, calls, tokens_read, active_checkpoint}
-model:advisor:advice                  List<Str>        last N advice lines
+model:navigator:junctions                    I64              lifetime counter
+model:navigator:last:<kind>              Map              {choice, p, verdict, at}
+model:instructor:state                   Map              {status: on_call|reading|advising, calls, tokens_read, active_checkpoint}
+model:instructor:advice                  List<Str>        last N advice lines
 model:log                             Handle           session log ring (section 8)
-model:ledger                          Map              goal, now, in_progress
-model:handoff:latest                  Map | Null
+model:logbook                          Map              goal, now, in_progress
+model:transfer:latest                  Map | Null
 model:limits                          Map
 ```
 
@@ -159,7 +159,7 @@ ctrl:focus                            Str              Pane
 ctrl:selected:card                    I64
 ctrl:selected:log                     I64 | Null
 ctrl:scroll:<pane>                    I64
-ctrl:modal                            Str | Null       permission | palette | help | outcome | transcript:<run>
+ctrl:modal                            Str | Null       permission | palette | help | outcome | transcript:<shift>
 ctrl:palette:text                     Str
 ctrl:log:filter                       Str
 ctrl:size                             Map              {cols, rows}
@@ -170,15 +170,15 @@ Derived nodes (the interesting ones):
 ```
 model:orchestrator:runnable           List<Map>   SpawnSpec for every Queued run whose parent is alive,
                                                   depth < max, concurrent < limit, account slots free
-model:orchestrator:counts             Map         {running, queued, done, failed}  -> status bar "subagents [3/3]"
-model:checkpoint:pending              Str | Null  the next checkpoint to consult the advisor on
+model:orchestrator:counts             Map         {running, queued, done, failed}  -> status bar "drivers [3/3]"
+model:checkpoint:pending              Str | Null  the next checkpoint to consult the instructor on
 model:persist:due                     Bool        true when commits since last snapshot >= 64 or 30 s elapsed
-view:advisor_rail                     Map         everything the rail draws
-view:fork_layer                       Map         forks count, three rows with p/verdict, split highlight
-view:cards                            List<Map>   one per worker run: name, model, pct, label, status glyph, border colour
+view:instructor_rail                     Map         everything the rail draws
+view:junction_layer                       Map         junctions count, three rows with p/verdict, split highlight
+view:cards                            List<Map>   one per driver run: name, model, pct, label, status glyph, border colour
 view:session_log:lines                List<Map>   last N log rows after filter, styled spans
 view:status_bar                       Map         four segments
-view:transcript:<run>:lines           Handle      wrapped lines for the open transcript (section 8)
+view:transcript:<shift>:lines           Handle      wrapped lines for the open transcript (section 8)
 view:dirty                            List<Str>   which widgets changed this commit (derived from changed_nodes via
                                                   commit_metadata_derived)
 ```
@@ -200,7 +200,7 @@ pub fn step(app: &mut App, msg: Msg) -> Result<(), BusfactoryError> {
 
 The commit log is the audit trail. Each `Commit` carries the `Msg` name as intent, and `reduce` adds a `model:last_msg` write with a redacted summary of the `Msg` payload (ids, counts, lengths; never text content). `busfactory session log <id>` prints it. `explain(view:cards)` answers "why does this card say 98%" with the input chain.
 
-Time travel: `read_at(node, t)` and `snapshot_at(t)` are what the transcript view's `[` / `]` keys use to step the dashboard back through the session ("what did the fork layer say at 23:48:21"). Retention is bounded (section 9), so stepping past the window shows `evicted, oldest retained t=...`.
+Time travel: `read_at(node, t)` and `snapshot_at(t)` are what the transcript view's `[` / `]` keys use to step the dashboard back through the session ("what did the junction layer say at 23:48:21"). Retention is bounded (section 9), so stepping past the window shows `evicted, oldest retained t=...`.
 
 Replay: `msgs.jsonl` in the session dir records every `Msg` (redacted the same way). `busfactory session replay <id> --provider fake` reconstructs the graph by replaying the stream against the fake provider and prints a snapshot hash; tests diff that hash against the recorded one (10 section 5).
 
@@ -210,11 +210,11 @@ Invariant 4 forbids IO inside compute, so the engine's effects executor (02 sect
 
 | Inside the graph | Outside, in `Effects` |
 |---|---|
-| `model:orchestrator:runnable` says which runs may start | `spawn_run` starts them and sends `RunStarted` |
+| `model:orchestrator:runnable` says which runs may start | `spawn_shift` starts them and sends `ShiftStarted` |
 | `model:tools:pending` lists approved tool calls | `ToolExecutor` runs them and sends `ToolCallFinished` |
 | `model:hooks:due` lists hook invocations | `HookRunner` spawns the processes |
-| `model:router:queue` lists questions | the router account is called |
-| `model:checkpoint:pending` names a checkpoint | the advisor packet is built from the store and sent |
+| `model:navigator:queue` lists questions | the navigator account is called |
+| `model:checkpoint:pending` names a checkpoint | the instructor packet is built from the store and sent |
 | `model:persist:due` | snapshot and commit-log flush |
 | `model:run:<id>:cancel_requested` | `CancellationToken::cancel()` |
 
@@ -225,7 +225,7 @@ Each effect is keyed by an id and the executor tracks what it already started, s
 The performance expert's condition. Transcripts, wrapped lines and the session log would blow the graph up if they were node values (every commit clones changed values; a snapshot would carry megabytes). So:
 
 - **The store.** `busfactory_core::state::store::Store` is a side arena, not a graph node: `HashMap<u64, Arc<Blocks>>` with a version counter per entry. The graph holds `Value::Handle { store: "transcript", id, version }`. A derived that needs the content reads the handle through the `Tracker` (so the dependency is tracked and the version bump is the change signal) and then looks the content up in the store, which is passed into compute by reference (`Tracker::store()`), read-only. The store is append-mostly: `Blocks` is `Vec<Arc<Block>>` where every block but the last is immutable.
-- **Streaming tokens.** Provider chunks are coalesced per run into one `Msg::Stream` per frame (16 ms) by the run task. `reduce` writes `model:run:<id>:tail` (the in-progress assistant text, capped at 64 KiB; beyond that the oldest 32 KiB are sealed into a block) and bumps the handle version only when a block seals. The transcript derived `view:transcript:<run>:lines` keeps, in the store, a wrapped-line cache per sealed block keyed by `(block_id, width)`; on recompute it re-wraps only the tail string and the blocks whose cache entry is missing for the current width. For a 100k-line transcript, a token arrival re-wraps a few hundred bytes.
+- **Streaming tokens.** Provider chunks are coalesced per shift into one `Msg::Stream` per frame (16 ms) by the shift task. `reduce` writes `model:run:<id>:tail` (the in-progress assistant text, capped at 64 KiB; beyond that the oldest 32 KiB are sealed into a block) and bumps the handle version only when a block seals. The transcript derived `view:transcript:<shift>:lines` keeps, in the store, a wrapped-line cache per sealed block keyed by `(block_id, width)`; on recompute it re-wraps only the tail string and the blocks whose cache entry is missing for the current width. For a 100k-line transcript, a token arrival re-wraps a few hundred bytes.
 - **Session log.** A ring of 2,000 rows in the store; `model:log` is a handle whose version bumps per append; `view:session_log:lines` reads the last `rows` entries after the filter.
 
 The result: a stream commit touches `model:run:<id>:tail`, `model:run:<id>:usage`, maybe `model:log`, and the derived nodes downstream of those (the open transcript, the card, the status bar). Nothing else recomputes.

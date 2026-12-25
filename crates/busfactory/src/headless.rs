@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 use busfactory_core::persist::fs::{create_private_dir, write_private};
 use busfactory_core::replay::{msg_to_json, replay_hash};
 use busfactory_core::{
-    BusfactoryError, CredentialError, Decision, Msg, PermissionId, Redactor, Roster, RunError,
-    RunErrorKind, RunId, RunMail, RunResult, RunStatus,
+    BusfactoryError, CredentialError, Decision, Msg, PermissionId, Redactor, Roster, ShiftError,
+    ShiftErrorKind, ShiftId, ShiftMail, ShiftResult, ShiftStatus,
 };
 use busfactory_provider::{ProviderError, ProviderErrorKind};
 use tokio::time::Instant;
@@ -36,10 +36,10 @@ pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, Busf
     let session = ctx.session.as_ref().map(|s| s.id.to_string());
     let stopped = startup::stop(started, &mut ctx);
     if let Some(id) = session.filter(|_| json) {
-        // The last line of a session, after the steps are stopped so the run task has flushed
-        // everything it was going to and the handoff of the end of the session is on disk.
-        // `handoff` is that file, relative to the project, or null when none was written.
-        let handoff = ctx.continuity.as_ref().and_then(|c| {
+        // The last line of a session, after the steps are stopped so the shift task has flushed
+        // everything it was going to and the transfer of the end of the session is on disk.
+        // `transfer` is that file, relative to the project, or null when none was written.
+        let transfer = ctx.continuity.as_ref().and_then(|c| {
             let path = c.ended.as_ref()?;
             Some(
                 path.strip_prefix(&c.layout.project)
@@ -52,7 +52,7 @@ pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, Busf
             "t": events::rfc3339(SystemTime::now()),
             "session": id,
             "exit_code": code,
-            "handoff": handoff,
+            "transfer": transfer,
         });
         ctx.redactor.redact_json(&mut line);
         let _ = writeln!(std::io::stdout().lock(), "{line}");
@@ -63,72 +63,72 @@ pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, Busf
     Ok(0)
 }
 
-/// How a finished (or interrupted) lead run maps to an error and so to an exit code
-/// (06 section 3). `Ok` is a run that ended `Completed`.
-pub fn verdict(result: Option<&RunResult>, interrupted: bool) -> Result<(), BusfactoryError> {
+/// How a finished (or interrupted) lead shift maps to an error and so to an exit code
+/// (06 section 3). `Ok` is a shift that ended `Completed`.
+pub fn verdict(result: Option<&ShiftResult>, interrupted: bool) -> Result<(), BusfactoryError> {
     let Some(r) = result else {
         return Err(if interrupted {
             BusfactoryError::Interrupted
         } else {
-            RunError {
-                kind: RunErrorKind::Internal,
-                message: "the run ended without a result".into(),
+            ShiftError {
+                kind: ShiftErrorKind::Internal,
+                message: "the shift ended without a result".into(),
                 retryable: false,
             }
             .into()
         });
     };
     let failure = |fallback: &str| {
-        r.error.clone().unwrap_or(RunError {
-            kind: RunErrorKind::Internal,
+        r.error.clone().unwrap_or(ShiftError {
+            kind: ShiftErrorKind::Internal,
             message: fallback.into(),
             retryable: false,
         })
     };
     match r.status {
-        RunStatus::Completed => Ok(()),
-        RunStatus::Cancelled if interrupted => Err(BusfactoryError::Interrupted),
-        RunStatus::Cancelled => Err(failure("cancelled").into()),
-        // A run stopped by its token or cost budget keeps its text (`Partial`) but exits 8.
-        RunStatus::Partial
+        ShiftStatus::Completed => Ok(()),
+        ShiftStatus::Cancelled if interrupted => Err(BusfactoryError::Interrupted),
+        ShiftStatus::Cancelled => Err(failure("cancelled").into()),
+        // A shift stopped by its token or cost budget keeps its text (`Partial`) but exits 8.
+        ShiftStatus::Partial
             if r.error
                 .as_ref()
-                .is_some_and(|e| e.kind == RunErrorKind::Budget) =>
+                .is_some_and(|e| e.kind == ShiftErrorKind::Budget) =>
         {
             Err(BusfactoryError::Budget(failure("budget exceeded").message))
         }
-        // A rejected credential is exit 4 even when the run kept some text.
-        RunStatus::Partial
+        // A rejected credential is exit 4 even when the shift kept some text.
+        ShiftStatus::Partial
             if r.error
                 .as_ref()
-                .is_some_and(|e| matches!(e.kind, RunErrorKind::Auth | RunErrorKind::Quota)) =>
+                .is_some_and(|e| matches!(e.kind, ShiftErrorKind::Auth | ShiftErrorKind::Quota)) =>
         {
-            Err(CredentialError::RunRejected(failure("credential rejected").message).into())
+            Err(CredentialError::ShiftRejected(failure("credential rejected").message).into())
         }
-        RunStatus::Partial => Err(failure("ended with a partial result").into()),
-        RunStatus::Denied => Err(BusfactoryError::Denied(
+        ShiftStatus::Partial => Err(failure("ended with a partial result").into()),
+        ShiftStatus::Denied => Err(BusfactoryError::Denied(
             r.error
                 .as_ref()
                 .map_or("run denied".into(), |e| e.message.clone()),
         )),
-        RunStatus::Failed => {
+        ShiftStatus::Failed => {
             let e = failure("failed");
             Err(match e.kind {
-                RunErrorKind::Provider => {
+                ShiftErrorKind::Provider => {
                     ProviderError::new(ProviderErrorKind::Unknown, e.message).into()
                 }
-                RunErrorKind::Auth | RunErrorKind::Quota => {
-                    CredentialError::RunRejected(e.message).into()
+                ShiftErrorKind::Auth | ShiftErrorKind::Quota => {
+                    CredentialError::ShiftRejected(e.message).into()
                 }
-                RunErrorKind::ContentFilter => {
+                ShiftErrorKind::ContentFilter => {
                     ProviderError::new(ProviderErrorKind::ContentFilter, e.message).into()
                 }
-                RunErrorKind::Budget => BusfactoryError::Budget(e.message),
-                RunErrorKind::Denied => BusfactoryError::Denied(e.message),
-                RunErrorKind::Tool | RunErrorKind::Internal => e.into(),
+                ShiftErrorKind::Budget => BusfactoryError::Budget(e.message),
+                ShiftErrorKind::Denied => BusfactoryError::Denied(e.message),
+                ShiftErrorKind::Tool | ShiftErrorKind::Internal => e.into(),
             })
         }
-        _ => Err(failure("the run did not reach a final state").into()),
+        _ => Err(failure("the shift did not reach a final state").into()),
     }
 }
 
@@ -140,11 +140,11 @@ struct Pump<'a> {
     plain: Plain<'a>,
     out_color: bool,
     recorded: String,
-    finished: Option<RunResult>,
+    finished: Option<ShiftResult>,
     /// The lead: only its end ends the session, its children report through it.
-    lead: RunId,
-    /// Asked for and not yet answered, with the run that asked.
-    pending: HashMap<PermissionId, RunId>,
+    lead: ShiftId,
+    /// Asked for and not yet answered, with the shift that asked.
+    pending: HashMap<PermissionId, ShiftId>,
     /// Denied by us because nobody is left to answer (stdin closed).
     auto_denied: HashSet<PermissionId>,
 }
@@ -182,7 +182,7 @@ impl Pump<'_> {
             self.recorded.push_str(&line.to_string());
             self.recorded.push('\n');
         }
-        if let Msg::RunFinished { run, result } = &msg {
+        if let Msg::ShiftFinished { run, result } = &msg {
             if *run == self.lead {
                 self.finished = Some(result.clone());
             }
@@ -191,7 +191,7 @@ impl Pump<'_> {
     }
 }
 
-/// Prints the run's events until it finishes, or until a signal asks to stop. The first signal
+/// Prints the shift's events until it finishes, or until a signal asks to stop. The first signal
 /// cancels the run and gives it `GRACE` to wind down; a second one within `FORCE_WITHIN` of the
 /// first stops waiting at once. SIGWINCH is a `Resize`. With `--json` the control channel on
 /// stdin answers permission prompts and mails messages to the run.
@@ -235,16 +235,16 @@ fn drive(ctx: &mut Ctx) -> Result<(), BusfactoryError> {
     let has_control = control.is_some();
     let mut control_open = has_control;
     let mailbox = handle.mailbox.clone();
-    // A prompt goes back to the run that asked, which may be one of the lead's children.
-    let mailbox_of = |run: RunId| {
+    // A prompt goes back to the shift that asked, which may be one of the lead's children.
+    let mailbox_of = |run: ShiftId| {
         if run == handle.id {
             return mailbox.clone();
         }
         orch.and_then(|o| o.mailbox(run))
             .unwrap_or_else(|| mailbox.clone())
     };
-    let deny = |id: PermissionId, run: RunId| {
-        mailbox_of(run).try_send(RunMail::Permission {
+    let deny = |id: PermissionId, run: ShiftId| {
+        mailbox_of(run).try_send(ShiftMail::Permission {
             id,
             decision: Decision::Deny,
         })
@@ -274,8 +274,8 @@ fn drive(ctx: &mut Ctx) -> Result<(), BusfactoryError> {
             tokio::select! {
                 msg = rx.recv() => {
                     let Some(msg) = msg else { break };
-                    if let Msg::AgentsReloaded { defs, .. } = &msg {
-                        // The next `delegate` offers the new roster and starts from it.
+                    if let Msg::DriversReloaded { defs, .. } = &msg {
+                        // The next `assign_driver` offers the new roster and starts from it.
                         if let (Some(o), Some(l)) = (orch, launcher) {
                             o.set_roster(Roster::of(defs.iter()));
                             l.reload(defs);
@@ -290,7 +290,7 @@ fn drive(ctx: &mut Ctx) -> Result<(), BusfactoryError> {
                     let at = SystemTime::now();
                     writer.msg(&msg, at)?;
                     // The prompt on the command line is the lead's; a child has its own.
-                    if let Msg::RunStarted { run, .. } = &msg {
+                    if let Msg::ShiftStarted { run, .. } = &msg {
                         if *run == handle.id {
                             writer.prompt(*run, at, prompt, None)?;
                         }
@@ -326,17 +326,17 @@ fn drive(ctx: &mut Ctx) -> Result<(), BusfactoryError> {
                 line = next_control, if control_open => match line {
                     Some(Line::Ok(Control::Permission { id, decision })) => {
                         let run = pump.pending.get(&id).copied().unwrap_or(handle.id);
-                        let sent = mailbox_of(run).try_send(RunMail::Permission { id, decision });
+                        let sent = mailbox_of(run).try_send(ShiftMail::Permission { id, decision });
                         if sent.is_err() {
-                            eprintln!("busfactory: control: the run is not taking messages");
+                            eprintln!("busfactory: control: the shift is not taking messages");
                         }
                     }
                     Some(Line::Ok(Control::SendMessage { run, text })) => {
                         let known = run == handle.id || orch.is_some_and(|o| o.mailbox(run).is_some());
                         if !known {
-                            eprintln!("busfactory: control: no run {run} (the lead is {})", handle.id);
-                        } else if mailbox_of(run).try_send(RunMail::UserMessage(text)).is_err() {
-                            eprintln!("busfactory: control: the run is not taking messages");
+                            eprintln!("busfactory: control: no shift {run} (the lead is {})", handle.id);
+                        } else if mailbox_of(run).try_send(ShiftMail::UserMessage(text)).is_err() {
+                            eprintln!("busfactory: control: the shift is not taking messages");
                         }
                     }
                     Some(Line::Bad(why)) => eprintln!("busfactory: control: {why}"),
@@ -389,13 +389,13 @@ fn drive(ctx: &mut Ctx) -> Result<(), BusfactoryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use busfactory_core::{AgentName, RunId};
+    use busfactory_core::{DriverName, ShiftId};
     use busfactory_provider::Usage;
 
-    fn result(status: RunStatus, error: Option<RunError>) -> RunResult {
-        RunResult {
-            run_id: RunId::new(),
-            agent: "lead".parse::<AgentName>().unwrap(),
+    fn result(status: ShiftStatus, error: Option<ShiftError>) -> ShiftResult {
+        ShiftResult {
+            shift_id: ShiftId::new(),
+            driver: "lead".parse::<DriverName>().unwrap(),
             status,
             turns: 1,
             usage: Usage::default(),
@@ -408,44 +408,44 @@ mod tests {
         }
     }
 
-    fn err(kind: RunErrorKind) -> Option<RunError> {
-        Some(RunError {
+    fn err(kind: ShiftErrorKind) -> Option<ShiftError> {
+        Some(ShiftError {
             kind,
             message: "m".into(),
             retryable: false,
         })
     }
 
-    fn code(r: Option<&RunResult>, interrupted: bool) -> u8 {
+    fn code(r: Option<&ShiftResult>, interrupted: bool) -> u8 {
         verdict(r, interrupted).map_or_else(|e| e.exit_code(), |()| 0)
     }
 
     #[test]
     fn exit_codes_follow_06_section_3() {
         let c = |s, e| code(Some(&result(s, e)), false);
-        assert_eq!(c(RunStatus::Completed, None), 0);
-        assert_eq!(c(RunStatus::Failed, err(RunErrorKind::Provider)), 5);
-        assert_eq!(c(RunStatus::Failed, err(RunErrorKind::Auth)), 4);
-        assert_eq!(c(RunStatus::Partial, err(RunErrorKind::Auth)), 4);
-        assert_eq!(c(RunStatus::Failed, err(RunErrorKind::Quota)), 4);
-        assert_eq!(c(RunStatus::Partial, err(RunErrorKind::Quota)), 4);
-        assert_eq!(c(RunStatus::Failed, err(RunErrorKind::ContentFilter)), 5);
-        assert_eq!(c(RunStatus::Denied, None), 6);
-        assert_eq!(c(RunStatus::Failed, err(RunErrorKind::Denied)), 6);
-        assert_eq!(c(RunStatus::Failed, err(RunErrorKind::Budget)), 8);
-        assert_eq!(c(RunStatus::Failed, err(RunErrorKind::Tool)), 10);
-        assert_eq!(c(RunStatus::Failed, err(RunErrorKind::Internal)), 10);
-        assert_eq!(c(RunStatus::Partial, err(RunErrorKind::Provider)), 10);
-        assert_eq!(c(RunStatus::Partial, err(RunErrorKind::Budget)), 8);
-        assert_eq!(c(RunStatus::Partial, None), 10);
-        assert_eq!(c(RunStatus::Cancelled, None), 10);
+        assert_eq!(c(ShiftStatus::Completed, None), 0);
+        assert_eq!(c(ShiftStatus::Failed, err(ShiftErrorKind::Provider)), 5);
+        assert_eq!(c(ShiftStatus::Failed, err(ShiftErrorKind::Auth)), 4);
+        assert_eq!(c(ShiftStatus::Partial, err(ShiftErrorKind::Auth)), 4);
+        assert_eq!(c(ShiftStatus::Failed, err(ShiftErrorKind::Quota)), 4);
+        assert_eq!(c(ShiftStatus::Partial, err(ShiftErrorKind::Quota)), 4);
+        assert_eq!(c(ShiftStatus::Failed, err(ShiftErrorKind::ContentFilter)), 5);
+        assert_eq!(c(ShiftStatus::Denied, None), 6);
+        assert_eq!(c(ShiftStatus::Failed, err(ShiftErrorKind::Denied)), 6);
+        assert_eq!(c(ShiftStatus::Failed, err(ShiftErrorKind::Budget)), 8);
+        assert_eq!(c(ShiftStatus::Failed, err(ShiftErrorKind::Tool)), 10);
+        assert_eq!(c(ShiftStatus::Failed, err(ShiftErrorKind::Internal)), 10);
+        assert_eq!(c(ShiftStatus::Partial, err(ShiftErrorKind::Provider)), 10);
+        assert_eq!(c(ShiftStatus::Partial, err(ShiftErrorKind::Budget)), 8);
+        assert_eq!(c(ShiftStatus::Partial, None), 10);
+        assert_eq!(c(ShiftStatus::Cancelled, None), 10);
     }
 
     #[test]
     fn a_signal_makes_it_7_unless_the_run_still_completed() {
-        assert_eq!(code(Some(&result(RunStatus::Cancelled, None)), true), 7);
+        assert_eq!(code(Some(&result(ShiftStatus::Cancelled, None)), true), 7);
         assert_eq!(code(None, true), 7);
         assert_eq!(code(None, false), 10);
-        assert_eq!(code(Some(&result(RunStatus::Completed, None)), true), 0);
+        assert_eq!(code(Some(&result(ShiftStatus::Completed, None)), true), 0);
     }
 }

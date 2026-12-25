@@ -36,7 +36,7 @@ impl CacheReport {
     }
 }
 
-fn owner_slug(pool: &str, principal: &str) -> String {
+fn owner_slug(fleet: &str, principal: &str) -> String {
     let readable: String = principal
         .chars()
         .map(|c| {
@@ -48,23 +48,23 @@ fn owner_slug(pool: &str, principal: &str) -> String {
         })
         .take(24)
         .collect();
-    let digest = Sha256::digest(format!("{pool}\0{principal}"));
+    let digest = Sha256::digest(format!("{fleet}\0{principal}"));
     let short: String = digest.iter().take(5).map(|b| format!("{b:02x}")).collect();
-    format!("{pool}-{readable}-{short}")
+    format!("{fleet}-{readable}-{short}")
 }
 
-pub fn keep_volume(pool: &str, principal: &str, arch: &str, key: &str) -> String {
-    let digest = Sha256::digest(format!("{pool}\0{principal}\0{arch}\0{key}"));
+pub fn keep_volume(fleet: &str, principal: &str, arch: &str, key: &str) -> String {
+    let digest = Sha256::digest(format!("{fleet}\0{principal}\0{arch}\0{key}"));
     let short: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
-    format!("depot-keep-{}-{short}", owner_slug(pool, principal))
+    format!("depot-keep-{}-{short}", owner_slug(fleet, principal))
 }
 
 pub fn plan(
-    pool: &str,
+    fleet: &str,
     principal: &str,
     caches: &[String],
 ) -> (Vec<CacheMount>, BTreeMap<String, String>) {
-    let owner = owner_slug(pool, principal);
+    let owner = owner_slug(fleet, principal);
     let mount = |cache: &str, part: &str, target: String| CacheMount {
         volume: format!("depot-cache-{owner}-{cache}{part}"),
         target,

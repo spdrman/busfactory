@@ -115,7 +115,7 @@ fn slash_runs_inspect_a_node_opens_the_inspector_and_replay_shows_the_transition
         &format!("/runs inspect 11-foreground.hooks {child}"),
     );
     let text = r.text();
-    assert!(text.contains(&format!("agent {child}")), "{text}");
+    assert!(text.contains(&format!("driver {child}")), "{text}");
     assert!(
         text.contains("evidence (open one with --event <sequence>):"),
         "{text}"
@@ -130,7 +130,7 @@ fn slash_runs_inspect_a_node_opens_the_inspector_and_replay_shows_the_transition
     );
     assert!(
         text.contains(
-            "#1 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 started"
+            "#1 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 started"
         ),
         "{text}"
     );

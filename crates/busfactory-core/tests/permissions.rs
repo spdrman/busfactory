@@ -1,4 +1,4 @@
-//! B1.2: the permission layer, the user-facing tools and how the run loop uses them. Process
+//! B1.2: the permission layer, the user-facing tools and how the shift loop uses them. Process
 //! and filesystem tests, so this runs in the container only.
 
 mod common;
@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::permission::{bypass_allowed, decide, persist_allow, Verdict};
 use busfactory_core::state::value::{as_list, as_str, get};
 use busfactory_core::tools::{
@@ -29,7 +29,7 @@ fn pat(s: &str) -> ToolPattern {
 
 fn cx(cwd: &Path) -> ToolCx {
     ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: cwd.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -72,7 +72,7 @@ fn decide_reproduces_every_cell_of_the_09_table() {
         }
         // web_fetch and delegate-with-worktree are not implemented yet, but they sit in the bash
         // column of the table: they report `Ask` outside bypass.
-        for name in ["web_fetch", "delegate"] {
+        for name in ["web_fetch", "assign_driver"] {
             let need = if mode == Bypass {
                 Need::Never
             } else {
@@ -328,7 +328,7 @@ async fn the_executor_asks_denies_and_remembers_per_the_mode() {
         assert!(asked.is_empty());
     }
 
-    // plan: reads pass, anything that writes or runs is refused
+    // plan: reads pass, anything that writes or shifts is refused
     std::fs::write(dir.path().join("r.txt"), "readable\n").unwrap();
     let (r, _) = gated(
         &ex,
@@ -608,7 +608,7 @@ async fn report_artifact_records_the_file_and_the_fraction() {
 }
 
 #[tokio::test]
-async fn ask_user_and_the_plan_tools_return_signals_for_the_run_loop() {
+async fn ask_user_and_the_plan_tools_return_signals_for_the_shift_loop() {
     let dir = xdg_temp();
     let c = cx(dir.path());
     let out = AskUser
@@ -643,8 +643,8 @@ async fn ask_user_and_the_plan_tools_return_signals_for_the_run_loop() {
 fn interactive_and_plan_tools_are_lead_only_and_foreground_only() {
     let dir = xdg_temp();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    let get = |n: &str| found.agents[&n.parse::<AgentName>().unwrap()].clone();
-    let names = |d: &AgentDef, role, bg| -> Vec<String> {
+    let get = |n: &str| found.drivers[&n.parse::<DriverName>().unwrap()].clone();
+    let names = |d: &DriverDef, role, bg| -> Vec<String> {
         effective_tools(d, role, 0, bg, 3)
             .allow
             .iter()
@@ -664,11 +664,11 @@ fn interactive_and_plan_tools_are_lead_only_and_foreground_only() {
     ] {
         assert!(lead.iter().any(|n| n == t), "lead lacks {t}: {lead:?}");
     }
-    let worker = names(&get("general"), Role::Worker, false);
+    let driver = names(&get("general"), Role::Driver, false);
     for t in ["ask_user", "plan", "enter_plan_mode", "exit_plan_mode"] {
-        assert!(!worker.iter().any(|n| n == t), "worker has {t}");
+        assert!(!driver.iter().any(|n| n == t), "driver has {t}");
     }
-    assert!(worker.iter().any(|n| n == "bash"));
+    assert!(driver.iter().any(|n| n == "bash"));
     let background = names(&get("lead"), Role::Lead, true);
     for t in ["ask_user", "enter_plan_mode", "exit_plan_mode"] {
         assert!(
@@ -810,12 +810,12 @@ async fn sample_inputs_validate_against_the_schemas_the_tools_publish() {
     }
 }
 
-// ---- the run loop ---------------------------------------------------------------------
+// ---- the shift loop ---------------------------------------------------------------------
 
-fn lead_or(name: &str) -> AgentDef {
+fn lead_or(name: &str) -> DriverDef {
     let dir = xdg_temp();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    found.agents[&name.parse::<AgentName>().unwrap()].clone()
+    found.drivers[&name.parse::<DriverName>().unwrap()].clone()
 }
 
 fn call_step(name: &str, input: Value) -> [Step; 2] {
@@ -839,20 +839,20 @@ fn script(calls: &[(&str, Value)]) -> Script {
 }
 
 /// Runs `def` against `script` and hands every message to `on_msg` as it arrives, together with
-/// the run's mailbox so the test can answer a prompt. The graph sees every message too.
+/// the shift's mailbox so the test can answer a prompt. The graph sees every message too.
 async fn drive(
     script: Script,
-    def: AgentDef,
+    def: DriverDef,
     cwd: &Path,
     ex: Arc<ToolExecutor>,
-    mut on_msg: impl FnMut(&Msg, &RunHandle, &mut common::A),
+    mut on_msg: impl FnMut(&Msg, &ShiftHandle, &mut common::A),
 ) -> Vec<Msg> {
     let fake = Arc::new(FakeProvider::new(script));
     let (tx, mut rx) = mpsc::channel(MSG_CAPACITY);
-    let runs = xdg_temp();
+    let shifts = xdg_temp();
     let handle = spawn(
-        RunConfig {
-            run: RunId::new(),
+        ShiftConfig {
+            shift: ShiftId::new(),
             def,
             prompt: "do it".into(),
             parent: None,
@@ -872,7 +872,7 @@ async fn drive(
             start: Start::New,
             worktree: None,
         },
-        RunDeps {
+        ShiftDeps {
             provider: fake,
             creds: Arc::new(fake_credential()),
             tools: ex,
@@ -889,14 +889,14 @@ async fn drive(
         while let Some(m) = rx.recv().await {
             app.step(m.clone()).unwrap();
             on_msg(&m, &handle, &mut app);
-            let last = m.name() == "RunFinished";
+            let last = m.name() == "ShiftFinished";
             msgs.push(m);
             if last {
                 break;
             }
         }
     });
-    deadline.await.expect("the run finished in time");
+    deadline.await.expect("the shift finished in time");
     msgs
 }
 
@@ -918,8 +918,8 @@ fn needed(msgs: &[Msg]) -> Vec<&PermissionRequest> {
         .collect()
 }
 
-fn status_of(a: &common::A, run: RunId) -> String {
-    let v = a.graph.read_key(&format!("model:run:{run}:status"));
+fn status_of(a: &common::A, shift: ShiftId) -> String {
+    let v = a.graph.read_key(&format!("model:shift:{shift}:status"));
     v.and_then(as_str).expect("a status").to_owned()
 }
 
@@ -928,7 +928,7 @@ fn open_len(a: &common::A) -> usize {
 }
 
 #[tokio::test]
-async fn a_prompt_parks_the_run_until_the_answer_arrives() {
+async fn a_prompt_parks_the_shift_until_the_answer_arrives() {
     let _clock = FakeClock::new();
     let dir = xdg_temp();
     let (ex, _) = executor(
@@ -946,21 +946,21 @@ async fn a_prompt_parks_the_run_until_the_answer_arrives() {
         ex,
         |m, h, app| match m {
             Msg::PermissionNeeded { request } => {
-                assert_eq!(request.run, h.id);
-                assert_eq!(request.agent.as_str(), "general");
+                assert_eq!(request.shift, h.id);
+                assert_eq!(request.driver.as_str(), "general");
                 assert_eq!(request.tool, "bash");
                 assert!(request.summary.contains("echo ran"));
-                // The graph holds the open request and the run waits on it.
+                // The graph holds the open request and the shift waits on it.
                 assert_eq!(open_len(app), 1);
                 assert_eq!(
                     status_of(app, h.id),
                     format!("waiting_permission:{}", request.id)
                 );
                 let entry = &as_list(app.graph.read_key("model:permissions:open").unwrap())[0];
-                assert_eq!(get(entry, "agent").and_then(as_str), Some("general"));
+                assert_eq!(get(entry, "driver").and_then(as_str), Some("general"));
                 saw_open = true;
                 h.mailbox
-                    .try_send(RunMail::Permission {
+                    .try_send(ShiftMail::Permission {
                         id: request.id,
                         decision: Decision::Allow,
                     })
@@ -980,12 +980,12 @@ async fn a_prompt_parks_the_run_until_the_answer_arrives() {
     assert_eq!(
         names,
         [
-            "RunStarted",
+            "ShiftStarted",
             "ToolCallRequested",
             "PermissionNeeded",
             "PermissionDecided",
             "ToolCallFinished",
-            "RunFinished"
+            "ShiftFinished"
         ]
     );
     let r = finished(&msgs);
@@ -995,7 +995,7 @@ async fn a_prompt_parks_the_run_until_the_answer_arrives() {
         r[0]
     );
     assert!(
-        matches!(&msgs[msgs.len() - 1], Msg::RunFinished { result, .. } if result.status == RunStatus::Completed)
+        matches!(&msgs[msgs.len() - 1], Msg::ShiftFinished { result, .. } if result.status == ShiftStatus::Completed)
     );
     assert!(msgs.iter().any(|m| matches!(
         m,
@@ -1008,7 +1008,7 @@ async fn a_prompt_parks_the_run_until_the_answer_arrives() {
 }
 
 #[tokio::test]
-async fn a_denied_call_is_an_error_result_and_the_run_carries_on() {
+async fn a_denied_call_is_an_error_result_and_the_shift_carries_on() {
     let _clock = FakeClock::new();
     let dir = xdg_temp();
     let (ex, _) = executor(
@@ -1029,7 +1029,7 @@ async fn a_denied_call_is_an_error_result_and_the_run_carries_on() {
         |m, h, _| {
             if let Msg::PermissionNeeded { request } = m {
                 h.mailbox
-                    .try_send(RunMail::Permission {
+                    .try_send(ShiftMail::Permission {
                         id: request.id,
                         decision: Decision::Deny,
                     })
@@ -1048,7 +1048,7 @@ async fn a_denied_call_is_an_error_result_and_the_run_carries_on() {
     assert!(!r[1].is_error);
     assert!(!dir.path().join("PWN").exists());
     assert!(
-        matches!(&msgs[msgs.len() - 1], Msg::RunFinished { result, .. } if result.status == RunStatus::Completed)
+        matches!(&msgs[msgs.len() - 1], Msg::ShiftFinished { result, .. } if result.status == ShiftStatus::Completed)
     );
     assert!(msgs.iter().any(|m| matches!(
         m,
@@ -1081,12 +1081,12 @@ async fn headless_default_emits_needed_then_denied_with_no_tty() {
     assert_eq!(
         names,
         [
-            "RunStarted",
+            "ShiftStarted",
             "ToolCallRequested",
             "PermissionNeeded",
             "PermissionDecided",
             "ToolCallFinished",
-            "RunFinished"
+            "ShiftFinished"
         ]
     );
     let decided = msgs.iter().find_map(|m| match m {
@@ -1127,7 +1127,7 @@ async fn always_applies_to_later_calls_in_the_same_session() {
         |m, h, _| {
             if let Msg::PermissionNeeded { request } = m {
                 h.mailbox
-                    .try_send(RunMail::Permission {
+                    .try_send(ShiftMail::Permission {
                         id: request.id,
                         decision: Decision::AllowSession,
                     })
@@ -1246,7 +1246,7 @@ async fn ask_user_commits_waiting_user_and_the_next_message_is_the_answer() {
                 assert_eq!(status_of(app, h.id), "waiting_user");
                 waiting = true;
                 h.mailbox
-                    .try_send(RunMail::UserMessage("blue".into()))
+                    .try_send(ShiftMail::UserMessage("blue".into()))
                     .unwrap();
             }
             Msg::ToolCallFinished { .. } => assert_eq!(status_of(app, h.id), "running"),
@@ -1278,11 +1278,11 @@ async fn report_artifact_reaches_the_graph_as_an_artifact_and_a_percentage() {
             if matches!(m, Msg::ToolCallFinished { .. }) {
                 let meta = app
                     .graph
-                    .read_key(&format!("model:run:{}:meta", h.id))
+                    .read_key(&format!("model:shift:{}:meta", h.id))
                     .unwrap();
                 meta_artifacts = get(meta, "artifacts").map_or(0, |a| as_list(a).len());
                 if let Some(busfactory_graph::Value::F64(p)) =
-                    app.graph.read_key(&format!("model:run:{}:progress", h.id))
+                    app.graph.read_key(&format!("model:shift:{}:progress", h.id))
                 {
                     progress = Some(*p);
                 }

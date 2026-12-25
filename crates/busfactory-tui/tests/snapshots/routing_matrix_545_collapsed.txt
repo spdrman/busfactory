@@ -1,12 +1,12 @@
                                            BUSFACTORY   ·   SONNET 5.5 LEADS
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ■ Sonnet 5.5 · lead
- ┌ OPUS 5.5 ──────────┐   workflow fan · routing matrix · Ctrl+R diagram
- │ advisor · on call  │   routing matrix: fan (completed)
+ ┌ OPUS 5.5 ──────────┐   route fan · placement matrix · Ctrl+R diagram
+ │ instructor · on call  │   placement matrix: fan (completed)
  │                    │   start
  │ ◇ before a plan    │     plan · inherit · busfactory: 1x, under 1s
  │ │ reads the whole  │       tokens not reported, cost not reported
- │ │ session, every   │   l1 to l3: 3 steps (3 rows, Ctrl+O opens)
+ │ │ session, every   │   l1 to l3: 3 stops (3 rows, Ctrl+O opens)
  │ │ tool call and    │     explore · inherit · busfactory: 3x, under 1s, 1 rerun
  │ │ every result     │       tokens not reported, cost not reported
  │ │ last advice:     │     explore · inherit · cli.claude: 1x, under 1s, ~ routed
@@ -33,8 +33,8 @@
 ┌ session log ─────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ 22:13:20  busfactory queued lead                                                                                     │
 │ 22:13:20  lead       started                                                                                         │
-│ 22:13:20  busfactory 2 agents loaded                                                                                 │
+│ 22:13:20  busfactory 2 drivers loaded                                                                                 │
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- ~/app $ busfactory --model sonnet --advisor opus ▌
-  swarm [idle]   subagents [0/0]   opus [on call]   jev [ 0 forks]
+ ~/app $ busfactory --model sonnet --instructor opus ▌
+  drivers [idle]   drivers [0/0]   opus [on call]   jev [ 0 junctions]

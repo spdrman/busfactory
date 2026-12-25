@@ -1,5 +1,5 @@
 //! B2.2: fork, resume, `send_message` and compaction end to end on the fake provider, with the
-//! same rig as the delegation tests: a real lead run, the orchestrator, the effects executor and
+//! same rig as the delegation tests: a real lead shift, the orchestrator, the effects executor and
 //! a launcher that hands every child its own scripted fake.
 
 mod common;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::tools::Bash;
 use busfactory_core::*;
 use busfactory_graph::Graph;
@@ -47,10 +47,10 @@ fn call(name: &str, input: Value) -> [Step; 2] {
     ]
 }
 
-fn delegate_call(agent: &str, prompt: &str, background: bool) -> [Step; 2] {
+fn assign_driver_call(driver: &str, prompt: &str, background: bool) -> [Step; 2] {
     call(
-        "delegate",
-        json!({"agent": agent, "prompt": prompt, "background": background}),
+        "assign_driver",
+        json!({"driver": driver, "prompt": prompt, "background": background}),
     )
 }
 
@@ -58,11 +58,11 @@ fn script(steps: impl IntoIterator<Item = Step>) -> Script {
     steps.into_iter().fold(Script::new(), Script::then)
 }
 
-fn defs() -> BTreeMap<AgentName, AgentDef> {
+fn defs() -> BTreeMap<DriverName, DriverDef> {
     let dir = xdg_temp();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
     found
-        .agents
+        .drivers
         .iter()
         .map(|(k, v)| {
             let mut d = v.clone();
@@ -78,14 +78,14 @@ fn defs() -> BTreeMap<AgentName, AgentDef> {
 /// Gives every child its own fake, scripted by what the spec asks for.
 struct TestLauncher {
     make: Box<dyn Fn(&SpawnSpec) -> Script + Send + Sync>,
-    defs: BTreeMap<AgentName, AgentDef>,
+    defs: BTreeMap<DriverName, DriverDef>,
     tools: Arc<ToolExecutor>,
     dir: PathBuf,
     limits: ToolLimits,
-    /// An agent that cannot be built.
+    /// A driver that cannot be built.
     fail_for: Option<&'static str>,
     launched: Mutex<Vec<SpawnSpec>>,
-    fakes: Mutex<HashMap<RunId, Arc<FakeProvider>>>,
+    fakes: Mutex<HashMap<ShiftId, Arc<FakeProvider>>>,
 }
 
 impl Launcher for TestLauncher {
@@ -94,17 +94,17 @@ impl Launcher for TestLauncher {
         spec: &SpawnSpec,
         prompt: String,
         tx: mpsc::Sender<Msg>,
-    ) -> Result<(RunConfig, RunDeps), String> {
-        if self.fail_for == Some(spec.agent.as_str()) {
+    ) -> Result<(ShiftConfig, ShiftDeps), String> {
+        if self.fail_for == Some(spec.driver.as_str()) {
             return Err("no provider is reachable".into());
         }
-        let def = self.defs[&spec.agent].clone();
+        let def = self.defs[&spec.driver].clone();
         let fake = Arc::new(FakeProvider::new((self.make)(spec)));
         self.launched.lock().unwrap().push(spec.clone());
-        self.fakes.lock().unwrap().insert(spec.run, fake.clone());
+        self.fakes.lock().unwrap().insert(spec.shift, fake.clone());
         Ok((
-            RunConfig {
-                run: spec.run,
+            ShiftConfig {
+                shift: spec.shift,
                 def,
                 prompt,
                 parent: spec.parent,
@@ -124,7 +124,7 @@ impl Launcher for TestLauncher {
                 start: Start::New,
                 worktree: None,
             },
-            RunDeps {
+            ShiftDeps {
                 provider: fake.clone(),
                 creds: Arc::new(fake_credential()),
                 tools: self.tools.clone(),
@@ -134,7 +134,7 @@ impl Launcher for TestLauncher {
                     provider: fake.clone(),
                     creds: Arc::new(fake_credential()),
                     model: ModelId("fake-small".into()),
-                    handoff: None,
+                    transfer: None,
                 })),
                 assist: None,
                 fallback: None,
@@ -147,7 +147,7 @@ struct Setup {
     limits: Limits,
     tool_limits: ToolLimits,
     tty: bool,
-    defs: BTreeMap<AgentName, AgentDef>,
+    defs: BTreeMap<DriverName, DriverDef>,
     fail_for: Option<&'static str>,
 }
 
@@ -170,10 +170,10 @@ struct Rig {
     orch: Arc<Orchestrator>,
     launcher: Arc<TestLauncher>,
     dir: Xdg,
-    lead: RunId,
+    lead: ShiftId,
     lead_fake: Arc<FakeProvider>,
     auto_compact_at: Option<u32>,
-    /// Where the lead's compactor writes its auto-handoffs, when a test wants them.
+    /// Where the lead's compactor writes its auto-transfers, when a test wants them.
     layout: Option<busfactory_core::continuity::Layout>,
 }
 
@@ -182,19 +182,19 @@ struct Out {
 }
 
 impl Out {
-    fn finished(&self, run: RunId) -> &RunResult {
+    fn finished(&self, shift: ShiftId) -> &ShiftResult {
         self.msgs
             .iter()
             .find_map(|m| match m {
-                Msg::RunFinished { run: r, result } if *r == run => Some(result),
+                Msg::ShiftFinished { shift: r, result } if *r == shift => Some(result),
                 _ => None,
             })
-            .expect("a RunFinished")
+            .expect("a ShiftFinished")
     }
 }
 
 impl Rig {
-    /// `lead` scripts the lead, `children` the runs it starts.
+    /// `lead` scripts the lead, `children` the shifts it starts.
     fn new(
         set: Setup,
         lead: Script,
@@ -212,9 +212,9 @@ impl Rig {
             "s".into(),
         ));
         let mut registry = ToolRegistry::standard(bash);
-        registry.register(Arc::new(Delegate::new(orch.clone())));
+        registry.register(Arc::new(AssignDriver::new(orch.clone())));
         registry.register(Arc::new(Fork::new(orch.clone())));
-        registry.register(Arc::new(ResumeRun::new(orch.clone())));
+        registry.register(Arc::new(ResumeShift::new(orch.clone())));
         registry.register(Arc::new(SendMessage::new(orch.clone())));
         let gate = Gate {
             tty: set.tty,
@@ -235,8 +235,8 @@ impl Rig {
         app.effects =
             Effects::orchestrated(orch.clone(), launcher.clone(), app.store.clone(), |_| {});
         app.set_limits(&set.limits).unwrap();
-        let all: Vec<AgentDef> = set.defs.values().cloned().collect();
-        app.step(Msg::AgentsReloaded {
+        let all: Vec<DriverDef> = set.defs.values().cloned().collect();
+        app.step(Msg::DriversReloaded {
             defs: all.clone(),
             warnings: vec![],
         })
@@ -249,7 +249,7 @@ impl Rig {
             orch,
             launcher,
             dir,
-            lead: RunId::new(),
+            lead: ShiftId::new(),
             lead_fake: Arc::new(FakeProvider::new(lead)),
             auto_compact_at: None,
             layout: None,
@@ -260,9 +260,9 @@ impl Rig {
     /// the lead asks for a child.
     fn lead_started(&mut self) {
         self.app
-            .step(Msg::RunStarted {
-                run: self.lead,
-                agent: "lead".parse().unwrap(),
+            .step(Msg::ShiftStarted {
+                shift: self.lead,
+                driver: "lead".parse().unwrap(),
                 role: Role::Lead,
                 parent: None,
                 model: ModelId("fake-small".into()),
@@ -274,12 +274,12 @@ impl Rig {
     fn start_lead(&mut self, prompt: &str, forced: Option<(&str, &str)>) {
         self.lead_started();
         let handle = spawn(
-            RunConfig {
-                run: self.lead,
-                def: AgentDef {
+            ShiftConfig {
+                shift: self.lead,
+                def: DriverDef {
                     auto_compact_at: self.auto_compact_at,
                     fallback: None,
-                    ..defs()[&"lead".parse::<AgentName>().unwrap()].clone()
+                    ..defs()[&"lead".parse::<DriverName>().unwrap()].clone()
                 },
                 prompt: prompt.into(),
                 parent: None,
@@ -302,7 +302,7 @@ impl Rig {
                 start: Start::New,
                 worktree: None,
             },
-            RunDeps {
+            ShiftDeps {
                 provider: self.lead_fake.clone(),
                 creds: Arc::new(fake_credential()),
                 tools: self.launcher.tools.clone(),
@@ -312,7 +312,7 @@ impl Rig {
                     provider: self.lead_fake.clone(),
                     creds: Arc::new(fake_credential()),
                     model: ModelId("fake-small".into()),
-                    handoff: self.layout.clone().map(|layout| AutoHandoff {
+                    transfer: self.layout.clone().map(|layout| AutoTransfer {
                         layout,
                         redactor: Redactor::new(),
                     }),
@@ -336,7 +336,7 @@ impl Rig {
                 .expect("the channel closed");
             self.app.step(msg.clone()).unwrap();
             on(&mut self.app, &self.orch, &msg);
-            let done = matches!(&msg, Msg::RunFinished { run, .. } if *run == self.lead);
+            let done = matches!(&msg, Msg::ShiftFinished { shift, .. } if *shift == self.lead);
             msgs.push(msg);
             if done {
                 return Out { msgs };
@@ -357,19 +357,19 @@ impl Rig {
         self.launcher.launched.lock().unwrap().clone()
     }
 
-    fn child_requests(&self, run: RunId) -> Vec<RecordedRequest> {
-        self.launcher.fakes.lock().unwrap()[&run].requests()
+    fn child_requests(&self, shift: ShiftId) -> Vec<RecordedRequest> {
+        self.launcher.fakes.lock().unwrap()[&shift].requests()
     }
 
-    fn status(&self, run: RunId) -> String {
-        match self.app.graph.read_key(&format!("model:run:{run}:status")) {
+    fn status(&self, shift: ShiftId) -> String {
+        match self.app.graph.read_key(&format!("model:shift:{shift}:status")) {
             Some(busfactory_graph::Value::Str(s)) => s.to_string(),
-            other => panic!("no status for {run}: {other:?}"),
+            other => panic!("no status for {shift}: {other:?}"),
         }
     }
 }
 
-fn conversation(rig: &Rig, run: RunId) -> String {
+fn conversation(rig: &Rig, shift: ShiftId) -> String {
     std::fs::read_to_string(
         rig.dir
             .path()
@@ -396,12 +396,12 @@ async fn a_fork_starts_from_the_parents_conversation_and_cannot_fork() {
         script([delay(5), text("tests pass")])
     });
     let out = rig.run("start here").await;
-    assert_eq!(out.finished(rig.lead).status, RunStatus::Completed);
+    assert_eq!(out.finished(rig.lead).status, ShiftStatus::Completed);
 
     let launched = rig.launched();
     assert_eq!(launched.len(), 1);
     assert!(launched[0].fork);
-    let fork = launched[0].run;
+    let fork = launched[0].shift;
     let lead_reqs = rig.lead_requests();
     let fork_reqs = rig.child_requests(fork);
 
@@ -417,7 +417,7 @@ async fn a_fork_starts_from_the_parents_conversation_and_cannot_fork() {
     // Its own work stays out of the parent: the lead sees the wrapped result and nothing else.
     let report = user_text(lead_reqs.last().unwrap())
         .into_iter()
-        .find(|t| t.contains("sub-agent's report"))
+        .find(|t| t.contains("sub-driver's report"))
         .expect("the result came back");
     assert!(report.contains("tests pass"), "{report}");
     // The fork's own request and answer are nowhere in the lead's conversation.
@@ -431,7 +431,7 @@ async fn a_fork_starts_from_the_parents_conversation_and_cannot_fork() {
     let meta = rig
         .app
         .graph
-        .read_key(&format!("model:run:{fork}:meta"))
+        .read_key(&format!("model:shift:{fork}:meta"))
         .unwrap();
     assert_eq!(
         busfactory_core::state::value::get(meta, "fork"),
@@ -458,7 +458,7 @@ async fn a_fork_is_not_offered_the_fork_tool_and_cannot_call_it() {
         )
     });
     rig.run("start").await;
-    let fork = rig.launched()[0].run;
+    let fork = rig.launched()[0].shift;
     let r = results(&rig.child_requests(fork)[1]);
     assert!(r.iter().any(|r| r.contains("not in allow-list")), "{r:?}");
     assert_eq!(rig.launched().len(), 1, "no second fork");
@@ -467,14 +467,14 @@ async fn a_fork_is_not_offered_the_fork_tool_and_cannot_call_it() {
 // ---- resume and send_message ----------------------------------------------------------------
 
 #[tokio::test]
-async fn resume_run_continues_the_same_run_with_its_history_by_name() {
+async fn resume_run_continues_the_same_shift_with_its_history_by_name() {
     let _clock = FakeClock::new();
     let lead = script(
-        delegate_call("explore", "look around", false)
+        assign_driver_call("explore", "look around", false)
             .into_iter()
             .chain(call(
-                "resume_run",
-                json!({"run": "explore", "message": "now the tests", "background": false}),
+                "resume_shift",
+                json!({"shift": "explore", "message": "now the tests", "background": false}),
             ))
             .chain([text("both done")]),
     );
@@ -486,13 +486,13 @@ async fn resume_run_continues_the_same_run_with_its_history_by_name() {
         })])
     });
     let out = rig.run("go").await;
-    assert_eq!(out.finished(rig.lead).status, RunStatus::Completed);
+    assert_eq!(out.finished(rig.lead).status, ShiftStatus::Completed);
 
     let launched = rig.launched();
     assert_eq!(launched.len(), 2);
-    assert_eq!(launched[0].run, launched[1].run, "the same run id");
+    assert_eq!(launched[0].shift, launched[1].shift, "the same shift id");
     assert!(launched[1].resume);
-    let msgs: Vec<_> = rig.child_requests(launched[1].run)[0]
+    let msgs: Vec<_> = rig.child_requests(launched[1].shift)[0]
         .request
         .messages
         .iter()
@@ -507,19 +507,19 @@ async fn resume_run_continues_the_same_run_with_its_history_by_name() {
 }
 
 #[tokio::test]
-async fn a_partial_run_resumes_with_its_tool_results_intact() {
+async fn a_partial_shift_resumes_with_its_tool_results_intact() {
     let _clock = FakeClock::new();
     let mut set = Setup::default();
     set.defs
-        .get_mut(&"explore".parse::<AgentName>().unwrap())
+        .get_mut(&"explore".parse::<DriverName>().unwrap())
         .unwrap()
         .max_turns = Some(1);
     let lead = script(
-        delegate_call("explore", "list it", false)
+        assign_driver_call("explore", "list it", false)
             .into_iter()
             .chain(call(
-                "resume_run",
-                json!({"run": "explore", "message": "carry on", "background": false}),
+                "resume_shift",
+                json!({"shift": "explore", "message": "carry on", "background": false}),
             ))
             .chain([text("fin")]),
     );
@@ -531,10 +531,10 @@ async fn a_partial_run_resumes_with_its_tool_results_intact() {
         }
     });
     let out = rig.run("go").await;
-    assert_eq!(out.finished(rig.lead).status, RunStatus::Completed);
-    let child = rig.launched()[0].run;
+    assert_eq!(out.finished(rig.lead).status, ShiftStatus::Completed);
+    let child = rig.launched()[0].shift;
     let m = &rig.child_requests(child)[0].request.messages;
-    // The resumed run saw: task, its `ls` call, the result, and the new message in the same turn.
+    // The resumed shift saw: task, its `ls` call, the result, and the new message in the same turn.
     assert_eq!(
         m.len(),
         3,
@@ -549,33 +549,33 @@ async fn a_partial_run_resumes_with_its_tool_results_intact() {
 }
 
 #[tokio::test]
-async fn send_message_to_a_finished_run_points_at_resume_run() {
+async fn send_message_to_a_finished_shift_points_at_resume_run() {
     let _clock = FakeClock::new();
     let lead = script(
-        delegate_call("explore", "look", false)
+        assign_driver_call("explore", "look", false)
             .into_iter()
             .chain(call(
                 "send_message",
-                json!({"run": "explore", "text": "psst"}),
+                json!({"shift": "explore", "text": "psst"}),
             ))
             .chain([text("ok")]),
     );
     let mut rig = Rig::new(Setup::default(), lead, |_| script([text("done")]));
     rig.run("go").await;
     let r = results(&rig.lead_requests()[2]);
-    assert!(r[1].contains("resume_run"), "{r:?}");
+    assert!(r[1].contains("resume_shift"), "{r:?}");
 }
 
 #[tokio::test]
-async fn send_message_reaches_a_running_run_at_its_next_turn() {
+async fn send_message_reaches_a_running_shift_at_its_next_turn() {
     let _clock = FakeClock::new();
     let lead = script(
-        delegate_call("explore", "look", true)
+        assign_driver_call("explore", "look", true)
             .into_iter()
             .chain([delay(1)])
             .chain(call(
                 "send_message",
-                json!({"run": "explore", "text": "also check b"}),
+                json!({"shift": "explore", "text": "also check b"}),
             ))
             .chain([delay(30), text("ok"), end(), text("bye")]),
     );
@@ -588,7 +588,7 @@ async fn send_message_reaches_a_running_run_at_its_next_turn() {
         )
     });
     rig.run("go").await;
-    let child = rig.launched()[0].run;
+    let child = rig.launched()[0].shift;
     let reqs = rig.child_requests(child);
     assert!(
         reqs.iter()
@@ -618,7 +618,7 @@ async fn compaction_at_the_threshold_summarises_cuts_the_context_and_keeps_the_h
     let mut rig = Rig::new(Setup::default(), lead, |_| script([text("unused")]));
     rig.auto_compact_at = Some(100);
     let out = rig.run("a long task").await;
-    assert_eq!(out.finished(rig.lead).status, RunStatus::Completed);
+    assert_eq!(out.finished(rig.lead).status, ShiftStatus::Completed);
 
     let reqs = rig.lead_requests();
     assert_eq!(reqs.len(), 3, "turn, summary, turn");
@@ -678,21 +678,21 @@ fn compacting_lead() -> Script {
     )
 }
 
-fn handoff_path(out: &Out) -> (usize, PathBuf) {
+fn transfer_path(out: &Out) -> (usize, PathBuf) {
     out.msgs
         .iter()
         .enumerate()
         .find_map(|(i, m)| match m {
-            Msg::HandoffWritten { path } => Some((i, path.clone())),
+            Msg::TransferWritten { path } => Some((i, path.clone())),
             _ => None,
         })
-        .expect("a HandoffWritten")
+        .expect("a TransferWritten")
 }
 
 #[tokio::test]
-async fn compaction_writes_an_auto_handoff_from_the_ledger_before_it_summarises() {
-    use busfactory_core::continuity::handoff::Handoff;
-    use busfactory_core::continuity::{ledger, Layout};
+async fn compaction_writes_an_auto_transfer_from_the_logbook_before_it_summarises() {
+    use busfactory_core::continuity::transfer::Transfer;
+    use busfactory_core::continuity::{logbook, Layout};
     let _clock = FakeClock::new();
     let mut rig = Rig::new(Setup::default(), compacting_lead(), |_| {
         script([text("unused")])
@@ -705,7 +705,7 @@ async fn compaction_writes_an_auto_handoff_from_the_ledger_before_it_summarises(
         Some("auth"),
     )
     .unwrap();
-    ledger::update(
+    logbook::update(
         &layout,
         "goal",
         "Move auth to middleware",
@@ -713,7 +713,7 @@ async fn compaction_writes_an_auto_handoff_from_the_ledger_before_it_summarises(
         "2026-11-08",
     )
     .unwrap();
-    ledger::update(
+    logbook::update(
         &layout,
         "in progress",
         "run the migration\nadd a test",
@@ -723,39 +723,39 @@ async fn compaction_writes_an_auto_handoff_from_the_ledger_before_it_summarises(
     .unwrap();
     rig.layout = Some(layout.clone());
     let out = rig.run("a long task").await;
-    assert_eq!(out.finished(rig.lead).status, RunStatus::Completed);
+    assert_eq!(out.finished(rig.lead).status, ShiftStatus::Completed);
 
-    let (written, path) = handoff_path(&out);
+    let (written, path) = transfer_path(&out);
     let compacted = out
         .msgs
         .iter()
         .position(|m| matches!(m, Msg::Compacted { .. }))
         .unwrap();
-    assert!(written < compacted, "the handoff comes first");
-    assert_eq!(path.parent().unwrap(), layout.handoff_dir());
+    assert!(written < compacted, "the transfer comes first");
+    assert_eq!(path.parent().unwrap(), layout.transfer_dir());
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     assert!(
-        name.starts_with("auto-handoff-") && name.ends_with(".yaml"),
+        name.starts_with("auto-transfer-") && name.ends_with(".yaml"),
         "{name}"
     );
-    let h = Handoff::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let h = Transfer::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(h.goal(), "Move auth to middleware");
     assert_eq!(h.now(), "run the migration");
     assert_eq!(h.text("status").as_deref(), Some("partial"));
     assert_eq!(h.text("session").as_deref(), Some("auth"));
     assert_eq!(h.to_json()["next"], json!(["add a test"]));
-    // The graph knows: `model:handoff:latest` names it.
+    // The graph knows: `model:transfer:latest` names it.
     let latest = rig
         .app
         .graph
-        .read_key("model:handoff:latest")
-        .expect("model:handoff:latest");
+        .read_key("model:transfer:latest")
+        .expect("model:transfer:latest");
     assert!(format!("{latest:?}").contains(&name), "{latest:?}");
 }
 
 #[tokio::test]
-async fn without_a_ledger_the_auto_handoff_quotes_the_conversation() {
-    use busfactory_core::continuity::handoff::Handoff;
+async fn without_a_logbook_the_auto_transfer_quotes_the_conversation() {
+    use busfactory_core::continuity::transfer::Transfer;
     use busfactory_core::continuity::Layout;
     let _clock = FakeClock::new();
     let mut rig = Rig::new(Setup::default(), compacting_lead(), |_| {
@@ -772,15 +772,15 @@ async fn without_a_ledger_the_auto_handoff_quotes_the_conversation() {
         .unwrap(),
     );
     let out = rig.run("fix the login bug").await;
-    let (_, path) = handoff_path(&out);
-    let h = Handoff::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let (_, path) = transfer_path(&out);
+    let h = Transfer::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(h.goal(), "fix the login bug");
     assert_eq!(h.text("session").as_deref(), Some("general"));
     assert!(!h.now().is_empty());
 }
 
 #[tokio::test]
-async fn a_compactor_without_a_handoff_sink_writes_nothing() {
+async fn a_compactor_without_a_transfer_sink_writes_nothing() {
     let _clock = FakeClock::new();
     let mut rig = Rig::new(Setup::default(), compacting_lead(), |_| {
         script([text("unused")])
@@ -790,7 +790,7 @@ async fn a_compactor_without_a_handoff_sink_writes_nothing() {
     assert!(!out
         .msgs
         .iter()
-        .any(|m| matches!(m, Msg::HandoffWritten { .. })));
+        .any(|m| matches!(m, Msg::TransferWritten { .. })));
     assert!(!rig.dir.path().join("thoughts").exists());
 }
 

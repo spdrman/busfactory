@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 pub struct Opts<'a> {
     /// The model reasons: it takes the effort parameter and refuses `temperature`.
     pub reasoning: bool,
-    /// Send the run and session ids as `user`.
+    /// Send the shift and session ids as `user`.
     pub user: bool,
     /// Ask for token logprobs.
     pub logprobs: bool,
@@ -51,7 +51,7 @@ fn data_url(media_type: &str, data: &[u8]) -> String {
 fn user_id(req: &ChatRequest) -> Option<String> {
     let ids: Vec<&str> = [
         req.metadata.session_id.as_deref(),
-        req.metadata.run_id.as_deref(),
+        req.metadata.shift_id.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -353,7 +353,7 @@ mod tests {
             cache_hint: CacheHint::None,
             logprobs: false,
             metadata: RequestMetadata {
-                run_id: Some("RUN".into()),
+                shift_id: Some("RUN".into()),
                 session_id: Some("SES".into()),
             },
         }

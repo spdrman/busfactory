@@ -1,9 +1,9 @@
 //! The three prompts (#100): text with `{{slot}}` holes from `prompts/*.md`, filled with the
-//! agent roster, the shipped examples or a workflow file. Everything that came from disk is
+//! driver roster, the shipped examples or a route file. Everything that came from disk is
 //! wrapped as data (`Server::as_data`); the caller's own `goal` is escaped but is not data.
 
 use busfactory_core::run::result::escape_markers;
-use busfactory_core::workflow;
+use busfactory_core::route;
 use rmcp::model::{
     ContentBlock, GetPromptResult, JsonObject, Prompt, PromptArgument, PromptMessage, Role,
 };
@@ -20,23 +20,23 @@ pub fn list() -> Vec<Prompt> {
     };
     vec![
         Prompt::new(
-            "author_workflow",
-            Some("Brief for writing a new workflow: the format, the agents you can use, the shipped examples and the house rules."),
+            "author_route",
+            Some("Brief for writing a new route: the format, the drivers you can use, the shipped examples and the house rules."),
             Some(vec![
-                arg("goal", "What the workflow should get done.", true),
+                arg("goal", "What the route should get done.", true),
                 arg("scope", "`project` (the default) or `user`.", false),
             ]),
         ),
         Prompt::new(
-            "review_workflow",
-            Some("Review an existing workflow for steps nobody reads, gates that cannot block and misplaced on_fail."),
+            "review_route",
+            Some("Review an existing route for stops nobody reads, gates that cannot block and misplaced on_fail."),
             Some(vec![
-                arg("name", "The workflow's name.", true),
+                arg("name", "The route's name.", true),
                 arg("scope", "`project` or `user`; the project's wins when left out.", false),
             ]),
         ),
         Prompt::new(
-            "explain_run",
+            "explain_execution",
             Some("Explain a run this server started."),
             Some(vec![arg("run", "The run's handle.", true)]),
         ),
@@ -44,7 +44,7 @@ pub fn list() -> Vec<Prompt> {
 }
 
 /// `template` with each `{{slot}}` in `slots` replaced, in one pass: a `{{...}}` that is not a
-/// slot (the workflow templates in the text) stays, and so does one inside a slot's value.
+/// slot (the route templates in the text) stays, and so does one inside a slot's value.
 fn fill(template: &str, slots: &[(&str, String)]) -> String {
     let (mut out, mut rest) = (String::new(), template);
     while let Some(open) = rest.find("{{") {
@@ -76,9 +76,9 @@ impl Server {
     ) -> Result<GetPromptResult, ErrorData> {
         let bad = |why: &str| ErrorData::invalid_params(format!("{name}: {why}"), None);
         let allowed: &[&str] = match name {
-            "author_workflow" => &["goal", "scope"],
-            "review_workflow" => &["name", "scope"],
-            "explain_run" => &["run"],
+            "author_route" => &["goal", "scope"],
+            "review_route" => &["name", "scope"],
+            "explain_execution" => &["run"],
             _ => return Err(ErrorData::invalid_params("unknown prompt", None)),
         };
         if args.keys().any(|k| !allowed.contains(&k.as_str())) {
@@ -100,14 +100,14 @@ impl Server {
         };
         let scope = get("scope")?;
         let text = match name {
-            "author_workflow" => {
+            "author_route" => {
                 let target = match scope {
                     None | Some("project") => "project",
                     Some("user") => "user",
                     Some(_) => return Err(bad("scope is `project` or `user`")),
                 };
                 let roster: String = self
-                    .agent_rows()
+                    .driver_rows()
                     .iter()
                     .map(|a| {
                         let description = a["description"]
@@ -122,49 +122,49 @@ impl Server {
                         )
                     })
                     .collect();
-                let examples: Vec<String> = workflow::EXAMPLES
+                let examples: Vec<String> = route::EXAMPLES
                     .iter()
                     .map(|(n, toml)| {
                         self.as_data(
-                            &format!("the shipped example workflow `{n}`"),
+                            &format!("the shipped example route `{n}`"),
                             toml,
                             Some("toml"),
                         )
                     })
                     .collect();
                 fill(
-                    include_str!("../prompts/author_workflow.md"),
+                    include_str!("../prompts/author_route.md"),
                     &[
                         ("goal", escape_markers(&self.redactor.redact(need("goal")?))),
                         ("scope", target.to_owned()),
                         (
-                            "agents",
-                            self.as_data("the agent roster", &roster, Some("text")),
+                            "drivers",
+                            self.as_data("the driver roster", &roster, Some("text")),
                         ),
                         ("examples", examples.join("\n\n")),
                     ],
                 )
             }
-            "review_workflow" => {
+            "review_route" => {
                 let wanted = need("name")?;
-                let Some((_, path, file)) = self.workflow_file(wanted, scope)? else {
-                    return Err(bad("no such workflow"));
+                let Some((_, path, file)) = self.route_file(wanted, scope)? else {
+                    return Err(bad("no such route"));
                 };
                 let roster: Vec<_> = self
-                    .agent_rows()
+                    .driver_rows()
                     .iter()
                     .filter_map(|r| r["name"].as_str()?.parse().ok())
                     .collect();
-                let checked = workflow::validate(&file, wanted, &roster);
+                let checked = route::validate(&file, wanted, &roster);
                 let shown = self.shorten(&path.to_string_lossy().replace('\\', "/"));
                 fill(
-                    include_str!("../prompts/review_workflow.md"),
+                    include_str!("../prompts/review_route.md"),
                     &[
                         ("name", wanted.to_owned()),
                         (
                             "file",
                             self.as_data(
-                                &format!("the workflow file {shown}"),
+                                &format!("the route file {shown}"),
                                 &file,
                                 Some("toml"),
                             ),
@@ -190,7 +190,7 @@ impl Server {
                     return Err(bad("run is a handle from this server"));
                 } else {
                     fill(
-                        include_str!("../prompts/explain_run.md"),
+                        include_str!("../prompts/explain_execution.md"),
                         &[("run", run.to_owned())],
                     )
                 }

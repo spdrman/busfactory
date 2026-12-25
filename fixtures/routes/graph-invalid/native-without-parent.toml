@@ -1,0 +1,6 @@
+# expect: stop 1: a native subagent needs a parent stop that launches it
+[[stop]]
+driver = "explore"
+runtime = "cli.claude"
+mode = "native"
+prompt = "q"

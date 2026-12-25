@@ -1,10 +1,10 @@
 
 use std::collections::BTreeMap;
 
-use busfactory_depot_core::{ErrorCode, JobRequest};
+use busfactory_depot_core::{ErrorCode, PassengerRequest};
 
-fn request(extra: &[(&str, &str)], env: &[(&str, &str)]) -> JobRequest {
-    let mut request: JobRequest = serde_json::from_value(serde_json::json!({
+fn request(extra: &[(&str, &str)], env: &[(&str, &str)]) -> PassengerRequest {
+    let mut request: PassengerRequest = serde_json::from_value(serde_json::json!({
         "argv": ["npx", "playwright", "test"],
         "image": "rust",
         "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
@@ -12,7 +12,7 @@ fn request(extra: &[(&str, &str)], env: &[(&str, &str)]) -> JobRequest {
         "idempotency_key": "k",
     }))
     .unwrap();
-    request.extra_snapshots = extra
+    request.extra_luggage = extra
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
@@ -30,9 +30,9 @@ fn digest() -> String {
 #[test]
 fn j588_a_request_without_extras_serialises_as_before() {
     let json = serde_json::to_value(request(&[], &[])).unwrap();
-    assert!(json.get("extra_snapshots").is_none());
-    let back: JobRequest = serde_json::from_value(json).unwrap();
-    assert!(back.extra_snapshots.is_empty());
+    assert!(json.get("extra_luggage").is_none());
+    let back: PassengerRequest = serde_json::from_value(json).unwrap();
+    assert!(back.extra_luggage.is_empty());
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn j588_an_extra_name_that_cannot_be_a_variable_is_refused() {
 #[test]
 fn j588_an_extra_that_is_not_a_digest_is_refused() {
     let refused = request(&[("APP_DIR", "nope")], &[]).check().unwrap_err();
-    assert_eq!(refused.code, ErrorCode::SnapshotInvalid);
+    assert_eq!(refused.code, ErrorCode::LuggageInvalid);
 }
 
 #[test]

@@ -1,0 +1,8 @@
+# expect: connection 1: `to` names no stop: ghost
+[[stop]]
+driver = "plan"
+prompt = "p {{input}}"
+
+[[connection]]
+from = "plan"
+to = "ghost"

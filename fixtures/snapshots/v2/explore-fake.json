@@ -7,10 +7,10 @@
     "model:session:topic": {
       "Str": ""
     },
-    "model:agents:defs": {
+    "model:drivers:defs": {
       "List": []
     },
-    "model:agents:warnings": {
+    "model:drivers:warnings": {
       "List": []
     },
     "model:accounts": {
@@ -35,13 +35,13 @@
     "model:hooks:due": {
       "List": []
     },
-    "model:router:queue": {
+    "model:navigator:queue": {
       "List": []
     },
-    "model:router:forks": {
+    "model:navigator:forks": {
       "I64": 0
     },
-    "model:advisor:state": {
+    "model:instructor:state": {
       "Map": {
         "status": {
           "Str": "on_call"
@@ -55,7 +55,7 @@
         "active_checkpoint": "Null"
       }
     },
-    "model:advisor:advice": {
+    "model:instructor:advice": {
       "List": []
     },
     "model:log": {
@@ -65,7 +65,7 @@
         "version": 4
       }
     },
-    "model:ledger": {
+    "model:logbook": {
       "Map": {
         "goal": {
           "Str": ""
@@ -78,19 +78,19 @@
         }
       }
     },
-    "model:handoff:latest": "Null",
+    "model:transfer:latest": "Null",
     "model:limits": {
       "Map": {
         "max_spawn_depth": {
           "I64": 3
         },
-        "max_concurrent_runs": {
+        "max_concurrent_shifts": {
           "I64": 8
         },
         "max_per_account": {
           "I64": 4
         },
-        "max_runs_per_session": {
+        "max_shifts_per_session": {
           "I64": 500
         }
       }
@@ -98,7 +98,7 @@
     "model:last_msg": {
       "Map": {
         "msg": {
-          "Str": "RunFinished"
+          "Str": "ShiftFinished"
         },
         "run": {
           "Str": "01M6XG5WDJ0ENN7MH8Q7W4RDX6"
@@ -156,14 +156,14 @@
     "eng:snapshot_ms": {
       "I64": 0
     },
-    "eng:run_seq": {
+    "eng:shift_seq": {
       "I64": 0
     },
     "eng:shutdown": "Null",
     "eng:schema_version": {
       "I64": 2
     },
-    "ctrl:scroll:advisor": {
+    "ctrl:scroll:instructor": {
       "I64": 0
     },
     "ctrl:scroll:forks": {
@@ -180,11 +180,11 @@
     },
     "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:meta": {
       "Map": {
-        "agent": {
+        "driver": {
           "Str": "explore"
         },
         "role": {
-          "Str": "worker"
+          "Str": "driver"
         },
         "parent": "Null",
         "depth": {

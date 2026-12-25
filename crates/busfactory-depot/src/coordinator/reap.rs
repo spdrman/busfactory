@@ -1,9 +1,9 @@
 use busfactory_depot_core::api::Reapable;
-use busfactory_depot_core::backend::{service_name, LABEL_ATTEMPT, LABEL_MANAGED, LABEL_POOL};
+use busfactory_depot_core::backend::{service_name, LABEL_TRIP, LABEL_MANAGED, LABEL_FLEET};
 use busfactory_depot_core::config::ReapMode;
-use busfactory_depot_core::{AttemptId, JobId};
+use busfactory_depot_core::{TripId, TicketId};
 
-use super::cleaning::NODE_CALL_TIMEOUT;
+use super::cleaning::BUS_CALL_TIMEOUT;
 use super::{lock, Coordinator};
 use crate::cleanup::Exited;
 
@@ -50,31 +50,31 @@ impl Coordinator {
         let min_age_ms = config.cleanup.reap_min_age_minutes.saturating_mul(60_000);
         let mut found = Vec::new();
         for hostname in self.engine_hostnames() {
-            let Some(node) = self.engine_for(&hostname) else {
+            let Some(bus) = self.engine_for(&hostname) else {
                 continue;
             };
-            let listed = tokio::time::timeout(NODE_CALL_TIMEOUT, node.exited())
+            let listed = tokio::time::timeout(BUS_CALL_TIMEOUT, bus.exited())
                 .await
-                .unwrap_or_else(|_| Err("the node did not answer in time".to_owned()));
+                .unwrap_or_else(|_| Err("the bus did not answer in time".to_owned()));
             let exited = match listed {
                 Ok(exited) => exited,
                 Err(why) => {
-                    tracing::warn!(node = %hostname, error = %why, "could not look for exited containers to reap");
+                    tracing::warn!(bus = %hostname, error = %why, "could not look for exited containers to reap");
                     continue;
                 }
             };
             for container in exited {
-                let Some(attempt) = self
-                    .reapable_attempt(&container, &config.pool.name, min_age_ms, now)
+                let Some(trip) = self
+                    .reapable_trip(&container, &config.fleet.name, min_age_ms, now)
                     .await
                 else {
                     continue;
                 };
                 let item = Reapable {
-                    node: hostname.clone(),
+                    bus: hostname.clone(),
                     id: container.id.clone(),
                     name: container.name.clone(),
-                    attempt: attempt.to_string(),
+                    trip: trip.to_string(),
                     bytes: container.bytes,
                 };
                 if self.config().cleanup.reap != ReapMode::On {
@@ -82,21 +82,21 @@ impl Coordinator {
                     continue;
                 }
                 let removed =
-                    tokio::time::timeout(NODE_CALL_TIMEOUT, node.remove_container(&container.id))
+                    tokio::time::timeout(BUS_CALL_TIMEOUT, bus.remove_container(&container.id))
                         .await
-                        .unwrap_or_else(|_| Err("the node did not answer in time".to_owned()));
+                        .unwrap_or_else(|_| Err("the bus did not answer in time".to_owned()));
                 match removed {
                     Ok(()) => {
-                        tracing::info!(node = %hostname, container = %item.name, attempt = %item.attempt, bytes = item.bytes, "reaped an exited container");
+                        tracing::info!(bus = %hostname, container = %item.name, trip = %item.trip, bytes = item.bytes, "reaped an exited container");
                         self.audit(
                             "coordinator",
                             "reaped",
                             &item.name,
-                            serde_json::json!({ "node": item.node, "name": item.name, "attempt": item.attempt, "bytes": item.bytes }),
+                            serde_json::json!({ "bus": item.bus, "name": item.name, "trip": item.trip, "bytes": item.bytes }),
                         );
                     }
                     Err(why) => {
-                        tracing::warn!(node = %hostname, container = %item.name, error = %why, "could not reap an exited container");
+                        tracing::warn!(bus = %hostname, container = %item.name, error = %why, "could not reap an exited container");
                         found.push(item);
                     }
                 }
@@ -105,31 +105,31 @@ impl Coordinator {
         lock(&self.reaping).found = found;
     }
 
-    async fn reapable_attempt(
+    async fn reapable_trip(
         &self,
         container: &Exited,
-        pool: &str,
+        fleet: &str,
         min_age_ms: u64,
         now: u64,
-    ) -> Option<AttemptId> {
+    ) -> Option<TripId> {
         let label = |key: &str| container.labels.get(key).map(String::as_str);
-        if label(LABEL_MANAGED) != Some("true") || label(LABEL_POOL) != Some(pool) {
+        if label(LABEL_MANAGED) != Some("true") || label(LABEL_FLEET) != Some(fleet) {
             return None;
         }
-        let attempt: AttemptId = label(LABEL_ATTEMPT)?.parse().ok()?;
+        let trip: TripId = label(LABEL_TRIP)?.parse().ok()?;
         let service = label(SERVICE_LABEL)?;
-        let (job, number, finished_ms): (String, u32, i64) = self
+        let (passenger, number, finished_ms): (String, u32, i64) = self
             .readers
             .get()
             .ok()?
             .query_row(
-                "SELECT job_id, number, finished_ms FROM attempts
+                "SELECT ticket_id, number, finished_ms FROM trips
                  WHERE id = ?1 AND finished_ms IS NOT NULL",
-                [attempt.to_string()],
+                [trip.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .ok()?;
-        if service != service_name(pool, job.parse::<JobId>().ok()?, number) {
+        if service != service_name(fleet, passenger.parse::<TicketId>().ok()?, number) {
             return None;
         }
         let ended_ms = container.created_ms.max(u64::try_from(finished_ms).ok()?);
@@ -137,7 +137,7 @@ impl Coordinator {
             return None;
         }
         match self.backend.inspect(service).await {
-            Ok(None) => Some(attempt),
+            Ok(None) => Some(trip),
             _ => None,
         }
     }

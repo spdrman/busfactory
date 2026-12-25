@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use busfactory_depot_core::defaults::PoolDefaults;
+use busfactory_depot_core::defaults::FleetDefaults;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::error::{DepotError, ErrorCode};
-use busfactory_depot_core::worker::Arch;
+use busfactory_depot_core::bus::Arch;
 
 pub struct ClientSetup {
     pub url: String,
@@ -20,7 +20,7 @@ pub struct Files {
 
 #[derive(Clone, Debug)]
 pub struct Row {
-    pub node: String,
+    pub bus: String,
     pub arch: Arch,
     pub ran: bool,
     pub detail: String,
@@ -36,18 +36,18 @@ pub struct Failure {
 #[async_trait]
 pub trait Check: Send + Sync {
     async fn doctor(&self) -> Result<(), String>;
-    async fn workers(&self) -> Result<Vec<(String, Arch)>, String>;
+    async fn buses(&self) -> Result<Vec<(String, Arch)>, String>;
     async fn probe(&self, arch: Arch, key: &str) -> Result<String, String>;
 
-    async fn spread(&self, arch: Arch, nodes: &[String], key: &str) -> (BTreeSet<String>, String) {
+    async fn spread(&self, arch: Arch, buses: &[String], key: &str) -> (BTreeSet<String>, String) {
         let mut seen = BTreeSet::new();
-        for attempt in 0..nodes.len() * 2 + 2 {
-            if nodes.iter().all(|n| seen.contains(n)) {
+        for trip in 0..buses.len() * 2 + 2 {
+            if buses.iter().all(|n| seen.contains(n)) {
                 break;
             }
-            match self.probe(arch, &format!("{key}-{attempt}")).await {
-                Ok(node) => {
-                    seen.insert(node);
+            match self.probe(arch, &format!("{key}-{trip}")).await {
+                Ok(bus) => {
+                    seen.insert(bus);
                 }
                 Err(why) => return (seen, why),
             }
@@ -87,11 +87,11 @@ pub fn client_config(depot_config: &str, setup: &ClientSetup) -> Result<String, 
     Ok(out)
 }
 
-pub fn routes_config(busfactory_config: &str, defaults: &PoolDefaults) -> Result<String, DepotError> {
+pub fn switchboard_rules_config(busfactory_config: &str, defaults: &FleetDefaults) -> Result<String, DepotError> {
     let mut doc = parse(busfactory_config, "busfactory config")?;
     let tools = section(doc.as_table_mut(), "tools");
 
-    let mut routes = match tools.remove("depot_route") {
+    let mut switchboard_rules = match tools.remove("depot_switchboard") {
         Some(toml_edit::Item::ArrayOfTables(existing)) => existing,
         Some(toml_edit::Item::Value(toml_edit::Value::Array(inline))) => {
             let mut kept = toml_edit::ArrayOfTables::new();
@@ -104,25 +104,25 @@ pub fn routes_config(busfactory_config: &str, defaults: &PoolDefaults) -> Result
         }
         _ => toml_edit::ArrayOfTables::new(),
     };
-    let ours = |route: &toml_edit::Table| {
-        let pattern = route.get("match").and_then(toml_edit::Item::as_str);
-        defaults.routes.iter().any(|d| Some(d.pattern.as_str()) == pattern)
+    let ours = |switchboard_rule: &toml_edit::Table| {
+        let pattern = switchboard_rule.get("match").and_then(toml_edit::Item::as_str);
+        defaults.switchboard_rules.iter().any(|d| Some(d.pattern.as_str()) == pattern)
     };
     let mut at = 0;
-    while at < routes.len() {
-        if routes.get(at).is_some_and(ours) {
-            routes.remove(at);
+    while at < switchboard_rules.len() {
+        if switchboard_rules.get(at).is_some_and(ours) {
+            switchboard_rules.remove(at);
         } else {
             at += 1;
         }
     }
-    for route in &defaults.routes {
+    for switchboard_rule in &defaults.switchboard_rules {
         let mut entry = toml_edit::Table::new();
-        entry.insert("match", toml_edit::value(route.pattern.clone()));
-        entry.insert("profile", toml_edit::value(route.profile.clone()));
-        routes.push(entry);
+        entry.insert("match", toml_edit::value(switchboard_rule.pattern.clone()));
+        entry.insert("profile", toml_edit::value(switchboard_rule.profile.clone()));
+        switchboard_rules.push(entry);
     }
-    tools.insert("depot_route", toml_edit::Item::ArrayOfTables(routes));
+    tools.insert("depot_switchboard", toml_edit::Item::ArrayOfTables(switchboard_rules));
 
     let mut local = match tools.remove("depot_local") {
         Some(toml_edit::Item::Value(toml_edit::Value::Array(existing))) => existing,
@@ -147,7 +147,7 @@ fn restore(path: &Path, original: &Option<String>) -> bool {
 
 pub async fn apply(
     files: &Files,
-    defaults: &PoolDefaults,
+    defaults: &FleetDefaults,
     setup: &ClientSetup,
     check: &dyn Check,
 ) -> Result<Vec<Row>, Failure> {
@@ -157,7 +157,7 @@ pub async fn apply(
 
     let depot_text = client_config(original_depot.as_deref().unwrap_or_default(), setup).map_err(|e| refuse(e.message, Vec::new()))?;
     let busfactory_text =
-        routes_config(original_busfactory.as_deref().unwrap_or_default(), defaults).map_err(|e| refuse(e.message, Vec::new()))?;
+        switchboard_rules_config(original_busfactory.as_deref().unwrap_or_default(), defaults).map_err(|e| refuse(e.message, Vec::new()))?;
     for (path, text) in [(&files.depot, &depot_text), (&files.busfactory, &busfactory_text)] {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -174,10 +174,10 @@ pub async fn apply(
     if let Err(why) = check.doctor().await {
         return Err(fail(format!("doctor --depot failed: {why}"), Vec::new()));
     }
-    let workers = match check.workers().await {
-        Ok(workers) if workers.is_empty() => return Err(fail("the pool has no workers".into(), Vec::new())),
-        Ok(workers) => workers,
-        Err(why) => return Err(fail(format!("the workers could not be listed: {why}"), Vec::new())),
+    let buses = match check.buses().await {
+        Ok(buses) if buses.is_empty() => return Err(fail("the fleet has no buses".into(), Vec::new())),
+        Ok(buses) => buses,
+        Err(why) => return Err(fail(format!("the buses could not be listed: {why}"), Vec::new())),
     };
 
     let stamp = std::time::SystemTime::now()
@@ -186,28 +186,28 @@ pub async fn apply(
         .unwrap_or_default();
     let mut rows = Vec::new();
     for arch in [Arch::Amd64, Arch::Arm64] {
-        let nodes: Vec<&String> = workers.iter().filter(|(_, a)| *a == arch).map(|(n, _)| n).collect();
-        if nodes.is_empty() {
+        let buses: Vec<&String> = buses.iter().filter(|(_, a)| *a == arch).map(|(n, _)| n).collect();
+        if buses.is_empty() {
             continue;
         }
-        let names: Vec<String> = nodes.iter().map(|n| (*n).clone()).collect();
+        let names: Vec<String> = buses.iter().map(|n| (*n).clone()).collect();
         let (seen, detail) = check.spread(arch, &names, &format!("connect-{}-{stamp}", arch.as_str())).await;
-        for node in nodes {
-            let ran = seen.contains(node);
+        for bus in buses {
+            let ran = seen.contains(bus);
             rows.push(Row {
-                node: node.clone(),
+                bus: bus.clone(),
                 arch,
                 ran,
-                detail: if ran { "ran a throw-away job".into() } else { detail.clone() },
+                detail: if ran { "ran a throw-away passenger".into() } else { detail.clone() },
             });
         }
     }
 
-    let missing: Vec<&str> = rows.iter().filter(|r| !r.ran).map(|r| r.node.as_str()).collect();
+    let missing: Vec<&str> = rows.iter().filter(|r| !r.ran).map(|r| r.bus.as_str()).collect();
     if missing.is_empty() {
         Ok(rows)
     } else {
         let reason = rows.iter().find(|r| !r.ran && !r.detail.is_empty()).map(|r| format!(": {}", r.detail)).unwrap_or_default();
-        Err(fail(format!("no throw-away job ran on {}{reason}", missing.join(", ")), rows))
+        Err(fail(format!("no throw-away passenger ran on {}{reason}", missing.join(", ")), rows))
     }
 }

@@ -1,7 +1,7 @@
-//! A [`Backend`] that breaks on request, around the fake pool or a real one: the manager goes
+//! A [`Backend`] that breaks on request, around the fake fleet or a real one: the manager goes
 //! away, an answer to `create` gets lost, status stops moving, one removal keeps failing, or a call
 //! never returns, which is how a test kills the coordinator at that exact point. It also keeps a journal of every
-//! call that could change the pool, which is what the duplicate and foreign-deletion checks read.
+//! call that could change the fleet, which is what the duplicate and foreign-deletion checks read.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -11,7 +11,7 @@ use busfactory_depot_core::backend::{
     Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec, FleetObservation,
 };
 use busfactory_depot_core::report::LogChunk;
-use busfactory_depot_core::WorkerInfo;
+use busfactory_depot_core::BusInfo;
 use tokio::sync::Notify;
 
 /// Where a call can be made to hang for good.
@@ -19,7 +19,7 @@ use tokio::sync::Notify;
 pub enum Point {
     BeforeCreate,
     AfterCreate,
-    /// Reading output, which is the first thing collection asks the pool for.
+    /// Reading output, which is the first thing collection asks the fleet for.
     Logs,
     BeforeRemove,
     AfterRemove,
@@ -27,7 +27,7 @@ pub enum Point {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
-    /// A `create` that reached the pool and made a service, whether or not the caller heard so.
+    /// A `create` that reached the fleet and made a service, whether or not the caller heard so.
     Created(String),
     /// A `remove` that was passed on.
     Removed(String),
@@ -143,14 +143,14 @@ impl Backend for Chaos {
         self.inner.health().await
     }
 
-    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
         self.reach()?;
-        self.inner.workers().await
+        self.inner.buses().await
     }
 
-    async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
+    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
         self.reach()?;
-        let mut seen = self.inner.snapshot().await?;
+        let mut seen = self.inner.fleet_observation().await?;
         seen.services = seen.services.into_iter().map(|o| self.look(o)).collect();
         Ok(seen)
     }

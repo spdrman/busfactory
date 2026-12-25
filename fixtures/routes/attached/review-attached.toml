@@ -1,0 +1,16 @@
+schema_version = "1"
+name = "review-attached"
+revision = "1.0.0"
+description = "Map the code with busfactory, then hand the review to the driver session attached to this one"
+
+[[stop]]
+driver = "search"
+prompt = "Map the parts of the repository that matter for: {{input}}"
+
+# This stop does not start a journey. It is handed to the driver session that is attached to this busfactory
+# session (busfactory --control-attach, accepted at the keyboard), which pulls it with next_stop and
+# answers with stop_result. The driver may decline, and its permission prompts stay with you.
+[[stop]]
+driver = "plan"
+runtime = "attached"
+prompt = "Review what was found and say what you would change. Map: {{prev.summary}}"

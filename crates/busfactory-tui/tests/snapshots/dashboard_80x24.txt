@@ -1,11 +1,11 @@
             BUSFACTORY   ·   SONNET 5.5 LEADS   ·   HAIKU 5.5 SWARMS
 ────────────────────────────────────────────────────────────────────────────────
-  ■ Sonnet 5.5 · lead   ■ Haiku 5.5 · swarm   ■ router · forks   ■ opus 5.5 · ad
+  ■ Sonnet 5.5 · lead   ■ Haiku 5.5 · drivers   ■ navigator · junctions   ■ opus 5.5 · ad
   ◆ ●                 ┌ Sonnet 5.5 · main session ───────────┐
     ·                 │ edits + runs tests                   │
   ◇ ··················│ effort ▮▮▮▮ high      --model sonnet │
                       └──────────────────────────────────────┘
-  ◇                   ┌ ROUTER · fork layer ─────forks 1,314─┐
+  ◇                   ┌ NAVIGATOR · junction layer ─────junctions 1,314─┐
                       │ which file     █████████▌ 0.94 sharp │
                       │ which tool     █████████▌ 0.94 sharp │
                       │ retry or stop  ██████████ 0.58 split │
@@ -16,9 +16,9 @@
              │ maps the repo   │ │ finds call      │ │ runs in a       │
              └─────────────────┘ └─────────────────┘ └─────────────────┘
 ┌ session log ─────────────────────────────────────────────────────────────────┐
-│ 22:13:20  router     retry or stop →             p=0.58  split → sonnet 5.5  │
+│ 22:13:20  navigator     retry or stop →             p=0.58  split → sonnet 5.5  │
 │ 22:13:20  opus 5.5   before plan · advice sent                               │
 │ 22:13:20  opus 5.5   before plan · reading full session                      █
 └──────────────────────────────────────────────────────────────────────────────┘
- ~/app $ busfactory --model sonnet --advisor opus
- haiku [swarming]  subagents [2/3]  opus [reading]  router [ 1,314 forks]
+ ~/app $ busfactory --model sonnet --instructor opus
+ haiku [swarming]  drivers [2/3]  opus [reading]  navigator [ 1,314 junctions]

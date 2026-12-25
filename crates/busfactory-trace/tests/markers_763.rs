@@ -22,7 +22,7 @@ fn v7(n: u64) -> Uuid {
 
 fn event(n: u64) -> TraceEvent {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -108,7 +108,7 @@ fn manifest_at(dir: &Path, version: u64) {
     let manifest = json!({
         "kind": "busfactory.run-manifest",
         "manifest_version": version,
-        "workflow": { "name": "review", "revision": { "value": "1.2.0" }, "plan_hash": "sha256:ab" },
+        "route": { "name": "review", "revision": { "value": "1.2.0" }, "plan_hash": "sha256:ab" },
         "busfactory": { "version": { "value": "0.4.1" } },
     });
     fs::write(dir.join("run-manifest.json"), manifest.to_string()).unwrap();
@@ -146,7 +146,7 @@ fn an_older_run_manifest_is_named_in_every_row_and_a_fresh_one_is_read_763() {
     let rows = provenance(tmp.path());
     assert!(rows
         .iter()
-        .any(|(n, k)| n == "workflow_version" && *k == Known::Value("1.2.0".into())));
+        .any(|(n, k)| n == "route_version" && *k == Known::Value("1.2.0".into())));
 
     manifest_at(tmp.path(), 3);
     assert!(gaps(tmp.path()).iter().all(|g| g.contains("newer")));

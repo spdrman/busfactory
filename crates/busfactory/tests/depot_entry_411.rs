@@ -43,10 +43,10 @@ fn depot_usage_errors_are_exit_2() {
         "status",
         "wait",
         "logs",
-        "artifacts",
+        "parcels",
         "cancel",
         "retry",
-        "workers",
+        "buses",
     ] {
         assert!(
             help.contains(action),

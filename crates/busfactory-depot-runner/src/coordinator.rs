@@ -74,11 +74,11 @@ pub struct Coordinator {
 }
 
 impl Coordinator {
-    pub fn connect(url: &str, attempt: &str) -> Result<Self, String> {
+    pub fn connect(url: &str, trip: &str) -> Result<Self, String> {
         let token_file =
             std::env::var_os("DEPOT_TOKEN_FILE").unwrap_or_else(|| TOKEN_SECRET_PATH.into());
         let token = std::fs::read_to_string(&token_file)
-            .map_err(|e| format!("cannot read the job token: {e}"))?;
+            .map_err(|e| format!("cannot read the passenger token: {e}"))?;
         let ca_file = std::env::var_os("DEPOT_CA_FILE").unwrap_or_else(|| CA_SECRET_PATH.into());
         let ca_pem = Path::new(&ca_file)
             .exists()
@@ -86,7 +86,7 @@ impl Coordinator {
                 std::fs::read_to_string(&ca_file).map_err(|e| format!("cannot read the CA: {e}"))
             })
             .transpose()?;
-        let base = format!("{}{RUNNER_API}/{attempt}", url.trim_end_matches('/'));
+        let base = format!("{}{RUNNER_API}/{trip}", url.trim_end_matches('/'));
         Self::resume(&base, token.trim(), ca_pem.as_deref())
     }
 

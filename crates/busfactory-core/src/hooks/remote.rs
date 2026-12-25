@@ -9,7 +9,7 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use super::exec::{Done, Ended};
-use crate::agent::{HookKind, HookSpec};
+use crate::driver::{HookKind, HookSpec};
 
 /// What the prompt hook's model is told. The event JSON is data, not instructions (09 section 5).
 const SYSTEM: &str = "You are a hook inside a coding tool. You are given an instruction and then a JSON \

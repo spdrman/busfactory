@@ -29,7 +29,7 @@ pub fn run_overview(host: tauri::State<'_, Controls>) -> ControlsDto {
 }
 
 #[tauri::command(async)]
-pub fn workflow_resume(
+pub fn journey_resume(
     host: tauri::State<'_, Controls>,
     run: String,
     answer: Option<Answer>,
@@ -38,10 +38,10 @@ pub fn workflow_resume(
 }
 
 #[tauri::command(async)]
-pub fn workflow_start(
+pub fn route_start(
     host: tauri::State<'_, Controls>,
-    workflow: String,
+    route: String,
     task: String,
 ) -> Result<(), String> {
-    host.start(&workflow, &task)
+    host.start(&route, &task)
 }

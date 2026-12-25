@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::worker::{CpuInfo, Hardware, MemoryInfo, StorageDevice, StorageKind};
+use crate::bus::{CpuInfo, Hardware, MemoryInfo, StorageDevice, StorageKind};
 
 const MAX_TEXT: usize = 120;
 const MAX_DEVICES: usize = 32;

@@ -36,7 +36,7 @@ pub const RUNS: [&str; 10] = [
 
 pub fn attempt() -> AttemptRef {
     AttemptRef {
-        workflow_run_id: Uuid::from_u128(0x282_0001),
+        journey_id: Uuid::from_u128(0x282_0001),
         attempt_id: Uuid::from_u128(0x282_0002),
         parent_attempt_id: None,
         provider_extension: EXTENSION_ID.into(),

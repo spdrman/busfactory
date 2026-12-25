@@ -82,14 +82,14 @@ fn requests(rig: &Rig) -> Vec<serde_json::Value> {
         .unwrap()
         .block_on(rig.fake.list(&ListQuery::default()))
         .unwrap()
-        .jobs
+        .passengers
         .into_iter()
         .map(|j| serde_json::to_value(j.request).unwrap())
         .collect()
 }
 
 #[test]
-fn class_names_the_kind_of_job_738() {
+fn class_names_the_kind_of_passenger_738() {
     let rig = rig();
     assert_eq!(submit(&rig, &["--class", "lint"]), 0);
     assert_eq!(requests(&rig)[0]["class"], "lint");

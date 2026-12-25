@@ -180,13 +180,13 @@ fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tool
             && listed.iter().any(|n| n == "capability_deny"),
         "{listed:?}"
     );
-    assert!(!listed.iter().any(|n| n == "workflow_run"));
+    assert!(!listed.iter().any(|n| n == "route_run"));
     let r = c
         .call("capability_allow", json!({"capability": "run"}))
         .unwrap();
     assert_ne!(r["isError"], true, "{r}");
     assert!(
-        names(&mut c).iter().any(|n| n == "workflow_run"),
+        names(&mut c).iter().any(|n| n == "route_run"),
         "listed without reconnecting"
     );
     // The session's own state moved, not only the cache.
@@ -206,7 +206,7 @@ fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tool
         .keyboard(true, "write", None)
         .unwrap();
     assert!(
-        listed_soon(&mut c, "workflow_create", true),
+        listed_soon(&mut c, "route_create", true),
         "the keyboard's allow reaches the client"
     );
     policy
@@ -215,7 +215,7 @@ fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tool
         .keyboard(false, "write", None)
         .unwrap();
     assert!(
-        listed_soon(&mut c, "workflow_create", false),
+        listed_soon(&mut c, "route_create", false),
         "the keyboard's deny reaches the client"
     );
 }

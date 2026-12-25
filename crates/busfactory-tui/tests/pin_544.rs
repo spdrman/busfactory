@@ -8,12 +8,12 @@ use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;
 use busfactory_core::tool::Tool;
-use busfactory_core::tools::RunWorkflow;
-use busfactory_core::workflow::host::{Schedule, SchedulePort, VendorStep};
-use busfactory_core::workflow::{HostError, StepOutcome};
+use busfactory_core::tools::RunRoute;
+use busfactory_core::route::host::{Timetable, RoutePort, VendorStop};
+use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::*;
 use busfactory_tui::app::{sync, terminal_events, CtrlC};
-use busfactory_tui::workflows::{follow, WorkflowFiles};
+use busfactory_tui::routes::{follow, RouteFiles};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers as M};
@@ -21,9 +21,9 @@ use indexmap::IndexMap;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-const POOL: &str = include_str!("../../../fixtures/workflows/attached/pool-fanout.toml");
+const POOL: &str = include_str!("../../../fixtures/routes/attached/pool-fanout.toml");
 
-fn press(r: &mut Rig, code: K, mods: M, files: Option<&WorkflowFiles>) {
+fn press(r: &mut Rig, code: K, mods: M, files: Option<&RouteFiles>) {
     let done = terminal_events(
         vec![Event::Key(KeyEvent::new(code, mods))],
         &mut r.app,
@@ -34,13 +34,13 @@ fn press(r: &mut Rig, code: K, mods: M, files: Option<&WorkflowFiles>) {
         Instant::now(),
         &mut |app, m| {
             let answer = match (m.inner(), files) {
-                (Msg::Command(Command::WorkflowFile(op)), Some(files)) => {
-                    busfactory_tui::workflows::apply(op, app, files, std::time::UNIX_EPOCH)
+                (Msg::Command(Command::RouteFile(op)), Some(files)) => {
+                    busfactory_tui::routes::apply(op, app, files, std::time::UNIX_EPOCH)
                 }
                 _ => Vec::new(),
             };
-            app.step(m)?;
-            answer.into_iter().try_for_each(|a| app.step(a))
+            app.stop(m)?;
+            answer.into_iter().try_for_each(|a| app.stop(a))
         },
     )
     .unwrap();
@@ -51,18 +51,18 @@ fn press(r: &mut Rig, code: K, mods: M, files: Option<&WorkflowFiles>) {
     r.settle();
 }
 
-fn command(r: &mut Rig, line: &str, files: &WorkflowFiles) {
+fn command(r: &mut Rig, line: &str, files: &RouteFiles) {
     r.type_text(line);
     press(r, K::Enter, M::NONE, Some(files));
 }
 
-fn project(name: &str, text: &str) -> (tempfile::TempDir, WorkflowFiles) {
+fn project(name: &str, text: &str) -> (tempfile::TempDir, RouteFiles) {
     let root = tempfile::tempdir().unwrap();
-    let dir = root.path().join(".busfactory/workflows");
+    let dir = root.path().join(".busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
-    let files = WorkflowFiles {
-        dirs: workflow::dirs(root.path(), Some(&root.path().join("config"))),
+    let files = RouteFiles {
+        dirs: route::dirs(root.path(), Some(&root.path().join("config"))),
         cap: 32_768,
         redactor: Redactor::default(),
     };
@@ -70,25 +70,25 @@ fn project(name: &str, text: &str) -> (tempfile::TempDir, WorkflowFiles) {
 }
 
 
-fn agents() -> IndexMap<AgentName, AgentDef> {
+fn drivers() -> IndexMap<DriverName, DriverDef> {
     let dir = tempfile::tempdir().unwrap();
-    discover(None, dir.path(), None, &[], &[]).unwrap().agents
+    discover(None, dir.path(), None, &[], &[]).unwrap().drivers
 }
 
 struct Port(std::path::PathBuf);
 
 #[async_trait::async_trait]
-impl SchedulePort for Port {
-    fn agents(&self) -> IndexMap<AgentName, AgentDef> {
-        agents()
+impl RoutePort for Port {
+    fn drivers(&self) -> IndexMap<DriverName, DriverDef> {
+        drivers()
     }
     fn project(&self) -> Option<std::path::PathBuf> {
         Some(self.0.clone())
     }
-    fn account(&self, _: &AgentName, _: RunId) -> (String, String) {
+    fn account(&self, _: &DriverName, _: ShiftId) -> (String, String) {
         ("anthropic".into(), "main".into())
     }
-    async fn vendor(&self, _: VendorStep, _: &CancellationToken) -> Result<StepOutcome, HostError> {
+    async fn vendor(&self, _: VendorStop, _: &CancellationToken) -> Result<StopOutcome, HostError> {
         Err(HostError::Failed("no vendor CLI in this test".into()))
     }
 }
@@ -103,8 +103,8 @@ async fn pull(r: &mut Rig, rx: &mut mpsc::Receiver<Dispatch>, client: &str) -> O
     for _ in 0..10 {
         pump(r, rx).await;
         r.ui.attach.settle(Instant::now());
-        if let Ok(pulled) = r.ui.attach.next_step(client, Instant::now()) {
-            if let Some(token) = pulled["step"]["token"].as_str() {
+        if let Ok(pulled) = r.ui.attach.next_stop(client, Instant::now()) {
+            if let Some(token) = pulled["stop"]["token"].as_str() {
                 return Some(token.to_owned());
             }
         }
@@ -114,7 +114,7 @@ async fn pull(r: &mut Rig, rx: &mut mpsc::Receiver<Dispatch>, client: &str) -> O
 
 fn done(r: &mut Rig, client: &str, token: &str) {
     r.ui.attach
-        .step_result(client, token, "done", "did it", Instant::now())
+        .stop_result(client, token, "done", "did it", Instant::now())
         .unwrap();
 }
 
@@ -132,7 +132,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     let wf: String = POOL
         .lines()
         .filter(|l| !l.starts_with("attach_to") && !l.starts_with("runtime"))
-        .map(|l| match l.strip_prefix("agent = ") {
+        .map(|l| match l.strip_prefix("driver = ") {
             Some(_) => format!("{l}\nruntime = \"attached\"\n"),
             None => format!("{l}\n"),
         })
@@ -140,7 +140,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
         + "\n[limits]\nmax_parallel = 4\n";
     let (root, files) = project("pool-fanout", &wf);
     let mut app = session();
-    with_agents(&mut app, &["explore", "plan"]);
+    with_drivers(&mut app, &["explore", "plan"]);
     let mut r = Rig::new(app, (120, 46), Theme::recording());
     r.ui.journals = Some(root.path().join("runs"));
     r.ui.project = Some(root.path().to_path_buf());
@@ -166,7 +166,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     let (bridge, mut rx) = mpsc::channel(16);
     let (tx, _msgs) = mpsc::channel(64);
     let orch = Orchestrator::new(Limits::default(), tx.clone());
-    orch.set_roster(Roster::of(agents().values()));
+    orch.set_roster(Roster::of(drivers().values()));
     let hooks = Arc::new(HookRunner::new(
         &Hooks::default(),
         vec![],
@@ -175,12 +175,12 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
         None,
         None,
     ));
-    let tool = RunWorkflow::new(
+    let tool = RunRoute::new(
         orch,
         hooks,
-        workflow::dirs(root.path(), None),
+        route::dirs(root.path(), None),
         Some(bridge),
-        Some(Schedule {
+        Some(Timetable {
             root: root.path().join("runs"),
             grants: Mutex::new(None),
             by: "rom".into(),
@@ -190,7 +190,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
         Some(pool),
     );
     let cx = ToolCx {
-        run: RunId::new(),
+        run: ShiftId::new(),
         cwd: root.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -213,7 +213,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     let journal = journal.expect("the run kept a journal");
     pump(&mut r, &mut rx).await;
 
-    command(&mut r, &format!("/workflow pin pool-fanout {journal}"), &files);
+    command(&mut r, &format!("/route pin pool-fanout {journal}"), &files);
     assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "{}", r.text());
     assert_eq!(r.ui.flow.as_ref().and_then(|f| f.run.clone()), Some(journal.clone()));
     r.ui.refresh_flow();
@@ -221,7 +221,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     let text = r.text();
     assert!(text.contains("◌ 4 queued") && !text.contains("✓ done"), "{text}");
 
-    let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first step");
+    let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first stop");
     r.ui.refresh_flow();
     r.settle();
     assert!(r.text().contains("● running on claude-a"), "{}", r.text());
@@ -254,7 +254,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
 fn attached_pool(wf: &str) -> String {
     wf.lines()
         .filter(|l| !l.starts_with("attach_to") && !l.starts_with("runtime"))
-        .map(|l| match l.strip_prefix("agent = ") {
+        .map(|l| match l.strip_prefix("driver = ") {
             Some(_) => format!("{l}\nruntime = \"attached\"\n"),
             None => format!("{l}\n"),
         })
@@ -266,7 +266,7 @@ fn attached_pool(wf: &str) -> String {
 async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_has_taken_is_queued() {
     let (root, files) = project("pool-fanout", &attached_pool(POOL));
     let mut app = session();
-    with_agents(&mut app, &["explore", "plan"]);
+    with_drivers(&mut app, &["explore", "plan"]);
     let mut r = Rig::new(app, (120, 46), Theme::recording());
     r.ui.journals = Some(root.path().join("runs"));
     r.ui.project = Some(root.path().to_path_buf());
@@ -284,14 +284,14 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     let (bridge, mut rx) = mpsc::channel(16);
     let (tx, _msgs) = mpsc::channel(64);
     let orch = Orchestrator::new(Limits::default(), tx);
-    orch.set_roster(Roster::of(agents().values()));
+    orch.set_roster(Roster::of(drivers().values()));
     let hooks = Arc::new(HookRunner::new(&Hooks::default(), vec![], root.path().to_path_buf(), "s".into(), None, None));
-    let tool = Arc::new(RunWorkflow::new(
+    let tool = Arc::new(RunRoute::new(
         orch,
         hooks,
-        workflow::dirs(root.path(), None),
+        route::dirs(root.path(), None),
         Some(bridge),
-        Some(Schedule {
+        Some(Timetable {
             root: root.path().join("runs"),
             grants: Mutex::new(None),
             by: "rom".into(),
@@ -302,7 +302,7 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     ));
     let token = CancellationToken::new();
     r.ui.leadless = Some((tool.clone(), token.clone()));
-    let run_id = tool.run_without_lead("pool-fanout", "x", &token).to_string();
+    let shift_id = tool.run_without_lead("pool-fanout", "x", &token).to_string();
     let mut journal = None;
     for _ in 0..50 {
         pump(&mut r, &mut rx).await;
@@ -313,10 +313,10 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     }
     let journal = journal.expect("the run kept a journal");
 
-    command(&mut r, &format!("/workflow pin pool-fanout {run_id}"), &files);
+    command(&mut r, &format!("/route pin fleet-fanout {shift_id}"), &files);
     assert_eq!(r.ui.flow.as_ref().and_then(|f| f.run.clone()), Some(journal), "{}", r.text());
 
-    let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first step");
+    let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first stop");
     r.ui.refresh_flow();
     r.settle();
     assert!(r.text().contains("● running on claude-a"), "{}", r.text());
@@ -332,7 +332,7 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
         done(&mut r, "claude-a", &token);
     }
     for _ in 0..100 {
-        if tool.leadless_runs()[0].state != "running" {
+        if tool.leadless_journeys()[0].state != "running" {
             break;
         }
         pump(&mut r, &mut rx).await;
@@ -344,9 +344,9 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
 }
 
 #[test]
-fn pin_544_a_step_shows_how_long_it_has_been_in_its_state_and_that_it_was_retried() {
+fn pin_544_a_stop_shows_how_long_it_has_been_in_its_state_and_that_it_was_retried() {
     let mut app = session();
-    with_agents(&mut app, &["explore"]);
+    with_drivers(&mut app, &["explore"]);
     let mut r = Rig::new(app, (120, 30), Theme::recording());
     let since = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -357,9 +357,9 @@ fn pin_544_a_step_shows_how_long_it_has_been_in_its_state_and_that_it_was_retrie
         "name": "retry-demo",
         "pin": true,
         "state": "running",
-        "steps": [
-            {"key": "a", "agent": "explore", "model": "inherit", "status": "running", "session": "claude-a", "since_ms": since, "attempts": 3},
-            {"key": "b", "agent": "explore", "model": "inherit", "status": "queued", "since_ms": since, "attempts": 1}
+        "stops": [
+            {"key": "a", "driver": "explore", "model": "inherit", "status": "running", "session": "claude-a", "since_ms": since, "attempts": 3},
+            {"key": "b", "driver": "explore", "model": "inherit", "status": "queued", "since_ms": since, "attempts": 1}
         ],
         "edges": [{"from": "a", "to": "b"}],
         "groups": [],

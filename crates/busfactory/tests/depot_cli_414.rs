@@ -1,4 +1,4 @@
-//! #414: the first `busfactory depot` actions, run as processes. The pool is a real coordinator
+//! #414: the first `busfactory depot` actions, run as processes. The fleet is a real coordinator
 //! and HTTP API over the fake backend, so only the containers are pretend.
 
 #![cfg(unix)]
@@ -19,13 +19,13 @@ use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobId, ResourceRequest};
+use busfactory_depot_core::{TicketId, ResourceRequest};
 use serde_json::Value;
 
 const ALICE: &str = "alice-token-0123456789";
 const BOB: &str = "bob-token-0123456789abc";
 
-/// A client's home: its token and its config for the pool at `address`.
+/// A client's home: its token and its config for the fleet at `address`.
 fn client(dir: &Path, name: &str, token: &str, address: &str) -> PathBuf {
     let home = dir.join(name);
     std::fs::create_dir_all(&home).unwrap();
@@ -74,11 +74,11 @@ fn submit(home: &Path, extra: &[&str]) -> String {
     let mut args = vec!["submit", "--json", "--cpu", "2", "--memory", "1GiB"];
     args.extend(extra);
     args.extend(["--", "echo", "hello"]);
-    json(home, &args)["job_id"].as_str().unwrap().to_string()
+    json(home, &args)["ticket_id"].as_str().unwrap().to_string()
 }
 
-fn state(home: &Path, job: &str) -> String {
-    json(home, &["status", job, "--json"])["state"]
+fn state(home: &Path, passenger: &str) -> String {
+    json(home, &["status", passenger, "--json"])["state"]
         .as_str()
         .unwrap()
         .to_string()
@@ -97,7 +97,7 @@ fn interrupt(child: &Child, signal: rustix::process::Signal) {
     rustix::process::kill_process(pid, signal).unwrap();
 }
 
-struct Pool {
+struct Fleet {
     dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     alice: PathBuf,
@@ -105,13 +105,13 @@ struct Pool {
     _runtime: tokio::runtime::Runtime,
 }
 
-/// Two workers, of 2 and of 4 CPUs, and two clients that are not operators.
-fn pool() -> Pool {
+/// Two buses, of 2 and of 4 CPUs, and two clients that are not operators.
+fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     for (id, cpus) in [("small", 2), ("big", 4)] {
-        backend.add_worker(
+        backend.add_bus(
             id,
             ResourceRequest {
                 nano_cpus: cpus * 1_000_000_000,
@@ -155,7 +155,7 @@ fn pool() -> Pool {
         std::future::pending(),
     ));
     runtime.spawn(async move { coordinator.run().await });
-    Pool {
+    Fleet {
         alice: client(dir.path(), "alice", ALICE, &address),
         bob: client(dir.path(), "bob", BOB, &address),
         dir,
@@ -164,45 +164,45 @@ fn pool() -> Pool {
     }
 }
 
-fn service(job: &str) -> String {
-    service_name("local", job.parse::<JobId>().unwrap(), 1)
+fn service(passenger: &str) -> String {
+    service_name("local", passenger.parse::<TicketId>().unwrap(), 1)
 }
 
 #[test]
-fn two_clients_queue_on_two_workers_and_jobs_run_as_capacity_frees() {
-    let pool = pool();
-    let (alice, bob) = (&pool.alice, &pool.bob);
+fn two_clients_queue_on_two_buses_and_passengers_run_as_capacity_frees() {
+    let fleet = fleet();
+    let (alice, bob) = (&fleet.alice, &fleet.bob);
     // 6 CPUs hold three of these five at once.
-    let jobs: Vec<(&Path, String)> = [alice, bob, alice, bob, alice]
+    let passengers: Vec<(&Path, String)> = [alice, bob, alice, bob, alice]
         .into_iter()
         .map(|who| (who.as_path(), submit(who, &[])))
         .collect();
-    let states = || -> Vec<String> { jobs.iter().map(|(who, j)| state(who, j)).collect() };
+    let states = || -> Vec<String> { passengers.iter().map(|(who, j)| state(who, j)).collect() };
     let count = |s: &[String], is: &str| s.iter().filter(|x| *x == is).count();
     until("three running and two queued", || {
         let s = states();
         count(&s, "running") == 3 && count(&s, "queued") == 2
     });
 
-    // Each client sees its own jobs only.
+    // Each client sees its own passengers only.
     let listed = json(alice, &["list", "--json"]);
-    assert_eq!(listed["jobs"].as_array().unwrap().len(), 3);
+    assert_eq!(listed["passengers"].as_array().unwrap().len(), 3);
     let queued = json(bob, &["list", "--state", "queued", "--json"]);
-    assert!(queued["jobs"]
+    assert!(queued["passengers"]
         .as_array()
         .unwrap()
         .iter()
         .all(|j| j["principal"] == "bob"));
 
-    let workers = json(alice, &["workers", "--json"]);
-    assert_eq!(workers["workers"].as_array().unwrap().len(), 2);
-    assert_eq!(workers["backend_healthy"], true);
+    let buses = json(alice, &["buses", "--json"]);
+    assert_eq!(buses["buses"].as_array().unwrap().len(), 2);
+    assert_eq!(buses["backend_healthy"], true);
 
     // One ends, and a pending one starts without anybody asking again.
     let now = states();
     let first = now.iter().position(|s| s == "running").unwrap();
-    pool.backend.finish(&service(&jobs[first].1), 0);
-    until("a pending job to start", || {
+    fleet.backend.finish(&service(&passengers[first].1), 0);
+    until("a pending passenger to start", || {
         let s = states();
         count(&s, "succeeded") == 1 && count(&s, "running") == 3
     });
@@ -210,17 +210,17 @@ fn two_clients_queue_on_two_workers_and_jobs_run_as_capacity_frees() {
     // The command's own exit code comes through `wait`.
     let now = states();
     let failing = now.iter().position(|s| s == "running").unwrap();
-    let (who, job) = &jobs[failing];
-    pool.backend.finish(&service(job), 7);
-    let out = depot(who, &["wait", job, "--timeout", "30s", "--json"]);
+    let (who, passenger) = &passengers[failing];
+    fleet.backend.finish(&service(passenger), 7);
+    let out = depot(who, &["wait", passenger, "--timeout", "30s", "--json"]);
     assert_eq!(out.status.code(), Some(7), "{}", text(&out.stderr));
     let waited: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(waited["terminal"], true);
-    assert_eq!(waited["job"]["attempt"]["outcome"]["command_exit_code"], 7);
+    assert_eq!(waited["passenger"]["trip"]["outcome"]["command_exit_code"], 7);
 
     until("the rest to finish", || {
-        for (_, job) in &jobs {
-            pool.backend.finish(&service(job), 0);
+        for (_, passenger) in &passengers {
+            fleet.backend.finish(&service(passenger), 0);
         }
         let s = states();
         count(&s, "succeeded") == 4 && count(&s, "failed") == 1
@@ -228,17 +228,17 @@ fn two_clients_queue_on_two_workers_and_jobs_run_as_capacity_frees() {
 }
 
 #[test]
-fn giving_up_on_a_wait_and_ctrl_c_leave_the_job_running() {
-    let pool = pool();
-    let job = submit(&pool.alice, &[]);
-    until("the job to run", || state(&pool.alice, &job) == "running");
+fn giving_up_on_a_wait_and_ctrl_c_leave_the_passenger_running() {
+    let fleet = fleet();
+    let passenger = submit(&fleet.alice, &[]);
+    until("the passenger to run", || state(&fleet.alice, &passenger) == "running");
 
-    let out = depot(&pool.alice, &["wait", &job, "--timeout", "1s", "--json"]);
+    let out = depot(&fleet.alice, &["wait", &passenger, "--timeout", "1s", "--json"]);
     assert_eq!(out.status.code(), Some(209), "{}", text(&out.stderr));
     let waited: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(waited["terminal"], false);
 
-    let waiting = command(&pool.alice, &["wait", &job])
+    let waiting = command(&fleet.alice, &["wait", &passenger])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -247,32 +247,32 @@ fn giving_up_on_a_wait_and_ctrl_c_leave_the_job_running() {
     interrupt(&waiting, rustix::process::Signal::INT);
     let out = waiting.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(130), "{}", text(&out.stderr));
-    assert!(text(&out.stderr).contains(&job), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains(&passenger), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "");
-    assert_eq!(state(&pool.alice, &job), "running");
+    assert_eq!(state(&fleet.alice, &passenger), "running");
 
     // Only `cancel` stops it.
-    let cancelled = json(&pool.alice, &["cancel", &job, "--json"]);
-    assert_eq!(cancelled["job_id"], job.as_str());
-    let out = depot(&pool.alice, &["wait", &job, "--timeout", "30s"]);
+    let cancelled = json(&fleet.alice, &["cancel", &passenger, "--json"]);
+    assert_eq!(cancelled["ticket_id"], passenger.as_str());
+    let out = depot(&fleet.alice, &["wait", &passenger, "--timeout", "30s"]);
     assert_eq!(out.status.code(), Some(203), "{}", text(&out.stderr));
 }
 
 #[test]
 fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
-    let pool = pool();
-    let alice = &pool.alice;
+    let fleet = fleet();
+    let alice = &fleet.alice;
     let key = ["--idempotency-key", "build-1"];
     assert_eq!(submit(alice, &key), submit(alice, &key));
 
-    // Plain output: the id alone on stdout, so `job=$(... submit ...)` works.
+    // Plain output: the id alone on stdout, so `passenger=$(... submit ...)` works.
     let out = depot(
         alice,
         &["submit", "--profile", "lint", "--", "echo", "\u{1b}[2J"],
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let id = text(&out.stdout);
-    assert!(id.trim().parse::<JobId>().is_ok(), "{id:?}");
+    assert!(id.trim().parse::<TicketId>().is_ok(), "{id:?}");
     // A command line never writes escape sequences to the terminal.
     for args in [&["list"][..], &["status", id.trim()]] {
         let shown = text(&depot(alice, args).stdout);
@@ -345,22 +345,22 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
         202,
         "outside the workspace roots",
     );
-    // Somebody else's job is not there to be seen or stopped.
+    // Somebody else's passenger is not there to be seen or stopped.
     refused(
-        &pool.bob,
+        &fleet.bob,
         &["cancel", id.trim(), "--json"],
         202,
         "permission_denied",
     );
     let stranger = client(
-        pool.dir.path(),
+        fleet.dir.path(),
         "stranger",
         "no-such-token-000000",
         &address(alice),
     );
     refused(&stranger, &["list"], 202, "unauthenticated");
-    let nobody = client(pool.dir.path(), "nobody", ALICE, "127.0.0.1:1");
-    refused(&nobody, &["workers"], 202, "coordinator_unavailable");
+    let nobody = client(fleet.dir.path(), "nobody", ALICE, "127.0.0.1:1");
+    refused(&nobody, &["buses"], 202, "coordinator_unavailable");
     refused(
         &nobody,
         &[
@@ -417,7 +417,7 @@ impl Drop for Serve {
 }
 
 #[test]
-fn a_restarted_coordinator_keeps_the_job_and_a_waiter_reconnects() {
+fn a_restarted_coordinator_keeps_the_passenger_and_a_waiter_reconnects() {
     let dir = tempfile::tempdir().unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -436,15 +436,15 @@ fn a_restarted_coordinator_keeps_the_job_and_a_waiter_reconnects() {
     std::fs::write(home.join("depot.toml"), config).unwrap();
 
     let serve = Serve::start(&home);
-    let job = submit(&home, &[]);
-    // No manager: the job waits. Nothing runs it locally.
+    let passenger = submit(&home, &[]);
+    // No manager: the passenger waits. Nothing runs it locally.
     std::thread::sleep(Duration::from_secs(2));
-    assert_eq!(state(&home, &job), "queued");
-    let workers = depot(&home, &["workers"]);
+    assert_eq!(state(&home, &passenger), "queued");
+    let buses = depot(&home, &["buses"]);
     assert!(
-        text(&workers.stderr).contains("manager cannot be asked"),
+        text(&buses.stderr).contains("manager cannot be asked"),
         "{}",
-        text(&workers.stderr)
+        text(&buses.stderr)
     );
 
     // `doctor` says what is wrong, on stdout, and fails.
@@ -471,7 +471,7 @@ fn a_restarted_coordinator_keeps_the_job_and_a_waiter_reconnects() {
     assert_eq!(verdict("manager"), "fail");
     assert_eq!(verdict("image rust"), "warn");
 
-    let waiter = command(&home, &["wait", &job, "--timeout", "40s", "--json"])
+    let waiter = command(&home, &["wait", &passenger, "--timeout", "40s", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -480,8 +480,8 @@ fn a_restarted_coordinator_keeps_the_job_and_a_waiter_reconnects() {
     serve.stop();
     std::thread::sleep(Duration::from_secs(2));
     let _serve = Serve::start(&home);
-    assert_eq!(state(&home, &job), "queued");
-    json(&home, &["cancel", &job, "--json"]);
+    assert_eq!(state(&home, &passenger), "queued");
+    json(&home, &["cancel", &passenger, "--json"]);
     let out = waiter.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(203), "{}", text(&out.stderr));
 }

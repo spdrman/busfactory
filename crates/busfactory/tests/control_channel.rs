@@ -32,7 +32,7 @@ impl Session {
         let script = home.join("ctl.ron");
         fs::write(&script, SCRIPT).unwrap();
         let mut child = command(home)
-            .args(["run", "--json", "--agent", "general", "--script"])
+            .args(["run", "--json", "--driver", "general", "--script"])
             .arg(&script)
             .arg("go")
             .stdin(Stdio::piped())
@@ -86,7 +86,7 @@ impl Session {
 fn a_permission_allow_and_a_message_drive_the_session() {
     let home = xdg_temp();
     let mut s = Session::start(home.path());
-    let started = s.until("RunStarted");
+    let started = s.until("ShiftStarted");
     let run = started["run"].as_str().unwrap().to_owned();
 
     let needed = s.until("PermissionNeeded");
@@ -109,7 +109,7 @@ fn a_permission_allow_and_a_message_drive_the_session() {
         .find(|e| e["type"] == "ToolCallFinished")
         .unwrap();
     assert_eq!(fin["ok"], true);
-    let done = rest.iter().find(|e| e["type"] == "RunFinished").unwrap();
+    let done = rest.iter().find(|e| e["type"] == "ShiftFinished").unwrap();
     assert_eq!(done["status"], "completed");
     assert_eq!(done["summary"], "got the message");
     assert_eq!(code, 0);
@@ -140,7 +140,7 @@ fn bad_lines_are_reported_on_stderr_and_do_not_stop_the_session() {
     let script = home.path().join("ctl.ron");
     fs::write(&script, SCRIPT).unwrap();
     let mut child = command(home.path())
-        .args(["run", "--json", "--agent", "general", "--script"])
+        .args(["run", "--json", "--driver", "general", "--script"])
         .arg(&script)
         .arg("go")
         .stdin(Stdio::piped())
@@ -191,6 +191,6 @@ fn a_closed_stdin_refuses_what_would_ask_so_the_run_cannot_hang() {
     assert_eq!(decided["decision"], "denied");
     assert_eq!(decided["reason"], "no tty");
     assert_eq!(decided["id"], needed["id"]);
-    assert!(rest.iter().any(|e| e["type"] == "RunFinished"));
+    assert!(rest.iter().any(|e| e["type"] == "ShiftFinished"));
     assert!(code == 0 || code == 6 || code == 10, "{code}");
 }

@@ -1,4 +1,4 @@
-//! #422: one job on the depot screen. Its output as it comes, pause and resume, picking up where it
+//! #422: one passenger on the depot screen. Its output as it comes, pause and resume, picking up where it
 //! was after a lost connection, bounded and cleaned output, and cancel and retry behind a question.
 
 mod common;
@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use busfactory_core::*;
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::config::{DepotConfig, JobSpec};
+use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::report::LogStream;
-use busfactory_depot_core::{JobId, JobOutcome, JobState, OomEvidence, OutcomeKind};
+use busfactory_depot_core::{TicketId, PassengerOutcome, PassengerState, OomEvidence, OutcomeKind};
 use busfactory_tui::app::{terminal_events, CtrlC};
 use busfactory_tui::depot::{spawn, Effect, Link, Update};
 use busfactory_tui::depot_detail::MAX_LINES;
@@ -19,7 +19,7 @@ use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers};
 
-/// The dashboard on the depot screen with a real I/O task over a fake pool, driven by terminal
+/// The dashboard on the depot screen with a real I/O task over a fake fleet, driven by terminal
 /// events the way the loop drives it.
 struct Screen {
     rt: tokio::runtime::Runtime,
@@ -53,35 +53,35 @@ impl Screen {
         }
     }
 
-    fn submit(&self, argv: &[&str]) -> JobId {
+    fn submit(&self, argv: &[&str]) -> TicketId {
         let request = DepotConfig::default()
-            .request(JobSpec {
+            .request(PassengerSpec {
                 argv: argv.iter().map(|a| (*a).to_owned()).collect(),
                 profile: Some("unit-test".into()),
-                ..JobSpec::default()
+                ..PassengerSpec::default()
             })
             .unwrap();
         self.rt
             .block_on(self.client.submit(&request))
             .unwrap()
-            .job_id
+            .ticket_id
     }
 
-    fn running(&self, job: JobId) {
-        for s in [JobState::Submitted, JobState::Starting, JobState::Running] {
-            self.client.set_state(job, s, None).unwrap();
+    fn running(&self, passenger: TicketId) {
+        for s in [PassengerState::Submitted, PassengerState::Starting, PassengerState::Running] {
+            self.client.set_state(passenger, s, None).unwrap();
         }
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.rt.block_on(self.client.status(job)).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.rt.block_on(self.client.status(passenger)).unwrap().state
     }
 
-    fn attempt(&self, job: JobId) -> u32 {
+    fn trip(&self, passenger: TicketId) -> u32 {
         self.rt
-            .block_on(self.client.status(job))
+            .block_on(self.client.status(passenger))
             .unwrap()
-            .attempt
+            .trip
             .number
     }
 
@@ -126,7 +126,7 @@ impl Screen {
         done.depot
     }
 
-    fn open_job(&mut self) {
+    fn open_passenger(&mut self) {
         self.pump();
         self.press(K::Enter);
         self.pump();
@@ -139,16 +139,16 @@ impl Screen {
 }
 
 #[test]
-fn a_live_job_follows_pauses_and_resumes() {
+fn a_live_passenger_follows_pauses_and_resumes() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["cargo", "test"]);
-    s.running(job);
+    let passenger = s.submit(&["cargo", "test"]);
+    s.running(passenger);
     for n in 0..60 {
         s.client
-            .push_log(job, LogStream::Stdout, &format!("line {n}\n"))
+            .push_log(passenger, LogStream::Stdout, &format!("line {n}\n"))
             .unwrap();
     }
-    s.open_job();
+    s.open_passenger();
     assert!(
         s.text().contains("line 59") && s.text().contains("following"),
         "{}",
@@ -158,7 +158,7 @@ fn a_live_job_follows_pauses_and_resumes() {
     s.press(K::Char(' '));
     s.press(K::PageUp);
     s.client
-        .push_log(job, LogStream::Stderr, "later warning\n")
+        .push_log(passenger, LogStream::Stderr, "later warning\n")
         .unwrap();
     s.pump();
     let text = s.text();
@@ -178,12 +178,12 @@ fn a_live_job_follows_pauses_and_resumes() {
 #[test]
 fn a_lost_connection_keeps_the_output_and_resumes_at_the_cursor() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["make"]);
-    s.running(job);
+    let passenger = s.submit(&["make"]);
+    s.running(passenger);
     s.client
-        .push_log(job, LogStream::Stdout, "before the cut\n")
+        .push_log(passenger, LogStream::Stdout, "before the cut\n")
         .unwrap();
-    s.open_job();
+    s.open_passenger();
     s.client.set_unavailable(true);
     s.pump();
     let text = s.text();
@@ -194,7 +194,7 @@ fn a_lost_connection_keeps_the_output_and_resumes_at_the_cursor() {
 
     s.client.set_unavailable(false);
     s.client
-        .push_log(job, LogStream::Stdout, "after the cut\n")
+        .push_log(passenger, LogStream::Stdout, "after the cut\n")
         .unwrap();
     s.pump();
     let text = s.text();
@@ -204,18 +204,18 @@ fn a_lost_connection_keeps_the_output_and_resumes_at_the_cursor() {
 }
 
 #[test]
-fn a_finished_job_shows_its_result_output_and_artifacts() {
+fn a_finished_passenger_shows_its_result_output_and_parcels() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["cargo", "build"]);
-    s.running(job);
+    let passenger = s.submit(&["cargo", "build"]);
+    s.running(passenger);
     s.client
-        .push_log(job, LogStream::Stdout, "Finished\n")
+        .push_log(passenger, LogStream::Stdout, "Finished\n")
         .unwrap();
-    s.client.add_artifact(job, "target/app", b"binary").unwrap();
+    s.client.add_parcel(passenger, "target/app", b"binary").unwrap();
     s.client
         .set_outcome(
-            job,
-            JobOutcome {
+            passenger,
+            PassengerOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),
                 error_code: None,
@@ -224,18 +224,18 @@ fn a_finished_job_shows_its_result_output_and_artifacts() {
             },
         )
         .unwrap();
-    s.client.set_state(job, JobState::Collecting, None).unwrap();
+    s.client.set_state(passenger, PassengerState::Collecting, None).unwrap();
     s.client
-        .set_state(job, JobState::Failed, Some("exit status 101"))
+        .set_state(passenger, PassengerState::Failed, Some("exit status 101"))
         .unwrap();
-    s.open_job();
+    s.open_passenger();
     let text = s.text();
     for want in [
         "failed",
         "exit code 101",
         "Finished",
         "end of output",
-        "artifacts(1)",
+        "parcels(1)",
     ] {
         assert!(text.contains(want), "{want:?}:\n{text}");
     }
@@ -250,39 +250,39 @@ fn a_finished_job_shows_its_result_output_and_artifacts() {
 #[test]
 fn cancel_asks_first_and_only_y_says_yes() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["sleep", "600"]);
-    s.running(job);
-    s.open_job();
+    let passenger = s.submit(&["sleep", "600"]);
+    s.running(passenger);
+    s.open_passenger();
     assert!(s.press(K::Char('c')).is_empty());
-    assert!(s.text().contains("cancel job"), "{}", s.text());
+    assert!(s.text().contains("cancel passenger"), "{}", s.text());
     for k in [K::Enter, K::Char('c'), K::Char('a')] {
         assert!(s.press(k).is_empty(), "{k:?} is not yes");
     }
     assert!(s.press(K::Char('n')).is_empty());
     s.pump();
-    assert_eq!(s.state(job), JobState::Running);
+    assert_eq!(s.state(passenger), PassengerState::Running);
 
     s.press(K::Char('c'));
-    assert_eq!(s.press(K::Char('y')), [Effect::Cancel(job)]);
+    assert_eq!(s.press(K::Char('y')), [Effect::Cancel(passenger)]);
     s.pump();
-    assert_eq!(s.state(job), JobState::CancelRequested);
+    assert_eq!(s.state(passenger), PassengerState::CancelRequested);
     assert!(
         s.text()
-            .contains("cancel asked, the job is cancel_requested"),
+            .contains("cancel asked, the passenger is cancel_requested"),
         "{}",
         s.text()
     );
 }
 
 #[test]
-fn nothing_is_done_when_the_job_changed_under_the_question_or_nothing_is_selected() {
+fn nothing_is_done_when_the_passenger_changed_under_the_question_or_nothing_is_selected() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["true"]);
-    s.running(job);
-    s.open_job();
+    let passenger = s.submit(&["true"]);
+    s.running(passenger);
+    s.open_passenger();
     s.press(K::Char('c'));
-    s.client.set_state(job, JobState::Collecting, None).unwrap();
-    s.client.set_state(job, JobState::Succeeded, None).unwrap();
+    s.client.set_state(passenger, PassengerState::Collecting, None).unwrap();
+    s.client.set_state(passenger, PassengerState::Succeeded, None).unwrap();
     s.pump();
     assert!(s.press(K::Char('y')).is_empty());
     assert!(
@@ -293,7 +293,7 @@ fn nothing_is_done_when_the_job_changed_under_the_question_or_nothing_is_selecte
     s.press(K::Char('c'));
     assert!(s.text().contains("nothing to cancel"), "{}", s.text());
 
-    // From the list, with the selected job filtered away, there is nothing to open or act on.
+    // From the list, with the selected passenger filtered away, there is nothing to open or act on.
     s.press(K::Esc);
     for k in [K::Char('/'), K::Char('z'), K::Char('z'), K::Enter] {
         s.press(k);
@@ -307,27 +307,27 @@ fn nothing_is_done_when_the_job_changed_under_the_question_or_nothing_is_selecte
 #[test]
 fn retry_of_an_unknown_outcome_needs_the_acknowledgement() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["make", "deploy"]);
-    s.running(job);
+    let passenger = s.submit(&["make", "deploy"]);
+    s.running(passenger);
     s.client
-        .push_log(job, LogStream::Stdout, "first attempt\n")
+        .push_log(passenger, LogStream::Stdout, "first trip\n")
         .unwrap();
     s.client
-        .set_state(job, JobState::OutcomeUnknown, Some("worker lost"))
+        .set_state(passenger, PassengerState::OutcomeUnknown, Some("bus lost"))
         .unwrap();
-    s.open_job();
+    s.open_passenger();
     s.press(K::Char('R'));
     assert!(s.text().contains("outcome unknown"), "{}", s.text());
     assert!(
         s.press(K::Char('y')).is_empty(),
         "y alone does not accept it"
     );
-    assert_eq!(s.press(K::Char('a')), [Effect::Retry(job, true)]);
+    assert_eq!(s.press(K::Char('a')), [Effect::Retry(passenger, true)]);
     s.pump();
-    assert_eq!(s.attempt(job), 2);
+    assert_eq!(s.trip(passenger), 2);
     let text = s.text();
     assert!(
-        text.contains("attempt 2") && !text.contains("first attempt"),
+        text.contains("trip 2") && !text.contains("first trip"),
         "the output starts over:\n{text}"
     );
 }
@@ -335,27 +335,27 @@ fn retry_of_an_unknown_outcome_needs_the_acknowledgement() {
 #[test]
 fn leaving_never_cancels() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["sleep", "600"]);
-    s.running(job);
-    s.open_job();
+    let passenger = s.submit(&["sleep", "600"]);
+    s.running(passenger);
+    s.open_passenger();
     s.press(K::Char('c'));
-    // Esc drops the question, leaves the job view, then the screen.
+    // Esc drops the question, leaves the passenger view, then the screen.
     for _ in 0..3 {
         s.press(K::Esc);
         s.pump();
     }
     assert_eq!(modal(&s.r), None);
-    assert_eq!(s.state(job), JobState::Running);
+    assert_eq!(s.state(passenger), PassengerState::Running);
 }
 
 #[test]
-fn job_output_cannot_drive_the_terminal_and_the_buffer_is_bounded() {
+fn passenger_output_cannot_drive_the_terminal_and_the_buffer_is_bounded() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["noisy"]);
-    s.running(job);
+    let passenger = s.submit(&["noisy"]);
+    s.running(passenger);
     for n in 0..(MAX_LINES + 100) {
         s.client
-            .push_log(job, LogStream::Stdout, &format!("n{n}\n"))
+            .push_log(passenger, LogStream::Stdout, &format!("n{n}\n"))
             .unwrap();
     }
     // An escape cut in half by the chunking, an OSC title, a progress bar and a bidi override.
@@ -365,9 +365,9 @@ fn job_output_cannot_drive_the_terminal_and_the_buffer_is_bounded() {
         "10%\r99%\n",
         "a\u{202e}b\u{7}\n",
     ] {
-        s.client.push_log(job, LogStream::Stdout, part).unwrap();
+        s.client.push_log(passenger, LogStream::Stdout, part).unwrap();
     }
-    s.open_job();
+    s.open_passenger();
     for _ in 0..8 {
         s.pump();
     }
@@ -392,11 +392,11 @@ fn job_output_cannot_drive_the_terminal_and_the_buffer_is_bounded() {
 #[test]
 fn a_late_answer_to_an_earlier_look_is_ignored() {
     let mut s = Screen::new((100, 30));
-    let job = s.submit(&["true"]);
-    s.open_job();
+    let passenger = s.submit(&["true"]);
+    s.open_passenger();
     let generation = s.r.ui.depot.detail().unwrap().generation;
-    s.r.ui.depot.apply(Update::Job {
-        job,
+    s.r.ui.depot.apply(Update::Passenger {
+        passenger,
         generation: generation + 1,
         result: Err(busfactory_depot_core::DepotError::new(
             busfactory_depot_core::ErrorCode::Internal,
@@ -407,23 +407,23 @@ fn a_late_answer_to_an_earlier_look_is_ignored() {
 }
 
 #[test]
-fn the_job_view_at_80x24_and_narrow() {
+fn the_passenger_view_at_80x24_and_narrow() {
     for (size, name) in [
         ((80, 24), "depot_422_80x24"),
         ((50, 20), "depot_422_narrow"),
     ] {
         let mut s = Screen::new(size);
-        let job = s.submit(&["cargo", "test", "--workspace"]);
-        s.running(job);
+        let passenger = s.submit(&["cargo", "test", "--workspace"]);
+        s.running(passenger);
         s.client
-            .push_log(job, LogStream::Stdout, "running 3 tests\ntest a ... ok\n")
+            .push_log(passenger, LogStream::Stdout, "running 3 tests\ntest a ... ok\n")
             .unwrap();
         s.client
-            .push_log(job, LogStream::Stderr, "warning: unused\n")
+            .push_log(passenger, LogStream::Stderr, "warning: unused\n")
             .unwrap();
-        s.open_job();
+        s.open_passenger();
         // The fake's ids and clock are not fixed; blank what moves.
-        let id = busfactory_tui::depot::short_id(job);
+        let id = busfactory_tui::depot::short_id(passenger);
         let frame = s.text().replace(&id, "########");
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots");
         busfactory_testkit::tui::check_snapshot(dir, name, ".txt", &frame);

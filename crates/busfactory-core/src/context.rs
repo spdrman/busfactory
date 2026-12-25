@@ -1,4 +1,4 @@
-//! What a worker starts with (01 section 5.1). It is built from scratch for each run: the
+//! What a driver starts with (01 section 5.1). It is built from scratch for each shift: the
 //! definition, the project and the task, and nothing of any parent's conversation.
 
 use std::fs;
@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use crate::agent::discover::project_root;
-use crate::agent::AgentDef;
+use crate::driver::discover::project_root;
+use crate::driver::DriverDef;
 use crate::continuity::memory::memory_dir;
 use crate::run::{ContentBlock, Conversation, Message, MessageRole};
 use crate::skill::{self, SkillSet};
 
-/// `git status --short` and the branch, as they were when the run started.
+/// `git status --short` and the branch, as they were when the shift started.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Git {
     pub branch: String,
@@ -20,7 +20,7 @@ pub struct Git {
 }
 
 pub struct ContextInput<'a> {
-    pub def: &'a AgentDef,
+    pub def: &'a DriverDef,
     /// The task message: the `prompt` the parent passed.
     pub prompt: &'a str,
     pub cwd: &'a Path,
@@ -51,7 +51,7 @@ pub fn gather_git(cwd: &Path) -> Option<Git> {
     })
 }
 
-/// Builds the run's conversation. The system prompt is the definition body, an environment
+/// Builds the shift's conversation. The system prompt is the definition body, an environment
 /// block and the preloaded skills. The single user message carries, in this order and when they
 /// apply, the project rules, the git status, the memory index and the task. `explore` and
 /// `plan` get no rules and no git status.
@@ -133,7 +133,7 @@ pub fn build(input: &ContextInput<'_>) -> Conversation {
         match skills.body(name) {
             Some(body) => system.push_str(&format!("\n## Skill: {name}\n{body}\n")),
             None => {
-                tracing::warn!(agent = %def.name, skill = %name, "preloaded skill not found, skipped")
+                tracing::warn!(driver = %def.name, skill = %name, "preloaded skill not found, skipped")
             }
         }
     }
@@ -146,7 +146,7 @@ pub fn build(input: &ContextInput<'_>) -> Conversation {
     }
     if let (false, Some(git)) = (lean, &input.git) {
         blocks.push(format!(
-            "Git status at the start of the run (branch {}):\n{}",
+            "Git status at the start of the shift (branch {}):\n{}",
             git.branch,
             if git.status.is_empty() {
                 "(clean)"

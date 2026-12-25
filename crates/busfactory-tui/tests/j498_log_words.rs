@@ -19,7 +19,7 @@ fn rig() -> Rig {
 }
 
 fn deliver(r: &mut Rig, event: Remote) {
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.stop(m)).unwrap();
     r.settle();
 }
 
@@ -86,7 +86,7 @@ fn j498_a_panel_request_masks_only_the_code() {
                 claim: None,
                 flow: None,
                 title: "t".into(),
-                message: "three steps".into(),
+                message: "three stops".into(),
                 columns: vec![],
                 rows: vec![],
             },

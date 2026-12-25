@@ -37,15 +37,15 @@ build() { (cd "$ROOT" && cargo build --locked -p busfactory ${BUSFACTORY_FEATURE
 msgs() {
   local home=$WORK/home
   rm -rf "$WORK/home" "$WORK/rec"
-  mkdir -p "$home/proj/src" "$home/proj/.busfactory/agents"
+  mkdir -p "$home/proj/src" "$home/proj/.busfactory/drivers"
   printf '# demo\n\nA tiny project for the README recording.\n' >"$home/proj/README.md"
   printf 'fn main() {\n    println!("hello");\n}\n' >"$home/proj/src/main.rs"
-  cp "$DEMO"/agents/*.md "$home/proj/.busfactory/agents/"
+  cp "$DEMO"/drivers/*.md "$home/proj/.busfactory/drivers/"
   (
     cd "$home/proj"
     env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u BUSFACTORY_CONFIG \
       HOME="$home" "$BUSFACTORY" run --json --record "$WORK/rec" --script "$DEMO/script.ron" \
-      --advisor fake-large --router fake-small "$PROMPT" >"$WORK/out.ndjson" 2>"$WORK/err.txt" \
+      --instructor fake-large --navigator fake-small "$PROMPT" >"$WORK/out.ndjson" 2>"$WORK/err.txt" \
       || { cat "$WORK/err.txt" >&2; exit 1; }
   )
   cp "$WORK/rec/msgs.jsonl" "$MSGS"

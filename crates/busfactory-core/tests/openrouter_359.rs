@@ -1,16 +1,16 @@
 //! #359 (A2.2c): the runtimes of A2.2 as Jev knows them, and the rule that OpenRouter, the one
-//! direct API runtime, is never picked for a run unless the user approved it for that run.
+//! direct API runtime, is never picked for a shift unless the user approved it for that run.
 
-use busfactory_core::agent::discover::discover;
-use busfactory_core::workflow::compile::compile;
-use busfactory_core::workflow::jev::{self, decide, Request};
-use busfactory_core::workflow::{Runtime, Workflow};
+use busfactory_core::driver::discover::discover;
+use busfactory_core::route::compile::compile;
+use busfactory_core::route::jev::{self, decide, Request};
+use busfactory_core::route::{Runtime, Route};
 use busfactory_core::Redactor;
 use serde_json::Value;
 
 fn request(candidates: &[&str], approved: &[&str]) -> Request {
     Request {
-        task_id: "step".into(),
+        task_id: "stop".into(),
         requires: vec!["headless".into(), "one_shot".into()],
         candidates: candidates.iter().map(|c| (*c).to_owned()).collect(),
         policy_revision: jev::policy_revision(),
@@ -102,7 +102,7 @@ fn openrouter_alone_is_not_picked_without_approval_and_the_decision_shows_what_c
 fn an_unapproved_openrouter_is_skipped_for_a_cli_that_fits_and_never_silently_replaces_one() {
     let d = decide(&request(&["openrouter", "cli.codex"], &[]));
     assert_eq!(d.selected_runtime.as_deref(), Some("cli.codex"));
-    // A CLI that cannot do the step: the answer is a stop for a person, not OpenRouter.
+    // A CLI that cannot do the stop: the answer is a stop for a person, not OpenRouter.
     let mut r = request(&["cli.gemini", "openrouter"], &[]);
     r.requires.push("native_child_lineage".into());
     let d = decide(&r);
@@ -128,20 +128,20 @@ fn an_approved_openrouter_is_selected_and_the_approval_is_in_the_evidence() {
 }
 
 #[test]
-fn a_workflow_step_on_openrouter_plans_with_its_billing_and_credential_source_and_no_decision_to_run(
+fn a_route_stop_on_openrouter_plans_with_its_billing_and_credential_source_and_no_decision_to_run(
 ) {
     let text =
-        "[[step]]\nagent = \"explore\"\nruntime = \"openrouter\"\nprompt = \"p {{input}}\"\n";
-    let wf = Workflow::parse("t", text).unwrap();
+        "[[stop]]\nagent = \"explore\"\nruntime = \"openrouter\"\nprompt = \"p {{input}}\"\n";
+    let wf = Route::parse("t", text).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
-    let plan: Value = compile(&wf, text, &agents, &Redactor::new()).unwrap();
-    let step = &plan["steps"][0];
-    assert_eq!(step["runtime"], "openrouter");
-    assert_eq!(step["invocation"]["kind"], "openrouter_run");
-    assert_eq!(step["invocation"]["billing"], "separate_openrouter_credits");
+    let drivers = discover(None, dir.path(), None, &[], &[]).unwrap().drivers;
+    let plan: Value = compile(&wf, text, &drivers, &Redactor::new()).unwrap();
+    let stop = &plan["stops"][0];
+    assert_eq!(stop["runtime"], "openrouter");
+    assert_eq!(stop["invocation"]["kind"], "openrouter_shift");
+    assert_eq!(stop["invocation"]["billing"], "separate_openrouter_credits");
     assert_eq!(
-        step["invocation"]["credential"],
+        stop["invocation"]["credential"],
         "the openrouter account's own key only"
     );
     // Nobody approved it yet, so the plan records the stop, not a runtime.
@@ -151,20 +151,20 @@ fn a_workflow_step_on_openrouter_plans_with_its_billing_and_credential_source_an
 }
 
 #[test]
-fn a_cli_step_plans_as_a_cli_run_naming_its_extension() {
+fn a_cli_stop_plans_as_a_cli_run_naming_its_extension() {
     for (rt, id) in [
         ("cli.codex", "org.devshell.busfactory.codex-cli"),
         ("cli.gemini", "org.devshell.busfactory.gemini-cli"),
     ] {
         let text = format!(
-            "[[step]]\nagent = \"explore\"\nruntime = \"{rt}\"\nprompt = \"p {{{{input}}}}\"\n"
+            "[[stop]]\nagent = \"explore\"\nruntime = \"{rt}\"\nprompt = \"p {{{{input}}}}\"\n"
         );
-        let wf = Workflow::parse("t", &text).unwrap();
+        let wf = Route::parse("t", &text).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
-        let plan: Value = compile(&wf, &text, &agents, &Redactor::new()).unwrap();
-        let inv = &plan["steps"][0]["invocation"];
-        assert_eq!(inv["kind"], "cli_run", "{rt}");
+        let drivers = discover(None, dir.path(), None, &[], &[]).unwrap().drivers;
+        let plan: Value = compile(&wf, &text, &drivers, &Redactor::new()).unwrap();
+        let inv = &plan["stops"][0]["invocation"];
+        assert_eq!(inv["kind"], "cli_shift", "{rt}");
         assert_eq!(inv["extension"], id, "{rt}");
         assert_eq!(
             plan["jev"]["decisions"][0]["decision"]["selected_runtime"],
@@ -174,7 +174,7 @@ fn a_cli_step_plans_as_a_cli_run_naming_its_extension() {
 }
 
 #[test]
-fn a_busfactory_step_on_an_openrouter_account_needs_the_same_approval() {
+fn a_busfactory_stop_on_an_openrouter_account_needs_the_same_approval() {
     let mut r = request(&["busfactory"], &[]);
     r.account_provider = Some("openrouter".into());
     let d = decide(&r);

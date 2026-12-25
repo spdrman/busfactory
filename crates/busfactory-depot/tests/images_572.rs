@@ -144,7 +144,7 @@ async fn an_image_of_the_wrong_architecture_is_never_pushed() {
 }
 
 #[tokio::test]
-async fn a_digest_that_is_not_pinned_in_the_pool_registry_is_refused() {
+async fn a_digest_that_is_not_pinned_in_the_fleet_registry_is_refused() {
     let shell = Script { digest_answer: "other:5000/depot-rust@sha256:abc\n", ..script() };
     let failure = build_and_push(&shell, &request(None), &target(false)).await.unwrap_err();
     assert_eq!(failure.step, "digest");
@@ -153,9 +153,9 @@ async fn a_digest_that_is_not_pinned_in_the_pool_registry_is_refused() {
 #[tokio::test]
 async fn a_build_on_a_benchmark_host_goes_through_the_queue_and_without_one_it_is_refused() {
     let shell = script();
-    build_and_push(&shell, &request(Some("bench-queue.sh run pool-rust-arm64 --")), &target(true)).await.unwrap();
+    build_and_push(&shell, &request(Some("bench-queue.sh run fleet-rust-arm64 --")), &target(true)).await.unwrap();
     let calls = shell.calls.lock().unwrap().clone();
-    assert!(calls[0].starts_with("bench-queue.sh run pool-rust-arm64 -- sh -c "), "{}", calls[0]);
+    assert!(calls[0].starts_with("bench-queue.sh run fleet-rust-arm64 -- sh -c "), "{}", calls[0]);
     assert!(calls[0].contains("docker --host ssh://rom@macbook build"));
     assert!(calls[1..].iter().all(|c| !c.contains("bench-queue.sh")));
 
@@ -179,14 +179,14 @@ async fn a_base_image_is_passed_as_a_build_argument_and_a_local_builder_needs_no
 
 #[test]
 fn the_aliases_and_per_architecture_profiles_are_written_into_the_coordinator_config_and_parse() {
-    let config = "[pool]\nname = \"home\"\n\n[images.rust]\nreference = \"higara:5000/depot-rust@sha256:1111111111111111111111111111111111111111111111111111111111111111\"\n";
+    let config = "[fleet]\nname = \"home\"\n\n[images.rust]\nreference = \"higara:5000/depot-rust@sha256:1111111111111111111111111111111111111111111111111111111111111111\"\n";
     let built = [
         Built { alias: "rust-arm64".into(), arch: Arch::Arm64, reference: DIGEST.into() },
         Built { alias: "playwright-arm64".into(), arch: Arch::Arm64, reference: DIGEST.replace("depot-rust", "depot-pw") },
     ];
     let out = with_images(config, &built).unwrap();
     let parsed = DepotConfig::parse(&out).unwrap();
-    assert_eq!(parsed.pool.name, "home");
+    assert_eq!(parsed.fleet.name, "home");
     assert!(parsed.images.contains_key("rust"));
     assert_eq!(parsed.images["rust-arm64"].reference, DIGEST);
     assert_eq!(parsed.images["rust-arm64"].platform.arch, Arch::Arm64);
@@ -231,7 +231,7 @@ async fn an_ordinary_registry_repository_tag_and_ssh_target_still_build() {
     let mut request = request(None);
     request.registry = "higara.lab:5000".into();
     let mut t = target(false);
-    t.repository = "pool/depot-rust".into();
+    t.repository = "fleet/depot-rust".into();
     t.tag = "1.2_rc-3".into();
     t.builder.ssh = Some("rom@mars.lab:22".into());
     let failure = build_and_push(&shell, &request, &t).await;

@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 busfactory-core.workspace = true
-# The depot screen (#421) reads a pool through this crate's client trait.
+# The depot screen (#421) reads a fleet through this crate's client trait.
 busfactory-depot-core.workspace = true
 busfactory-graph.workspace = true
 busfactory-trace = { path = "../busfactory-trace", version = "0.4.1", registry = "busfactory" }

@@ -1,5 +1,5 @@
 //! `memory_read`, `memory_write` and `memory_append` (01 section 8.3): plain Markdown files in
-//! the agent's own memory directory, and nowhere else. A run gets them only when its definition
+//! the driver's own memory directory, and nowhere else. A shift gets them only when its definition
 //! has `memory`; the directory comes from `ToolCx::memory`.
 
 use std::fs;
@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::readonly::{blocking, input};
-use crate::agent::PermissionMode;
+use crate::driver::PermissionMode;
 use crate::continuity::memory::{confine, ensure_local_ignored, local_project};
 use crate::persist::fs::{update_locked, write_atomic};
 use crate::redact::Redactor;
@@ -35,7 +35,7 @@ struct TextInput {
 
 fn memory_dir(cx: &ToolCx) -> Result<PathBuf, ToolError> {
     cx.memory.clone().ok_or_else(|| ToolError::Denied {
-        reason: "this agent has no memory directory".into(),
+        reason: "this driver has no memory directory".into(),
     })
 }
 
@@ -145,7 +145,7 @@ impl Tool for MemoryWrite {
             name: "memory_write".into(),
             description:
                 "Create or replace a Markdown file in your memory directory. `MEMORY.md` is \
-                the index that is shown to you at the start of every run."
+                the index that is shown to you at the start of every shift."
                     .into(),
             schema: schema(true),
         }

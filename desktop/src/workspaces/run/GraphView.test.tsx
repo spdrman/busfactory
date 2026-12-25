@@ -10,7 +10,7 @@ import type { Graph } from "../../data/graph";
 import { TraceContext, type Selection } from "../trace/context";
 import { InspectorView } from "../trace/InspectorView";
 import { GraphView } from "./graph/GraphView";
-import { agent } from "./testNodes";
+import { driver } from "./testNodes";
 
 // What React Flow's testing guide asks of jsdom.
 beforeAll(() => {
@@ -31,17 +31,17 @@ beforeAll(() => {
 });
 
 const PARENT_UNAVAILABLE = "parent unavailable: nothing in the trace says who delegated";
-const graphOf = (nodes: ReturnType<typeof agent>[]): Graph => ({
+const graphOf = (nodes: ReturnType<typeof driver>[]): Graph => ({
   schema_version: 1,
   run: "r",
   next: "e",
-  workflow_run_id: "wf",
+  journey_id: "wf",
   events: nodes.length,
-  agents: nodes.length,
+  drivers: nodes.length,
   tools: 0,
   gaps: 0,
   attempts: [{ attempt_id: "att", status: null, requires_reconciliation: false }],
-  nodes: new Map(nodes.map((n) => [`att/${n.agent_id}`, n])),
+  nodes: new Map(nodes.map((n) => [`att/${n.driver_id}`, n])),
   levels: "levels: observed = a native event",
   parent_unavailable: PARENT_UNAVAILABLE,
 });
@@ -59,12 +59,12 @@ const invoke: Invoke = async (json) => {
   });
 };
 
-const lead = agent("lead-1", null);
-const child = agent("child-1", "lead-1", { level: "correlated", cross_checked: true });
-const guess = agent("child-2", "lead-1", { level: "inferred" });
-const lost = agent("lost", null, { role: "stray", level: "unavailable" });
+const lead = driver("lead-1", null);
+const child = driver("child-1", "lead-1", { level: "correlated", cross_checked: true });
+const guess = driver("child-2", "lead-1", { level: "inferred" });
+const lost = driver("lost", null, { role: "stray", level: "unavailable" });
 
-function Harness({ nodes }: { nodes: ReturnType<typeof agent>[] }) {
+function Harness({ nodes }: { nodes: ReturnType<typeof driver>[] }) {
   const [selection, select] = useState<Selection | null>(null);
   return (
     <TraceContext.Provider value={{ run: "r", invoke, graph: graphOf(nodes), selection, select }}>
@@ -74,25 +74,25 @@ function Harness({ nodes }: { nodes: ReturnType<typeof agent>[] }) {
   );
 }
 
-const agents = () => screen.queryAllByRole("button", { name: /^Agent / }).map((b) => b.getAttribute("aria-label"));
+const drivers = () => screen.queryAllByRole("button", { name: /^Driver / }).map((b) => b.getAttribute("aria-label"));
 
 describe("run graph", () => {
-  it("adds agents and their transitions as the run goes on, keeping the selection", async () => {
+  it("adds drivers and their transitions as the run goes on, keeping the selection", async () => {
     const user = userEvent.setup();
     const view = render(<Harness nodes={[lead]} />);
-    await user.click(screen.getByRole("button", { name: "Agent lead, running" }));
+    await user.click(screen.getByRole("button", { name: "Driver lead, running" }));
     await act(async () => view.rerender(<Harness nodes={[lead, child]} />));
-    expect(agents()).toEqual(["Agent lead, running", "Agent worker-child-1, running"]);
+    expect(drivers()).toEqual(["Driver lead, running", "Driver driver-child-1, running"]);
     await act(async () => view.rerender(<Harness nodes={[lead, { ...child, status: "completed", ended_at: "2026-12-08T00:00:02.000Z" }]} />));
-    expect(screen.getByRole("button", { name: "Agent worker-child-1, completed" })).toHaveTextContent("2.0 s");
-    expect(screen.getByRole("button", { name: "Agent lead, running" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(screen.getByTestId("inspector")).getByRole("heading", { name: "Agent lead" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Driver driver-child-1, completed" })).toHaveTextContent("2.0 s");
+    expect(screen.getByRole("button", { name: "Driver lead, running" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(screen.getByTestId("inspector")).getByRole("heading", { name: "Driver lead" })).toBeInTheDocument();
   });
 
   it("lists the supporting event ids of a selected edge", async () => {
     const user = userEvent.setup();
     render(<Harness nodes={[lead, child]} />);
-    await user.click(screen.getByRole("button", { name: "Agent worker-child-1, running" }));
+    await user.click(screen.getByRole("button", { name: "Driver driver-child-1, running" }));
     const ids = await screen.findByRole("list", { name: "Supporting event ids" });
     expect(within(ids).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["0190-aaaa observed/cli_stream", "0190-bbbb observed/cli_stream"]);
   });
@@ -110,14 +110,14 @@ describe("run graph", () => {
     render(<Harness nodes={[lead, child, guess]} />);
     screen.getByRole("button", { name: "Collapse the 2 children of lead" }).focus();
     await user.keyboard("{Enter}");
-    expect(agents()).toEqual(["Agent lead, running"]);
-    expect(screen.getByRole("status")).toHaveTextContent("1 of 3 agents shown, 2 not shown");
-    await user.type(screen.getByRole("searchbox", { name: "Search agents" }), "child-2");
-    expect(agents()).toEqual(["Agent lead, running", "Agent worker-child-2, running"]);
-    await user.clear(screen.getByRole("searchbox", { name: "Search agents" }));
+    expect(drivers()).toEqual(["Driver lead, running"]);
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 3 drivers shown, 2 not shown");
+    await user.type(screen.getByRole("searchbox", { name: "Search drivers" }), "child-2");
+    expect(drivers()).toEqual(["Driver lead, running", "Driver driver-child-2, running"]);
+    await user.clear(screen.getByRole("searchbox", { name: "Search drivers" }));
     await user.click(screen.getByRole("button", { name: "Expand the 2 children of lead" }));
-    await user.click(screen.getByRole("button", { name: "Agent worker-child-1, running" }));
+    await user.click(screen.getByRole("button", { name: "Driver driver-child-1, running" }));
     await user.click(screen.getByRole("button", { name: "Focus subtree" }));
-    expect(agents()).toEqual(["Agent worker-child-1, running"]);
+    expect(drivers()).toEqual(["Driver driver-child-1, running"]);
   });
 });

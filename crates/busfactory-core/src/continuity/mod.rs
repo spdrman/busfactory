@@ -1,23 +1,23 @@
-//! The Continuous-Claude loop, native (01 section 8, D-11): the ledger, handoffs, per-agent
+//! The Continuous-Claude loop, native (01 section 8, D-11): the logbook, transfers, per-driver
 //! memory, recall over all of them, and the learnings extracted when a session ends.
 //!
 //! Everything here is plain files under the project and the data dir; `index.sqlite` is only a
 //! cache over them.
 
-pub mod handoff;
+pub mod transfer;
 pub mod learn;
-pub mod ledger;
+pub mod logbook;
 pub mod memory;
 pub mod recall;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::agent::discover::project_root;
-use crate::agent::MemoryScope;
+use crate::driver::discover::project_root;
+use crate::driver::MemoryScope;
 use crate::config::Config;
 
-/// The topic when there is no ledger yet and nothing asked for one.
+/// The topic when there is no logbook yet and nothing asked for one.
 pub const DEFAULT_TOPIC: &str = "general";
 
 /// Where a session's continuity files are, and which ones are in scope. Built once at startup
@@ -54,7 +54,7 @@ pub fn clean_topic(raw: &str) -> Result<String, String> {
 
 impl Layout {
     /// The topic is `flag` (`--topic`); else the git branch when `continuity.topic = "branch"`;
-    /// else the topic of the most recently modified ledger; else `general` (Q10).
+    /// else the topic of the most recently modified logbook; else `general` (Q10).
     pub fn new(cwd: &Path, cfg: &Config, data: &Path, flag: Option<&str>) -> Result<Self, String> {
         let project = project_root(cwd).unwrap_or(cwd).to_path_buf();
         let dir = crate::persist::paths::continuity_dir(&project, &cfg.continuity.dir);
@@ -68,7 +68,7 @@ impl Layout {
                     .filter(|b| b != "HEAD")
                     .and_then(|b| clean_topic(&b).ok());
                 branch
-                    .or_else(|| ledger::newest_topic(&dir))
+                    .or_else(|| logbook::newest_topic(&dir))
                     .unwrap_or_else(|| DEFAULT_TOPIC.to_owned())
             }
         };
@@ -87,21 +87,21 @@ impl Layout {
         })
     }
 
-    pub fn ledgers(&self) -> PathBuf {
-        self.dir.join("ledgers")
+    pub fn logbooks(&self) -> PathBuf {
+        self.dir.join("logbooks")
     }
 
-    pub fn ledger(&self) -> PathBuf {
-        self.ledgers().join(format!("CONTINUITY_{}.md", self.topic))
+    pub fn logbook(&self) -> PathBuf {
+        self.logbooks().join(format!("CONTINUITY_{}.md", self.topic))
     }
 
-    /// `thoughts/shared/handoffs`, with one directory per topic in it.
-    pub fn handoffs(&self) -> PathBuf {
-        self.dir.join("shared/handoffs")
+    /// `thoughts/shared/transfers`, with one directory per topic in it.
+    pub fn transfers(&self) -> PathBuf {
+        self.dir.join("shared/transfers")
     }
 
-    pub fn handoff_dir(&self) -> PathBuf {
-        self.handoffs().join(&self.topic)
+    pub fn transfer_dir(&self) -> PathBuf {
+        self.transfers().join(&self.topic)
     }
 
     pub fn index(&self) -> PathBuf {
@@ -138,16 +138,16 @@ mod tests {
     }
 
     #[test]
-    fn the_topic_comes_from_the_flag_then_the_newest_ledger_then_general() {
+    fn the_topic_comes_from_the_flag_then_the_newest_logbook_then_general() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = Config::default();
         let make = |flag| Layout::new(dir.path(), &cfg, dir.path(), flag).unwrap();
         assert_eq!(make(None).topic, "general");
-        let ledgers = dir.path().join("thoughts/ledgers");
-        fs::create_dir_all(&ledgers).unwrap();
-        fs::write(ledgers.join("CONTINUITY_old.md"), "x").unwrap();
+        let logbooks = dir.path().join("thoughts/logbooks");
+        fs::create_dir_all(&logbooks).unwrap();
+        fs::write(logbooks.join("CONTINUITY_old.md"), "x").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
-        fs::write(ledgers.join("CONTINUITY_new.md"), "x").unwrap();
+        fs::write(logbooks.join("CONTINUITY_new.md"), "x").unwrap();
         assert_eq!(make(None).topic, "new");
         assert_eq!(make(Some("pinned")).topic, "pinned");
         assert!(Layout::new(dir.path(), &cfg, dir.path(), Some("a b")).is_err());
@@ -174,13 +174,13 @@ mod tests {
         let l = Layout::new(dir.path(), &cfg, dir.path(), None).unwrap();
         assert_eq!(l.topic, "feature-login");
         assert_eq!(
-            l.ledger(),
+            l.logbook(),
             dir.path()
-                .join("thoughts/ledgers/CONTINUITY_feature-login.md")
+                .join("thoughts/logbooks/CONTINUITY_feature-login.md")
         );
         assert_eq!(
-            l.handoff_dir(),
-            dir.path().join("thoughts/shared/handoffs/feature-login")
+            l.transfer_dir(),
+            dir.path().join("thoughts/shared/transfers/feature-login")
         );
     }
 }

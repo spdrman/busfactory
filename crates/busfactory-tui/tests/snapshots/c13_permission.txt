@@ -4,12 +4,12 @@
   ■ Sonnet 5.5 · lead
 
  ┌ OPUS 5.5 ──────────┐                  ┌ Sonnet 5.5 · main session ───────────┐
- │ advisor · on call  │                  │ edits + runs tests                   │
+ │ instructor · on call  │                  │ edits + runs tests                   │
  │                    │                  │ effort ▮▮▮▮ high      --model sonnet │
  │ ◇ before a plan    │                  └──────────────────────────────────────┘
  │ │ reads the whole  │                                      ●
  │ │ session, every   │                                      ·
- │ │ tool call and    │                  ┌ JEV · fork layer ────────────forks 0─┐
+ │ │ tool call and    │                  ┌ JEV · junction layer ────────────junctions 0─┐
  │ │ every result     │                  │ which file     ···                   │
  │ │ last advice:     │                  │ which tool     ···                   │
  │ │ calls           0│                  │ retry or stop  ···                   │
@@ -41,6 +41,6 @@
 │                                                                                                │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- ~/app $ busfactory --model sonnet --advisor opus ▌
+ ~/app $ busfactory --model sonnet --instructor opus ▌
 
- swarm [idle]  subagents [0/0]  opus [on call]  jev [ 0 forks]         ! 1 permission waiting (p)
+ drivers [idle]  drivers [0/0]  opus [on call]  jev [ 0 junctions]         ! 1 permission waiting (p)

@@ -1,5 +1,5 @@
 //! Every `--json` output of 06 section 4 that exists, validated against `docs/schemas/cli/`.
-//! `handoff` and `memory recall` are checked in `continuity_cli.rs`, next to the commands'
+//! `transfer` and `memory recall` are checked in `continuity_cli.rs`, next to the commands'
 //! other behaviour.
 
 mod common;
@@ -30,7 +30,7 @@ fn the_checker_catches_what_the_schemas_ask_for() {
     )
     .is_empty());
     assert!(!check("session-list", &json!([{"id": "x"}])).is_empty());
-    let finished = json!({"type": "RunFinished", "t": "2026-11-08T00:00:00.000Z"});
+    let finished = json!({"type": "ShiftFinished", "t": "2026-11-08T00:00:00.000Z"});
     assert!(
         !check("run-event", &finished).is_empty(),
         "missing fields must fail"
@@ -50,7 +50,7 @@ fn every_event_of_a_run_validates_and_the_listed_ones_carry_their_fields() {
     let home = xdg_temp();
     let out = busfactory(
         home.path(),
-        &["run", "--json", "--agent", "explore", "map this repo"],
+        &["run", "--json", "--driver", "explore", "map this repo"],
     );
     assert!(out.status.success(), "{}", stderr(&out));
     let lines = ndjson(&out);
@@ -58,11 +58,11 @@ fn every_event_of_a_run_validates_and_the_listed_ones_carry_their_fields() {
         assert_valid("run-event", l);
     }
     for kind in [
-        "RunStarted",
+        "ShiftStarted",
         "Stream",
         "ToolCallRequested",
         "ToolCallFinished",
-        "RunFinished",
+        "ShiftFinished",
         "SessionEnd",
     ] {
         assert!(lines.iter().any(|l| l["type"] == kind), "no {kind}");
@@ -71,10 +71,10 @@ fn every_event_of_a_run_validates_and_the_listed_ones_carry_their_fields() {
 
 #[test]
 fn the_events_the_fake_run_does_not_produce_validate_too() {
-    // The shapes of 06 section 2 that need a router, an advisor or a permission prompt.
+    // The shapes of 06 section 2 that need a navigator, an instructor or a permission prompt.
     for e in [
-        json!({"type":"RouterAnswered","t":"2026-11-07T23:48:05.012Z","fork":1315,"kind":"which_file","choice":"src/auth.ts","p":0.94,"verdict":"sharp"}),
-        json!({"type":"AdvisorSpoke","t":"2026-11-07T23:48:05.012Z","checkpoint":"before_plan","advice":"plan skips auth","tokens_read":122000}),
+        json!({"type":"NavigatorAnswered","t":"2026-11-07T23:48:05.012Z","junction":1315,"kind":"which_file","choice":"src/auth.ts","p":0.94,"verdict":"sharp"}),
+        json!({"type":"InstructorSpoke","t":"2026-11-07T23:48:05.012Z","checkpoint":"before_plan","advice":"plan skips auth","tokens_read":122000}),
         json!({"type":"PermissionNeeded","t":"2026-11-07T23:48:05.012Z","id":"01JC0000000000000000000000","run":"01JC0000000000000000000001","tool":"bash","input":{"command":"cargo test"}}),
         json!({"type":"PermissionDecided","t":"2026-11-07T23:48:05.012Z","id":"01JC0000000000000000000000","decision":"denied","reason":"no tty"}),
     ] {
@@ -101,7 +101,7 @@ fn a_tool_input_over_result_max_bytes_is_not_inlined() {
     )
     .unwrap();
     let out = command(home.path())
-        .args(["run", "--json", "--agent", "explore", "--script"])
+        .args(["run", "--json", "--driver", "explore", "--script"])
         .arg(&script)
         .arg("go")
         .output()
@@ -119,54 +119,54 @@ fn a_tool_input_over_result_max_bytes_is_not_inlined() {
 }
 
 #[test]
-fn agent_commands_validate() {
+fn driver_commands_validate() {
     let home = xdg_temp();
-    let list = busfactory(home.path(), &["agent", "list", "--json"]);
-    assert_valid("agent-list", &out_json(&list));
-    let show = busfactory(home.path(), &["agent", "show", "explore", "--json"]);
-    assert_valid("agent-show", &out_json(&show));
-    let validate = busfactory(home.path(), &["agent", "validate", "--json"]);
-    assert_valid("agent-validate", &out_json(&validate));
+    let list = busfactory(home.path(), &["driver", "list", "--json"]);
+    assert_valid("driver-list", &out_json(&list));
+    let show = busfactory(home.path(), &["driver", "show", "explore", "--json"]);
+    assert_valid("driver-show", &out_json(&show));
+    let validate = busfactory(home.path(), &["driver", "validate", "--json"]);
+    assert_valid("driver-validate", &out_json(&validate));
 
-    let agents = home.path().join("proj/.busfactory/agents");
-    fs::create_dir_all(&agents).unwrap();
-    fs::write(agents.join("bad.md"), "---\nname: bad\n---\n").unwrap();
-    let validate = busfactory(home.path(), &["agent", "validate", "--json"]);
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    fs::create_dir_all(&drivers).unwrap();
+    fs::write(drivers.join("bad.md"), "---\nname: bad\n---\n").unwrap();
+    let validate = busfactory(home.path(), &["driver", "validate", "--json"]);
     assert_eq!(validate.status.code(), Some(12));
-    assert_valid("agent-validate", &out_json(&validate));
+    assert_valid("driver-validate", &out_json(&validate));
 }
 
 #[test]
-fn workflow_validate_and_show_match_their_schemas() {
+fn route_validate_and_show_match_their_schemas() {
     let home = xdg_temp();
     let init = busfactory(home.path(), &["init"]);
     assert!(init.status.success(), "{}", stderr(&init));
-    let show = busfactory(home.path(), &["workflow", "show", "fix", "--json"]);
+    let show = busfactory(home.path(), &["route", "show", "fix", "--json"]);
     assert!(show.status.success(), "{}", stderr(&show));
     let v = out_json(&show);
-    assert_valid("workflow-show", &v);
-    assert_eq!(v["steps"][1]["agent"], "plan");
-    assert_eq!(v["steps"][3]["on_fail"], "retry:2");
+    assert_valid("route-show", &v);
+    assert_eq!(v["stops"][1]["driver"], "plan");
+    assert_eq!(v["stops"][3]["on_fail"], "retry:2");
 
     // The four examples carry a gate warning or two, and no errors.
-    let ok = busfactory(home.path(), &["workflow", "validate", "--json"]);
+    let ok = busfactory(home.path(), &["route", "validate", "--json"]);
     assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
     let v = out_json(&ok);
-    assert_valid("workflow-validate", &v);
+    assert_valid("route-validate", &v);
     assert_eq!(v["ok"], true);
     assert!(!v["warnings"].as_array().unwrap().is_empty());
 
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::write(
         dir.join("bad.toml"),
-        "[[step]]\nagent = \"ghost\"\nprompt = \"x\"\n",
+        "[[stop]]\nagent = \"ghost\"\nprompt = \"x\"\n",
     )
     .unwrap();
-    let bad = busfactory(home.path(), &["workflow", "validate", "bad", "--json"]);
+    let bad = busfactory(home.path(), &["route", "validate", "bad", "--json"]);
     assert_eq!(bad.status.code(), Some(12));
     let v = out_json(&bad);
-    assert_valid("workflow-validate", &v);
-    assert_eq!(v["errors"][0]["step"], 1);
+    assert_valid("route-validate", &v);
+    assert_eq!(v["errors"][0]["stop"], 1);
     assert!(v["errors"][0]["message"]
         .as_str()
         .unwrap()
@@ -216,7 +216,7 @@ fn session_commands_validate_after_a_run() {
     let run = busfactory(
         home.path(),
         &[
-            "run", "--json", "--agent", "explore", "--topic", "mapping", "hi",
+            "run", "--json", "--driver", "explore", "--topic", "mapping", "hi",
         ],
     );
     assert!(run.status.success(), "{}", stderr(&run));
@@ -240,7 +240,7 @@ fn session_commands_validate_after_a_run() {
     let show = busfactory(home.path(), &["session", "show", &id, "--json"]);
     let shown = out_json(&show);
     assert_valid("session-show", &shown);
-    assert_eq!(shown["runs"][0]["agent"], "explore");
+    assert_eq!(shown["runs"][0]["driver"], "explore");
 
     let log = busfactory(home.path(), &["session", "log", &id, "--json"]);
     let text = String::from_utf8_lossy(&log.stdout).into_owned();
@@ -249,7 +249,7 @@ fn session_commands_validate_after_a_run() {
         let v: Value = serde_json::from_str(line).unwrap();
         assert_valid("session-log-line", &v);
     }
-    assert!(text.contains("\"intent\":\"RunStarted\""));
+    assert!(text.contains("\"intent\":\"ShiftStarted\""));
 
     // A name that is not a session id never becomes a path.
     let bad = busfactory(home.path(), &["session", "show", "../../etc", "--json"]);

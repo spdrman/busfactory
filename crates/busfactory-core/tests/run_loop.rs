@@ -1,4 +1,4 @@
-//! B1.3: the hardened run loop on the fake provider. Hook commands are real `sh -c` processes
+//! B1.3: the hardened shift loop on the fake provider. Hook commands are real `sh -c` processes
 //! in a temp project, so the tests that fire hooks run on the real clock; the retry and budget
 //! tests have no hooks and run on a paused one.
 
@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::config::Hooks;
 use busfactory_core::run::result::wrap;
 use busfactory_core::tools::Bash;
@@ -28,10 +28,10 @@ fn path_env() -> Vec<(String, String)> {
 
 /// A built-in definition, in `bypass` so that tool calls are not parked on a prompt, with
 /// `hooks` as `(event, matcher, command)`.
-fn def(name: &str, hooks: &[(&str, Option<&str>, &str)]) -> AgentDef {
+fn def(name: &str, hooks: &[(&str, Option<&str>, &str)]) -> DriverDef {
     let dir = xdg_temp();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    let mut d = found.agents[&name.parse::<AgentName>().unwrap()].clone();
+    let mut d = found.drivers[&name.parse::<DriverName>().unwrap()].clone();
     d.permission_mode = PermissionMode::Bypass;
     for (event, matcher, command) in hooks {
         d.hooks.entry((*event).into()).or_default().push(HookSpec {
@@ -91,19 +91,19 @@ fn script(steps: impl IntoIterator<Item = Step>) -> Script {
 }
 
 struct Plan {
-    cfg: RunConfig,
-    deps: RunDeps,
+    cfg: ShiftConfig,
+    deps: ShiftDeps,
     fake: Arc<FakeProvider>,
     dir: Xdg,
 }
 
-fn plan(script: Script, def: AgentDef) -> (Plan, mpsc::Receiver<Msg>) {
+fn plan(script: Script, def: DriverDef) -> (Plan, mpsc::Receiver<Msg>) {
     let fake = Arc::new(FakeProvider::new(script));
     let (tx, rx) = mpsc::channel(MSG_CAPACITY);
     let dir = repo();
     let p = Plan {
-        cfg: RunConfig {
-            run: RunId::new(),
+        cfg: ShiftConfig {
+            shift: ShiftId::new(),
             def,
             prompt: "map this repo".into(),
             parent: None,
@@ -123,7 +123,7 @@ fn plan(script: Script, def: AgentDef) -> (Plan, mpsc::Receiver<Msg>) {
             start: Start::New,
             worktree: None,
         },
-        deps: RunDeps {
+        deps: ShiftDeps {
             provider: fake.clone(),
             creds: Arc::new(fake_credential()),
             tools: executor(dir.path()),
@@ -146,14 +146,14 @@ struct Done {
 }
 
 impl Done {
-    fn finished(&self) -> &RunResult {
+    fn finished(&self) -> &ShiftResult {
         self.msgs
             .iter()
             .find_map(|m| match m {
-                Msg::RunFinished { result, .. } => Some(result),
+                Msg::ShiftFinished { result, .. } => Some(result),
                 _ => None,
             })
-            .expect("a RunFinished")
+            .expect("a ShiftFinished")
     }
 
     fn count(&self, name: &str) -> usize {
@@ -193,7 +193,7 @@ impl Done {
     }
 }
 
-async fn collect(p: Plan, mut rx: mpsc::Receiver<Msg>, before: impl FnOnce(&RunHandle)) -> Done {
+async fn collect(p: Plan, mut rx: mpsc::Receiver<Msg>, before: impl FnOnce(&ShiftHandle)) -> Done {
     let Plan {
         cfg,
         deps,
@@ -204,7 +204,7 @@ async fn collect(p: Plan, mut rx: mpsc::Receiver<Msg>, before: impl FnOnce(&RunH
     before(&handle);
     let mut msgs = Vec::new();
     while let Some(m) = rx.recv().await {
-        let last = m.name() == "RunFinished";
+        let last = m.name() == "ShiftFinished";
         msgs.push(m);
         if last {
             break;
@@ -214,7 +214,7 @@ async fn collect(p: Plan, mut rx: mpsc::Receiver<Msg>, before: impl FnOnce(&RunH
     Done { fake, msgs, dir }
 }
 
-async fn run(script: Script, def: AgentDef) -> Done {
+async fn run(script: Script, def: DriverDef) -> Done {
     let (p, rx) = plan(script, def);
     collect(p, rx, |_| {}).await
 }
@@ -243,7 +243,7 @@ async fn pre_tool_use_exit_two_blocks_the_call_and_the_model_reads_the_stderr() 
         "the command never ran"
     );
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Completed);
+    assert_eq!(r.status, ShiftStatus::Completed);
     let seen = done.results(1);
     assert_eq!(seen.len(), 1);
     assert!(seen[0].contains("psql is off limits"), "{}", seen[0]);
@@ -368,14 +368,14 @@ async fn a_hook_ask_prompts_once_even_when_the_executor_would_ask_too() {
             asked += 1;
             handle
                 .mailbox
-                .send(RunMail::Permission {
+                .send(ShiftMail::Permission {
                     id: request.id,
                     decision: Decision::Allow,
                 })
                 .await
                 .unwrap();
         }
-        let last = m.name() == "RunFinished";
+        let last = m.name() == "ShiftFinished";
         msgs.push(m);
         if last {
             break;
@@ -383,14 +383,14 @@ async fn a_hook_ask_prompts_once_even_when_the_executor_would_ask_too() {
     }
     let done = Done { fake, msgs, dir };
     assert_eq!(asked, 1);
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
     assert!(done.results(1)[0].contains("asked"));
 }
 
-// ---- hooks around the run ---------------------------------------------------------------
+// ---- hooks around the shift ---------------------------------------------------------------
 
 #[tokio::test]
-async fn the_prompt_hook_adds_context_and_a_block_denies_the_run() {
+async fn the_prompt_hook_adds_context_and_a_block_denies_the_shift() {
     let d = def(
         "lead",
         &[("user_prompt_submit", None, "echo remember the milk")],
@@ -418,8 +418,8 @@ async fn the_prompt_hook_adds_context_and_a_block_denies_the_run() {
     );
     let done = run(script([Step::Text("never".into())]), d).await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Denied);
-    assert_eq!(r.error.as_ref().unwrap().kind, RunErrorKind::Denied);
+    assert_eq!(r.status, ShiftStatus::Denied);
+    assert_eq!(r.error.as_ref().unwrap().kind, ShiftErrorKind::Denied);
     assert!(r.error.as_ref().unwrap().message.contains("not today"));
     assert_eq!(done.fake.requests().len(), 0);
 }
@@ -445,10 +445,10 @@ async fn session_start_text_goes_in_front_of_the_task_and_mailed_prompts_pass_th
     p.cfg.context = vec!["[hook load-context.sh]\nbranch: main".into()];
     let done = collect(p, rx, |h| {
         h.mailbox
-            .try_send(RunMail::UserMessage("forbidden thing".into()))
+            .try_send(ShiftMail::UserMessage("forbidden thing".into()))
             .unwrap();
         h.mailbox
-            .try_send(RunMail::UserMessage("fine thing".into()))
+            .try_send(ShiftMail::UserMessage("fine thing".into()))
             .unwrap();
     })
     .await;
@@ -478,7 +478,7 @@ async fn a_lead_stop_hook_that_exits_two_forces_another_turn() {
     let r = done.finished();
     assert_eq!(
         (r.status, r.turns, r.summary.as_str()),
-        (RunStatus::Completed, 2, "second")
+        (ShiftStatus::Completed, 2, "second")
     );
     let last = done.fake.requests()[1]
         .request
@@ -493,7 +493,7 @@ async fn a_lead_stop_hook_that_exits_two_forces_another_turn() {
 }
 
 #[tokio::test]
-async fn a_workers_stop_hook_is_subagent_stop_and_exit_two_keeps_it_running() {
+async fn a_drivers_stop_hook_is_subagent_stop_and_exit_two_keeps_it_running() {
     let d = def(
         "general",
         &[
@@ -524,7 +524,7 @@ async fn a_workers_stop_hook_is_subagent_stop_and_exit_two_keeps_it_running() {
     assert_eq!(events, ["subagent_start", "subagent_stop", "subagent_stop"]);
     let v: Value = serde_json::from_str(&done.file("start.json")).unwrap();
     assert_eq!(v["hook_event_name"], "subagent_start");
-    assert_eq!(v["role"], "worker");
+    assert_eq!(v["role"], "driver");
 }
 
 #[tokio::test]
@@ -540,7 +540,7 @@ async fn hooks_do_not_run_when_the_runner_is_the_default_one() {
     );
     p.deps.hooks = Arc::new(HookRunner::default());
     let done = collect(p, rx, |_| {}).await;
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
     assert!(!done.dir.path().join("ran").exists());
     assert_eq!(done.count("HookFired"), 0);
 }
@@ -569,7 +569,7 @@ async fn five_retries_then_success_on_the_documented_backoff() {
     let r = done.finished();
     assert_eq!(
         (r.status, r.summary.as_str()),
-        (RunStatus::Completed, "made it")
+        (ShiftStatus::Completed, "made it")
     );
     assert_eq!(done.fake.requests().len(), 6);
     // 500 ms, then 1, 2, 4 and 8 s.
@@ -591,7 +591,7 @@ async fn retry_after_is_honoured_and_a_huge_one_is_capped() {
         def("explore", &[]),
     )
     .await;
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
     about(clock.elapsed(), Duration::from_secs(20));
 
     let before = clock.elapsed();
@@ -602,22 +602,22 @@ async fn retry_after_is_honoured_and_a_huge_one_is_capped() {
         def("explore", &[]),
     )
     .await;
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
     about(clock.elapsed() - before, Duration::from_secs(300));
 }
 
 #[tokio::test]
-async fn the_sixth_failure_fails_the_run_as_a_provider_error() {
+async fn the_sixth_failure_fails_the_shift_as_a_provider_error() {
     let clock = FakeClock::new();
     let done = run(script(servers(6)), def("explore", &[])).await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(r.status, ShiftStatus::Failed);
     let e = r.error.as_ref().unwrap();
-    assert_eq!(e.kind, RunErrorKind::Provider);
-    assert_eq!(e.message, "run ended early: upstream fell over");
+    assert_eq!(e.kind, ShiftErrorKind::Provider);
+    assert_eq!(e.message, "shift ended early: upstream fell over");
     assert_eq!(done.fake.requests().len(), 6);
     about(clock.elapsed(), Duration::from_millis(15_500));
-    assert_eq!(done.count("RunFailed"), 1);
+    assert_eq!(done.count("ShiftFailed"), 1);
 }
 
 #[tokio::test]
@@ -631,7 +631,7 @@ async fn a_non_retryable_error_fails_at_once() {
         def("explore", &[]),
     )
     .await;
-    assert_eq!(done.finished().status, RunStatus::Failed);
+    assert_eq!(done.finished().status, ShiftStatus::Failed);
     assert_eq!(done.fake.requests().len(), 1);
     assert_eq!(clock.elapsed(), Duration::ZERO);
 }
@@ -651,11 +651,11 @@ async fn auth_never_retries_and_commits_the_account_banner() {
     assert_eq!(done.fake.requests().len(), 1);
     assert_eq!(clock.elapsed(), Duration::ZERO);
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(r.status, ShiftStatus::Failed);
     assert_eq!(r.error.as_ref().unwrap().message, banner);
-    assert_eq!(r.error.as_ref().unwrap().kind, RunErrorKind::Auth);
+    assert_eq!(r.error.as_ref().unwrap().kind, ShiftErrorKind::Auth);
     let failed = done.msgs.iter().find_map(|m| match m {
-        Msg::RunFailed { error, .. } => Some(error.message.clone()),
+        Msg::ShiftFailed { error, .. } => Some(error.message.clone()),
         _ => None,
     });
     assert_eq!(failed.as_deref(), Some(banner));
@@ -675,9 +675,9 @@ async fn quota_never_retries_and_ends_with_a_banner_that_names_the_account() {
     assert_eq!(done.fake.requests().len(), 1);
     assert_eq!(clock.elapsed(), Duration::ZERO);
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(r.status, ShiftStatus::Failed);
     let e = r.error.as_ref().unwrap();
-    assert_eq!(e.kind, RunErrorKind::Quota);
+    assert_eq!(e.kind, ShiftErrorKind::Quota);
     assert!(!e.retryable);
     assert!(
         e.message
@@ -690,7 +690,7 @@ async fn quota_never_retries_and_ends_with_a_banner_that_names_the_account() {
         "{}",
         e.message
     );
-    assert_eq!(done.count("RunFailed"), 1);
+    assert_eq!(done.count("ShiftFailed"), 1);
 }
 
 #[tokio::test]
@@ -707,9 +707,9 @@ async fn a_content_filter_never_retries_and_does_not_blame_the_account() {
     assert_eq!(done.fake.requests().len(), 1);
     assert_eq!(clock.elapsed(), Duration::ZERO);
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(r.status, ShiftStatus::Failed);
     let e = r.error.as_ref().unwrap();
-    assert_eq!(e.kind, RunErrorKind::ContentFilter);
+    assert_eq!(e.kind, ShiftErrorKind::ContentFilter);
     assert!(!e.retryable);
     assert!(
         e.message.contains("content filter") && e.message.contains("blocked by policy"),
@@ -717,11 +717,11 @@ async fn a_content_filter_never_retries_and_does_not_blame_the_account() {
         e.message
     );
     assert!(!e.message.contains("account"), "{}", e.message);
-    assert_eq!(done.count("RunFailed"), 1);
+    assert_eq!(done.count("ShiftFailed"), 1);
 }
 
 #[tokio::test]
-async fn a_run_with_text_keeps_it_when_the_provider_gives_up() {
+async fn a_shift_with_text_keeps_it_when_the_provider_gives_up() {
     let _clock = FakeClock::new();
     let s = script(
         [Step::Text("half an answer".into())]
@@ -733,14 +733,14 @@ async fn a_run_with_text_keeps_it_when_the_provider_gives_up() {
     let r = done.finished();
     assert_eq!(
         (r.status, r.summary.as_str()),
-        (RunStatus::Partial, "half an answer")
+        (ShiftStatus::Partial, "half an answer")
     );
     assert!(r
         .error
         .as_ref()
         .unwrap()
         .message
-        .starts_with("run ended early"));
+        .starts_with("shift ended early"));
 }
 
 // ---- compaction -------------------------------------------------------------------------
@@ -778,13 +778,13 @@ async fn context_too_long_compacts_once_then_goes_on() {
     let compactor = Arc::new(Counting(AtomicU32::new(0)));
     p.deps.compactor = Some(compactor.clone());
     let done = collect(p, rx, |_| {}).await;
-    assert_eq!(done.finished().status, RunStatus::Failed);
+    assert_eq!(done.finished().status, ShiftStatus::Failed);
     assert_eq!(compactor.0.load(Ordering::SeqCst), 1);
     assert_eq!(done.fake.requests().len(), 2);
 
     // Nothing to compact with: a failure, not a loop.
     let done = run(script([long(), Step::Text("never".into())]), d).await;
-    assert_eq!(done.finished().status, RunStatus::Failed);
+    assert_eq!(done.finished().status, ShiftStatus::Failed);
     assert_eq!(done.fake.requests().len(), 1);
 }
 
@@ -797,7 +797,7 @@ async fn compact_mail_fires_pre_compact_and_compacts_at_the_next_boundary() {
     let (mut p, rx) = plan(script([Step::Text("ok".into())]), d);
     let compactor = Arc::new(Counting(AtomicU32::new(0)));
     p.deps.compactor = Some(compactor.clone());
-    let done = collect(p, rx, |h| h.mailbox.try_send(RunMail::Compact).unwrap()).await;
+    let done = collect(p, rx, |h| h.mailbox.try_send(ShiftMail::Compact).unwrap()).await;
     assert_eq!(compactor.0.load(Ordering::SeqCst), 1);
     assert_eq!(done.count("Compacted"), 1);
     let v: Value = serde_json::from_str(&done.file("precompact.json")).unwrap();
@@ -813,7 +813,7 @@ fn usage(input: u64, output: u64) -> Step {
 }
 
 #[tokio::test]
-async fn max_tokens_total_ends_the_run_partial_before_the_next_tool_runs() {
+async fn max_tokens_total_ends_the_shift_partial_before_the_next_tool_runs() {
     let _clock = FakeClock::new();
     let mut d = def("explore", &[]);
     d.max_tokens_total = Some(1_000);
@@ -827,17 +827,17 @@ async fn max_tokens_total_ends_the_run_partial_before_the_next_tool_runs() {
     let r = done.finished();
     assert_eq!(
         (r.status, r.summary.as_str()),
-        (RunStatus::Partial, "looking")
+        (ShiftStatus::Partial, "looking")
     );
     let e = r.error.as_ref().unwrap();
-    assert_eq!(e.kind, RunErrorKind::Budget);
+    assert_eq!(e.kind, ShiftErrorKind::Budget);
     assert!(e.message.contains("max_tokens_total"), "{}", e.message);
     assert_eq!(done.fake.requests().len(), 1);
     assert_eq!(done.count("ToolCallRequested"), 0, "the tool did not run");
 }
 
 #[tokio::test]
-async fn max_cost_usd_ends_the_run_with_a_budget_error() {
+async fn max_cost_usd_ends_the_shift_with_a_budget_error() {
     let _clock = FakeClock::new();
     let mut d = def("explore", &[]);
     d.max_cost_usd = Some(0.5);
@@ -850,8 +850,8 @@ async fn max_cost_usd_ends_the_run_with_a_budget_error() {
     );
     let done = run(s, d).await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Partial);
-    assert_eq!(r.error.as_ref().unwrap().kind, RunErrorKind::Budget);
+    assert_eq!(r.status, ShiftStatus::Partial);
+    assert_eq!(r.error.as_ref().unwrap().kind, ShiftErrorKind::Budget);
     assert!(r.error.as_ref().unwrap().message.contains("max_cost_usd"));
     assert!((r.usage.cost_usd - 1.0).abs() < 1e-9);
 }
@@ -862,7 +862,7 @@ async fn a_final_answer_is_kept_even_when_it_used_up_the_budget() {
     let mut d = def("explore", &[]);
     d.max_tokens_total = Some(10);
     let done = run(script([Step::Text("done".into()), usage(500, 500)]), d).await;
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
 }
 
 #[tokio::test]
@@ -884,7 +884,7 @@ async fn the_config_budgets_apply_when_the_definition_sets_none() {
     let r = done.finished();
     assert_eq!(
         (r.status, r.turns, r.summary.as_str()),
-        (RunStatus::Partial, 2, "b")
+        (ShiftStatus::Partial, 2, "b")
     );
 }
 
@@ -914,19 +914,19 @@ async fn a_usage_update_follows_every_turn_and_the_last_one_is_the_total() {
 // ---- results ----------------------------------------------------------------------------
 
 #[tokio::test]
-async fn a_finished_run_drops_its_conversation() {
-    // The task owns the only `Conversation`; once `RunFinished` is out the task has ended, so
+async fn a_finished_shift_drops_its_conversation() {
+    // The task owns the only `Conversation`; once `ShiftFinished` is out the task has ended, so
     // the join resolves and nothing is left holding it.
     let _clock = FakeClock::new();
     let (p, rx) = plan(script([Step::Text("ok".into())]), def("explore", &[]));
     let done = collect(p, rx, |_| {}).await;
-    assert_eq!(done.count("RunFinished"), 1);
+    assert_eq!(done.count("ShiftFinished"), 1);
 }
 
-/// Stands in for `delegate` (B2.1): runs a child to its end and hands back the wrapped result.
+/// Stands in for `assign_driver` (B2.1): runs a child to its end and hands back the wrapped result.
 struct Relay {
     fake: Arc<FakeProvider>,
-    def: AgentDef,
+    def: DriverDef,
     tools: Arc<ToolExecutor>,
     dir: PathBuf,
     depth: u8,
@@ -935,12 +935,12 @@ struct Relay {
 #[async_trait::async_trait]
 impl Tool for Relay {
     fn name(&self) -> &'static str {
-        "delegate"
+        "assign_driver"
     }
 
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: "delegate".into(),
+            name: "assign_driver".into(),
             description: "run a child".into(),
             schema: json!({"type": "object"}),
         }
@@ -953,11 +953,11 @@ impl Tool for Relay {
     async fn call(&self, cx: &ToolCx, _: Value) -> Result<ToolOutput, ToolError> {
         let (tx, mut rx) = mpsc::channel(MSG_CAPACITY);
         let handle = spawn(
-            RunConfig {
-                run: RunId::new(),
+            ShiftConfig {
+                shift: ShiftId::new(),
                 def: self.def.clone(),
                 prompt: "go".into(),
-                parent: Some(cx.run),
+                parent: Some(cx.shift),
                 depth: self.depth,
                 model: ModelId("fake-small".into()),
                 account: AccountName("fake".into()),
@@ -974,7 +974,7 @@ impl Tool for Relay {
                 start: Start::New,
                 worktree: None,
             },
-            RunDeps {
+            ShiftDeps {
                 provider: self.fake.clone(),
                 creds: Arc::new(fake_credential()),
                 tools: self.tools.clone(),
@@ -987,7 +987,7 @@ impl Tool for Relay {
         );
         let mut out = None;
         while let Some(m) = rx.recv().await {
-            if let Msg::RunFinished { result, .. } = m {
+            if let Msg::ShiftFinished { result, .. } = m {
                 out = Some(result);
                 break;
             }
@@ -1023,7 +1023,7 @@ async fn a_grandparent_sees_only_what_the_parent_chose_to_say() {
         depth: 2,
     });
     let parent = Arc::new(FakeProvider::new(script(
-        call("delegate", json!({"prompt": "go"}))
+        call("assign_driver", json!({"prompt": "go"}))
             .into_iter()
             .chain([Step::Text("PARENT-WORDS the search is done".into())]),
     )));
@@ -1036,7 +1036,7 @@ async fn a_grandparent_sees_only_what_the_parent_chose_to_say() {
     });
     let (mut p, rx) = plan(
         script(
-            call("delegate", json!({"prompt": "go"}))
+            call("assign_driver", json!({"prompt": "go"}))
                 .into_iter()
                 .chain([Step::Text("all done".into())]),
         ),
@@ -1045,10 +1045,10 @@ async fn a_grandparent_sees_only_what_the_parent_chose_to_say() {
     p.deps.tools = lead_tools;
     let done = collect(p, rx, |_| {}).await;
 
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
     let top = done.results(1).join("\n");
     assert!(top.contains("PARENT-WORDS the search is done"), "{top}");
-    assert!(top.contains("The following is the sub-agent's report."));
+    assert!(top.contains("The following is the sub-driver's report."));
     assert!(!top.contains("GRANDCHILD-WORDS"), "{top}");
     // One level down, the parent did see its own child's words.
     let mid = parent.requests()[1]
@@ -1063,7 +1063,7 @@ async fn a_grandparent_sees_only_what_the_parent_chose_to_say() {
 
 // ---- done_when and output_schema (#389) ------------------------------------------------
 
-fn done_def(done_when: Option<&str>, retries: Option<u32>, schema: Option<Value>) -> AgentDef {
+fn done_def(done_when: Option<&str>, retries: Option<u32>, schema: Option<Value>) -> DriverDef {
     let mut d = def("general", &[]);
     d.done.done_when = done_when.map(Into::into);
     d.done.done_retries = retries;
@@ -1072,7 +1072,7 @@ fn done_def(done_when: Option<&str>, retries: Option<u32>, schema: Option<Value>
 }
 
 #[tokio::test]
-async fn a_failing_done_when_keeps_the_worker_going_and_it_stops_once_it_passes() {
+async fn a_failing_done_when_keeps_the_driver_going_and_it_stops_once_it_passes() {
     let d = done_def(
         Some("[ -f seen ] && exit 0; touch seen; echo tests still failing >&2; exit 2"),
         None,
@@ -1087,7 +1087,7 @@ async fn a_failing_done_when_keeps_the_worker_going_and_it_stops_once_it_passes(
     let r = done.finished();
     assert_eq!(
         (r.status, r.turns, r.summary.as_str()),
-        (RunStatus::Completed, 2, "final")
+        (ShiftStatus::Completed, 2, "final")
     );
     assert!(r.verified, "done_when passed on the last stop");
     let sent = done.fake.requests()[1]
@@ -1114,7 +1114,7 @@ async fn a_failing_done_when_keeps_the_worker_going_and_it_stops_once_it_passes(
 }
 
 #[tokio::test]
-async fn the_retry_cap_ends_the_run_partial_with_the_last_reason_in_the_summary() {
+async fn the_retry_cap_ends_the_shift_partial_with_the_last_reason_in_the_summary() {
     let d = done_def(Some("echo still red >&2; exit 2"), Some(2), None);
     let s = script([
         Step::Text("one".into()),
@@ -1125,7 +1125,7 @@ async fn the_retry_cap_ends_the_run_partial_with_the_last_reason_in_the_summary(
     ]);
     let done = run(s, d).await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Partial);
+    assert_eq!(r.status, ShiftStatus::Partial);
     assert!(!r.verified);
     assert_eq!(
         done.fake.requests().len(),
@@ -1142,7 +1142,7 @@ async fn the_retry_cap_ends_the_run_partial_with_the_last_reason_in_the_summary(
 }
 
 #[tokio::test]
-async fn the_done_when_command_is_told_the_agents_own_permission_mode_and_runs_once_per_stop() {
+async fn the_done_when_command_is_told_the_drivers_own_permission_mode_and_runs_once_per_stop() {
     let mut d = done_def(Some("cat > done.json; exit 0"), None, None);
     d.permission_mode = PermissionMode::Plan;
     d.hooks.entry("stop".into()).or_default().push(HookSpec {
@@ -1159,7 +1159,7 @@ async fn the_done_when_command_is_told_the_agents_own_permission_mode_and_runs_o
     assert_eq!(
         done.file("stops").lines().count(),
         1,
-        "the agent's own stop hook is not run again"
+        "the driver's own stop hook is not run again"
     );
     assert!(done.finished().verified);
 }
@@ -1176,7 +1176,7 @@ async fn output_schema_rejects_a_malformed_final_message_and_verified_follows_it
     let r = done.finished();
     assert_eq!(
         (r.status, r.summary.as_str()),
-        (RunStatus::Completed, r#"{"answer": "42"}"#)
+        (ShiftStatus::Completed, r#"{"answer": "42"}"#)
     );
     assert!(r.verified);
     let sent = done.fake.requests()[1]
@@ -1198,7 +1198,7 @@ async fn output_schema_rejects_a_malformed_final_message_and_verified_follows_it
     ]);
     let done = run(s, done_def(None, Some(1), Some(schema))).await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Partial);
+    assert_eq!(r.status, ShiftStatus::Partial);
     assert!(!r.verified);
     assert!(
         r.summary.contains("missing required `answer`"),
@@ -1213,7 +1213,7 @@ async fn no_done_keys_means_no_change_and_verified_false() {
     let r = done.finished();
     assert_eq!(
         (r.status, r.turns, r.summary.as_str()),
-        (RunStatus::Completed, 1, "ok")
+        (ShiftStatus::Completed, 1, "ok")
     );
     assert!(!r.verified);
     assert_eq!(done.count("HookFired"), 0);
@@ -1228,7 +1228,7 @@ async fn done_when_under_no_hooks_is_not_verified() {
     p.deps.hooks = Arc::new(HookRunner::default());
     let done = collect(p, rx, |_| {}).await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Completed);
+    assert_eq!(r.status, ShiftStatus::Completed);
     assert!(!r.verified, "nothing ran, so nothing was checked");
 }
 
@@ -1245,7 +1245,7 @@ async fn only_exit_zero_passes_done_when_and_everything_else_ends_partial_unveri
         ]);
         let done = run(s, done_def(Some(command), Some(1), None)).await;
         let r = done.finished();
-        assert_eq!(r.status, RunStatus::Partial, "{command}");
+        assert_eq!(r.status, ShiftStatus::Partial, "{command}");
         assert!(!r.verified, "{command}");
         assert_eq!(done.fake.requests().len(), 2, "{command}: one retry");
         assert!(
@@ -1263,7 +1263,7 @@ async fn a_failing_done_when_beside_a_passing_schema_is_not_verified() {
     let s = script([Step::Text("{}".into())]);
     let done = run(s, done_def(Some("exit 1"), Some(0), Some(schema.clone()))).await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Partial);
+    assert_eq!(r.status, ShiftStatus::Partial);
     assert!(!r.verified);
 }
 
@@ -1277,12 +1277,12 @@ async fn a_passing_schema_with_no_hooks_does_not_verify_a_configured_done_when()
     p.deps.hooks = Arc::new(HookRunner::default());
     let done = collect(p, rx, |_| {}).await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Completed);
+    assert_eq!(r.status, ShiftStatus::Completed);
     assert!(!r.verified, "done_when never ran, so it cannot be verified");
 }
 
 #[tokio::test]
-async fn a_cancel_while_done_when_runs_ends_the_run_cancelled_not_completed() {
+async fn a_cancel_while_done_when_runs_ends_the_shift_cancelled_not_completed() {
     let (p, rx) = plan(
         script([Step::Text("ok".into())]),
         done_def(Some("sleep 30"), None, None),
@@ -1297,13 +1297,13 @@ async fn a_cancel_while_done_when_runs_ends_the_run_cancelled_not_completed() {
     })
     .await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Cancelled, "the user cancelled the run");
+    assert_eq!(r.status, ShiftStatus::Cancelled, "the user cancelled the shift");
     assert!(!r.verified);
     assert!(started.elapsed().as_secs() < 20, "the command was killed");
 }
 
 #[tokio::test]
-async fn done_when_runs_in_the_worktree_of_the_run_not_the_project_dir() {
+async fn done_when_runs_in_the_worktree_of_the_shift_not_the_project_dir() {
     let (mut p, rx) = plan(
         script([Step::Text("ok".into())]),
         done_def(Some("touch ran-here"), None, None),
@@ -1313,7 +1313,7 @@ async fn done_when_runs_in_the_worktree_of_the_run_not_the_project_dir() {
     p.cfg.cwd = tree.clone();
     let done = collect(p, rx, |_| {}).await;
     assert!(done.finished().verified);
-    assert!(tree.join("ran-here").exists(), "ran in the run's cwd");
+    assert!(tree.join("ran-here").exists(), "ran in the shift's cwd");
     assert!(
         !done.dir.path().join("ran-here").exists(),
         "and not in the project dir"

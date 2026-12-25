@@ -32,7 +32,7 @@ pub struct Capabilities {
     pub streaming: bool,
     pub thinking: bool,
     pub prompt_cache: bool,
-    /// The router prefers providers with this.
+    /// The navigator prefers providers with this.
     pub logprobs: bool,
     pub effort: bool,
     pub images: bool,

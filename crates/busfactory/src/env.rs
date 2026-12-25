@@ -6,7 +6,7 @@
 use busfactory_core::config::Config;
 use busfactory_core::BusfactoryError;
 
-/// `BUSFACTORY_MAX_SPAWN_DEPTH`, `BUSFACTORY_MAX_CONCURRENT_RUNS` and `BUSFACTORY_MAX_COST_USD` replace the config's limits (01
+/// `BUSFACTORY_MAX_SPAWN_DEPTH`, `BUSFACTORY_MAX_CONCURRENT_SHIFTS` and `BUSFACTORY_MAX_COST_USD` replace the config's limits (01
 /// section 4.4). An empty value counts as unset.
 pub fn apply_limits(
     cfg: &mut Config,
@@ -30,15 +30,15 @@ pub fn apply_limits(
             ))
         })?;
     }
-    if let Some(n) = number("BUSFACTORY_MAX_CONCURRENT_RUNS")? {
+    if let Some(n) = number("BUSFACTORY_MAX_CONCURRENT_SHIFTS")? {
         if n == 0 {
             return Err(BusfactoryError::Usage(
-                "BUSFACTORY_MAX_CONCURRENT_RUNS=0: at least 1".into(),
+                "BUSFACTORY_MAX_CONCURRENT_SHIFTS=0: at least 1".into(),
             ));
         }
-        cfg.limits.max_concurrent_runs = n;
+        cfg.limits.max_concurrent_shifts = n;
     }
-    // The most one run may cost, in dollars: how `busfactory mcp --allow run` passes the budget that is
+    // The most one shift may cost, in dollars: how `busfactory mcp --allow run` passes the budget that is
     // left to the run it starts.
     if let Some(v) = get("BUSFACTORY_MAX_COST_USD").filter(|v| !v.trim().is_empty()) {
         cfg.limits.max_cost_usd = v
@@ -55,7 +55,7 @@ pub fn apply_limits(
     Ok(())
 }
 
-/// The outcome for the handoff: `--outcome`, else `BUSFACTORY_OUTCOME` (it answers the outcome prompt
+/// The outcome for the transfer: `--outcome`, else `BUSFACTORY_OUTCOME` (it answers the outcome prompt
 /// headlessly). Returned in its canonical form, `SUCCEEDED`, `PARTIAL_PLUS`, `PARTIAL_MINUS` or
 /// `FAILED`; anything else is a usage error.
 pub fn outcome(
@@ -102,20 +102,20 @@ mod tests {
             &mut cfg,
             env(&[
                 ("BUSFACTORY_MAX_SPAWN_DEPTH", "1"),
-                ("BUSFACTORY_MAX_CONCURRENT_RUNS", " 2 "),
+                ("BUSFACTORY_MAX_CONCURRENT_SHIFTS", " 2 "),
             ]),
         )
         .unwrap();
         assert_eq!(
-            (cfg.limits.max_spawn_depth, cfg.limits.max_concurrent_runs),
+            (cfg.limits.max_spawn_depth, cfg.limits.max_concurrent_shifts),
             (1, 2)
         );
 
         for bad in [
             ("BUSFACTORY_MAX_SPAWN_DEPTH", "deep"),
             ("BUSFACTORY_MAX_SPAWN_DEPTH", "300"),
-            ("BUSFACTORY_MAX_CONCURRENT_RUNS", "0"),
-            ("BUSFACTORY_MAX_CONCURRENT_RUNS", "-1"),
+            ("BUSFACTORY_MAX_CONCURRENT_SHIFTS", "0"),
+            ("BUSFACTORY_MAX_CONCURRENT_SHIFTS", "-1"),
             ("BUSFACTORY_MAX_COST_USD", "free"),
             ("BUSFACTORY_MAX_COST_USD", "0"),
             ("BUSFACTORY_MAX_COST_USD", "NaN"),

@@ -10,15 +10,15 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use busfactory_core::Redactor;
-use busfactory_mcp::{Caps, RunConfig, Server};
+use busfactory_mcp::{Caps, ShiftConfig, Server};
 use busfactory_testkit::Xdg;
 use serde_json::{json, Value};
 
 const KEY: &str = "sk-ant-api03-Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P";
 
 const FLOW: &str = "description = \"Plan, then build\"\n\n\
-    [[step]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[step]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
+    [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
 
 struct Rig {
     server: Server,
@@ -31,7 +31,7 @@ fn rig() -> Rig {
         Caps::new(false, false, true, vec![]).unwrap(),
         Redactor::new(),
     );
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("ship.toml"), FLOW).unwrap();
     let fake_dir: PathBuf = home.path().join("fake");
@@ -42,7 +42,7 @@ fn rig() -> Rig {
         .build()
         .unwrap();
     Rig {
-        server: server.with_runs(RunConfig::new(fake, 20.0)),
+        server: server.with_runs(ShiftConfig::new(fake, 20.0)),
         home,
         rt,
     }
@@ -61,10 +61,10 @@ impl Rig {
     }
 
     /// Starts `ship` with `input` and polls until the child has exited. Returns the handle and
-    /// the last `run_status` body.
+    /// the last `execution_status` body.
     fn finished(&self, input: &str) -> (String, Value) {
         let started = self.call(
-            "workflow_run",
+            "route_run",
             json!({ "name": "ship", "scope": "project", "input": input }),
         );
         assert_ne!(started["isError"], true, "{started}");
@@ -73,7 +73,7 @@ impl Rig {
             .unwrap()
             .to_owned();
         for _ in 0..100 {
-            let r = self.call("run_status", json!({ "run": run, "wait_ms": 2000 }));
+            let r = self.call("execution_status", json!({ "run": run, "wait_ms": 2000 }));
             if !r["structuredContent"]["exit_code"].is_null() {
                 return (run, r["structuredContent"].clone());
             }
@@ -182,7 +182,7 @@ fn log_resource_is_redacted_capped_and_wrapped() {
     );
     assert!(log.contains("all done"), "{log}");
 
-    // Redacted: a key the step echoes never shows, in the log or in the status.
+    // Redacted: a key the stop echoes never shows, in the log or in the status.
     let (run, _) = rig.finished(&format!("echo:{KEY}"));
     let (_, log) = rig.read(&format!("busfactory://runs/{run}/log"));
     assert!(
@@ -227,7 +227,7 @@ fn a_foreign_session_ulid_is_invalid_params() {
 }
 
 #[test]
-fn a_step_that_echoes_a_key_never_reaches_the_log_resource() {
+fn a_stop_that_echoes_a_key_never_reaches_the_log_resource() {
     let rig = rig();
     let (run, status) = rig.finished(&format!("echo:{KEY}"));
     let (_, log) = rig.read(&format!("busfactory://runs/{run}/log"));
@@ -243,7 +243,7 @@ fn a_step_that_echoes_a_key_never_reaches_the_log_resource() {
     let argv = fs::read_to_string(rig.home.path().join("fake/argv.txt")).unwrap();
     assert!(!argv.contains("Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P"), "{argv}");
     assert!(
-        argv.contains("--workflow\nship\n"),
+        argv.contains("--route\nship\n"),
         "the rest of the argv is still recorded: {argv}"
     );
 }
@@ -279,7 +279,7 @@ fn nothing_of_the_key_shows(input: &str) -> Value {
     // test's own making.
     let argv = fs::read_to_string(rig.home.path().join("fake/argv.txt")).unwrap();
     assert_no_piece("argv", &argv);
-    assert!(argv.contains("--workflow\nship\n"), "{argv}");
+    assert!(argv.contains("--route\nship\n"), "{argv}");
     status
 }
 
@@ -348,7 +348,7 @@ fn a_key_streamed_in_pieces_is_gone_whether_or_not_the_window_starts_inside_it()
 fn a_read_in_the_middle_of_a_run_shows_none_of_a_key_whose_pieces_have_both_arrived() {
     let rig = rig();
     let started = rig.call(
-        "workflow_run",
+        "route_run",
         json!({ "name": "ship", "scope": "project", "input": format!("splitlive:{KEY}") }),
     );
     let run = started["structuredContent"]["run"]
@@ -359,7 +359,7 @@ fn a_read_in_the_middle_of_a_run_shows_none_of_a_key_whose_pieces_have_both_arri
     // pieces is the documented residual, and this test does not cover it.
     let mut status = Value::Null;
     for _ in 0..50 {
-        let r = rig.call("run_status", json!({ "run": run, "wait_ms": 1000 }));
+        let r = rig.call("execution_status", json!({ "run": run, "wait_ms": 1000 }));
         status = r["structuredContent"].clone();
         if status["tail"]
             .as_str()
@@ -375,7 +375,7 @@ fn a_read_in_the_middle_of_a_run_shows_none_of_a_key_whose_pieces_have_both_arri
     for (what, text) in [("log", log), ("status", json), ("tool", status.to_string())] {
         assert_no_piece(&format!("mid-run {what}"), &text);
     }
-    rig.call("run_cancel", json!({ "run": run }));
+    rig.call("execution_cancel", json!({ "run": run }));
 }
 
 #[test]

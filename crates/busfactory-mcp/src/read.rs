@@ -1,7 +1,7 @@
-//! The read tools of epic #95 phase 1 (#100): `workflow_get`, `workflow_explain`,
-//! `workflow_validate`, `workflow_dry_run` and `agent_list`, plus what the resources and prompts
-//! share with them. Nothing here writes, runs a model or reads anything but a workflow file and
-//! the agent definitions; every value that leaves goes through the redactor.
+//! The read tools of epic #95 phase 1 (#100): `route_get`, `route_explain`,
+//! `route_validate`, `route_dry_run` and `driver_list`, plus what the resources and prompts
+//! share with them. Nothing here writes, runs a model or reads anything but a route file and
+//! the driver definitions; every value that leaves goes through the redactor.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,8 +11,8 @@ use busfactory_core::agent::{self, def::model_str, def::to_json, Scope};
 use busfactory_core::config::Limits;
 use busfactory_core::live_tools::LiveTools;
 use busfactory_core::run::result::escape_markers;
-use busfactory_core::workflow::compile::{capability_problems, compile, PLAN_VERSION};
-use busfactory_core::workflow::{self, Workflow};
+use busfactory_core::route::compile::{capability_problems, compile, PLAN_VERSION};
+use busfactory_core::route::{self, Route};
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
@@ -20,16 +20,16 @@ use sha2::{Digest, Sha256};
 
 use crate::{Server, DRAFT_2020_12};
 
-/// The biggest workflow file a read tool opens.
+/// The biggest route file a read tool opens.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 pub(crate) fn schema(v: Value) -> Arc<JsonObject> {
     Arc::new(v.as_object().expect("a schema is an object").clone())
 }
 
-/// The five read tools, in the epic's table order (after `workflow_list`).
+/// The five read tools, in the epic's table order (after `route_list`).
 pub(crate) fn tools() -> Vec<Tool> {
-    /// The shape of a compiled plan (`docs/schemas/workflow/plan-v1.json`).
+    /// The shape of a compiled plan (`docs/schemas/route/plan-v1.json`).
     fn plan_schema() -> Value {
         let object = json!({ "type": "object" });
         let list = json!({ "type": "array" });
@@ -39,30 +39,30 @@ pub(crate) fn tools() -> Vec<Tool> {
             "$schema": DRAFT_2020_12,
             "type": "object",
             "properties": {
-                "kind": { "const": "busfactory.workflow.plan" },
+                "kind": { "const": "busfactory.route.plan" },
                 "manifest_version": { "const": PLAN_VERSION },
                 "compiler": text,
-                "workflow": object,
+                "route": object,
                 "entry": text,
                 "runnable_now": { "type": "boolean" },
                 "plan_only_because": maybe_text,
                 "distribution": object,
-                "steps": {
+                "stops": {
                     "type": "array",
                     "items": {
                         "type": "object",
                         "properties": {
                             "key": text,
-                            "agent": text,
+                            "driver": text,
                             "runtime": text,
                             "mode": text,
                             "prompt": object,
                             "invocation": object,
                         },
-                        "required": ["key", "agent", "runtime", "mode", "prompt", "invocation"],
+                        "required": ["key", "driver", "runtime", "mode", "prompt", "invocation"],
                     },
                 },
-                "edges": {
+                "connections": {
                     "type": "array",
                     "items": {
                         "type": "object",
@@ -73,7 +73,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "fan_out": list,
                 "envelope": object,
                 "approvals": object,
-                "agents": object,
+                "drivers": object,
                 "prompts": object,
                 "runtimes": object,
                 "jev": object,
@@ -81,8 +81,8 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "plan_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
             },
             "required": [
-                "kind", "manifest_version", "compiler", "workflow", "entry", "runnable_now", "plan_only_because",
-                "steps", "edges", "fan_out", "envelope", "approvals", "agents", "prompts", "runtimes", "jev",
+                "kind", "manifest_version", "compiler", "route", "entry", "runnable_now", "plan_only_because",
+                "stops", "connections", "fan_out", "envelope", "approvals", "drivers", "prompts", "runtimes", "jev",
                 "notes", "plan_hash",
             ],
             "additionalProperties": false,
@@ -103,23 +103,23 @@ pub(crate) fn tools() -> Vec<Tool> {
             "type": "object",
             "properties": {
                 "path": { "type": "string" },
-                "step": { "type": ["integer", "null"] },
+                "stop": { "type": ["integer", "null"] },
                 "field": { "type": ["string", "null"] },
                 "message": { "type": "string" },
             },
-            "required": ["path", "step", "field", "message"],
+            "required": ["path", "stop", "field", "message"],
             "additionalProperties": false,
         },
     });
-    let step = json!({
+    let stop = json!({
         "type": "object",
         "properties": {
-            "agent": { "type": "string" },
+            "driver": { "type": "string" },
             "prompt": { "type": "string" },
             "gate": { "type": "string" },
             "retries": { "type": "integer" },
         },
-        "required": ["agent", "prompt", "retries"],
+        "required": ["driver", "prompt", "retries"],
         "additionalProperties": false,
     });
     let read_only = || {
@@ -131,8 +131,8 @@ pub(crate) fn tools() -> Vec<Tool> {
     };
     vec![
         Tool::new(
-            "workflow_get",
-            "Read one workflow: the file text, its SHA-256 revision and the parsed steps. A broken file returns the parse error.",
+            "route_get",
+            "Read one route: the file text, its SHA-256 revision and the parsed stops. A broken file returns the parse error.",
             schema(by_name.clone()),
         )
         .with_raw_output_schema(schema(json!({
@@ -144,47 +144,47 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "path": { "type": "string" },
                 "toml": { "type": "string" },
                 "revision": { "type": "string" },
-                "workflow": {
+                "route": {
                     "type": "object",
                     "properties": {
                         "name": { "type": "string" },
                         "description": { "type": "string" },
-                        "steps": { "type": "array", "items": step },
+                        "stops": { "type": "array", "items": stop },
                     },
-                    "required": ["name", "description", "steps"],
+                    "required": ["name", "description", "stops"],
                     "additionalProperties": false,
                 },
             },
-            "required": ["name", "scope", "path", "toml", "revision", "workflow"],
+            "required": ["name", "scope", "path", "toml", "revision", "route"],
             "additionalProperties": false,
         })))
         .with_annotations(read_only()),
         Tool::new(
-            "workflow_explain",
-            "Say in plain words what each step of a workflow reads, what blocks it and how often it may retry, and list the data flow between steps (from 0 is the workflow input).",
+            "route_explain",
+            "Say in plain words what each stop of a route reads, what blocks it and how often it may retry, and list the data flow between stops (from 0 is the route input).",
             schema(by_name.clone()),
         )
         .with_raw_output_schema(schema(json!({
             "$schema": DRAFT_2020_12,
             "type": "object",
             "properties": {
-                "steps": {
+                "stops": {
                     "type": "array",
                     "items": {
                         "type": "object",
                         "properties": {
                             "n": { "type": "integer" },
-                            "agent": { "type": "string" },
+                            "driver": { "type": "string" },
                             "reads": strings,
                             "gate": { "type": "string" },
                             "retries": { "type": "integer" },
                             "text": { "type": "string" },
                         },
-                        "required": ["n", "agent", "reads", "retries", "text"],
+                        "required": ["n", "driver", "reads", "retries", "text"],
                         "additionalProperties": false,
                     },
                 },
-                "edges": {
+                "connections": {
                     "type": "array",
                     "items": {
                         "type": "object",
@@ -198,13 +198,13 @@ pub(crate) fn tools() -> Vec<Tool> {
                     },
                 },
             },
-            "required": ["steps", "edges"],
+            "required": ["stops", "connections"],
             "additionalProperties": false,
         })))
         .with_annotations(read_only()),
         Tool::new(
-            "workflow_validate",
-            "Check a workflow against the format and the real agent roster: either an existing one by name, or a draft as `toml` text. Nothing is saved.",
+            "route_validate",
+            "Check a route against the format and the real driver roster: either an existing one by name, or a draft as `toml` text. Nothing is saved.",
             schema(json!({
                 "$schema": DRAFT_2020_12,
                 "type": "object",
@@ -225,8 +225,8 @@ pub(crate) fn tools() -> Vec<Tool> {
         })))
         .with_annotations(read_only()),
         Tool::new(
-            "workflow_dry_run",
-            "Show what a workflow would do for an input: each prompt rendered (a later step's summary is a placeholder), the gates, the agent each step resolves to and the budgets. No model is called and nothing runs.",
+            "route_dry_run",
+            "Show what a route would do for an input: each prompt rendered (a later stop's summary is a placeholder), the gates, the driver each stop resolves to and the budgets. No model is called and nothing runs.",
             schema(json!({
                 "$schema": DRAFT_2020_12,
                 "type": "object",
@@ -239,7 +239,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "$schema": DRAFT_2020_12,
             "type": "object",
             "properties": {
-                "steps": {
+                "stops": {
                     "type": "array",
                     "items": {
                         "type": "object",
@@ -248,7 +248,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                             "prompt_rendered": { "type": "string" },
                             "gate": { "type": "string" },
                             "retries": { "type": "integer" },
-                            "agent": {
+                            "driver": {
                                 "type": "object",
                                 "properties": {
                                     "name": { "type": "string" },
@@ -261,7 +261,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                                 "additionalProperties": false,
                             },
                         },
-                        "required": ["n", "prompt_rendered", "retries", "agent"],
+                        "required": ["n", "prompt_rendered", "retries", "driver"],
                         "additionalProperties": false,
                     },
                 },
@@ -271,19 +271,19 @@ pub(crate) fn tools() -> Vec<Tool> {
                         "max_turns": { "type": "integer" },
                         "max_tokens_total": { "type": "integer" },
                         "max_cost_usd": { "type": "number" },
-                        "max_concurrent_runs": { "type": "integer" },
+                        "max_concurrent_shifts": { "type": "integer" },
                     },
-                    "required": ["max_turns", "max_tokens_total", "max_cost_usd", "max_concurrent_runs"],
+                    "required": ["max_turns", "max_tokens_total", "max_cost_usd", "max_concurrent_shifts"],
                     "additionalProperties": false,
                 },
             },
-            "required": ["steps", "budgets"],
+            "required": ["stops", "budgets"],
             "additionalProperties": false,
         })))
         .with_annotations(read_only()),
         Tool::new(
-            "agent_list",
-            "List the agents a workflow step can name: built-in, project and user, with role, model and tools, and the skills of the project and the user.",
+            "driver_list",
+            "List the drivers a route stop can name: built-in, project and user, with role, model and tools, and the skills of the project and the user.",
             schema(json!({
                 "$schema": DRAFT_2020_12,
                 "type": "object",
@@ -295,7 +295,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "$schema": DRAFT_2020_12,
             "type": "object",
             "properties": {
-                "agents": {
+                "drivers": {
                     "type": "array",
                     "items": {
                         "type": "object",
@@ -327,13 +327,13 @@ pub(crate) fn tools() -> Vec<Tool> {
                     },
                 },
             },
-            "required": ["agents"],
+            "required": ["drivers"],
             "additionalProperties": false,
         })))
         .with_annotations(read_only()),
         Tool::new(
-            "workflow_plan",
-            "Compile a workflow, an existing one by name or a draft as `toml` text, into its plan: steps with prompt and agent hashes, typed edges, fan-out, envelope, approvals, the invocation each step would get, routing decisions and a plan_hash, and a distribution (steps per agent, model and runtime, the widest level and how many steps run at once, leaves nobody reads, critical path, attached sessions needed against attached). Nothing runs and nothing is saved.",
+            "route_plan",
+            "Compile a route, an existing one by name or a draft as `toml` text, into its plan: stops with prompt and driver hashes, typed connections, fan-out, envelope, approvals, the invocation each stop would get, routing decisions and a plan_hash, and a distribution (stops per driver, model and runtime, the widest level and how many stops run at once, leaves nobody reads, critical path, attached sessions needed against attached). Nothing runs and nothing is saved.",
             schema(json!({
                 "$schema": DRAFT_2020_12,
                 "type": "object",
@@ -350,7 +350,7 @@ pub(crate) fn tools() -> Vec<Tool> {
     ]
 }
 
-/// The word an agent or skill scope is shown as.
+/// The word a driver or skill scope is shown as.
 pub(crate) fn scope_name(scope: &Scope) -> &'static str {
     match scope {
         Scope::Cli => "cli",
@@ -461,24 +461,24 @@ impl Server {
         result
     }
 
-    /// The agent definitions of this project and user, and the built-ins. A bad definition is
-    /// skipped, as in the CLI. The server never reads `agents.extra_dirs`, which lives in config.
+    /// The driver definitions of this project and user, and the built-ins. A bad definition is
+    /// skipped, as in the CLI. The server never reads `drivers.extra_dirs`, which lives in config.
     pub(crate) fn discovered(&self) -> agent::discover::Discovered {
         agent::discover::discover(
             None,
             &self.project,
-            Some(&self.config.join("agents")),
+            Some(&self.config.join("drivers")),
             &[],
             &[],
         )
         .unwrap_or_default()
     }
 
-    /// The agents the CLI's `agent list --json` shows.
-    pub(crate) fn agent_rows(&self) -> Vec<Value> {
+    /// The drivers the CLI's `driver list --json` shows.
+    pub(crate) fn driver_rows(&self) -> Vec<Value> {
         let found = self.discovered();
         found
-            .agents
+            .drivers
             .values()
             .map(|d| {
                 let full = to_json(d);
@@ -499,10 +499,10 @@ impl Server {
             .collect()
     }
 
-    /// The `agent_list` answer: the agents, and the skills when there are any. The skills are
+    /// The `driver_list` answer: the drivers, and the skills when there are any. The skills are
     /// those of this project and user (the server does not read `skills.extra_dirs`), the winner
     /// of each name, as `busfactory skill list --json` shows them.
-    fn agents_and_skills(&self) -> Value {
+    fn drivers_and_skills(&self) -> Value {
         let set =
             busfactory_core::skill::discover(&self.project, Some(&self.config.join("skills")), &[]);
         let skills: Vec<Value> = set
@@ -521,18 +521,18 @@ impl Server {
                 })
             })
             .collect();
-        let mut out = json!({ "agents": self.agent_rows() });
+        let mut out = json!({ "drivers": self.driver_rows() });
         if !skills.is_empty() {
             out["skills"] = Value::Array(skills);
         }
         out
     }
 
-    /// The workflow file `name` in `scope` (the project first when there is none): its scope,
+    /// The route file `name` in `scope` (the project first when there is none): its scope,
     /// path and text. `Ok(None)` is a name nobody has. `Err` is `-32602`: a name that could
-    /// leave the workflows directory, a scope that is not one, or a file that is not a plain
+    /// leave the routes directory, a scope that is not one, or a file that is not a plain
     /// file of a sane size.
-    pub(crate) fn workflow_file(
+    pub(crate) fn route_file(
         &self,
         name: &str,
         scope: Option<&str>,
@@ -544,7 +544,7 @@ impl Server {
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
         if !sane {
             return Err(ErrorData::invalid_params(
-                "a workflow name is letters, digits, `-` and `_`, at most 64",
+                "a route name is letters, digits, `-` and `_`, at most 64",
                 None,
             ));
         }
@@ -559,14 +559,14 @@ impl Server {
                 ))
             }
         };
-        let dirs = workflow::dirs(&self.project, Some(&self.config));
+        let dirs = route::dirs(&self.project, Some(&self.config));
         for scope in scopes {
             let dir = &dirs[usize::from(*scope == "user")];
             let path = dir.join(format!("{name}.toml"));
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 // No loose file: a bundle in the same directory may carry it (read in memory,
                 // through every check of a bundle). The path shown is the bundle's.
-                let bundled = workflow::list_in(dir, scope)
+                let bundled = route::list_in(dir, scope)
                     .into_iter()
                     .find(|f| f.name == name && f.bundle.is_some() && f.parsed.is_ok());
                 if let Some(found) = bundled {
@@ -578,7 +578,7 @@ impl Server {
             };
             if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
                 return Err(ErrorData::invalid_params(
-                    "that is not a plain workflow file of a sane size",
+                    "that is not a plain route file of a sane size",
                     None,
                 ));
             }
@@ -591,14 +591,14 @@ impl Server {
 
     pub(crate) fn read_tool(&self, name: &str, args: &Value) -> Result<CallToolResult, ErrorData> {
         match name {
-            "agent_list" => {
+            "driver_list" => {
                 take(args, name, &[])?;
-                Ok(self.data_result("the list of agents", self.agents_and_skills()))
+                Ok(self.data_result("the list of drivers", self.drivers_and_skills()))
             }
-            "workflow_validate" => self.validate_tool(args),
-            "workflow_plan" => self.plan_tool(args),
+            "route_validate" => self.validate_tool(args),
+            "route_plan" => self.plan_tool(args),
             _ => {
-                let allowed: &[&str] = if name == "workflow_dry_run" {
+                let allowed: &[&str] = if name == "route_dry_run" {
                     &["name", "scope", "input"]
                 } else {
                     &["name", "scope"]
@@ -611,55 +611,55 @@ impl Server {
                     ));
                 };
                 let input = text_of(&map, "input");
-                if name == "workflow_dry_run" && input.is_none() {
+                if name == "route_dry_run" && input.is_none() {
                     return Err(ErrorData::invalid_params(
-                        "workflow_dry_run needs an input",
+                        "route_dry_run needs an input",
                         None,
                     ));
                 }
                 let Some((scope, path, text)) =
-                    self.workflow_file(wanted, text_of(&map, "scope"))?
+                    self.route_file(wanted, text_of(&map, "scope"))?
                 else {
                     return Ok(failed(
                         self,
-                        &format!("no workflow named {wanted} (workflow_list shows what exists)"),
+                        &format!("no route named {wanted} (route_list shows what exists)"),
                     ));
                 };
                 let shown = self.shorten(&path.to_string_lossy().replace('\\', "/"));
-                let wf = match Workflow::parse(wanted, &text) {
+                let wf = match Route::parse(wanted, &text) {
                     Ok(wf) => wf,
                     Err(e) => return Ok(failed(self, &format!("{shown}: {e}"))),
                 };
                 Ok(match name {
-                    "workflow_get" => self.data_result(
-                        "a workflow file",
+                    "route_get" => self.data_result(
+                        "a route file",
                         json!({
                             "name": wanted,
                             "scope": scope,
                             "path": shown,
                             "toml": text,
                             "revision": Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>(),
-                            "workflow": {
+                            "route": {
                                 "name": wf.name,
                                 "description": wf.description,
-                                "steps": wf.steps.iter().map(|s| {
-                                    let mut step = json!({ "agent": s.agent.as_str(), "prompt": s.prompt, "retries": s.retries });
+                                "stops": wf.stops.iter().map(|s| {
+                                    let mut stop = json!({ "driver": s.driver.as_str(), "prompt": s.prompt, "retries": s.retries });
                                     if let Some(g) = &s.gate {
-                                        step["gate"] = json!(g);
+                                        stop["gate"] = json!(g);
                                     }
-                                    step
+                                    stop
                                 }).collect::<Vec<_>>(),
                             },
                         }),
                     ),
-                    "workflow_explain" => self.data_result("an explanation of a workflow file", explain(&wf)),
-                    _ => self.data_result("a dry run of a workflow file", self.dry_run(&wf, input.unwrap_or_default())),
+                    "route_explain" => self.data_result("an explanation of a route file", explain(&wf)),
+                    _ => self.data_result("a dry run of a route file", self.dry_run(&wf, input.unwrap_or_default())),
                 })
             }
         }
     }
 
-    /// The workflow a `name` (and `scope`) or a `toml` draft names: its path as shown, its stem
+    /// The route a `name` (and `scope`) or a `toml` draft names: its path as shown, its stem
     /// and its text. `Ok(Err(_))` is a name nobody has.
     fn named_or_draft(
         &self,
@@ -674,11 +674,11 @@ impl Server {
                 ))
             }
             (None, Some(draft)) => ("draft".to_owned(), "draft".to_owned(), draft.to_owned()),
-            (Some(name), None) => match self.workflow_file(name, text_of(map, "scope"))? {
+            (Some(name), None) => match self.route_file(name, text_of(map, "scope"))? {
                 None => {
                     return Ok(Err(failed(
                         self,
-                        &format!("no workflow named {name} (workflow_list shows what exists)"),
+                        &format!("no route named {name} (route_list shows what exists)"),
                     )))
                 }
                 Some((_, path, text)) => (
@@ -691,26 +691,26 @@ impl Server {
     }
 
     fn validate_tool(&self, args: &Value) -> Result<CallToolResult, ErrorData> {
-        let map = take(args, "workflow_validate", &["name", "scope", "toml"])?;
-        let (path, stem, text) = match self.named_or_draft("workflow_validate", &map)? {
+        let map = take(args, "route_validate", &["name", "scope", "toml"])?;
+        let (path, stem, text) = match self.named_or_draft("route_validate", &map)? {
             Ok(found) => found,
             Err(refused) => return Ok(refused),
         };
         let found = self.discovered();
-        let roster: Vec<_> = found.agents.keys().cloned().collect();
-        let mut checked = workflow::validate(&text, &stem, &roster);
-        // A step that requires what its agent can't do (#283) is an error too.
-        if let Ok(wf) = Workflow::parse(&stem, &text) {
+        let roster: Vec<_> = found.drivers.keys().cloned().collect();
+        let mut checked = route::validate(&text, &stem, &roster);
+        // A stop that requires what its driver can't do (#283) is an error too.
+        if let Ok(wf) = Route::parse(&stem, &text) {
             // The tools saved to the config count too; a file that cannot be read counts for nothing.
             let live = LiveTools::open(&self.config.join("live-tools.toml")).unwrap_or_default();
             checked
                 .errors
-                .extend(capability_problems(&wf, &found.agents, &live));
+                .extend(capability_problems(&wf, &found.drivers, &live));
             checked.ok = checked.errors.is_empty();
         }
-        let row = |p: &workflow::Problem| json!({ "path": path, "step": p.step, "field": p.field, "message": p.message });
+        let row = |p: &route::Problem| json!({ "path": path, "stop": p.stop, "field": p.field, "message": p.message });
         Ok(self.data_result(
-            "the result of checking a workflow",
+            "the result of checking a route",
             json!({
                 "ok": checked.ok,
                 "errors": checked.errors.iter().map(row).collect::<Vec<_>>(),
@@ -719,17 +719,17 @@ impl Server {
         ))
     }
 
-    /// `workflow_plan`: the compiled plan with its `distribution`, or why there is none.
+    /// `route_plan`: the compiled plan with its `distribution`, or why there is none.
     fn plan_tool(&self, args: &Value) -> Result<CallToolResult, ErrorData> {
-        let map = take(args, "workflow_plan", &["name", "scope", "toml"])?;
-        Ok(match self.compiled("workflow_plan", &map)? {
-            Ok(plan) => self.data_result("the compiled plan of a workflow", plan),
+        let map = take(args, "route_plan", &["name", "scope", "toml"])?;
+        Ok(match self.compiled("route_plan", &map)? {
+            Ok(plan) => self.data_result("the compiled plan of a route", plan),
             Err(refused) => refused,
         })
     }
 
-    /// Puts how many steps the attached sessions hold at once (a status read says so) into
-    /// `attached_sessions.available` of a plan that has attached steps.
+    /// Puts how many stops the attached sessions hold at once (a status read says so) into
+    /// `attached_sessions.available` of a plan that has attached stops.
     pub(crate) fn attached_now(&self, tool: &str, plan: &mut Value) {
         if !plan["attached_sessions"].is_object() {
             return;
@@ -743,7 +743,7 @@ impl Server {
         }
     }
 
-    /// The compiled plan of the workflow `map` names (or drafts), with the `distribution` of #500
+    /// The compiled plan of the route `map` names (or drafts), with the `distribution` of #500
     /// added; how many sessions are attached comes from the live session when there is one.
     pub(crate) fn compiled(
         &self,
@@ -755,13 +755,13 @@ impl Server {
             Err(refused) => return Ok(Err(refused)),
         };
         let found = self.discovered();
-        let roster: Vec<_> = found.agents.keys().cloned().collect();
-        let checked = workflow::validate(&text, &stem, &roster);
-        let problems = match Workflow::parse(&stem, &text) {
-            Ok(wf) if checked.ok => match compile(&wf, &text, &found.agents, &self.redactor) {
+        let roster: Vec<_> = found.drivers.keys().cloned().collect();
+        let checked = route::validate(&text, &stem, &roster);
+        let problems = match Route::parse(&stem, &text) {
+            Ok(wf) if checked.ok => match compile(&wf, &text, &found.drivers, &self.redactor) {
                 Ok(mut plan) => {
                     self.attached_now(tool, &mut plan);
-                    plan["distribution"] = workflow::distribution::distribution(&plan);
+                    plan["distribution"] = route::distribution::distribution(&plan);
                     return Ok(Ok(plan));
                 }
                 Err(problems) => problems,
@@ -773,7 +773,7 @@ impl Server {
             .map(|p| {
                 format!(
                     "{}{}",
-                    p.step.map_or(String::new(), |n| format!("step {n}: ")),
+                    p.stop.map_or(String::new(), |n| format!("stop {n}: ")),
                     p.message
                 )
             })
@@ -784,26 +784,26 @@ impl Server {
         )))
     }
 
-    fn dry_run(&self, wf: &Workflow, input: &str) -> Value {
+    fn dry_run(&self, wf: &Route, input: &str) -> Value {
         let found = self.discovered();
-        let steps: Vec<Value> = workflow::preview(wf, input)
+        let stops: Vec<Value> = route::preview(wf, input)
             .into_iter()
-            .zip(&wf.steps)
+            .zip(&wf.stops)
             .enumerate()
             .map(|(i, (rendered, s))| {
-                let def = found.agents.get(&s.agent).map(to_json);
+                let def = found.drivers.get(&s.driver).map(to_json);
                 let field = |k: &str| {
                     def.as_ref()
                         .and_then(|d| d.get(k))
                         .cloned()
                         .unwrap_or(Value::Null)
                 };
-                let mut step = json!({
+                let mut stop = json!({
                     "n": i + 1,
                     "prompt_rendered": rendered,
                     "retries": s.retries,
-                    "agent": {
-                        "name": s.agent.as_str(),
+                    "driver": {
+                        "name": s.driver.as_str(),
                         "role": field("role"),
                         "model": field("model"),
                         "tools": field("tools"),
@@ -811,68 +811,68 @@ impl Server {
                     },
                 });
                 if let Some(g) = &s.gate {
-                    step["gate"] = json!(g);
+                    stop["gate"] = json!(g);
                 }
-                step
+                stop
             })
             .collect();
         let limits = Limits::default();
         json!({
-            "steps": steps,
+            "stops": stops,
             "budgets": {
                 "max_turns": limits.max_turns,
                 "max_tokens_total": limits.max_tokens_total,
                 "max_cost_usd": limits.max_cost_usd,
-                "max_concurrent_runs": limits.max_concurrent_runs,
+                "max_concurrent_shifts": limits.max_concurrent_shifts,
             },
         })
     }
 }
 
-/// `{steps, edges}` for `workflow_explain`. An edge `from: 0` is the workflow's input.
-fn explain(wf: &Workflow) -> Value {
-    let (mut steps, mut edges) = (Vec::new(), Vec::new());
-    for (i, s) in wf.steps.iter().enumerate() {
+/// `{stops, connections}` for `route_explain`. A connection `from: 0` is the route's input.
+fn explain(wf: &Route) -> Value {
+    let (mut stops, mut connections) = (Vec::new(), Vec::new());
+    for (i, s) in wf.stops.iter().enumerate() {
         let n = i + 1;
-        let reads = workflow::reads(&s.prompt);
+        let reads = route::reads(&s.prompt);
         let mut sees = Vec::new();
         for key in &reads {
-            // The latest earlier step of that agent: the one `steps.<agent>.summary` means.
-            // The step `source` says the read means: the one before in a chain, the one a route
-            // comes from with routes.
+            // The latest earlier stop of that driver: the one `stops.<driver>.summary` means.
+            // The stop `source` says the read means: the one before in a chain, the one a connection
+            // comes from with connections.
             let (from, what) = match wf.source(i, key) {
-                None => (0, "the workflow input".to_owned()),
+                None => (0, "the route input".to_owned()),
                 Some(j) => (
                     j + 1,
-                    format!("the summary of step {} ({})", j + 1, wf.steps[j].agent),
+                    format!("the summary of stop {} ({})", j + 1, wf.stops[j].driver),
                 ),
             };
-            edges.push(json!({ "from": from, "to": n, "via": key }));
+            connections.push(json!({ "from": from, "to": n, "via": key }));
             sees.push(what);
         }
-        let mut text = format!("Step {n} runs the `{}` agent. ", s.agent);
+        let mut text = format!("Stop {n} runs the `{}` driver. ", s.driver);
         text.push_str(&match sees.len() {
-            0 => "Its prompt reads nothing from earlier steps. ".to_owned(),
+            0 => "Its prompt reads nothing from earlier stops. ".to_owned(),
             _ => format!("It sees {}. ", sees.join(" and ")),
         });
         if let Some(g) = &s.gate {
-            text.push_str(&format!("When it finishes, the command `{g}` runs and an exit status of 2 stops the workflow. "));
+            text.push_str(&format!("When it finishes, the command `{g}` runs and an exit status of 2 stops the route. "));
         }
         text.push_str(&match (s.retries, i) {
-            (0, _) => "If it fails the workflow stops.".to_owned(),
+            (0, _) => "If it fails the route stops.".to_owned(),
             (r, 0) => format!("If it fails it runs again, at most {r} times."),
             (r, _) => format!(
-                "If it fails, step {} and this one run again, at most {r} times.",
+                "If it fails, stop {} and this one run again, at most {r} times.",
                 n - 1
             ),
         });
-        let mut row = json!({ "n": n, "agent": s.agent.as_str(), "reads": reads, "retries": s.retries, "text": text });
+        let mut row = json!({ "n": n, "driver": s.driver.as_str(), "reads": reads, "retries": s.retries, "text": text });
         if let Some(g) = &s.gate {
             row["gate"] = json!(g);
         }
-        steps.push(row);
+        stops.push(row);
     }
-    json!({ "steps": steps, "edges": edges })
+    json!({ "stops": stops, "connections": connections })
 }
 
 /// `dir` as its resolved form (when it exists) and as given, without a trailing slash. A root or

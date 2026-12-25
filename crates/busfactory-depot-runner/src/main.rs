@@ -47,8 +47,8 @@ async fn hand_in(args: &[String]) -> Result<u8, String> {
             match delivered {
                 Ok(()) => {
                     let _ = std::fs::remove_file(&path);
-                    if let Some(job) = path.parent().filter(|job| *job != dir) {
-                        let _ = std::fs::remove_dir(job);
+                    if let Some(passenger) = path.parent().filter(|passenger| *passenger != dir) {
+                        let _ = std::fs::remove_dir(passenger);
                     }
                 }
                 Err(e) => eprintln!("depot-runner: {} not delivered yet: {e}", path.display()),
@@ -72,7 +72,7 @@ fn main() -> std::process::ExitCode {
         Ok(runtime) => runtime.block_on(async {
             match args.first().map(String::as_str) {
                 Some("hand-in") => hand_in(&args[1..]).await,
-                _ => run::attempt().await,
+                _ => run::trip().await,
             }
         }),
         Err(error) => Err(format!("cannot start: {error}")),

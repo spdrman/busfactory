@@ -1,5 +1,5 @@
 use busfactory_depot_core::hardware;
-use busfactory_depot_core::worker::{Hardware, LoadReport, StorageKind, WorkerInfo};
+use busfactory_depot_core::bus::{Hardware, LoadReport, StorageKind, BusInfo};
 
 const INTEL: &str = "processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i7-14700F\nphysical id\t: 0\nsiblings\t: 4\ncpu cores\t: 2\nflags\t\t: fpu vme sse2\n\nprocessor\t: 1\nmodel name\t: Intel(R) Core(TM) i7-14700F\nphysical id\t: 0\nsiblings\t: 4\ncpu cores\t: 2\nflags\t\t: fpu vme sse2\n\nprocessor\t: 2\nmodel name\t: Intel(R) Core(TM) i7-14700F\nphysical id\t: 0\nsiblings\t: 4\ncpu cores\t: 2\nflags\t\t: fpu vme sse2\n\nprocessor\t: 3\nmodel name\t: Intel(R) Core(TM) i7-14700F\nphysical id\t: 0\nsiblings\t: 4\ncpu cores\t: 2\nflags\t\t: fpu vme sse2\n";
 
@@ -143,8 +143,8 @@ fn issue_724_a_load_report_carries_the_hardware_and_an_old_one_still_parses() {
 }
 
 #[test]
-fn issue_724_worker_json_from_an_old_coordinator_has_no_hardware_engine_or_declared_node() {
-    let old: WorkerInfo = serde_json::from_value(serde_json::json!({
+fn issue_724_bus_json_from_an_old_coordinator_has_no_hardware_engine_or_declared_bus() {
+    let old: BusInfo = serde_json::from_value(serde_json::json!({
         "id": "n1",
         "hostname": "n1",
         "platform": {"arch": "amd64"},

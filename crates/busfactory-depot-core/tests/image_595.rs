@@ -16,7 +16,7 @@ fn the_image_ships_sccache_for_the_wrapper_the_cache_sets() {
 }
 
 #[test]
-fn the_cache_directories_exist_and_belong_to_the_job_user_so_new_volumes_inherit_that() {
+fn the_cache_directories_exist_and_belong_to_the_passenger_user_so_new_volumes_inherit_that() {
     let text = dockerfile();
     for dir in [
         "/home/depot/.cargo/registry",

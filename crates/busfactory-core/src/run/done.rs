@@ -1,6 +1,6 @@
 //! The `output_schema` check (01 section 1.1): the final message has to be JSON that satisfies
-//! the agent's schema. Only the keywords below are read; any other keyword is ignored, and
-//! `check_schema` reports the ones that would never be checked so `agent validate` can say so.
+//! the driver's schema. Only the keywords below are read; any other keyword is ignored, and
+//! `check_schema` reports the ones that would never be checked so `driver validate` can say so.
 
 use serde_json::Value;
 

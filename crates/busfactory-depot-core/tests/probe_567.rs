@@ -111,7 +111,7 @@ async fn rootless_is_read_from_the_security_options_of_the_daemon_in_use() {
 }
 
 #[tokio::test]
-async fn a_worker_node_is_not_a_manager() {
+async fn a_worker_bus_is_not_a_manager() {
     let shell = fake(
         "w",
         Ok(info(
@@ -191,7 +191,7 @@ async fn colima_and_docker_desktop_are_told_apart_from_a_native_daemon() {
 }
 
 #[tokio::test]
-async fn an_architecture_busfactory_does_not_run_jobs_for_is_a_problem_not_a_guess() {
+async fn an_architecture_busfactory_does_not_run_passengers_for_is_a_problem_not_a_guess() {
     let shell = fake(
         "h",
         Ok(info(

@@ -8,9 +8,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use busfactory_core::config::Config;
-use busfactory_core::continuity::handoff::{self, Front, Handoff};
+use busfactory_core::continuity::transfer::{self, Front, Transfer};
 use busfactory_core::continuity::learn::{self, Learning};
-use busfactory_core::continuity::{ledger, Layout};
+use busfactory_core::continuity::{logbook, Layout};
 use busfactory_core::persist::session::SessionMeta;
 use busfactory_core::{AccountName, Redactor};
 use busfactory_mcp::{Caps, Server};
@@ -22,24 +22,24 @@ const KEY: &str = "live-credential-4d5e6f7a8b";
 const SESSION: &str = "01J9ZQ8X3K5M7N2P4R6T8V0W2Y";
 
 const TOOLS: [&str; 20] = [
-    "agent_show",
-    "agent_where",
-    "agent_stats",
+    "driver_show",
+    "driver_where",
+    "driver_stats",
     "skill_list",
     "skill_show",
     "account_list",
     "saved_session_list",
     "saved_session_show",
-    "handoff_list",
-    "handoff_show",
-    "ledger_show",
+    "transfer_list",
+    "transfer_show",
+    "logbook_show",
     "memory_recall",
-    "runs_list",
-    "runs_inspect",
+    "recorded_runs_list",
+    "recorded_runs_inspect",
     "config_path",
     "config_show",
     "config_validate",
-    "schedule_print",
+    "timetable_print",
     "doctor",
     "version",
 ];
@@ -67,8 +67,8 @@ fn planted() -> (Server, Xdg) {
         fs::write(p, text).unwrap();
     };
     at(
-        &project.join(".busfactory/agents/a.md"),
-        &format!("---\nname: a\ndescription: MARK-agent {KEY}\n---\nDo.\n"),
+        &project.join(".busfactory/drivers/a.md"),
+        &format!("---\nname: a\ndescription: MARK-driver {KEY}\n---\nDo.\n"),
     );
     at(
         &project.join(".busfactory/skills/deploy/SKILL.md"),
@@ -80,7 +80,7 @@ fn planted() -> (Server, Xdg) {
         &home.paths.config_file(),
         &format!(
             "[[account]]\nname = \"work\"\nprovider = \"fake\"\nlabel = \"MARK-account {KEY}\"\nauth = {{ env = \"WORK_KEY\" }}\n\n\
-             [[schedule]]\nname = \"nightly\"\nagent = \"general\"\nprompt = \"MARK-schedule {KEY}\"\ncron = \"0 3 * * *\"\nproject = \"/tmp/p\"\n"
+             [[timetable]]\nname = \"nightly\"\nagent = \"general\"\nprompt = \"MARK-timetable {KEY}\"\ncron = \"0 3 * * *\"\nproject = \"/tmp/p\"\n"
         ),
     );
     let dir = home.paths.state.join("sessions").join(SESSION);
@@ -95,31 +95,31 @@ fn planted() -> (Server, Xdg) {
     .write(&dir)
     .unwrap();
     let layout = Layout::new(&project, &Config::default(), &home.paths.data, Some("t1")).unwrap();
-    ledger::create(&layout, "2026-12-08").unwrap();
-    ledger::update(
+    logbook::create(&layout, "2026-12-08").unwrap();
+    logbook::update(
         &layout,
         "goal",
-        &format!("MARK-ledger {KEY}"),
+        &format!("MARK-logbook {KEY}"),
         false,
         "2026-12-08",
     )
     .unwrap();
-    let body = json!({ "goal": format!("MARK-handoff {KEY}"), "now": "writing tests" });
+    let body = json!({ "goal": format!("MARK-transfer {KEY}"), "now": "writing tests" });
     let front = Front {
         session: "t1",
         date: "2026-12-08",
         status: "partial",
         outcome: None,
     };
-    let h = Handoff::build(&front, body.as_object().unwrap()).unwrap();
-    handoff::write(&layout, &h, false, std::time::SystemTime::now()).unwrap();
+    let h = Transfer::build(&front, body.as_object().unwrap()).unwrap();
+    transfer::write(&layout, &h, false, std::time::SystemTime::now()).unwrap();
     let entry = Learning {
         kind: "fact".into(),
         confidence: "high".into(),
         content: format!("MARK-memory {KEY}"),
     };
     learn::append(
-        &project.join(".busfactory/agent-memory/lead/LEARNINGS.md"),
+        &project.join(".busfactory/driver-memory/lead/LEARNINGS.md"),
         &[entry],
         "2026-12-08 by hand",
         &Redactor::new(),
@@ -160,7 +160,7 @@ fn j472_every_tool_is_on_the_default_surface_read_only_and_typed() {
 fn j472_a_field_a_tool_does_not_take_is_refused() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
     for tool in [
-        "agent_where",
+        "driver_where",
         "skill_list",
         "config_show",
         "doctor",
@@ -183,19 +183,19 @@ fn j472_a_field_a_tool_does_not_take_is_refused() {
 }
 
 #[test]
-fn j472_agent_show_where_and_stats() {
+fn j472_driver_show_where_and_stats() {
     let (server, _home) = planted();
-    let shown = structured(&server, "agent_show", json!({ "name": "a" }));
+    let shown = structured(&server, "driver_show", json!({ "name": "a" }));
     assert_eq!(shown["name"], "a");
     assert!(shown["description"]
         .as_str()
         .unwrap()
-        .starts_with("MARK-agent"));
+        .starts_with("MARK-driver"));
     assert_eq!(
-        call(&server, "agent_show", json!({ "name": "nobody" })).is_error,
+        call(&server, "driver_show", json!({ "name": "nobody" })).is_error,
         Some(true)
     );
-    let places = structured(&server, "agent_where", json!({}));
+    let places = structured(&server, "driver_where", json!({}));
     let scopes: Vec<_> = places["locations"]
         .as_array()
         .unwrap()
@@ -206,11 +206,11 @@ fn j472_agent_show_where_and_stats() {
         scopes.contains(&"project") && scopes.contains(&"builtin"),
         "{scopes:?}"
     );
-    let stats = structured(&server, "agent_stats", json!({ "name": "a", "last": 5 }));
-    assert_eq!(stats["agent"], "a");
+    let stats = structured(&server, "driver_stats", json!({ "name": "a", "last": 5 }));
+    assert_eq!(stats["driver"], "a");
     assert_eq!(stats["runs"], 0);
     assert_eq!(
-        call(&server, "agent_stats", json!({ "name": "nobody" })).is_error,
+        call(&server, "driver_stats", json!({ "name": "nobody" })).is_error,
         Some(true)
     );
 }
@@ -269,14 +269,14 @@ fn j472_saved_sessions_list_and_show() {
 }
 
 #[test]
-fn j472_handoff_list_and_show_stay_inside_the_handoff_directory() {
+fn j472_transfer_list_and_show_stay_inside_the_transfer_directory() {
     let (server, home) = planted();
-    let list = structured(&server, "handoff_list", json!({}));
-    let first = &list["handoffs"][0];
+    let list = structured(&server, "transfer_list", json!({}));
+    let first = &list["transfers"][0];
     assert_eq!(first["topic"], "t1");
-    assert!(first["goal"].as_str().unwrap().starts_with("MARK-handoff"));
-    let newest = structured(&server, "handoff_show", json!({}));
-    assert!(newest["goal"].as_str().unwrap().starts_with("MARK-handoff"));
+    assert!(first["goal"].as_str().unwrap().starts_with("MARK-transfer"));
+    let newest = structured(&server, "transfer_show", json!({}));
+    assert!(newest["goal"].as_str().unwrap().starts_with("MARK-transfer"));
     let outside = home.path().join("secret.yaml");
     fs::write(&outside, "goal: x\nnow: y\n").unwrap();
     for path in [
@@ -285,7 +285,7 @@ fn j472_handoff_list_and_show_stay_inside_the_handoff_directory() {
         "../../secret.yaml".into(),
     ] {
         assert_eq!(
-            call(&server, "handoff_show", json!({ "path": path })).is_error,
+            call(&server, "transfer_show", json!({ "path": path })).is_error,
             Some(true),
             "{path}"
         );
@@ -295,35 +295,35 @@ fn j472_handoff_list_and_show_stay_inside_the_handoff_directory() {
 /// The newest of nothing is an empty answer, so a client can call the tool as it is on a fresh
 /// setup; a topic the client named that has nothing is still a miss.
 #[test]
-fn j472_the_newest_handoff_or_ledger_of_nothing_is_an_empty_answer() {
+fn j472_the_newest_transfer_or_logbook_of_nothing_is_an_empty_answer() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
-    let h = structured(&server, "handoff_show", json!({}));
+    let h = structured(&server, "transfer_show", json!({}));
     assert_eq!(h["path"], Value::Null);
-    let l = structured(&server, "ledger_show", json!({}));
+    let l = structured(&server, "logbook_show", json!({}));
     assert_eq!(l["topic"], Value::Null);
     assert_eq!(l["sections"], json!({}));
     assert_eq!(
-        call(&server, "handoff_show", json!({ "topic": "nope" })).is_error,
+        call(&server, "transfer_show", json!({ "topic": "nope" })).is_error,
         Some(true)
     );
     assert_eq!(
-        call(&server, "ledger_show", json!({ "topic": "nope" })).is_error,
+        call(&server, "logbook_show", json!({ "topic": "nope" })).is_error,
         Some(true)
     );
 }
 
 #[test]
-fn j472_ledger_show_reads_a_topic_and_refuses_a_missing_one() {
+fn j472_logbook_show_reads_a_topic_and_refuses_a_missing_one() {
     let (server, _home) = planted();
-    let l = structured(&server, "ledger_show", json!({ "topic": "t1" }));
+    let l = structured(&server, "logbook_show", json!({ "topic": "t1" }));
     assert_eq!(l["topic"], "t1");
-    assert!(l["sections"].to_string().contains("MARK-ledger"));
+    assert!(l["sections"].to_string().contains("MARK-logbook"));
     assert_eq!(
-        call(&server, "ledger_show", json!({ "topic": "nope" })).is_error,
+        call(&server, "logbook_show", json!({ "topic": "nope" })).is_error,
         Some(true)
     );
     assert_eq!(
-        call(&server, "ledger_show", json!({ "topic": "../x" })).is_error,
+        call(&server, "logbook_show", json!({ "topic": "../x" })).is_error,
         Some(true)
     );
 }
@@ -343,17 +343,17 @@ fn j472_memory_recall_finds_a_learning() {
 fn j472_runs_list_and_inspect_read_the_trace_store() {
     let (server, _home) = planted();
     assert_eq!(
-        structured(&server, "runs_list", json!({}))["runs"],
+        structured(&server, "recorded_runs_list", json!({}))["runs"],
         json!([])
     );
     assert_eq!(
-        call(&server, "runs_inspect", json!({ "run": "nope" })).is_error,
+        call(&server, "recorded_runs_inspect", json!({ "run": "nope" })).is_error,
         Some(true)
     );
     let err = server
         .call(
             None,
-            "runs_inspect",
+            "recorded_runs_inspect",
             json!({ "run": "x", "root": "/tmp" }).as_object().cloned(),
             Instant::now(),
         )
@@ -388,10 +388,10 @@ fn j472_schedule_print_renders_and_installs_nothing() {
     let before: Vec<_> = walk(home.path());
     let s = structured(
         &server,
-        "schedule_print",
+        "timetable_print",
         json!({ "name": "nightly", "bin": "/usr/local/bin/busfactory" }),
     );
-    let row = &s["schedules"][0];
+    let row = &s["timetables"][0];
     assert_eq!(row["name"], "nightly");
     assert!(row["crontab"].as_str().unwrap().starts_with("0 3 * * * "));
     assert!(row["launchd"]
@@ -404,13 +404,13 @@ fn j472_schedule_print_renders_and_installs_nothing() {
         .contains("OnCalendar"));
     assert_eq!(walk(home.path()).len(), before.len(), "no file written");
     assert_eq!(
-        call(&server, "schedule_print", json!({ "name": "nope" })).is_error,
+        call(&server, "timetable_print", json!({ "name": "nope" })).is_error,
         Some(true)
     );
     assert_eq!(
         call(
             &server,
-            "schedule_print",
+            "timetable_print",
             json!({ "bin": "relative/busfactory" })
         )
         .is_error,
@@ -473,15 +473,15 @@ macro_rules! j472_redaction {
 }
 
 j472_redaction!(
-    j472_redaction_agent_show,
-    "agent_show",
+    j472_redaction_driver_show,
+    "driver_show",
     json!({ "name": "a" }),
-    "MARK-agent"
+    "MARK-driver"
 );
-j472_redaction!(j472_redaction_agent_where, "agent_where", json!({}), "");
+j472_redaction!(j472_redaction_driver_where, "driver_where", json!({}), "");
 j472_redaction!(
-    j472_redaction_agent_stats,
-    "agent_stats",
+    j472_redaction_driver_stats,
+    "driver_stats",
     json!({ "name": "a" }),
     ""
 );
@@ -516,22 +516,22 @@ j472_redaction!(
     "MARK-session"
 );
 j472_redaction!(
-    j472_redaction_handoff_list,
-    "handoff_list",
+    j472_redaction_transfer_list,
+    "transfer_list",
     json!({}),
-    "MARK-handoff"
+    "MARK-transfer"
 );
 j472_redaction!(
-    j472_redaction_handoff_show,
-    "handoff_show",
+    j472_redaction_transfer_show,
+    "transfer_show",
     json!({}),
-    "MARK-handoff"
+    "MARK-transfer"
 );
 j472_redaction!(
-    j472_redaction_ledger_show,
-    "ledger_show",
+    j472_redaction_logbook_show,
+    "logbook_show",
     json!({ "topic": "t1" }),
-    "MARK-ledger"
+    "MARK-logbook"
 );
 j472_redaction!(
     j472_redaction_memory_recall,
@@ -539,7 +539,7 @@ j472_redaction!(
     json!({ "query": "memory" }),
     "[memory]"
 );
-j472_redaction!(j472_redaction_runs_list, "runs_list", json!({}), "");
+j472_redaction!(j472_redaction_runs_list, "recorded_runs_list", json!({}), "");
 j472_redaction!(j472_redaction_config_path, "config_path", json!({}), "");
 j472_redaction!(
     j472_redaction_config_show,
@@ -555,9 +555,9 @@ j472_redaction!(
 );
 j472_redaction!(
     j472_redaction_schedule_print,
-    "schedule_print",
+    "timetable_print",
     json!({ "bin": "/bin/busfactory" }),
-    "MARK-schedule"
+    "MARK-timetable"
 );
 j472_redaction!(j472_redaction_doctor, "doctor", json!({}), "");
 j472_redaction!(j472_redaction_version, "version", json!({}), "");
@@ -568,7 +568,7 @@ fn j472_redaction_runs_inspect_and_a_broken_config() {
     let (server, home) = planted();
     let r = call(
         &server,
-        "runs_inspect",
+        "recorded_runs_inspect",
         json!({ "run": format!("run-{KEY}") }),
     );
     assert_eq!(r.is_error, Some(true));
@@ -579,7 +579,7 @@ fn j472_redaction_runs_inspect_and_a_broken_config() {
         "doctor",
         "config_show",
         "account_list",
-        "schedule_print",
+        "timetable_print",
     ] {
         let all = serde_json::to_string(&call(&server, tool, json!({}))).unwrap();
         assert!(!all.contains(KEY), "{tool}: {all}");

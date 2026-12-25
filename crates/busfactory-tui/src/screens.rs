@@ -1,10 +1,10 @@
 //! The modals and screens beyond the dashboard (05 sections 3 and 5): the permission modal, the
-//! palette, the agents and accounts screens, the outcome question and the `/clear` confirmation.
+//! palette, the drivers and accounts screens, the outcome question and the `/clear` confirmation.
 //! Each is a function of one `view:` value and a theme, and says where its buttons and rows went
 //! so the hit map can be built from it.
 
 use busfactory_core::state::value::{as_list, get};
-use busfactory_core::RunId;
+use busfactory_core::ShiftId;
 use busfactory_graph::Value;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -107,16 +107,16 @@ pub enum EntryKind {
     /// `e` in the permission modal: the input to run instead.
     EditInput,
     /// `m` in a transcript.
-    Message(RunId),
+    Message(ShiftId),
     /// `R` on a partial run.
-    Resume(RunId),
+    Resume(ShiftId),
     /// The browser login of an account (its name): the modal shows what the flow says.
     Oauth(String),
     /// The two steps of adding an account: its name (for the provider that was picked), its key.
     AccountName(String),
     AccountKey(String, String),
-    /// `n` on the agents screen: the new agent's name.
-    AgentName,
+    /// `n` on the drivers screen: the new driver's name.
+    DriverName,
     /// `/` in the model picker: the text mirrors into the graph as it is typed.
     ModelFilter,
 }
@@ -219,7 +219,7 @@ pub fn entry_line(buf: &mut Buffer, area: Rect, y: u16, e: &Entry, th: &Theme) {
     let skip = shown.chars().count().saturating_sub(room);
     let tail: String = shown.chars().skip(skip).collect();
     let x = put(buf, area, x, y, &tail, Style::new().fg(th.fg));
-    put(buf, area, x, y, th.g("▌"), Style::new().fg(th.router));
+    put(buf, area, x, y, th.g("▌"), Style::new().fg(th.navigator));
 }
 
 /// The browser login: its title, what the flow said (the address wraps over the rows it needs, a
@@ -231,7 +231,7 @@ pub fn oauth_modal(buf: &mut Buffer, area: Rect, y: u16, e: &Entry, th: &Theme) 
         0,
         y,
         &e.label,
-        Style::new().fg(th.router).add_modifier(Modifier::BOLD),
+        Style::new().fg(th.navigator).add_modifier(Modifier::BOLD),
     );
     let width = usize::from(area.width).max(1);
     let mut row = y + 1;
@@ -285,10 +285,10 @@ pub fn permission(
     entry: Option<&Entry>,
     cwd: &str,
 ) -> Placed {
-    let agent = text(v, "agent");
-    let run = text(v, "run_short");
+    let driver = text(v, "driver");
+    let run = text(v, "shift_short");
     let of = int(v, "of");
-    let mut title = format!("permission · {agent} (run {run})");
+    let mut title = format!("permission · {driver} (run {run})");
     if of > 1 {
         title.push_str(&format!(" · {} of {of}", int(v, "index")));
     }
@@ -330,7 +330,7 @@ pub fn permission(
     }
     let y = 1 + summary.len() as u16;
     let who = if flag(v, "background") {
-        format!("background run {agent} {run}  ·  cwd {cwd}")
+        format!("background run {driver} {run}  ·  cwd {cwd}")
     } else {
         format!("cwd {cwd}")
     };
@@ -385,7 +385,7 @@ pub fn palette(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Po
     };
     let x = put(buf, inner, 0, 0, ": ", Style::new().fg(th.dim_text));
     let x = put(buf, inner, x, 0, text(v, "text"), Style::new().fg(th.fg));
-    put(buf, inner, x, 0, th.g("▌"), Style::new().fg(th.router));
+    put(buf, inner, x, 0, th.g("▌"), Style::new().fg(th.navigator));
     let sel = int(v, "sel") as usize;
     let first = sel.saturating_sub(rows - 1);
     let mut hits = Vec::new();
@@ -460,8 +460,8 @@ fn column(buf: &mut Buffer, r: Rect, x: u16, w: u16, s: &str, style: Style) {
     put(buf, r, x, 0, &clip(s, usize::from(w)), style);
 }
 
-/// The agents screen: every definition with scope, model and tools, and a preview of the body.
-pub fn agents(
+/// The drivers screen: every definition with scope, model and tools, and a preview of the body.
+pub fn drivers(
     buf: &mut Buffer,
     full: Rect,
     v: &Value,
@@ -473,7 +473,7 @@ pub fn agents(
     let area = full;
     Clear.render(area, buf);
     let inner = {
-        let i = panel(buf, area, "agents", th.swarm, th);
+        let i = panel(buf, area, "drivers", th.swarm, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -502,7 +502,7 @@ pub fn agents(
     let first = sel.saturating_sub(shown.saturating_sub(1));
     let mut hits = Vec::new();
     if rows.is_empty() {
-        put(buf, inner, 0, 1, "no agent definitions found", dim);
+        put(buf, inner, 0, 1, "no driver definitions found", dim);
     }
     for (k, row) in rows.iter().skip(first).take(shown).enumerate() {
         let r = Rect {
@@ -616,7 +616,7 @@ pub fn agents(
                 ("new", "n", "New", true),
                 ("edit", "e", "Edit", !rows.is_empty()),
                 ("validate", "v", "Validate", !rows.is_empty()),
-                ("delegate", "d", "Delegate now", !rows.is_empty()),
+                ("assign_driver", "d", "AssignDriver now", !rows.is_empty()),
                 ("cancel", "Esc", "Close", true),
             ],
             th,
@@ -640,7 +640,7 @@ pub fn accounts(
     let area = full;
     Clear.render(area, buf);
     let inner = {
-        let i = panel(buf, area, "accounts", th.router, th);
+        let i = panel(buf, area, "accounts", th.navigator, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -755,14 +755,14 @@ pub fn models(
         .and_then(|t| t.as_text())
         .unwrap_or("lead")
         .to_owned();
-    let for_run = target.starts_with("run ");
-    let title = if for_run {
+    let for_shift = target.starts_with("run ");
+    let title = if for_shift {
         "models for this run".to_owned()
     } else {
         format!("models for the {target}")
     };
     let inner = {
-        let i = panel(buf, area, &title, th.router, th);
+        let i = panel(buf, area, &title, th.navigator, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -882,9 +882,9 @@ pub fn models(
         1,
         &[
             ("model_use", "Enter", "Use", any),
-            ("seat_advisor", "a", "Advisor", any),
-            ("seat_router", "r", "Router", any),
-            ("this_run", "s", "This run only", any && for_run),
+            ("seat_instructor", "a", "Instructor", any),
+            ("seat_navigator", "r", "Navigator", any),
+            ("this_shift", "s", "This run only", any && for_shift),
             ("filter", "/", "Filter", true),
             ("cancel", "Esc", "Close", true),
         ],
@@ -900,7 +900,7 @@ pub fn providers(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
     let area = centred(full, 78, full.height.min(22));
     Clear.render(area, buf);
     let inner = {
-        let i = panel(buf, area, "log in to a provider", th.router, th);
+        let i = panel(buf, area, "log in to a provider", th.navigator, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -980,7 +980,7 @@ pub fn outcome(buf: &mut Buffer, full: Rect, th: &Theme, pointer: &Pointer) -> P
     let area = centred(full, 54, 12);
     Clear.render(area, buf);
     let inner = {
-        let i = panel(buf, area, "how did this session go?", th.advisor, th);
+        let i = panel(buf, area, "how did this session go?", th.instructor, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -992,7 +992,7 @@ pub fn outcome(buf: &mut Buffer, full: Rect, th: &Theme, pointer: &Pointer) -> P
         inner,
         0,
         0,
-        "The answer goes into the handoff.",
+        "The answer goes into the transfer.",
         Style::new().fg(th.dim_text),
     );
     let items = [
@@ -1079,7 +1079,7 @@ pub fn run_status(
         .and_then(|t| t.as_text())
         .unwrap_or("status");
     let inner = {
-        let i = panel(buf, area, title, th.router, th);
+        let i = panel(buf, area, title, th.navigator, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -1130,7 +1130,7 @@ pub fn cost(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Point
     let area = centred(full, 56, shown as u16 + 7);
     Clear.render(area, buf);
     let inner = {
-        let i = panel(buf, area, "cost", th.router, th);
+        let i = panel(buf, area, "cost", th.navigator, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -1140,7 +1140,7 @@ pub fn cost(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Point
     let dim = Style::new().fg(th.dim_text);
     let fg = Style::new().fg(th.fg);
     let head = Rect { height: 1, ..inner };
-    column(buf, head, 0, 16, "agent", dim);
+    column(buf, head, 0, 16, "driver", dim);
     column(buf, head, 17, 10, "run", dim);
     column(buf, head, 28, 14, "status", dim);
     column(buf, head, 43, 10, "cost", dim);
@@ -1156,7 +1156,7 @@ pub fn cost(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Point
                 .unwrap_or("")
                 .to_owned()
         };
-        column(buf, r, 0, 16, &word("agent"), fg);
+        column(buf, r, 0, 16, &word("driver"), fg);
         column(buf, r, 17, 10, &word("run"), fg);
         column(buf, r, 28, 14, &word("status"), dim);
         column(buf, r, 43, 10, &word("cost"), fg);
@@ -1184,13 +1184,13 @@ pub fn cost(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Point
     Placed { area, hits }
 }
 
-/// `/workflow list`: name, scope, the agents of the steps and the description of each workflow, or
-/// the parse error of a file that is broken. `Enter` puts `/workflow run <name> ` in the prompt.
-pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Pointer) -> Placed {
+/// `/route list`: name, scope, the drivers of the stops and the description of each route, or
+/// the parse error of a file that is broken. `Enter` puts `/route run <name> ` in the prompt.
+pub fn routes(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Pointer) -> Placed {
     let area = centred(full, 100, 18);
     Clear.render(area, buf);
     let inner = {
-        let i = panel(buf, area, "workflows", th.swarm, th);
+        let i = panel(buf, area, "routes", th.swarm, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -1208,7 +1208,7 @@ pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
         head,
         28,
         inner.width.saturating_sub(28),
-        "steps and description",
+        "stops and description",
         dim,
     );
     let shown = usize::from(inner.height.saturating_sub(4)).max(1);
@@ -1220,7 +1220,7 @@ pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
             inner,
             0,
             1,
-            "no workflows yet: /workflow new <goal> drafts one, /workflow save keeps it",
+            "no routes yet: /route new <goal> drafts one, /route save keeps it",
             dim,
         );
     }
@@ -1247,18 +1247,18 @@ pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
         column(buf, r, 0, 18, text(row, "name"), fg);
         column(buf, r, 19, 8, text(row, "scope"), dim);
         let rest = inner.width.saturating_sub(28);
-        // #271: a workflow from a bundle says which; one that parses but has an error is a
+        // #271: a route from a bundle says which; one that parses but has an error is a
         // bundled gate that is not trusted yet.
         let from = get(row, "bundle")
             .and_then(|b| b.as_text())
             .map_or(String::new(), |b| format!("[{b}] "));
-        let agents: Vec<&str> = as_list(get(row, "agents").unwrap_or(&NULL))
+        let drivers: Vec<&str> = as_list(get(row, "drivers").unwrap_or(&NULL))
             .iter()
             .filter_map(|a| a.as_text())
             .collect();
         match get(row, "error").and_then(|e| e.as_text()) {
             Some(why) => {
-                let what = if agents.is_empty() {
+                let what = if drivers.is_empty() {
                     "broken"
                 } else {
                     "not runnable"
@@ -1273,7 +1273,7 @@ pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
                 );
             }
             None => {
-                // #499: a chain is the usual case and says nothing; the scheduler's workflows say so.
+                // #499: a chain is the usual case and says nothing; the scheduler's routes say so.
                 let runner = match get(row, "runner").and_then(|r| r.as_text()) {
                     Some("scheduler") => "(scheduler) ",
                     _ => "",
@@ -1285,7 +1285,7 @@ pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
                     rest,
                     &format!(
                         "{from}{runner}{}  {}",
-                        agents.join(" > "),
+                        drivers.join(" > "),
                         text(row, "description")
                     ),
                     fg,
@@ -1307,7 +1307,7 @@ pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
         bottom,
         0,
         &[
-            ("wf_run", "Enter", "Run", ok),
+            ("route_run", "Enter", "Run", ok),
             ("cancel", "Esc", "Close", true),
         ],
         th,
@@ -1317,9 +1317,9 @@ pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
     Placed { area, hits }
 }
 
-/// `/workflow show <name>` and a refused `/workflow save`: the text as data, and one summary line
+/// `/route show <name>` and a refused `/route save`: the text as data, and one summary line
 /// under it.
-pub fn workflow_show(
+pub fn route_show(
     buf: &mut Buffer,
     full: Rect,
     v: &Value,
@@ -1330,7 +1330,7 @@ pub fn workflow_show(
     Clear.render(area, buf);
     let title = get(v, "name")
         .and_then(|t| t.as_text())
-        .unwrap_or("workflow");
+        .unwrap_or("route");
     let inner = {
         let i = panel(buf, area, title, th.swarm, th);
         Rect {

@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use super::policy::confine;
-use crate::agent::PermissionMode;
+use crate::driver::PermissionMode;
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 
 const READ_DEFAULT_LINES: usize = 2000;

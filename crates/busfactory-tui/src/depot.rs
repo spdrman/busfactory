@@ -1,7 +1,7 @@
-//! The depot screen (#421): the pool's workers and its queue, inside the dashboard. [`Depot`] is the
+//! The depot screen (#421): the fleet's buses and its queue, inside the dashboard. [`Depot`] is the
 //! reducer and view model: it only sees [`Update`]s and keys and never waits on anything. [`spawn`]
-//! is the I/O side, a task that asks a [`DepotClient`] while the screen is open. Every string a pool
-//! sends is cleaned before it is drawn, bars show declared reservations (never measured use), and a
+//! is the I/O side, a task that asks a [`DepotClient`] while the screen is open. Every string a fleet
+//! sends is cleaned before it is drawn, bars show declared seat reservations (never measured use), and a
 //! state is always a word, so nothing depends on colour.
 
 use std::cell::{Cell, RefCell};
@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::{KeyCode, KeyEvent};
-use busfactory_depot_core::api::{ListQuery, WorkersResponse, MAX_LIST_LIMIT};
+use busfactory_depot_core::api::{ListQuery, BusesResponse, MAX_LIST_LIMIT};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::resources::{format_cpu, format_memory};
 use busfactory_depot_core::{
-    AttemptId, Availability, DepotError, JobId, JobState, JobStatus, WorkerInfo,
+    TripId, Availability, DepotError, TicketId, PassengerState, PassengerStatus, BusInfo,
 };
 use busfactory_trace::view::clean;
 use ratatui::buffer::Buffer;
@@ -24,34 +24,34 @@ use ratatui::widgets::{Clear, Widget};
 use tokio::sync::{mpsc, watch};
 
 use crate::depot_detail::{self, Pressed};
-use crate::depot_jobs::{self, Entry, Jobs};
-use crate::depot_worker::{self, Seen, WorkerView};
+use crate::depot_passengers::{self, Entry, Passengers};
+use crate::depot_bus::{self, Seen, BusView};
 use crate::input::DOUBLE_CLICK;
-pub use crate::depot_detail::{Detail, JobView};
+pub use crate::depot_detail::{Detail, PassengerView};
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
 use crate::widgets::{clip, panel, put};
 
-/// How often the open screen asks the pool again.
+/// How often the open screen asks the fleet again.
 pub const REFRESH: Duration = Duration::from_secs(2);
 /// Data older than this is called stale, whatever the last call said.
 pub const STALE_AFTER_MS: u64 = 10_000;
 
-/// What the loop needs to run the screen: a client of the pool, or why there is none, and whether
+/// What the loop needs to run the screen: a client of the fleet, or why there is none, and whether
 /// the dashboard starts on the screen (`busfactory depot`).
 pub struct Setup {
     pub client: Result<Arc<dyn DepotClient>, DepotError>,
     pub open: bool,
 }
 
-/// One look at the pool.
+/// One look at the fleet.
 #[derive(Clone, Debug)]
 pub struct DepotView {
     /// Newest first, as the API lists them.
-    pub jobs: Vec<JobStatus>,
-    /// There are older jobs than the ones listed.
+    pub passengers: Vec<PassengerStatus>,
+    /// There are older passengers than the ones listed.
     pub more: bool,
-    pub workers: WorkersResponse,
+    pub buses: BusesResponse,
     /// The coordinator's clock when it answered.
     pub observed_at_ms: u64,
 }
@@ -59,67 +59,67 @@ pub struct DepotView {
 /// What the I/O side sends the screen.
 #[derive(Debug)]
 pub enum Update {
-    Pool(Result<DepotView, DepotError>),
-    /// A look at the watched job.
-    Job {
-        job: JobId,
+    Fleet(Result<DepotView, DepotError>),
+    /// A look at the watched passenger.
+    Passenger {
+        passenger: TicketId,
         generation: u32,
-        result: Result<Box<JobView>, DepotError>,
+        result: Result<Box<PassengerView>, DepotError>,
     },
     /// What a cancel or a retry came to.
-    Acted(JobId, Result<String, DepotError>),
+    Acted(TicketId, Result<String, DepotError>),
     Registered(Entry),
-    Followed(JobId, Result<Box<JobStatus>, DepotError>),
+    Followed(TicketId, Result<Box<PassengerStatus>, DepotError>),
 }
 
 /// What a key asks of the loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// Leave the screen. Nothing happens to any job.
+    /// Leave the screen. Nothing happens to any passenger.
     Close,
-    /// Ask the pool again now.
+    /// Ask the fleet again now.
     Refresh,
-    /// Follow this job from its first line, or stop following.
-    Watch(Option<(JobId, u32)>),
-    Cancel(JobId),
-    /// A new attempt; `true` accepts that the previous one may already have had effects.
-    Retry(JobId, bool),
+    /// Follow this passenger from its first line, or stop following.
+    Watch(Option<(TicketId, u32)>),
+    Cancel(TicketId),
+    /// A new trip; `true` accepts that the previous one may already have had effects.
+    Retry(TicketId, bool),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Focus {
     #[default]
-    Jobs,
-    Workers,
+    Passengers,
+    Buses,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Column {
     #[default]
-    Job,
+    Passenger,
     State,
     Duration,
-    Worker,
+    Bus,
     Resources,
     Command,
 }
 
 impl Column {
     pub const ALL: [Column; 6] = [
-        Self::Job,
+        Self::Passenger,
         Self::State,
         Self::Duration,
-        Self::Worker,
+        Self::Bus,
         Self::Resources,
         Self::Command,
     ];
 
     fn heading(self) -> &'static str {
         match self {
-            Self::Job => "job",
+            Self::Passenger => "passenger",
             Self::State => "state",
             Self::Duration => "dur",
-            Self::Worker => "worker",
+            Self::Bus => "bus",
             Self::Resources => "cpu/memory",
             Self::Command => "command",
         }
@@ -132,21 +132,21 @@ pub enum Direction {
     Ascending,
 }
 
-fn newest_first_by_uuid_v7_id(a: &JobStatus, b: &JobStatus) -> Ordering {
+fn newest_first_by_uuid_v7_id(a: &PassengerStatus, b: &PassengerStatus) -> Ordering {
     b.id.cmp(&a.id)
 }
 
-fn ran_ms(j: &JobStatus, now: u64) -> Option<u64> {
-    let started = j.attempt.started_at_ms?;
+fn ran_ms(j: &PassengerStatus, now: u64) -> Option<u64> {
+    let started = j.trip.started_at_ms?;
     Some(
-        j.attempt
+        j.trip
             .finished_at_ms
             .unwrap_or(now)
             .saturating_sub(started),
     )
 }
 
-/// Which jobs the table lists.
+/// Which passengers the table lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Show {
     #[default]
@@ -157,7 +157,7 @@ pub enum Show {
 }
 
 impl Show {
-    fn takes(self, s: JobState) -> bool {
+    fn takes(self, s: PassengerState) -> bool {
         match self {
             Self::All => true,
             Self::Waiting => waiting(s),
@@ -167,27 +167,27 @@ impl Show {
     }
 }
 
-/// Accepted, and no worker has it yet.
-fn waiting(s: JobState) -> bool {
+/// Accepted, and no bus has it yet.
+fn waiting(s: PassengerState) -> bool {
     matches!(
         s,
-        JobState::Staging | JobState::Queued | JobState::Submitted | JobState::PendingCapacity
+        PassengerState::Staging | PassengerState::Queued | PassengerState::Submitted | PassengerState::PendingCapacity
     )
 }
 
 /// The screen's state.
 #[derive(Debug, Default)]
 pub struct Depot {
-    pool: Option<DepotView>,
-    /// This machine's clock when `pool` arrived.
+    fleet: Option<DepotView>,
+    /// This machine's clock when `fleet` arrived.
     received_ms: u64,
     now_ms: u64,
-    /// Why the last call failed; the old `pool` stays on screen beside it.
+    /// Why the last call failed; the old `fleet` stays on screen beside it.
     error: Option<DepotError>,
     focus: Focus,
-    /// The selected job, by id, so a refresh cannot move the selection to another one.
-    selected: Option<JobId>,
-    worker_top: usize,
+    /// The selected passenger, by id, so a refresh cannot move the selection to another one.
+    selected: Option<TicketId>,
+    bus_top: usize,
     sort: Option<(Column, Direction)>,
     column: Column,
     header_row: Cell<u16>,
@@ -198,12 +198,12 @@ pub struct Depot {
     help: bool,
     tip_pinned: bool,
     detail: Option<Detail>,
-    worker: Option<WorkerView>,
-    worker_rows: RefCell<Vec<(Rect, String)>>,
+    bus: Option<BusView>,
+    bus_rows: RefCell<Vec<(Rect, String)>>,
     last_press: Option<(Rect, Instant)>,
     watches: u32,
-    registered: Jobs,
-    cleared: Vec<JobId>,
+    registered: Passengers,
+    cleared: Vec<TicketId>,
     /// Goes up with every change, so the draw gate knows the frame is old.
     rev: u64,
 }
@@ -245,9 +245,9 @@ impl Depot {
     }
 
     pub fn click(&mut self, x: u16, y: u16, now: Instant) -> bool {
-        if let Some(view) = &mut self.worker {
+        if let Some(view) = &mut self.bus {
             if !view.click(x, y) {
-                self.worker = None;
+                self.bus = None;
             }
             self.rev += 1;
             return true;
@@ -257,7 +257,7 @@ impl Depot {
             return true;
         }
         let inside = |r: &Rect| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
-        let hit = self.worker_rows.borrow().iter().find(|(r, _)| inside(r)).cloned();
+        let hit = self.bus_rows.borrow().iter().find(|(r, _)| inside(r)).cloned();
         let Some((row, id)) = hit else {
             self.last_press = None;
             return false;
@@ -267,7 +267,7 @@ impl Depot {
             .is_some_and(|(at, when)| at == row && now.saturating_duration_since(when) <= DOUBLE_CLICK);
         self.last_press = (!double).then_some((row, now));
         if double {
-            self.worker = Some(WorkerView::new(id));
+            self.bus = Some(BusView::new(id));
             self.rev += 1;
         }
         true
@@ -277,23 +277,23 @@ impl Depot {
         self.tip_pinned
     }
 
-    pub fn selected(&self) -> Option<JobId> {
+    pub fn selected(&self) -> Option<TicketId> {
         self.selected
     }
 
-    /// The open job, if one is.
+    /// The open passenger, if one is.
     pub fn detail(&self) -> Option<&Detail> {
         self.detail.as_ref()
     }
 
     /// The coordinator's clock as of now.
-    fn pool_now(&self) -> u64 {
-        self.pool.as_ref().map_or(0, |p| p.observed_at_ms)
+    fn fleet_now(&self) -> u64 {
+        self.fleet.as_ref().map_or(0, |p| p.observed_at_ms)
             + self.now_ms.saturating_sub(self.received_ms)
     }
 
     /// Moves the clock the ages are measured against.
-    pub fn take_cleared(&mut self) -> Vec<JobId> {
+    pub fn take_cleared(&mut self) -> Vec<TicketId> {
         std::mem::take(&mut self.cleared)
     }
 
@@ -307,34 +307,34 @@ impl Depot {
 
     pub fn apply(&mut self, update: Update) {
         match update {
-            Update::Pool(Ok(pool)) => {
-                self.pool = Some(pool);
+            Update::Fleet(Ok(fleet)) => {
+                self.fleet = Some(fleet);
                 self.received_ms = self.now_ms;
                 self.error = None;
                 if self.selected.is_none() {
                     self.selected = self.visible().first().map(|j| j.id);
                 }
             }
-            Update::Pool(Err(e)) => self.error = Some(e),
-            Update::Job {
-                job,
+            Update::Fleet(Err(e)) => self.error = Some(e),
+            Update::Passenger {
+                passenger,
                 generation,
                 result,
             } => {
                 let open = self.detail.as_mut();
-                if let Some(d) = open.filter(|d| d.job == job && d.generation == generation) {
+                if let Some(d) = open.filter(|d| d.passenger == passenger && d.generation == generation) {
                     d.apply(result.map(|v| *v));
                 }
             }
             Update::Registered(entry) => {
                 self.registered.register(entry, self.now_ms);
             }
-            Update::Followed(job, result) => {
+            Update::Followed(passenger, result) => {
                 let seen = result.map(|s| (s.state, s.reason));
-                self.registered.observe(job, seen, self.now_ms);
+                self.registered.observe(passenger, seen, self.now_ms);
             }
-            Update::Acted(job, result) => {
-                if let Some(d) = self.detail.as_mut().filter(|d| d.job == job) {
+            Update::Acted(passenger, result) => {
+                if let Some(d) = self.detail.as_mut().filter(|d| d.passenger == passenger) {
                     d.acted(result);
                 }
             }
@@ -342,31 +342,31 @@ impl Depot {
         self.rev += 1;
     }
 
-    /// The jobs the table lists, in its order.
-    pub fn visible(&self) -> Vec<&JobStatus> {
-        let Some(pool) = &self.pool else {
+    /// The passengers the table lists, in its order.
+    pub fn visible(&self) -> Vec<&PassengerStatus> {
+        let Some(fleet) = &self.fleet else {
             return Vec::new();
         };
         let needle = self.filter.to_lowercase();
-        let mut jobs: Vec<&JobStatus> = pool
-            .jobs
+        let mut passengers: Vec<&PassengerStatus> = fleet
+            .passengers
             .iter()
             .filter(|j| self.show.takes(j.state))
             .filter(|j| needle.is_empty() || self.haystack(j).to_lowercase().contains(&needle))
             .collect();
         let Some((column, direction)) = self.sort else {
-            jobs.sort_by(|a, b| newest_first_by_uuid_v7_id(a, b));
-            return jobs;
+            passengers.sort_by(|a, b| newest_first_by_uuid_v7_id(a, b));
+            return passengers;
         };
-        let now = self.pool_now();
-        let state_at = |j: &JobStatus| JobState::ALL.iter().position(|s| *s == j.state);
+        let now = self.fleet_now();
+        let state_at = |j: &PassengerStatus| PassengerState::ALL.iter().position(|s| *s == j.state);
         let directed = |o: Ordering| match direction {
             Direction::Descending => o.reverse(),
             Direction::Ascending => o,
         };
-        jobs.sort_by(|a, b| {
+        passengers.sort_by(|a, b| {
             let by = match column {
-                Column::Job => directed(a.id.cmp(&b.id)),
+                Column::Passenger => directed(a.id.cmp(&b.id)),
                 Column::State => directed(state_at(a).cmp(&state_at(b))),
                 Column::Duration => match (ran_ms(a, now), ran_ms(b, now)) {
                     (Some(x), Some(y)) => directed(x.cmp(&y)),
@@ -374,9 +374,9 @@ impl Depot {
                     (None, Some(_)) => Ordering::Greater,
                     (None, None) => Ordering::Equal,
                 },
-                Column::Worker => directed(self.worker_name(a).cmp(&self.worker_name(b))),
+                Column::Bus => directed(self.bus_name(a).cmp(&self.bus_name(b))),
                 Column::Resources => {
-                    let r = |j: &JobStatus| {
+                    let r = |j: &PassengerStatus| {
                         (
                             j.request.resources.nano_cpus,
                             j.request.resources.memory_bytes,
@@ -388,33 +388,33 @@ impl Depot {
             };
             by.then_with(|| newest_first_by_uuid_v7_id(a, b))
         });
-        jobs
+        passengers
     }
 
-    /// What the filter matches: everything a person can read in a job's row.
-    fn haystack(&self, j: &JobStatus) -> String {
+    /// What the filter matches: everything a person can read in a passenger's row.
+    fn haystack(&self, j: &PassengerStatus) -> String {
         let r = &j.request;
         format!(
             "{} {} {} {} {} {}",
             j.id,
             j.state.as_str(),
-            self.worker_name(j),
+            self.bus_name(j),
             r.project.as_deref().unwrap_or(""),
-            r.agent.as_deref().unwrap_or(""),
+            r.driver.as_deref().unwrap_or(""),
             r.argv.join(" ")
         )
     }
 
-    fn workers(&self) -> &[WorkerInfo] {
-        self.pool.as_ref().map_or(&[], |p| &p.workers.workers)
+    fn buses(&self) -> &[BusInfo] {
+        self.fleet.as_ref().map_or(&[], |p| &p.buses.buses)
     }
 
-    /// The host a job is on, the worker's id when the pool does not list it, `-` for none.
-    pub(crate) fn worker_name(&self, j: &JobStatus) -> String {
-        match &j.attempt.worker_id {
+    /// The host a passenger is on, the bus's id when the fleet does not list it, `-` for none.
+    pub(crate) fn bus_name(&self, j: &PassengerStatus) -> String {
+        match &j.trip.bus_id {
             None => "-".into(),
             Some(id) => clean(
-                self.workers()
+                self.buses()
                     .iter()
                     .find(|w| &w.id == id)
                     .map_or(id, |w| w.display_name()),
@@ -426,7 +426,7 @@ impl Depot {
     /// The connection in words, and whether that is bad news.
     pub fn connection(&self) -> (String, bool) {
         let age = ago(self.now_ms.saturating_sub(self.received_ms));
-        match (&self.error, &self.pool) {
+        match (&self.error, &self.fleet) {
             (Some(e), None) => (format!("DISCONNECTED: {}", clean(&e.message, 200)), true),
             (Some(e), Some(_)) => (
                 format!(
@@ -436,14 +436,14 @@ impl Depot {
                 true,
             ),
             (None, None) => (
-                "connecting: nothing is known about the pool yet".into(),
+                "connecting: nothing is known about the fleet yet".into(),
                 false,
             ),
-            (None, Some(p)) if !p.workers.backend_healthy => (
+            (None, Some(p)) if !p.buses.backend_healthy => (
                 format!(
-                    "BACKEND UNHEALTHY, workers may be out of date: {}",
+                    "BACKEND UNHEALTHY, buses may be out of date: {}",
                     clean(
-                        p.workers
+                        p.buses
                             .backend_error
                             .as_deref()
                             .unwrap_or("no reason given"),
@@ -459,15 +459,15 @@ impl Depot {
         }
     }
 
-    /// Moves the selection (or scrolls the workers) by `by` rows.
+    /// Moves the selection (or scrolls the buses) by `by` rows.
     fn step(&mut self, by: isize) {
         match self.focus {
-            Focus::Workers => {
-                let last = self.workers().len().saturating_sub(1);
-                self.worker_top = self.worker_top.saturating_add_signed(by).min(last);
+            Focus::Buses => {
+                let last = self.buses().len().saturating_sub(1);
+                self.bus_top = self.bus_top.saturating_add_signed(by).min(last);
             }
-            Focus::Jobs => {
-                let ids: Vec<JobId> = self.visible().iter().map(|j| j.id).collect();
+            Focus::Passengers => {
+                let ids: Vec<TicketId> = self.visible().iter().map(|j| j.id).collect();
                 let at = self.selected.and_then(|s| ids.iter().position(|i| *i == s));
                 let to = match at {
                     Some(at) => at
@@ -486,10 +486,10 @@ impl Depot {
         if ev.ctrl || ev.alt {
             return None;
         }
-        if let Some(id) = self.worker.as_ref().map(|v| v.id.clone()) {
-            let info = self.workers().iter().find(|w| w.id == id).cloned();
-            if !self.worker.as_mut().is_some_and(|v| v.key(ev.code, info.as_ref())) {
-                self.worker = None;
+        if let Some(id) = self.bus.as_ref().map(|v| v.id.clone()) {
+            let info = self.buses().iter().find(|w| w.id == id).cloned();
+            if !self.bus.as_mut().is_some_and(|v| v.key(ev.code, info.as_ref())) {
+                self.bus = None;
             }
             return None;
         }
@@ -541,8 +541,8 @@ impl Depot {
             KeyCode::Char('G') => self.step(isize::MAX),
             KeyCode::Tab => {
                 self.focus = match self.focus {
-                    Focus::Jobs => Focus::Workers,
-                    Focus::Workers => Focus::Jobs,
+                    Focus::Passengers => Focus::Buses,
+                    Focus::Buses => Focus::Passengers,
                 }
             }
             KeyCode::Left | KeyCode::Right => {
@@ -568,24 +568,24 @@ impl Depot {
             }
             KeyCode::Char('/') => {
                 self.typing = true;
-                self.focus = Focus::Jobs;
+                self.focus = Focus::Passengers;
             }
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Enter if self.focus == Focus::Workers => {
-                if let Some(w) = self.workers().get(self.worker_top) {
-                    self.worker = Some(WorkerView::new(w.id.clone()));
+            KeyCode::Enter if self.focus == Focus::Buses => {
+                if let Some(w) = self.buses().get(self.bus_top) {
+                    self.bus = Some(BusView::new(w.id.clone()));
                 }
             }
-            KeyCode::Enter if self.focus == Focus::Jobs => {
-                let job = self
+            KeyCode::Enter if self.focus == Focus::Passengers => {
+                let passenger = self
                     .visible()
                     .into_iter()
                     .find(|j| Some(j.id) == self.selected)
                     .cloned();
-                if let Some(job) = job {
+                if let Some(passenger) = passenger {
                     self.watches += 1;
-                    let watch = (job.id, self.watches);
-                    self.detail = Some(Detail::new(job, self.watches));
+                    let watch = (passenger.id, self.watches);
+                    self.detail = Some(Detail::new(passenger, self.watches));
                     return Some(Effect::Watch(Some(watch)));
                 }
             }
@@ -610,23 +610,23 @@ pub(crate) fn ago(ms: u64) -> String {
     }
 }
 
-/// The last 8 digits: the random end of a v7 id, which is what tells two jobs apart.
-pub fn short_id(id: JobId) -> String {
+/// The last 8 digits: the random end of a v7 id, which is what tells two passengers apart.
+pub fn short_id(id: TicketId) -> String {
     let full = id.to_string();
     full[full.len() - 8..].to_owned()
 }
 
-pub(crate) fn state_colour(s: JobState, th: &Theme) -> Color {
+pub(crate) fn state_colour(s: PassengerState, th: &Theme) -> Color {
     match s {
-        JobState::Succeeded => th.ok,
-        JobState::Failed
-        | JobState::TimedOut
-        | JobState::InfrastructureFailed
-        | JobState::Unschedulable => th.error,
-        JobState::PendingCapacity | JobState::CancelRequested | JobState::OutcomeUnknown => th.warn,
-        JobState::Starting | JobState::Running | JobState::Collecting => th.swarm,
-        JobState::Cancelled => th.dim_text,
-        JobState::Staging | JobState::Queued | JobState::Submitted => th.fg,
+        PassengerState::Succeeded => th.ok,
+        PassengerState::Failed
+        | PassengerState::TimedOut
+        | PassengerState::InfrastructureFailed
+        | PassengerState::Unschedulable => th.error,
+        PassengerState::PendingCapacity | PassengerState::CancelRequested | PassengerState::OutcomeUnknown => th.warn,
+        PassengerState::Starting | PassengerState::Running | PassengerState::Collecting => th.swarm,
+        PassengerState::Cancelled => th.dim_text,
+        PassengerState::Staging | PassengerState::Queued | PassengerState::Submitted => th.fg,
     }
 }
 
@@ -713,10 +713,10 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
     );
     Clear.render(area, buf);
     d.header_cells.borrow_mut().clear();
-    d.worker_rows.borrow_mut().clear();
+    d.bus_rows.borrow_mut().clear();
     let title = match &d.detail {
         _ if d.help => "depot: keys".to_owned(),
-        Some(open) => format!("depot: job {}", short_id(open.job)),
+        Some(open) => format!("depot: passenger {}", short_id(open.passenger)),
         None => "depot".to_owned(),
     };
     let inner = {
@@ -770,21 +770,21 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
     };
     body.line(buf, &said, style);
     if let Some(open) = &d.detail {
-        let worker = open
+        let bus = open
             .status()
-            .map_or_else(|| "-".into(), |s| d.worker_name(s));
-        depot_detail::render(buf, &mut body, &mut bottom, open, &worker, d.pool_now(), th);
+            .map_or_else(|| "-".into(), |s| d.bus_name(s));
+        depot_detail::render(buf, &mut body, &mut bottom, open, &bus, d.fleet_now(), th);
         body.cuts.append(&mut bottom.cuts);
         return body.cuts;
     }
-    depot_jobs::render(buf, &mut body, &d.registered, d.now_ms, th);
-    if d.pool.is_some() {
+    depot_passengers::render(buf, &mut body, &d.registered, d.now_ms, th);
+    if d.fleet.is_some() {
         summary(buf, &mut body, d, th);
-        workers(buf, &mut body, d, th);
-        jobs(buf, &mut body, d, th);
+        buses(buf, &mut body, d, th);
+        passengers(buf, &mut body, d, th);
     }
 
-    bottom.line(buf, "bars are declared reservations, not measured use", dim);
+    bottom.line(buf, "bars are declared seat reservations, not measured use", dim);
     let keys = if d.typing {
         "type to filter, Enter keeps it, Esc drops it"
     } else if inner.width >= 76 {
@@ -793,53 +793,53 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
         "Enter  Tab  s  f  /  r  ? keys  Esc"
     };
     bottom.line(buf, keys, dim);
-    if let Some(view) = &d.worker {
-        let worker = d.workers().iter().find(|w| w.id == view.id);
-        let running = d.pool.as_ref().map_or_else(Vec::new, |p| {
-            p.jobs
+    if let Some(view) = &d.bus {
+        let bus = d.buses().iter().find(|w| w.id == view.id);
+        let running = d.fleet.as_ref().map_or_else(Vec::new, |p| {
+            p.passengers
                 .iter()
-                .filter(|j| !j.state.is_terminal() && j.attempt.worker_id.as_deref() == Some(view.id.as_str()))
+                .filter(|j| !j.state.is_terminal() && j.trip.bus_id.as_deref() == Some(view.id.as_str()))
                 .collect()
         });
         let seen = Seen {
-            worker,
+            bus,
             running,
-            now_ms: d.pool_now(),
-            limits: d.pool.as_ref().and_then(|p| p.workers.limits),
+            now_ms: d.fleet_now(),
+            limits: d.fleet.as_ref().and_then(|p| p.buses.limits),
         };
-        return depot_worker::render(buf, full, view, &seen, th);
+        return depot_bus::render(buf, full, view, &seen, th);
     }
     body.cuts.append(&mut bottom.cuts);
     body.cuts
 }
 
 const HELP: [&str; 14] = [
-    "Enter             open the selected job: output, artifacts, cancel, retry",
-    "Up/Down, j/k      move the selection or scroll the workers",
+    "Enter             open the selected passenger: output, parcels, cancel, retry",
+    "Up/Down, j/k      move the selection or scroll the buses",
     "PgUp/PgDn, g/G    a page, the first, the last",
-    "Tab               switch between workers and jobs",
-    "Enter on workers  the top worker's detail; a double click opens any worker's",
+    "Tab               switch between buses and passengers",
+    "Enter on buses  the top bus's detail; a double click opens any bus's",
     "Left/Right        choose a column heading",
     "s, or a click     sort by the chosen heading: descending, ascending, none (newest first)",
     "f                 show: all, waiting, running, settled",
-    "/                 filter jobs by any word in their row",
-    "r                 ask the pool again now",
-    "t                 the full text of the selected job's command, again to close",
-    "c                 clear the shell jobs that have ended",
+    "/                 filter passengers by any word in their row",
+    "r                 ask the fleet again now",
+    "t                 the full text of the selected passenger's command, again to close",
+    "c                 clear the shell passengers that have ended",
     "?                 this help",
-    "Esc or q          close the screen; jobs go on",
+    "Esc or q          close the screen; passengers go on",
 ];
 
-/// Eligible capacity, what is reserved of it, and how many jobs are in each stage.
+/// Eligible capacity, what is reserved of it, and how many passengers are in each stage.
 fn summary(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     let fg = Style::new().fg(th.fg);
-    let open: Vec<&WorkerInfo> = d
-        .workers()
+    let open: Vec<&BusInfo> = d
+        .buses()
         .iter()
         .filter(|w| w.eligible && w.availability == Availability::Ready)
         .collect();
     let total =
-        |f: fn(&WorkerInfo) -> u64| open.iter().map(|w| f(w)).fold(0u64, u64::saturating_add);
+        |f: fn(&BusInfo) -> u64| open.iter().map(|w| f(w)).fold(0u64, u64::saturating_add);
     let unknown = open.iter().filter(|w| w.reserved.is_none()).count();
     let mut reserved = format!(
         "reserved on them: {} cpu {}",
@@ -850,36 +850,36 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         reserved.push_str(&format!(" (+ {unknown} unknown)"));
     }
     let eligible = format!(
-        "eligible {} cpu {} on {} of {} workers",
+        "eligible {} cpu {} on {} of {} buses",
         format_cpu(total(|w| w.total.nano_cpus)),
         format_memory(total(|w| w.total.memory_bytes)),
         open.len(),
-        d.workers().len(),
+        d.buses().len(),
     );
     body.line(buf, &eligible, fg);
     body.line(buf, &reserved, fg);
-    if let Some(pool) = &d.pool {
-        if !pool.workers.degraded.is_empty() {
-            let said: Vec<String> = pool
-                .workers
+    if let Some(fleet) = &d.fleet {
+        if !fleet.buses.degraded.is_empty() {
+            let said: Vec<String> = fleet
+                .buses
                 .degraded
                 .iter()
                 .map(|n| format!("{} ({})", clean(&n.hostname, 40), clean(&n.why.join(", "), 80)))
                 .collect();
-            body.line(buf, &format!("POOL DEGRADED: {}", said.join("; ")), Style::new().fg(th.warn));
+            body.line(buf, &format!("FLEET DEGRADED: {}", said.join("; ")), Style::new().fg(th.warn));
         }
     }
-    let Some(pool) = &d.pool else { return };
-    let count = |show: Show| pool.jobs.iter().filter(|j| show.takes(j.state)).count();
+    let Some(fleet) = &d.fleet else { return };
+    let count = |show: Show| fleet.passengers.iter().filter(|j| show.takes(j.state)).count();
     body.line(
         buf,
         &format!(
-            "jobs: {} waiting, {} running, {} settled{}",
+            "passengers: {} waiting, {} running, {} settled{}",
             count(Show::Waiting),
             count(Show::Running),
             count(Show::Settled),
-            if pool.more {
-                " (older jobs not listed)"
+            if fleet.more {
+                " (older passengers not listed)"
             } else {
                 ""
             },
@@ -898,12 +898,12 @@ fn heading(buf: &mut Buffer, body: &mut Lines, focused: bool, text: &str, th: &T
     body.line(buf, &format!("{mark}{text}"), style);
 }
 
-fn workers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
+fn buses(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
-    let all = d.workers();
-    // The queue is what people watch: workers get a third of what is left, and scroll.
+    let all = d.buses();
+    // The queue is what people watch: buses get a third of what is left, and scroll.
     let room = usize::from(body.left.height / 3).max(2).min(all.len());
-    let first = d.worker_top.min(all.len() - room);
+    let first = d.bus_top.min(all.len() - room);
     let range = if room < all.len() {
         format!(" {}-{} of {}", first + 1, first + room, all.len())
     } else {
@@ -912,12 +912,12 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     heading(
         buf,
         body,
-        d.focus == Focus::Workers,
-        &format!("workers{range}"),
+        d.focus == Focus::Buses,
+        &format!("buses{range}"),
         th,
     );
     if all.is_empty() {
-        body.line(buf, "  no workers known", dim);
+        body.line(buf, "  no buses known", dim);
     }
     let wide = body.left.width >= 90;
     for w in &all[first..first + room] {
@@ -965,7 +965,7 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             ),
         };
         let row = body.next();
-        d.worker_rows.borrow_mut().push((row, w.id.clone()));
+        d.bus_rows.borrow_mut().push((row, w.id.clone()));
         if wide {
             let meter = |part: Option<u64>, whole| {
                 part.map_or_else(|| "[ unknown  ]".to_owned(), |p| bar(p, whole, 10))
@@ -1018,7 +1018,7 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     }
 }
 
-fn why_not(w: &WorkerInfo) -> String {
+fn why_not(w: &BusInfo) -> String {
     if w.eligible || w.ineligible_reasons.is_empty() {
         String::new()
     } else {
@@ -1026,7 +1026,7 @@ fn why_not(w: &WorkerInfo) -> String {
     }
 }
 
-fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
+fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
     let list = d.visible();
     let sorted = d.sort.map_or_else(
@@ -1043,7 +1043,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         },
     );
     let mut title = format!(
-        "jobs  sort: {sorted}  show: {}",
+        "passengers  sort: {sorted}  show: {}",
         format!("{:?}", d.show).to_lowercase()
     );
     if d.typing || !d.filter.is_empty() {
@@ -1053,19 +1053,19 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             if d.typing { "_" } else { "" }
         ));
     }
-    heading(buf, body, d.focus == Focus::Jobs, &title, th);
+    heading(buf, body, d.focus == Focus::Passengers, &title, th);
 
     let width = body.left.width;
-    let (dur_w, worker_w, res_w, state_w) = match width {
+    let (dur_w, bus_w, res_w, state_w) = match width {
         100.. => (6, 12, 12, 17),
         70.. => (6, 12, 0, 17),
         _ => (0, 7, 0, 15),
     };
     let widths = [
-        (Column::Job, 8),
+        (Column::Passenger, 8),
         (Column::State, state_w),
         (Column::Duration, dur_w),
-        (Column::Worker, worker_w),
+        (Column::Bus, bus_w),
         (Column::Resources, res_w),
         (Column::Command, 0),
     ];
@@ -1094,7 +1094,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         if d.sort.is_some_and(|(s, _)| s == *c) {
             styles[i + 1] = fg.add_modifier(Modifier::BOLD);
         }
-        if d.focus == Focus::Jobs && d.column == *c {
+        if d.focus == Focus::Passengers && d.column == *c {
             styles[i + 1] = styles[i + 1].add_modifier(Modifier::UNDERLINED);
         }
     }
@@ -1125,14 +1125,14 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     d.header_row.set(row.y);
     *d.header_cells.borrow_mut() = ranges;
 
-    // Two lines under the table are the selected job's.
+    // Two lines under the table are the selected passenger's.
     let room = usize::from(body.left.height.saturating_sub(3));
     let at = d.selected.and_then(|s| list.iter().position(|j| j.id == s));
     let first = at.map_or(0, |at| (at + 1).saturating_sub(room));
     if list.is_empty() {
-        body.line(buf, "  no jobs to show", dim);
+        body.line(buf, "  no passengers to show", dim);
     }
-    let now = d.pool_now();
+    let now = d.fleet_now();
     for (i, j) in list.iter().enumerate().skip(first).take(room) {
         let row = body.next();
         let selected = at == Some(i);
@@ -1146,7 +1146,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
                 s => format!("{}d{:02}h", s / 86_400, s % 86_400 / 3600),
             },
         );
-        let worker = d.worker_name(j);
+        let bus = d.bus_name(j);
         let r = &j.request.resources;
         let res = format!(
             "{} {}",
@@ -1168,7 +1168,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             body,
             buf,
             row,
-            [mark, &id, j.state.as_str(), &ran, &worker, &res, &command],
+            [mark, &id, j.state.as_str(), &ran, &bus, &res, &command],
             styles,
         );
         if let Some(last) = body.cuts.last_mut().filter(|c| c.text == command) {
@@ -1190,7 +1190,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         .saturating_sub(first)
         .min(room)
         .max(usize::from(list.is_empty()));
-    // Keep the selected job's lines at the bottom of the table.
+    // Keep the selected passenger's lines at the bottom of the table.
     for _ in used..room {
         body.next();
     }
@@ -1210,8 +1210,8 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
             "{} created {}, started {}, finished {}",
             short_id(j.id),
             since(Some(j.created_at_ms)),
-            since(j.attempt.started_at_ms),
-            since(j.attempt.finished_at_ms)
+            since(j.trip.started_at_ms),
+            since(j.trip.finished_at_ms)
         ),
         dim,
     );
@@ -1222,7 +1222,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
     body.line(buf, &format!("reason: {why}"), fg);
 }
 
-/// The I/O side of the screen. Dropping it stops the task; no job is touched.
+/// The I/O side of the screen. Dropping it stops the task; no passenger is touched.
 pub struct Link {
     pub updates: mpsc::Receiver<Update>,
     client: Arc<dyn DepotClient>,
@@ -1232,16 +1232,16 @@ pub struct Link {
 }
 
 impl Link {
-    /// Tells the task whether the screen is on: it only asks the pool while it is.
+    /// Tells the task whether the screen is on: it only asks the fleet while it is.
     pub fn set_open(&self, open: bool) {
         self.open
             .send_if_modified(|v| std::mem::replace(v, open) != open);
     }
 
     pub fn register(&self, entry: Entry) {
-        let job = entry.job;
+        let passenger = entry.passenger;
         let _ = self.registrations.try_send(Update::Registered(entry));
-        depot_jobs::follow(self.client.clone(), job, self.registrations.clone());
+        depot_passengers::follow(self.client.clone(), passenger, self.registrations.clone());
     }
 
     /// Never waits and never drops: what is sent is what a person's keys asked for.
@@ -1250,41 +1250,41 @@ impl Link {
     }
 }
 
-/// One look at the pool.
+/// One look at the fleet.
 pub async fn fetch(client: &dyn DepotClient) -> Result<DepotView, DepotError> {
     let query = ListQuery {
         limit: Some(MAX_LIST_LIMIT),
         ..ListQuery::default()
     };
     let page = client.list(&query).await?;
-    let workers = client.workers().await?;
+    let buses = client.buses().await?;
     Ok(DepotView {
-        jobs: page.jobs,
+        passengers: page.passengers,
         more: page.next_cursor.is_some(),
-        workers,
+        buses,
         observed_at_ms: page.observed_at_ms,
     })
 }
 
-/// Where the watched job's output has been read to.
+/// Where the watched passenger's output has been read to.
 struct Watched {
-    job: JobId,
+    passenger: TicketId,
     generation: u32,
-    attempt: Option<AttemptId>,
+    trip: Option<TripId>,
     cursor: u64,
 }
 
-/// One look at the watched job: its status, what its output added, its artifacts. The place in
+/// One look at the watched passenger: its status, what its output added, its parcels. The place in
 /// the output only moves when the look is handed back, so a failed call loses nothing.
-async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<JobView, DepotError> {
-    /// Pages read in one look; a faster job is caught up on over the next ones.
+async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<PassengerView, DepotError> {
+    /// Pages read in one look; a faster passenger is caught up on over the next ones.
     const PAGES: usize = 16;
-    let status = client.status(w.job).await?;
-    let restarted = w.attempt.is_some_and(|a| a != status.attempt.id);
+    let status = client.status(w.passenger).await?;
+    let restarted = w.trip.is_some_and(|a| a != status.trip.id);
     let mut cursor = if restarted { 0 } else { w.cursor };
     let (mut chunks, mut truncated, mut eof) = (Vec::new(), false, false);
     for _ in 0..PAGES {
-        let page = match client.logs(w.job, cursor, 64 * 1024).await {
+        let page = match client.logs(w.passenger, cursor, 64 * 1024).await {
             Ok(page) => page,
             Err(e) if chunks.is_empty() => return Err(e),
             Err(_) => break,
@@ -1298,16 +1298,16 @@ async fn look(client: &dyn DepotClient, w: &mut Watched) -> Result<JobView, Depo
             break;
         }
     }
-    let artifacts = client.artifacts(w.job).await.ok().map(|a| a.artifacts);
-    w.attempt = Some(status.attempt.id);
+    let parcels = client.parcels(w.passenger).await.ok().map(|a| a.parcels);
+    w.trip = Some(status.trip.id);
     w.cursor = cursor;
-    Ok(JobView {
+    Ok(PassengerView {
         status,
         restarted,
         chunks,
         truncated,
         eof,
-        artifacts,
+        parcels,
     })
 }
 
@@ -1319,24 +1319,24 @@ async fn act(
 ) -> Option<Update> {
     match effect {
         Effect::Close | Effect::Refresh => None,
-        Effect::Watch(job) => {
-            *watched = job.map(|(job, generation)| Watched {
-                job,
+        Effect::Watch(passenger) => {
+            *watched = passenger.map(|(passenger, generation)| Watched {
+                passenger,
                 generation,
-                attempt: None,
+                trip: None,
                 cursor: 0,
             });
             None
         }
-        Effect::Cancel(job) => {
-            let said = client.cancel(job).await;
-            let said = said.map(|r| format!("cancel asked, the job is {}", r.state.as_str()));
-            Some(Update::Acted(job, said))
+        Effect::Cancel(passenger) => {
+            let said = client.cancel(passenger).await;
+            let said = said.map(|r| format!("cancel asked, the passenger is {}", r.state.as_str()));
+            Some(Update::Acted(passenger, said))
         }
-        Effect::Retry(job, acknowledge) => {
-            let said = client.retry(job, acknowledge).await;
-            let said = said.map(|r| format!("retry accepted: attempt {}", r.attempt_number));
-            Some(Update::Acted(job, said))
+        Effect::Retry(passenger, acknowledge) => {
+            let said = client.retry(passenger, acknowledge).await;
+            let said = said.map(|r| format!("retry accepted: trip {}", r.trip_number));
+            Some(Update::Acted(passenger, said))
         }
     }
 }
@@ -1358,11 +1358,11 @@ pub fn spawn(client: Arc<dyn DepotClient>, every: Duration) -> Link {
             }
             let is_open = *open_rx.borrow_and_update();
             if is_open {
-                said.push(Update::Pool(fetch(&*client).await));
+                said.push(Update::Fleet(fetch(&*client).await));
                 if let Some(w) = &mut watched {
                     let result = look(&*client, w).await.map(Box::new);
-                    said.push(Update::Job {
-                        job: w.job,
+                    said.push(Update::Passenger {
+                        passenger: w.passenger,
                         generation: w.generation,
                         result,
                     });

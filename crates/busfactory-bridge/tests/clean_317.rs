@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use busfactory_bridge::controls::{workflows, Dirs};
+use busfactory_bridge::controls::{routes, Dirs};
 use busfactory_bridge::designer::Designer;
 use busfactory_bridge::Bridge;
 use busfactory_trace::{AttemptRef, EventIds, EventKind, Origin, TraceEvent, Visibility};
@@ -22,7 +22,7 @@ fn hostile(s: &str) -> String {
 /// One run in which every string a CLI could choose carries the characters of `BAD`.
 fn write_run(root: &Path) {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: hostile("org.test"),
@@ -47,21 +47,21 @@ fn write_run(root: &Path) {
         text.push_str(&format!("{}\n", serde_json::to_string(&e).unwrap()));
     };
     push(EventKind::AttemptStarted, &|_| {});
-    push(EventKind::AgentStarted, &|e| {
-        e.agent_id = Some(hostile("lead"));
+    push(EventKind::DriverStarted, &|e| {
+        e.driver_id = Some(hostile("lead"));
         e.data = json!({ "role": hostile("lead") });
     });
     push(EventKind::TaskDelegated, &|e| {
-        e.agent_id = Some(hostile("lead"));
+        e.driver_id = Some(hostile("lead"));
         e.native.tool_use_id = Some(hostile("toolu_A"));
     });
-    push(EventKind::AgentStarted, &|e| {
-        e.agent_id = Some(hostile("child"));
-        e.parent_agent_id = Some(hostile("lead"));
+    push(EventKind::DriverStarted, &|e| {
+        e.driver_id = Some(hostile("child"));
+        e.parent_driver_id = Some(hostile("lead"));
         e.parent_tool_use_id = Some(hostile("toolu_A"));
     });
     push(EventKind::ToolStarted, &|e| {
-        e.agent_id = Some(hostile("child"));
+        e.driver_id = Some(hostile("child"));
         e.native.tool_use_id = Some(hostile("toolu_R"));
         e.data = json!({ "tool": hostile("Read") });
     });
@@ -104,19 +104,19 @@ fn no_reply_carries_a_hidden_character_and_the_cleaned_ids_still_resolve_317() {
     let nodes = graph["reply"]["delta"]["nodes"].as_array().unwrap();
     let child = nodes
         .iter()
-        .find(|n| n["agent_id"].as_str().unwrap().starts_with("child"))
+        .find(|n| n["driver_id"].as_str().unwrap().starts_with("child"))
         .unwrap();
     // The webview sends back what it was given.
     let tools = ask(
         &mut bridge,
-        json!({ "cmd": "agent_tools", "run": "run-a", "attempt_id": child["attempt_id"],
-                "agent_id": child["agent_id"], "offset": 0 }),
+        json!({ "cmd": "driver_tools", "run": "run-a", "attempt_id": child["attempt_id"],
+                "driver_id": child["driver_id"], "offset": 0 }),
     );
     assert_eq!(tools["reply"]["total"], 1, "{tools}");
     let edge = ask(
         &mut bridge,
         json!({ "cmd": "edge", "run": "run-a", "attempt_id": child["attempt_id"],
-                "child": child["agent_id"] }),
+                "child": child["driver_id"] }),
     );
     assert_eq!(edge["status"], "ok", "{edge}");
 }
@@ -135,7 +135,7 @@ fn an_unknown_run_is_refused_without_naming_the_directory_317() {
 }
 
 #[test]
-fn a_workflow_file_name_cannot_carry_a_hidden_character_into_the_list_317() {
+fn a_route_file_name_cannot_carry_a_hidden_character_into_the_list_317() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let d = Dirs {
@@ -143,17 +143,17 @@ fn a_workflow_file_name_cannot_carry_a_hidden_character_into_the_list_317() {
         policy: root.join("config/extension-policy.toml"),
         config: root.join("config"),
         project: root.join("project"),
-        runs: root.join("state/workflow-runs"),
+        runs: root.join("state/route-runs"),
         worktrees: root.join("cache/worktrees"),
     };
-    let flows = d.project.join(".busfactory/workflows");
+    let flows = d.project.join(".busfactory/routes");
     fs::create_dir_all(&flows).unwrap();
     fs::write(
         flows.join(format!("{}.toml", hostile("ship"))),
         "not toml [",
     )
     .unwrap();
-    let found = workflows(&d, None);
+    let found = routes(&d, None);
     assert_eq!(found.len(), 1);
     let mut left = Vec::new();
     dirty(&serde_json::to_value(&found).unwrap(), &mut left);
@@ -170,11 +170,11 @@ fn the_timeline_replies_are_clean_and_their_ids_still_filter_317() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|n| n["agent_id"].as_str().unwrap().starts_with("child"))
+        .find(|n| n["driver_id"].as_str().unwrap().starts_with("child"))
         .unwrap()
         .clone();
-    let (attempt, agent) = (child["attempt_id"].clone(), child["agent_id"].clone());
-    let key = format!("{}/{}", attempt.as_str().unwrap(), agent.as_str().unwrap());
+    let (attempt, driver) = (child["attempt_id"].clone(), child["driver_id"].clone());
+    let key = format!("{}/{}", attempt.as_str().unwrap(), driver.as_str().unwrap());
     let spans = ask(
         &mut bridge,
         json!({ "cmd": "spans", "run": "run-a", "collapsed": [key], "offset": 0, "reveal": key }),
@@ -182,17 +182,17 @@ fn the_timeline_replies_are_clean_and_their_ids_still_filter_317() {
     let rows = spans["reply"]["spans"].as_array().unwrap();
     assert!(
         rows.iter().any(|s| s["collapsed"] == true),
-        "the cleaned key folds its agent: {spans}"
+        "the cleaned key folds its driver: {spans}"
     );
     assert!(spans["reply"]["reveal"].is_u64(), "{spans}");
     let metrics = ask(
         &mut bridge,
-        json!({ "cmd": "metrics", "run": "run-a", "attempt_id": attempt, "agent_id": agent }),
+        json!({ "cmd": "metrics", "run": "run-a", "attempt_id": attempt, "driver_id": driver }),
     );
     assert_eq!(metrics["reply"]["metrics"]["tools"], 1, "{metrics}");
-    let filter = |agent_id: Value, tool_use_id: Value| {
+    let filter = |driver_id: Value, tool_use_id: Value| {
         json!({ "cmd": "rows", "run": "run-a", "filter": {
-            "attempt_id": null, "agent_id": agent_id, "tool_use_id": tool_use_id, "kind": null,
+            "attempt_id": null, "driver_id": driver_id, "tool_use_id": tool_use_id, "kind": null,
             "level": null, "failures": false, "search": "" } })
     };
     let all = ask(&mut bridge, filter(Value::Null, Value::Null));
@@ -203,10 +203,10 @@ fn the_timeline_replies_are_clean_and_their_ids_still_filter_317() {
         .find(|r| r["event"]["kind"] == "tool_started")
         .unwrap()["event"]["tool_use_id"]
         .clone();
-    let mine = ask(&mut bridge, filter(agent.clone(), Value::Null));
+    let mine = ask(&mut bridge, filter(driver.clone(), Value::Null));
     assert_eq!(mine["reply"]["matched"], 2, "{mine}");
-    // With the attempt set too, the rows come from the agent's own index, keyed by the raw id.
-    let mut indexed = filter(agent, Value::Null);
+    // With the attempt set too, the rows come from the driver's own index, keyed by the raw id.
+    let mut indexed = filter(driver, Value::Null);
     indexed["filter"]["attempt_id"] = attempt;
     let indexed = ask(&mut bridge, indexed);
     assert_eq!(indexed["reply"]["matched"], 2, "{indexed}");
@@ -221,11 +221,11 @@ fn what_the_designer_shows_is_clean_and_names_no_directory_317() {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join(hostile("demo"));
     let config = tmp.path().join("config");
-    let flows = project.join(".busfactory/workflows");
+    let flows = project.join(".busfactory/routes");
     fs::create_dir_all(&flows).unwrap();
-    fs::create_dir_all(config.join("agents")).unwrap();
+    fs::create_dir_all(config.join("drivers")).unwrap();
     fs::write(
-        config.join("agents/helper.md"),
+        config.join("drivers/helper.md"),
         format!(
             "---\nname: helper\ndescription: {}\n---\nHelp.\n",
             hostile("helps")
@@ -235,7 +235,7 @@ fn what_the_designer_shows_is_clean_and_names_no_directory_317() {
     fs::write(
         flows.join("fix.toml"),
         format!(
-            "name = \"fix\"\ndescription = \"{}\"\n[[step]]\nagent = \"general\"\nprompt = \"{{{{input}}}}\"\ngate = \"{}\"\n",
+            "name = \"fix\"\ndescription = \"{}\"\n[[stop]]\nagent = \"general\"\nprompt = \"{{{{input}}}}\"\ngate = \"{}\"\n",
             hostile("Fix it"),
             hostile("make check")
         ),
@@ -257,11 +257,11 @@ fn what_the_designer_shows_is_clean_and_names_no_directory_317() {
 
     let list = send(json!({ "op": "list" }));
     assert_eq!(
-        list["reply"]["workflows"].as_array().unwrap().len(),
+        list["reply"]["routes"].as_array().unwrap().len(),
         2,
         "{list}"
     );
-    assert!(list["reply"]["agents"]
+    assert!(list["reply"]["drivers"]
         .as_array()
         .unwrap()
         .iter()
@@ -289,21 +289,21 @@ fn what_the_designer_shows_is_clean_and_names_no_directory_317() {
 }
 
 /// Replay, compare and diagnostics read two more files of a run, `run-manifest.json` and
-/// `evaluation.json`, and word tool and agent names into their own sentences (#314, #315).
+/// `evaluation.json`, and word tool and driver names into their own sentences (#314, #315).
 #[test]
 fn replay_compare_and_diagnostics_replies_are_clean_317() {
     let tmp = tempfile::tempdir().unwrap();
     write_run(tmp.path());
     let dir = tmp.path().join("run-a");
     let mut events: String = fs::read_to_string(dir.join("events.jsonl")).unwrap();
-    // Enough failed calls of one hostile tool by one hostile agent for a suggestion to name both.
+    // Enough failed calls of one hostile tool by one hostile driver for a suggestion to name both.
     let last: TraceEvent = serde_json::from_str(events.lines().last().unwrap()).unwrap();
     for n in 1..=3u128 {
         let mut e = last.clone();
         e.event_id = Uuid::from_u128(last.event_id.as_u128() + (n << 64));
         e.position = last.position + n as u64;
         e.kind = EventKind::ToolFailed;
-        e.agent_id = Some(hostile("child"));
+        e.driver_id = Some(hostile("child"));
         e.native.tool_use_id = Some(hostile(&format!("toolu_F{n}")));
         e.data = json!({ "tool": hostile("Grep") });
         events.push_str(&format!("{}\n", serde_json::to_string(&e).unwrap()));
@@ -315,7 +315,7 @@ fn replay_compare_and_diagnostics_replies_are_clean_317() {
         json!({
             "manifest_version": 2,
             "execution": { "rerun_of": fact("run-0") },
-            "workflow": { "name": fact("ship"), "revision": { "unknown": hostile("why") },
+            "route": { "name": fact("ship"), "revision": { "unknown": hostile("why") },
                           "plan_hash": { "not_applicable": hostile("none") } },
             "busfactory": { "version": fact("0.3.0") },
             "runtimes": [{ "id": hostile("codex"), "version": fact("1"),
@@ -329,7 +329,7 @@ fn replay_compare_and_diagnostics_replies_are_clean_317() {
     .unwrap();
     let result = json!({
         "result_version": 1, "suite": hostile("s"), "suite_version": 1, "case_id": hostile("c1"),
-        "variant": hostile("v"), "workflow_run_ids": [Uuid::from_u128(1)],
+        "variant": hostile("v"), "journey_ids": [Uuid::from_u128(1)],
         "context": { "repository_revision": hostile("abc"), "extension_version": hostile("1"),
                      "cli_version": hostile("2"), "concurrent_runs": 1, "cache_note": null },
         "assessor": { "type": "deterministic", "tool": "t", "version": "1" },

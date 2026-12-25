@@ -30,16 +30,16 @@ main() {
 
   [ "${DEPOT_LAB_KEEP:-}" = 1 ] || trap cleanup EXIT
   ./up.sh
-  local image; image=$(cat "$JOB_IMAGE_FILE")
-  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$NODE_A" \
+  local image; image=$(cat "$PASSENGER_IMAGE_FILE")
+  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$BUS_A" \
       --memory 256m --memory-swap 256m --cpus 0.5 -v "$BIN_VOLUME:/out:ro" \
       -e DOCKER_HOST=tcp://127.0.0.1:2375 -e DEPOT_LAB_IMAGE="$image" -e DEPOT_LAB_PAUSE_B=1 \
       "$RUST_IMAGE" timeout 1500 /out/swarm_lab_413 --ignored --test-threads=1 --nocapture ${DEPOT_LAB_FILTER:-} 2>&1 \
     | while IFS= read -r line; do
         printf '%s\n' "$line"
         case $line in
-          *DEPOT-PAUSE-B*) say "pausing $NODE_B"; dk pause "$NODE_B" >/dev/null ;;
-          *DEPOT-UNPAUSE-B*) say "unpausing $NODE_B"; dk unpause "$NODE_B" >/dev/null ;;
+          *DEPOT-PAUSE-B*) say "pausing $BUS_B"; dk pause "$BUS_B" >/dev/null ;;
+          *DEPOT-UNPAUSE-B*) say "unpausing $BUS_B"; dk unpause "$BUS_B" >/dev/null ;;
         esac
       done
 }

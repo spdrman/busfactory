@@ -1,11 +1,11 @@
-{"account":"fake","agent":"guarded","model":"fake-small","msg":"RunStarted","parent":null,"role":"worker","run":"01M769A5FADXX6F7Q8A3WWR0G1"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"ls"}],"msg":"Stream","run":"01M769A5FADXX6F7Q8A3WWR0G1"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\".\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","run":"01M769A5FADXX6F7Q8A3WWR0G1"}
-{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","run":"01M769A5FADXX6F7Q8A3WWR0G1"}
-{"msg":"UsageUpdate","run":"01M769A5FADXX6F7Q8A3WWR0G1","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"event":"PreToolUse","exit_code":2,"message":"listing is off limits","msg":"HookFired","run":"01M769A5FADXX6F7Q8A3WWR0G1"}
-{"call":"00000000000000000000000001","input":{"path":"."},"msg":"ToolCallRequested","name":"ls","needs_permission":false,"run":"01M769A5FADXX6F7Q8A3WWR0G1"}
-{"call":"00000000000000000000000001","content_len":43,"is_error":true,"ms":0,"msg":"ToolCallFinished","run":"01M769A5FADXX6F7Q8A3WWR0G1"}
-{"chunks":[{"k":"text","v":"The listing is off limits, so I read the readme instead."},{"k":"done","v":"EndTurn"}],"msg":"Stream","run":"01M769A5FADXX6F7Q8A3WWR0G1"}
-{"msg":"UsageUpdate","run":"01M769A5FADXX6F7Q8A3WWR0G1","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"msg":"RunFinished","result":{"agent":"guarded","duration":{"nanos":18850806,"secs":0},"error":null,"run_id":"01M769A5FADXX6F7Q8A3WWR0G1","status":"Completed","summary":"","summary_file":null,"summary_len":56,"turns":2,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"run":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"account":"fake","driver":"guarded","model":"fake-small","msg":"ShiftStarted","parent":null,"role":"driver","shift":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"ls"}],"msg":"Stream","shift":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\".\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"msg":"UsageUpdate","shift":"01M769A5FADXX6F7Q8A3WWR0G1","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"event":"PreToolUse","exit_code":2,"message":"listing is off limits","msg":"HookFired","shift":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"call":"00000000000000000000000001","input":{"path":"."},"msg":"ToolCallRequested","name":"ls","needs_permission":false,"shift":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"call":"00000000000000000000000001","content_len":43,"is_error":true,"ms":0,"msg":"ToolCallFinished","shift":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"chunks":[{"k":"text","v":"The listing is off limits, so I read the readme instead."},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A5FADXX6F7Q8A3WWR0G1"}
+{"msg":"UsageUpdate","shift":"01M769A5FADXX6F7Q8A3WWR0G1","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"msg":"ShiftFinished","result":{"driver":"guarded","duration":{"nanos":18850806,"secs":0},"error":null,"shift_id":"01M769A5FADXX6F7Q8A3WWR0G1","status":"Completed","summary":"","summary_file":null,"summary_len":56,"turns":2,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"shift":"01M769A5FADXX6F7Q8A3WWR0G1"}

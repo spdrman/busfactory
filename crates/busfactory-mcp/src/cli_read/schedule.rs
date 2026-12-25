@@ -1,4 +1,4 @@
-//! `schedule print`: the crontab line, launchd plist and systemd units of each `[[schedule]]`. It
+//! `timetable print`: the crontab line, launchd plist and systemd units of each `[[timetable]]`. It
 //! installs nothing, starts nothing and writes no file.
 
 use busfactory_core::config::{argv, crontab, env, launchd, systemd};
@@ -11,17 +11,17 @@ use crate::Server;
 
 pub(super) fn tools() -> Vec<Tool> {
     vec![tool(
-        "schedule_print",
-        "Renders one `[[schedule]]` (or every one) as a crontab line, a launchd plist and systemd units. Nothing is installed or written. `bin` is the absolute path of the busfactory binary the scheduler starts (this one by default).",
+        "timetable_print",
+        "Renders one `[[timetable]]` (or every one) as a crontab line, a launchd plist and systemd units. Nothing is installed or written. `bin` is the absolute path of the busfactory binary the scheduler starts (this one by default).",
         json!({ "name": { "type": "string" }, "bin": { "type": "string" } }),
         &[],
-        json!({ "schedules": { "type": "array", "items": { "type": "object" } } }),
-        &["schedules"],
+        json!({ "timetables": { "type": "array", "items": { "type": "object" } } }),
+        &["timetables"],
     )]
 }
 
 pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
-    if name != "schedule_print" {
+    if name != "timetable_print" {
         return None;
     }
     Some(take(args, name, &["name", "bin"]).map(|map| {
@@ -42,12 +42,12 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         let wanted = map.get("name").and_then(Value::as_str);
         let picked: Vec<_> = loaded
             .config
-            .schedules
+            .timetables
             .iter()
             .filter(|s| wanted.is_none_or(|n| n == s.name))
             .collect();
         if let (Some(n), true) = (wanted, picked.is_empty()) {
-            return failed(server, &format!("no [[schedule]] named {n}"));
+            return failed(server, &format!("no [[timetable]] named {n}"));
         }
         let mut rows = Vec::new();
         for s in picked {
@@ -64,8 +64,8 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
             }));
         }
         server.data_result(
-            "the rendered schedules, nothing installed",
-            json!({ "schedules": rows }),
+            "the rendered timetables, nothing installed",
+            json!({ "timetables": rows }),
         )
     }))
 }

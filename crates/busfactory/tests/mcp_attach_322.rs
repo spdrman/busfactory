@@ -1,6 +1,6 @@
-//! #322 (Phase 1 spike) end to end: the real `busfactory mcp` binary over stdio, a fake attached agent
+//! #322 (Phase 1 spike) end to end: the real `busfactory mcp` binary over stdio, a fake attached driver
 //! (the test's MCP client), the session's real control endpoint, and behind it the terminal
-//! loop's own handler (`busfactory_tui::remote::handle`) over a real graph. One workflow step goes
+//! loop's own handler (`busfactory_tui::remote::handle`) over a real graph. One route stop goes
 //! out to the attached session and its result comes back; the user's side is typed lines.
 
 mod common;
@@ -64,17 +64,17 @@ fn start(run: &Path, id: &str) -> (Endpoint, Loop) {
         app.keys.extend(keys);
         let mut ui = Ui::new(Theme::recording());
         ui.attach = Attachments::new(true, true);
-        let mut step = |app: &mut App<MiniGraph>, m| app.step(m);
+        let mut stop = |app: &mut App<MiniGraph>, m| app.stop(m);
         rt.block_on(async {
             while stopped.try_recv().is_err() {
                 tokio::select! {
                     Some(event) = rx.recv() => {
-                        busfactory_tui::remote::handle(&mut app, &mut ui, event, false, &mut step).unwrap();
+                        busfactory_tui::remote::handle(&mut app, &mut ui, event, false, &mut stop).unwrap();
                     }
                     () = tokio::time::sleep(Duration::from_millis(10)) => {}
                 }
                 while let Ok(line) = typed.try_recv() {
-                    let out = busfactory_tui::remote::keyboard(&line, &mut app, &mut ui, Instant::now(), &mut step);
+                    let out = busfactory_tui::remote::keyboard(&line, &mut app, &mut ui, Instant::now(), &mut stop);
                     notes2.lock().unwrap().push(out.expect("an /attach line"));
                 }
                 *log2.lock().unwrap() = app
@@ -97,7 +97,7 @@ fn start(run: &Path, id: &str) -> (Endpoint, Loop) {
     )
 }
 
-fn agent(home: &Path, run: &Path, p: Protocol) -> McpClient {
+fn driver(home: &Path, run: &Path, p: Protocol) -> McpClient {
     let mut cmd = mcp_command(
         home,
         &[
@@ -147,36 +147,36 @@ fn typed(l: &Loop, line: &str) -> Result<String, String> {
 }
 
 #[test]
-fn one_step_goes_out_to_the_attached_session_and_a_result_comes_back() {
+fn one_stop_goes_out_to_the_attached_session_and_a_result_comes_back() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
         let run = short_run();
         let (_ep, l) = start(run.path(), "01JCATT0000000000000000000");
-        let mut c = agent(home.path(), run.path(), p);
+        let mut c = driver(home.path(), run.path(), p);
 
-        // The agent attaches; nothing is attached until the user types the code it was shown.
+        // The driver attaches; nothing is attached until the user types the code it was shown.
         let a = c
             .call("busfactory_attach", json!({"label": "reviewer"}))
             .expect("busfactory_attach");
         assert_ne!(a["isError"], true, "{p:?}: {a}");
         assert!(
             a["structuredContent"].get("code").is_none(),
-            "the agent is not given the code: {a}"
+            "the driver is not given the code: {a}"
         );
         let code = screen_code(&l);
-        let early = typed(&l, "/attach step too early").unwrap_err();
+        let early = typed(&l, "/attach stop too early").unwrap_err();
         assert!(early.contains("no attached session"), "{early}");
         typed(&l, &format!("/attach accept {code}")).unwrap();
 
-        // The user queues one step; the agent pulls it, wrapped as data, and carries it out.
-        let said = typed(&l, "/attach step review the diff and name two risks").unwrap();
+        // The user queues one stop; the driver pulls it, wrapped as data, and carries it out.
+        let said = typed(&l, "/attach stop review the diff and name two risks").unwrap();
         let token = said
             .split_whitespace()
             .find(|w| w.starts_with("st-"))
             .expect("a token")
             .trim_end_matches([',', '.'])
             .to_owned();
-        let pulled = c.call("next_step", json!({})).expect("next_step");
+        let pulled = c.call("next_stop", json!({})).expect("next_stop");
         assert_ne!(pulled["isError"], true, "{p:?}: {pulled}");
         let shown = pulled.to_string();
         assert!(
@@ -184,12 +184,12 @@ fn one_step_goes_out_to_the_attached_session_and_a_result_comes_back() {
             "{shown}"
         );
         assert_eq!(
-            pulled["structuredContent"]["step"]["token"],
+            pulled["structuredContent"]["stop"]["token"],
             token.as_str(),
             "{shown}"
         );
 
-        // While it holds the step, the same agent cannot start more work through busfactory.
+        // While it holds the stop, the same driver cannot start more work through busfactory.
         let loopy = c
             .call("session_send", json!({"text": "start something"}))
             .expect("an isError");
@@ -198,10 +198,10 @@ fn one_step_goes_out_to_the_attached_session_and_a_result_comes_back() {
 
         let done = c
             .call(
-                "step_result",
+                "stop_result",
                 json!({"token": token, "status": "done", "summary": "two risks: a, b"}),
             )
-            .expect("step_result");
+            .expect("stop_result");
         assert_ne!(done["isError"], true, "{p:?}: {done}");
         assert_eq!(
             done["structuredContent"]["evidence"]["summary"]["visibility"], "inferred",
@@ -215,10 +215,10 @@ fn one_step_goes_out_to_the_attached_session_and_a_result_comes_back() {
                 .any(|t| t.contains("two risks"))
         });
 
-        // A used token is refused, and the agent is free to be driven again.
+        // A used token is refused, and the driver is free to be driven again.
         let again = c
             .call(
-                "step_result",
+                "stop_result",
                 json!({"token": token, "status": "done", "summary": "x"}),
             )
             .expect("isError");
@@ -236,22 +236,22 @@ fn one_step_goes_out_to_the_attached_session_and_a_result_comes_back() {
 }
 
 #[test]
-fn a_declined_step_and_a_vanished_agent_are_results_not_hangs() {
+fn a_declined_stop_and_a_vanished_driver_are_results_not_hangs() {
     let home = xdg_temp();
     let run = short_run();
     let (_ep, l) = start(run.path(), "01JCATT0000000000000000001");
-    let mut c = agent(home.path(), run.path(), Protocol::V2026_07_28);
+    let mut c = driver(home.path(), run.path(), Protocol::V2026_07_28);
     c.call("busfactory_attach", json!({})).unwrap();
     let code = screen_code(&l);
     typed(&l, &format!("/attach accept {code}")).unwrap();
-    typed(&l, "/attach step first").unwrap();
-    let pulled = c.call("next_step", json!({})).unwrap();
-    let token = pulled["structuredContent"]["step"]["token"]
+    typed(&l, "/attach stop first").unwrap();
+    let pulled = c.call("next_stop", json!({})).unwrap();
+    let token = pulled["structuredContent"]["stop"]["token"]
         .as_str()
         .unwrap()
         .to_owned();
     c.call(
-        "step_result",
+        "stop_result",
         json!({"token": token, "status": "declined", "summary": "not my repo"}),
     )
     .unwrap();
@@ -262,9 +262,9 @@ fn a_declined_step_and_a_vanished_agent_are_results_not_hangs() {
             .iter()
             .any(|t| t.contains("declined") && t.contains("not my repo"))
     });
-    // The next step goes out, the agent goes away holding it.
-    typed(&l, "/attach step second").unwrap();
-    c.call("next_step", json!({})).unwrap();
+    // The next stop goes out, the driver goes away holding it.
+    typed(&l, "/attach stop second").unwrap();
+    c.call("next_stop", json!({})).unwrap();
     c.finish();
     wait_for("unavailable", || {
         l.log
@@ -276,15 +276,15 @@ fn a_declined_step_and_a_vanished_agent_are_results_not_hangs() {
 }
 
 #[test]
-fn the_agent_presents_a_plan_after_the_keyboard_allows_the_first_one() {
+fn the_driver_presents_a_plan_after_the_keyboard_allows_the_first_one() {
     let home = xdg_temp();
     let run = short_run();
     let (_ep, l) = start(run.path(), "01JCATT0000000000000000002");
-    let mut c = agent(home.path(), run.path(), Protocol::V2026_07_28);
+    let mut c = driver(home.path(), run.path(), Protocol::V2026_07_28);
     let p = c
         .call(
             "session_present",
-            json!({"title": "plan", "message": "one step"}),
+            json!({"title": "plan", "message": "one stop"}),
         )
         .unwrap();
     assert_eq!(p["structuredContent"]["status"], "pending", "{p}");
@@ -335,7 +335,7 @@ fn hook(input: &str, marker: Option<&Path>) -> String {
 }
 
 #[test]
-fn the_stop_hook_example_asks_for_the_next_step_only_when_the_user_switched_it_on() {
+fn the_stop_hook_example_asks_for_the_next_stop_only_when_the_user_switched_it_on() {
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("attached");
     // Off until the user creates the marker.
@@ -360,7 +360,7 @@ fn the_stop_hook_example_asks_for_the_next_step_only_when_the_user_switched_it_o
     );
     let v: Value = serde_json::from_str(&out).expect("one JSON object");
     assert_eq!(v["decision"], "block", "{out}");
-    assert!(v["reason"].as_str().unwrap().contains("next_step"), "{out}");
+    assert!(v["reason"].as_str().unwrap().contains("next_stop"), "{out}");
     // A turn that is already a continuation of this hook ends: the loop is bounded.
     assert_eq!(
         hook(

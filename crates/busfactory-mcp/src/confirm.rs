@@ -1,6 +1,6 @@
 //! The server's own question before a write or a run (E12, #107). When a client declared
-//! `elicitation` (form mode), `workflow_create`, `workflow_update`, `workflow_run` and `agent_run` ask the
-//! user to retype the workflow name (and, for a run, to accept a cost under the process cap)
+//! `elicitation` (form mode), `route_create`, `route_update`, `route_run` and `driver_run` ask the
+//! user to retype the route name (and, for a run, to accept a cost under the process cap)
 //! before anything is written or started. A client without the capability, and
 //! `--confirm never`, keep the epic's behaviour: the flags are the only gate.
 //!
@@ -14,7 +14,7 @@
 //!   its associated data to the tool, the exact arguments and the client's `clientInfo`, good for
 //!   ten minutes and for one use.
 //!
-//! The form never carries a credential or anything shaped like one: `name` is a workflow name the
+//! The form never carries a credential or anything shaped like one: `name` is a route name the
 //! tool would have to accept anyway, and `max_cost_usd` is a number.
 
 use std::collections::{BTreeMap, HashMap};
@@ -34,19 +34,19 @@ use crate::Server;
 
 /// The tools that change the disk or spend money, the ones the epic puts a human in front of.
 const GATED: [&str; 6] = [
-    "workflow_create",
-    "workflow_update",
-    "workflow_run",
-    "workflow_resume",
-    "attached_workflow_run",
-    "agent_run",
+    "route_create",
+    "route_update",
+    "route_run",
+    "journey_resume",
+    "attached_route_run",
+    "driver_run",
 ];
 
 /// The live-session tools that change the session (#274): the same question, with the session's
-/// short id to retype in place of a workflow name.
+/// short id to retype in place of a route name.
 const SESSION_GATED: [&str; 6] = [
-    "attached_workflow_resume",
-    "attached_workflow_cancel",
+    "attached_journey_resume",
+    "attached_journey_cancel",
     "session_send",
     "session_command",
     "session_cancel",
@@ -71,7 +71,7 @@ Nothing was written or started. Call the tool again to be asked again.";
 pub struct ConfirmConfig {
     /// `--confirm elicit` (the default) is true, `--confirm never` is false.
     pub elicit: bool,
-    /// The cap a `workflow_run` or `agent_run` confirmation may accept. `None` leaves the field out.
+    /// The cap a `route_run` or `driver_run` confirmation may accept. `None` leaves the field out.
     pub run_cap_usd: Option<f64>,
     /// How long a `2026-07-28` `requestState` is good for.
     pub ttl: Duration,
@@ -143,7 +143,7 @@ impl Server {
     /// confirmation is off, the tool is not one of the three, or it has no `name` to retype (the
     /// tool will refuse that call on its own).
     ///
-    /// `name` is a string of exactly the workflow's length. rmcp's form schema has no `pattern`
+    /// `name` is a string of exactly the route's length. rmcp's form schema has no `pattern`
     /// keyword, so the exact text is enforced here on the answer; the length bounds only stop a
     /// form that cannot match.
     pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
@@ -166,12 +166,12 @@ impl Server {
             false if crate::cmd::changes(tool) => {
                 ("Name", "Type the name shown above again to confirm.")
             }
-            false if tool == "agent_run" => {
-                ("Agent name", "Type the name of the agent again to confirm.")
+            false if tool == "driver_run" => {
+                ("Driver name", "Type the name of the driver again to confirm.")
             }
             false => (
-                "Workflow name",
-                "Type the name of the workflow again to confirm.",
+                "Route name",
+                "Type the name of the route again to confirm.",
             ),
         };
         let mut properties = json!({
@@ -188,7 +188,7 @@ impl Server {
             .confirm
             .config
             .run_cap_usd
-            .filter(|_| matches!(tool, "workflow_run" | "workflow_resume" | "agent_run"));
+            .filter(|_| matches!(tool, "route_run" | "journey_resume" | "driver_run"));
         if let Some(cap) = cap {
             properties["max_cost_usd"] = json!({
                 "type": "number",
@@ -214,21 +214,21 @@ impl Server {
             "session_permission" => format!(
                 "Confirm: answer a permission prompt of the live busfactory session {name}."
             ),
-            "attached_workflow_resume" => format!(
-                "Confirm: carry on an attached workflow run in the live busfactory session {name}."
+            "attached_journey_resume" => format!(
+                "Confirm: carry on an attached route run in the live busfactory session {name}."
             ),
-            "attached_workflow_cancel" => format!(
-                "Confirm: cancel an attached workflow run in the live busfactory session {name}."
+            "attached_journey_cancel" => format!(
+                "Confirm: cancel an attached route run in the live busfactory session {name}."
             ),
-            "attached_workflow_run" => {
-                format!("Confirm: start the workflow {name} on your attached session.")
+            "attached_route_run" => {
+                format!("Confirm: start the route {name} on your attached session.")
             }
-            "workflow_run" => format!("Confirm: start a run of the workflow {name}."),
-            "workflow_resume" => format!("Confirm: carry on a run of the workflow {name}."),
-            "agent_run" => format!("Confirm: start a run of the agent {name}."),
+            "route_run" => format!("Confirm: start a journey of the route {name}."),
+            "journey_resume" => format!("Confirm: carry on a journey of the route {name}."),
+            "driver_run" => format!("Confirm: start a run of the driver {name}."),
             t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
-            "workflow_update" => format!("Confirm: overwrite the workflow {name}."),
-            _ => format!("Confirm: create the workflow {name}."),
+            "route_update" => format!("Confirm: overwrite the route {name}."),
+            _ => format!("Confirm: create the route {name}."),
         };
         Some(ElicitRequestParams::FormElicitationParams {
             meta: None,
@@ -237,7 +237,7 @@ impl Server {
         })
     }
 
-    /// What the form asks the user to retype: the workflow's name, or the last eight characters
+    /// What the form asks the user to retype: the route's name, or the last eight characters
     /// (the random part) of the live session's id.
     fn confirmation_target(&self, tool: &str, args: &Value) -> Option<String> {
         if SESSION_GATED.contains(&tool) {
@@ -251,11 +251,11 @@ impl Server {
                     .collect(),
             );
         }
-        if tool == "workflow_resume" {
-            // The run names no workflow in its arguments: the one its journal was planned from.
-            let id = args.get("run_id")?.as_str()?.parse().ok()?;
+        if tool == "journey_resume" {
+            // The run names no route in its arguments: the one its journal was planned from.
+            let id = args.get("shift_id")?.as_str()?.parse().ok()?;
             let plan = self.runs.as_ref()?.plan_of(id)?;
-            return plan["workflow"]["name"]
+            return plan["route"]["name"]
                 .as_str()
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned);
@@ -293,15 +293,15 @@ impl Server {
             return Err(match SESSION_GATED.contains(&tool) {
                 true => "the id typed in the confirmation is not the session's, so nothing was sent".into(),
                 false if crate::cmd::changes(tool) => "the name typed in the confirmation is not the one asked for, so nothing was started".into(),
-                false if tool == "agent_run" => "the name typed in the confirmation is not the agent's name, so nothing was started".into(),
-                false => "the name typed in the confirmation is not the workflow's name, so nothing was written or started".into(),
+                false if tool == "driver_run" => "the name typed in the confirmation is not the driver's name, so nothing was started".into(),
+                false => "the name typed in the confirmation is not the route's name, so nothing was written or started".into(),
             });
         }
         if let Some(cap) = self
             .confirm
             .config
             .run_cap_usd
-            .filter(|_| matches!(tool, "workflow_run" | "workflow_resume" | "agent_run"))
+            .filter(|_| matches!(tool, "route_run" | "journey_resume" | "driver_run"))
         {
             let cost = content
                 .and_then(|c| c.get("max_cost_usd"))
@@ -373,7 +373,7 @@ impl Server {
         self.confirmation_check(tool, args, &answer)
     }
 
-    /// The step `call_tool` runs before `call`: `None` lets the call go on, `Some(response)` is
+    /// The stop `call_tool` runs before `call`: `None` lets the call go on, `Some(response)` is
     /// the whole answer (`input_required`, or an `isError` result that says why).
     ///
     /// A client that did not declare `elicitation` is never asked, and neither is a call to a

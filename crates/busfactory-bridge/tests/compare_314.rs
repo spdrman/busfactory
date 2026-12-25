@@ -16,7 +16,7 @@ use uuid::Uuid;
 /// Writes a run: a lead, its tool calls (the last one failing), and a usage report when `cost`.
 fn write_run(root: &Path, name: &str, tools: usize, cost: Option<f64>) -> Vec<TraceEvent> {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -25,7 +25,7 @@ fn write_run(root: &Path, name: &str, tools: usize, cost: Option<f64>) -> Vec<Tr
     let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
     let mut plan: Vec<(EventKind, Option<String>, Value)> = vec![
         (EventKind::AttemptStarted, None, json!({})),
-        (EventKind::AgentStarted, None, json!({ "role": "lead" })),
+        (EventKind::DriverStarted, None, json!({ "role": "lead" })),
     ];
     for i in 0..tools {
         let id = Some(format!("t{i}"));
@@ -71,7 +71,7 @@ fn write_run(root: &Path, name: &str, tools: usize, cost: Option<f64>) -> Vec<Tr
                 "test/1",
             );
             e.position = i as u64 + 1;
-            e.agent_id = Some("lead".into());
+            e.driver_id = Some("lead".into());
             e.native.tool_use_id = tool;
             e.data = data;
             e
@@ -177,7 +177,7 @@ fn a_missing_number_is_not_a_zero_314() {
             .text,
         "+5000"
     );
-    assert!(find(&c, "Provenance", "workflow_version").a.missing);
+    assert!(find(&c, "Provenance", "route_version").a.missing);
     assert!(find(&c, "Environment", "model").a.missing);
     assert!(
         c.verdict.starts_with("comparability unknown"),
@@ -224,7 +224,7 @@ fn a_replayed_cursor_matches_the_recorded_projection_and_writes_nothing_314() {
         let r = replay(&mut bridge, "a", Some(cursor as u32));
         let p = project(&events[..cursor]);
         assert_eq!((r.cursor, r.total), (cursor as u32, events.len() as u32));
-        assert_eq!(r.graph.agents as usize, p.agents.len(), "cursor {cursor}");
+        assert_eq!(r.graph.drivers as usize, p.drivers.len(), "cursor {cursor}");
         assert_eq!(r.graph.tools as usize, p.tools.len(), "cursor {cursor}");
         if let Some(n) = r.graph.nodes.first() {
             assert_eq!(n.tools as usize, p.tools.len(), "cursor {cursor}");

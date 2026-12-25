@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use busfactory_core::config::{load, Config, DepotRoute, Tools};
+use busfactory_core::config::{load, Config, DepotSwitchboard, Tools};
 use busfactory_core::tools::Bash;
 use busfactory_core::*;
 use busfactory_testkit::xdg_temp;
@@ -46,13 +46,13 @@ fn argv(dir: &Path) -> Vec<String> {
 /// `touch` stands in for the build tool: a local run leaves a file behind.
 fn tools() -> Tools {
     Tools {
-        depot_route: vec![
-            DepotRoute {
+        depot_switchboard: vec![
+            DepotSwitchboard {
                 pattern: "touch heavy*".into(),
                 profile: "build".into(),
                 platform: None,
             },
-            DepotRoute {
+            DepotSwitchboard {
                 pattern: "touch *".into(),
                 profile: "unit-test".into(),
                 platform: None,
@@ -79,7 +79,7 @@ async fn run(
     );
     let ex = ToolExecutor::new(ToolRegistry::standard(bash));
     let cx = ToolCx {
-        run: RunId::new(),
+        run: ShiftId::new(),
         cwd: dir.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -108,7 +108,7 @@ fn command(c: &str) -> Value {
 #[tokio::test]
 async fn a_routed_command_goes_to_depot_with_its_profile_and_not_to_this_machine() {
     let dir = xdg_temp();
-    let program = fake(dir.path(), "echo from-the-pool");
+    let program = fake(dir.path(), "echo from-the-fleet");
     let out = run(dir.path(), program, &tools(), command("touch  'a b' c"))
         .await
         .unwrap();
@@ -130,12 +130,12 @@ async fn a_routed_command_goes_to_depot_with_its_profile_and_not_to_this_machine
         "{}",
         out.content
     );
-    assert!(out.content.contains("from-the-pool"), "{}", out.content);
+    assert!(out.content.contains("from-the-fleet"), "{}", out.content);
     assert!(!dir.path().join("a b").exists() && !dir.path().join("c").exists());
 }
 
 #[tokio::test]
-async fn the_first_matching_route_picks_the_profile() {
+async fn the_first_matching_switchboard_rule_picks_the_profile() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "");
     run(dir.path(), program, &tools(), command("touch heavy"))
@@ -148,7 +148,7 @@ async fn the_first_matching_route_picks_the_profile() {
 async fn redirections_stay_here_and_cd_dir_and_is_kept() {
     let dir = xdg_temp();
     fs::create_dir(dir.path().join("sub")).unwrap();
-    let program = fake(dir.path(), "echo from-the-pool; pwd");
+    let program = fake(dir.path(), "echo from-the-fleet; pwd");
     run(
         dir.path(),
         program,
@@ -163,7 +163,7 @@ async fn redirections_stay_here_and_cd_dir_and_is_kept() {
     );
     let log = fs::read_to_string(dir.path().join("log")).unwrap();
     assert!(
-        log.starts_with("from-the-pool\n") && log.trim_end().ends_with("/sub"),
+        log.starts_with("from-the-fleet\n") && log.trim_end().ends_with("/sub"),
         "{log}"
     );
     assert!(!dir.path().join("sub/x").exists());
@@ -279,7 +279,7 @@ async fn a_local_pattern_and_an_unlisted_command_run_here() {
 }
 
 #[tokio::test]
-async fn nothing_is_routed_until_a_route_is_configured() {
+async fn nothing_is_routed_until_a_switchboard_rule_is_configured() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "");
     run(
@@ -295,7 +295,7 @@ async fn nothing_is_routed_until_a_route_is_configured() {
 }
 
 #[tokio::test]
-async fn running_out_of_time_says_the_job_may_still_be_going() {
+async fn running_out_of_time_says_the_passenger_may_still_be_going() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "sleep 20");
     let short = Tools {
@@ -323,7 +323,7 @@ async fn the_routing_timeout_replaces_the_bash_one() {
     )
     .with_depot(program, &tools());
     let cx = ToolCx {
-        run: RunId::new(),
+        run: ShiftId::new(),
         cwd: dir.path().into(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -337,7 +337,7 @@ async fn the_routing_timeout_replaces_the_bash_one() {
 }
 
 #[test]
-fn the_tool_description_tells_the_agent_what_is_routed() {
+fn the_tool_description_tells_the_driver_what_is_routed() {
     let plain = Bash::new(1, Vec::new(), Vec::new(), "/".into(), "s".into());
     assert!(!Tool::spec(&plain).description.contains("depot"));
     let routed = Bash::new(1, Vec::new(), Vec::new(), "/".into(), "s".into())
@@ -350,25 +350,25 @@ fn the_tool_description_tells_the_agent_what_is_routed() {
 }
 
 #[test]
-fn the_config_reads_routes_and_refuses_ones_it_cannot_use() {
+fn the_config_reads_switchboard_rules_and_refuses_ones_it_cannot_use() {
     let config: Config = toml::from_str(
-        "[tools]\ndepot_local = [\"cargo test --test docker_*\"]\n[[tools.depot_route]]\nmatch = \"cargo test*\"\nprofile = \"unit-test\"\n",
+        "[tools]\ndepot_local = [\"cargo test --test docker_*\"]\n[[tools.depot_switchboard]]\nmatch = \"cargo test*\"\nprofile = \"unit-test\"\n",
     )
     .unwrap();
-    assert_eq!(config.tools.depot_route[0].pattern, "cargo test*");
+    assert_eq!(config.tools.depot_switchboard[0].pattern, "cargo test*");
     assert_eq!(config.tools.depot_timeout_secs, 3600);
     assert!(config.problems().is_empty(), "{:?}", config.problems());
-    assert!(Config::default().tools.depot_route.is_empty());
+    assert!(Config::default().tools.depot_switchboard.is_empty());
 
     // A typo must not quietly leave a command running locally.
     for (text, key) in [
         (
-            "[[tools.depot_route]]\nmatch = \"cargo [\"\nprofile = \"build\"\n",
-            "tools.depot_route.0.match",
+            "[[tools.depot_switchboard]]\nmatch = \"cargo [\"\nprofile = \"build\"\n",
+            "tools.depot_switchboard.0.match",
         ),
         (
-            "[[tools.depot_route]]\nmatch = \"cargo *\"\nprofile = \"a b; rm x\"\n",
-            "tools.depot_route.0.profile",
+            "[[tools.depot_switchboard]]\nmatch = \"cargo *\"\nprofile = \"a b; rm x\"\n",
+            "tools.depot_switchboard.0.profile",
         ),
         ("[tools]\ndepot_local = [\"[\"]\n", "tools.depot_local"),
         (
@@ -421,15 +421,15 @@ fn a_project_file_cannot_set_depot_local() {
 }
 
 #[test]
-fn a_project_file_adds_routes_and_removes_none() {
-    let route =
-        |m: &str, p: &str| format!("[[tools.depot_route]]\nmatch = \"{m}\"\nprofile = \"{p}\"\n");
-    let user = route("cargo test*", "unit-test");
+fn a_project_file_adds_switchboard_rules_and_removes_none() {
+    let switchboard_rule =
+        |m: &str, p: &str| format!("[[tools.depot_switchboard]]\nmatch = \"{m}\"\nprofile = \"{p}\"\n");
+    let user = switchboard_rule("cargo test*", "unit-test");
     let names = |project: &str| -> Vec<(String, String)> {
         merged(&user, project)
             .config
             .tools
-            .depot_route
+            .depot_switchboard
             .into_iter()
             .map(|r| (r.pattern, r.profile))
             .collect()
@@ -437,12 +437,12 @@ fn a_project_file_adds_routes_and_removes_none() {
     let mine = ("cargo test*".to_owned(), "unit-test".to_owned());
     // An empty list, or none, takes nothing away.
     assert_eq!(
-        names("[tools]\ndepot_route = []\n"),
+        names("[tools]\ndepot_switchboard = []\n"),
         std::slice::from_ref(&mine)
     );
     assert_eq!(names("[tools]\nweb = true\n"), std::slice::from_ref(&mine));
     // Added after the user's, so on an overlap the user's profile wins.
-    let theirs = [route("cargo *", "build"), route("npm test*", "lint")].concat();
+    let theirs = [switchboard_rule("cargo *", "build"), switchboard_rule("npm test*", "lint")].concat();
     assert_eq!(
         names(&theirs),
         [
@@ -451,6 +451,6 @@ fn a_project_file_adds_routes_and_removes_none() {
             ("npm test*".into(), "lint".into())
         ]
     );
-    // With no routes of the user's own, the project's are the list.
-    assert_eq!(merged("", &user).config.tools.depot_route.len(), 1);
+    // With no switchboard_rules of the user's own, the project's are the list.
+    assert_eq!(merged("", &user).config.tools.depot_switchboard.len(), 1);
 }

@@ -1,4 +1,4 @@
-//! F9: a run moves to the next account when its own fails before the first token of a turn.
+//! F9: a shift moves to the next account when its own fails before the first token of a turn.
 //! Two accounts, each a fake provider with its own script; the registry is the real one, so the
 //! cooldown a switch leaves behind is the one `select` reads.
 
@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::config::{Config, FallbackKind, Hooks};
 use busfactory_core::tools::Bash;
 use busfactory_core::*;
@@ -56,25 +56,25 @@ struct Done {
     registry: Arc<AccountRegistry>,
     msgs: Vec<Msg>,
     dir: Xdg,
-    run: RunId,
+    shift: ShiftId,
 }
 
 impl Done {
-    fn finished(&self) -> &RunResult {
+    fn finished(&self) -> &ShiftResult {
         self.msgs
             .iter()
             .find_map(|m| match m {
-                Msg::RunFinished { result, .. } => Some(result),
+                Msg::ShiftFinished { result, .. } => Some(result),
                 _ => None,
             })
-            .expect("a RunFinished")
+            .expect("a ShiftFinished")
     }
 
     fn switches(&self) -> Vec<(AccountName, AccountName)> {
         self.msgs
             .iter()
             .filter_map(|m| match m {
-                Msg::RunSwitched { from, to, .. } => Some((from.clone(), to.clone())),
+                Msg::ShiftSwitched { from, to, .. } => Some((from.clone(), to.clone())),
                 _ => None,
             })
             .collect()
@@ -85,7 +85,7 @@ impl Done {
             .dir
             .path()
             .join("runs")
-            .join(self.run.to_string())
+            .join(self.shift.to_string())
             .join("conversation.jsonl");
         std::fs::read_to_string(path).unwrap_or_default()
     }
@@ -123,7 +123,7 @@ async fn run(a: Script, b: Script, on: &[FallbackKind]) -> Done {
         None,
     ));
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    let mut def = found.agents[&"explore".parse::<AgentName>().unwrap()].clone();
+    let mut def = found.drivers[&"explore".parse::<DriverName>().unwrap()].clone();
     def.permission_mode = PermissionMode::Bypass;
     let to_b = ModelSwitch {
         provider: b.clone(),
@@ -132,10 +132,10 @@ async fn run(a: Script, b: Script, on: &[FallbackKind]) -> Done {
         account: name("b"),
     };
     let (tx, mut rx) = mpsc::channel(MSG_CAPACITY);
-    let run = RunId::new();
+    let shift = ShiftId::new();
     let handle = spawn(
-        RunConfig {
-            run,
+        ShiftConfig {
+            shift,
             def,
             prompt: "map this repo".into(),
             parent: None,
@@ -155,7 +155,7 @@ async fn run(a: Script, b: Script, on: &[FallbackKind]) -> Done {
             start: Start::New,
             worktree: None,
         },
-        RunDeps {
+        ShiftDeps {
             provider: a.clone(),
             creds: Arc::new(fake_credential()),
             tools,
@@ -172,7 +172,7 @@ async fn run(a: Script, b: Script, on: &[FallbackKind]) -> Done {
     );
     let mut msgs = Vec::new();
     while let Some(m) = rx.recv().await {
-        let last = m.name() == "RunFinished";
+        let last = m.name() == "ShiftFinished";
         msgs.push(m);
         if last {
             break;
@@ -185,7 +185,7 @@ async fn run(a: Script, b: Script, on: &[FallbackKind]) -> Done {
         registry,
         msgs,
         dir,
-        run,
+        shift,
     }
 }
 
@@ -206,7 +206,7 @@ async fn a_quota_before_the_first_token_continues_on_the_next_account_with_the_s
     let r = done.finished();
     assert_eq!(
         (r.status, r.summary.as_str()),
-        (RunStatus::Completed, "from b")
+        (ShiftStatus::Completed, "from b")
     );
     assert_eq!(done.switches(), [(name("a"), name("b"))]);
     let (first, second) = (done.a.requests(), done.b.requests());
@@ -215,7 +215,7 @@ async fn a_quota_before_the_first_token_continues_on_the_next_account_with_the_s
         first[0].request.messages, second[0].request.messages,
         "b sees the same conversation"
     );
-    // The transcript keeps the account the run began on and records the switch.
+    // The transcript keeps the account the shift began on and records the switch.
     let t = done.transcript();
     assert!(
         t.contains(r#""account":"a""#)
@@ -239,8 +239,8 @@ async fn a_quota_after_the_first_token_does_not_switch() {
     )
     .await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Failed);
-    assert_eq!(r.error.as_ref().unwrap().kind, RunErrorKind::Quota);
+    assert_eq!(r.status, ShiftStatus::Failed);
+    assert_eq!(r.error.as_ref().unwrap().kind, ShiftErrorKind::Quota);
     assert!(done.switches().is_empty());
     assert!(done.b.requests().is_empty());
     assert!(
@@ -260,7 +260,7 @@ async fn an_overload_retries_five_times_on_the_account_and_then_moves() {
         &DEFAULT_ON,
     )
     .await;
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
     assert_eq!(done.a.requests().len(), 6, "the first try and five retries");
     assert_eq!(done.b.requests().len(), 1);
     assert_eq!(done.switches(), [(name("a"), name("b"))]);
@@ -277,7 +277,7 @@ async fn fallback_on_without_overloaded_keeps_the_retry_in_place_and_the_end_as_
         &[FallbackKind::Quota],
     )
     .await;
-    assert_eq!(done.finished().status, RunStatus::Failed);
+    assert_eq!(done.finished().status, ShiftStatus::Failed);
     assert_eq!(done.a.requests().len(), 6);
     assert!(done.b.requests().is_empty() && done.switches().is_empty());
 }
@@ -290,7 +290,7 @@ async fn an_auth_failure_moves_on_and_the_account_stays_out_until_it_is_tested()
         &DEFAULT_ON,
     )
     .await;
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
     tokio::time::advance(Duration::from_secs(24 * 3600)).await;
     assert!(done.registry.cooled(&name("a")));
     done.registry.tested(&name("a"));
@@ -298,7 +298,7 @@ async fn an_auth_failure_moves_on_and_the_account_stays_out_until_it_is_tested()
 }
 
 #[tokio::test]
-async fn a_chain_that_is_used_up_ends_the_run_with_the_last_error() {
+async fn a_chain_that_is_used_up_ends_the_shift_with_the_last_error() {
     let done = run(
         script([err(ProviderErrorKind::Quota, "a is spent")]),
         script([err(ProviderErrorKind::Quota, "b is spent")]),
@@ -306,8 +306,8 @@ async fn a_chain_that_is_used_up_ends_the_run_with_the_last_error() {
     )
     .await;
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Failed);
-    assert_eq!(r.error.as_ref().unwrap().kind, RunErrorKind::Quota);
+    assert_eq!(r.status, ShiftStatus::Failed);
+    assert_eq!(r.error.as_ref().unwrap().kind, ShiftErrorKind::Quota);
     assert_eq!(
         (done.a.requests().len(), done.b.requests().len()),
         (1, 1),
@@ -315,7 +315,7 @@ async fn a_chain_that_is_used_up_ends_the_run_with_the_last_error() {
     );
 }
 
-// ---- the advisor and router seats ----------------------------------------------------------
+// ---- the instructor and navigator seats ----------------------------------------------------------
 
 fn request() -> busfactory_provider::ChatRequest {
     busfactory_provider::ChatRequest {

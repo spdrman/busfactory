@@ -1,4 +1,4 @@
-//! 08 section 1: an idle session schedules no `Msg::Tick`.
+//! 08 section 1: an idle session timetables no `Msg::Tick`.
 
 use std::time::Duration;
 
@@ -32,9 +32,9 @@ async fn ticks_flow_while_a_run_is_running() {
     let mut app = App::new(MiniGraph::new(), || NOW);
     app.start_ticker(30);
     app.step(Msg::SubmitPrompt { text: "go".into() }).unwrap();
-    app.step(Msg::RunStarted {
-        run: RunId(ulid::Ulid::from_parts(NOW, 1)),
-        agent: "lead".parse().unwrap(),
+    app.step(Msg::ShiftStarted {
+        run: ShiftId(ulid::Ulid::from_parts(NOW, 1)),
+        driver: "lead".parse().unwrap(),
         role: Role::Lead,
         parent: None,
         model: ModelId("m".into()),

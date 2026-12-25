@@ -1,6 +1,6 @@
-//! `fork`, `resume_run` and `send_message` (01 sections 5.2 and 5.4): the lead's tools for
+//! `fork`, `resume_shift` and `send_message` (01 sections 5.2 and 5.4): the lead's tools for
 //! runs it started, or runs that already ended. All three go through the orchestrator, like
-//! `delegate` does.
+//! `assign_driver` does.
 
 use std::sync::Arc;
 
@@ -8,9 +8,9 @@ use busfactory_provider::ToolSpec;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::delegate::queue_and_answer;
+use super::assign_driver::queue_and_answer;
 use super::readonly::input;
-use crate::agent::PermissionMode;
+use crate::driver::PermissionMode;
 use crate::msg::{Command, Msg};
 use crate::orchestrator::Orchestrator;
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
@@ -22,8 +22,8 @@ fn json_out(v: Value) -> ToolOutput {
     }
 }
 
-/// Starts a run that inherits this run's whole conversation. It works in the background and
-/// its result comes back as a message, like a background `delegate`.
+/// Starts a shift that inherits this shift's whole conversation. It works in the background and
+/// its result comes back as a message, like a background `assign_driver`.
 pub struct Fork {
     orch: Arc<Orchestrator>,
 }
@@ -67,25 +67,25 @@ impl Tool for Fork {
         if i.prompt.trim().is_empty() {
             return Err(ToolError::Invalid("`prompt` must not be empty".into()));
         }
-        let (run, wait) = match self.orch.reserve(cx.run, true) {
+        let (shift, wait) = match self.orch.reserve(cx.shift, true) {
             Ok(reserved) => reserved,
             Err(error) => return Ok(json_out(json!({ "error": error }))),
         };
         let queued = Msg::Command(Command::Fork {
             prompt: i.prompt,
-            parent: Some(cx.run),
-            run: Some(run),
+            parent: Some(cx.shift),
+            shift: Some(shift),
         });
-        queue_and_answer(&self.orch, cx, queued, run, wait).await
+        queue_and_answer(&self.orch, cx, queued, shift, wait).await
     }
 }
 
-/// Continues a run that ended, by id or by agent name, with a new message.
-pub struct ResumeRun {
+/// Continues a shift that ended, by id or by driver name, with a new message.
+pub struct ResumeShift {
     orch: Arc<Orchestrator>,
 }
 
-impl ResumeRun {
+impl ResumeShift {
     pub fn new(orch: Arc<Orchestrator>) -> Self {
         Self { orch }
     }
@@ -94,26 +94,26 @@ impl ResumeRun {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResumeInput {
-    run: String,
+    shift: String,
     message: String,
     background: Option<bool>,
 }
 
 #[async_trait::async_trait]
-impl Tool for ResumeRun {
+impl Tool for ResumeShift {
     fn name(&self) -> &'static str {
-        "resume_run"
+        "resume_shift"
     }
 
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: "resume_run".into(),
-            description: "Continue a run that has ended (often one that stopped at its turn or \
+            name: "resume_shift".into(),
+            description: "Continue a shift that has ended (often one that stopped at its turn or \
                 token limit) with a new message. It keeps its conversation, definition, tools \
-                and account. `run` is a run id, or an agent name for the latest run of that agent."
+                and account. `run` is a shift id, or a driver name for the latest shift of that driver."
                 .into(),
-            schema: json!({"type":"object","required":["run","message"],"additionalProperties":false,"properties":{
-                "run":{"type":"string"},
+            schema: json!({"type":"object","required":["shift","message"],"additionalProperties":false,"properties":{
+                "shift":{"type":"string"},
                 "message":{"type":"string","minLength":1},
                 "background":{"type":"boolean","default":true}}}),
         }
@@ -128,27 +128,27 @@ impl Tool for ResumeRun {
         if i.message.trim().is_empty() {
             return Err(ToolError::Invalid("`message` must not be empty".into()));
         }
-        let target = self.orch.resolve(&i.run).map_err(ToolError::Invalid)?;
+        let target = self.orch.resolve(&i.shift).map_err(ToolError::Invalid)?;
         if self.orch.is_live(target) {
             return Err(ToolError::Invalid(format!(
-                "run {target} is still going; use send_message to talk to it"
+                "shift {target} is still going; use send_message to talk to it"
             )));
         }
         let background = i.background.unwrap_or(true);
-        let (run, wait) = match self.orch.reserve_as(cx.run, background, Some(target)) {
+        let (shift, wait) = match self.orch.reserve_as(cx.shift, background, Some(target)) {
             Ok(reserved) => reserved,
             Err(error) => return Ok(json_out(json!({ "error": error }))),
         };
         let queued = Msg::Command(Command::Resume {
-            run,
+            shift,
             message: i.message,
-            parent: Some(cx.run),
+            parent: Some(cx.shift),
         });
-        queue_and_answer(&self.orch, cx, queued, run, wait).await
+        queue_and_answer(&self.orch, cx, queued, shift, wait).await
     }
 }
 
-/// Queues a message for a run that is still going.
+/// Queues a message for a shift that is still going.
 pub struct SendMessage {
     orch: Arc<Orchestrator>,
 }
@@ -162,7 +162,7 @@ impl SendMessage {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendInput {
-    run: String,
+    shift: String,
     text: String,
 }
 
@@ -175,11 +175,11 @@ impl Tool for SendMessage {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "send_message".into(),
-            description: "Send a message to a run that is still going. It reads it at the start \
-                of its next turn. For a run that has ended, use resume_run."
+            description: "Send a message to a shift that is still going. It reads it at the start \
+                of its next turn. For a shift that has ended, use resume_shift."
                 .into(),
-            schema: json!({"type":"object","required":["run","text"],"additionalProperties":false,"properties":{
-                "run":{"type":"string"},
+            schema: json!({"type":"object","required":["shift","text"],"additionalProperties":false,"properties":{
+                "shift":{"type":"string"},
                 "text":{"type":"string","minLength":1}}}),
         }
     }
@@ -193,10 +193,10 @@ impl Tool for SendMessage {
         if i.text.trim().is_empty() {
             return Err(ToolError::Invalid("`text` must not be empty".into()));
         }
-        let run = self.orch.resolve(&i.run).map_err(ToolError::Invalid)?;
-        self.orch.message(run, i.text).map_err(ToolError::Invalid)?;
+        let shift = self.orch.resolve(&i.shift).map_err(ToolError::Invalid)?;
+        self.orch.message(shift, i.text).map_err(ToolError::Invalid)?;
         Ok(json_out(
-            json!({ "queued": true, "run_id": run.to_string() }),
+            json!({ "queued": true, "shift_id": shift.to_string() }),
         ))
     }
 }

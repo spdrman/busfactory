@@ -7,7 +7,7 @@ use busfactory_depot_core::api::ListQuery;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobRequest, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -18,7 +18,7 @@ fn alice() -> Principal {
     }
 }
 
-fn request(key: &str) -> JobRequest {
+fn request(key: &str) -> PassengerRequest {
     serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -34,7 +34,7 @@ async fn handlers_answer_while_a_write_is_stuck_on_the_disk_666() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 8_000_000_000,
@@ -53,7 +53,7 @@ async fn handlers_answer_while_a_write_is_stuck_on_the_disk_666() {
         },
     );
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
-    let job = coordinator.submit(&alice(), &request("first")).unwrap().job_id;
+    let passenger = coordinator.submit(&alice(), &request("first")).unwrap().ticket_id;
     coordinator.reconcile().await.unwrap();
 
     let other = rusqlite::Connection::open(state.join("journal.sqlite")).unwrap();
@@ -61,19 +61,19 @@ async fn handlers_answer_while_a_write_is_stuck_on_the_disk_666() {
 
     let stuck = {
         let coordinator = coordinator.clone();
-        tokio::task::spawn_blocking(move || coordinator.cancel(&alice(), job))
+        tokio::task::spawn_blocking(move || coordinator.cancel(&alice(), passenger))
     };
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     let handlers = {
         let coordinator = coordinator.clone();
         tokio::spawn(async move {
-            let status = coordinator.status(&alice(), job).is_ok();
+            let status = coordinator.status(&alice(), passenger).is_ok();
             let listed = coordinator.list(&alice(), &ListQuery::default()).is_ok();
             let queue = coordinator.queue().await.is_ok();
-            let workers = !coordinator.workers().await.workers.is_empty();
-            let waited = coordinator.wait_change(&alice(), job, 0).await.is_ok();
-            (status, listed, queue, workers, waited)
+            let buses = !coordinator.buses().await.buses.is_empty();
+            let waited = coordinator.wait_change(&alice(), passenger, 0).await.is_ok();
+            (status, listed, queue, buses, waited)
         })
     };
     let answers = tokio::time::timeout(Duration::from_secs(2), handlers).await;

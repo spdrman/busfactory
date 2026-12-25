@@ -119,7 +119,7 @@ impl From<io::Error> for StoreError {
 
 const EVENTS: &str = "events.jsonl";
 
-/// One workflow run's trace directory, opened for appending by one writer.
+/// One route run's trace directory, opened for appending by one writer.
 ///
 /// ```text
 /// <dir>/events.jsonl            one TraceEvent per line, append-only, 0600
@@ -228,7 +228,7 @@ impl TraceStore {
                     if e.kind == EventKind::TraceWarning && e.data["reason"] == "corrupt_lines" {
                         warned_corrupt = warned_corrupt.max(e.data["lines"].as_u64().unwrap_or(0));
                     }
-                    run.get_or_insert(e.workflow_run_id);
+                    run.get_or_insert(e.journey_id);
                     seen.insert(e.event_id);
                 }
                 _ => {
@@ -320,7 +320,7 @@ impl TraceStore {
         const PARSER: &str = "busfactory-trace-store/1";
 
         let attempt = AttemptRef {
-            workflow_run_id: self.run.unwrap_or_else(Uuid::nil),
+            journey_id: self.run.unwrap_or_else(Uuid::nil),
             attempt_id: Uuid::nil(),
             parent_attempt_id: None,
             provider_extension: String::new(),
@@ -365,7 +365,7 @@ impl TraceStore {
                 {
                     continue;
                 }
-                self.run.get_or_insert(e.workflow_run_id);
+                self.run.get_or_insert(e.journey_id);
                 let droppable = matches!(
                     e.kind,
                     EventKind::MessageChunk | EventKind::UsageReported | EventKind::TraceWarning
@@ -444,8 +444,8 @@ impl TraceStore {
                 self.redactor.redact_json(&mut e.data);
                 // The ids come from the CLI's stream too: same redaction as the data.
                 for id in [
-                    &mut e.agent_id,
-                    &mut e.parent_agent_id,
+                    &mut e.driver_id,
+                    &mut e.parent_driver_id,
                     &mut e.parent_tool_use_id,
                     &mut e.native.session_id,
                     &mut e.native.tool_use_id,

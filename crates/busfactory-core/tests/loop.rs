@@ -56,34 +56,34 @@ fn a_repeated_identical_msg_still_commits_each_time() {
 #[test]
 fn a_replayed_commit_spawns_nothing_twice() {
     let (mut a, log) = wired();
-    a.step(delegate()).unwrap();
+    a.step(assign_driver()).unwrap();
     assert_eq!(spawns(&log), 1);
     let commit = a.graph.commit_log().last().unwrap().clone();
     a.effects.after_commit(&a.graph, &commit);
     a.effects.after_commit(&a.graph, &commit);
     a.step(Msg::Resize { cols: 80, rows: 24 }).unwrap();
     assert_eq!(spawns(&log), 1);
-    // The run starts: it leaves the listing, nothing new appears.
+    // The shift starts: it leaves the listing, nothing new appears.
     a.step(started(first_delegated())).unwrap();
     assert_eq!(spawns(&log), 1);
 }
 
 #[test]
-fn a_retry_starts_the_run_again() {
+fn a_retry_starts_the_shift_again() {
     let (mut a, log) = wired();
-    a.step(delegate()).unwrap();
+    a.step(assign_driver()).unwrap();
     a.step(started(first_delegated())).unwrap();
-    a.step(Msg::RunFailed {
-        run: first_delegated(),
-        error: RunError {
-            kind: RunErrorKind::Provider,
+    a.step(Msg::ShiftFailed {
+        shift: first_delegated(),
+        error: ShiftError {
+            kind: ShiftErrorKind::Provider,
             message: String::new(),
             retryable: true,
         },
     })
     .unwrap();
     a.step(Msg::Command(Command::Retry {
-        run: first_delegated(),
+        shift: first_delegated(),
     }))
     .unwrap();
     assert_eq!(spawns(&log), 2);
@@ -92,14 +92,14 @@ fn a_retry_starts_the_run_again() {
 #[test]
 fn hydrate_plus_one_after_commit_restarts_queued_work() {
     let (mut a, log) = wired();
-    a.step(delegate()).unwrap();
-    a.step(Msg::Command(Command::Delegate {
-        agent: "worker".parse().unwrap(),
+    a.step(assign_driver()).unwrap();
+    a.step(Msg::Command(Command::AssignDriver {
+        driver: "driver".parse().unwrap(),
         prompt: "second".into(),
         background: false,
         isolation: Isolation::None,
         parent: None,
-        run: None,
+        shift: None,
         model: None,
         account: None,
     }))
@@ -109,7 +109,7 @@ fn hydrate_plus_one_after_commit_restarts_queued_work() {
 
     let (mut b, blog) = wired();
     b.hydrate(snap.clone(), &[]).unwrap();
-    assert_eq!(spawns(&blog), 2, "both queued runs start again");
+    assert_eq!(spawns(&blog), 2, "both queued shifts start again");
     let commit = b.graph.commit_log().last().unwrap().clone();
     b.effects.after_commit(&b.graph, &commit);
     assert_eq!(spawns(&blog), 2);
@@ -125,10 +125,10 @@ fn the_seven_effect_nodes_each_start_their_effect() {
     let (mut a, log) = wired();
     running(&mut a);
     // 1 runnable
-    a.step(delegate()).unwrap();
+    a.step(assign_driver()).unwrap();
     // 2 tools:pending (approved only)
     a.step(Msg::ToolCallRequested {
-        run: R(),
+        shift: R(),
         call: tool_call(true),
     })
     .unwrap();
@@ -146,7 +146,7 @@ fn the_seven_effect_nodes_each_start_their_effect() {
         reason: None,
     })
     .unwrap();
-    // 3 hooks:due, 4 router:queue
+    // 3 hooks:due, 4 navigator:queue
     poke(
         &mut a,
         "model:hooks:due",
@@ -154,14 +154,14 @@ fn the_seven_effect_nodes_each_start_their_effect() {
             vec![map([
                 ("id", s("h1")),
                 ("event", s("stop")),
-                ("run", Value::Null),
+                ("shift", Value::Null),
             ])]
             .into(),
         ),
     );
     poke(
         &mut a,
-        "model:router:queue",
+        "model:navigator:queue",
         Value::List(vec![map([("fork", Value::I64(3))])].into()),
     );
     a.step(Msg::Tick).unwrap();
@@ -172,7 +172,7 @@ fn the_seven_effect_nodes_each_start_their_effect() {
     })
     .unwrap();
     // 7 cancel
-    a.step(Msg::Command(Command::Cancel { run: R() })).unwrap();
+    a.step(Msg::Command(Command::Cancel { shift: R() })).unwrap();
     // 6 persist:due after 64 messages
     for _ in 0..64 {
         a.step(Msg::Tick).unwrap();
@@ -185,7 +185,7 @@ fn the_seven_effect_nodes_each_start_their_effect() {
         1
     );
     assert_eq!(count(|e| matches!(e, Effect::Hook(_))), 1);
-    assert_eq!(count(|e| matches!(e, Effect::Router(_))), 1);
+    assert_eq!(count(|e| matches!(e, Effect::Navigator(_))), 1);
     assert_eq!(
         count(|e| matches!(e, Effect::Advise { checkpoint } if checkpoint == "before_plan")),
         1
@@ -235,7 +235,7 @@ fn persist_is_due_after_64_msgs_or_30_seconds_and_cleared_by_persisted() {
 fn counts_runnable_and_limits() {
     let (mut a, log) = wired();
     for _ in 0..10 {
-        a.step(delegate()).unwrap();
+        a.step(assign_driver()).unwrap();
     }
     // Only 8 may run at once.
     assert_eq!(spawns(&log), 8);
@@ -246,15 +246,15 @@ fn counts_runnable_and_limits() {
 
     // A child waits for a live parent.
     let (mut a, log) = wired();
-    a.step(delegate()).unwrap();
+    a.step(assign_driver()).unwrap();
     let parent = first_delegated();
-    a.step(Msg::Command(Command::Delegate {
-        agent: "worker".parse().unwrap(),
+    a.step(Msg::Command(Command::AssignDriver {
+        driver: "driver".parse().unwrap(),
         prompt: "child".into(),
         background: false,
         isolation: Isolation::None,
         parent: Some(parent),
-        run: None,
+        shift: None,
         model: None,
         account: None,
     }))
@@ -275,10 +275,10 @@ fn counts_runnable_and_limits() {
     let mut parent = R();
     for i in 0..5u128 {
         let child = rid(10 + i);
-        a.step(Msg::RunStarted {
-            run: child,
-            agent: "worker".parse().unwrap(),
-            role: Role::Worker,
+        a.step(Msg::ShiftStarted {
+            shift: child,
+            driver: "driver".parse().unwrap(),
+            role: Role::Driver,
             parent: Some(parent),
             model: ModelId("m".into()),
             account: AccountName("acct".into()),
@@ -286,13 +286,13 @@ fn counts_runnable_and_limits() {
         .unwrap();
         parent = child;
     }
-    a.step(Msg::Command(Command::Delegate {
-        agent: "worker".parse().unwrap(),
+    a.step(Msg::Command(Command::AssignDriver {
+        driver: "driver".parse().unwrap(),
         prompt: "too deep".into(),
         background: false,
         isolation: Isolation::None,
         parent: Some(parent),
-        run: None,
+        shift: None,
         model: None,
         account: None,
     }))
@@ -300,12 +300,12 @@ fn counts_runnable_and_limits() {
     let runnable = a.graph.read_key("model:orchestrator:runnable").unwrap();
     assert!(
         as_list(runnable).is_empty(),
-        "depth limit holds the run back"
+        "depth limit holds the shift back"
     );
 }
 
 #[test]
-fn checkpoint_pending_follows_the_advisor() {
+fn checkpoint_pending_follows_the_instructor() {
     let mut a = app();
     assert_eq!(
         a.graph.read_key("model:checkpoint:pending"),
@@ -320,7 +320,7 @@ fn checkpoint_pending_follows_the_advisor() {
         as_str(a.graph.read_key("model:checkpoint:pending").unwrap()),
         Some("same_error_x2")
     );
-    a.step(Msg::AdvisorSpoke {
+    a.step(Msg::InstructorSpoke {
         checkpoint: Checkpoint::SameErrorX2,
         advice: "a".into(),
         tokens_read: 10,
@@ -350,7 +350,7 @@ fn tick_records_dropped_ticks_in_the_graph() {
 }
 
 #[test]
-fn animating_follows_the_runs() {
+fn animating_follows_the_shifts() {
     let mut a = app();
     let on = |a: &A| a.graph.read_key("view:animating") == Some(&Value::Bool(true));
     assert!(!on(&a));

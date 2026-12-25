@@ -8,25 +8,25 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_depot::auth::Principal;
-use busfactory_depot::cleanup::{Exited, ImageInfo, Janitor, NodeDocker, Policy, Resource};
+use busfactory_depot::cleanup::{Exited, ImageInfo, Janitor, BusDocker, Policy, Resource};
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, ReapMode};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobRequest, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 const BASE_MS: u64 = 864_000_000;
 const MINUTE_MS: u64 = 60_000;
 const SETTLED_MS: u64 = 31 * MINUTE_MS;
 const NOW_MS: u64 = BASE_MS + SETTLED_MS;
-const NO_SUCH_ATTEMPT: &str = "00000000-0000-4000-8000-000000000000";
+const NO_SUCH_TRIP: &str = "00000000-0000-4000-8000-000000000000";
 
 type Hook = Box<dyn Fn() + Send>;
 
 #[derive(Default)]
-struct Node {
+struct Bus {
     hang: AtomicBool,
     on_remove: Mutex<Option<Hook>>,
     found: Mutex<Vec<Exited>>,
@@ -36,7 +36,7 @@ struct Node {
 }
 
 #[async_trait]
-impl NodeDocker for Node {
+impl BusDocker for Bus {
     async fn images(&self) -> Result<Vec<ImageInfo>, String> {
         Ok(Vec::new())
     }
@@ -78,7 +78,7 @@ impl NodeDocker for Node {
     }
 }
 
-impl Node {
+impl Bus {
     fn asked(&self) -> usize {
         self.asked.load(Ordering::SeqCst)
     }
@@ -93,8 +93,8 @@ struct Rig {
     clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
-    node: Arc<Node>,
-    jobs: AtomicUsize,
+    bus: Arc<Bus>,
+    passengers: AtomicUsize,
 }
 
 fn alice() -> Principal {
@@ -123,7 +123,7 @@ fn build(mode: ReapMode, engine: Option<String>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(BASE_MS));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 4_000_000_000,
@@ -133,19 +133,19 @@ fn build(mode: ReapMode, engine: Option<String>) -> Rig {
     let mut config = config(&dir, mode);
     let by_engine = engine.is_some();
     if let Some(url) = engine {
-        config.pool.node_engines.insert("w1".into(), url);
+        config.fleet.bus_engines.insert("w1".into(), url);
     }
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
-    let node = Arc::new(Node::default());
+    let bus = Arc::new(Bus::default());
     if !by_engine {
-        let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
-        nodes.insert("w1".into(), node.clone());
+        let mut buses: BTreeMap<String, Arc<dyn BusDocker>> = BTreeMap::new();
+        buses.insert("w1".into(), bus.clone());
         coordinator.set_janitor(Janitor {
-            nodes,
+            buses,
             policy: Policy {
                 approved: Vec::new(),
                 keep_last: 3,
-                pool_repos: Vec::new(),
+                fleet_repos: Vec::new(),
             },
         });
     }
@@ -154,8 +154,8 @@ fn build(mode: ReapMode, engine: Option<String>) -> Rig {
         clock,
         backend,
         coordinator,
-        node,
-        jobs: AtomicUsize::new(0),
+        bus,
+        passengers: AtomicUsize::new(0),
     }
 }
 
@@ -163,7 +163,7 @@ fn rig(mode: ReapMode) -> Rig {
     build(mode, None)
 }
 
-struct Attempt {
+struct Trip {
     id: String,
     service: String,
 }
@@ -174,61 +174,61 @@ impl Rig {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    async fn submit(&self) -> (busfactory_depot_core::JobId, Attempt) {
-        let n = self.jobs.fetch_add(1, Ordering::SeqCst);
-        let request: JobRequest = serde_json::from_value(serde_json::json!({
+    async fn submit(&self) -> (busfactory_depot_core::TicketId, Trip) {
+        let n = self.passengers.fetch_add(1, Ordering::SeqCst);
+        let request: PassengerRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "test"], "image": "rust",
             "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
             "execution_timeout_seconds": 600, "idempotency_key": format!("k{n}"),
         }))
         .unwrap();
-        let job = self.coordinator.submit(&alice(), &request).unwrap().job_id;
+        let passenger = self.coordinator.submit(&alice(), &request).unwrap().ticket_id;
         self.tick().await;
         let id = self
             .coordinator
-            .status(&alice(), job)
+            .status(&alice(), passenger)
             .unwrap()
-            .attempt
+            .trip
             .id
             .to_string();
         (
-            job,
-            Attempt {
+            passenger,
+            Trip {
                 id,
-                service: service_name("local", job, 1),
+                service: service_name("local", passenger, 1),
             },
         )
     }
 
-    async fn finished_attempt(&self) -> Attempt {
-        let (_, attempt) = self.submit().await;
-        self.backend.finish(&attempt.service, 0);
+    async fn finished_trip(&self) -> Trip {
+        let (_, trip) = self.submit().await;
+        self.backend.finish(&trip.service, 0);
         self.tick().await;
         assert!(
-            !self.backend.has_service(&attempt.service),
-            "the finished job's service is still there"
+            !self.backend.has_service(&trip.service),
+            "the finished passenger's service is still there"
         );
         self.clock.advance(SETTLED_MS);
-        attempt
+        trip
     }
 
-    async fn running_attempt(&self) -> Attempt {
-        let attempt = self.submit().await.1;
+    async fn running_trip(&self) -> Trip {
+        let trip = self.submit().await.1;
         self.clock.advance(SETTLED_MS);
-        attempt
+        trip
     }
 
-    async fn finished_attempt_whose_service_stays(&self) -> Attempt {
-        let (_, attempt) = self.submit().await;
-        self.backend.stick_removal(&attempt.service);
-        self.backend.finish(&attempt.service, 0);
+    async fn finished_trip_whose_service_stays(&self) -> Trip {
+        let (_, trip) = self.submit().await;
+        self.backend.stick_removal(&trip.service);
+        self.backend.finish(&trip.service, 0);
         self.tick().await;
         assert!(
-            self.backend.has_service(&attempt.service),
+            self.backend.has_service(&trip.service),
             "the service went although its removal was stuck"
         );
         self.clock.advance(SETTLED_MS);
-        attempt
+        trip
     }
 
     fn reload_cleanup(&self, settings: &str) {
@@ -236,20 +236,20 @@ impl Rig {
         std::fs::write(&path, format!("[cleanup]\n{settings}\n")).unwrap();
         self.coordinator.set_config_path(Some(path));
         self.coordinator.reload("operator").unwrap();
-        let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
-        nodes.insert("w1".into(), self.node.clone());
+        let mut buses: BTreeMap<String, Arc<dyn BusDocker>> = BTreeMap::new();
+        buses.insert("w1".into(), self.bus.clone());
         self.coordinator.set_janitor(Janitor {
-            nodes,
+            buses,
             policy: Policy {
                 approved: Vec::new(),
                 keep_last: 3,
-                pool_repos: Vec::new(),
+                fleet_repos: Vec::new(),
             },
         });
     }
 
     fn leave(&self, container: Exited) {
-        self.node.found.lock().unwrap().push(container);
+        self.bus.found.lock().unwrap().push(container);
     }
 
     async fn reap(&self) {
@@ -257,7 +257,7 @@ impl Rig {
     }
 
     async fn reapable(&self) -> Vec<busfactory_depot_core::api::Reapable> {
-        self.coordinator.workers().await.reapable
+        self.coordinator.buses().await.reapable
     }
 
     fn reaped_entries(&self) -> Vec<busfactory_depot::audit::Entry> {
@@ -270,34 +270,34 @@ impl Rig {
     }
 }
 
-fn labels(attempt: &Attempt) -> BTreeMap<String, String> {
+fn labels(trip: &Trip) -> BTreeMap<String, String> {
     [
         ("depot.managed", "true"),
-        ("depot.pool", "local"),
-        ("depot.attempt", attempt.id.as_str()),
-        ("depot.service", attempt.service.as_str()),
+        ("depot.fleet", "local"),
+        ("depot.trip", trip.id.as_str()),
+        ("depot.service", trip.service.as_str()),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .collect()
 }
 
-fn old(attempt: &Attempt) -> Exited {
+fn old(trip: &Trip) -> Exited {
     Exited {
         id: "c-old".into(),
-        name: format!("{}.1.abc", attempt.service),
+        name: format!("{}.1.abc", trip.service),
         bytes: 4096,
         created_ms: NOW_MS - 31 * MINUTE_MS,
-        labels: labels(attempt),
+        labels: labels(trip),
     }
 }
 
 async fn nothing_is_touched(rig: &Rig) {
-    assert!(rig.node.asked() > 0, "the pass never asked the node");
+    assert!(rig.bus.asked() > 0, "the pass never asked the bus");
     assert!(
-        rig.node.removed().is_empty(),
+        rig.bus.removed().is_empty(),
         "removed {:?}",
-        rig.node.removed()
+        rig.bus.removed()
     );
     assert!(rig.reapable().await.is_empty());
     assert!(rig.reaped_entries().is_empty());
@@ -354,54 +354,54 @@ fn a_reload_applies_a_changed_reap_mode_without_a_restart() {
 #[tokio::test]
 async fn in_report_mode_a_labelled_finished_old_container_is_listed_and_left_alone() {
     let rig = rig(ReapMode::Report);
-    let attempt = rig.finished_attempt().await;
-    rig.leave(old(&attempt));
+    let trip = rig.finished_trip().await;
+    rig.leave(old(&trip));
     rig.reap().await;
     let listed = rig.reapable().await;
     assert_eq!(listed.len(), 1, "{listed:?}");
-    assert_eq!(listed[0].node, "w1");
+    assert_eq!(listed[0].bus, "w1");
     assert_eq!(listed[0].id, "c-old");
-    assert_eq!(listed[0].attempt, attempt.id);
+    assert_eq!(listed[0].trip, trip.id);
     assert_eq!(listed[0].bytes, 4096);
-    assert!(rig.node.removed().is_empty());
+    assert!(rig.bus.removed().is_empty());
     assert!(rig.reaped_entries().is_empty());
 }
 
 #[tokio::test]
-async fn in_on_mode_the_same_container_is_removed_and_audited_with_node_name_attempt_and_bytes() {
+async fn in_on_mode_the_same_container_is_removed_and_audited_with_bus_name_trip_and_bytes() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    let container = old(&attempt);
+    let trip = rig.finished_trip().await;
+    let container = old(&trip);
     rig.leave(container.clone());
     rig.reap().await;
-    assert_eq!(rig.node.removed(), ["c-old"]);
+    assert_eq!(rig.bus.removed(), ["c-old"]);
     let entries = rig.reaped_entries();
     assert_eq!(entries.len(), 1, "{entries:?}");
-    assert_eq!(entries[0].detail["node"], "w1");
+    assert_eq!(entries[0].detail["bus"], "w1");
     assert_eq!(entries[0].detail["name"], container.name);
-    assert_eq!(entries[0].detail["attempt"], attempt.id);
+    assert_eq!(entries[0].detail["trip"], trip.id);
     assert_eq!(entries[0].detail["bytes"], 4096);
     assert!(rig.reapable().await.is_empty());
 }
 
 #[tokio::test]
-async fn in_off_mode_the_node_is_not_even_asked() {
+async fn in_off_mode_the_bus_is_not_even_asked() {
     let rig = rig(ReapMode::Off);
-    let attempt = rig.finished_attempt().await;
-    rig.leave(old(&attempt));
+    let trip = rig.finished_trip().await;
+    rig.leave(old(&trip));
     rig.reap().await;
-    assert_eq!(rig.node.asked(), 0);
-    assert!(rig.node.removed().is_empty());
+    assert_eq!(rig.bus.asked(), 0);
+    assert!(rig.bus.removed().is_empty());
     assert!(rig.reapable().await.is_empty());
 }
 
 #[tokio::test]
 async fn a_container_with_no_labels_is_never_touched_whatever_its_name() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    let mut container = old(&attempt);
+    let trip = rig.finished_trip().await;
+    let mut container = old(&trip);
     container.labels.clear();
-    container.name = format!("{}.1.abc", attempt.service);
+    container.name = format!("{}.1.abc", trip.service);
     rig.leave(container);
     rig.reap().await;
     nothing_is_touched(&rig).await;
@@ -409,10 +409,10 @@ async fn a_container_with_no_labels_is_never_touched_whatever_its_name() {
 
 #[tokio::test]
 async fn a_container_missing_either_ownership_label_is_never_touched() {
-    for missing in ["depot.managed", "depot.pool"] {
+    for missing in ["depot.managed", "depot.fleet"] {
         let rig = rig(ReapMode::On);
-        let attempt = rig.finished_attempt().await;
-        let mut container = old(&attempt);
+        let trip = rig.finished_trip().await;
+        let mut container = old(&trip);
         container.labels.remove(missing);
         rig.leave(container);
         rig.reap().await;
@@ -423,8 +423,8 @@ async fn a_container_missing_either_ownership_label_is_never_touched() {
 #[tokio::test]
 async fn a_container_marked_managed_false_is_never_touched() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    let mut container = old(&attempt);
+    let trip = rig.finished_trip().await;
+    let mut container = old(&trip);
     container
         .labels
         .insert("depot.managed".into(), "false".into());
@@ -434,13 +434,13 @@ async fn a_container_marked_managed_false_is_never_touched() {
 }
 
 #[tokio::test]
-async fn another_pools_container_is_never_touched_even_with_a_journalled_attempt_id() {
+async fn another_fleets_container_is_never_touched_even_with_a_journalled_trip_id() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    let mut container = old(&attempt);
+    let trip = rig.finished_trip().await;
+    let mut container = old(&trip);
     container
         .labels
-        .insert("depot.pool".into(), "somebody-else".into());
+        .insert("depot.fleet".into(), "somebody-else".into());
     rig.leave(container);
     rig.reap().await;
     nothing_is_touched(&rig).await;
@@ -449,8 +449,8 @@ async fn another_pools_container_is_never_touched_even_with_a_journalled_attempt
 #[tokio::test]
 async fn a_container_younger_than_the_minimum_age_is_never_touched() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    let mut container = old(&attempt);
+    let trip = rig.finished_trip().await;
+    let mut container = old(&trip);
     container.created_ms = NOW_MS - 29 * MINUTE_MS;
     rig.leave(container);
     rig.reap().await;
@@ -460,8 +460,8 @@ async fn a_container_younger_than_the_minimum_age_is_never_touched() {
 #[tokio::test]
 async fn the_minimum_age_is_the_configured_one() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    let mut container = old(&attempt);
+    let trip = rig.finished_trip().await;
+    let mut container = old(&trip);
     container.created_ms = NOW_MS - 31 * MINUTE_MS;
     rig.leave(container);
     rig.reload_cleanup("reap = \"on\"\nreap_min_age_minutes = 60");
@@ -472,8 +472,8 @@ async fn the_minimum_age_is_the_configured_one() {
 #[tokio::test]
 async fn a_container_whose_service_is_still_in_swarm_is_never_touched() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt_whose_service_stays().await;
-    rig.leave(old(&attempt));
+    let trip = rig.finished_trip_whose_service_stays().await;
+    rig.leave(old(&trip));
     rig.reap().await;
     nothing_is_touched(&rig).await;
 }
@@ -481,8 +481,8 @@ async fn a_container_whose_service_is_still_in_swarm_is_never_touched() {
 #[tokio::test]
 async fn a_container_naming_no_service_is_never_touched() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    let mut container = old(&attempt);
+    let trip = rig.finished_trip().await;
+    let mut container = old(&trip);
     container.labels.remove("depot.service");
     rig.leave(container);
     rig.reap().await;
@@ -490,29 +490,29 @@ async fn a_container_naming_no_service_is_never_touched() {
 }
 
 #[tokio::test]
-async fn an_attempt_the_journal_does_not_know_is_never_touched() {
+async fn a_trip_the_journal_does_not_know_is_never_touched() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    let mut container = old(&attempt);
+    let trip = rig.finished_trip().await;
+    let mut container = old(&trip);
     container
         .labels
-        .insert("depot.attempt".into(), NO_SUCH_ATTEMPT.into());
+        .insert("depot.trip".into(), NO_SUCH_TRIP.into());
     rig.leave(container);
     rig.reap().await;
     nothing_is_touched(&rig).await;
 }
 
 #[tokio::test]
-async fn an_attempt_label_that_is_not_an_attempt_id_or_is_missing_is_never_touched() {
-    for label in [Some("not-an-attempt"), Some(""), None] {
+async fn a_trip_label_that_is_not_a_trip_id_or_is_missing_is_never_touched() {
+    for label in [Some("not-a-trip"), Some(""), None] {
         let rig = rig(ReapMode::On);
-        let attempt = rig.finished_attempt().await;
-        let mut container = old(&attempt);
+        let trip = rig.finished_trip().await;
+        let mut container = old(&trip);
         match label {
             Some(value) => container
                 .labels
-                .insert("depot.attempt".into(), value.into()),
-            None => container.labels.remove("depot.attempt"),
+                .insert("depot.trip".into(), value.into()),
+            None => container.labels.remove("depot.trip"),
         };
         rig.leave(container);
         rig.reap().await;
@@ -521,12 +521,12 @@ async fn an_attempt_label_that_is_not_an_attempt_id_or_is_missing_is_never_touch
 }
 
 #[tokio::test]
-async fn an_attempt_that_has_not_finished_is_never_touched() {
+async fn a_trip_that_has_not_finished_is_never_touched() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.running_attempt().await;
+    let trip = rig.running_trip().await;
     rig.leave(Exited {
         created_ms: NOW_MS - 31 * MINUTE_MS,
-        ..old(&attempt)
+        ..old(&trip)
     });
     rig.clock.advance(MINUTE_MS);
     rig.reap().await;
@@ -534,10 +534,10 @@ async fn an_attempt_that_has_not_finished_is_never_touched() {
 }
 
 #[tokio::test]
-async fn only_the_container_that_meets_every_condition_goes_when_several_sit_on_a_node() {
+async fn only_the_container_that_meets_every_condition_goes_when_several_sit_on_a_bus() {
     let rig = rig(ReapMode::On);
-    let finished = rig.finished_attempt().await;
-    let running = rig.running_attempt().await;
+    let finished = rig.finished_trip().await;
+    let running = rig.running_trip().await;
     rig.leave(Exited {
         id: "c-running".into(),
         ..old(&running)
@@ -549,43 +549,43 @@ async fn only_the_container_that_meets_every_condition_goes_when_several_sit_on_
     });
     rig.leave(old(&finished));
     rig.reap().await;
-    assert_eq!(rig.node.removed(), ["c-old"]);
+    assert_eq!(rig.bus.removed(), ["c-old"]);
     assert_eq!(rig.reaped_entries().len(), 1);
 }
 
 #[tokio::test]
-async fn a_node_that_refuses_keeps_the_container_listed_and_writes_no_reaped_entry() {
+async fn a_bus_that_refuses_keeps_the_container_listed_and_writes_no_reaped_entry() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
-    rig.leave(old(&attempt));
-    rig.node.refuse.store(true, Ordering::SeqCst);
+    let trip = rig.finished_trip().await;
+    rig.leave(old(&trip));
+    rig.bus.refuse.store(true, Ordering::SeqCst);
     rig.reap().await;
     assert!(rig.reaped_entries().is_empty());
     assert_eq!(rig.reapable().await.len(), 1);
 }
 
 #[tokio::test]
-async fn a_second_pass_inside_five_minutes_does_not_ask_the_node_again() {
+async fn a_second_pass_inside_five_minutes_does_not_ask_the_bus_again() {
     let rig = rig(ReapMode::Report);
     rig.reap().await;
     rig.reap().await;
-    assert_eq!(rig.node.asked(), 1);
+    assert_eq!(rig.bus.asked(), 1);
     rig.clock.advance(5 * MINUTE_MS + 1);
     rig.reap().await;
-    assert_eq!(rig.node.asked(), 2);
+    assert_eq!(rig.bus.asked(), 2);
 }
 
 #[tokio::test]
 async fn switching_report_to_on_by_reload_starts_removing_on_the_next_pass() {
     let rig = rig(ReapMode::Report);
-    let attempt = rig.finished_attempt().await;
-    rig.leave(old(&attempt));
+    let trip = rig.finished_trip().await;
+    rig.leave(old(&trip));
     rig.reap().await;
-    assert!(rig.node.removed().is_empty());
+    assert!(rig.bus.removed().is_empty());
     rig.reload_cleanup("reap = \"on\"");
     rig.clock.advance(5 * MINUTE_MS + 1);
     rig.reap().await;
-    assert_eq!(rig.node.removed(), ["c-old"]);
+    assert_eq!(rig.bus.removed(), ["c-old"]);
 }
 
 fn engine_container(
@@ -606,43 +606,43 @@ fn engine_container(
 
 async fn engine_rig(
     mode: ReapMode,
-    containers: impl FnOnce(&Attempt) -> Vec<serde_json::Value>,
+    containers: impl FnOnce(&Trip) -> Vec<serde_json::Value>,
 ) -> (Rig, docker_api::Shared) {
     let engine: docker_api::Shared = Arc::new(Mutex::new(docker_api::Api::default()));
     let url = docker_api::serve(engine.clone()).await;
     let rig = build(mode, Some(url));
-    let attempt = rig.finished_attempt().await;
-    engine.lock().unwrap().containers = containers(&attempt);
+    let trip = rig.finished_trip().await;
+    engine.lock().unwrap().containers = containers(&trip);
     (rig, engine)
 }
 
-fn mixed(attempt: &Attempt) -> Vec<serde_json::Value> {
-    let mut other_pool = labels(attempt);
-    other_pool.insert("depot.pool".into(), "somebody-else".into());
+fn mixed(trip: &Trip) -> Vec<serde_json::Value> {
+    let mut other_fleet = labels(trip);
+    other_fleet.insert("depot.fleet".into(), "somebody-else".into());
     vec![
-        engine_container("c-old", "exited", &labels(attempt), 31),
-        engine_container("c-running", "running", &labels(attempt), 31),
-        engine_container("c-young", "exited", &labels(attempt), 5),
+        engine_container("c-old", "exited", &labels(trip), 31),
+        engine_container("c-running", "running", &labels(trip), 31),
+        engine_container("c-young", "exited", &labels(trip), 5),
         engine_container("c-plain", "exited", &BTreeMap::new(), 31),
-        engine_container("c-other", "exited", &other_pool, 31),
+        engine_container("c-other", "exited", &other_fleet, 31),
     ]
 }
 
 #[tokio::test]
-async fn a_node_known_only_through_node_engines_is_reported_without_removing_anything() {
+async fn a_bus_known_only_through_bus_engines_is_reported_without_removing_anything() {
     let (rig, engine) = engine_rig(ReapMode::Report, mixed).await;
     rig.reap().await;
     let listed = rig.reapable().await;
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert_eq!(
-        (listed[0].node.as_str(), listed[0].id.as_str()),
+        (listed[0].bus.as_str(), listed[0].id.as_str()),
         ("w1", "c-old")
     );
     assert!(engine.lock().unwrap().removed_containers.is_empty());
 }
 
 #[tokio::test]
-async fn a_node_known_only_through_node_engines_has_just_the_safe_container_removed_without_force()
+async fn a_bus_known_only_through_bus_engines_has_just_the_safe_container_removed_without_force()
 {
     let (rig, engine) = engine_rig(ReapMode::On, mixed).await;
     rig.reap().await;
@@ -663,28 +663,28 @@ async fn a_node_known_only_through_node_engines_has_just_the_safe_container_remo
 }
 
 #[tokio::test]
-async fn a_long_job_waits_the_minimum_age_from_its_end_not_from_its_start() {
+async fn a_long_passenger_waits_the_minimum_age_from_its_end_not_from_its_start() {
     let rig = rig(ReapMode::On);
-    let (_, attempt) = rig.submit().await;
-    rig.backend.finish(&attempt.service, 0);
+    let (_, trip) = rig.submit().await;
+    rig.backend.finish(&trip.service, 0);
     rig.tick().await;
     rig.leave(Exited {
         created_ms: BASE_MS - 120 * MINUTE_MS,
-        ..old(&attempt)
+        ..old(&trip)
     });
     rig.clock.advance(29 * MINUTE_MS);
     rig.reap().await;
     nothing_is_touched(&rig).await;
     rig.clock.advance(5 * MINUTE_MS + 1);
     rig.reap().await;
-    assert_eq!(rig.node.removed(), ["c-old"]);
+    assert_eq!(rig.bus.removed(), ["c-old"]);
 }
 
 #[tokio::test]
-async fn a_container_naming_a_service_that_is_not_its_attempts_is_never_touched() {
+async fn a_container_naming_a_service_that_is_not_its_trips_is_never_touched() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt_whose_service_stays().await;
-    let mut container = old(&attempt);
+    let trip = rig.finished_trip_whose_service_stays().await;
+    let mut container = old(&trip);
     container
         .labels
         .insert("depot.service".into(), "depot-local-long-gone-a1".into());
@@ -695,8 +695,8 @@ async fn a_container_naming_a_service_that_is_not_its_attempts_is_never_touched(
 
 #[tokio::test]
 async fn a_container_whose_creation_time_the_engine_does_not_say_is_never_touched() {
-    let (rig, engine) = engine_rig(ReapMode::On, |attempt| {
-        let mut container = engine_container("c-undated", "exited", &labels(attempt), 31);
+    let (rig, engine) = engine_rig(ReapMode::On, |trip| {
+        let mut container = engine_container("c-undated", "exited", &labels(trip), 31);
         container.as_object_mut().unwrap().remove("Created");
         vec![container]
     })
@@ -709,42 +709,42 @@ async fn a_container_whose_creation_time_the_engine_does_not_say_is_never_touche
 #[tokio::test]
 async fn switching_reap_off_stops_a_pass_that_is_already_removing() {
     let rig = rig(ReapMode::On);
-    let attempt = rig.finished_attempt().await;
+    let trip = rig.finished_trip().await;
     let path = rig._dir.path().join("config.toml");
     std::fs::write(&path, "[cleanup]\nreap = \"off\"\n").unwrap();
     rig.coordinator.set_config_path(Some(path));
     let coordinator = rig.coordinator.clone();
-    *rig.node.on_remove.lock().unwrap() = Some(Box::new(move || {
+    *rig.bus.on_remove.lock().unwrap() = Some(Box::new(move || {
         coordinator.reload("operator").unwrap();
     }));
-    rig.leave(old(&attempt));
+    rig.leave(old(&trip));
     rig.leave(Exited {
         id: "c-second".into(),
-        ..old(&attempt)
+        ..old(&trip)
     });
     rig.reap().await;
-    *rig.node.on_remove.lock().unwrap() = None;
-    assert_eq!(rig.node.removed(), ["c-old"]);
+    *rig.bus.on_remove.lock().unwrap() = None;
+    assert_eq!(rig.bus.removed(), ["c-old"]);
 }
 
 #[tokio::test]
-async fn a_node_that_does_not_answer_holds_up_no_job() {
+async fn a_bus_that_does_not_answer_holds_up_no_passenger() {
     let rig = rig(ReapMode::Report);
-    rig.node.hang.store(true, Ordering::SeqCst);
+    rig.bus.hang.store(true, Ordering::SeqCst);
     let coordinator = rig.coordinator.clone();
     let running = tokio::spawn(async move { coordinator.run().await });
     let asked = async {
-        while rig.node.asked() == 0 {
+        while rig.bus.asked() == 0 {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), asked)
         .await
-        .expect("the running coordinator asks the node");
+        .expect("the running coordinator asks the bus");
     let pass = rig.coordinator.reconcile();
     tokio::time::timeout(std::time::Duration::from_secs(10), pass)
         .await
-        .expect("a pass goes on while the node hangs")
+        .expect("a pass goes on while the bus hangs")
         .unwrap();
     running.abort();
 }

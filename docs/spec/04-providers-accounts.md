@@ -7,7 +7,7 @@ Multiple providers and multiple logins to the same provider, from day one. The s
 ## 1. Shape
 
 ```
-AgentDef.model + AgentDef.account      CLI --model/--account        config [defaults]
+DriverDef.model + DriverDef.account      CLI --model/--account        config [defaults]
                  │                             │                          │
                  └──────────────┬──────────────┴──────────────────────────┘
                                 ▼
@@ -72,7 +72,7 @@ pub struct Capabilities {
     pub streaming: bool,
     pub thinking: bool,
     pub prompt_cache: bool,
-    pub logprobs: bool,              // the router prefers providers with this
+    pub logprobs: bool,              // the navigator prefers providers with this
     pub effort: bool,
     pub images: bool,
     pub system_role: SystemRole,     // Separate | FirstMessage
@@ -195,9 +195,9 @@ Two Anthropic accounts are two `[[account]]` entries with different names and `k
 
 `AccountRegistry::select(model: &ModelRef, hints: &SelectHints) -> Result<(AccountName, ModelId), SelectError>` applies, in order, the first that yields exactly one account:
 
-1. `hints.explicit` (CLI `--account`, or the `account` argument of a `delegate` call).
-2. The agent definition's `account`.
-3. `hints.inherit` (the parent run's account) when `model` is `Inherit` or resolves on that account.
+1. `hints.explicit` (CLI `--account`, or the `account` argument of a `assign_driver` call).
+2. The driver definition's `account`.
+3. `hints.inherit` (the parent shift's account) when `model` is `Inherit` or resolves on that account.
 4. Config `[defaults] account`, when the model resolves there.
 5. Config `[models]` alias table entries of the form `alias = "account/model"`.
 6. Every enabled account whose provider `resolve_model` returns `Some`. If exactly one, use it. If several, prefer the one tagged in `hints.prefer_tags`, then the first in config order, and log `info: model sonnet served by anthropic-work (also: anthropic-personal)`.
@@ -207,11 +207,11 @@ The chosen pair is written to `model:run:<id>:meta` so the card and the log show
 
 ### 4.2 Per-account concurrency and rate limits
 
-`RateLimits { max_concurrent: 4, requests_per_minute: Option<u32>, tokens_per_minute: Option<u32> }`. A token-bucket per account in `busfactory-provider` gates `stream`; a run waiting on it shows `◌ waiting for anthropic-work slot` on its card. 429s with `retry_after` tighten the bucket for 60 s.
+`RateLimits { max_concurrent: 4, requests_per_minute: Option<u32>, tokens_per_minute: Option<u32> }`. A token-bucket per account in `busfactory-provider` gates `stream`; a shift waiting on it shows `◌ waiting for anthropic-work slot` on its card. 429s with `retry_after` tighten the bucket for 60 s.
 
 ### 4.3 Account fallback
 
-With several accounts for one model, a spent quota or a long overload on one should move the run to the next instead of ending it. This is the only place in the epic that touches the run loop, and it is off unless configured.
+With several accounts for one model, a spent quota or a long overload on one should move the shift to the next instead of ending it. This is the only place in the epic that touches the shift loop, and it is off unless configured.
 
 ```toml
 [defaults]
@@ -223,14 +223,14 @@ provider = "anthropic"
 fallback = ["anthropic-personal", "bedrock"]    # in order
 ```
 
-* **Config.** `fallback` names accounts; a name that is not an account, or the account's own, is a config error with its line. An agent definition can set `fallback: [...]` to replace the account's list, and `fallback: []` to stay put.
-* **Before the first token.** A switch happens only before the first `TextDelta`, `ThinkingDelta` or `ToolUseStart` of a turn, so the user has seen nothing from the failed account and the conversation goes to the next one unchanged. After the first token a `Quota` ends the run as it did before.
+* **Config.** `fallback` names accounts; a name that is not an account, or the account's own, is a config error with its line. A driver definition can set `fallback: [...]` to replace the account's list, and `fallback: []` to stay put.
+* **Before the first token.** A switch happens only before the first `TextDelta`, `ThinkingDelta` or `ToolUseStart` of a turn, so the user has seen nothing from the failed account and the conversation goes to the next one unchanged. After the first token a `Quota` ends the shift as it did before.
 * **Budgets.** The retry budget is per account: a retryable error (`Overloaded`, and `RateLimit` when it is in `fallback_on`) retries five times on the account, and only then moves. `Quota` and `Auth` are not retried and move at once. A kind that is not in `fallback_on` retries or ends as before.
 * **Model.** The model is resolved again on the new account. An account where it does not resolve, or whose credential is missing, is left out of the chain with a log line.
-* **Where it shows.** The run's header reads `↷ <account>` after a switch, `model:run:<id>:meta` carries the final account (and `fallback_from`), and the transcript records a `switch` line after the `start` line that names the first account.
+* **Where it shows.** The shift's header reads `↷ <account>` after a switch, `model:run:<id>:meta` carries the final account (and `fallback_from`), and the transcript records a `switch` line after the `start` line that names the first account.
 * **Cooldown.** An account that triggered a switch is skipped by the selection chain for a while, in memory only: after a `Quota` until the `resets_in` the response's headers gave (`RateLimitInfo`), or 30 minutes; after an `Overloaded` for 60 seconds; after a `RateLimit` for its `retry_after`; after an `Auth` until `busfactory account test` passes (a reload of the accounts, which a login or logout causes, clears it). An explicit `--account` is a demand and ignores it, and an account that is the only one able to serve a model is used anyway.
 * **Header-driven limits.** The account's limiter already reads `requests_remaining`, `tokens_remaining` and the reset on every response, so an account at zero waits for its window, and a `Quota` on it goes straight to the fallback.
-* **Seats.** The advisor and the router get the same behaviour through their `Seat`: a failed consultation is asked again on the next account, and a seat that cannot be answered still never blocks the lead.
+* **Seats.** The instructor and the navigator get the same behaviour through their `Seat`: a failed consultation is asked again on the next account, and a seat that cannot be answered still never blocks the lead.
 
 ## 5. Credential storage
 
@@ -239,7 +239,7 @@ Security expert's section.
 - **Primary**: the OS keychain through the `keyring` crate: macOS Keychain, Linux Secret Service (and `keyutils` fallback), Windows Credential Manager. Service name `busfactory`, user `account:<name>`. `busfactory account add <name> --provider anthropic` prompts for the key with echo off (or reads `--key-stdin`), verifies it with `provider.verify`, and stores it. The config file gets `auth = { keyring = true }` and never the key.
 - **Env**: `auth = { env = "ANTHROPIC_API_KEY_WORK" }` reads the variable at request time. Useful for CI. The value is never written anywhere.
 - **File**: `auth = { file = "/run/secrets/anthropic" }` for container secrets. busfactory refuses the file unless its mode is `0600` or stricter and it is owned by the current user; it prints the fix (`chmod 600`) and exits 4 otherwise.
-- **Never**: a key literal in `config.toml`, in an agent definition, on the command line (`--key` does not exist; `--key-stdin` does), in logs, in transcripts, in the graph, in snapshots, in error messages.
+- **Never**: a key literal in `config.toml`, in a driver definition, on the command line (`--key` does not exist; `--key-stdin` does), in logs, in transcripts, in the graph, in snapshots, in error messages.
 
 ```rust
 pub struct Secret<T>(T);                       // no Serialize, Debug prints "***", Drop zeroises
@@ -265,8 +265,8 @@ Where no keychain exists (a headless Linux box without Secret Service), `busfact
 [defaults]
 account = "anthropic-work"
 model = "sonnet"
-advisor_model = "opus"
-router_model = "fast"
+instructor_model = "opus"
+navigator_model = "fast"
 swarm_model = "haiku"
 
 [models]                  # global aliases; "account/model" pins an account

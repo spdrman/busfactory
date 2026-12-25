@@ -1,0 +1,7 @@
+[[stop]]
+driver = "explore"
+prompt = "Look: {{stops.general.summary}}"
+
+[[stop]]
+driver = "general"
+prompt = "Go on: {{prev.summary}}"

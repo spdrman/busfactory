@@ -3,7 +3,7 @@ use busfactory_depot_core::{DepotError, ErrorCode};
 
 use crate::bootstrap::{Secret, Step};
 
-pub struct Node {
+pub struct Bus {
     pub host: HostSpec,
     pub daemon: Daemon,
     pub runtime: Runtime,
@@ -44,7 +44,7 @@ pub(crate) fn pinned_ok(registry: &str, reference: &str) -> bool {
         && digest.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-pub fn plan(trust: &Trust, node: &Node) -> Result<Vec<Step>, DepotError> {
+pub fn plan(trust: &Trust, bus: &Bus) -> Result<Vec<Step>, DepotError> {
     if !registry_ok(&trust.registry) {
         return Err(refused(format!("registry {:.40} is not host:port", trust.registry)));
     }
@@ -55,8 +55,8 @@ pub fn plan(trust: &Trust, node: &Node) -> Result<Vec<Step>, DepotError> {
         )));
     }
     let registry = &trust.registry;
-    let rootless = node.daemon == Daemon::Rootless;
-    let install = match (node.runtime, rootless) {
+    let rootless = bus.daemon == Daemon::Rootless;
+    let install = match (bus.runtime, rootless) {
         (Runtime::DockerDesktop, _) => format!(
             "sh -c 'umask 022; mkdir -p \"$HOME/.docker/certs.d/{registry}\" && cat > \"$HOME/.docker/certs.d/{registry}/ca.crt\"'"
         ),

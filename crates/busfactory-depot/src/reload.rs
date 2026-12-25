@@ -5,13 +5,13 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use busfactory_depot_core::api::{
-    ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, PoolStatus, QueueResponse, RetryResponse,
-    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    ParcelList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, FleetStatus, QueueResponse, RetryResponse,
+    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, BusesResponse,
 };
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{discover, DepotConfig};
-use busfactory_depot_core::snapshot::LuggageManifest;
-use busfactory_depot_core::{DepotError, JobId, JobRequest, JobStatus};
+use busfactory_depot_core::luggage::LuggageManifest;
+use busfactory_depot_core::{DepotError, TicketId, PassengerRequest, PassengerStatus};
 
 use crate::client::HttpClient;
 
@@ -93,59 +93,59 @@ impl DepotClient for ReloadingClient {
     ) -> Result<StageResponse, DepotError> {
         through!(self, stage(manifest, archive))
     }
-    async fn submit(&self, request: &JobRequest) -> Result<SubmitResponse, DepotError> {
+    async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
         through!(self, submit(request))
     }
-    async fn status(&self, job: JobId) -> Result<JobStatus, DepotError> {
-        through!(self, status(job))
+    async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
+        through!(self, status(passenger))
     }
     async fn list(&self, query: &ListQuery) -> Result<ListPage, DepotError> {
         through!(self, list(query))
     }
-    async fn wait(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
-        through!(self, wait(job, timeout_ms))
+    async fn wait(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+        through!(self, wait(passenger, timeout_ms))
     }
-    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
-        through!(self, wait_change(job, timeout_ms))
+    async fn wait_change(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+        through!(self, wait_change(passenger, timeout_ms))
     }
     async fn wait_many(
         &self,
-        jobs: &[JobId],
+        passengers: &[TicketId],
         all: bool,
         timeout_ms: u64,
     ) -> Result<WaitManyResponse, DepotError> {
-        through!(self, wait_many(jobs, all, timeout_ms))
+        through!(self, wait_many(passengers, all, timeout_ms))
     }
-    async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
-        through!(self, logs(job, cursor, max_bytes))
+    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
+        through!(self, logs(passenger, cursor, max_bytes))
     }
-    async fn cancel(&self, job: JobId) -> Result<CancelResponse, DepotError> {
-        through!(self, cancel(job))
+    async fn cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
+        through!(self, cancel(passenger))
     }
-    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DepotError> {
-        through!(self, force_cancel(job))
+    async fn force_cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
+        through!(self, force_cancel(passenger))
     }
     async fn images(&self) -> Result<ImagesResponse, DepotError> {
         through!(self, images())
     }
     async fn retry(
         &self,
-        job: JobId,
+        passenger: TicketId,
         acknowledge_unknown: bool,
     ) -> Result<RetryResponse, DepotError> {
-        through!(self, retry(job, acknowledge_unknown))
+        through!(self, retry(passenger, acknowledge_unknown))
     }
-    async fn workers(&self) -> Result<WorkersResponse, DepotError> {
-        through!(self, workers())
+    async fn buses(&self) -> Result<BusesResponse, DepotError> {
+        through!(self, buses())
     }
-    async fn pool_status(&self) -> Result<PoolStatus, DepotError> {
-        through!(self, pool_status())
+    async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
+        through!(self, fleet_status())
     }
-    async fn reservations(
+    async fn seat_reservations(
         &self,
         days: u32,
-    ) -> Result<busfactory_depot_core::reservations::ReservationReport, DepotError> {
-        through!(self, reservations(days))
+    ) -> Result<busfactory_depot_core::seat_reservations::SeatReservationReport, DepotError> {
+        through!(self, seat_reservations(days))
     }
     async fn queue(&self) -> Result<QueueResponse, DepotError> {
         through!(self, queue())
@@ -159,15 +159,15 @@ impl DepotClient for ReloadingClient {
     ) -> Result<busfactory_depot_core::api::CacheDropped, DepotError> {
         through!(self, cache_drop(drop))
     }
-    async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DepotError> {
-        through!(self, artifacts(job))
+    async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError> {
+        through!(self, parcels(passenger))
     }
-    async fn fetch_artifact(
+    async fn fetch_parcel(
         &self,
-        job: JobId,
-        artifact: &str,
+        passenger: TicketId,
+        parcel: &str,
         out: &mut (dyn Write + Send),
     ) -> Result<(), DepotError> {
-        through!(self, fetch_artifact(job, artifact, out))
+        through!(self, fetch_parcel(passenger, parcel, out))
     }
 }

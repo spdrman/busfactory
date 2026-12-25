@@ -37,14 +37,14 @@ fn the_recorded_stream_is_the_m1_shape() {
     assert_eq!(
         names,
         [
-            "RunStarted",
+            "ShiftStarted",
             "Stream",
             "UsageUpdate",
             "ToolCallRequested",
             "ToolCallFinished",
             "Stream",
             "UsageUpdate",
-            "RunFinished"
+            "ShiftFinished"
         ]
     );
 }

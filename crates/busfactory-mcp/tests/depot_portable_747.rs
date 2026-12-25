@@ -8,8 +8,8 @@ use busfactory_core::Redactor;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::snapshot::LuggageManifest;
-use busfactory_depot_core::{Arch, JobId, Platform};
+use busfactory_depot_core::luggage::LuggageManifest;
+use busfactory_depot_core::{Arch, TicketId, Platform};
 use busfactory_mcp::{Depot, Server};
 use serde_json::{json, Value};
 
@@ -30,7 +30,7 @@ image = "rust"
 
 struct Rig {
     server: Server,
-    pool: Arc<FakeClient>,
+    fleet: Arc<FakeClient>,
     _home: busfactory_testkit::Xdg,
 }
 
@@ -53,18 +53,18 @@ fn rig_with(images_in_client_config: bool) -> Rig {
             },
         );
     }
-    let pool = Arc::new(FakeClient::new(config.clone()));
-    let staging = pool.clone();
+    let fleet = Arc::new(FakeClient::new(config.clone()));
+    let staging = fleet.clone();
     if !images_in_client_config {
         config.images.clear();
     }
     let server = server.with_depot(Depot {
-        client: pool.clone(),
+        client: fleet.clone(),
         config,
         stage: Box::new(move |_root| {
-            let pool = staging.clone();
+            let fleet = staging.clone();
             Box::pin(async move {
-                pool.stage(&LuggageManifest::new(Vec::new()), Path::new("unused"))
+                fleet.stage(&LuggageManifest::new(Vec::new()), Path::new("unused"))
                     .await
                     .map(|s| s.digest)
             })
@@ -72,7 +72,7 @@ fn rig_with(images_in_client_config: bool) -> Rig {
     });
     Rig {
         server,
-        pool,
+        fleet,
         _home: home,
     }
 }
@@ -93,12 +93,12 @@ impl Rig {
             ))
             .unwrap();
         assert_ne!(reply.is_error, Some(true), "{reply:?}");
-        let id: JobId = reply.structured_content.unwrap()["job_id"]
+        let id: TicketId = reply.structured_content.unwrap()["ticket_id"]
             .as_str()
             .unwrap()
             .parse()
             .unwrap();
-        let status = runtime.block_on(self.pool.status(id)).unwrap();
+        let status = runtime.block_on(self.fleet.status(id)).unwrap();
         status
             .request
             .alternatives
@@ -109,7 +109,7 @@ impl Rig {
 }
 
 #[test]
-fn a_profile_that_says_any_gives_a_portable_job_through_the_mcp_server_747() {
+fn a_profile_that_says_any_gives_a_portable_passenger_through_the_mcp_server_747() {
     let rig = rig();
     let alternatives = rig.submitted(
         json!({"workspace": ".", "argv": ["true"], "profile": "portable", "idempotency_key": "a"}),
@@ -135,7 +135,7 @@ fn an_explicit_platform_or_a_plain_profile_stays_pinned_through_the_mcp_server_7
 }
 
 #[test]
-fn a_server_without_an_image_list_uses_the_pools_pair_747() {
+fn a_server_without_an_image_list_uses_the_fleets_pair_747() {
     let alternatives = rig_with(false).submitted(
         json!({"workspace": ".", "argv": ["true"], "profile": "portable", "idempotency_key": "d"}),
     );

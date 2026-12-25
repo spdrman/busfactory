@@ -5,8 +5,8 @@ fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|n| n.to_string()).collect()
 }
 
-fn volumes(pool: &str, who: &str, list: &[&str]) -> Vec<String> {
-    plan(pool, who, &names(list))
+fn volumes(fleet: &str, who: &str, list: &[&str]) -> Vec<String> {
+    plan(fleet, who, &names(list))
         .0
         .into_iter()
         .map(|m| m.volume)
@@ -74,12 +74,12 @@ fn one_principal_never_shares_a_volume_with_another() {
     assert_eq!(
         alice,
         volumes("local", "alice", &all),
-        "stable between jobs"
+        "stable between passengers"
     );
 }
 
 #[test]
-fn one_pool_never_shares_a_volume_with_another() {
+fn one_fleet_never_shares_a_volume_with_another() {
     assert_ne!(
         volumes("one", "alice", &["sccache"]),
         volumes("two", "alice", &["sccache"])

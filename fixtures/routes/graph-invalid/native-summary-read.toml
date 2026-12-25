@@ -1,0 +1,18 @@
+# expect: stop 3: `stops.search.summary` is a native subagent's; it reports to its parent, not to busfactory
+[[stop]]
+id = "lead"
+driver = "general"
+runtime = "cli.claude"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "search"
+driver = "explore"
+runtime = "cli.claude"
+parent = "lead"
+mode = "native"
+prompt = "Search"
+
+[[stop]]
+driver = "plan"
+prompt = "Use {{stops.search.summary}}"

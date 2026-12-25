@@ -1,10 +1,10 @@
-//! Retention (#417). Only what belongs to an attempt that is over, or was replaced by a retry, and
-//! has been so for longer than `limits.retention_days` goes: its output, report and artifacts, and
-//! snapshots nothing newer or unfinished uses. Job and attempt records stay. Services are never
+//! Retention (#417). Only what belongs to a trip that is over, or was replaced by a retry, and
+//! has been so for longer than `limits.retention_days` goes: its output, report and parcels, and
+//! luggage nothing newer or unfinished uses. Passenger and trip records stay. Services are never
 //! chosen by age.
 
 use busfactory_depot_core::backend::service_name;
-use busfactory_depot_core::{DepotError, ErrorCode, JobId};
+use busfactory_depot_core::{DepotError, ErrorCode, TicketId};
 use rusqlite::params;
 
 use super::{lock, Coordinator};
@@ -29,31 +29,31 @@ impl Coordinator {
         let now = self.clock.now_ms();
         let db = lock(&self.db);
         let mut statement = db
-            .prepare("SELECT id, finished_ms, log_bytes FROM attempts WHERE purged = 0 AND finished_ms IS NOT NULL")
+            .prepare("SELECT id, finished_ms, log_bytes FROM trips WHERE purged = 0 AND finished_ms IS NOT NULL")
             .map_err(internal)?;
         let rows = statement
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let attempts: Vec<(u64, u64)> = rows
+        let trips: Vec<(u64, u64)> = rows
             .into_iter()
-            .map(|(attempt, finished, logs)| {
-                (u64::try_from(finished).unwrap_or(0), u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.artifact_dir(&attempt)))
+            .map(|(trip, finished, logs)| {
+                (u64::try_from(finished).unwrap_or(0), u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.parcel_dir(&trip)))
             })
             .collect();
-        let snapshots: Vec<(u64, u64)> = db
-            .prepare("SELECT created_ms, bytes FROM snapshots")
+        let luggage: Vec<(u64, u64)> = db
+            .prepare("SELECT created_ms, bytes FROM luggage")
             .map_err(internal)?
             .query_map([], |r| Ok((u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0), u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0))))
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let entries = crate::cleanup::ceiling_entries(&attempts, &snapshots, now);
+        let entries = crate::cleanup::ceiling_entries(&trips, &luggage, now);
         Ok(crate::cleanup::retention_for_ceiling(&entries, ceiling, self.config().limits.retention_days))
     }
 
-    /// Deletes what has expired and returns the service names of the attempts that were purged.
+    /// Deletes what has expired and returns the service names of the trips that were purged.
     pub(super) fn gc(&self) -> Result<Vec<String>, DepotError> {
         let keep_ms = u64::from(self.retention_days_within_ceiling()?) * 86_400_000;
         let Some(cutoff) = self.clock.now_ms().checked_sub(keep_ms) else {
@@ -66,10 +66,10 @@ impl Coordinator {
         let db = lock(&self.db);
         let mut statement = db
             .prepare(
-                "SELECT a.id, a.job_id, a.number FROM attempts a JOIN jobs j ON j.id = a.job_id
+                "SELECT a.id, a.ticket_id, a.number FROM trips a JOIN passengers j ON j.id = a.ticket_id
                  WHERE a.purged = 0
                    AND ((a.finished_ms IS NOT NULL AND a.finished_ms < ?1)
-                     OR (a.id <> j.attempt_id AND a.updated_ms < ?1))",
+                     OR (a.id <> j.trip_id AND a.updated_ms < ?1))",
             )
             .map_err(internal)?;
         let expired = statement
@@ -84,38 +84,38 @@ impl Coordinator {
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         let mut names = Vec::new();
-        for (attempt, job, number) in expired {
+        for (trip, passenger, number) in expired {
             // The files first: if this dies halfway the row still says there is work to do.
-            let dir = self.artifact_dir(&attempt);
+            let dir = self.parcel_dir(&trip);
             if dir.exists() {
                 std::fs::remove_dir_all(&dir).map_err(io)?;
             }
             let file_dropped =
-                store::remove_log_file(self.config().server.blob_dir(), &attempt).map_err(io)?;
+                store::remove_log_file(self.config().server.blob_dir(), &trip).map_err(io)?;
             let dropped = db
-                .execute("DELETE FROM logs WHERE attempt_id = ?1", [&attempt])
+                .execute("DELETE FROM logs WHERE trip_id = ?1", [&trip])
                 .map_err(internal)?;
-            db.execute("DELETE FROM artifacts WHERE attempt_id = ?1", [&attempt])
+            db.execute("DELETE FROM parcels WHERE trip_id = ?1", [&trip])
                 .map_err(internal)?;
             // A reader is told output is gone rather than shown an empty, complete log.
             db.execute(
-                "UPDATE attempts SET purged = 1, report = NULL, log_bytes = 0,
+                "UPDATE trips SET purged = 1, report = NULL, log_bytes = 0,
                      logs_truncated = logs_truncated OR ?2 WHERE id = ?1",
-                params![attempt, file_dropped || dropped > 0],
+                params![trip, file_dropped || dropped > 0],
             )
             .map_err(internal)?;
             names.push(service_name(
-                &self.config().pool.name,
-                job.parse::<JobId>()?,
+                &self.config().fleet.name,
+                passenger.parse::<TicketId>()?,
                 number,
             ));
         }
         let mut statement = db
             .prepare(
-                "SELECT s.digest FROM snapshots s WHERE s.created_ms < ?1 AND NOT EXISTS (
-                     SELECT 1 FROM jobs j JOIN attempts a ON a.id = j.attempt_id
-                     WHERE (json_extract(j.request, '$.snapshot') = s.digest
-                            OR s.digest IN (SELECT value FROM json_each(j.request, '$.extra_snapshots')))
+                "SELECT s.digest FROM luggage s WHERE s.created_ms < ?1 AND NOT EXISTS (
+                     SELECT 1 FROM passengers j JOIN trips a ON a.id = j.trip_id
+                     WHERE (json_extract(j.request, '$.luggage') = s.digest
+                            OR s.digest IN (SELECT value FROM json_each(j.request, '$.extra_luggage')))
                        AND (a.finished_ms IS NULL OR a.finished_ms >= ?1))",
             )
             .map_err(internal)?;
@@ -124,12 +124,12 @@ impl Coordinator {
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let snapshots = self.config().server.blob_dir().join("snapshots");
+        let luggage = self.config().server.blob_dir().join("luggage");
         for digest in unused {
-            db.execute("DELETE FROM snapshots WHERE digest = ?1", [&digest])
+            db.execute("DELETE FROM luggage WHERE digest = ?1", [&digest])
                 .map_err(internal)?;
             for suffix in ["json", "tar.zst"] {
-                match std::fs::remove_file(snapshots.join(format!("{digest}.{suffix}"))) {
+                match std::fs::remove_file(luggage.join(format!("{digest}.{suffix}"))) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
                     _ => {}
                 }

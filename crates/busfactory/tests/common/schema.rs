@@ -3,7 +3,7 @@
 //! `enum`, `const`, `required`, `properties`, `items`, `minItems`, `minimum`, `maximum`,
 //! `pattern`, `anyOf`, `allOf`, `if`/`then`/`else`, local `$ref`) and fails loudly on a keyword
 //! it does not know, so a schema cannot quietly say more than the checker enforces. `$id` was
-//! added to the known list for `workflow/v1.json`; it is an identifier and checks nothing.
+//! added to the known list for `route/v1.json`; it is an identifier and checks nothing.
 //!
 //! Added for the MCP conformance harness (#96), each because the schemas an MCP server sends
 //! use it: `$defs` (the 2020-12 name for `definitions`, where a generator puts shared types, and

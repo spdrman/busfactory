@@ -1,7 +1,7 @@
-//! #532: an attached session says how many steps it can hold at once (`capacity`), so one agent
-//! session that can launch sub-agents takes a workflow's parallel lanes in one go. The accept prompt
-//! shows it, the config caps it, `dispatch` allows that many open steps for the client and
-//! `next_step` hands them out one call at a time.
+//! #532: an attached session says how many stops it can hold at once (`capacity`), so one driver
+//! session that can launch sub-drivers takes a route's parallel lanes in one go. The accept prompt
+//! shows it, the config caps it, `dispatch` allows that many open stops for the client and
+//! `next_stop` hands them out one call at a time.
 
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,7 @@ fn pool_capacity(a: &Attachments) -> u64 {
 fn j532_a_declared_capacity_is_what_the_pool_holds() {
     let now = Instant::now();
     assert_eq!(pool_capacity(&attached(Some(3), None, now)), 3);
-    assert_eq!(pool_capacity(&attached(None, None, now)), 1, "no capacity said, one step at a time as before");
+    assert_eq!(pool_capacity(&attached(None, None, now)), 1, "no capacity said, one stop at a time as before");
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn j532_dispatch_fills_the_capacity_and_then_says_busy() {
 }
 
 #[test]
-fn j532_a_session_of_capacity_one_still_takes_one_step() {
+fn j532_a_session_of_capacity_one_still_takes_one_stop() {
     let now = Instant::now();
     let mut a = attached(None, None, now);
     a.dispatch(None, "one", "go", WITHIN, now).unwrap();
@@ -89,37 +89,37 @@ fn j532_a_session_of_capacity_one_still_takes_one_step() {
 }
 
 #[test]
-fn j532_next_step_hands_out_one_step_per_call_up_to_the_capacity() {
+fn j532_next_stop_hands_out_one_stop_per_call_up_to_the_capacity() {
     let now = Instant::now();
     let mut a = attached(Some(3), None, now);
     let queued: Vec<String> = (0..3)
         .map(|i| a.dispatch(None, &format!("lane-{i}"), "go", WITHIN, now).unwrap())
         .collect();
     let mut pulled: Vec<String> = (0..3)
-        .map(|_| a.next_step("claude-code", now).unwrap()["step"]["token"].as_str().unwrap().to_owned())
+        .map(|_| a.next_stop("claude-code", now).unwrap()["stop"]["token"].as_str().unwrap().to_owned())
         .collect();
     pulled.sort();
     let mut want = queued;
     want.sort();
-    assert_eq!(pulled, want, "three calls, three different steps");
-    assert!(a.next_step("claude-code", now).unwrap()["step"].is_null());
+    assert_eq!(pulled, want, "three calls, three different stops");
+    assert!(a.next_stop("claude-code", now).unwrap()["stop"].is_null());
 }
 
 #[test]
-fn j532_an_answered_step_frees_one_slot() {
+fn j532_an_answered_stop_frees_one_slot() {
     let now = Instant::now();
     let mut a = attached(Some(2), None, now);
     a.dispatch(None, "a", "go", WITHIN, now).unwrap();
     a.dispatch(None, "b", "go", WITHIN, now).unwrap();
-    let token = a.next_step("claude-code", now).unwrap()["step"]["token"].as_str().unwrap().to_owned();
+    let token = a.next_stop("claude-code", now).unwrap()["stop"]["token"].as_str().unwrap().to_owned();
     assert!(a.dispatch(None, "c", "go", WITHIN, now).is_err(), "both slots are taken");
-    a.step_result("claude-code", &token, "done", "ok", now).unwrap();
-    a.dispatch(None, "c", "go", WITHIN, now).expect("the answered step freed a slot");
+    a.stop_result("claude-code", &token, "done", "ok", now).unwrap();
+    a.dispatch(None, "c", "go", WITHIN, now).expect("the answered stop freed a slot");
     assert!(a.dispatch(None, "d", "go", WITHIN, now).is_err());
 }
 
 #[test]
-fn j532_a_step_by_session_name_obeys_the_same_capacity() {
+fn j532_a_stop_by_session_name_obeys_the_same_capacity() {
     let now = Instant::now();
     let mut a = attached(Some(2), None, now);
     a.dispatch(Some("claude-code"), "a", "go", WITHIN, now).unwrap();
@@ -128,7 +128,7 @@ fn j532_a_step_by_session_name_obeys_the_same_capacity() {
 }
 
 #[test]
-fn j532_the_workflow_check_is_free_while_a_slot_is_left() {
+fn j532_the_route_check_is_free_while_a_slot_is_left() {
     use busfactory_core::attach::Dispatch;
     let now = Instant::now();
     let mut a = attached(Some(2), None, now);

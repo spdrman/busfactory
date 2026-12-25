@@ -15,16 +15,16 @@ One lead, two native children (`reader-a`, `reader-b`, defined inline with `--ag
 |---|---|---|
 | lead -> child A (spawn) | L6 lead `assistant` `tool_use` `name=Agent`, `id=toolu_01Mogri4...`, `input.subagent_type=reader-a`, `input.run_in_background=false` | observed |
 | | L9 `system/task_started` `task_id=a51dc098ebaef1926`, `tool_use_id=toolu_01Mogri4...`, `task_type=local_agent`, `spawn_depth=1`, `is_backgrounded=false` | observed |
-| | H7 `SubagentStart` `agent_id=a51dc098ebaef1926`, `agent_type=reader-a` (same opaque id as `task_id`, from a different channel) | correlated |
-| child A messages | L11, L23, L27, L43, L44 carry `parent_tool_use_id=toolu_01Mogri4...` and `agent_id=a51dc098ebaef1926` | observed |
+| | H7 `SubagentStart` `driver_id=a51dc098ebaef1926`, `agent_type=reader-a` (same opaque id as `task_id`, from a different channel) | correlated |
+| child A messages | L11, L23, L27, L43, L44 carry `parent_tool_use_id=toolu_01Mogri4...` and `driver_id=a51dc098ebaef1926` | observed |
 | child A -> tool | L23 `tool_use name=Read id=toolu_01JeiGno...` inside child A; L27 its `tool_result` (`ALPHA-7731`) | observed |
-| | H13/H15 `PreToolUse`/`PostToolUse` with `agent_id=a51dc098...` and `tool_use_id=toolu_01JeiGno...` | correlated |
+| | H13/H15 `PreToolUse`/`PostToolUse` with `driver_id=a51dc098...` and `tool_use_id=toolu_01JeiGno...` | correlated |
 | child A done | L47 `task_updated` `status=completed` with `end_time`; L48 `task_notification` `status=completed`, `summary`, `usage`; L51 lead's `tool_result` for `toolu_01Mogri4...` with `tool_use_result.agentId=a51dc098...`, `usage`, `totalDurationMs`, `toolsUsed` | observed |
-| | H25 `SubagentStop` `agent_id=a51dc098...`, `last_assistant_message`; H27 `PostToolUse` for the `Agent` call whose `tool_response.agentId` is `a51dc098...` | correlated |
+| | H25 `SubagentStop` `driver_id=a51dc098...`, `last_assistant_message`; H27 `PostToolUse` for the `Agent` call whose `tool_response.agentId` is `a51dc098...` | correlated |
 | lead -> child B | Same chain: L13, L17, L19, L30, L34, L35, L38, L39, L42; hooks H9, H11, H17, H19, H21, H23 | observed + correlated |
 | final result | L52 lead text, L55 `result` `subtype=success`, `num_turns=3`, `subagent_stats.spawned=2`, `completed=2`, `by_type={reader-a:1, reader-b:1}` | observed |
 
-So each child edge has at least two independent sources (stream IDs, and the hook channel's `agent_id`), and the hook channel can rebuild the tree alone at completion time through `PostToolUse(Agent).tool_response.agentId`. The Agent SDK reference says to match a child's messages to task events on `agent_id` rather than `parent_tool_use_id`, because a resumed subagent keeps its original `parent_tool_use_id` while new task events carry the resuming call's id. Every child message here carries `agent_id`, so #282 should key on that.
+So each child edge has at least two independent sources (stream IDs, and the hook channel's `driver_id`), and the hook channel can rebuild the tree alone at completion time through `PostToolUse(Agent).tool_response.agentId`. The Agent SDK reference says to match a child's messages to task events on `driver_id` rather than `parent_tool_use_id`, because a resumed subagent keeps its original `parent_tool_use_id` while new task events carry the resuming call's id. Every child message here carries `driver_id`, so #282 should key on that.
 
 `07-deleg` is the same delegation with nothing said about background, and it's just as well evidenced; it's the multi-`result` case below.
 
@@ -37,14 +37,14 @@ So each child edge has at least two independent sources (stream IDs, and the hoo
 | Session identity | `session_id` on every stream event and every hook payload, identical in both | observed |
 | Lead tool calls | `assistant` `tool_use` blocks with `id`, `name`, `input`; `user` `tool_result` blocks | observed |
 | Native child spawn | `system/task_started` (`task_id`, `tool_use_id`, `subagent_type`, `task_type=local_agent`, `spawn_depth`, `is_backgrounded`, `prompt`), `background_tasks_changed` | observed |
-| Child messages and child tool calls | `assistant`/`user` with `parent_tool_use_id`, `agent_id`, `subagent_type`, `task_description`, `timestamp` | observed |
+| Child messages and child tool calls | `assistant`/`user` with `parent_tool_use_id`, `driver_id`, `subagent_type`, `task_description`, `timestamp` | observed |
 | Child progress and completion | `task_progress` (usage so far, `last_tool_name`), `task_updated` (`status`, `end_time` in epoch ms), `task_notification` (`status`, `summary`, `usage`, `output_file`) | observed |
 | Per-child usage | `tool_use_result.usage`, `totalTokens`, `totalDurationMs`, `toolStats` on the lead's `Agent` result | observed (vendor-reported) |
 | Run totals | `result`: `num_turns`, `duration_ms`, `usage`, `modelUsage`, `subagent_stats`, `permission_denials`, `terminal_reason` | observed |
 | Cost | `total_cost_usd` with `modelUsage.*.costBasis="list"`; the docs call it a "client-side cost estimate, which can differ from your bill" | observed value, but it's an **estimate**, not billing |
 | Rate limits | `rate_limit_event` (`rateLimitType=seven_day`, `utilization`, `resetsAt`, overage state) | observed |
-| Hook lifecycle in stream | `system/hook_started` and `hook_response` with `hook_name`, `hook_event`, `exit_code`, `outcome`. No `agent_id` or `tool_use_id` in these | observed (names only) |
-| Hook payloads | `agent_id`/`agent_type` on everything that fires inside a child; `tool_use_id`, `tool_input`, `tool_response`, `duration_ms` on tool hooks; `background_tasks` on `Stop`/`SubagentStop`; `agent_transcript_path` on `SubagentStop` | observed (hook channel) |
+| Hook lifecycle in stream | `system/hook_started` and `hook_response` with `hook_name`, `hook_event`, `exit_code`, `outcome`. No `driver_id` or `tool_use_id` in these | observed (names only) |
+| Hook payloads | `driver_id`/`agent_type` on everything that fires inside a child; `tool_use_id`, `tool_input`, `tool_response`, `duration_ms` on tool hooks; `background_tasks` on `Stop`/`SubagentStop`; `agent_transcript_path` on `SubagentStop` | observed (hook channel) |
 | Stream task id = hook agent id | Same opaque string in two channels | correlated |
 | Denied tool | `system/permission_denied` (`tool_name`, `tool_use_id`, `decision_reason_type`, `decision_reason`), an error `tool_result`, `result.permission_denials[]`. `PreToolUse` fired and no `PostToolUse` did (`09`) | observed |
 | Lead and children share one OS process | `ps` sampled during `08` showed a single `claude` pid whose parent is the harness (`08-control.ps.txt`, deduplicated); the full series in `15-killed-midrun.ps.tsv` shows one `claude` pid in every sample (about every 300 ms) while both children were working | observed by the host, at roughly 300 ms grain |
@@ -56,12 +56,12 @@ So each child edge has at least two independent sources (stream IDs, and the hoo
 | Lead's answer about why no team formed (`14` L57) | Model-written text; it agrees with the docs but it isn't telemetry | inferred |
 | Timestamps on system, hook, task and result events | None, apart from `task_updated.end_time` and `rate_limit_event.resetsAt` | **unavailable**; busfactory stamps `observed_at` |
 | Hidden reasoning | `thinking` blocks arrive with an empty `thinking` string and an opaque `signature` (`11` L43) | **unavailable** |
-| Parent id in `SubagentStart` payload | Only `agent_id`/`agent_type`; the parent `tool_use_id` has to be correlated through the stream or `PostToolUse(Agent)` | **unavailable** natively |
+| Parent id in `SubagentStart` payload | Only `driver_id`/`agent_type`; the parent `tool_use_id` has to be correlated through the stream or `PostToolUse(Agent)` | **unavailable** natively |
 | Billed cost for subscription users | Only the list-price estimate | **unavailable** |
 | Per-child cancel or stop from the host | No documented host control in text-input `-p`. The model has a `TaskStop` tool; `--input-format stream-json` control messages weren't tested | **unavailable** (untested path noted) |
 | Agent-team teammates under `-p` | Not spawned (docs, plus `14`) | **unavailable** |
 | Transcripts | Paths reported by hooks; not read (policy), and I don't know whether `--no-session-persistence` kept them off disk | **unavailable** to this spike |
-| `task_progress.summary` | Only with the SDK's `agentProgressSummaries` option; I found no CLI flag | **unavailable** |
+| `task_progress.summary` | Only with the SDK's `driverProgressSummaries` option; I found no CLI flag | **unavailable** |
 
 ## Stream behaviour #282 has to handle
 

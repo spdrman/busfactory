@@ -6,9 +6,9 @@ use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::report::LogStream;
-use busfactory_depot_core::{JobOutcome, JobRequest, JobState, OomEvidence, OutcomeKind};
+use busfactory_depot_core::{PassengerOutcome, PassengerRequest, PassengerState, OomEvidence, OutcomeKind};
 
-fn request() -> JobRequest {
+fn request() -> PassengerRequest {
     serde_json::from_value(serde_json::json!({
         "argv": ["true"],
         "image": "rust",
@@ -19,12 +19,12 @@ fn request() -> JobRequest {
     .unwrap()
 }
 
-async fn settle(client: &FakeClient, job: busfactory_depot_core::JobId) {
-    client.set_state(job, JobState::Collecting, None).unwrap();
+async fn settle(client: &FakeClient, passenger: busfactory_depot_core::TicketId) {
+    client.set_state(passenger, PassengerState::Collecting, None).unwrap();
     client
         .set_outcome(
-            job,
-            JobOutcome {
+            passenger,
+            PassengerOutcome {
                 outcome: OutcomeKind::Succeeded,
                 command_exit_code: Some(0),
                 error_code: None,
@@ -33,15 +33,15 @@ async fn settle(client: &FakeClient, job: busfactory_depot_core::JobId) {
             },
         )
         .unwrap();
-    client.set_state(job, JobState::Succeeded, None).unwrap();
+    client.set_state(passenger, PassengerState::Succeeded, None).unwrap();
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_wait_survives_a_coordinator_that_is_away_for_forty_five_seconds() {
     let client = FakeClient::default();
-    let job = client.submit(&request()).await.unwrap().job_id;
-    for state in [JobState::Submitted, JobState::Running] {
-        client.set_state(job, state, None).unwrap();
+    let passenger = client.submit(&request()).await.unwrap().ticket_id;
+    for state in [PassengerState::Submitted, PassengerState::Running] {
+        client.set_state(passenger, state, None).unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
     let config = DepotConfig::default();
@@ -50,12 +50,12 @@ async fn a_wait_survives_a_coordinator_that_is_away_for_forty_five_seconds() {
         client.set_unavailable(true);
         tokio::time::sleep(Duration::from_secs(45)).await;
         client.set_unavailable(false);
-        settle(&client, job).await;
+        settle(&client, passenger).await;
     };
     let (code, ()) = tokio::join!(
         run_with(
             Action::Wait {
-                jobs: vec![job],
+                passengers: vec![passenger],
                 any: false,
                 all: false,
                 timeout: None,
@@ -73,9 +73,9 @@ async fn a_wait_survives_a_coordinator_that_is_away_for_forty_five_seconds() {
 #[tokio::test(start_paused = true)]
 async fn a_wait_gives_up_on_a_coordinator_that_stays_away_past_the_reconnect_window() {
     let client = FakeClient::default();
-    let job = client.submit(&request()).await.unwrap().job_id;
-    for state in [JobState::Submitted, JobState::Running] {
-        client.set_state(job, state, None).unwrap();
+    let passenger = client.submit(&request()).await.unwrap().ticket_id;
+    for state in [PassengerState::Submitted, PassengerState::Running] {
+        client.set_state(passenger, state, None).unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
     let config = DepotConfig::default();
@@ -84,12 +84,12 @@ async fn a_wait_gives_up_on_a_coordinator_that_stays_away_past_the_reconnect_win
         client.set_unavailable(true);
         tokio::time::sleep(Duration::from_secs(300)).await;
         client.set_unavailable(false);
-        settle(&client, job).await;
+        settle(&client, passenger).await;
     };
     let (code, ()) = tokio::join!(
         run_with(
             Action::Wait {
-                jobs: vec![job],
+                passengers: vec![passenger],
                 any: false,
                 all: false,
                 timeout: None,
@@ -107,9 +107,9 @@ async fn a_wait_gives_up_on_a_coordinator_that_stays_away_past_the_reconnect_win
 #[tokio::test(start_paused = true)]
 async fn a_follow_survives_a_coordinator_that_is_away_for_forty_five_seconds() {
     let client = FakeClient::default();
-    let job = client.submit(&request()).await.unwrap().job_id;
-    for state in [JobState::Submitted, JobState::Running] {
-        client.set_state(job, state, None).unwrap();
+    let passenger = client.submit(&request()).await.unwrap().ticket_id;
+    for state in [PassengerState::Submitted, PassengerState::Running] {
+        client.set_state(passenger, state, None).unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
     let config = DepotConfig::default();
@@ -118,13 +118,13 @@ async fn a_follow_survives_a_coordinator_that_is_away_for_forty_five_seconds() {
         client.set_unavailable(true);
         tokio::time::sleep(Duration::from_secs(45)).await;
         client.set_unavailable(false);
-        client.push_log(job, LogStream::Stdout, "late\n").unwrap();
-        settle(&client, job).await;
+        client.push_log(passenger, LogStream::Stdout, "late\n").unwrap();
+        settle(&client, passenger).await;
     };
     let (code, ()) = tokio::join!(
         run_with(
             Action::Logs {
-                job,
+                passenger,
                 follow: true,
                 cursor: 0,
             },

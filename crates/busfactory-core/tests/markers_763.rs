@@ -1,21 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::config::Persist;
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::session::{load, write_snapshot, SessionWriter, SNAPSHOT};
 use busfactory_core::state::{SCHEMA, SCHEMA_VERSION};
-use busfactory_core::workflow::bundle;
-use busfactory_core::workflow::compile::compile;
-use busfactory_core::workflow::durable::{attempts, peek, Input, Run};
-use busfactory_core::workflow::handoff::{
+use busfactory_core::route::bundle;
+use busfactory_core::route::compile::compile;
+use busfactory_core::route::durable::{attempts, peek, Input, Run};
+use busfactory_core::route::transfer::{
     deliver, item, preview, preview_sha256, record, Context, Decision, DriverTransfer, Party,
     TransferRecord,
 };
-use busfactory_core::workflow::manifest::{run_manifest, RunFacts};
-use busfactory_core::workflow::{self, Runtime, Workflow};
-use busfactory_core::{AgentDef, AgentName, App, Redactor};
+use busfactory_core::route::manifest::{journey_manifest, JourneyFacts};
+use busfactory_core::route::{self, Runtime, Route};
+use busfactory_core::{DriverDef, DriverName, App, Redactor};
 use busfactory_graph::mini::MiniGraph;
 use busfactory_graph::{Graph, Value as GraphValue};
 use indexmap::IndexMap;
@@ -139,9 +139,9 @@ fn the_session_index_skips_an_older_session_and_lists_the_rest_763() {
     assert_eq!(ids, vec![json!("fresh-1")]);
 }
 
-fn agents() -> IndexMap<AgentName, AgentDef> {
+fn drivers() -> IndexMap<DriverName, DriverDef> {
     let dir = tempfile::tempdir().unwrap();
-    discover(None, dir.path(), None, &[], &[]).unwrap().agents
+    discover(None, dir.path(), None, &[], &[]).unwrap().drivers
 }
 
 const ONE_READ: &str = r#"
@@ -150,20 +150,20 @@ description = "one read"
 
 [[step]]
 id = "a"
-agent = "explore"
+driver = "explore"
 requires = ["repo_read"]
 prompt = "Look: {{input}}"
 "#;
 
 fn plan() -> Value {
-    let wf = Workflow::parse("t", ONE_READ).unwrap();
-    compile(&wf, ONE_READ, &agents(), &Redactor::new()).unwrap()
+    let wf = Route::parse("t", ONE_READ).unwrap();
+    compile(&wf, ONE_READ, &drivers(), &Redactor::new()).unwrap()
 }
 
 fn started_run(root: &Path) -> uuid::Uuid {
     let mut run = Run::create(root, &plan()).unwrap();
     run.apply(Input::Advance).unwrap();
-    run.run_id()
+    run.shift_id()
 }
 
 fn journal_of(root: &Path, id: uuid::Uuid) -> std::path::PathBuf {
@@ -236,7 +236,7 @@ fn an_older_plan_is_refused_with_one_sentence_and_left_as_it_was_763() {
     let plan_path = tmp.path().join(id.to_string()).join("plan.json");
     let mut old: Value = serde_json::from_slice(&std::fs::read(&plan_path).unwrap()).unwrap();
     old["manifest_version"] = json!(1);
-    old["compiler"] = json!("busfactory-workflow-compiler/1");
+    old["compiler"] = json!("busfactory-route-compiler/1");
     std::fs::write(&plan_path, serde_json::to_vec(&old).unwrap()).unwrap();
     let before = tree(tmp.path());
     let said = Run::open(tmp.path(), id)
@@ -252,16 +252,16 @@ fn an_older_plan_is_refused_with_one_sentence_and_left_as_it_was_763() {
 #[test]
 fn a_fresh_plan_says_version_2_and_a_newer_one_still_says_it_is_newer_763() {
     let plan = plan();
-    assert_eq!(plan["kind"], "busfactory.workflow.plan");
+    assert_eq!(plan["kind"], "busfactory.route.plan");
     assert_eq!(plan["manifest_version"], 2);
-    assert_eq!(plan["compiler"], "busfactory-workflow-compiler/2");
+    assert_eq!(plan["compiler"], "busfactory-route-compiler/2");
 
     let tmp = tempfile::tempdir().unwrap();
     let id = started_run(tmp.path());
     let plan_path = tmp.path().join(id.to_string()).join("plan.json");
     let mut newer: Value = serde_json::from_slice(&std::fs::read(&plan_path).unwrap()).unwrap();
     newer["manifest_version"] = json!(3);
-    newer["compiler"] = json!("busfactory-workflow-compiler/3");
+    newer["compiler"] = json!("busfactory-route-compiler/3");
     std::fs::write(&plan_path, serde_json::to_vec(&newer).unwrap()).unwrap();
     let said = peek(tmp.path(), id).err().expect("refused").to_string();
     assert!(
@@ -274,7 +274,7 @@ fn kit() -> Vec<u8> {
     bundle::pack(
         "kit",
         "one",
-        &[("explore".to_owned(), workflow::EXAMPLES[3].1.to_owned())],
+        &[("explore".to_owned(), route::EXAMPLES[3].1.to_owned())],
         &[],
         None,
         &Redactor::new(),
@@ -326,7 +326,7 @@ fn a_listing_marks_an_older_bundle_and_keeps_the_rest_763() {
     std::fs::write(tmp.path().join("old.busfactory"), kit_with_format(b'1')).unwrap();
     std::fs::write(tmp.path().join("fresh.busfactory"), kit()).unwrap();
     std::fs::write(tmp.path().join("loose.toml"), ONE_READ).unwrap();
-    let found = workflow::list_in(tmp.path(), "project");
+    let found = route::list_in(tmp.path(), "project");
     let old = found.iter().find(|f| f.name == "old.busfactory").unwrap();
     assert!(old
         .parsed
@@ -353,12 +353,12 @@ fn party(step: &str, runtime: Runtime, provider: &str, account: &str) -> Party {
 fn crossing() -> (DriverTransfer, Vec<(String, Vec<u8>)>) {
     let t = DriverTransfer {
         context: Context {
-            run_id: "run-1".into(),
+            shift_id: "run-1".into(),
             plan_hash: "sha256:plan-1".into(),
             from: party("draft", Runtime::CodexCli, "openai", "chatgpt-1"),
             to: party("review", Runtime::ClaudeCli, "anthropic", "claude-1"),
         },
-        items: vec![item("prev.summary", "step_output", b"a short draft")],
+        items: vec![item("prev.summary", "stop_output", b"a short draft")],
     };
     (t, vec![("prev.summary".into(), b"a short draft".to_vec())])
 }
@@ -406,7 +406,7 @@ fn a_consent_from_an_older_release_is_refused_and_a_fresh_one_delivers_763() {
 
 #[test]
 fn a_run_manifest_says_version_2_763() {
-    let facts = RunFacts {
+    let facts = JourneyFacts {
         input: Some("x".into()),
         busfactory_version: "0.4.1".into(),
         os: "linux".into(),
@@ -417,7 +417,7 @@ fn a_run_manifest_says_version_2_763() {
         budgets: json!({}),
         rerun_of: None,
     };
-    let manifest = run_manifest(&plan(), &facts);
+    let manifest = journey_manifest(&plan(), &facts);
     assert_eq!(manifest["kind"], "busfactory.run-manifest");
     assert_eq!(manifest["manifest_version"], 2);
 }

@@ -1,8 +1,8 @@
 //! The cost of one `Stream` message through `App::step` (reduce, one commit with recompute,
 //! effects) on the 03 section 11 reference session: 100k transcript lines open in the
-//! transcript view, 8 runs streaming, 2,000 log rows. A gate (10 section 9):
+//! transcript view, 8 shifts streaming, 2,000 log rows. A gate (10 section 9):
 //!
-//! * a stream commit to the run whose transcript is open: under 2 ms p99 (08 section 2),
+//! * a stream commit to the shift whose transcript is open: under 2 ms p99 (08 section 2),
 //! * any commit, the eight runs in turn: under 4 ms p99 (03 section 11),
 //! * neither may regress over 20 % against `benches/baselines/<runner class>/`.
 //!
@@ -13,7 +13,7 @@
 use std::time::Instant;
 
 use busfactory_core::state::derive::transcript_rows;
-use busfactory_core::state::run_key;
+use busfactory_core::state::shift_key;
 use busfactory_graph::{Graph, Value};
 
 use crate::fixture::{self, line, stream};
@@ -29,27 +29,27 @@ const ROUNDS: usize = 3;
 pub fn run<G: Graph>(label: &str, mk: fn() -> G) -> (Stats, Stats) {
     println!("backend: {label}");
     let mut gate = Gate::new();
-    let (mut app, runs) = fixture::big_session(mk);
+    let (mut app, shifts) = fixture::big_session(mk);
 
-    // The deriveds a widget set would add: the open transcript, a card per run, the status bar.
+    // The deriveds a widget set would add: the open transcript, a card per shift, the status bar.
     let width = 100;
-    let open = runs[0].to_string();
+    let open = shifts[0].to_string();
     let key = format!("view:transcript:{open}:lines");
     let t = app.graph.derived(
         &key.as_str().into(),
         transcript_rows(app.store.clone(), open, width),
     );
-    for r in &runs {
+    for r in &shifts {
         let id = r.to_string();
         app.graph.derived(
             &format!("view:card:{id}").as_str().into(),
             Box::new(move |t| {
                 let st = t
-                    .get_key(&run_key(&id, "status"))
+                    .get_key(&shift_key(&id, "status"))
                     .cloned()
                     .unwrap_or(Value::Null);
                 let us = t
-                    .get_key(&run_key(&id, "usage"))
+                    .get_key(&shift_key(&id, "usage"))
                     .cloned()
                     .unwrap_or(Value::Null);
                 Value::List(vec![st, us].into())
@@ -65,17 +65,17 @@ pub fn run<G: Graph>(label: &str, mk: fn() -> G) -> (Stats, Stats) {
         }),
     );
     // One warm-up commit fills the wrapped-line cache for every sealed block.
-    app.step(stream(runs[0], line(1))).unwrap();
+    app.step(stream(shifts[0], line(1))).unwrap();
     let rows = app.graph.read(t).clone();
 
-    // Every message goes to the run whose transcript is open, so each commit recomputes the
+    // Every message goes to the shift whose transcript is open, so each commit recomputes the
     // transcript derived: the worst case, and the 2 ms budget.
     let mut n = 0;
     let open_only = Gate::best_of(ROUNDS, || {
         (0..SAMPLES)
             .map(|_| {
                 n += 1;
-                let msg = stream(runs[0], line(n));
+                let msg = stream(shifts[0], line(n));
                 let start = Instant::now();
                 app.step(msg).unwrap();
                 start.elapsed().as_nanos() as f64 / 1000.0
@@ -87,7 +87,7 @@ pub fn run<G: Graph>(label: &str, mk: fn() -> G) -> (Stats, Stats) {
         (0..SAMPLES)
             .map(|i| {
                 n += 1;
-                let msg = stream(runs[i % 8], line(n));
+                let msg = stream(shifts[i % 8], line(n));
                 let start = Instant::now();
                 app.step(msg).unwrap();
                 start.elapsed().as_nanos() as f64 / 1000.0

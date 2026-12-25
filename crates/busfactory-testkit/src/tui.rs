@@ -36,12 +36,12 @@ fn colour(c: Color) -> String {
     }
 }
 
-/// Rows of cell symbols with trailing blanks trimmed, and per row the runs of equal style.
+/// Rows of cell symbols with trailing blanks trimmed, and per row the shifts of equal style.
 pub fn frame_of(buf: &Buffer) -> Frame {
     let (mut text, mut styles) = (String::new(), String::new());
     for y in 0..buf.area.height {
         let mut row = String::new();
-        let mut run: Option<(u16, String)> = None;
+        let mut shift: Option<(u16, String)> = None;
         for x in 0..buf.area.width {
             let cell = &buf[(x, y)];
             row.push_str(cell.symbol());
@@ -56,17 +56,17 @@ pub fn frame_of(buf: &Buffer) -> Frame {
                     format!(" {mods:?}")
                 }
             );
-            match &run {
+            match &shift {
                 Some((_, k)) if *k == key => {}
                 _ => {
-                    if let Some((from, k)) = run.take() {
+                    if let Some((from, k)) = shift.take() {
                         let _ = writeln!(styles, "{y:02} {from:02}..{x:02} {k}");
                     }
-                    run = Some((x, key));
+                    shift = Some((x, key));
                 }
             }
         }
-        if let Some((from, k)) = run {
+        if let Some((from, k)) = shift {
             let _ = writeln!(styles, "{y:02} {from:02}..{:02} {k}", buf.area.width);
         }
         text.push_str(row.trim_end());
@@ -144,9 +144,9 @@ macro_rules! assert_styles {
     };
 }
 
-/// The id the nth run of a fresh fixture gets (the core derives it from the clock and a counter).
-pub fn run_id(seq: u128) -> RunId {
-    RunId(Ulid::from_parts(NOW, seq))
+/// The id the nth shift of a fresh fixture gets (the core derives it from the clock and a counter).
+pub fn shift_id(seq: u128) -> ShiftId {
+    ShiftId(Ulid::from_parts(NOW, seq))
 }
 
 pub fn poke<G: Graph>(app: &mut App<G>, key: &str, v: Value) {
@@ -157,11 +157,11 @@ pub fn poke<G: Graph>(app: &mut App<G>, key: &str, v: Value) {
     app.graph.commit("poke", &[(node, v)]).unwrap();
 }
 
-/// Starts the nth run of a fresh fixture.
-pub fn start<G: Graph>(app: &mut App<G>, seq: u128, agent: &str, role: Role, model: &str) {
-    app.step(Msg::RunStarted {
-        run: run_id(seq),
-        agent: agent.parse().unwrap(),
+/// Starts the nth shift of a fresh fixture.
+pub fn start<G: Graph>(app: &mut App<G>, seq: u128, driver: &str, role: Role, model: &str) {
+    app.step(Msg::ShiftStarted {
+        shift: shift_id(seq),
+        driver: driver.parse().unwrap(),
         role,
         parent: None,
         model: ModelId(model.into()),
@@ -170,16 +170,16 @@ pub fn start<G: Graph>(app: &mut App<G>, seq: u128, agent: &str, role: Role, mod
     .unwrap();
 }
 
-/// A router answer for the fork layer.
-pub fn answer<G: Graph>(app: &mut App<G>, fork: u64, kind: &str, p: f64, verdict: Verdict) {
-    app.step(Msg::RouterAnswered {
-        fork: ForkId(fork),
-        question: RouterQuestion {
+/// A navigator answer for the junction layer.
+pub fn answer<G: Graph>(app: &mut App<G>, junction: u64, kind: &str, p: f64, verdict: Verdict) {
+    app.step(Msg::NavigatorAnswered {
+        junction: JunctionId(junction),
+        question: NavigatorQuestion {
             kind: kind.into(),
             context: String::new(),
             choices: Vec::new(),
         },
-        answer: RouterAnswer {
+        answer: NavigatorAnswer {
             choice: String::new(),
             p: p as f32,
             verdict,
@@ -190,8 +190,8 @@ pub fn answer<G: Graph>(app: &mut App<G>, fork: u64, kind: &str, p: f64, verdict
     .unwrap();
 }
 
-/// A session near f02 of the recording: a lead, three workers (71 %, 35 % and done), three
-/// router rows with one split, and the advisor reading at `before_plan`.
+/// A session near f02 of the recording: a lead, three drivers (71 %, 35 % and done), three
+/// navigator rows with one split, and the instructor reading at `before_plan`.
 pub fn replay_app() -> App<MiniGraph> {
     let mut app = App::new(MiniGraph::new(), || NOW);
     let keys = busfactory_tui::register(&mut app.graph, app.store.clone());
@@ -207,40 +207,40 @@ pub fn replay_app() -> App<MiniGraph> {
     })
     .unwrap();
     start(&mut app, 1, "lead", Role::Lead, "Sonnet 5.5");
-    for (seq, agent, task) in [
+    for (seq, driver, task) in [
         (2, "search", "maps the repo"),
         (3, "grep", "finds call sites"),
         (4, "audit", "runs in a worktree"),
     ] {
-        app.step(Msg::Command(Command::Delegate {
-            agent: agent.parse().unwrap(),
+        app.step(Msg::Command(Command::AssignDriver {
+            driver: driver.parse().unwrap(),
             prompt: task.into(),
             background: false,
             isolation: Isolation::None,
             parent: None,
-            run: None,
+            shift: None,
             model: None,
             account: None,
         }))
         .unwrap();
-        start(&mut app, seq, agent, Role::Worker, "Haiku 5.5");
+        start(&mut app, seq, driver, Role::Driver, "Haiku 5.5");
     }
     for (seq, p) in [(2, 0.71), (3, 0.35), (4, 1.0)] {
         poke(
             &mut app,
-            &format!("model:run:{}:progress", run_id(seq)),
+            &format!("model:shift:{}:progress", shift_id(seq)),
             Value::F64(p),
         );
     }
     poke(
         &mut app,
-        &format!("model:run:{}:status", run_id(4)),
+        &format!("model:shift:{}:status", shift_id(4)),
         Value::Str("completed".into()),
     );
     answer(&mut app, 1312, "which_file", 0.94, Verdict::Sharp);
     answer(&mut app, 1313, "which_tool", 0.94, Verdict::Sharp);
     answer(&mut app, 1314, "retry_or_stop", 0.58, Verdict::Split);
-    app.step(Msg::AdvisorSpoke {
+    app.step(Msg::InstructorSpoke {
         checkpoint: Checkpoint::BeforePlan,
         advice: "plan skips auth".into(),
         tokens_read: 122_000,
@@ -258,26 +258,26 @@ pub fn replay_app() -> App<MiniGraph> {
     app
 }
 
-/// The A1.3 load on top of `replay_app`: eight runs, a 100,000-line transcript on the lead,
-/// 500 lines on every other run and 2,000 log rows.
+/// The A1.3 load on top of `replay_app`: eight shifts, a 100,000-line transcript on the lead,
+/// 500 lines on every other shift and 2,000 log rows.
 pub fn heavy_app() -> App<MiniGraph> {
     let mut app = replay_app();
     for seq in 5..=8 {
-        app.step(Msg::Command(Command::Delegate {
-            agent: "extra".parse().unwrap(),
+        app.step(Msg::Command(Command::AssignDriver {
+            driver: "extra".parse().unwrap(),
             prompt: "more work".into(),
             background: false,
             isolation: Isolation::None,
             parent: None,
-            run: None,
+            shift: None,
             model: None,
             account: None,
         }))
         .unwrap();
-        start(&mut app, seq, "extra", Role::Worker, "Haiku 5.5");
+        start(&mut app, seq, "extra", Role::Driver, "Haiku 5.5");
     }
     let stream = |seq: u128, text: String| Msg::Stream {
-        run: run_id(seq),
+        shift: shift_id(seq),
         chunks: vec![StreamChunk::TextDelta(text)],
     };
     let line = |i: usize| {

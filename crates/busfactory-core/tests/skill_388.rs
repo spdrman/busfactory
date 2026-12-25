@@ -1,11 +1,11 @@
 //! H1.1 (#388): skills the model invokes. Discovery, the bounded index, the `skill` tool on the
-//! fake provider, and what `skills:` on an agent still does.
+//! fake provider, and what `skills:` on a driver still does.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use busfactory_core::agent::discover::discover as discover_agents;
+use busfactory_core::driver::discover::discover as discover_drivers;
 use busfactory_core::config::Hooks;
 use busfactory_core::skill::{self, SkillSet, INDEX_BUDGET_TOKENS};
 use busfactory_core::tools::SkillTool;
@@ -16,9 +16,9 @@ use busfactory_testkit::{fake_credential, xdg_temp};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-fn general(cwd: &Path) -> AgentDef {
-    let name: AgentName = "general".parse().unwrap();
-    discover_agents(None, cwd, None, &[], &[]).unwrap().agents[&name].clone()
+fn general(cwd: &Path) -> DriverDef {
+    let name: DriverName = "general".parse().unwrap();
+    discover_drivers(None, cwd, None, &[], &[]).unwrap().drivers[&name].clone()
 }
 
 fn skill_file(root: &Path, name: &str, description: &str, body: &str) -> PathBuf {
@@ -130,7 +130,7 @@ fn a_file_without_a_usable_frontmatter_is_reported() {
     fs::write(nodesc.join("SKILL.md"), "---\nname: nodesc\n---\nb").unwrap();
 
     let set = skill::discover(d.path(), None, &[]);
-    // A bare file is a warning: it still preloads whole, so `agent validate` stays green on it.
+    // A bare file is a warning: it still preloads whole, so `driver validate` stays green on it.
     assert!(
         set.findings.warnings.iter().any(
             |f| f.field == "frontmatter" && f.path.as_ref().unwrap().ends_with("bare/SKILL.md")
@@ -199,19 +199,19 @@ fn the_index_is_bounded_and_says_what_it_left_out() {
 }
 
 #[test]
-fn an_agent_naming_a_missing_skill_is_an_error() {
+fn a_driver_naming_a_missing_skill_is_an_error() {
     let (d, project, _) = world();
     skill_file(&project, "present", "Here", "b");
-    let agents = d.path().join(".busfactory/agents");
-    fs::create_dir_all(&agents).unwrap();
+    let drivers = d.path().join(".busfactory/drivers");
+    fs::create_dir_all(&drivers).unwrap();
     fs::write(
-        agents.join("a.md"),
+        drivers.join("a.md"),
         "---\nname: a\ndescription: d\nskills: [present, mispelled]\n---\nDo.\n",
     )
     .unwrap();
-    let found = discover_agents(None, d.path(), None, &[], &[]).unwrap();
+    let found = discover_drivers(None, d.path(), None, &[], &[]).unwrap();
     let set = skill::discover(d.path(), None, &[]);
-    let report = skill::check_agents(found.agents.values(), &set);
+    let report = skill::check_drivers(found.drivers.values(), &set);
     assert!(!report.ok);
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
     assert_eq!(report.errors[0].field, "skills");
@@ -236,7 +236,7 @@ fn import_copies_only_the_skill_file_and_never_overwrites() {
     let again = skill::import(&from, &to).unwrap();
     assert!(again
         .iter()
-        .all(|(_, o)| matches!(o, busfactory_core::agent::import::Outcome::Skipped(_))));
+        .all(|(_, o)| matches!(o, busfactory_core::driver::import::Outcome::Skipped(_))));
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn preloading_pastes_the_body_without_the_frontmatter_and_keeps_bare_files_whole
     assert!(!conv.system.contains("## Skill: gone"));
 }
 
-// ---- the tool, and a run on the fake provider --------------------------------------------
+// ---- the tool, and a shift on the fake provider --------------------------------------------
 
 fn tool_set(d: &Path) -> Arc<SkillSet> {
     Arc::new(skill::discover(d, None, &[]))
@@ -291,7 +291,7 @@ async fn the_tool_description_carries_the_index_and_a_call_loads_the_body() {
         .contains("- deploy: Ship a release to staging"));
     let (tx, _rx) = mpsc::channel(4);
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: d.path().to_path_buf(),
         cancel: tokio_util::sync::CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -325,8 +325,8 @@ async fn run_lead(d: &Path, script: Script) -> Ran {
         None,
     ));
     let handle = spawn(
-        RunConfig {
-            run: RunId::new(),
+        ShiftConfig {
+            shift: ShiftId::new(),
             def,
             prompt: "ship the release".into(),
             parent: None,
@@ -346,7 +346,7 @@ async fn run_lead(d: &Path, script: Script) -> Ran {
             start: Start::New,
             worktree: None,
         },
-        RunDeps {
+        ShiftDeps {
             provider: fake.clone(),
             creds: Arc::new(fake_credential()),
             tools: Arc::new(ToolExecutor::new(registry)),
@@ -358,7 +358,7 @@ async fn run_lead(d: &Path, script: Script) -> Ran {
         },
     );
     while let Some(m) = rx.recv().await {
-        if m.name() == "RunFinished" {
+        if m.name() == "ShiftFinished" {
             break;
         }
     }
@@ -519,7 +519,7 @@ mod confinement {
         let done = skill::import(&from, &to).unwrap();
         assert_eq!(done.len(), 1, "{done:?}");
         match &done[0].1 {
-            busfactory_core::agent::import::Outcome::Skipped(why) => {
+            busfactory_core::driver::import::Outcome::Skipped(why) => {
                 assert!(why.contains("outside the skill directory"), "{why}")
             }
             other => panic!("expected Skipped, got {other:?}"),

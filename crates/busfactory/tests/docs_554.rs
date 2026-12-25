@@ -13,8 +13,8 @@ fn pasteable(text: &str) -> String {
 }
 
 #[test]
-fn agents_doc_tells_an_agent_to_register_from_the_shell() {
-    let text = doc("docs/depot/AGENTS.md");
+fn drivers_doc_tells_a_driver_to_register_from_the_shell() {
+    let text = doc("docs/depot/DRIVERS.md");
     for needle in [
         "busfactory depot run --register",
         "submit --register",
@@ -23,9 +23,9 @@ fn agents_doc_tells_an_agent_to_register_from_the_shell() {
         "`registered`",
         "exits 210 (no live session), 211 (another client controls it) or 212 (it refused the connection)",
     ] {
-        assert!(text.contains(needle), "AGENTS.md lacks {needle}");
+        assert!(text.contains(needle), "DRIVERS.md lacks {needle}");
     }
-    assert!(text.contains("Don't run the command locally"), "AGENTS.md must forbid a local run");
+    assert!(text.contains("Don't run the command locally"), "DRIVERS.md must forbid a local run");
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn routing_doc_covers_register() {
 
 #[test]
 fn both_docs_carry_a_pasteable_block_that_registers() {
-    for path in ["docs/depot/AGENTS.md", "docs/depot/ROUTING.md"] {
+    for path in ["docs/depot/DRIVERS.md", "docs/depot/ROUTING.md"] {
         let block = pasteable(&doc(path));
         assert!(block.contains("--register"), "{path}: pasteable block lacks --register");
         assert!(block.contains("no live session"), "{path}: pasteable block lacks the stop rule");

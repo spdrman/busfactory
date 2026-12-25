@@ -3,57 +3,57 @@
    Compiling busfactory-depot v0.2.1 (/tmp/src/crates/busfactory-depot)
     Finished `test` profile [unoptimized] target(s) in 4m 10s
   Executable tests/swarm_lab_413.rs (/tmp/target/debug/deps/swarm_lab_413-96eaf8f3da2171a4)
-16:32:45 lab i14 is up: job image 10.231.54.10:5000/depot-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+16:32:45 lab i14 is up: passenger image 10.231.54.10:5000/depot-lab/passenger@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
 ID                            HOSTNAME       STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
 289go5ayrqd6clopnengerq3j *   bf-lab-i14-a   Ready     Active         Leader           29.10.1
 rd9zxx5qwqq9kt652j3kmszcl     bf-lab-i14-b   Ready     Active                          29.10.1
 
 running 8 tests
-test a_full_pool_waits_and_freed_capacity_is_used ... running: ServiceObservation { name: "depot-lab-01a25680288972758520897e023e2ce5-a1", labels: {"depot.attempt": "01a25680-2889-7275-8520-897f1a72315f", "depot.job": "01a25680-2889-7275-8520-897e023e2ce5", "depot.managed": "true", "depot.pool": "lab"}, task: Running, worker_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: None, oom_killed: None }
-pending: ServiceObservation { name: "depot-lab-01a25680288972758520898068b5c415-a1", labels: {"depot.attempt": "01a25680-2889-7275-8520-898110d66537", "depot.job": "01a25680-2889-7275-8520-898068b5c415", "depot.managed": "true", "depot.pool": "lab"}, task: Pending(InsufficientResources), worker_id: None, exit_code: None, message: Some("no suitable node (insufficient resources on 2 nodes)"), oom_killed: None }
-pending: ServiceObservation { name: "depot-lab-01a256802889727585208982bcd1f51e-a1", labels: {"depot.attempt": "01a25680-2889-7275-8520-898370854504", "depot.job": "01a25680-2889-7275-8520-8982bcd1f51e", "depot.managed": "true", "depot.pool": "lab"}, task: Pending(InsufficientResources), worker_id: None, exit_code: None, message: Some("no suitable node (insufficient resources on 2 nodes)"), oom_killed: None }
-finished: ServiceObservation { name: "depot-lab-01a25680288972758520898068b5c415-a1", labels: {"depot.attempt": "01a25680-2889-7275-8520-898110d66537", "depot.job": "01a25680-2889-7275-8520-898068b5c415", "depot.managed": "true", "depot.pool": "lab"}, task: Complete, worker_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: Some(0), message: None, oom_killed: None }
+test a_full_fleet_waits_and_freed_capacity_is_used ... running: ServiceObservation { name: "depot-lab-01a25680288972758520897e023e2ce5-a1", labels: {"depot.trip": "01a25680-2889-7275-8520-897f1a72315f", "depot.passenger": "01a25680-2889-7275-8520-897e023e2ce5", "depot.managed": "true", "depot.fleet": "lab"}, task: Running, bus_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: None, oom_killed: None }
+pending: ServiceObservation { name: "depot-lab-01a25680288972758520898068b5c415-a1", labels: {"depot.trip": "01a25680-2889-7275-8520-898110d66537", "depot.passenger": "01a25680-2889-7275-8520-898068b5c415", "depot.managed": "true", "depot.fleet": "lab"}, task: Pending(InsufficientResources), bus_id: None, exit_code: None, message: Some("no suitable bus (insufficient resources on 2 buses)"), oom_killed: None }
+pending: ServiceObservation { name: "depot-lab-01a256802889727585208982bcd1f51e-a1", labels: {"depot.trip": "01a25680-2889-7275-8520-898370854504", "depot.passenger": "01a25680-2889-7275-8520-8982bcd1f51e", "depot.managed": "true", "depot.fleet": "lab"}, task: Pending(InsufficientResources), bus_id: None, exit_code: None, message: Some("no suitable bus (insufficient resources on 2 buses)"), oom_killed: None }
+finished: ServiceObservation { name: "depot-lab-01a25680288972758520898068b5c415-a1", labels: {"depot.trip": "01a25680-2889-7275-8520-898110d66537", "depot.passenger": "01a25680-2889-7275-8520-898068b5c415", "depot.managed": "true", "depot.fleet": "lab"}, task: Complete, bus_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: Some(0), message: None, oom_killed: None }
 ok
-test a_lost_worker_makes_the_stop_unconfirmed ... running: ServiceObservation { name: "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1", labels: {"depot.attempt": "01a25680-6f13-76b5-8c0a-6e0e12315101", "depot.job": "01a25680-6f13-76b5-8c0a-6e0d34bdc7dc", "depot.managed": "true", "depot.pool": "lab"}, task: Running, worker_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: None, oom_killed: None }
+test a_lost_bus_makes_the_stop_unconfirmed ... running: ServiceObservation { name: "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1", labels: {"depot.trip": "01a25680-6f13-76b5-8c0a-6e0e12315101", "depot.passenger": "01a25680-6f13-76b5-8c0a-6e0d34bdc7dc", "depot.managed": "true", "depot.fleet": "lab"}, task: Running, bus_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: None, oom_killed: None }
 DEPOT-PAUSE-B
 16:33:11 pausing bf-lab-i14-b
-orphaned: ServiceObservation { name: "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1", labels: {"depot.attempt": "01a25680-6f13-76b5-8c0a-6e0e12315101", "depot.job": "01a25680-6f13-76b5-8c0a-6e0d34bdc7dc", "depot.managed": "true", "depot.pool": "lab"}, task: Orphaned, worker_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: Some("the worker holding the task is not ready"), oom_killed: None }
-remove with the worker away: depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1 is removed but its task is not confirmed stopped
-record: Some(ServiceObservation { name: "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1", labels: {"depot.attempt": "01a25680-6f13-76b5-8c0a-6e0e12315101", "depot.job": "01a25680-6f13-76b5-8c0a-6e0d34bdc7dc", "depot.managed": "true", "depot.pool": "lab", "depot.service": "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1"}, task: Orphaned, worker_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
-remove with the worker away: depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1 is removed but its task is not confirmed stopped
-record: Some(ServiceObservation { name: "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1", labels: {"depot.attempt": "01a25680-6f13-76b5-8c0a-6e0e12315101", "depot.job": "01a25680-6f13-76b5-8c0a-6e0d34bdc7dc", "depot.managed": "true", "depot.pool": "lab", "depot.service": "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1"}, task: Orphaned, worker_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
+orphaned: ServiceObservation { name: "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1", labels: {"depot.trip": "01a25680-6f13-76b5-8c0a-6e0e12315101", "depot.passenger": "01a25680-6f13-76b5-8c0a-6e0d34bdc7dc", "depot.managed": "true", "depot.fleet": "lab"}, task: Orphaned, bus_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: Some("the bus holding the task is not ready"), oom_killed: None }
+remove with the bus away: depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1 is removed but its task is not confirmed stopped
+record: Some(ServiceObservation { name: "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1", labels: {"depot.trip": "01a25680-6f13-76b5-8c0a-6e0e12315101", "depot.passenger": "01a25680-6f13-76b5-8c0a-6e0d34bdc7dc", "depot.managed": "true", "depot.fleet": "lab", "depot.service": "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1"}, task: Orphaned, bus_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
+remove with the bus away: depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1 is removed but its task is not confirmed stopped
+record: Some(ServiceObservation { name: "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1", labels: {"depot.trip": "01a25680-6f13-76b5-8c0a-6e0e12315101", "depot.passenger": "01a25680-6f13-76b5-8c0a-6e0d34bdc7dc", "depot.managed": "true", "depot.fleet": "lab", "depot.service": "depot-lab-01a256806f1376b58c0a6e0d34bdc7dc-a1"}, task: Orphaned, bus_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
 DEPOT-UNPAUSE-B
 16:33:32 unpausing bf-lab-i14-b
 ok
-test a_stop_is_unconfirmed_while_the_container_still_runs ... running: ServiceObservation { name: "depot-lab-01a25680da3573458b6dd1582ed4b995-a1", labels: {"depot.attempt": "01a25680-da35-7345-8b6d-d159278b25b4", "depot.job": "01a25680-da35-7345-8b6d-d1582ed4b995", "depot.managed": "true", "depot.pool": "lab"}, task: Running, worker_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: None, message: None, oom_killed: None }
-while stopping: Some(ServiceObservation { name: "depot-lab-01a25680da3573458b6dd1582ed4b995-a1", labels: {"depot.attempt": "01a25680-da35-7345-8b6d-d159278b25b4", "depot.job": "01a25680-da35-7345-8b6d-d1582ed4b995", "depot.managed": "true", "depot.pool": "lab", "depot.service": "depot-lab-01a25680da3573458b6dd1582ed4b995-a1"}, task: Running, worker_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
+test a_stop_is_unconfirmed_while_the_container_still_runs ... running: ServiceObservation { name: "depot-lab-01a25680da3573458b6dd1582ed4b995-a1", labels: {"depot.trip": "01a25680-da35-7345-8b6d-d159278b25b4", "depot.passenger": "01a25680-da35-7345-8b6d-d1582ed4b995", "depot.managed": "true", "depot.fleet": "lab"}, task: Running, bus_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: None, message: None, oom_killed: None }
+while stopping: Some(ServiceObservation { name: "depot-lab-01a25680da3573458b6dd1582ed4b995-a1", labels: {"depot.trip": "01a25680-da35-7345-8b6d-d159278b25b4", "depot.passenger": "01a25680-da35-7345-8b6d-d1582ed4b995", "depot.managed": "true", "depot.fleet": "lab", "depot.service": "depot-lab-01a25680da3573458b6dd1582ed4b995-a1"}, task: Running, bus_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
 remove: depot-lab-01a25680da3573458b6dd1582ed4b995-a1 is removed but its task is not confirmed stopped
 remove: depot-lab-01a25680da3573458b6dd1582ed4b995-a1 is removed but its task is not confirmed stopped
 ok
-test another_pools_service_is_left_alone ... ok
-test failures_carry_the_exit_code_and_a_missing_image_is_rejected ... finished: ServiceObservation { name: "depot-lab-01a256810e5d751ba9a82837862160d1-a1", labels: {"depot.attempt": "01a25681-0e5d-751b-a9a8-28387f8dfc08", "depot.job": "01a25681-0e5d-751b-a9a8-2837862160d1", "depot.managed": "true", "depot.pool": "lab"}, task: Failed, worker_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: Some(4), message: Some("task: non-zero exit (4)"), oom_killed: None }
-finished: ServiceObservation { name: "depot-lab-01a25681177e770f9c838b4886efa39c-a1", labels: {"depot.attempt": "01a25681-177e-770f-9c83-8b493f63cefe", "depot.job": "01a25681-177e-770f-9c83-8b4886efa39c", "depot.managed": "true", "depot.pool": "lab"}, task: Failed, worker_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: Some(137), message: Some("task: non-zero exit (137)"), oom_killed: None }
-finished: ServiceObservation { name: "depot-lab-01a25681287e74ed8968e2acbb3b4e6d-a1", labels: {"depot.attempt": "01a25681-287e-74ed-8968-e2ad6633f4a4", "depot.job": "01a25681-287e-74ed-8968-e2acbb3b4e6d", "depot.managed": "true", "depot.pool": "lab"}, task: Rejected, worker_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: None, message: Some("failed to resolve reference \"10.231.54.10:5000/depot-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000\": 10.231.54.10:5000/depot-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000: not found"), oom_killed: None }
+test another_fleets_service_is_left_alone ... ok
+test failures_carry_the_exit_code_and_a_missing_image_is_rejected ... finished: ServiceObservation { name: "depot-lab-01a256810e5d751ba9a82837862160d1-a1", labels: {"depot.trip": "01a25681-0e5d-751b-a9a8-28387f8dfc08", "depot.passenger": "01a25681-0e5d-751b-a9a8-2837862160d1", "depot.managed": "true", "depot.fleet": "lab"}, task: Failed, bus_id: Some("rd9zxx5qwqq9kt652j3kmszcl"), exit_code: Some(4), message: Some("task: non-zero exit (4)"), oom_killed: None }
+finished: ServiceObservation { name: "depot-lab-01a25681177e770f9c838b4886efa39c-a1", labels: {"depot.trip": "01a25681-177e-770f-9c83-8b493f63cefe", "depot.passenger": "01a25681-177e-770f-9c83-8b4886efa39c", "depot.managed": "true", "depot.fleet": "lab"}, task: Failed, bus_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: Some(137), message: Some("task: non-zero exit (137)"), oom_killed: None }
+finished: ServiceObservation { name: "depot-lab-01a25681287e74ed8968e2acbb3b4e6d-a1", labels: {"depot.trip": "01a25681-287e-74ed-8968-e2ad6633f4a4", "depot.passenger": "01a25681-287e-74ed-8968-e2acbb3b4e6d", "depot.managed": "true", "depot.fleet": "lab"}, task: Rejected, bus_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: None, message: Some("failed to resolve reference \"10.231.54.10:5000/depot-lab/passenger@sha256:0000000000000000000000000000000000000000000000000000000000000000\": 10.231.54.10:5000/depot-lab/passenger@sha256:0000000000000000000000000000000000000000000000000000000000000000: not found"), oom_killed: None }
 ok
-test limits_reach_the_cgroup_and_one_name_runs_once ... finished: ServiceObservation { name: "depot-lab-01a256812da07096916b4c6e15320cc6-a1", labels: {"depot.attempt": "01a25681-2da0-7096-916b-4c6fc5d7c806", "depot.job": "01a25681-2da0-7096-916b-4c6e15320cc6", "depot.managed": "true", "depot.pool": "lab"}, task: Complete, worker_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: Some(0), message: None, oom_killed: None }
+test limits_reach_the_cgroup_and_one_name_runs_once ... finished: ServiceObservation { name: "depot-lab-01a256812da07096916b4c6e15320cc6-a1", labels: {"depot.trip": "01a25681-2da0-7096-916b-4c6fc5d7c806", "depot.passenger": "01a25681-2da0-7096-916b-4c6e15320cc6", "depot.managed": "true", "depot.fleet": "lab"}, task: Complete, bus_id: Some("289go5ayrqd6clopnengerq3j"), exit_code: Some(0), message: None, oom_killed: None }
 swap=0 mem=134217728 pids=64 cpu=50000 100000
 NoNewPrivs:	1
 err
 
 ok
-test the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history ... JobStatus {
-    id: JobId(
+test the_coordinator_runs_a_passenger_through_a_restart_and_keeps_its_history ... PassengerStatus {
+    id: TicketId(
         01a25681-4ed1-7645-9808-db6e3ecdc620,
     ),
     state: Succeeded,
     reason: None,
-    attempt: AttemptStatus {
-        id: AttemptId(
+    trip: TripStatus {
+        id: TripId(
             01a25681-4ed1-7645-9808-db6f1d930e55,
         ),
         number: 1,
         state: Succeeded,
-        worker_id: Some(
+        bus_id: Some(
             "289go5ayrqd6clopnengerq3j",
         ),
         created_at_ms: 1796747644625,
@@ -64,7 +64,7 @@ test the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history ... JobS
             1796747653789,
         ),
         outcome: Some(
-            JobOutcome {
+            PassengerOutcome {
                 outcome: Succeeded,
                 command_exit_code: Some(
                     0,
@@ -75,14 +75,14 @@ test the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history ... JobS
             },
         ),
     },
-    request: JobRequest {
+    request: PassengerRequest {
         argv: [
             "sh",
             "-c",
             "echo ran; sleep 5",
         ],
         cwd: ".",
-        image: "job",
+        image: "passenger",
         resources: ResourceRequest {
             nano_cpus: 500000000,
             memory_bytes: 134217728,
@@ -94,21 +94,21 @@ test the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history ... JobS
         execution_timeout_seconds: 600,
         pids_limit: 1024,
         env: {},
-        artifacts: [],
+        parcels: [],
         idempotency_key: "lab",
-        snapshot: None,
+        luggage: None,
         profile: None,
         project: None,
-        agent: None,
+        driver: None,
     },
     principal: "alice",
     created_at_ms: 1796747644625,
     updated_at_ms: 1796747653789,
 }
 ok
-test the_manager_and_both_workers_are_seen ... Docker Engine 29.10.1, Swarm manager
+test the_manager_and_both_buses_are_seen ... Docker Engine 29.10.1, Swarm manager
 [
-    WorkerInfo {
+    BusInfo {
         id: "289go5ayrqd6clopnengerq3j",
         hostname: "bf-lab-i14-a",
         platform: Platform {
@@ -128,7 +128,7 @@ test the_manager_and_both_workers_are_seen ... Docker Engine 29.10.1, Swarm mana
         ),
         observed_at_ms: 1796747655829,
     },
-    WorkerInfo {
+    BusInfo {
         id: "rd9zxx5qwqq9kt652j3kmszcl",
         hostname: "bf-lab-i14-b",
         platform: Platform {

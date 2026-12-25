@@ -1,6 +1,6 @@
 //! Learning extraction (01 section 8.3, Q11): at the end of a session the lead's model is asked
 //! once, in a fresh context, for up to ten things worth remembering. They are appended to
-//! `agent-memory/lead/LEARNINGS.md` in the user's data dir and indexed with the rest.
+//! `driver-memory/lead/LEARNINGS.md` in the user's data dir and indexed with the rest.
 
 use std::fs;
 use std::io;
@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn entries_are_appended_under_a_heading_and_scrubbed() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("agent-memory/lead/LEARNINGS.md");
+        let file = dir.path().join("driver-memory/lead/LEARNINGS.md");
         let redactor = Redactor::new();
         redactor.register(&crate::ids::AccountName("a".into()), "sk-secret-value");
         let one = [Learning {

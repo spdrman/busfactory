@@ -1,5 +1,5 @@
 //! `busfactory completions <shell>` (06 section 6): clap's static script, plus names that complete
-//! dynamically. Agent, account, session, workflow and run names come from the hidden
+//! dynamically. Driver, account, session, route and run names come from the hidden
 //! `busfactory <kind> list --names` helpers, which the scripts call each time.
 
 use clap::CommandFactory;
@@ -10,7 +10,7 @@ use crate::cli::{Cli, Shell};
 /// Subcommands whose next word is a name, and the kind of name (the `<kind> list --names`
 /// helper that lists them).
 const POSITIONAL: [(&str, &[&str], &str); 5] = [
-    ("agent", &["show"], "agent"),
+    ("driver", &["show"], "driver"),
     (
         "account",
         &["show", "test", "remove", "enable", "disable"],
@@ -21,12 +21,12 @@ const POSITIONAL: [(&str, &[&str], &str); 5] = [
         &["show", "resume", "export", "log", "replay"],
         "session",
     ),
-    ("workflow", &["run", "show", "validate"], "workflow"),
+    ("route", &["run", "show", "validate"], "route"),
     ("runs", &["inspect", "replay", "rerun"], "runs"),
 ];
 
 /// Global flags whose value is a name.
-const FLAGS: [(&str, &str); 2] = [("agent", "agent"), ("account", "account")];
+const FLAGS: [(&str, &str); 2] = [("driver", "driver"), ("account", "account")];
 
 fn generated(shell: Target) -> String {
     let mut buf = Vec::new();

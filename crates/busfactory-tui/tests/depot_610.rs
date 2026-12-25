@@ -2,10 +2,10 @@
 mod common;
 
 use busfactory_core::*;
-use busfactory_depot_core::api::WorkersResponse;
-use busfactory_depot_core::config::{DepotConfig, JobSpec};
+use busfactory_depot_core::api::BusesResponse;
+use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::{
-    Arch, AttemptStatus, Availability, JobState, JobStatus, Platform, ResourceRequest, WorkerInfo,
+    Arch, TripStatus, Availability, PassengerState, PassengerStatus, Platform, ResourceRequest, BusInfo,
 };
 use busfactory_tui::depot::{Depot, Effect, DepotView, Update};
 use busfactory_tui::Theme;
@@ -18,40 +18,40 @@ fn res(cpu: &str, memory: &str) -> ResourceRequest {
     ResourceRequest::parse(cpu, memory).unwrap()
 }
 
-fn job(
+fn passenger(
     n: u32,
-    state: JobState,
+    state: PassengerState,
     argv: &[&str],
-    worker: Option<&str>,
+    bus: Option<&str>,
     reason: Option<&str>,
-) -> JobStatus {
+) -> PassengerStatus {
     let request = DepotConfig::default()
-        .request(JobSpec {
+        .request(PassengerSpec {
             argv: argv.iter().map(|a| (*a).to_owned()).collect(),
             cpu: Some("2".into()),
             memory: Some("4GiB".into()),
             idempotency_key: Some(format!("k{n}")),
             project: Some("busfactory".into()),
-            ..JobSpec::default()
+            ..PassengerSpec::default()
         })
         .unwrap();
     let id = format!("019a000000007000800000000000{n:04}")
         .parse()
         .unwrap();
     let created = T0 - u64::from(100 - n) * 60_000;
-    JobStatus {
+    PassengerStatus {
         id,
         state,
         reason: reason.map(str::to_owned),
-        attempt: AttemptStatus {
+        trip: TripStatus {
             id: format!("019b000000007000800000000000{n:04}")
                 .parse()
                 .unwrap(),
             number: 1,
             state,
-            worker_id: worker.map(str::to_owned),
+            bus_id: bus.map(str::to_owned),
             created_at_ms: created,
-            started_at_ms: worker.map(|_| created + 5_000),
+            started_at_ms: bus.map(|_| created + 5_000),
             finished_at_ms: state.is_terminal().then_some(created + 65_000),
             outcome: None,
             peak_memory_bytes: None,
@@ -71,13 +71,13 @@ fn job(
     }
 }
 
-fn worker(
+fn bus(
     id: &str,
     host: &str,
     availability: Availability,
     reserved: Option<ResourceRequest>,
-) -> WorkerInfo {
-    WorkerInfo {
+) -> BusInfo {
+    BusInfo {
         id: id.into(),
         hostname: host.into(),
         platform: Platform { arch: Arch::Amd64 },
@@ -112,8 +112,8 @@ fn open(size: (u16, u16), theme: Theme) -> Rig {
     r
 }
 
-fn show(r: &mut Rig, pool: DepotView) {
-    r.ui.depot.apply(Update::Pool(Ok(pool)));
+fn show(r: &mut Rig, fleet: DepotView) {
+    r.ui.depot.apply(Update::Fleet(Ok(fleet)));
     r.settle();
 }
 
@@ -139,25 +139,25 @@ fn long_command() -> Vec<&'static str> {
     all
 }
 
-fn pool(argv: &[&str]) -> DepotView {
+fn fleet(argv: &[&str]) -> DepotView {
     let reason = format!("no report from the runner: task: non-zero exit (205) and then some more words to pad it out until it is long {REASON_TAIL}");
     DepotView {
-        jobs: vec![job(
+        passengers: vec![passenger(
             1,
-            JobState::InfrastructureFailed,
+            PassengerState::InfrastructureFailed,
             argv,
             Some("w1"),
             Some(&reason),
         )],
         more: false,
-        workers: WorkersResponse {
-            workers: vec![worker("w1", HOST, Availability::Ready, Some(res("2", "4GiB")))],
+        buses: BusesResponse {
+            buses: vec![bus("w1", HOST, Availability::Ready, Some(res("2", "4GiB")))],
             observed_at_ms: T0,
             backend_healthy: true,
             backend_error: None,
             gone: Vec::new(),
-            pool_now: ResourceRequest::default(),
-            pool_peak_24h: ResourceRequest::default(),
+            fleet_now: ResourceRequest::default(),
+            fleet_peak_24h: ResourceRequest::default(),
             degraded: Vec::new(),
             sweeps: Vec::new(),
             reapable: Vec::new(),
@@ -174,7 +174,7 @@ fn shown(size: (u16, u16)) -> Rig {
 
 fn shown_with(size: (u16, u16), argv: &[&str]) -> Rig {
     let mut r = open(size, Theme::recording());
-    show(&mut r, pool(argv));
+    show(&mut r, fleet(argv));
     r
 }
 
@@ -212,11 +212,11 @@ fn a_cut_command_and_reason_show_in_full_on_hover_at_120_columns_610() {
 }
 
 #[test]
-fn a_cut_worker_name_shows_in_full_on_hover_610() {
+fn a_cut_bus_name_shows_in_full_on_hover_610() {
     let mut r = shown((80, 24));
     assert!(!r.text().contains(HOST), "{}", r.text());
     let text = rest_on(&mut r, "build-host");
-    assert!(text.contains(HOST), "no tooltip with the whole worker name:\n{text}");
+    assert!(text.contains(HOST), "no tooltip with the whole bus name:\n{text}");
 }
 
 #[test]
@@ -225,8 +225,8 @@ fn a_cell_that_fits_stays_quiet_610() {
     let before = r.text();
     let text = rest_on(&mut r, "00000001");
     assert_eq!(text, before, "a whole cell grew a pop-up");
-    let text = rest_on(&mut r, "jobs  sort");
-    assert!(text.contains("jobs  sort"));
+    let text = rest_on(&mut r, "passengers  sort");
+    assert!(text.contains("passengers  sort"));
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn a_tall_pop_up_scrolls_with_the_wheel_610() {
     words.extend(std::iter::repeat_n("filler-argument-word", 110));
     words.push(COMMAND_TAIL);
     let mut r = shown_with((60, 24), &words);
-    let (x, y) = r.find("00000001").expect("the job id is on screen");
+    let (x, y) = r.find("00000001").expect("the passenger id is on screen");
     r.hover(x + 33, y);
     r.advance(500);
     let text = r.text();

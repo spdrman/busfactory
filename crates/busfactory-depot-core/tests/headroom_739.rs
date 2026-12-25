@@ -1,11 +1,11 @@
 use busfactory_depot_core::config::{DepotConfig, DeriveReserve};
-use busfactory_depot_core::headroom::{self, Backoff, Trip, CLASS_BACKOFF_MS, NODE_BACKOFF_MS};
-use busfactory_depot_core::worker::LoadReport;
-use busfactory_depot_core::{hardware, JobRequest};
+use busfactory_depot_core::headroom::{self, Backoff, Trip, CLASS_BACKOFF_MS, BUS_BACKOFF_MS};
+use busfactory_depot_core::bus::LoadReport;
+use busfactory_depot_core::{hardware, PassengerRequest};
 
 const GIB: u64 = 1 << 30;
 
-fn request(limit_gib: u64, reserve_gib: Option<u64>, profile: Option<&str>, argv: &[&str]) -> JobRequest {
+fn request(limit_gib: u64, reserve_gib: Option<u64>, profile: Option<&str>, argv: &[&str]) -> PassengerRequest {
     serde_json::from_value(serde_json::json!({
         "argv": argv,
         "image": "rust",
@@ -18,14 +18,14 @@ fn request(limit_gib: u64, reserve_gib: Option<u64>, profile: Option<&str>, argv
     .unwrap()
 }
 
-fn trip(class: &str, node: &str, now: u64) -> Trip {
+fn trip(class: &str, bus: &str, now: u64) -> Trip {
     Trip {
         class: class.into(),
-        node: node.into(),
-        job: "j".into(),
+        bus: bus.into(),
+        passenger: "j".into(),
         why: "oom".into(),
         class_until_ms: now + CLASS_BACKOFF_MS,
-        node_until_ms: now + NODE_BACKOFF_MS,
+        bus_until_ms: now + BUS_BACKOFF_MS,
     }
 }
 
@@ -37,7 +37,7 @@ fn issue_739_the_gap_is_the_limit_minus_the_reserve() {
 }
 
 #[test]
-fn issue_739_a_job_fits_when_the_gaps_already_there_plus_its_own_stay_within_what_is_available() {
+fn issue_739_a_passenger_fits_when_the_gaps_already_there_plus_its_own_stay_within_what_is_available() {
     assert!(headroom::fits(10 * GIB, 3 * GIB, 7 * GIB));
     assert!(!headroom::fits(10 * GIB, 3 * GIB, 7 * GIB + 1));
     assert!(!headroom::fits(0, 0, 1));
@@ -45,7 +45,7 @@ fn issue_739_a_job_fits_when_the_gaps_already_there_plus_its_own_stay_within_wha
 }
 
 #[test]
-fn issue_739_the_wait_names_the_node_and_the_reason() {
+fn issue_739_the_wait_names_the_bus_and_the_reason() {
     assert_eq!(headroom::wait("mars", None, Some(10 * GIB), 0, 7 * GIB), None);
     let short = headroom::wait("mars", None, Some(4 * GIB), 0, 7 * GIB).unwrap();
     assert!(short.contains("mars") && short.contains("headroom"), "{short}");
@@ -56,18 +56,18 @@ fn issue_739_the_wait_names_the_node_and_the_reason() {
 }
 
 #[test]
-fn issue_739_a_trip_holds_the_class_for_a_day_and_the_node_for_an_hour() {
+fn issue_739_a_trip_holds_the_class_for_a_day_and_the_bus_for_an_hour() {
     let mut backoff = Backoff::default();
     let now = 1_000_000;
     assert!(!backoff.class_held("c", now));
-    assert_eq!(backoff.node_until("n", now), None);
+    assert_eq!(backoff.bus_until("n", now), None);
     backoff.apply(&trip("c", "n", now));
     assert!(backoff.class_held("c", now + CLASS_BACKOFF_MS - 1));
     assert!(!backoff.class_held("c", now + CLASS_BACKOFF_MS));
     assert!(!backoff.class_held("other", now));
-    assert_eq!(backoff.node_until("n", now + NODE_BACKOFF_MS - 1), Some(now + NODE_BACKOFF_MS));
-    assert_eq!(backoff.node_until("n", now + NODE_BACKOFF_MS), None);
-    assert_eq!(backoff.node_until("m", now), None);
+    assert_eq!(backoff.bus_until("n", now + BUS_BACKOFF_MS - 1), Some(now + BUS_BACKOFF_MS));
+    assert_eq!(backoff.bus_until("n", now + BUS_BACKOFF_MS), None);
+    assert_eq!(backoff.bus_until("m", now), None);
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn issue_739_a_second_trip_never_shortens_the_first() {
     backoff.apply(&trip("c", "n", 2_000_000));
     backoff.apply(&trip("c", "n", 1_000_000));
     assert!(backoff.class_held("c", 2_000_000 + CLASS_BACKOFF_MS - 1));
-    assert_eq!(backoff.node_until("n", 2_000_000), Some(2_000_000 + NODE_BACKOFF_MS));
+    assert_eq!(backoff.bus_until("n", 2_000_000), Some(2_000_000 + BUS_BACKOFF_MS));
 }
 
 #[test]
@@ -88,16 +88,16 @@ fn issue_739_a_trip_survives_the_audit_round_trip() {
 
 #[test]
 fn issue_739_derive_reserve_defaults_to_suggest_and_takes_apply() {
-    assert_eq!(DepotConfig::parse("").unwrap().pool.derive_reserve, DeriveReserve::Suggest);
-    let apply = DepotConfig::parse("[pool]\nderive_reserve = \"apply\"\n").unwrap();
-    assert_eq!(apply.pool.derive_reserve, DeriveReserve::Apply);
-    let suggest = DepotConfig::parse("[pool]\nderive_reserve = \"suggest\"\n").unwrap();
-    assert_eq!(suggest.pool.derive_reserve, DeriveReserve::Suggest);
+    assert_eq!(DepotConfig::parse("").unwrap().fleet.derive_reserve, DeriveReserve::Suggest);
+    let apply = DepotConfig::parse("[fleet]\nderive_reserve = \"apply\"\n").unwrap();
+    assert_eq!(apply.fleet.derive_reserve, DeriveReserve::Apply);
+    let suggest = DepotConfig::parse("[fleet]\nderive_reserve = \"suggest\"\n").unwrap();
+    assert_eq!(suggest.fleet.derive_reserve, DeriveReserve::Suggest);
 }
 
 #[test]
 fn issue_739_an_unknown_derive_reserve_is_refused() {
-    assert!(DepotConfig::parse("[pool]\nderive_reserve = \"always\"\n").is_err());
+    assert!(DepotConfig::parse("[fleet]\nderive_reserve = \"always\"\n").is_err());
 }
 
 #[test]

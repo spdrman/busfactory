@@ -9,7 +9,7 @@ fn init_points_at_register_on_stderr() {
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("depot run --register"), "{stderr}");
-    assert!(stderr.contains("docs/depot/AGENTS.md"), "{stderr}");
+    assert!(stderr.contains("docs/depot/DRIVERS.md"), "{stderr}");
 }
 
 #[test]

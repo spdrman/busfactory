@@ -1,4 +1,4 @@
-//! #479 (J8): `workflow plan` says how many attached sessions the plan needs at its widest point and
+//! #479 (J8): `route plan` says how many attached sessions the plan needs at its widest point and
 //! how many are attached right now.
 
 mod common;
@@ -7,10 +7,10 @@ use common::{busfactory, stderr};
 
 fn install(home: &std::path::Path) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = home.join("proj/.busfactory/workflows");
+    let dir = home.join("proj/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(
-        root.join("fixtures/workflows/attached/pool-fanout.toml"),
+        root.join("fixtures/routes/attached/pool-fanout.toml"),
         dir.join("pool-fanout.toml"),
     )
     .unwrap();
@@ -21,14 +21,14 @@ fn j479_plan_reports_needed_and_available_sessions() {
     let home = xdg_temp();
     let h = home.path();
     install(h);
-    let wf = h.join("proj/.busfactory/workflows/pool-fanout.toml");
+    let wf = h.join("proj/.busfactory/routes/pool-fanout.toml");
     let mut body = std::fs::read_to_string(&wf).unwrap();
     body.push_str("\n[limits]\nmax_parallel = 4\n");
     std::fs::write(&wf, body).unwrap();
     let out = busfactory(
         h,
         &[
-            "workflow",
+            "route",
             "plan",
             "pool-fanout",
             "--dry-run",
@@ -48,7 +48,7 @@ fn j479_plan_reports_needed_and_available_sessions() {
         h,
         &[
             "--json",
-            "workflow",
+            "route",
             "plan",
             "pool-fanout",
             "--dry-run",
@@ -61,7 +61,7 @@ fn j479_plan_reports_needed_and_available_sessions() {
     assert_eq!(v["attached_sessions"]["available"], 2);
 }
 
-// ---- the pool is driven: a real workflow, two accepted sessions (#479, J8) ----
+// ---- the pool is driven: a real route, two accepted sessions (#479, J8) ----
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -71,11 +71,11 @@ use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::{Shared, State};
 use busfactory_core::config::Hooks;
 use busfactory_core::tool::Tool;
-use busfactory_core::tools::RunWorkflow;
-use busfactory_core::workflow::host::{Schedule, SchedulePort, VendorStep};
-use busfactory_core::workflow::{HostError, StepOutcome};
+use busfactory_core::tools::RunRoute;
+use busfactory_core::route::host::{Timetable, RoutePort, VendorStop};
+use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::{
-    AgentDef, AgentName, HookRunner, Limits, Orchestrator, Redactor, Roster, RunId, ToolCx,
+    DriverDef, DriverName, HookRunner, Limits, Orchestrator, Redactor, Roster, ShiftId, ToolCx,
     ToolLimits,
 };
 use indexmap::IndexMap;
@@ -88,80 +88,80 @@ description = "four lanes, each on an attached session"
 [limits]
 max_parallel = 4
 
-[[step]]
+[[stop]]
 id = "split"
-agent = "explore"
+driver = "explore"
 runtime = "attached"
 prompt = "Split: {{input}}"
 
-[[step]]
+[[stop]]
 id = "a"
-agent = "explore"
+driver = "explore"
 runtime = "attached"
 prompt = "Lane A of: {{input}}"
 
-[[step]]
+[[stop]]
 id = "b"
-agent = "explore"
+driver = "explore"
 runtime = "attached"
 prompt = "Lane B of: {{input}}"
 
-[[step]]
+[[stop]]
 id = "c"
-agent = "explore"
+driver = "explore"
 runtime = "attached"
 prompt = "Lane C of: {{input}}"
 
-[[step]]
+[[stop]]
 id = "d"
-agent = "explore"
+driver = "explore"
 runtime = "attached"
 prompt = "Lane D of: {{input}}"
 
-[[route]]
+[[connection]]
 from = "split"
 to = "a"
 
-[[route]]
+[[connection]]
 from = "split"
 to = "b"
 
-[[route]]
+[[connection]]
 from = "split"
 to = "c"
 
-[[route]]
+[[connection]]
 from = "split"
 to = "d"
 "#;
 
-// Steps with no routes run one after the other, so the four lanes hang off a root step.
+// Stops with no routes run one after the other, so the four lanes hang off a root stop.
 const ONE_LANE: &str = r#"name = "fan"
 description = "one lane on an attached session"
 
-[[step]]
+[[stop]]
 id = "a"
-agent = "explore"
+driver = "explore"
 runtime = "attached"
 prompt = "Lane A of: {{input}}"
 "#;
 
-fn agents() -> IndexMap<AgentName, AgentDef> {
+fn drivers() -> IndexMap<DriverName, DriverDef> {
     let dir = tempfile::tempdir().unwrap();
-    discover(None, dir.path(), None, &[], &[]).unwrap().agents
+    discover(None, dir.path(), None, &[], &[]).unwrap().drivers
 }
 
 struct Port;
 
 #[async_trait::async_trait]
-impl SchedulePort for Port {
-    fn agents(&self) -> IndexMap<AgentName, AgentDef> {
-        agents()
+impl RoutePort for Port {
+    fn drivers(&self) -> IndexMap<DriverName, DriverDef> {
+        drivers()
     }
-    fn account(&self, _: &AgentName, _: RunId) -> (String, String) {
+    fn account(&self, _: &DriverName, _: ShiftId) -> (String, String) {
         ("anthropic".into(), "main".into())
     }
-    async fn vendor(&self, _: VendorStep, _: &CancellationToken) -> Result<StepOutcome, HostError> {
+    async fn vendor(&self, _: VendorStop, _: &CancellationToken) -> Result<StopOutcome, HostError> {
         Err(HostError::Failed("no vendor CLI in this test".into()))
     }
 }
@@ -175,16 +175,16 @@ fn accept(att: &mut Attachments, client: &str, cwd: &str) {
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
 }
 
-/// When a fake client leaves: right after it pulls a step, right after it answers one, or before the
-/// step the pool placed on it is handed over.
+/// When a fake client leaves: right after it pulls a stop, right after it answers one, or before the
+/// stop the pool placed on it is handed over.
 #[derive(Clone, Copy, PartialEq)]
 enum Leaves {
     OnPull,
     AfterAnswer,
-    BeforeStep,
+    BeforeStop,
 }
 
-/// What the fake sessions did: who pulled which prompt, and how many steps ran at once.
+/// What the fake sessions did: who pulled which prompt, and how many stops ran at once.
 #[derive(Default)]
 struct Seen {
     pulled: Vec<(String, String)>,
@@ -192,8 +192,8 @@ struct Seen {
     most_on_one: usize,
 }
 
-/// The session's loop in miniature: it owns the registry, answers the workflow's dispatches, and
-/// plays the agent of each client. A client in `leaves` disconnects when it says.
+/// The session's loop in miniature: it owns the registry, answers the route's dispatches, and
+/// plays the driver of each client. A client in `leaves` disconnects when it says.
 fn sessions(
     mut att: Attachments,
     mut rx: mpsc::Receiver<Dispatch>,
@@ -211,8 +211,8 @@ fn sessions(
             tokio::select! {
                 ask = rx.recv() => match ask {
                     Some(ask) => {
-                        if let Dispatch::Step { session: Some(s), .. } = &ask {
-                            if let Some(c) = clients.iter().find(|c| *c == s && leaves_at(c, Leaves::BeforeStep) && !gone.contains(c)) {
+                        if let Dispatch::Stop { session: Some(s), .. } = &ask {
+                            if let Some(c) = clients.iter().find(|c| *c == s && leaves_at(c, Leaves::BeforeStop) && !gone.contains(c)) {
                                 gone.push(c);
                                 att.detach(c);
                             }
@@ -228,7 +228,7 @@ fn sessions(
             while i < working.len() {
                 if working[i].2 <= now {
                     let (client, token, _) = working.remove(i);
-                    att.step_result(
+                    att.stop_result(
                         &client,
                         &token,
                         "done",
@@ -240,7 +240,7 @@ fn sessions(
                         .iter()
                         .find(|c| **c == client && leaves_at(c, Leaves::AfterAnswer))
                     {
-                        // The answer is out and the session goes before the workflow's task runs.
+                        // The answer is out and the session goes before the route's task runs.
                         att.settle(now);
                         gone.push(c);
                         att.detach(c);
@@ -254,10 +254,10 @@ fn sessions(
                 if gone.contains(client) || working.iter().any(|w| w.0 == *client) {
                     continue;
                 }
-                let Ok(pulled) = att.next_step(client, now) else {
+                let Ok(pulled) = att.next_stop(client, now) else {
                     continue;
                 };
-                let Some(prompt) = pulled["step"]["prompt"].as_str() else {
+                let Some(prompt) = pulled["stop"]["prompt"].as_str() else {
                     continue;
                 };
                 seen.pulled.push(((*client).to_owned(), prompt.to_owned()));
@@ -267,7 +267,7 @@ fn sessions(
                     att.settle(now);
                     continue;
                 }
-                let token = pulled["step"]["token"].as_str().unwrap().to_owned();
+                let token = pulled["stop"]["token"].as_str().unwrap().to_owned();
                 working.push(((*client).to_owned(), token, now + Duration::from_millis(40)));
                 seen.most_at_once = seen.most_at_once.max(working.len());
                 let mine = working.iter().filter(|w| w.0 == *client).count();
@@ -282,14 +282,14 @@ fn tool_for(
     wf: &str,
     bridge: mpsc::Sender<Dispatch>,
     pool: Arc<Shared>,
-) -> (RunWorkflow, ToolCx, tempfile::TempDir) {
+) -> (RunRoute, ToolCx, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let wfs = dir.path().join(".busfactory/workflows");
+    let wfs = dir.path().join(".busfactory/routes");
     std::fs::create_dir_all(&wfs).unwrap();
     std::fs::write(wfs.join("fan.toml"), wf).unwrap();
     let (tx, _rx) = mpsc::channel(64);
     let orch = Orchestrator::new(Limits::default(), tx.clone());
-    orch.set_roster(Roster::of(agents().values()));
+    orch.set_roster(Roster::of(drivers().values()));
     let hooks = Arc::new(HookRunner::new(
         &Hooks::default(),
         vec![],
@@ -298,23 +298,23 @@ fn tool_for(
         None,
         None,
     ));
-    let schedule = Schedule {
+    let timetable = Timetable {
         root: dir.path().join("runs"),
         grants: Mutex::new(None),
         by: "rom".into(),
         redactor: Redactor::new(),
         port: Arc::new(Port),
     };
-    let tool = RunWorkflow::new(
+    let tool = RunRoute::new(
         orch,
         hooks,
-        busfactory_core::workflow::dirs(dir.path(), None),
+        busfactory_core::route::dirs(dir.path(), None),
         Some(bridge),
-        Some(schedule),
+        Some(timetable),
         Some(pool),
     );
     let cx = ToolCx {
-        run: RunId::new(),
+        run: ShiftId::new(),
         cwd: dir.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -331,7 +331,7 @@ fn two_sessions(
     leaves: &'static [(&'static str, Leaves)],
     wf: &str,
 ) -> (
-    RunWorkflow,
+    RunRoute,
     ToolCx,
     tempfile::TempDir,
     Arc<Shared>,
@@ -349,7 +349,7 @@ fn two_sessions(
 }
 
 #[tokio::test]
-async fn j479_four_parallel_attached_steps_on_two_sessions_finish_in_turn() {
+async fn j479_four_parallel_attached_stops_on_two_sessions_finish_in_turn() {
     let (tool, cx, _dir, pool, looped) = two_sessions(8, &[], FOUR_LANES);
     let out = tokio::time::timeout(
         Duration::from_secs(20),
@@ -362,7 +362,7 @@ async fn j479_four_parallel_attached_steps_on_two_sessions_finish_in_turn() {
     .expect("the run did not finish")
     .unwrap();
     assert!(
-        out.content.contains("completed, 5 steps"),
+        out.content.contains("completed, 5 stops"),
         "{}",
         out.content
     );
@@ -384,10 +384,10 @@ async fn j479_four_parallel_attached_steps_on_two_sessions_finish_in_turn() {
             seen.pulled
         );
     }
-    assert_eq!(seen.most_on_one, 1, "a session holds one step at a time");
+    assert_eq!(seen.most_on_one, 1, "a session holds one stop at a time");
     assert_eq!(
         seen.most_at_once, 2,
-        "two sessions run two steps together, the rest wait their turn"
+        "two sessions run two stops together, the rest wait their turn"
     );
     let rows = pool.with(|p| p.rows());
     assert_eq!(rows.len(), 5);
@@ -399,8 +399,8 @@ async fn j479_four_parallel_attached_steps_on_two_sessions_finish_in_turn() {
 }
 
 #[tokio::test]
-async fn j479_a_dropped_sessions_step_is_retried_on_another_session_exactly_once() {
-    // claude-a disconnects as soon as it has pulled the step: the step goes to claude-b, once.
+async fn j479_a_dropped_sessions_stop_is_retried_on_another_session_exactly_once() {
+    // claude-a disconnects as soon as it has pulled the stop: the stop goes to claude-b, once.
     let (tool, cx, _dir, pool, looped) = two_sessions(8, &[("claude-a", Leaves::OnPull)], ONE_LANE);
     let out = tokio::time::timeout(
         Duration::from_secs(20),
@@ -410,7 +410,7 @@ async fn j479_a_dropped_sessions_step_is_retried_on_another_session_exactly_once
     .expect("the run did not finish")
     .unwrap();
     assert!(
-        out.content.contains("completed, 1 steps"),
+        out.content.contains("completed, 1 stops"),
         "{}",
         out.content
     );
@@ -435,7 +435,7 @@ async fn j479_a_dropped_sessions_step_is_retried_on_another_session_exactly_once
     );
     assert!(att.attached().is_some_and(|(_, c)| c == "claude-b"));
 
-    // Both drop: the step has had its one retry, so it fails and nothing tries a third time.
+    // Both drop: the stop has had its one retry, so it fails and nothing tries a third time.
     let (tool, cx, _dir, pool, looped) = two_sessions(
         8,
         &[("claude-a", Leaves::OnPull), ("claude-b", Leaves::OnPull)],
@@ -456,8 +456,8 @@ async fn j479_a_dropped_sessions_step_is_retried_on_another_session_exactly_once
 }
 
 #[tokio::test]
-async fn j479_max_concurrent_runs_still_caps_attached_steps() {
-    // The pool's cap is the run cap: one attached step at a time, though two sessions are free.
+async fn j479_max_concurrent_runs_still_caps_attached_stops() {
+    // The pool's cap is the run cap: one attached stop at a time, though two sessions are free.
     let (tool, cx, _dir, _pool, looped) = two_sessions(1, &[], FOUR_LANES);
     let out = tokio::time::timeout(
         Duration::from_secs(30),
@@ -467,7 +467,7 @@ async fn j479_max_concurrent_runs_still_caps_attached_steps() {
     .expect("the run did not finish")
     .unwrap();
     assert!(
-        out.content.contains("completed, 5 steps"),
+        out.content.contains("completed, 5 stops"),
         "{}",
         out.content
     );
@@ -481,7 +481,7 @@ async fn j479_max_concurrent_runs_still_caps_attached_steps() {
 }
 
 #[tokio::test]
-async fn j479_a_step_that_finished_is_not_run_again_when_its_session_leaves_before_the_run_notices()
+async fn j479_a_stop_that_finished_is_not_run_again_when_its_session_leaves_before_the_run_notices()
 {
     let (tool, cx, _dir, pool, looped) =
         two_sessions(8, &[("claude-a", Leaves::AfterAnswer)], ONE_LANE);
@@ -493,7 +493,7 @@ async fn j479_a_step_that_finished_is_not_run_again_when_its_session_leaves_befo
     .expect("the run did not finish")
     .unwrap();
     assert!(
-        out.content.contains("completed, 1 steps"),
+        out.content.contains("completed, 1 stops"),
         "{}",
         out.content
     );
@@ -503,7 +503,7 @@ async fn j479_a_step_that_finished_is_not_run_again_when_its_session_leaves_befo
     assert_eq!(
         who,
         ["claude-a"],
-        "the step ended Done on claude-a and ran nowhere else"
+        "the stop ended Done on claude-a and ran nowhere else"
     );
     let rows = pool.with(|p| p.rows());
     assert_eq!(
@@ -514,9 +514,9 @@ async fn j479_a_step_that_finished_is_not_run_again_when_its_session_leaves_befo
 }
 
 #[tokio::test]
-async fn j479_a_session_that_leaves_before_it_gets_its_step_still_has_the_one_retry() {
+async fn j479_a_session_that_leaves_before_it_gets_its_stop_still_has_the_one_retry() {
     let (tool, cx, _dir, pool, looped) =
-        two_sessions(8, &[("claude-a", Leaves::BeforeStep)], ONE_LANE);
+        two_sessions(8, &[("claude-a", Leaves::BeforeStop)], ONE_LANE);
     let out = tokio::time::timeout(
         Duration::from_secs(20),
         tool.call(&cx, serde_json::json!({"name": "fan", "input": "x"})),
@@ -525,7 +525,7 @@ async fn j479_a_session_that_leaves_before_it_gets_its_step_still_has_the_one_re
     .expect("the run did not finish")
     .unwrap();
     assert!(
-        out.content.contains("completed, 1 steps"),
+        out.content.contains("completed, 1 stops"),
         "{}",
         out.content
     );
@@ -535,7 +535,7 @@ async fn j479_a_session_that_leaves_before_it_gets_its_step_still_has_the_one_re
     assert_eq!(
         who,
         ["claude-b"],
-        "claude-a never got the step, claude-b took the retry"
+        "claude-a never got the stop, claude-b took the retry"
     );
     let rows = pool.with(|p| p.rows());
     assert_eq!(
@@ -553,24 +553,24 @@ fn j479_plan_needed_is_capped_by_max_parallel() {
     // The fixture has no [limits], so the run takes one lane at a time: one session is enough.
     let json = busfactory(
         h,
-        &["--json", "workflow", "plan", "pool-fanout", "--dry-run"],
+        &["--json", "route", "plan", "pool-fanout", "--dry-run"],
     );
     let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(v["attached_sessions"]["needed"], 1, "{v}");
     assert_eq!(v["attached_sessions"]["widest"], 4, "{v}");
-    let text = busfactory(h, &["workflow", "plan", "pool-fanout", "--dry-run"]);
+    let text = busfactory(h, &["route", "plan", "pool-fanout", "--dry-run"]);
     let text = String::from_utf8_lossy(&text.stdout).to_string();
     assert!(
         text.contains("4 wide") && text.contains("max_parallel 1"),
         "{text}"
     );
-    let wf = h.join("proj/.busfactory/workflows/pool-fanout.toml");
+    let wf = h.join("proj/.busfactory/routes/pool-fanout.toml");
     let mut body = std::fs::read_to_string(&wf).unwrap();
     body.push_str("\n[limits]\nmax_parallel = 4\n");
     std::fs::write(&wf, body).unwrap();
     let json = busfactory(
         h,
-        &["--json", "workflow", "plan", "pool-fanout", "--dry-run"],
+        &["--json", "route", "plan", "pool-fanout", "--dry-run"],
     );
     let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(v["attached_sessions"]["needed"], 4, "{v}");
@@ -608,7 +608,7 @@ fn j479_plan_reads_the_attached_count_from_a_live_session() {
     let _guard = rt.enter();
     ep.serve(tx, Redactor::new()).unwrap();
     let out = common::command(h)
-        .args(["workflow", "plan", "pool-fanout", "--dry-run"])
+        .args(["route", "plan", "pool-fanout", "--dry-run"])
         .env("XDG_RUNTIME_DIR", run.path())
         .output()
         .unwrap();
@@ -617,7 +617,7 @@ fn j479_plan_reads_the_attached_count_from_a_live_session() {
     // --attached-now still wins.
     let out = common::command(h)
         .args([
-            "workflow",
+            "route",
             "plan",
             "pool-fanout",
             "--dry-run",
@@ -666,11 +666,11 @@ fn j532_plan_counts_the_capacity_of_the_attached_sessions_not_their_number() {
     let _guard = rt.enter();
     ep.serve(tx, Redactor::new()).unwrap();
     let out = common::command(h)
-        .args(["workflow", "plan", "pool-fanout", "--dry-run"])
+        .args(["route", "plan", "pool-fanout", "--dry-run"])
         .env("XDG_RUNTIME_DIR", run.path())
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(text.contains("4 attached now"), "{text}");
-    assert!(!text.contains("short"), "one session that holds four steps is enough: {text}");
+    assert!(!text.contains("short"), "one session that holds four stops is enough: {text}");
 }

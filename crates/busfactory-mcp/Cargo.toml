@@ -11,7 +11,7 @@ publish.workspace = true
 busfactory-core.workspace = true
 # The depot tools (#420) go through this crate's client trait, so no transport comes with them.
 busfactory-depot-core.workspace = true
-# The recorded runs (`runs_list`, `runs_inspect`, J3 #472) are read through the trace crate's own views.
+# The recorded runs (`recorded_runs_list`, `recorded_runs_inspect`, J3 #472) are read through the trace crate's own views.
 busfactory-trace = { path = "../busfactory-trace", version = "0.4.1", registry = "busfactory" }
 # The extension tools (#477) go through the same store and registry the CLI uses.
 busfactory-extension = { path = "../busfactory-extension", version = "0.4.1", registry = "busfactory" }

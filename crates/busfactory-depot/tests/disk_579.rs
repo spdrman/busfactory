@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use busfactory_depot::auth::Principal;
-use busfactory_depot::commands::worker_lines;
+use busfactory_depot::commands::bus_lines;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::config::{DepotConfig, Image, JobSpec, Node, Profile};
+use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec, Bus, Profile};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::worker::{disk_from_labels, DiskInfo};
-use busfactory_depot_core::{Availability, Blocker, ErrorCode, JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_depot_core::bus::{disk_from_labels, DiskInfo};
+use busfactory_depot_core::{Availability, Blocker, ErrorCode, TicketId, PassengerRequest, PassengerState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -18,17 +18,17 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool_with(change: impl FnOnce(&mut DepotConfig)) -> Pool {
+fn fleet_with(change: impl FnOnce(&mut DepotConfig)) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 4_000_000_000,
@@ -45,23 +45,23 @@ fn pool_with(change: impl FnOnce(&mut DepotConfig)) -> Pool {
             toolchains: Vec::new(),
         },
     );
-    config.nodes.insert(
+    config.buses.insert(
         "w1".into(),
-        Node {
+        Bus {
             disk: Some("20GiB".into()),
-            ..Node::default()
+            ..Bus::default()
         },
     );
     change(&mut config);
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         backend,
         coordinator,
     }
 }
 
-fn request(key: &str, disk_gib: Option<u64>) -> JobRequest {
+fn request(key: &str, disk_gib: Option<u64>) -> PassengerRequest {
     serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -73,16 +73,16 @@ fn request(key: &str, disk_gib: Option<u64>) -> JobRequest {
     .unwrap()
 }
 
-impl Pool {
-    fn submit(&self, key: &str, disk_gib: Option<u64>) -> JobId {
+impl Fleet {
+    fn submit(&self, key: &str, disk_gib: Option<u64>) -> TicketId {
         self.coordinator
             .submit(&alice(), &request(key, disk_gib))
             .unwrap()
-            .job_id
+            .ticket_id
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
     async fn tick(&self) {
@@ -93,110 +93,110 @@ impl Pool {
 }
 
 #[tokio::test]
-async fn a_nodes_disk_budget_is_reserved_by_each_job_and_never_oversold() {
-    let pool = pool_with(|_| {});
-    let jobs: Vec<JobId> = ["a", "b", "c"]
+async fn a_buses_disk_budget_is_reserved_by_each_passenger_and_never_oversold() {
+    let fleet = fleet_with(|_| {});
+    let passengers: Vec<TicketId> = ["a", "b", "c"]
         .iter()
-        .map(|k| pool.submit(k, Some(8)))
+        .map(|k| fleet.submit(k, Some(8)))
         .collect();
-    pool.tick().await;
-    assert_eq!(pool.state(jobs[0]), JobState::Running);
-    assert_eq!(pool.state(jobs[1]), JobState::Running);
-    assert_eq!(pool.state(jobs[2]), JobState::Queued);
-    assert_eq!(pool.backend.creates(), 2);
-    let placement = pool
+    fleet.tick().await;
+    assert_eq!(fleet.state(passengers[0]), PassengerState::Running);
+    assert_eq!(fleet.state(passengers[1]), PassengerState::Running);
+    assert_eq!(fleet.state(passengers[2]), PassengerState::Queued);
+    assert_eq!(fleet.backend.creates(), 2);
+    let placement = fleet
         .coordinator
-        .status(&alice(), jobs[2])
+        .status(&alice(), passengers[2])
         .unwrap()
         .placement
         .unwrap();
-    assert!(placement.nodes.iter().any(|n| n.worker == "w1"
+    assert!(placement.buses.iter().any(|n| n.bus == "w1"
         && n.blockers.iter().any(|b| matches!(b, Blocker::Disk { .. }))));
 
-    let name = busfactory_depot_core::backend::service_name("local", jobs[0], 1);
-    pool.backend.finish(&name, 0);
-    pool.tick().await;
-    assert_eq!(pool.state(jobs[2]), JobState::Running);
+    let name = busfactory_depot_core::backend::service_name("local", passengers[0], 1);
+    fleet.backend.finish(&name, 0);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passengers[2]), PassengerState::Running);
 }
 
 #[tokio::test]
-async fn a_job_without_a_disk_request_reserves_none() {
-    let pool = pool_with(|_| {});
+async fn a_passenger_without_a_disk_request_reserves_none() {
+    let fleet = fleet_with(|_| {});
     for key in ["a", "b", "c", "d"] {
-        pool.submit(key, None);
+        fleet.submit(key, None);
     }
-    pool.tick().await;
-    assert_eq!(pool.backend.creates(), 4);
+    fleet.tick().await;
+    assert_eq!(fleet.backend.creates(), 4);
 }
 
 #[tokio::test]
-async fn a_job_bigger_than_every_budget_is_unschedulable_and_says_disk() {
-    let pool = pool_with(|_| {});
-    let job = pool.submit("big", Some(30));
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Unschedulable);
-    let why = pool
+async fn a_passenger_bigger_than_every_budget_is_unschedulable_and_says_disk() {
+    let fleet = fleet_with(|_| {});
+    let passenger = fleet.submit("big", Some(30));
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);
+    let why = fleet
         .coordinator
-        .status(&alice(), job)
+        .status(&alice(), passenger)
         .unwrap()
         .reason
         .unwrap();
     assert!(why.contains("disk"), "{why}");
-    assert_eq!(pool.backend.creates(), 0);
+    assert_eq!(fleet.backend.creates(), 0);
 }
 
 #[tokio::test]
-async fn the_workers_list_shows_the_budget_and_what_is_reserved() {
-    let pool = pool_with(|_| {});
-    pool.submit("a", Some(8));
-    pool.submit("b", Some(4));
-    pool.tick().await;
-    let reply = pool.coordinator.workers().await;
-    let disk = reply.workers[0].disk.expect("a disk view");
+async fn the_buses_list_shows_the_budget_and_what_is_reserved() {
+    let fleet = fleet_with(|_| {});
+    fleet.submit("a", Some(8));
+    fleet.submit("b", Some(4));
+    fleet.tick().await;
+    let reply = fleet.coordinator.buses().await;
+    let disk = reply.buses[0].disk.expect("a disk view");
     assert_eq!(disk.budget, Some(20 * GIB));
     assert_eq!(disk.reserved, 12 * GIB);
-    let lines = worker_lines(&reply);
+    let lines = bus_lines(&reply);
     assert!(lines[0].contains("DISK"), "{}", lines[0]);
     assert!(lines[1].contains("12GiB/20GiB"), "{}", lines[1]);
 }
 
 #[tokio::test]
-async fn a_node_below_the_free_space_floor_takes_no_new_jobs_and_says_why() {
-    let pool = pool_with(|_| {});
-    pool.backend.set_disk("w1", 5 * GIB, 100 * GIB);
-    let job = pool.submit("a", None);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Queued);
-    assert_eq!(pool.backend.creates(), 0);
-    let reply = pool.coordinator.workers().await;
-    assert_eq!(reply.workers[0].availability, Availability::Draining);
-    let why = reply.workers[0].availability_reason.clone().unwrap();
+async fn a_bus_below_the_free_space_floor_takes_no_new_passengers_and_says_why() {
+    let fleet = fleet_with(|_| {});
+    fleet.backend.set_disk("w1", 5 * GIB, 100 * GIB);
+    let passenger = fleet.submit("a", None);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Queued);
+    assert_eq!(fleet.backend.creates(), 0);
+    let reply = fleet.coordinator.buses().await;
+    assert_eq!(reply.buses[0].availability, Availability::Draining);
+    let why = reply.buses[0].availability_reason.clone().unwrap();
     assert!(why.contains("5GiB") && why.contains("floor"), "{why}");
 
-    pool.backend.set_disk("w1", 50 * GIB, 100 * GIB);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
+    fleet.backend.set_disk("w1", 50 * GIB, 100 * GIB);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
 }
 
 #[tokio::test]
 async fn the_floor_is_a_percentage_and_a_byte_count_and_either_one_trips_it() {
-    let pool = pool_with(|c| {
+    let fleet = fleet_with(|c| {
         c.limits.disk_floor_percent = 30;
         c.limits.disk_floor_bytes = "1GiB".into();
     });
-    pool.backend.set_disk("w1", 25 * GIB, 100 * GIB);
-    let job = pool.submit("a", None);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Queued);
+    fleet.backend.set_disk("w1", 25 * GIB, 100 * GIB);
+    let passenger = fleet.submit("a", None);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Queued);
 
-    let by_bytes = pool_with(|c| {
+    let by_bytes = fleet_with(|c| {
         c.limits.disk_floor_percent = 1;
         c.limits.disk_floor_bytes = "30GiB".into();
     });
     by_bytes.backend.set_disk("w1", 25 * GIB, 1000 * GIB);
-    let job = by_bytes.submit("a", None);
+    let passenger = by_bytes.submit("a", None);
     by_bytes.tick().await;
-    assert_eq!(by_bytes.state(job), JobState::Queued);
+    assert_eq!(by_bytes.state(passenger), PassengerState::Queued);
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn the_floor_names_the_numbers_and_unknown_space_never_blocks() {
 }
 
 #[test]
-fn the_free_space_comes_from_node_labels() {
+fn the_free_space_comes_from_bus_labels() {
     let labels = std::collections::HashMap::from([
         ("depot.disk_free".to_string(), (7 * GIB).to_string()),
         ("depot.disk_total".to_string(), (70 * GIB).to_string()),
@@ -230,7 +230,7 @@ fn the_free_space_comes_from_node_labels() {
 }
 
 #[test]
-fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
+fn a_profile_or_a_flag_carries_the_disk_and_the_fleet_can_cap_it() {
     let mut config = DepotConfig::default();
     config.profiles.insert(
         "heavy".into(),
@@ -258,7 +258,7 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
             toolchains: Vec::new(),
         },
     );
-    let spec = |disk: Option<&str>| JobSpec {
+    let spec = |disk: Option<&str>| PassengerSpec {
         argv: vec!["true".into()],
         profile: Some("heavy".into()),
         disk: disk.map(str::to_owned),
@@ -287,9 +287,9 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
 
 #[test]
 fn a_budget_that_is_not_a_size_is_a_config_error() {
-    let error = DepotConfig::parse("[nodes.mercury]\ndisk = \"lots\"\n").unwrap_err();
-    assert!(error.message.contains("nodes.mercury"), "{}", error.message);
-    assert!(DepotConfig::parse("[nodes.mercury]\ndisk = \"80GiB\"\n").is_ok());
+    let error = DepotConfig::parse("[buses.mercury]\ndisk = \"lots\"\n").unwrap_err();
+    assert!(error.message.contains("buses.mercury"), "{}", error.message);
+    assert!(DepotConfig::parse("[buses.mercury]\ndisk = \"80GiB\"\n").is_ok());
     let floor = DepotConfig::parse("[limits]\ndisk_floor_percent = 101\n").unwrap_err();
     assert!(
         floor.message.contains("disk_floor_percent"),

@@ -1,11 +1,11 @@
 use super::*;
 
-fn register(job: &str) -> Value {
+fn register(passenger: &str) -> Value {
     json!({
-        "id": job,
+        "id": passenger,
         "op": "depot_register",
-        "job": job,
-        "attempt": "a1",
+        "passenger": passenger,
+        "trip": "a1",
         "submitter": "claude-a",
         "profile": "rust",
         "argv": ["cargo", "test", "-p", "busfactory-control"],
@@ -17,7 +17,7 @@ fn register(job: &str) -> Value {
 fn j551_a_register_reaches_the_session_as_its_own_ask_and_takes_the_controller_slot() {
     let (l, ep) = live("01JCJ5510000000000000000AA");
     let (mut s, mut r) = hello(&ep);
-    let v = ask_line(&mut s, &mut r, register("job1"));
+    let v = ask_line(&mut s, &mut r, register("passenger1"));
     assert_eq!(v["ok"], true, "{v}");
     assert!(
         wait_for(&l.seen, "DepotRegister"),
@@ -30,7 +30,7 @@ fn j551_a_register_reaches_the_session_as_its_own_ask_and_takes_the_controller_s
         l.seen.lock().unwrap()
     );
     let seen = l.seen.lock().unwrap().join("\n");
-    for part in ["job1", "a1", "claude-a", "rust", "cargo", "/work/app"] {
+    for part in ["passenger1", "a1", "claude-a", "rust", "cargo", "/work/app"] {
         assert!(seen.contains(part), "{part} missing: {seen}");
     }
 }
@@ -40,14 +40,14 @@ fn j551_a_register_with_a_missing_field_is_refused_before_the_session_hears_of_i
     let (l, ep) = live("01JCJ5510000000000000000BB");
     let (mut s, mut r) = hello(&ep);
     for field in [
-        "job",
-        "attempt",
+        "passenger",
+        "trip",
         "submitter",
         "profile",
         "argv",
         "workspace",
     ] {
-        let mut v = register("job1");
+        let mut v = register("passenger1");
         v.as_object_mut().unwrap().remove(field);
         let answer = ask_line(&mut s, &mut r, v);
         assert_eq!(answer["ok"], false, "{field}: {answer}");
@@ -56,7 +56,7 @@ fn j551_a_register_with_a_missing_field_is_refused_before_the_session_hears_of_i
             "{answer}"
         );
     }
-    let mut v = register("job1");
+    let mut v = register("passenger1");
     v["argv"] = json!("cargo test");
     let answer = ask_line(&mut s, &mut r, v);
     assert_eq!(answer["ok"], false, "{answer}");
@@ -85,14 +85,14 @@ fn j551_a_register_from_another_user_or_without_the_token_never_reaches_the_sess
         "{}",
         json!({"hello": 1, "token": token.trim(), "client": "raw"})
     );
-    let _ = writeln!(s, "{}", register("job1"));
+    let _ = writeln!(s, "{}", register("passenger1"));
     let mut line = String::new();
     let _ = BufReader::new(s).read_line(&mut line);
     assert!(!line.contains("\"ok\":true"), "{line}");
 
     let (l2, ep2) = live("01JCJ5510000000000000000DD");
     let (mut s, _) = raw_hello(&ep2.socket(), "not-the-token");
-    let _ = writeln!(s, "{}", register("job1"));
+    let _ = writeln!(s, "{}", register("passenger1"));
     std::thread::sleep(Duration::from_millis(100));
     assert!(
         l.seen.lock().unwrap().is_empty(),
@@ -111,9 +111,9 @@ fn j551_a_second_client_cannot_register_while_another_controls() {
     let (l, ep) = live("01JCJ5510000000000000000EE");
     let (mut a, mut ar) = named_pair(&ep, "claude-a");
     let (mut b, mut br) = named_pair(&ep, "claude-b");
-    let first = ask_line(&mut a, &mut ar, register("job1"));
+    let first = ask_line(&mut a, &mut ar, register("passenger1"));
     assert_eq!(first["ok"], true, "{first}");
-    let second = ask_line(&mut b, &mut br, register("job2"));
+    let second = ask_line(&mut b, &mut br, register("passenger2"));
     assert_eq!(second["ok"], false, "{second}");
     assert!(
         second["error"]
@@ -123,7 +123,7 @@ fn j551_a_second_client_cannot_register_while_another_controls() {
         "{second}"
     );
     let seen = l.seen.lock().unwrap().join("\n");
-    assert!(seen.contains("job1") && !seen.contains("job2"), "{seen}");
+    assert!(seen.contains("passenger1") && !seen.contains("passenger2"), "{seen}");
 }
 
 fn named_pair(ep: &Endpoint, name: &str) -> (UnixStream, BufReader<UnixStream>) {
@@ -165,7 +165,7 @@ fn j551_registering_shares_the_changes_budget_with_send() {
 fn j551_a_register_past_the_line_cap_is_refused_and_the_connection_closed() {
     let (l, ep) = live("01JCJ5510000000000000000GG");
     let (mut s, mut r) = hello(&ep);
-    let mut v = register("job1");
+    let mut v = register("passenger1");
     v["argv"] = json!(vec!["x".repeat(1024); 500]);
     let _ = writeln!(s, "{v}");
     let mut line = String::new();

@@ -6,15 +6,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use busfactory_depot_core::report::{PassengerManifest, ATTEMPT_ENV, URL_ENV};
-use busfactory_depot_core::snapshot::{pack, PackOptions};
-use busfactory_depot_core::{AttemptId, JobId};
+use busfactory_depot_core::report::{PassengerManifest, TRIP_ENV, URL_ENV};
+use busfactory_depot_core::luggage::{pack, PackOptions};
+use busfactory_depot_core::{TripId, TicketId};
 use serde_json::Value;
 use tempfile::TempDir;
 
-const TOKEN: &str = "attempt-token-697";
+const TOKEN: &str = "trip-token-697";
 const KILL_THE_RUNNER: &str = "kill -9 $PPID; sleep 5";
-const LEAVE_TRACES: &str = "mkdir -p \"$CARGO_TARGET_DIR/debug/incremental/crate-x\" \"$CARGO_TARGET_DIR/x86/debug/incremental\"; echo i > \"$CARGO_TARGET_DIR/debug/incremental/crate-x/f\"; echo l > \"$CARGO_TARGET_DIR/debug/.cargo-lock\"; echo built > \"$CARGO_TARGET_DIR/debug/artifact\"";
+const LEAVE_TRACES: &str = "mkdir -p \"$CARGO_TARGET_DIR/debug/incremental/crate-x\" \"$CARGO_TARGET_DIR/x86/debug/incremental\"; echo i > \"$CARGO_TARGET_DIR/debug/incremental/crate-x/f\"; echo l > \"$CARGO_TARGET_DIR/debug/.cargo-lock\"; echo built > \"$CARGO_TARGET_DIR/debug/parcel\"";
 
 #[derive(Clone, Copy)]
 struct Knobs {
@@ -35,7 +35,7 @@ const PLAIN: Knobs = Knobs {
 
 struct Ended {
     code: Option<i32>,
-    attempt: String,
+    trip: String,
     keep: Value,
 }
 
@@ -78,36 +78,36 @@ impl Volume {
             },
         )
         .unwrap();
-        let attempt_id = AttemptId::new();
-        let id = attempt_id.to_string();
+        let trip_id = TripId::new();
+        let id = trip_id.to_string();
         let manifest = PassengerManifest {
-            job_id: JobId::new(),
-            attempt_id,
+            ticket_id: TicketId::new(),
+            trip_id,
             argv: vec!["sh".into(), "-c".into(), command.into()],
             cwd: ".".into(),
             env: BTreeMap::new(),
-            snapshot: Some(packed.manifest.digest()),
-            extra_snapshots: BTreeMap::new(),
+            luggage: Some(packed.manifest.digest()),
+            extra_luggage: BTreeMap::new(),
             execution_timeout_seconds: 60,
-            artifacts: Vec::new(),
+            parcels: Vec::new(),
             max_log_bytes: 1 << 20,
-            max_artifact_bytes: 1 << 20,
+            max_parcel_bytes: 1 << 20,
             report_retry_seconds: 1,
             max_memory_stall_seconds: None,
         };
-        stub.attempts.lock().unwrap().insert(
+        stub.trips.lock().unwrap().insert(
             id.clone(),
-            stub::Attempt {
+            stub::Trip {
                 token: TOKEN.into(),
                 manifest: Some(manifest),
-                snapshot: Some((packed.manifest, std::fs::read(&archive).unwrap())),
+                luggage: Some((packed.manifest, std::fs::read(&archive).unwrap())),
                 ..Default::default()
             },
         );
         let mut command = Command::new(env!("CARGO_BIN_EXE_depot-runner"));
         command
             .env(URL_ENV, format!("http://{}", stub.address))
-            .env(ATTEMPT_ENV, &id)
+            .env(TRIP_ENV, &id)
             .env("DEPOT_TOKEN_FILE", self.root.path().join("token"))
             .env("DEPOT_CA_FILE", self.root.path().join("ca"))
             .env("DEPOT_WORK_DIR", self.work())
@@ -129,14 +129,14 @@ impl Volume {
             command.env("DEPOT_KEEP_RESET", "1");
         }
         let out = command.output().unwrap();
-        let keep = stub.attempts.lock().unwrap()[&id]
+        let keep = stub.trips.lock().unwrap()[&id]
             .reports
             .first()
             .map(|r| serde_json::to_value(r).unwrap()["keep"].clone())
             .unwrap_or(Value::Null);
         Ended {
             code: out.status.code(),
-            attempt: id,
+            trip: id,
             keep,
         }
     }
@@ -164,7 +164,7 @@ fn a_run_that_ends_with_the_runner_alive_leaves_a_clean_marker_even_when_the_com
     assert_eq!(marker["generation"], 1);
     assert_eq!(marker["image"], "image-a");
     assert_eq!(marker["key"], "depot-keep-test");
-    assert_eq!(marker["attempt"], ended.attempt.as_str());
+    assert_eq!(marker["trip"], ended.trip.as_str());
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn a_runner_killed_mid_run_leaves_busy_and_the_next_run_drops_incremental_state_
     assert!(!exists(&volume.target("debug/incremental")));
     assert!(!exists(&volume.target("x86/debug/incremental")));
     assert!(!exists(&volume.target("debug/.cargo-lock")));
-    assert!(exists(&volume.target("debug/artifact")));
+    assert!(exists(&volume.target("debug/parcel")));
     assert_eq!(volume.marker()["state"], "clean");
 }
 
@@ -194,10 +194,10 @@ fn two_dirty_starts_in_a_row_wipe_the_target_and_bump_the_generation_697() {
     let volume = Volume::new();
     volume.run(&format!("{LEAVE_TRACES}; {KILL_THE_RUNNER}"), PLAIN);
     volume.run(KILL_THE_RUNNER, PLAIN);
-    assert!(exists(&volume.target("debug/artifact")));
+    assert!(exists(&volume.target("debug/parcel")));
     let third = volume.run("true", PLAIN);
     assert_eq!(start_of(&third), "wiped");
-    assert!(!exists(&volume.target("debug/artifact")));
+    assert!(!exists(&volume.target("debug/parcel")));
     assert_eq!(third.keep["generation"], 2);
     assert_eq!(volume.marker()["generation"], 2);
 }
@@ -213,13 +213,13 @@ fn a_dirty_hint_from_the_journal_repairs_the_first_time_and_wipes_the_second_697
     };
     assert_eq!(start_of(&volume.run("true", hinted)), "repaired");
     assert!(!exists(&volume.target("debug/incremental")));
-    assert!(exists(&volume.target("debug/artifact")));
+    assert!(exists(&volume.target("debug/parcel")));
     let again = Knobs {
         strikes: 2,
         ..hinted
     };
     assert_eq!(start_of(&volume.run("true", again)), "wiped");
-    assert!(!exists(&volume.target("debug/artifact")));
+    assert!(!exists(&volume.target("debug/parcel")));
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn a_different_image_wipes_the_target_697() {
     };
     let ended = volume.run("true", other);
     assert_eq!(start_of(&ended), "wiped");
-    assert!(!exists(&volume.target("debug/artifact")));
+    assert!(!exists(&volume.target("debug/parcel")));
     assert_eq!(volume.marker()["image"], "image-b");
     assert_eq!(volume.marker()["generation"], 2);
 }
@@ -249,7 +249,7 @@ fn a_reset_wipes_the_target_even_when_the_volume_is_clean_697() {
         },
     );
     assert_eq!(start_of(&ended), "wiped");
-    assert!(!exists(&volume.target("debug/artifact")));
+    assert!(!exists(&volume.target("debug/parcel")));
     assert!(exists(&volume.work().join("src/a")));
 }
 

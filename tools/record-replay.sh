@@ -16,10 +16,10 @@ OUT=$(realpath -m "${OUT:-tests/replay}")
 ONLY=${1:-}
 mkdir -p "$OUT"
 
-# rec <name> <expected exit code> <script|-> [agent file contents|-] <busfactory run args...>
-# A "-" script plays the built-in one for the agent.
+# rec <name> <expected exit code> <script|-> [driver file contents|-] <busfactory run args...>
+# A "-" script plays the built-in one for the driver.
 rec() {
-  local name=$1 want=$2 script=$3 agent=$4
+  local name=$1 want=$2 script=$3 driver=$4
   shift 4
   if [ -n "$ONLY" ] && [ "$ONLY" != "$name" ]; then return 0; fi
   local home
@@ -32,9 +32,9 @@ rec() {
     printf '%s\n' "$script" >"$home/script.ron"
     args+=(--script "$home/script.ron")
   fi
-  if [ "$agent" != - ]; then
-    mkdir -p "$home/proj/.busfactory/agents"
-    printf '%s\n' "$agent" >"$home/proj/.busfactory/agents/$(sed -n 's/^name: //p' <<<"$agent").md"
+  if [ "$driver" != - ]; then
+    mkdir -p "$home/proj/.busfactory/drivers"
+    printf '%s\n' "$driver" >"$home/proj/.busfactory/drivers/$(sed -n 's/^name: //p' <<<"$driver").md"
   fi
   local code=0
   (
@@ -53,8 +53,8 @@ rec() {
 
 # ---- M1: one run, headless ----------------------------------------------------------------
 
-# The built-in script of `busfactory run --agent explore`.
-rec explore-fake 0 - - --agent explore "map this repo"
+# The built-in script of `busfactory run --driver explore`.
+rec explore-fake 0 - - --driver explore "map this repo"
 
 rec read-then-answer 0 '[
     Text("Looking at the readme."),
@@ -63,7 +63,7 @@ rec read-then-answer 0 '[
     Stop(ToolUse),
     Text("It is a one-line readme for a demo project."),
     Usage(input: 210, output: 12),
-]' - --agent explore "what does the readme say"
+]' - --driver explore "what does the readme say"
 
 rec multi-tool-turns 0 '[
     Text("Three looks, two of them at once."),
@@ -79,17 +79,17 @@ rec multi-tool-turns 0 '[
     Stop(ToolUse),
     Text("main prints a greeting and nothing else."),
     Usage(input: 460, output: 11),
-]' - --agent explore "find main"
+]' - --driver explore "find main"
 
 rec unicode-stream 0 '[
     Text("Grüße, 世界! Ça va? Ünïcödé résumé, naïve café, 日本語のテキスト, and an emoji pair: 🚀✨. "),
     Text("The stream is cut into small chunks, never in the middle of a character."),
     Usage(input: 40, output: 60),
-]' - --agent explore "say hello in many scripts"
+]' - --driver explore "say hello in many scripts"
 
-rec long-stream 0 "[Text(\"$(for i in $(seq 1 600); do printf 'line %04d the quick brown fox jumps over the lazy dog\\n' "$i"; done)\"), Usage(input: 90, output: 4800)]" - --agent explore "print a long answer"
+rec long-stream 0 "[Text(\"$(for i in $(seq 1 600); do printf 'line %04d the quick brown fox jumps over the lazy dog\\n' "$i"; done)\"), Usage(input: 90, output: 4800)]" - --driver explore "print a long answer"
 
-rec quiet-completion 0 '[Text("Nothing to do."), Usage(input: 20, output: 4)]' - --agent explore "anything to do?"
+rec quiet-completion 0 '[Text("Nothing to do."), Usage(input: 20, output: 4)]' - --driver explore "anything to do?"
 
 # ---- M1: errors and limits ----------------------------------------------------------------
 
@@ -97,9 +97,9 @@ rec retry-after-429 0 '[
     Error((kind: RateLimit, retryable: true, retry_after: Some((secs: 1, nanos: 0)), message: "slow down")),
     Text("recovered"),
     Usage(input: 30, output: 3),
-]' - --agent explore "hello"
+]' - --driver explore "hello"
 
-rec invalid-request-fails 5 '[Error((kind: InvalidRequest, retryable: false, retry_after: None, message: "bad schema"))]' - --agent explore "hello"
+rec invalid-request-fails 5 '[Error((kind: InvalidRequest, retryable: false, retry_after: None, message: "bad schema"))]' - --driver explore "hello"
 
 rec max-turns-partial 10 '[
     ToolCall(name: "ls", input: {"path": "."}), Stop(ToolUse),
@@ -112,7 +112,7 @@ description: Two turns and out.
 tools: ls
 max_turns: 2
 ---
-Look around, briefly.' --agent quick "look around"
+Look around, briefly.' --driver quick "look around"
 
 rec budget-stop 8 '[
     Text("pricey"),
@@ -125,7 +125,7 @@ description: Stops at fifty cents.
 tools: ls
 max_cost_usd: 0.5
 ---
-Look around.' --agent pricey "look around"
+Look around.' --driver pricey "look around"
 
 rec permission-denied-no-tty 0 '[
     Text("I will write a note."),
@@ -145,30 +145,30 @@ hooks:
     - matcher: ls
       command: "echo listing is off limits >&2; exit 2"
 ---
-Look around.' --agent guarded "look around"
+Look around.' --driver guarded "look around"
 
-# ---- M2: sub-agents -----------------------------------------------------------------------
+# ---- M2: sub-drivers -----------------------------------------------------------------------
 
 # The scripted fake is shared: the child takes the first turn, the lead the second.
-rec delegate-mention 0 '[Text("the child report"), Stop(EndTurn), Text("all done")]' - "@agent-explore map the repo"
+rec delegate-mention 0 '[Text("the child report"), Stop(EndTurn), Text("all done")]' - "@driver-explore map the repo"
 
 rec delegate-two-sequential 0 '[
     Text("Two searches, one after the other."),
-    ToolCall(name: "delegate", input: {"agent": "explore", "prompt": "map src", "background": false}), Stop(ToolUse),
+    ToolCall(name: "assign_driver", input: {"agent": "explore", "prompt": "map src", "background": false}), Stop(ToolUse),
     Text("src has a main.rs"), Stop(EndTurn),
-    ToolCall(name: "delegate", input: {"agent": "explore", "prompt": "map the docs", "background": false}), Stop(ToolUse),
+    ToolCall(name: "assign_driver", input: {"agent": "explore", "prompt": "map the docs", "background": false}), Stop(ToolUse),
     Text("the docs are one README"), Stop(EndTurn),
     Text("Both reports are in: a main.rs and a README."),
 ]' - "map src and the docs"
 
-# ---- M4: advisor and router ---------------------------------------------------------------
+# ---- M4: instructor and navigator ---------------------------------------------------------------
 
-rec advisor-before-plan 0 '[
+rec instructor-before-plan 0 '[
     Text("# Plan\n1. Now I will list the files."), Stop(EndTurn),
     Text("plan skips auth"), Stop(EndTurn),
     ToolCall(name: "ls", input: {"path": "."}), Stop(ToolUse),
     Text("done"),
-]' - --advisor fake-large "plan the work"
+]' - --instructor fake-large "plan the work"
 
 rec same-error-x2 0 '[
     ToolCall(name: "read", input: {"path": "missing.txt"}), Stop(ToolUse),
@@ -176,31 +176,31 @@ rec same-error-x2 0 '[
     Text("try ls before reading"), Stop(EndTurn),
     ToolCall(name: "ls", input: {"path": "."}), Stop(ToolUse),
     Text("found the file list"),
-]' - --advisor fake-large "read missing.txt"
+]' - --instructor fake-large "read missing.txt"
 
-rec router-sharp 0 '[
+rec navigator-sharp 0 '[
     Text("Now I will list the files."), Stop(EndTurn),
-    RouterAnswer(choice: "ls", p: 0.95), Stop(EndTurn),
+    NavigatorAnswer(choice: "ls", p: 0.95), Stop(EndTurn),
     ToolCall(name: "ls", input: {"path": "."}), Stop(ToolUse),
     Text("done"),
-]' - --router fake-small "look at the files"
+]' - --navigator fake-small "look at the files"
 
-rec router-split 0 '[
+rec navigator-split 0 '[
     Text("Now I will list the files."), Stop(EndTurn),
-    RouterAnswer(choice: "ls", p: 0.52), Stop(EndTurn),
+    NavigatorAnswer(choice: "ls", p: 0.52), Stop(EndTurn),
     ToolCall(name: "ls", input: {"path": "."}), Stop(ToolUse),
     Text("done"),
-]' - --router fake-small "look at the files"
+]' - --navigator fake-small "look at the files"
 
-rec advisor-and-router 0 '[
+rec instructor-and-navigator 0 '[
     Text("# Plan\n1. Now I will list the files."), Stop(EndTurn),
     Text("plan skips auth"), Stop(EndTurn),
-    RouterAnswer(choice: "ls", p: 0.95), Stop(EndTurn),
+    NavigatorAnswer(choice: "ls", p: 0.95), Stop(EndTurn),
     ToolCall(name: "ls", input: {"path": "."}), Stop(ToolUse),
     Text("done"),
-]' - --advisor fake-large --router fake-small "plan the work"
+]' - --instructor fake-large --navigator fake-small "plan the work"
 
-rec compaction-auto-handoff 0 '[
+rec compaction-auto-transfer 0 '[
     Usage(input: 500, output: 5),
     ToolCall(name: "ls", input: {"path": "."}), Stop(ToolUse),
     MatchPrompt(contains: "Summarise the conversation below", then: [Text("SUMMARY: listed the directory"), Stop(EndTurn)]),
@@ -211,15 +211,15 @@ description: Compacts early.
 tools: ls
 auto_compact_at: 100
 ---
-Look around.' --agent compacting "a long task"
+Look around.' --driver compacting "a long task"
 
 # ---- M5: continuity -----------------------------------------------------------------------
 
-rec ledger-and-handoff 0 '[
-    ToolCall(name: "ledger_update", input: {"section": "Goal", "text": "Move auth to middleware"}),
-    ToolCall(name: "ledger_update", input: {"section": "In Progress", "text": "run the migration\nadd a test"}),
+rec logbook-and-transfer 0 '[
+    ToolCall(name: "logbook_update", input: {"section": "Goal", "text": "Move auth to middleware"}),
+    ToolCall(name: "logbook_update", input: {"section": "In Progress", "text": "run the migration\nadd a test"}),
     Stop(ToolUse),
-    Text("The ledger is up to date."), Stop(EndTurn),
+    Text("The logbook is up to date."), Stop(EndTurn),
     Text("[]"),
 ]' - --topic auth --outcome PARTIAL_PLUS "start the auth work"
 

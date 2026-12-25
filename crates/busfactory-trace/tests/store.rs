@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 fn attempt() -> AttemptRef {
     AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -81,7 +81,7 @@ fn appended_events_order_by_id_and_a_reopen_carries_on_after_the_last() {
     }
     // A busfactory restart: the lock is gone with the process, the trace goes on.
     let mut s = open(&dir);
-    s.append(one(ev(9, EventKind::AgentStopped))).unwrap();
+    s.append(one(ev(9, EventKind::DriverStopped))).unwrap();
     let (events, report) = TraceStore::read(&dir).unwrap();
     let ids: Vec<_> = events.iter().map(|e| e.event_id).collect();
     assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
@@ -645,8 +645,8 @@ fn ids_and_native_fields_are_redacted_like_the_data() {
     let shaped = format!("sk-ant-api03-{}", "B".repeat(40));
     let mut s = open(&dir);
     let mut e = ev(1, EventKind::ToolCompleted);
-    e.agent_id = Some(shaped.clone());
-    e.parent_agent_id = Some(shaped.clone());
+    e.driver_id = Some(shaped.clone());
+    e.parent_driver_id = Some(shaped.clone());
     e.parent_tool_use_id = Some(shaped.clone());
     e.native.session_id = Some(shaped.clone());
     e.native.tool_use_id = Some(shaped.clone());

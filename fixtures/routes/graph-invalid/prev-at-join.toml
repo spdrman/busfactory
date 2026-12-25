@@ -1,0 +1,27 @@
+# expect: stop 3: `{{prev.summary}}` needs exactly one connection into this stop
+[[stop]]
+id = "a"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q"
+
+[[stop]]
+id = "c"
+driver = "explore"
+prompt = "r {{prev.summary}}"
+
+[[connection]]
+from = "a"
+to = "b"
+
+[[connection]]
+from = "a"
+to = "c"
+
+[[connection]]
+from = "b"
+to = "c"

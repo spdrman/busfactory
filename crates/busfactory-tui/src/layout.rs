@@ -10,11 +10,11 @@ use ratatui::layout::Rect;
 pub const MIN_COLS: u16 = 80;
 pub const MIN_ROWS: u16 = 24;
 /// Under this many columns the rail is a strip; under this many rows the log has 3 rows and the
-/// fork layer loses its footer.
+/// junction layer loses its footer.
 pub const RAIL_COLS: u16 = 98;
 pub const COMPACT_ROWS: u16 = 30;
-/// The status bar shows the ledger segment from this width.
-pub const LEDGER_COLS: u16 = 100;
+/// The status bar shows the logbook segment from this width.
+pub const LOGBOOK_COLS: u16 = 100;
 /// The rail's width when drawn in full, and the least a dragged border may leave it.
 pub const RAIL_FULL: u16 = 22;
 const STRIP: u16 = 3;
@@ -50,7 +50,7 @@ pub struct Areas {
     pub rail_handle: Option<Rect>,
     /// The log's top border row.
     pub log_handle: Rect,
-    /// Under 30 rows: 3 log rows, no fork footer.
+    /// Under 30 rows: 3 log rows, no junction footer.
     pub compact: bool,
 }
 

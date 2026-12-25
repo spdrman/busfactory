@@ -9,10 +9,10 @@ describe('busfactory consumer smoke', () => {
   it('renders the controls, a dialog and the tabs from the shared packages', async () => {
     render(<Showcase />);
     expect(screen.getByRole('tablist', { name: 'Showcase sections' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Workflow name')).toBeInTheDocument();
+    expect(screen.getByLabelText('Route name')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Dialog' }));
     await userEvent.click(screen.getByRole('button', { name: 'Open dialog' }));
-    expect(screen.getByRole('dialog', { name: 'Delete workflow' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Delete route' })).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
   });

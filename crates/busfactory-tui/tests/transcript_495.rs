@@ -25,7 +25,7 @@ fn read(r: &mut Rig, limit: Option<usize>, since: Option<i64>) -> Json {
         ask: Ask::Transcript { run: None, limit, since },
         reply: tx,
     };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.stop(m)).unwrap();
     r.settle();
     rx.try_recv().expect("answered at once").expect("a transcript")
 }

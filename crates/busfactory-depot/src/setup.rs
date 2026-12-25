@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use busfactory_depot_core::defaults::PoolDefaults;
+use busfactory_depot_core::defaults::FleetDefaults;
 use busfactory_depot_core::probe::{HostReport, HostSpec, SwarmRole};
 use serde_json::{json, Value};
 
@@ -56,7 +56,7 @@ fn step(id: String, host: &str, summary: String) -> PlannedStep {
     PlannedStep { id, host: host.to_owned(), summary }
 }
 
-pub fn plan(reports: &[HostReport], defaults: &PoolDefaults) -> Result<Plan, Vec<Question>> {
+pub fn plan(reports: &[HostReport], defaults: &FleetDefaults) -> Result<Plan, Vec<Question>> {
     let mut questions = Vec::new();
     for report in reports {
         if !report.reachable {
@@ -87,7 +87,7 @@ pub fn plan(reports: &[HostReport], defaults: &PoolDefaults) -> Result<Plan, Vec
     if managers.len() > 1 {
         return Err(vec![Question {
             host: managers.join(", "),
-            problem: "more than one host is already a Swarm manager, so which one is the pool's".into(),
+            problem: "more than one host is already a Swarm manager, so which one is the fleet's".into(),
         }]);
     }
     let Some(manager) = managers.first().copied().or_else(|| reports.first().map(|r| r.name.as_str())) else {
@@ -108,7 +108,7 @@ pub fn plan(reports: &[HostReport], defaults: &PoolDefaults) -> Result<Plan, Vec
         steps.push(step(
             format!("join:{name}"),
             name,
-            format!("join the swarm as a worker, add its guard service, label it after a proof job ({} reserved)", {
+            format!("join the swarm as a worker, add its guard service, label it after a proof passenger ({} reserved)", {
                 let reserve = defaults.reserve_for(name);
                 format!("{} CPU, {}", reserve.cpus, reserve.memory)
             }),
@@ -141,14 +141,14 @@ pub fn plan(reports: &[HostReport], defaults: &PoolDefaults) -> Result<Plan, Vec
             steps.push(step(
                 format!("hook:{}", report.name),
                 &report.name,
-                "install the hook the benchmark queue calls to pause this node while a benchmark runs".into(),
+                "install the hook the benchmark queue calls to pause this bus while a benchmark runs".into(),
             ));
         }
     }
     steps.push(step(
         format!("connect:{manager}"),
         manager,
-        "write the client config and the routes, run doctor and one throw-away job per node".into(),
+        "write the client config and the switchboard rules, run doctor and one throw-away passenger per bus".into(),
     ));
     Ok(Plan { manager: manager.to_owned(), steps })
 }
@@ -208,8 +208,8 @@ pub async fn apply(plan: &Plan, state: &Path, executor: &dyn Executor) -> Result
     Ok(Applied { done, skipped })
 }
 
-pub struct PoolSetup {
-    pub defaults: PoolDefaults,
+pub struct FleetSetup {
+    pub defaults: FleetDefaults,
     pub executor: Arc<dyn Executor>,
     pub check: Arc<dyn Check>,
     pub state: PathBuf,
@@ -225,7 +225,7 @@ fn asked(questions: &[Question]) -> Value {
 }
 
 #[async_trait]
-impl busfactory_mcp::Setup for PoolSetup {
+impl busfactory_mcp::Setup for FleetSetup {
     fn plan(&self, reports: &[HostReport]) -> Value {
         match plan(reports, &self.defaults) {
             Ok(plan) => json!({
@@ -251,7 +251,7 @@ impl busfactory_mcp::Setup for PoolSetup {
     async fn verify(&self) -> Value {
         let rows = |rows: &[crate::connect::Row]| {
             rows.iter()
-                .map(|r| json!({ "node": r.node, "arch": r.arch.as_str(), "ran": r.ran, "detail": r.detail }))
+                .map(|r| json!({ "bus": r.bus, "arch": r.arch.as_str(), "ran": r.ran, "detail": r.detail }))
                 .collect::<Vec<_>>()
         };
         match crate::connect::apply(&self.files, &self.defaults, &self.client, self.check.as_ref()).await {

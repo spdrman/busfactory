@@ -1,4 +1,4 @@
-use busfactory_depot_core::{ErrorCode, JobRequest};
+use busfactory_depot_core::{ErrorCode, PassengerRequest};
 use serde_json::{json, Value};
 
 fn body(extra: Value) -> Value {
@@ -16,28 +16,28 @@ fn body(extra: Value) -> Value {
 }
 
 fn verdict(extra: Value) -> Option<ErrorCode> {
-    let request: JobRequest = serde_json::from_value(body(extra)).unwrap();
+    let request: PassengerRequest = serde_json::from_value(body(extra)).unwrap();
     request.check().err().map(|e| e.code)
 }
 
 #[test]
 fn a_request_without_a_key_serialises_as_before_697() {
-    let request: JobRequest = serde_json::from_value(body(json!({}))).unwrap();
+    let request: PassengerRequest = serde_json::from_value(body(json!({}))).unwrap();
     let json = serde_json::to_value(&request).unwrap();
     for field in ["cache_key", "pr", "repo"] {
         assert!(json.get(field).is_none(), "{field}");
     }
-    let back: JobRequest = serde_json::from_value(json).unwrap();
+    let back: PassengerRequest = serde_json::from_value(json).unwrap();
     back.check().unwrap();
 }
 
 #[test]
 fn a_cache_key_survives_a_round_trip_697() {
-    let request: JobRequest =
+    let request: PassengerRequest =
         serde_json::from_value(body(json!({"cache_key": "feature-x"}))).unwrap();
     let json = serde_json::to_value(&request).unwrap();
     assert_eq!(json["cache_key"], "feature-x");
-    let back: JobRequest = serde_json::from_value(json).unwrap();
+    let back: PassengerRequest = serde_json::from_value(json).unwrap();
     assert_eq!(back, request);
 }
 
@@ -132,7 +132,7 @@ fn a_reset_needs_a_key_and_is_left_out_when_not_asked_697() {
         verdict(json!({"cache_reset": true})),
         Some(ErrorCode::InvalidArgument)
     );
-    let request: JobRequest =
+    let request: PassengerRequest =
         serde_json::from_value(body(json!({"cache_key": "feature-x"}))).unwrap();
     assert!(serde_json::to_value(&request)
         .unwrap()

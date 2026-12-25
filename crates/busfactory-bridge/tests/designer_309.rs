@@ -10,12 +10,12 @@ const FILE: &str = r#"# Keep me.
 name = "fix"
 description = "Diagnose and fix"
 
-[[step]]
-agent = "explore"
+[[stop]]
+driver = "explore"
 prompt = "Diagnose: {{input}}"
 
-[[step]]
-agent = "general"
+[[stop]]
+driver = "general"
 prompt = "Fix: {{prev.summary}}"
 "#;
 
@@ -28,8 +28,8 @@ struct Box_ {
 fn setup() -> Box_ {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().join("demo");
-    fs::create_dir_all(project.join(".busfactory/workflows")).unwrap();
-    fs::write(project.join(".busfactory/workflows/fix.toml"), FILE).unwrap();
+    fs::create_dir_all(project.join(".busfactory/routes")).unwrap();
+    fs::write(project.join(".busfactory/routes/fix.toml"), FILE).unwrap();
     let designer = Designer::new(Some(project.clone()), root.path().join("config"));
     Box_ {
         _root: root,
@@ -67,25 +67,25 @@ fn it_lists_and_opens_what_is_there_with_the_validators_findings_309() {
     let b = setup();
     let list = reply(&b, json!({ "op": "list" }));
     assert_eq!(list["project"], "demo");
-    assert_eq!(list["workflows"][0]["at"], fix());
-    assert!(list["agents"]
+    assert_eq!(list["routes"][0]["at"], fix());
+    assert!(list["drivers"]
         .as_array()
         .unwrap()
         .iter()
         .any(|a| a["name"] == "explore"));
     let open = reply(&b, json!({ "op": "open", "from": fix() }));
-    assert_eq!(open["draft"]["steps"][1]["agent"], "general");
+    assert_eq!(open["draft"]["stops"][1]["driver"], "general");
     assert_eq!(open["check"]["errors"], json!([]));
     assert_eq!(open["check"]["runnable_now"], true);
-    assert_eq!(open["check"]["steps"][0]["key"], "explore");
+    assert_eq!(open["check"]["stops"][0]["key"], "explore");
 }
 
 #[test]
 fn a_check_shows_the_diff_and_writes_nothing_then_save_writes_exactly_it_309() {
     let b = setup();
-    let path = b.project.join(".busfactory/workflows/fix.toml");
+    let path = b.project.join(".busfactory/routes/fix.toml");
     let mut draft = opened(&b);
-    draft["steps"][1]["model"] = json!("opus");
+    draft["stops"][1]["model"] = json!("opus");
     let check = reply(
         &b,
         json!({ "op": "check", "to": fix(), "from": fix(), "draft": draft }),
@@ -128,14 +128,14 @@ fn a_check_shows_the_diff_and_writes_nothing_then_save_writes_exactly_it_309() {
 }
 
 #[test]
-fn problems_and_plan_only_steps_come_from_the_rust_validator_and_compiler_309() {
+fn problems_and_plan_only_stops_come_from_the_rust_validator_and_compiler_309() {
     let b = setup();
     let mut draft = opened(&b);
-    draft["routes"] = json!([
+    draft["connections"] = json!([
         { "origin": null, "from": "explore", "to": "general", "when": "", "max_iterations": null },
         { "origin": null, "from": "general", "to": "explore", "when": "", "max_iterations": null },
     ]);
-    draft["steps"][1]["prompt"] = json!("Fix it");
+    draft["stops"][1]["prompt"] = json!("Fix it");
     let check = reply(
         &b,
         json!({ "op": "check", "to": fix(), "from": fix(), "draft": draft }),
@@ -147,18 +147,18 @@ fn problems_and_plan_only_steps_come_from_the_rust_validator_and_compiler_309() 
     );
 
     let mut draft = opened(&b);
-    draft["steps"][0]["runtime"] = json!("cli.codex");
-    draft["steps"][1]["agent"] = json!("nobody");
+    draft["stops"][0]["runtime"] = json!("cli.codex");
+    draft["stops"][1]["driver"] = json!("nobody");
     let check = reply(
         &b,
         json!({ "op": "check", "to": fix(), "from": fix(), "draft": draft }),
     );
     assert!(check["check"]["errors"]
         .to_string()
-        .contains("no agent named `nobody`"));
+        .contains("no driver named `nobody`"));
     assert_eq!(check["check"]["runnable_now"], false);
     assert_eq!(
-        check["check"]["steps"][0]["plan_only"],
+        check["check"]["stops"][0]["plan_only"],
         json!(["a runtime other than busfactory"])
     );
     let v = ask(
@@ -178,14 +178,14 @@ fn problems_and_plan_only_steps_come_from_the_rust_validator_and_compiler_309() 
 #[test]
 fn a_new_or_changed_gate_is_refused_whatever_the_page_sends() {
     let b = setup();
-    let path = b.project.join(".busfactory/workflows/fix.toml");
+    let path = b.project.join(".busfactory/routes/fix.toml");
     let gated = FILE.replacen(
         "prompt = \"Diagnose: {{input}}\"\n",
         "prompt = \"Diagnose: {{input}}\"\ngate = \"make lint\"\n",
         1,
     );
     let copy = json!({ "scope": "project", "name": "copy" });
-    // A new gate, a changed one, the same one on a second step, and one carried to another file.
+    // A new gate, a changed one, the same one on a second stop, and one carried to another file.
     let cases: [(&str, &str, Option<&str>, Value); 4] = [
         (FILE, "new", Some("make test"), fix()),
         (&gated, "changed", Some("rm -r ~/x"), fix()),
@@ -195,9 +195,9 @@ fn a_new_or_changed_gate_is_refused_whatever_the_page_sends() {
     for (file, what, gate, to) in cases {
         fs::write(&path, file).unwrap();
         let mut draft = opened(&b);
-        let step = usize::from(what != "changed");
+        let stop = usize::from(what != "changed");
         if let Some(gate) = gate {
-            draft["steps"][step]["gate"] = json!(gate);
+            draft["stops"][stop]["gate"] = json!(gate);
         }
         let check = reply(
             &b,
@@ -212,21 +212,21 @@ fn a_new_or_changed_gate_is_refused_whatever_the_page_sends() {
         assert_eq!(v["status"], "error", "{what}: {v}");
         let message = v["error"]["message"].as_str().unwrap();
         assert!(
-            message.contains("busfactory workflow install") && message.contains("--allow gates"),
+            message.contains("busfactory route install") && message.contains("--allow gates"),
             "{what}: {message}"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), file, "{what}");
-        assert!(!b.project.join(".busfactory/workflows/copy.toml").exists());
+        assert!(!b.project.join(".busfactory/routes/copy.toml").exists());
     }
 }
 
 #[test]
 fn a_gate_that_was_already_there_survives_a_save() {
     let b = setup();
-    let path = b.project.join(".busfactory/workflows/fix.toml");
+    let path = b.project.join(".busfactory/routes/fix.toml");
     fs::write(&path, format!("{FILE}gate = \"make test\"\n")).unwrap();
     let mut draft = opened(&b);
-    draft["steps"][1]["model"] = json!("opus");
+    draft["stops"][1]["model"] = json!("opus");
     let check = reply(
         &b,
         json!({ "op": "check", "to": fix(), "from": fix(), "draft": draft }),
@@ -246,7 +246,7 @@ fn a_gate_that_was_already_there_survives_a_save() {
 fn a_credential_is_never_written_309() {
     let b = setup();
     let mut draft = opened(&b);
-    draft["steps"][0]["prompt"] = json!(format!("use sk-ant-api03-{}", "a1B2".repeat(24)));
+    draft["stops"][0]["prompt"] = json!(format!("use sk-ant-api03-{}", "a1B2".repeat(24)));
     let v = ask(
         &b,
         json!({ "op": "save", "to": fix(), "from": fix(), "draft": draft,
@@ -298,7 +298,7 @@ fn a_bundle_goes_out_and_comes_back_without_replacing_anything_309() {
         .project
         .parent()
         .unwrap()
-        .join("config/workflows/fix.toml");
+        .join("config/routes/fix.toml");
     assert_eq!(fs::read_to_string(Path::new(&user)).unwrap(), FILE);
     assert_eq!(ask(&b, back)["status"], "error");
 }

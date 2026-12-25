@@ -21,10 +21,10 @@ fn kinds(events: &[TraceEvent], kind: EventKind) -> Vec<&TraceEvent> {
 /// lines are duplicated or arrive in another order.
 fn facts(events: &[TraceEvent]) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
     let p = project(events);
-    let agents = p
-        .agents
+    let drivers = p
+        .drivers
         .iter()
-        .map(|a| format!("{} {:?}", a.agent_id, a.role))
+        .map(|a| format!("{} {:?}", a.driver_id, a.role))
         .collect();
     let tools = p
         .tools
@@ -32,7 +32,7 @@ fn facts(events: &[TraceEvent]) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet
         .map(|t| {
             format!(
                 "{} {:?} {:?} {:?}",
-                t.tool_use_id, t.agent_id, t.name, t.outcome
+                t.tool_use_id, t.driver_id, t.name, t.outcome
             )
         })
         .collect();
@@ -41,7 +41,7 @@ fn facts(events: &[TraceEvent]) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet
         .iter()
         .map(|e| format!("{:?} -> {} via {:?}", e.parent, e.child, e.via_tool_use_id))
         .collect();
-    (agents, tools, edges)
+    (drivers, tools, edges)
 }
 
 #[test]
@@ -74,16 +74,16 @@ fn foreground_lead_delegates_to_two_observed_children_each_with_one_read() {
     let events = replay("11-foreground", Feed::Stream);
     let p = project(&events);
     let lead = p
-        .agents
+        .drivers
         .iter()
         .find(|a| a.role.as_deref() == Some("lead"))
         .expect("a lead");
-    assert_eq!(p.agents.len(), 3, "{:#?}", p.agents);
+    assert_eq!(p.drivers.len(), 3, "{:#?}", p.drivers);
     let children: BTreeSet<_> = p
-        .agents
+        .drivers
         .iter()
-        .filter(|a| a.agent_id != lead.agent_id)
-        .map(|a| a.agent_id.as_str())
+        .filter(|a| a.driver_id != lead.driver_id)
+        .map(|a| a.driver_id.as_str())
         .collect();
     assert_eq!(
         children,
@@ -91,7 +91,7 @@ fn foreground_lead_delegates_to_two_observed_children_each_with_one_read() {
     );
     assert_eq!(p.edges.len(), 2);
     for e in &p.edges {
-        assert_eq!(e.parent.as_deref(), Some(lead.agent_id.as_str()));
+        assert_eq!(e.parent.as_deref(), Some(lead.driver_id.as_str()));
         assert_eq!(e.level, Visibility::Observed, "{e:#?}");
         assert!(e
             .via_tool_use_id
@@ -105,11 +105,11 @@ fn foreground_lead_delegates_to_two_observed_children_each_with_one_read() {
         .collect();
     assert_eq!(reads.len(), 2);
     assert!(reads.iter().all(|t| t.outcome == ToolOutcome::Completed
-        && children.contains(t.agent_id.as_deref().unwrap())));
+        && children.contains(t.driver_id.as_deref().unwrap())));
     assert_eq!(
         p.tools.len(),
         2,
-        "the Agent calls are delegations, not tools"
+        "the Driver calls are delegations, not tools"
     );
     assert_eq!(p.attempts[0].status, Some(AttemptStatus::Completed));
     assert!(!p.attempts[0].requires_reconciliation);
@@ -198,7 +198,7 @@ fn a_killed_run_is_interrupted_never_completed() {
     // The children died with the process: their stop is inferred, and labelled as such.
     let p = project(&events);
     assert_eq!(p.attempts[0].status, Some(AttemptStatus::Interrupted));
-    for stop in kinds(&events, EventKind::AgentStopped)
+    for stop in kinds(&events, EventKind::DriverStopped)
         .into_iter()
         .filter(|e| e.visibility == Visibility::Inferred)
     {
@@ -220,7 +220,7 @@ fn a_run_killed_while_its_children_work_is_interrupted_and_their_stops_are_infer
     assert_eq!(p.attempts[0].status, Some(AttemptStatus::Interrupted));
     assert!(kinds(&events, EventKind::AttemptCompleted).is_empty());
     let children: Vec<_> = p
-        .agents
+        .drivers
         .iter()
         .filter(|a| a.role.as_deref() != Some("lead"))
         .collect();
@@ -269,7 +269,7 @@ fn a_denied_write_is_one_failed_tool_with_its_reason() {
 #[test]
 fn init_says_task_and_calls_say_agent_and_both_become_agent() {
     let events = replay("11-foreground", Feed::Stream);
-    let lead = kinds(&events, EventKind::AgentStarted)
+    let lead = kinds(&events, EventKind::DriverStarted)
         .into_iter()
         .find(|e| e.data["role"] == "lead")
         .unwrap();
@@ -289,7 +289,7 @@ fn init_says_task_and_calls_say_agent_and_both_become_agent() {
 }
 
 #[test]
-fn child_messages_are_keyed_on_agent_id() {
+fn child_messages_are_keyed_on_driver_id() {
     let events = replay("11-foreground", Feed::Stream);
     let children = ["a51dc098ebaef1926", "a8462ecb2e68a2980"];
     let child_chunks: Vec<_> = kinds(&events, EventKind::MessageChunk)
@@ -300,7 +300,7 @@ fn child_messages_are_keyed_on_agent_id() {
     assert!(
         child_chunks
             .iter()
-            .all(|e| children.contains(&e.agent_id.as_deref().unwrap())),
+            .all(|e| children.contains(&e.driver_id.as_deref().unwrap())),
         "{child_chunks:#?}"
     );
 }
@@ -339,7 +339,7 @@ fn hidden_reasoning_is_an_unavailable_gap_not_a_message() {
 #[test]
 fn a_team_request_under_print_shows_two_ordinary_subagents() {
     let p = project(&replay("14-teams-attempt", Feed::Stream));
-    assert_eq!(p.agents.len(), 3);
+    assert_eq!(p.drivers.len(), 3);
     assert_eq!(p.edges.len(), 2);
     assert!(p.edges.iter().all(|e| e.level == Visibility::Observed));
 }
@@ -397,7 +397,7 @@ fn duplicate_hooks_never_double_count_tool_calls() {
     let events = stored(normalise(&run, Feed::StreamThenHooks).0);
     let p = project(&events);
     assert_eq!(p.tools.len(), 2);
-    assert_eq!(p.agents.len(), 3);
+    assert_eq!(p.drivers.len(), 3);
 }
 
 #[test]
@@ -430,8 +430,8 @@ fn a_stream_cut_anywhere_never_panics_and_never_completes_by_accident() {
                 let end = events.last().unwrap();
                 assert_eq!(end.kind, EventKind::AttemptFailed, "{name} cut at {cut}");
                 assert_eq!(end.data["status"], "interrupted");
-                let (agents, tools, _) = facts(&events);
-                assert!(agents.len() <= full_facts.0.len() && tools.len() <= full_facts.1.len());
+                let (drivers, tools, _) = facts(&events);
+                assert!(drivers.len() <= full_facts.0.len() && tools.len() <= full_facts.1.len());
             }
         }
     }

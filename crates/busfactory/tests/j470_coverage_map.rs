@@ -41,7 +41,7 @@ fn children(help: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every command with no visible subcommand of its own, as "agent list".
+/// Every command with no visible subcommand of its own, as "driver list".
 fn leaves(path: &mut Vec<String>, found: &mut BTreeSet<String>) {
     if path.as_slice() == ["depot"] {
         found.insert(path.join(" "));
@@ -68,7 +68,7 @@ fn section() -> String {
         .to_string()
 }
 
-/// The tools the server lists when every `--allow` value is on (the pool behind `--depot` needs a
+/// The tools the server lists when every `--allow` value is on (the fleet behind `--depot` needs a
 /// config with a token, so its tools are not in this list).
 fn listed_tools() -> BTreeSet<String> {
     let home = busfactory_testkit::xdg_temp();
@@ -86,18 +86,18 @@ fn listed_tools() -> BTreeSet<String> {
         "attach",
         "present",
         "attach-run",
-        "workflow-pack",
-        "workflow-install",
-        "workflow-diff",
-        "workflow-manifest",
-        "workflow-export",
-        "agent-new",
-        "agent-import",
+        "route-pack",
+        "route-install",
+        "route-diff",
+        "route-manifest",
+        "route-export",
+        "driver-new",
+        "driver-import",
         "config-init",
         "project-init",
-        "handoff-create",
-        "ledger-new",
-        "ledger-update",
+        "transfer-create",
+        "logbook-new",
+        "logbook-update",
         "memory-add",
         "memory-index",
         "skill-import",

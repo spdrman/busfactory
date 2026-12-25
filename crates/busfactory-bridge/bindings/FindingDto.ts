@@ -4,4 +4,4 @@ export type FindingDto = {
 /**
  * 1-based; `None` is about the file as a whole.
  */
-step: number | null, field: string | null, message: string, };
+stop: number | null, field: string | null, message: string, };

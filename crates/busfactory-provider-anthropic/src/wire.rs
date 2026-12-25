@@ -66,7 +66,7 @@ fn block(b: &ContentBlock) -> Option<Value> {
     })
 }
 
-/// The API has two roles, so a system message in the middle of a conversation (an advisor's
+/// The API has two roles, so a system message in the middle of a conversation (an instructor's
 /// note) goes in as user text. Neighbours with one role become one message.
 fn messages(msgs: &[Message]) -> Vec<Value> {
     let mut out: Vec<(&str, Vec<Value>)> = Vec::new();
@@ -189,7 +189,7 @@ pub fn messages_body(req: &ChatRequest, effort_ok: bool, compat: &[CompatFlag]) 
     }
     let ids: Vec<&str> = [
         req.metadata.session_id.as_deref(),
-        req.metadata.run_id.as_deref(),
+        req.metadata.shift_id.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -484,7 +484,7 @@ mod tests {
     fn metadata_carries_ids_only_and_count_tokens_drops_sampling() {
         let mut r = req();
         r.metadata = RequestMetadata {
-            run_id: Some("RUN".into()),
+            shift_id: Some("RUN".into()),
             session_id: Some("SES".into()),
         };
         assert_eq!(

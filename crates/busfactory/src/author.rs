@@ -1,8 +1,8 @@
-//! The workflow author's side of the binary (G6, G8): the program's own `busfactory mcp` as the
+//! The route author's side of the binary (G6, G8): the program's own `busfactory mcp` as the
 //! server it talks to, and the call the lead makes to start it.
 //!
-//! The server is read-only unless the owner starts the author with `/workflow new --write` or
-//! `/workflow edit`. Then, and only then, a second child is started with `--allow write` (never
+//! The server is read-only unless the owner starts the author with `/route new --write` or
+//! `/route edit`. Then, and only then, a second child is started with `--allow write` (never
 //! `gates`, never `run`), registered under another server name, and offered to that one run.
 
 use std::path::PathBuf;
@@ -32,22 +32,22 @@ pub fn server(write: bool) -> Result<McpServer, String> {
     })
 }
 
-/// What the lead is asked to hand the author. `served` is the server's `author_workflow` prompt
+/// What the lead is asked to hand the author. `served` is the server's `author_route` prompt
 /// (it already carries the goal); without it the definition's own instructions carry the task.
 /// An edit tells the author to read the file first and to pass the revision it got back.
 fn task(goal: &str, write: bool, edit: Option<&str>, served: Option<String>) -> String {
     if let Some(name) = edit {
         return format!(
-            "Change the saved workflow `{name}`: {goal}\n\nRead it first with workflow_get (name {name}) and keep the revision it returns. \
-             Make the change, check the result with workflow_validate, and save it with workflow_update, passing that revision as \
+            "Change the saved route `{name}`: {goal}\n\nRead it first with route_get (name {name}) and keep the revision it returns. \
+             Make the change, check the result with route_validate, and save it with route_update, passing that revision as \
              expected_revision. If the file changed in the meantime you get a conflict: read it again and tell the owner, do not retry \
              blindly. Leave gates out; a draft with a gate is refused."
         );
     }
-    let mut text = served.unwrap_or_else(|| format!("Draft a workflow for this goal: {goal}"));
+    let mut text = served.unwrap_or_else(|| format!("Draft a route for this goal: {goal}"));
     if write {
         text.push_str(
-            "\n\nThe owner has allowed you to save. When the draft validates, call workflow_create once (scope `project`), then \
+            "\n\nThe owner has allowed you to save. When the draft validates, call route_create once (scope `project`), then \
              say which name you wrote. Leave gates out. Each write asks the owner first and they may refuse; if they do, say so \
              and stop.",
         );
@@ -105,10 +105,10 @@ impl Author {
         Ok(client)
     }
 
-    /// The `delegate` call for the lead to make. It also says, for the next author run only,
+    /// The `assign_driver` call for the lead to make. It also says, for the next author run only,
     /// whether that run may use the write child: every command sets it, so a plain
-    /// `/workflow new` after a write one clears it.
-    pub async fn delegate(
+    /// `/route new` after a write one clears it.
+    pub async fn assign(
         &self,
         goal: &str,
         write: bool,
@@ -121,14 +121,14 @@ impl Author {
         };
         let served = match &client {
             Some(c) => c
-                .prompt("author_workflow", json!({"goal": goal}))
+                .prompt("author_route", json!({"goal": goal}))
                 .await
                 .ok(),
             None => None,
         };
         self.launcher.author_write.store(write, Ordering::SeqCst);
         Ok(
-            json!({"agent": "workflow-author", "prompt": task(goal, write, edit, served), "background": false}),
+            json!({"driver": "route-author", "prompt": task(goal, write, edit, served), "background": false}),
         )
     }
 }
@@ -161,12 +161,12 @@ mod tests {
     #[test]
     fn edit_reads_then_updates_with_the_revision() {
         let t = task(
-            "add a test step",
+            "add a test stop",
             true,
             Some("review"),
             Some("the server's prompt".into()),
         );
-        assert!(t.contains("workflow_get (name review)"), "{t}");
+        assert!(t.contains("route_get (name review)"), "{t}");
         assert!(t.contains("expected_revision"), "{t}");
         assert!(t.contains("conflict"), "{t}");
         // The edit's own instructions are the task, not the draft-from-scratch prompt.
@@ -179,11 +179,11 @@ mod tests {
         assert_eq!(read, "SERVED");
         assert_eq!(
             task("review a PR", false, None, None),
-            "Draft a workflow for this goal: review a PR"
+            "Draft a route for this goal: review a PR"
         );
         let write = task("review a PR", true, None, Some("SERVED".into()));
         assert!(
-            write.starts_with("SERVED") && write.contains("workflow_create once"),
+            write.starts_with("SERVED") && write.contains("route_create once"),
             "{write}"
         );
     }

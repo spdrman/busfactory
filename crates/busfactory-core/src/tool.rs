@@ -6,8 +6,8 @@ use busfactory_provider::ToolSpec;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::PermissionMode;
-use crate::ids::RunId;
+use crate::driver::PermissionMode;
+use crate::ids::ShiftId;
 use crate::msg::Msg;
 use crate::run::Progress;
 
@@ -34,17 +34,17 @@ impl Default for ToolLimits {
 }
 
 pub struct ToolCx {
-    pub run: RunId,
+    pub shift: ShiftId,
     pub cwd: PathBuf,
     pub cancel: CancellationToken,
     pub limits: ToolLimits,
     pub tx: mpsc::Sender<Msg>,
-    /// The run's memory directory, when its definition has `memory` (01 section 8.3); what the
+    /// The shift's memory directory, when its definition has `memory` (01 section 8.3); what the
     /// `memory_*` tools are rooted at.
     pub memory: Option<PathBuf>,
 }
 
-/// A file a run marked as one of its outputs (`report_artifact`).
+/// A file a shift marked as one of its outputs (`report_artifact`).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Artifact {
     pub name: String,
@@ -53,11 +53,11 @@ pub struct Artifact {
     pub path: PathBuf,
 }
 
-/// Something a tool wants the run loop to do, because only the loop owns the mailbox and the
+/// Something a tool wants the shift loop to do, because only the loop owns the mailbox and the
 /// effective permission mode.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Signal {
-    /// Park the run in `WaitingUser` and use the next user message as the tool result.
+    /// Park the shift in `WaitingUser` and use the next user message as the tool result.
     AskUser {
         question: String,
         choices: Vec<String>,

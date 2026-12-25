@@ -16,19 +16,19 @@ Work that was in scope for an issue once and got cut to fit. Nothing here has an
 
 ## Attach phase 2 leftovers (#346)
 
-I did `runtime = "attached"` in #353, and `step_ack`, tool-call correlation and a cooperative interrupt in #346. These three are left...
+I did `runtime = "attached"` in #353, and `stop_ack`, tool-call correlation and a cooperative interrupt in #346. These three are left...
 
-* **Channels as a push transport.** `--dangerously-load-development-channels` would let busfactory push a step or an interrupt into a Claude Code session instead of waiting for it to pull. Not built, and not checked against a live client. Until it is, an interrupt reaches the agent only on its next `step_ack`, `step_tool_call` or `next_step`.
-* **Codex push.** Whether a second client can attach to the thread the terminal shows, to start, steer and interrupt through the app-server, is unanswered. It needs a live Codex install and a session of the owner's, so it is an owner step.
+* **Channels as a push transport.** `--dangerously-load-development-channels` would let busfactory push a stop or an interrupt into a Claude Code session instead of waiting for it to pull. Not built, and not checked against a live client. Until it is, an interrupt reaches the driver only on its next `stop_ack`, `stop_tool_call` or `next_stop`.
+* **Codex push.** Whether a second client can attach to the thread the terminal shows, to start, steer and interrupt through the app-server, is unanswered. It needs a live Codex install and a session of the owner's, so it is an owner stop.
 * **A non-letter chord to accept an attach.** The typed `/attach accept <code>` stays. A chord only matters if the owner wants it instead of the code, and nobody asked for it yet.
 
-Also unverified here: the live behaviour of `step_ack` and `step_tool_call` against Claude Code. The tests use fixtures; a PostToolUse hook that calls `step_tool_call` is not shipped.
+Also unverified here: the live behaviour of `stop_ack` and `stop_tool_call` against Claude Code. The tests use fixtures; a PostToolUse hook that calls `stop_tool_call` is not shipped.
 
 Smaller leftovers from the #385 review, none of them a bug...
 
 * The 10,000 reported-call cap has no test of its own (the 100-name cap does).
 * Bidi and zero-width characters in a reported name rely on the shared `clean()`, which is tested elsewhere, not on a test of `tool_call`.
-* A workflow cancel of a step the session already pulled queues the same interrupt as the keyboard, through the same function, but only the keyboard path has a test that pulls first.
+* A route cancel of a stop the session already pulled queues the same interrupt as the keyboard, through the same function, but only the keyboard path has a test that pulls first.
 
 # Deferred scope
 
@@ -68,55 +68,55 @@ section per issue.
 
 ## #288 A2.3 Jev policy engine, deterministic DAG scheduler and approval gates
 
-I landed the scheduler as a pure state machine (`workflow::sched`), the approval gates on it and the
+I landed the scheduler as a pure state machine (`route::sched`), the approval gates on it and the
 dry run. These parts are not in it:
 
-- **No run path uses the scheduler yet.** `busfactory workflow run`, the `workflow` tool and the TUI still
-  walk the chain runner (`workflow::execute`). Wiring one host onto `Scheduler::advance` / `report` is the
-  next step, and the "the scheduler (#288) runs it" refusals stay until a host exists.
-- **The chain runner's OpenRouter-account steps.** A `busfactory` step whose account (or per-account
+- **No run path uses the scheduler yet.** `busfactory route run`, the `route` tool and the TUI still
+  walk the chain runner (`route::execute`). Wiring one host onto `RouteScheduler::advance` / `report` is the
+  next stop, and the "the scheduler (#288) runs it" refusals stay until a host exists.
+- **The chain runner's OpenRouter-account stops.** A `busfactory` stop whose account (or per-account
   fallback) is OpenRouter's runs on the chain runner without asking Jev, because the chain runner
   delegates with `account: None` and the account is picked in the launcher, which does not know the
-  run is a workflow step. Threading that through `Command::Delegate` touches about 24 call sites, so it
+  run is a route stop. Threading that through `Command::Delegate` touches about 24 call sites, so it
   goes with the host wiring above. The scheduler path does check it (`set_account` re-runs Jev and
   returns `Stop`).
-- **A person answering in the TUI and CLI.** `Scheduler::approve` and `deny` need a name and log it,
-  but nothing prompts for them yet; the live handoff fixture's consent is still an environment
+- **A person answering in the TUI and CLI.** `RouteScheduler::approve` and `deny` need a name and log it,
+  but nothing prompts for them yet; the live driver handoff fixture's consent is still an environment
   variable. This comes with the host wiring too.
 - **Linux unattended runs** wait for the subreaper helper (#352, PR #370). The scheduler starts
   nothing itself, so it has no code that depends on it.
 - **The #104 MCP caps** (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`) are not inputs to
-  `max_agent_runs` / `max_parallel` yet.
+  `max_driver_shifts` / `max_parallel` yet.
 - **Cost and latency preference** (spec 5.2 rule 6): nothing has evidence-backed numbers, so there is
   no ranking rather than a made-up one.
 
 ## #289 A2.4 Durable busfactory state, checkpoints, attempts and crash reconciliation
 
-I landed durable journaled transitions, `requires_reconciliation`, a new attempt id per retry with the old trace kept read-only, and the persisted handoff spent set (`workflow::durable`, D-289). These parts are not in it:
+I landed durable journaled transitions, `requires_reconciliation`, a new attempt id per retry with the old trace kept read-only, and the persisted driver handoff spent set (`route::durable`, D-289). These parts are not in it:
 
-- **No host uses `Run` yet.** Like the scheduler (#288), nothing in `busfactory workflow run`, the TUI or the MCP tool drives it, and nothing chooses where `<root>` lives. That comes with the host wiring.
-- **Queue position and checkpoint references.** There is no queue across runs to have a position in yet, and no step writes a checkpoint the journal could point to.
+- **No host uses `Run` yet.** Like the scheduler (#288), nothing in `busfactory route run`, the TUI or the MCP tool drives it, and nothing chooses where `<root>` lives. That comes with the host wiring.
+- **Queue position and checkpoint references.** There is no queue across runs to have a position in yet, and no stop writes a checkpoint the journal could point to.
 - **Recorded-trace replay across attempts, `rerun --isolated`, and the manifest and environment-difference reports.** `trace` reads any attempt's records, but there is no command, no rendering and no environment manifest to diff. The command spelling question (`busfactory rerun` or `busfactory runs rerun`) stays open with it.
-- **Vendor-session resume capability gates.** A vendor step is never resumed: it starts over in a new session after a yes. A documented resume API per vendor, and how `/resume` (#124) maps onto `vendor_resume`, are not done.
+- **Vendor-session resume capability gates.** A vendor stop is never resumed: it starts over in a new session after a yes. A documented resume API per vendor, and how `/resume` (#124) maps onto `vendor_resume`, are not done.
 - **Detecting live or orphaned CLI processes.** The run lock tells a live busfactory from a dead one; a child process that outlived its busfactory is not looked for.
 - **Causl.** Spec 7.4 asks for its event persistence and snapshot durability to be validated before crash recovery depends on it; nobody has, so the journal is plain JSONL.
 - **Crash-safety edges the review found.** The new run directory's entry in `<root>` is not synced after it is created, so a power cut right after `create` could lose the whole run. `retry` returns an error if making the old journal read-only fails, although by then the run already is the new attempt. `open` does not check a retry's `previous` id or carried spent set against the earlier attempt's journal. And the failed-write cut-back (the `broken` latch) and the skip of an empty attempt in `open` have no tests, since both need fault injection.
-- **Upgrades.** A new Jev policy revision makes `Scheduler::new` refuse the pinned plan, so a run that was in flight across an upgrade cannot be reopened. It fails closed; carrying such a run over (or finishing it on the old revision) is not designed.
+- **Upgrades.** A new Jev policy revision makes `RouteScheduler::new` refuse the pinned plan, so a run that was in flight across an upgrade cannot be reopened. It fails closed; carrying such a run over (or finishing it on the old revision) is not designed.
 - **Tamper resistance against someone who can write the run directory.** The hash chain catches an edit that changes a decision on replay, but someone with write access can rewrite the whole journal consistently. An HMAC keyed from the keychain would close that, same as the D-360 note.
 
-## #290 A2.5 Git worktree attempts, artifacts, code review and fleet UX
+## #290 A2.5 Git worktree attempts, parcels, code review and fleet UX
 
 I cut this to the library layer in `busfactory_core::worktree`: a worktree per write attempt with its base commit pinned under `refs/busfactory/base/<id>`, one repository lock around every change to the repository, cleanup that keeps uncommitted work, and `review` / `approve` / `reject` with no automatic merge. These parts are not in it:
 
 - **No host calls approve or reject yet.** There is no `busfactory attempts` command, TUI screen or MCP tool, so an operator cannot reach `review`, `approve` or `reject` from the product. That needs a decision on where the prompt lives, and it comes with the scheduler host wiring in #288's deferred list.
 - **The fleet view is `/runs` as it is (#284).** It does not list worktree attempts, and the issue's "pause" is not built: no documented CLI control capability pauses a run, so there is nothing honest to call. Stop and inspect are the ones `/runs` and `busfactory runs` already have; routing the fleet's stop through #274's `session_cancel` stays open.
-- **Test reports and artifact hashes beyond the patch.** `review` hashes the patch (SHA-256). Running the project's tests in the attempt, storing their report, hashing other artifacts, and writing the task-run association and git status before and after into the run manifest (spec 4.3) are not done.
+- **Test reports and parcel hashes beyond the patch.** `review` hashes the patch (SHA-256). Running the project's tests in the attempt, storing their report, hashing other parcels, and writing the task-run association and git status before and after into the run manifest (spec 4.3) are not done.
 - **Resuming a path is not exclusive.** `create` on a worktree that is already there hands it back, so two runs given the same run id share one tree. Distinct run ids never do. A claim on the attempt (a lock file that dies with its process) would close this.
 - **A second `approve` after a conflict.** The conflict is aborted and the attempt kept on `busfactory/<id>`, but calling `approve` again fails on the existing branch. Resolving the conflict, by rebasing the attempt or merging by hand, is the operator's job for now.
 - **Ignored files** in a rejected or approved attempt are not captured in its patch, and `reject` removes them with the checkout.
 - **Windows** is untested: paths and the lock use `fs4`, but I only ran the tests on Linux.
 - **Two small things in `create`** (from review): the parent directory is made before the "inside the repository" check, so a refused path can leave an empty directory behind, and `git worktree prune` there clears every stale registration of the repository, not only this attempt's.
-- **A swapped `.git` file in the attempt's checkout.** The attempt's tree is the agent's, so it can replace the `.git` file (the `gitdir:` pointer) with one pointing elsewhere before `review` or `approve` run git inside it. Checking that the pointer still names this repository's `worktrees/<id>` directory before every call is the follow-up.
+- **A swapped `.git` file in the attempt's checkout.** The attempt's tree is the driver's, so it can replace the `.git` file (the `gitdir:` pointer) with one pointing elsewhere before `review` or `approve` run git inside it. Checking that the pointer still names this repository's `worktrees/<id>` directory before every call is the follow-up.
 
 ## #368 Protected-path rule misses /private/var on macOS
 
@@ -194,17 +194,17 @@ I built the library part in `busfactory-trace` (`eval`, `experiment`, `suggest`)
 - **`busfactory eval run <suite> --variants A,B` and `busfactory runs compare`.** There is no CLI yet. The functions take recorded runs and the outcomes of the deterministic commands, so nothing drives a provider or runs a test command from them. A runner that launches the variants, runs each case's commands in its fixture checkout and records the outcomes is the next piece.
 - **Real timed A/B runs.** The ten cases in `fixtures/eval-293/suite.json` are a schema fixture and the traces in the tests are synthetic, so no number in this PR describes a real provider. Timed runs belong on Mercury through `bench-queue.sh`, once the runner exists.
 - **Reusing the A1.5 corpus (#285).** The ten cases are new; mapping the reference corpus onto the schema is not done.
-- **Suggestions that need events nothing emits yet.** Routing inefficiency, unnecessary model-based routing, overqualified model assignment, unsuitable capability selection and excess approval waiting. `RouteDecided` has no producer, the trace carries a model name only on the lead, and approval requests and resolutions have no shared key to pair on. Not guessed at.
-- **Searches are counted, not compared.** The trace holds no tool input, so "repeated search" is three or more search-tool calls by one agent, labelled a heuristic.
+- **Suggestions that need events nothing emits yet.** Routing inefficiency, unnecessary model-based routing, overqualified model assignment, unsuitable capability selection and excess approval waiting. `ConnectionDecided` has no producer, the trace carries a model name only on the lead, and approval requests and resolutions have no shared key to pair on. Not guessed at.
+- **Searches are counted, not compared.** The trace holds no tool input, so "repeated search" is three or more search-tool calls by one driver, labelled a heuristic.
 - **Human review intake.** The `Human` assessor and its scores are in the schema and the result; there is no screen or command to enter a score.
-- **Per-agent evals (#392, H1.5).** Not built here. A case already takes an optional `agent`, which is read, written and evaluated like any case, so a per-agent suite should not need a new schema version. Whether per-agent cases need more than that field is #392's call.
+- **Per-driver evals (#392, H1.5).** Not built here. A case already takes an optional `agent`, which is read, written and evaluated like any case, so a per-driver suite should not need a new schema version. Whether per-driver cases need more than that field is #392's call.
 - **Langfuse score export.** Linking scores and comparisons to the OTLP revisions of #292 is not done.
 - **Side effects are checked by tool name only.** `evaluate` adds an `allowed_side_effects` check: a Bash, Edit, Write, WebFetch, WebSearch or other call that is not read-only and not named in the case's list fails the case, and a call the supervisor denied is ignored unless the same id also completed. The trace holds no tool input, so a path in the list is not checked, and a call with no tool name makes the check NotRun. A runner that confines the fixture checkout still has to enforce paths.
 - **Privacy is recorded, not enforced.** The result carries the case's `privacy` policy, and it holds only names, counts, ids and metrics. Nothing stores or shows a payload from an eval yet, so nothing gates on it; whatever does later has to read it first.
 - **Active runtime and account context.** The wall time is first to last event of the trace, there is no active-runtime metric (time spent waiting on approvals or a provider is not separated). `RunContext` has no account entitlement or limits, so a run throttled by its plan looks the same as a slow one.
 - **Fixture repositories.** The ten repository paths under `fixtures/eval-293/repos/` do not exist in the tree (the suite is a schema fixture). A runner has to confine `fixture.repository` to the checkout root and refuse a `commit` that starts with a dash.
 - **Denied approvals.** `permission_denials` counts `tool_failed` with reason `permission_denied`; a denied `approval_resolved` is not counted yet.
-- **Rendering suggestions.** A suggestion's text carries agent ids and tool names straight from the trace, so a TUI or markdown renderer has to escape control characters and markup.
+- **Rendering suggestions.** A suggestion's text carries driver ids and tool names straight from the trace, so a TUI or markdown renderer has to escape control characters and markup.
 - **Run-to-run variability.** `repetitions` is in the plan and the median and p95 appear only with 3 and 20 samples. There is no confidence interval, and no pass-rate interval.
 
 ## A3.2 OpenTelemetry export (#292)
@@ -219,23 +219,23 @@ Cut from the reduced scope, still wanted:
 - A bounded queue between the run and the exporter. Each export is one thread (the caller writes the `thread::spawn`), so a slow collector under many exports would pile threads up; a bounded queue with drop-on-full belongs with the config wiring.
 - Model and version labels on the resource (spec 7.2). Only the provider extension is exported today.
 
-## H1.5 per-agent track record (#392)
+## H1.5 per-driver track record (#392)
 
-- **Evals result type.** PR #398 (branch `feat/293-evals`, #293 / A3.3) is open now and has `EvaluationResult` in `crates/busfactory-trace/src/eval.rs`, but I wrote the `agent eval` scorecard before it and did not merge the two: the scorecard is its own minimal JSON (`scorecard_version` as a string, `agent`, `summary`, `cases[]` with `result`, `reason` and the two exit codes) and `EvaluationResult` is one row per case with `result_version` as a `u32`, a verdict (pass, fail, incomplete), checks and a run context. They should converge later: each case row becomes an `EvaluationResult` with `done_when` as a deterministic check, and the scorecard keeps only the summary, with the version types lined up. It is a different crate and a separate command, so it is a follow-up once #398 lands.
-- **Cases only judge by exit codes.** A case passes when the run exits 0 and its `done_when` exits 0. Output matching, scoring and cost or turn budgets per case are not there. Cases run in the project directory, not a scratch copy, so a case whose agent writes files leaves them there.
-- **Learning extraction uses the lead's model** for workers too, one call per finished worker run (at most four a session). A per-agent extraction model is not wired.
-- **Roster suffix is read once at session start.** An agent reload (`reload_on_change`, TUI) rebuilds the roster without it until the next session.
-- **`agent stats` reads the session index**, so runs of a session that was killed before it ended are not counted until `busfactory session list --rebuild` or the next start rebuilds the index.
+- **Evals result type.** PR #398 (branch `feat/293-evals`, #293 / A3.3) is open now and has `EvaluationResult` in `crates/busfactory-trace/src/eval.rs`, but I wrote the `driver eval` scorecard before it and did not merge the two: the scorecard is its own minimal JSON (`scorecard_version` as a string, `agent`, `summary`, `cases[]` with `result`, `reason` and the two exit codes) and `EvaluationResult` is one row per case with `result_version` as a `u32`, a verdict (pass, fail, incomplete), checks and a run context. They should converge later: each case row becomes an `EvaluationResult` with `done_when` as a deterministic check, and the scorecard keeps only the summary, with the version types lined up. It is a different crate and a separate command, so it is a follow-up once #398 lands.
+- **Cases only judge by exit codes.** A case passes when the run exits 0 and its `done_when` exits 0. Output matching, scoring and cost or turn budgets per case are not there. Cases run in the project directory, not a scratch copy, so a case whose driver writes files leaves them there.
+- **Learning extraction uses the lead's model** for workers too, one call per finished worker run (at most four a session). A per-driver extraction model is not wired.
+- **Roster suffix is read once at session start.** A driver reload (`reload_on_change`, TUI) rebuilds the roster without it until the next session.
+- **`driver stats` reads the session index**, so runs of a session that was killed before it ended are not counted until `busfactory session list --rebuild` or the next start rebuilds the index.
 
-## A3.4 Visual workflow comparison, causal inspector and reproducibility UX (#294)
+## A3.4 Visual route comparison, causal inspector and reproducibility UX (#294)
 
 I built the library and CLI/TUI side that exists without the desktop UI: `busfactory_trace::compare` (two runs side by side), `busfactory_trace::causal` (the typed inspector and the reproducibility report), `busfactory runs compare`, `busfactory runs repro`, `runs inspect --node --json` and `/runs compare` and `/runs repro`. These parts of the issue are not in it:
 
 - **The graphical client.** Click-through causal evidence, trace-gap overlays, a planned-versus-actual graph overlay and the comparison view are desktop work (EPIC B Phase 2), which waits on the #303 conditions. The typed `InspectorView` and `Comparison` are the view models it would read; both serialise to JSON.
 - **Planned versus actual graph comparison.** The comparison does not diff a run's `plan.json` against its execution graph, and says nothing about the critical path or retry paths. `inspect` already prints the plan next to what ran; a structured diff is not built.
-- **Jev reason codes.** The comparison shows the fields of `route_decided` events as recorded (strings and numbers, cleaned). The trace has no documented reason-code field, so nothing is explained or ranked, and a run with no `route_decided` event shows a gap.
+- **Jev reason codes.** The comparison shows the fields of `connection_decided` events as recorded (strings and numbers, cleaned). The trace has no documented reason-code field, so nothing is explained or ranked, and a run with no `connection_decided` event shows a gap.
 - **Shareable redacted run bundles.** There is no bundle format (manifest, events, artifacts, diffs) and no exporter. What a bundle contains is an open question on the issue. Whether to reuse the `.busfactory` container of #271 is undecided.
-- **Git and worktree diff.** No trace records a revision or a diff, so the comparison shows the revision only when an evaluation result is handed in and always shows the diff as a gap. Recording a revision at attempt start and a diff artifact at the end needs the scheduler (#288, #289).
+- **Git and worktree diff.** No trace records a revision or a diff, so the comparison shows the revision only when an evaluation result is handed in and always shows the diff as a gap. Recording a revision at attempt start and a diff parcel at the end needs the scheduler (#288, #289).
 - **Artifact and diff contents.** Linked artifacts are listed by position, name and payload reference. Their contents are not compared.
 - **`rerun`.** Still refused (#288, #289). `runs repro` says what a rerun would need and what the trace lacks. It does not check anything on this machine against it.
 - **Evaluation results in the TUI.** `/runs compare` cannot take result files, so it shows quality as a gap. Only the CLI takes `--result-a` and `--result-b`.
@@ -260,18 +260,18 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
 
-## #427 Scheduler, journal and extension host on `workflow run`
+## #427 Scheduler, journal and extension host on `route run`
 
-I wired `workflow run` onto the scheduler. These parts are not in it...
+I wired `route run` onto the scheduler. These parts are not in it...
 
-* **One step at a time.** `max_parallel` is accepted and not used.
-* **A declared retry that asks first** (`on_fail = "retry:N:ask"`), for a chain whose author wants a yes before a step with side effects runs again. Today the opt-in is `[approvals]`, which is asked on every re-run.
-* **`openrouter` runtime and isolation on vendor steps** have no host, so such a file starts nothing.
-* **Approval inside a session or the TUI.** Only the command line answers one. `Scheduler::deny` has no command either.
-* **MCP `workflow_run`** still refuses what the chain runner could not run.
+* **One stop at a time.** `max_parallel` is accepted and not used.
+* **A declared retry that asks first** (`on_fail = "retry:N:ask"`), for a chain whose author wants a yes before a stop with side effects runs again. Today the opt-in is `[approvals]`, which is asked on every re-run.
+* **`openrouter` runtime and isolation on vendor stops** have no host, so such a file starts nothing.
+* **Approval inside a session or the TUI.** Only the command line answers one. `RouteScheduler::deny` has no command either.
+* **MCP `route_run`** still refuses what the chain runner could not run.
 * **`max_wall_seconds` counts one process.** A resumed run starts the clock again.
 * **A cancelled or failed run is not retried from the command line** (`durable::Run::retry` has no caller).
-* **An account fallback during a busfactory step** can move it to another provider after consent was decided.
+* **An account fallback during a busfactory stop** can move it to another provider after consent was decided.
 * **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.
 
 ## #311 trace timeline and inspector
@@ -293,14 +293,14 @@ I wired the bridge into the desktop host and built the live graph. Left for late
 - **The revisit trigger on real hardware.** The numbers I have are from Xvfb with software rendering, which can't pass or fail the gate.
 - **The virtualised timeline** is #311. The Trace workspace shows the newest 500 events.
 - **Listing runs** (`list_runs`) still reads every recorded run in full on each call.
-- **Agents past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
+- **Drivers past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
 
 ## #312 runtime controls and provider UI
 
 I built the Providers workspace and the start, resume, approve and cancel commands. Left for later...
 
 - **Cancel only reaches runs this app started.** There is no command that cancels another process's run, so the button says so.
-- **No deny and no retry.** The command line has neither, so a held step stays held and a failed run is started again.
+- **No deny and no retry.** The command line has neither, so a held stop stays held and a failed run is started again.
 - **No worktree review.** Kept worktrees are listed. Nothing in the product calls `worktree::approve` or `reject` yet, so the app doesn't either.
 - **No sign-in state.** The manifest records who owns sign-in and the command that checks it. The app shows those and doesn't run them.
 - **Policies are read only.** The routing policy is code, and `extension-policy.toml` is edited by hand.
@@ -309,13 +309,13 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 - **A run outlives the app.** Closing the window doesn't stop it, and the next start can't cancel it.
 - **Real vendor CLIs and a live run from the window** were not tried. The tests use a stand-in `busfactory`.
 
-## B2.1 workflow designer (#309)
+## B2.1 route designer (#309)
 
-- Subagent definitions (agent files) are picked in the designer, not written by it.
-- Provider capability checks are the compiler's (a step's `requires` against its agent's tools, and each runtime's status). The negotiated per extension vector comes with the runtime controls (#312).
+- Subagent definitions (driver files) are picked in the designer, not written by it.
+- Provider capability checks are the compiler's (a stop's `requires` against its driver's tools, and each runtime's status). The negotiated per extension vector comes with the runtime controls (#312).
 - Picking a project directory from inside the app: for now it is where the app was started.
-- Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
-- A step's `model` reaches `busfactory` steps on the scheduler host (#288). A vendor CLI step still takes its agent's model, and only Claude Code's aliases are passed on.
+- Import never replaces a file and never trusts gates; `busfactory route install --force --allow gates` does that.
+- A stop's `model` reaches `busfactory` stops on the scheduler host (#288). A vendor CLI stop still takes its driver's model, and only Claude Code's aliases are passed on.
 
 ## B2.5 desktop usability and integration tests (#313)
 
@@ -335,29 +335,29 @@ The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those
 - **Desktop in the release workflow.** Packages are built and attached by hand.
 - **A real icon.** The only one is the 64 pixel placeholder.
 - **Native confirmation outside the page** (rest of D6): starting and approving runs, a save that drops
-  `[approvals]` or adds capabilities, importing agents, and `artifact_open` with a page-sent `confirmed`.
+  `[approvals]` or adds capabilities, importing drivers, and `artifact_open` with a page-sent `confirmed`.
   The designer already writes no gate, so what is left gives a script no command of its own.
 - **`freezePrototype`** (D5) stays off until dockview and the graph are checked with it.
 - **Paths in a failed run's last stderr line** (D7) outside the stripped directories can still show.
 - **No limit on `provider_probe`** (D8) running at once.
 - **`open`/`xdg-open` from `PATH`** (D9) without the directory check, and a file can change between the
   check and the open.
-- **A linked `.busfactory/workflows` or `exports` directory** (D10) is followed on save. Not tested.
+- **A linked `.busfactory/routes` or `exports` directory** (D10) is followed on save. Not tested.
 
 ## #314 recorded replay and comparison
 
-* **Writing `run-manifest.json` beside a trace.** Replay and Compare read it from the run directory, but nothing writes it there yet, so their provenance rows say "missing". The workflow host (#427) is where a run starts and should write it.
+* **Writing `run-manifest.json` beside a trace.** Replay and Compare read it from the run directory, but nothing writes it there yet, so their provenance rows say "missing". The route host (#427) is where a run starts and should write it.
 * **Rerunning from the app.** There is no rerun command; `--rerun-of` only records one in the manifest.
 * **Evaluation results** are not picked up by the desktop comparison, so its evaluation row is "missing" for every run.
 * **Inspector, timeline and waterfall at a cursor.** Replay shows the graph and the last 100 events at the cursor; the other views follow the live run only.
-* **Graphs past 500 agents** show the first 500 at a cursor.
+* **Graphs past 500 drivers** show the first 500 at a cursor.
 * **Large runs.** Seek time and snapshot memory at 100k events are not measured, and a comparison reads both traces from disk each time.
 
 ## Desktop diagnostics (#315)
 
-- **Generated workflow diffs.** A #293 suggestion is a sentence, and a trace can't be tied to the workflow file that made it (nothing writes the run manifest next to a trace yet, #427). So I show what to try and let the person change a copy themselves; nothing proposes or applies a diff.
-- **Running the candidate.** The desktop can't start a run, so the evaluator compares two runs that are already recorded. It needs the workflow host (#427) to run a copy itself.
-- **Weak agent assignment and approval waiting.** They need events nothing emits yet, same as under #293.
+- **Generated route diffs.** A #293 suggestion is a sentence, and a trace can't be tied to the route file that made it (nothing writes the run manifest next to a trace yet, #427). So I show what to try and let the person change a copy themselves; nothing proposes or applies a diff.
+- **Running the candidate.** The desktop can't start a run, so the evaluator compares two runs that are already recorded. It needs the route host (#427) to run a copy itself.
+- **Weak driver assignment and approval waiting.** They need events nothing emits yet, same as under #293.
 - **Writing `evaluation.json`.** I read an `EvaluationResult` from the run's directory, but no command writes one there yet.
 - **Policy evaluation (Jev).** Policy invariant checks count as failed checks in the comparison. I don't show them one by one.
 
@@ -405,32 +405,32 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 
 ## #417 logs, results and artifacts
 
-* **No pool-wide disk quota.** Limits are per job; the total is bounded only by retention.
-* **Retention is by age only**, and job records are never deleted.
+* **No fleet-wide disk quota.** Limits are per passenger; the total is bounded only by retention.
+* **Retention is by age only**, and passenger records are never deleted.
 * **A runner that loses the coordinator stops sending output for good.** The log is marked truncated; the rest is only in the engine until the service goes.
 * **Artifacts are not resumable**: a broken upload starts again from the first byte.
 * **A secret that can't be deleted** is retried when its attempt expires, and not after that.
 
-## #423 agent routing and deployment docs
+## #423 driver routing and deployment docs
 
 * **Pipes and chains are refused**, not routed.
 * **Wrappers aren't seen through** (`env`, `sh -c`, full paths, scripts). See docs/depot/ROUTING.md.
-* **Hooks, workflow checks and vendor CLIs** aren't routed.
-* **No per-route queue timeout, environment or artifacts.** They come from the depot config only.
-* **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real pool.
-* **Lab only:** two nodes in the approved dind lab on MARS, physical hosts not tried.
+* **Hooks, route checks and vendor CLIs** aren't routed.
+* **No per-route queue timeout, environment or parcels.** They come from the depot config only.
+* **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real fleet.
+* **Lab only:** two buses in the approved dind lab on MARS, physical hosts not tried.
 * **"Stop unconfirmed" is remembered in the coordinator process** (a worker that was not ready when the removal was asked for). After a restart the task record is the only evidence left.
 
 ## #424 depot final acceptance
 
 Exceptions to the acceptance criteria. No follow-up issues for them; the full list with what was checked is in docs/depot/ACCEPTANCE.md.
 
-* **Lab only.** Two nodes in the approved dind lab on MARS; physical hosts not tried (owner's answer, 2026-12-08).
+* **Lab only.** Two buses in the approved dind lab on MARS; physical hosts not tried (owner's answer, 2026-12-08).
 * **Recovery across CLI, MCP and screen:** after a killed coordinator only the CLI was checked on the lab. The screen's reconnect is covered by tests, the MCP server across a restart is not checked.
 * **No live agent client** against `busfactory mcp --depot`; a scripted stdio client only (owner's answer: fixtures, live checks listed).
 * **One engine.** Docker Engine 29.10.1 on x86_64. Not arm64 workers.
-* **§6.1 on a real pool:** LAN latency, real placement and recovery times, bounded memory during log handling and downloads, and client responsiveness under load are not measured.
-* **Snapshot uploads have no whole-upload deadline**, only the idle one. They need a user token, unlike a job's artifact uploads, and `limits.max_concurrent_staging` bounds them.
+* **§6.1 on a real fleet:** LAN latency, real placement and recovery times, bounded memory during log handling and downloads, and client responsiveness under load are not measured.
+* **Snapshot uploads have no whole-upload deadline**, only the idle one. They need a user token, unlike a passenger's parcel uploads, and `limits.max_concurrent_staging` bounds them.
 * **crates/busfactory-graph-causl/Cargo.lock** was bumped by hand (serde_json, pin-project-lite): its causl source is private and a container can't resolve it.
 
 ## #318 release gate
@@ -438,6 +438,6 @@ Exceptions to the acceptance criteria. No follow-up issues for them; the full li
 Exceptions to #318's acceptance criteria. No follow-up issues; the live list and the next EPIC proposals are in the release decision record in `docs/DECISIONS.md`.
 
 * **macOS:** nothing in this work ran on a Mac. The VERIFY-MACOS check was waived on 2026-12-08 and not run, so nothing about the desktop app on macOS is verified: it has never been built or opened there.
-* **Real-world workflows** ran on stand-ins. No real provider, no usability evidence from people.
+* **Real-world routes** ran on stand-ins. No real provider, no usability evidence from people.
 * **Full end-to-end and regression run:** not part of this pull request. It runs once on the main tip before the cut.
 * **Release readiness** is not approved yet: see the open boxes in the record.

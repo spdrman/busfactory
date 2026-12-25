@@ -1,5 +1,5 @@
-//! `busfactory://` resources (#100): an allow-list of four things and nothing else. The workflow
-//! files and the agent list the read tools already show, and the workflow schema compiled in.
+//! `busfactory://` resources (#100): an allow-list of four things and nothing else. The route
+//! files and the driver list the read tools already show, and the route schema compiled in.
 //! No path, session, config, account or log is reachable from here.
 
 use rmcp::model::{Resource, ResourceTemplate};
@@ -8,29 +8,29 @@ use serde_json::Value;
 
 use crate::Server;
 
-const SCHEMA: &str = include_str!("../schemas/workflow/v1.json");
+const SCHEMA: &str = include_str!("../schemas/route/v1.json");
 
 /// The static resources, in a fixed order.
 pub fn list() -> Vec<Resource> {
     vec![
-        Resource::new("busfactory://workflows", "workflows")
+        Resource::new("busfactory://routes", "routes")
             .with_description(
-                "The workflow_list result: every workflow of this project and of the user.",
+                "The route_list result: every route of this project and of the user.",
             )
             .with_mime_type("application/json"),
-        Resource::new("busfactory://schema/workflow", "workflow-schema")
-            .with_description("The JSON Schema (v1) of a workflow file.")
+        Resource::new("busfactory://schema/route", "route-schema")
+            .with_description("The JSON Schema (v1) of a route file.")
             .with_mime_type("application/schema+json"),
-        Resource::new("busfactory://agents", "agents")
-            .with_description("The agent_list result: the agents a workflow step can name.")
+        Resource::new("busfactory://drivers", "drivers")
+            .with_description("The driver_list result: the drivers a route stop can name.")
             .with_mime_type("application/json"),
     ]
 }
 
 pub fn templates() -> Vec<ResourceTemplate> {
     vec![
-        ResourceTemplate::new("busfactory://workflows/{scope}/{name}", "workflow-file")
-            .with_description("One workflow file as TOML. The scope is `project` or `user`.")
+        ResourceTemplate::new("busfactory://routes/{scope}/{name}", "route-file")
+            .with_description("One route file as TOML. The scope is `project` or `user`.")
             .with_mime_type("application/toml"),
     ]
 }
@@ -39,7 +39,7 @@ pub fn templates() -> Vec<ResourceTemplate> {
 pub fn run_templates() -> Vec<ResourceTemplate> {
     vec![
         ResourceTemplate::new("busfactory://runs/{run}", "run-status")
-            .with_description("The run_status body of a run this server started, without the tail.")
+            .with_description("The execution_status body of a run this server started, without the tail.")
             .with_mime_type("application/json"),
         ResourceTemplate::new("busfactory://runs/{run}/log", "run-log")
             .with_description("The redacted output of a run this server started, wrapped as data and cut at the result cap.")
@@ -49,7 +49,7 @@ pub fn run_templates() -> Vec<ResourceTemplate> {
 
 impl Server {
     /// The mime type and text of `uri`. Anything outside the allow-list, a name that is not a
-    /// plain workflow name, and a workflow that does not exist are all `-32602`.
+    /// plain route name, and a route that does not exist are all `-32602`.
     pub fn read_resource_text(&self, uri: &str) -> Result<(&'static str, String), ErrorData> {
         let unknown = || ErrorData::invalid_params("unknown resource", None);
         let path = uri.strip_prefix("busfactory://").ok_or_else(unknown)?;
@@ -58,10 +58,10 @@ impl Server {
             Ok(("application/json", v.to_string()))
         };
         match path.split('/').collect::<Vec<_>>().as_slice() {
-            ["workflows"] => json(self.list_workflows()),
-            ["agents"] => json(serde_json::json!({ "agents": self.agent_rows() })),
-            ["schema", "workflow"] => Ok(("application/schema+json", SCHEMA.to_owned())),
-            ["workflows", scope, name] => match self.workflow_file(name, Some(scope))? {
+            ["routes"] => json(self.list_routes()),
+            ["drivers"] => json(serde_json::json!({ "drivers": self.driver_rows() })),
+            ["schema", "route"] => Ok(("application/schema+json", SCHEMA.to_owned())),
+            ["routes", scope, name] => match self.route_file(name, Some(scope))? {
                 Some((_, _, text)) => {
                     Ok(("application/toml", self.redactor.redact(&text).into_owned()))
                 }

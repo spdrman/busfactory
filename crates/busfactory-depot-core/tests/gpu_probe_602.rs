@@ -1,4 +1,4 @@
-use busfactory_depot_core::worker::parse_cards;
+use busfactory_depot_core::bus::parse_cards;
 use busfactory_depot_core::GpuProbe;
 
 const TWO_CARDS: &str = "GPU 0: NVIDIA GeForce RTX 4060 (UUID: GPU-4f2a1c9e-1111-2222-3333-444455556666)\nGPU 1: NVIDIA GeForce RTX 4060 (UUID: GPU-9b8c7d6e-aaaa-bbbb-cccc-ddddeeeeffff)\n";
@@ -21,14 +21,14 @@ fn partitions_and_noise_are_not_counted_as_cards() {
 }
 
 #[test]
-fn a_node_that_lists_every_card_is_healthy() {
+fn a_bus_that_lists_every_card_is_healthy() {
     let probe = GpuProbe::from_query(Ok(TWO_CARDS.into()), 2);
     assert_eq!(probe.cards.len(), 2);
     assert_eq!(probe.error, None);
 }
 
 #[test]
-fn a_node_that_lists_fewer_cards_than_expected_is_not() {
+fn a_bus_that_lists_fewer_cards_than_expected_is_not() {
     let probe = GpuProbe::from_query(Ok(TWO_CARDS.into()), 3);
     let error = probe.error.unwrap();
     assert!(error.contains("2 of 3"), "{error}");

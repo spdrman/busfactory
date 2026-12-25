@@ -8,7 +8,7 @@
   "required": [
     "schema_version",
     "event_id",
-    "workflow_run_id",
+    "journey_id",
     "attempt_id",
     "origin",
     "visibility",
@@ -26,7 +26,7 @@
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
-    "workflow_run_id": {
+    "journey_id": {
       "type": "string",
       "format": "uuid"
     },
@@ -37,7 +37,7 @@
     "origin": {
       "type": "string",
       "enum": [
-        "busfactory_scheduler",
+        "busfactory_route_scheduler",
         "jev",
         "cli_stream",
         "hook",
@@ -58,16 +58,16 @@
     "kind": {
       "type": "string",
       "enum": [
-        "workflow_started",
-        "step_scheduled",
-        "route_decided",
+        "journey_started",
+        "stop_scheduled",
+        "connection_decided",
         "approval_requested",
         "approval_resolved",
         "attempt_started",
         "attempt_completed",
         "attempt_failed",
-        "agent_started",
-        "agent_stopped",
+        "driver_started",
+        "driver_stopped",
         "task_delegated",
         "message_chunk",
         "tool_started",

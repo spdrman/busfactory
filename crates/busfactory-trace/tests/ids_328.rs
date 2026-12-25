@@ -41,7 +41,7 @@ fn counter_of(id: Uuid) -> u16 {
 
 fn ev(id: Uuid, kind: EventKind) -> TraceEvent {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),

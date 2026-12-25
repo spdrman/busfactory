@@ -8,7 +8,7 @@ import type { RunDto } from "../../../../crates/busfactory-bridge/bindings/RunDt
 import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { CompareView } from "./CompareView";
 
-const run = (id: string): RunDto => ({ id, state: "completed", provider: null, last_seen: null, events: 1, attempts: 1, agents: 1, tools: 0, edges: [0, 0, 0, 0], gaps: 0, error: null });
+const run = (id: string): RunDto => ({ id, state: "completed", provider: null, last_seen: null, events: 1, attempts: 1, drivers: 1, tools: 0, edges: [0, 0, 0, 0], gaps: 0, error: null });
 
 const comparison: ComparisonDto = {
   a: "one",

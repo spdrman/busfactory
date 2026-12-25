@@ -120,7 +120,7 @@ fn what_the_session_answers_is_redacted() {
     let flags: Vec<&str> = TOOLS.iter().map(|(f, _)| *f).collect();
     let (s, _home, fake) = server(&flags, redactor);
     *fake.answer.lock().unwrap() =
-        Some(json!({"transcript": format!("the key is {KEY}"), "cards": [{"agent": KEY}]}));
+        Some(json!({"transcript": format!("the key is {KEY}"), "cards": [{"driver": KEY}]}));
     for (tool, a) in [
         ("session_status", json!({})),
         ("session_transcript", json!({})),

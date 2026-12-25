@@ -14,18 +14,18 @@ const KEY: &str = "sk-ant-api03-Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P";
 
 /// Every tool with the capability that alone switches it on.
 const TOOLS: [(&str, &str); 17] = [
-    ("workflow_pack", "workflow-pack"),
-    ("workflow_install", "workflow-install"),
-    ("workflow_diff", "workflow-diff"),
-    ("workflow_manifest", "workflow-manifest"),
-    ("workflow_export", "workflow-export"),
-    ("agent_new", "agent-new"),
-    ("agent_import", "agent-import"),
+    ("route_pack", "route-pack"),
+    ("route_install", "route-install"),
+    ("route_diff", "route-diff"),
+    ("route_manifest", "route-manifest"),
+    ("route_export", "route-export"),
+    ("driver_new", "driver-new"),
+    ("driver_import", "driver-import"),
     ("config_init", "config-init"),
     ("project_init", "project-init"),
-    ("handoff_create", "handoff-create"),
-    ("ledger_new", "ledger-new"),
-    ("ledger_update", "ledger-update"),
+    ("transfer_create", "transfer-create"),
+    ("logbook_new", "logbook-new"),
+    ("logbook_update", "logbook-update"),
     ("memory_add", "memory-add"),
     ("memory_index", "memory-index"),
     ("skill_import", "skill-import"),
@@ -135,7 +135,7 @@ fn j473_every_tool_says_whether_it_changes_things() {
             .expect(tool);
         let a = t.annotations.expect("annotations");
         // A diff only reads; every other one writes.
-        assert_eq!(a.read_only_hint, Some(tool == "workflow_diff"), "{tool}");
+        assert_eq!(a.read_only_hint, Some(tool == "route_diff"), "{tool}");
         assert_eq!(a.open_world_hint, Some(false), "{tool}");
     }
 }
@@ -144,10 +144,10 @@ fn j473_every_tool_says_whether_it_changes_things() {
 fn j473_destructive_hint_is_true_for_every_tool_that_deletes_overwrites_or_forces() {
     // The tools whose command deletes, prunes, overwrites, or takes a force or apply flag.
     let destructive = [
-        "workflow_pack",
-        "workflow_install",
-        "workflow_export",
-        "ledger_update",
+        "route_pack",
+        "route_install",
+        "route_export",
+        "logbook_update",
         "memory_index",
         "session_prune",
     ];
@@ -169,27 +169,27 @@ fn j473_destructive_hint_is_true_for_every_tool_that_deletes_overwrites_or_force
 fn j473_the_child_gets_the_command_and_its_arguments_after_a_double_dash() {
     let mut caps = Caps::default();
     for cap in [
-        "workflow-pack",
-        "agent-new",
+        "route-pack",
+        "driver-new",
         "memory-add",
-        "workflow-manifest",
+        "route-manifest",
     ] {
         caps.allow(cap).unwrap();
     }
     let (server, home, dir) = fake(caps);
     let cwd = home.path().join("proj").display().to_string();
 
-    let r = call(&server, "agent_new", json!({ "name": "scout" })).unwrap();
+    let r = call(&server, "driver_new", json!({ "name": "scout" })).unwrap();
     assert_ne!(r.is_error, Some(true), "{r:?}");
-    assert_eq!(argv(&dir), ["--cwd", &cwd, "agent", "new", "--", "scout"]);
+    assert_eq!(argv(&dir), ["--cwd", &cwd, "driver", "new", "--", "scout"]);
 
-    call(&server, "workflow_pack", json!({ "names": ["a", "b"], "output": "out.busfactory", "description": "d", "force": true })).unwrap();
+    call(&server, "route_pack", json!({ "names": ["a", "b"], "output": "out.busfactory", "description": "d", "force": true })).unwrap();
     assert_eq!(
         argv(&dir),
         [
             "--cwd",
             &cwd,
-            "workflow",
+            "route",
             "pack",
             "--output",
             "out.busfactory",
@@ -225,13 +225,13 @@ fn j473_the_child_gets_the_command_and_its_arguments_after_a_double_dash() {
     // The manifest's task input goes on stdin, never on the command line.
     call(
         &server,
-        "workflow_manifest",
+        "route_manifest",
         json!({ "target": "ship", "input": "the task" }),
     )
     .unwrap();
     assert_eq!(
         argv(&dir),
-        ["--cwd", &cwd, "workflow", "manifest", "--input", "-", "--", "ship"]
+        ["--cwd", &cwd, "route", "manifest", "--input", "-", "--", "ship"]
     );
     assert_eq!(
         std::fs::read_to_string(dir.join("stdin.txt")).unwrap(),
@@ -282,11 +282,11 @@ fn j473_the_child_never_sees_the_override_variable() {
 #[test]
 fn j473_a_secret_in_an_argument_is_refused_and_nothing_is_started() {
     let mut caps = Caps::default();
-    caps.allow("ledger-update").unwrap();
+    caps.allow("logbook-update").unwrap();
     let (server, _home, dir) = fake(caps);
     let r = call(
         &server,
-        "ledger_update",
+        "logbook_update",
         json!({ "section": "Notes", "text": format!("token {KEY}") }),
     )
     .unwrap();
@@ -304,18 +304,18 @@ fn j473_a_secret_in_an_argument_is_refused_and_nothing_is_started() {
 #[test]
 fn j473_paths_stay_inside_the_project() {
     let mut caps = Caps::default();
-    caps.allow("workflow-pack").unwrap();
-    caps.allow("workflow-install").unwrap();
+    caps.allow("route-pack").unwrap();
+    caps.allow("route-install").unwrap();
     let (server, _home, dir) = fake(caps);
     for bad in ["../out.busfactory", "/etc/out.busfactory", "a/../../b", ""] {
         let r = call(
             &server,
-            "workflow_pack",
+            "route_pack",
             json!({ "names": ["a"], "output": bad }),
         )
         .unwrap();
         assert_eq!(r.is_error, Some(true), "{bad:?}");
-        let r = call(&server, "workflow_install", json!({ "file": bad })).unwrap();
+        let r = call(&server, "route_install", json!({ "file": bad })).unwrap();
         assert_eq!(r.is_error, Some(true), "{bad:?}");
     }
     assert!(!dir.join("argv.txt").exists());
@@ -324,14 +324,14 @@ fn j473_paths_stay_inside_the_project() {
 #[test]
 fn j473_arguments_the_schema_forbids_are_invalid_params() {
     let mut caps = Caps::default();
-    caps.allow("agent-new").unwrap();
+    caps.allow("driver-new").unwrap();
     let (server, _home, _dir) = fake(caps);
     for args in [
         json!({}),
         json!({ "name": "x", "extra": 1 }),
         json!({ "name": 3 }),
     ] {
-        let err = call(&server, "agent_new", args.clone()).expect_err(&args.to_string());
+        let err = call(&server, "driver_new", args.clone()).expect_err(&args.to_string());
         assert_eq!(err.code.0, -32602);
     }
 }
@@ -339,12 +339,12 @@ fn j473_arguments_the_schema_forbids_are_invalid_params() {
 #[test]
 fn j473_an_install_never_trusts_gates() {
     let mut caps = Caps::default();
-    caps.allow("workflow-install").unwrap();
+    caps.allow("route-install").unwrap();
     let (server, home, dir) = fake(caps);
     let cwd = home.path().join("proj").display().to_string();
     call(
         &server,
-        "workflow_install",
+        "route_install",
         json!({ "file": "x.busfactory", "user": true, "force": true }),
     )
     .unwrap();
@@ -354,7 +354,7 @@ fn j473_an_install_never_trusts_gates() {
         [
             "--cwd",
             &cwd,
-            "workflow",
+            "route",
             "install",
             "--user",
             "--force",
@@ -364,7 +364,7 @@ fn j473_an_install_never_trusts_gates() {
     );
     let err = call(
         &server,
-        "workflow_install",
+        "route_install",
         json!({ "file": "x.busfactory", "allow": ["gates"] }),
     )
     .expect_err("allow");
@@ -374,14 +374,14 @@ fn j473_an_install_never_trusts_gates() {
 #[test]
 fn j473_the_audit_line_is_tagged_mcp_and_a_retype_confirm_is_asked() {
     let mut caps = Caps::default();
-    caps.allow("agent-new").unwrap();
+    caps.allow("driver-new").unwrap();
     caps.allow("project-init").unwrap();
     let (server, home, _dir) = fake(caps);
-    call(&server, "agent_new", json!({ "name": "scout" })).unwrap();
+    call(&server, "driver_new", json!({ "name": "scout" })).unwrap();
     let lines = common::audit_lines(&home);
     let line = lines
         .iter()
-        .find(|l| l["tool"] == "agent_new")
+        .find(|l| l["tool"] == "driver_new")
         .expect("an audit line");
     assert_eq!(line["via"], "mcp");
     assert_eq!(line["ok"], true);
@@ -389,9 +389,9 @@ fn j473_the_audit_line_is_tagged_mcp_and_a_retype_confirm_is_asked() {
     // The user retypes the name; a command with no name retypes the tool's own name.
     assert!(
         server
-            .confirmation_form("agent_new", &json!({ "name": "scout" }))
+            .confirmation_form("driver_new", &json!({ "name": "scout" }))
             .is_some(),
-        "no form for agent_new"
+        "no form for driver_new"
     );
     assert!(
         server
@@ -404,10 +404,10 @@ fn j473_the_audit_line_is_tagged_mcp_and_a_retype_confirm_is_asked() {
             .with_content(json!({ "name": t }))
     };
     assert!(server
-        .confirmation_check("agent_new", &json!({ "name": "scout" }), &typed("other"))
+        .confirmation_check("driver_new", &json!({ "name": "scout" }), &typed("other"))
         .is_err());
     assert!(server
-        .confirmation_check("agent_new", &json!({ "name": "scout" }), &typed("scout"))
+        .confirmation_check("driver_new", &json!({ "name": "scout" }), &typed("scout"))
         .is_ok());
     assert!(server
         .confirmation_check("project_init", &json!({}), &typed("project_init"))
@@ -417,8 +417,8 @@ fn j473_the_audit_line_is_tagged_mcp_and_a_retype_confirm_is_asked() {
 #[test]
 fn j473_a_server_without_a_program_refuses_the_call() {
     let mut caps = Caps::default();
-    caps.allow("agent-new").unwrap();
+    caps.allow("driver-new").unwrap();
     let (server, _home) = common::server(caps, Redactor::new());
-    let r = call(&server, "agent_new", json!({ "name": "x" })).unwrap();
+    let r = call(&server, "driver_new", json!({ "name": "x" })).unwrap();
     assert_eq!(r.is_error, Some(true));
 }

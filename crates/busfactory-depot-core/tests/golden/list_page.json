@@ -1,14 +1,14 @@
 {
-  "jobs": [
+  "passengers": [
     {
       "id": "019a0000-0000-7000-8000-000000000001",
       "state": "failed",
       "reason": null,
-      "attempt": {
+      "trip": {
         "id": "019a0000-0000-7000-8000-000000000002",
         "number": 1,
         "state": "failed",
-        "worker_id": "node-1",
+        "bus_id": "bus-1",
         "created_at_ms": 1000,
         "started_at_ms": 2000,
         "finished_at_ms": 3000,
@@ -39,17 +39,17 @@
         "env": {
           "CARGO_TERM_COLOR": "never"
         },
-        "artifacts": [
+        "parcels": [
           {
             "glob": "target/release/app",
             "required": true
           }
         ],
         "idempotency_key": "key-1",
-        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "luggage": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "profile": "unit-test",
         "project": "demo",
-        "agent": null
+        "driver": null
       },
       "principal": "local",
       "created_at_ms": 1000,

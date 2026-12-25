@@ -4,7 +4,7 @@
 mod rig;
 
 use reqwest::StatusCode;
-use rig::{chunk, digest, info, operator, request, rig, rig_with, Attempt, Rig};
+use rig::{chunk, digest, info, operator, request, rig, rig_with, Trip, Rig};
 
 fn with_blobs(rig: &Rig) -> std::path::PathBuf {
     rig.dir.path().join("blobs")
@@ -22,12 +22,12 @@ async fn rig_on_blobs() -> Rig {
     rig_with(|config, dir| config.server.blob_dir = Some(dir.join("blobs"))).await
 }
 
-fn attempt_id(rig: &Rig, a: &Attempt) -> String {
-    rig.status(a.job).attempt.id.to_string()
+fn trip_id(rig: &Rig, a: &Trip) -> String {
+    rig.status(a.passenger).trip.id.to_string()
 }
 
 #[tokio::test]
-async fn job_output_goes_to_a_file_under_blob_dir_and_not_into_the_journal() {
+async fn passenger_output_goes_to_a_file_under_blob_dir_and_not_into_the_journal() {
     let rig = rig_on_blobs().await;
     let a = rig.start(request("a", &[])).await;
     assert_eq!(
@@ -36,11 +36,11 @@ async fn job_output_goes_to_a_file_under_blob_dir_and_not_into_the_journal() {
     );
     let file = with_blobs(&rig)
         .join("logs")
-        .join(format!("{}.jsonl", attempt_id(&rig, &a)));
+        .join(format!("{}.jsonl", trip_id(&rig, &a)));
     let kept = std::fs::read_dir(with_blobs(&rig).join("logs"))
         .map(|d| d.count())
         .unwrap_or(0);
-    assert_eq!(kept, 1, "one file per attempt");
+    assert_eq!(kept, 1, "one file per trip");
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("one") && text.contains("two"));
     assert_eq!(journal_rows(&rig, "SELECT COUNT(*) FROM logs"), 0);
@@ -56,7 +56,7 @@ async fn the_journal_keeps_the_acknowledged_sequence_and_readers_resume_from_the
     )
     .await;
     assert_eq!(
-        journal_rows(&rig, "SELECT MAX(log_seq) FROM attempts"),
+        journal_rows(&rig, "SELECT MAX(log_seq) FROM trips"),
         2,
         "chunk 4 left a gap, so only 2 is acknowledged"
     );
@@ -67,7 +67,7 @@ async fn the_journal_keeps_the_acknowledged_sequence_and_readers_resume_from_the
     .await;
     let page = rig
         .coordinator
-        .logs(&operator(), a.job, 1, 1024)
+        .logs(&operator(), a.passenger, 1, 1024)
         .await
         .unwrap();
     let text: String = page.chunks.iter().map(|c| c.data.as_str()).collect();
@@ -92,7 +92,7 @@ async fn a_torn_last_line_after_a_crash_is_ignored_and_the_runner_can_resend_it(
     std::fs::write(&file, bytes).unwrap();
     let page = rig
         .coordinator
-        .logs(&operator(), a.job, 0, 1024)
+        .logs(&operator(), a.passenger, 0, 1024)
         .await
         .unwrap();
     let text: String = page.chunks.iter().map(|c| c.data.as_str()).collect();
@@ -111,7 +111,7 @@ async fn without_blob_dir_everything_stays_under_state_dir() {
 }
 
 #[tokio::test]
-async fn staging_and_artifacts_follow_blob_dir() {
+async fn staging_and_parcels_follow_blob_dir() {
     let rig = rig_on_blobs().await;
     let state = rig.coordinator.config().server.state_dir.clone();
     assert_eq!(
@@ -122,10 +122,10 @@ async fn staging_and_artifacts_follow_blob_dir() {
     let bytes = b"result";
     assert_eq!(rig.upload(&a, &digest(bytes), bytes).await, StatusCode::OK);
     let mut report = a.exited(&rig, 0);
-    report.artifacts = vec![info("a1", "out", bytes)];
+    report.parcels = vec![info("a1", "out", bytes)];
     assert_eq!(rig.report(&a, &report).await, StatusCode::OK);
     rig.finish(&a, 0).await;
-    let id = attempt_id(&rig, &a);
-    assert!(with_blobs(&rig).join("artifacts").join(&id).is_dir());
-    assert!(!state.join("artifacts").exists());
+    let id = trip_id(&rig, &a);
+    assert!(with_blobs(&rig).join("parcels").join(&id).is_dir());
+    assert!(!state.join("parcels").exists());
 }

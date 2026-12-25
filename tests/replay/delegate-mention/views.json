@@ -1,6 +1,6 @@
 {
   "view:accounts": "Null",
-  "view:advisor_rail": {
+  "view:instructor_rail": {
     "Map": {
       "advice": {
         "List": []
@@ -46,10 +46,10 @@
         "Str": "on_call"
       },
       "subtitle": {
-        "Str": "advisor · on call"
+        "Str": "instructor · on call"
       },
       "title": {
-        "Str": "ADVISOR"
+        "Str": "INSTRUCTOR"
       },
       "tokens_read": {
         "I64": 0
@@ -59,7 +59,7 @@
       }
     }
   },
-  "view:agents": "Null",
+  "view:drivers": "Null",
   "view:animating": {
     "Bool": false
   },
@@ -68,7 +68,7 @@
       {
         "Map": {
           "border": {
-            "Str": "swarm"
+            "Str": "drivers"
           },
           "label": {
             "Str": "explore"
@@ -89,7 +89,7 @@
               }
             }
           },
-          "run_id": {
+          "shift_id": {
             "Str": "01M769A5RGWPASJCM3P84F6N0H"
           },
           "selected": {
@@ -106,7 +106,7 @@
     ]
   },
   "view:cost": "Null",
-  "view:delegate_row": {
+  "view:assign_driver_row": {
     "Map": {
       "connectors": {
         "List": [
@@ -130,7 +130,7 @@
       }
     ]
   },
-  "view:fork_layer": {
+  "view:junction_layer": {
     "Map": {
       "any_split": {
         "Bool": false
@@ -179,7 +179,7 @@
         ]
       },
       "title": {
-        "Str": "ROUTER · fork layer"
+        "Str": "NAVIGATOR · junction layer"
       }
     }
   },
@@ -203,7 +203,7 @@
           {
             "Map": {
               "role": {
-                "Str": "swarm"
+                "Str": "drivers"
               },
               "text": {
                 "Str": "fake-small · swarm"
@@ -252,8 +252,8 @@
       }
     }
   },
-  "view:run_status": "Null",
-  "view:run_tips": {
+  "view:shift_status": "Null",
+  "view:shift_tips": {
     "List": [
       {
         "Map": {
@@ -272,7 +272,7 @@
           "name": {
             "Str": "lead"
           },
-          "run_id": {
+          "shift_id": {
             "Str": "01M769A5QNCZZH208K9PTPW83T"
           }
         }
@@ -294,7 +294,7 @@
           "name": {
             "Str": "explore"
           },
-          "run_id": {
+          "shift_id": {
             "Str": "01M769A5RGWPASJCM3P84F6N0H"
           }
         }
@@ -312,7 +312,7 @@
             "Str": "lead"
           },
           "p": "Null",
-          "run": {
+          "shift": {
             "Str": "01M769A5QNCZZH208K9PTPW83T"
           },
           "text": {
@@ -333,9 +333,9 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
-            "Str": "tool delegate requested"
+            "Str": "tool assign_driver requested"
           },
           "time": {
             "Str": "00:00:00"
@@ -349,10 +349,10 @@
             "Str": "explore"
           },
           "actor_colour": {
-            "Str": "swarm"
+            "Str": "drivers"
           },
           "p": "Null",
-          "run": {
+          "shift": {
             "Str": "01M769A5RGWPASJCM3P84F6N0H"
           },
           "text": {
@@ -370,10 +370,10 @@
             "Str": "explore"
           },
           "actor_colour": {
-            "Str": "swarm"
+            "Str": "drivers"
           },
           "p": "Null",
-          "run": {
+          "shift": {
             "Str": "01M769A5RGWPASJCM3P84F6N0H"
           },
           "text": {
@@ -394,9 +394,9 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
-            "Str": "delegate ok 25 ms"
+            "Str": "assign_driver ok 25 ms"
           },
           "time": {
             "Str": "00:00:00"
@@ -413,7 +413,7 @@
             "Str": "lead"
           },
           "p": "Null",
-          "run": {
+          "shift": {
             "Str": "01M769A5QNCZZH208K9PTPW83T"
           },
           "text": {
@@ -429,10 +429,10 @@
   },
   "view:status_bar": {
     "Map": {
-      "advisor": {
+      "instructor": {
         "Map": {
           "label": {
-            "Str": "advisor"
+            "Str": "instructor"
           },
           "state": {
             "Str": "on call"
@@ -445,9 +445,9 @@
       "cost": {
         "Str": "$0.0000"
       },
-      "ledger": "Null",
+      "logbook": "Null",
       "mem": "Null",
-      "router": {
+      "navigator": {
         "Map": {
           "enabled": {
             "Bool": true
@@ -456,7 +456,7 @@
             "I64": 0
           },
           "label": {
-            "Str": "router"
+            "Str": "navigator"
           }
         }
       },
@@ -483,5 +483,5 @@
     }
   },
   "view:transcript": "Null",
-  "view:workflows": "Null"
+  "view:routes": "Null"
 }

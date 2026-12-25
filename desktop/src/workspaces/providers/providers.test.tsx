@@ -45,21 +45,21 @@ const providers: ProvidersDto = {
 
 const run: ScheduledRunDto = {
   id: "0189",
-  workflow: "hand",
+  route: "hand",
   state: "waiting_approval",
   live: false,
   ours: false,
-  resume_blocked: "answer the held step below",
+  resume_blocked: "answer the held stop below",
   answer_blocked: null,
   cancel_blocked: "no process is running it",
-  steps: [{ key: "search", status: "waiting_approval", detail: null, holds: [{ id: "handoff:general->search", text: "send the output of general to search" }] }],
-  decisions: [{ step: "search", reason_code: "preferred", runtime: "busfactory", mode: "busfactory_managed", source: "jev_deterministic", evidence: ["risk:read_only"] }],
+  stops: [{ key: "search", status: "waiting_approval", detail: null, holds: [{ id: "driver_handoff:general->search", text: "send the output of general to search" }] }],
+  decisions: [{ stop: "search", reason_code: "preferred", runtime: "busfactory", mode: "busfactory_managed", source: "jev_deterministic", evidence: ["risk:read_only"] }],
   problem: null,
 };
 
 const controls: ControlsDto = {
   project: "demo",
-  workflows: [
+  routes: [
     { name: "hand", scope: "project", runtimes: ["busfactory"], start_blocked: null },
     { name: "vendor", scope: "user", runtimes: ["cli.codex"], start_blocked: "cli.codex needs the extension, which is not installed" },
   ],
@@ -86,14 +86,14 @@ describe("providers workspace (#312)", () => {
   it("disables every control that cannot work and describes it with the host's reason", async () => {
     const card = await shown(api());
     for (const [name, why] of [
-      ["Resume", "answer the held step below"],
+      ["Resume", "answer the held stop below"],
       ["Cancel", "no process is running it"],
     ]) {
       const button = card.getByRole("button", { name });
       expect(button).toBeDisabled();
       expect(button).toHaveAccessibleDescription(why);
     }
-    await userEvent.selectOptions(screen.getByLabelText("Workflow"), "vendor");
+    await userEvent.selectOptions(screen.getByLabelText("Route"), "vendor");
     const start = screen.getByRole("button", { name: "Start run" });
     expect(start).toBeDisabled();
     expect(start).toHaveAccessibleDescription(/not installed/);
@@ -104,10 +104,10 @@ describe("providers workspace (#312)", () => {
     const card = await shown(fake);
     expect(card.getByText("send the output of general to search")).toBeVisible();
     await userEvent.click(card.getByRole("button", { name: "Approve search once" }));
-    expect(fake.resume).toHaveBeenCalledWith("0189", { kind: "approve", step: "search", holds: ["handoff:general->search"] });
+    expect(fake.resume).toHaveBeenCalledWith("0189", { kind: "approve", stop: "search", holds: ["driver_handoff:general->search"] });
   });
 
-  it("starts the chosen workflow with the typed task, and shows what the host refused", async () => {
+  it("starts the chosen route with the typed task, and shows what the host refused", async () => {
     const fake = api();
     fake.start.mockRejectedValue("4 runs are already going from this app");
     await shown(fake);

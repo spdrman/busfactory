@@ -13,7 +13,7 @@ The replayed specs are named `*-313.spec.ts`: `inspect`, `author`, `keyboard` an
 workspace) and `diagnostics`. The real shell layer drives the same exit gate (`exit_gate_313`) through
 the real host, the `busfactory` built from the same tree and the installed Codex extension, with a
 stand-in CLI that plays a recorded stream. Its `busfactory` on `PATH` only adds the scripted model
-that stands in for the lead of a workflow run.
+that stands in for the lead of a route run.
 
 **Build `shared-ui` first, and read the counts.** The desktop's tests import it from its `dist`. Without
 that build some files fail to load or, as on one amd64 run, nothing is loaded at all, and a summary

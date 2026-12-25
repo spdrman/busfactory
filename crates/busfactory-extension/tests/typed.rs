@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use busfactory_extension::manifest::{escalations, Manifest, ManifestError, ValueKind};
 use busfactory_extension::negotiate::{check_host, PROTOCOL};
-use busfactory_extension::sandbox::{check_launch, prepare, typed_args, Agent, Grant, TypedValue};
+use busfactory_extension::sandbox::{check_launch, prepare, typed_args, Driver, Grant, TypedValue};
 use busfactory_extension::version::{Range, Version};
 use busfactory_supervisor::Limits;
 use common::{edit, reference_dir, repo, template_manifest};
@@ -32,8 +32,8 @@ fn reference_v1() -> String {
     let from = m
         .find("# Flags whose value the host fills")
         .expect("the typed blocks");
-    let to = m.find("kind = \"agent_list\"\n").expect("the agents block")
-        + "kind = \"agent_list\"\n".len();
+    let to = m.find("kind = \"driver_list\"\n").expect("the drivers block")
+        + "kind = \"driver_list\"\n".len();
     let m = format!("{}{}", &m[..from], &m[to..]);
     m.replace("schema_version = \"2\"", "schema_version = \"1\"")
         .replace(">=1.1.0, <2.0.0", ">=1.0.0, <2.0.0")
@@ -51,10 +51,10 @@ fn typed(flag: &str, kind: &str) -> String {
     format!("[[execution.typed]]\nflag = \"{flag}\"\nkind = \"{kind}\"\n")
 }
 
-const MODEL_AND_AGENTS: [(&str, &str); 2] = [("--model", "model_id"), ("--agents", "agent_list")];
+const MODEL_AND_DRIVERS: [(&str, &str); 2] = [("--model", "model_id"), ("--agents", "driver_list")];
 
 fn both() -> String {
-    MODEL_AND_AGENTS
+    MODEL_AND_DRIVERS
         .iter()
         .map(|(f, k)| typed(f, k))
         .collect::<Vec<_>>()
@@ -108,7 +108,7 @@ fn issue_334_a_schema_2_manifest_with_typed_flags_parses() {
         got,
         [
             ("--model", ValueKind::ModelId),
-            ("--agents", ValueKind::AgentList)
+            ("--agents", ValueKind::DriverList)
         ]
     );
     // Every official CLI has a model flag; a path kind exists for Codex's output file.
@@ -179,15 +179,15 @@ fn issue_334_an_unknown_schema_is_refused_by_name_before_its_keys_are() {
 fn issue_334_a_typed_flag_has_to_be_one_the_host_lists_for_that_cli_and_kind() {
     for (cli, argv, flag, kind) in [
         ("claude", r#"["-p"]"#, "--agents", "workdir_path"),
-        ("claude", r#"["-p"]"#, "--model", "agent_list"),
+        ("claude", r#"["-p"]"#, "--model", "driver_list"),
         ("claude", r#"["-p"]"#, "--add-dir", "workdir_path"),
         ("claude", r#"["-p"]"#, "--settings", "workdir_path"),
         ("claude", r#"["-p"]"#, "--mcp-config", "workdir_path"),
         ("claude", r#"["-p"]"#, "--plugin-dir", "workdir_path"),
         ("codex", r#"["exec"]"#, "--profile", "model_id"),
-        ("codex", r#"["exec"]"#, "--agents", "agent_list"),
+        ("codex", r#"["exec"]"#, "--agents", "driver_list"),
         ("codex", r#"["exec"]"#, "--output-last-message", "model_id"),
-        ("gemini", r#"["--debug"]"#, "--agents", "agent_list"),
+        ("gemini", r#"["--debug"]"#, "--agents", "driver_list"),
         (
             "kimi",
             r#"["--print"]"#,
@@ -378,8 +378,8 @@ fn issue_334_a_model_id_cannot_smuggle_a_flag_or_an_argument() {
     }
 }
 
-fn agent(name: &str) -> Agent {
-    Agent {
+fn driver(name: &str) -> Driver {
+    Driver {
         name: name.into(),
         description: "reviews code".into(),
         prompt: "You review.".into(),
@@ -387,9 +387,9 @@ fn agent(name: &str) -> Agent {
 }
 
 #[test]
-fn issue_334_agents_are_rendered_as_one_json_object_the_host_builds() {
+fn issue_334_drivers_are_rendered_as_one_json_object_the_host_builds() {
     let (_t, work) = workdir();
-    let tricky = Agent {
+    let tricky = Driver {
         name: "reviewer".into(),
         description: "says \"hi\", with {braces}".into(),
         prompt: "line one\nline two with a quote \" and a backslash \\ and --yolo".into(),
@@ -398,7 +398,7 @@ fn issue_334_agents_are_rendered_as_one_json_object_the_host_builds() {
         &model_manifest(),
         &values(
             "--agents",
-            TypedValue::Agents(vec![tricky.clone(), agent("tester")]),
+            TypedValue::Drivers(vec![tricky.clone(), driver("tester")]),
         ),
         &work,
     )
@@ -414,12 +414,12 @@ fn issue_334_agents_are_rendered_as_one_json_object_the_host_builds() {
 }
 
 #[test]
-fn issue_334_agents_have_names_sizes_and_counts_the_host_enforces() {
+fn issue_334_drivers_have_names_sizes_and_counts_the_host_enforces() {
     let (_t, work) = workdir();
-    let run = |agents: Vec<Agent>| {
+    let run = |drivers: Vec<Driver>| {
         typed_args(
             &model_manifest(),
-            &values("--agents", TypedValue::Agents(agents)),
+            &values("--agents", TypedValue::Drivers(drivers)),
             &work,
         )
     };
@@ -433,28 +433,28 @@ fn issue_334_agents_have_names_sizes_and_counts_the_host_enforces() {
         "x y",
         "a\"b",
     ] {
-        assert!(run(vec![agent(name)]).is_err(), "{name:?}");
+        assert!(run(vec![driver(name)]).is_err(), "{name:?}");
     }
     assert!(run(vec![]).is_err(), "an empty list");
     assert!(
-        run(vec![agent("a"), agent("a")]).is_err(),
+        run(vec![driver("a"), driver("a")]).is_err(),
         "a duplicate name"
     );
     assert!(
-        run((0..17).map(|i| agent(&format!("a{i}"))).collect()).is_err(),
-        "17 agents"
+        run((0..17).map(|i| driver(&format!("a{i}"))).collect()).is_err(),
+        "17 drivers"
     );
     assert!(
-        run((0..16).map(|i| agent(&format!("a{i}"))).collect()).is_ok(),
-        "16 agents"
+        run((0..16).map(|i| driver(&format!("a{i}"))).collect()).is_ok(),
+        "16 drivers"
     );
-    let mut big = agent("a");
+    let mut big = driver("a");
     big.description = "d".repeat(201);
     assert!(run(vec![big]).is_err());
-    let mut big = agent("a");
+    let mut big = driver("a");
     big.prompt = "p".repeat(8001);
     assert!(run(vec![big]).is_err());
-    let mut empty = agent("a");
+    let mut empty = driver("a");
     empty.prompt = String::new();
     assert!(run(vec![empty]).is_err());
 }
@@ -517,7 +517,7 @@ fn issue_334_a_value_of_the_wrong_kind_or_for_an_undeclared_flag_is_refused() {
     assert!(typed_args(&m, &values("--model", TypedValue::Path("x".into())), &work).is_err());
     assert!(typed_args(
         &m,
-        &values("--model", TypedValue::Agents(vec![agent("a")])),
+        &values("--model", TypedValue::Drivers(vec![driver("a")])),
         &work
     )
     .is_err());
@@ -541,7 +541,7 @@ fn issue_334_a_value_of_the_wrong_kind_or_for_an_undeclared_flag_is_refused() {
         Vec::<OsString>::new()
     );
     // Both values: in the manifest's order.
-    let mut both = values("--agents", TypedValue::Agents(vec![agent("a")]));
+    let mut both = values("--agents", TypedValue::Drivers(vec![driver("a")]));
     both.insert("--model".into(), TypedValue::Model("gpt-5".into()));
     let a = strs(&typed_args(&m, &both, &work).unwrap());
     assert_eq!((a[0].as_str(), a[2].as_str()), ("--model", "--agents"));
@@ -594,7 +594,7 @@ async fn issue_334_prepare_puts_the_hosts_typed_values_in_the_launch() {
     );
     grant.typed.insert(
         "--agents".into(),
-        TypedValue::Agents(vec![agent("reviewer")]),
+        TypedValue::Drivers(vec![driver("reviewer")]),
     );
     let m = model_manifest();
     let p = prepare(&m, &grant, &[]).await.unwrap();

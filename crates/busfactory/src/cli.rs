@@ -13,10 +13,10 @@ Keys in the dashboard:
   j k / arrows      move selection or scroll
   x                 stop the selected run (dismiss it when finished)
   r  m  R           retry a failed run; message a run; resume a partial run
-  t  a  p           lead transcript; advisor rail; oldest open permission
+  t  a  p           lead transcript; instructor rail; oldest open permission
   y  n  a  e        in the permission modal: allow, deny, always, edit
   :  /  f           command palette; filter; follow
-  A  K              agents screen; accounts screen
+  A  K              drivers screen; accounts screen
   ?                 key map
   Ctrl+c            cancel the focused run; twice within 2 s quits
   q                 quit (asks for the outcome if the session did work)
@@ -26,7 +26,7 @@ Keys in the dashboard:
 #[command(
     name = "busfactory",
     version,
-    about = "Run agents against a shared graph, in a terminal or headless",
+    about = "Run drivers against a shared graph, in a terminal or headless",
     after_help = KEY_MAP
 )]
 pub struct Cli {
@@ -46,21 +46,21 @@ pub struct Global {
     /// Lead model for this session (alias or id)
     #[arg(long, global = true, value_name = "ALIAS|ID")]
     pub model: Option<String>,
-    /// Advisor model (alias, id or off)
+    /// Instructor model (alias, id or off)
     #[arg(long, global = true, value_name = "ALIAS|ID|off")]
-    pub advisor: Option<String>,
-    /// Router model (alias, id or off)
+    pub instructor: Option<String>,
+    /// Navigator model (alias, id or off)
     #[arg(long, global = true, value_name = "ALIAS|ID|off")]
-    pub router: Option<String>,
+    pub navigator: Option<String>,
     /// Account for the lead
     #[arg(long, global = true, value_name = "NAME")]
     pub account: Option<String>,
-    /// Run the session as this agent
+    /// Run the session as this driver
     #[arg(long, global = true, value_name = "NAME")]
-    pub agent: Option<String>,
-    /// Inline agent definitions, highest precedence
+    pub driver: Option<String>,
+    /// Inline driver definitions, highest precedence
     #[arg(long, global = true, value_name = "JSON")]
-    pub agents: Option<String>,
+    pub drivers: Option<String>,
     /// default, accept-edits, dont-ask, bypass or plan
     ///
     /// bypass needs BUSFACTORY_I_KNOW=1 and skips every permission prompt. The tool allow-list is a
@@ -79,7 +79,7 @@ pub struct Global {
     /// Deny a tool for this session (repeatable)
     #[arg(long, global = true, value_name = "TOOL", action = ArgAction::Append)]
     pub deny: Vec<String>,
-    /// Ledger and handoff topic
+    /// Logbook and transfer topic
     #[arg(long, global = true, value_name = "NAME")]
     pub topic: Option<String>,
     /// Project directory
@@ -121,11 +121,11 @@ pub struct Global {
     /// and logged like everything else it sends.
     #[arg(long, global = true)]
     pub control_permission: bool,
-    /// Let an agent session attach to this one through `busfactory mcp --allow attach` (#322)
+    /// Let a driver session attach to this one through `busfactory mcp --allow attach` (#322)
     ///
-    /// Off by default. The agent asks, the screen shows a code, and only a typed
-    /// `/attach accept <code>` attaches it. While attached it can pull a step you queue with
-    /// `/attach step <text>` and answer it; everything it does is tagged `mcp` and audited.
+    /// Off by default. The driver asks, the screen shows a code, and only a typed
+    /// `/attach accept <code>` attaches it. While attached it can pull a stop you queue with
+    /// `/attach stop <text>` and answer it; everything it does is tagged `mcp` and audited.
     #[arg(long, global = true)]
     pub control_attach: bool,
     /// Let a client of `busfactory mcp --allow present` put a read-only panel on this screen (#322)
@@ -162,9 +162,9 @@ impl Global {
 pub enum Command {
     /// Headless session, NDJSON events on stdout
     Run(RunArgs),
-    /// Agent definitions
+    /// Driver definitions
     #[command(subcommand)]
-    Agent(AgentCmd),
+    Driver(DriverCmd),
     /// Skills the model can load on demand
     #[command(subcommand)]
     Skill(SkillCmd),
@@ -174,18 +174,18 @@ pub enum Command {
     /// Past sessions
     #[command(subcommand)]
     Session(SessionCmd),
-    /// Handoff files
+    /// Transfer files
     #[command(subcommand)]
-    Handoff(HandoffCmd),
-    /// Continuity ledgers
+    Transfer(TransferCmd),
+    /// Continuity logbooks
     #[command(subcommand)]
-    Ledger(LedgerCmd),
-    /// Agent memory
+    Logbook(LogbookCmd),
+    /// Driver memory
     #[command(subcommand)]
     Memory(MemoryCmd),
-    /// Workflows
+    /// Routes
     #[command(subcommand)]
-    Workflow(WorkflowCmd),
+    Route(RouteCmd),
     /// Recorded runs of an external CLI: list, inspect, replay offline
     #[command(subcommand)]
     Runs(RunsCmd),
@@ -196,35 +196,35 @@ pub enum Command {
     /// The config file
     #[command(subcommand)]
     Config(ConfigCmd),
-    /// Print the crontab, launchd and systemd forms of the config's [[schedule]] runs (installs nothing)
+    /// Print the crontab, launchd and systemd forms of the config's [[timetable]] runs (installs nothing)
     #[command(subcommand)]
-    Schedule(ScheduleCmd),
-    /// Serve workflows to an MCP client over stdio or loopback HTTP
+    Timetable(TimetableCmd),
+    /// Serve routes to an MCP client over stdio or loopback HTTP
     Mcp(McpArgs),
     /// The build and test queue on your own Docker Swarm: run, submit, wait, list, nodes (busfactory depot --help)
     Depot(DepotArgs),
-    /// Put the example workflows in .busfactory/workflows
+    /// Put the example routes in .busfactory/routes
     Init,
     /// Check the install and the config
     Doctor {
         /// Also print the live memory numbers of this session
         #[arg(long, value_name = "ID")]
         session: Option<String>,
-        /// Check the depot pool instead; --config then names the depot config
+        /// Check the depot fleet instead; --config then names the depot config
         #[arg(long, conflicts_with = "session")]
         depot: bool,
         #[arg(
             long,
             value_name = "NAME",
             requires = "depot",
-            help = "With --depot: a pool named in the depot config's [coordinators.<name>] tables"
+            help = "With --depot: a fleet named in the depot config's [coordinators.<name>] tables"
         )]
         coordinator: Option<String>,
         #[arg(
             long,
             value_name = "ID",
             requires = "depot",
-            help = "With --depot: run the fix of the check with this id, when doctor may (a change that touches no job); otherwise print it. ID=NODE names the node when several fail the same check"
+            help = "With --depot: run the fix of the check with this id, when doctor may (a change that touches no passenger); otherwise print it. ID=NODE names the node when several fail the same check"
         )]
         fix: Option<String>,
     },
@@ -259,9 +259,9 @@ pub struct McpArgs {
     /// session tool: session-list, session-status, session-send, session-command,
     /// session-cancel, session-transcript, permission, attach and present (#322), or
     /// depot-control (needs --depot), depot-setup (needs --depot), or one command tool each (docs/MCP.md, Command tools):
-    /// workflow-pack, workflow-install, workflow-diff, workflow-manifest, workflow-export,
-    /// agent-new, agent-import, config-init, project-init, handoff-create, ledger-new,
-    /// ledger-update, memory-add, memory-index, skill-import, session-prune, extensions-test
+    /// route-pack, route-install, route-diff, route-manifest, route-export,
+    /// driver-new, driver-import, config-init, project-init, transfer-create, logbook-new,
+    /// logbook-update, memory-add, memory-index, skill-import, session-prune, extensions-test
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a
@@ -276,9 +276,9 @@ pub struct McpArgs {
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
             "attach", "present", "attach-run", "depot-control", "depot-setup", "tools",
-            "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export",
-            "agent-new", "agent-import", "config-init", "project-init", "handoff-create", "ledger-new",
-            "ledger-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
+            "route-pack", "route-install", "route-diff", "route-manifest", "route-export",
+            "driver-new", "driver-import", "config-init", "project-init", "transfer-create", "logbook-new",
+            "logbook-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
         ],
         action = ArgAction::Append
     )]
@@ -297,7 +297,7 @@ pub struct McpArgs {
     /// Pre-approve a tool for runs started through MCP (repeatable)
     #[arg(long, value_name = "PATTERN", action = ArgAction::Append)]
     pub allow_tool: Vec<String>,
-    /// Ask the user to retype the workflow name before a create, an update or a run, when the
+    /// Ask the user to retype the route name before a create, an update or a run, when the
     /// client can be asked (elicit, the default), or never
     ///
     /// A client that did not declare elicitation is never asked. `never` keeps the flags as the
@@ -316,17 +316,17 @@ pub struct McpArgs {
     pub origin: Vec<String>,
     /// Runs one process may start (default 10; needs --allow run)
     #[arg(long, value_name = "N")]
-    pub max_runs: Option<u32>,
+    pub max_shifts: Option<u32>,
     /// Runs that may be live at once (default 1; needs --allow run)
     #[arg(long, value_name = "N")]
-    pub max_concurrent_runs: Option<u32>,
+    pub max_concurrent_shifts: Option<u32>,
     /// What the runs of this process may cost in total (default limits.max_cost_usd; needs --allow run)
     #[arg(long, value_name = "USD")]
     pub max_cost_usd: Option<f64>,
-    /// Most steps workflow_create and workflow_update accept (default 32; needs --allow write)
+    /// Most stops route_create and route_update accept (default 32; needs --allow write)
     #[arg(long, value_name = "N")]
-    pub max_workflow_steps: Option<usize>,
-    /// Do not put the "written through busfactory mcp" line at the top of written workflows
+    pub max_route_stops: Option<usize>,
+    /// Do not put the "written through busfactory mcp" line at the top of written routes
     #[arg(long)]
     pub no_provenance: bool,
     /// Serve the depot tools (the local build and test queue); --config then names the depot config
@@ -336,7 +336,7 @@ pub struct McpArgs {
         long,
         value_name = "NAME",
         requires = "depot",
-        help = "With --depot: a pool named in the depot config's [coordinators.<name>] tables"
+        help = "With --depot: a fleet named in the depot config's [coordinators.<name>] tables"
     )]
     pub coordinator: Option<String>,
 }
@@ -352,10 +352,10 @@ pub enum ConfirmMode {
 pub struct RunArgs {
     /// The prompt; `-` or no prompt on a non-tty stdin reads it from stdin
     pub prompt: Option<String>,
-    /// Run a workflow instead of one agent
+    /// Run a route instead of one driver
     #[arg(long, value_name = "NAME")]
-    pub workflow: Option<String>,
-    /// Outcome to record in the handoff
+    pub route: Option<String>,
+    /// Outcome to record in the transfer
     #[arg(long, value_name = "OUTCOME")]
     pub outcome: Option<String>,
     /// Play this RON script on the fake provider instead of the built-in one
@@ -370,25 +370,25 @@ pub struct RunArgs {
     /// Continue this run of the session in `session_dir` instead of starting one (set by
     /// `session resume --run`)
     #[arg(skip)]
-    pub resume: Option<busfactory_core::RunId>,
-    /// Say yes to what this scheduled step is held for, once; repeat for more. The person's yes,
-    /// never a model's (#427); `workflow run|resume --approve` fills it too
-    #[arg(long, value_name = "STEP")]
+    pub resume: Option<busfactory_core::ShiftId>,
+    /// Say yes to what this scheduled stop is held for, once; repeat for more. The person's yes,
+    /// never a model's (#427); `route run|resume --approve` fills it too
+    #[arg(long, value_name = "STOP")]
     pub approve: Vec<String>,
-    /// Run at most this many steps of a scheduled workflow at once, whatever the workflow allows;
-    /// `workflow run|resume --max-parallel` fills it too. It only lowers the workflow's own limit
+    /// Run at most this many stops of a scheduled route at once, whatever the route allows;
+    /// `route run|resume --max-parallel` fills it too. It only lowers the route's own limit
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub max_parallel: Option<u32>,
-    /// `workflow resume --applied|--not-applied`: (step, applied)
+    /// `route resume --applied|--not-applied`: (stop, applied)
     #[arg(skip)]
     pub reconcile: Vec<(String, bool)>,
-    /// `workflow resume`: the scheduled run to carry on
+    /// `route resume`: the scheduled run to carry on
     #[arg(skip)]
     pub carry_on: Option<Uuid>,
 }
 
 #[derive(Subcommand, Debug)]
-pub enum AgentCmd {
+pub enum DriverCmd {
     List {
         /// Names only, one per line (the completion scripts call this)
         #[arg(long, hide = true)]
@@ -407,14 +407,14 @@ pub enum AgentCmd {
         dir: PathBuf,
     },
     Where,
-    /// Completed, partial and failed runs, turns and cost of one agent, from the index
+    /// Completed, partial and failed runs, turns and cost of one driver, from the index
     Stats {
         name: String,
         /// Count only this many of the newest runs
         #[arg(long, value_name = "N", default_value_t = 20)]
         last: u32,
     },
-    /// Run every case in .busfactory/evals/<name>/ (prompt plus done_when) against the agent; exits 1 when one fails
+    /// Run every case in .busfactory/evals/<name>/ (prompt plus done_when) against the driver; exits 1 when one fails
     Eval {
         name: String,
         /// Read the cases from this directory instead
@@ -657,12 +657,12 @@ pub enum SessionsHooksCmd {
     },
 }
 
-/// `busfactory schedule` (#391).
+/// `busfactory timetable` (#391).
 #[derive(Subcommand, Debug)]
-pub enum ScheduleCmd {
-    /// Print one schedule (or every one) as a crontab line, a launchd plist and systemd units
+pub enum TimetableCmd {
+    /// Print one timetable (or every one) as a crontab line, a launchd plist and systemd units
     Print {
-        /// The schedule's name; every schedule when left out
+        /// The timetable's name; every timetable when left out
         name: Option<String>,
         /// The busfactory binary the scheduler starts (default: this one); an absolute path
         #[arg(long, value_name = "PATH")]
@@ -688,15 +688,15 @@ pub enum RunsCmd {
         run: String,
         #[arg(long, value_name = "DIR")]
         root: Option<PathBuf>,
-        /// The inspector for one agent id, tool use id or attempt id
+        /// The inspector for one driver id, tool use id or attempt id
         #[arg(long, value_name = "ID", conflicts_with = "event")]
         node: Option<String>,
         /// One recorded event in full, with its payload when the trace kept it
         #[arg(long, value_name = "SEQUENCE")]
         event: Option<u64>,
-        /// Timeline: only this agent's events
+        /// Timeline: only this driver's events
         #[arg(long, value_name = "ID")]
-        agent_id: Option<String>,
+        driver_id: Option<String>,
         /// Timeline: only this tool use's events
         #[arg(long, value_name = "ID")]
         tool_use: Option<String>,
@@ -793,27 +793,27 @@ pub enum SessionCmd {
 }
 
 #[derive(Subcommand, Debug)]
-pub enum HandoffCmd {
-    /// Write a handoff from the topic's ledger
+pub enum TransferCmd {
+    /// Write a transfer from the topic's logbook
     Create {
         /// How the session went: SUCCEEDED, PARTIAL_PLUS, PARTIAL_MINUS or FAILED (or BUSFACTORY_OUTCOME)
         #[arg(long, value_name = "OUTCOME")]
         outcome: Option<String>,
-        /// Instead of the ledger's Goal
+        /// Instead of the logbook's Goal
         #[arg(long, value_name = "TEXT")]
         goal: Option<String>,
-        /// Instead of the ledger's first In Progress item
+        /// Instead of the logbook's first In Progress item
         #[arg(long, value_name = "TEXT")]
         now: Option<String>,
     },
-    /// The handoffs of --topic, or of every topic, newest first
+    /// The transfers of --topic, or of every topic, newest first
     List,
-    /// A handoff, by default the newest
+    /// A transfer, by default the newest
     Show { path: Option<PathBuf> },
 }
 
 #[derive(Subcommand, Debug)]
-pub enum LedgerCmd {
+pub enum LogbookCmd {
     Show,
     New {
         topic: String,
@@ -845,22 +845,22 @@ pub enum MemoryCmd {
 }
 
 #[derive(Subcommand, Debug)]
-pub enum WorkflowCmd {
+pub enum RouteCmd {
     List {
         /// Names only, one per line (the completion scripts call this)
         #[arg(long, hide = true)]
         names: bool,
     },
-    /// Check a workflow (a name or a .toml path), or every workflow when none is given
+    /// Check a route (a name or a .toml path), or every route when none is given
     Validate {
-        /// A workflow name or the path of a .toml file
+        /// A route name or the path of a .toml file
         target: Option<String>,
     },
-    /// Print a workflow: its steps, prompts, gates and retries
+    /// Print a route: its stops, prompts, gates and retries
     Show { name: String },
-    /// Put workflows into one .busfactory bundle file (a plain tar) to share
+    /// Put routes into one .busfactory bundle file (a plain tar) to share
     Pack {
-        /// The workflows to put in, by name
+        /// The routes to put in, by name
         #[arg(required = true)]
         names: Vec<String>,
         /// The bundle to write: <name>.busfactory
@@ -869,28 +869,28 @@ pub enum WorkflowCmd {
         /// A line saying what the bundle is for (the manifest's description)
         #[arg(long, value_name = "TEXT", default_value = "")]
         description: String,
-        /// Also put in the project or user definitions of the agents the workflows name
+        /// Also put in the project or user definitions of the drivers the routes name
         #[arg(long)]
-        with_agents: bool,
+        with_drivers: bool,
         /// Replace the output file if it exists
         #[arg(long)]
         force: bool,
     },
-    /// Unpack a .busfactory bundle into the project's workflows (or the user's with --user)
+    /// Unpack a .busfactory bundle into the project's routes (or the user's with --user)
     Install {
         /// The bundle file
         file: PathBuf,
-        /// Into the user's workflows directory instead of the project's
+        /// Into the user's routes directory instead of the project's
         #[arg(long)]
         user: bool,
-        /// Replace workflow or agent files that are already there
+        /// Replace route or driver files that are already there
         #[arg(long)]
         force: bool,
-        /// `gates`: trust the bundle's gates and agent hooks (shell commands that run as you)
+        /// `gates`: trust the bundle's gates and driver hooks (shell commands that run as you)
         #[arg(long, value_name = "WHAT", value_parser = ["gates"])]
         allow: Vec<String>,
     },
-    /// Compile a workflow (a name or a .toml path) and print its plan; nothing runs
+    /// Compile a route (a name or a .toml path) and print its plan; nothing runs
     Plan {
         target: String,
         /// Print the plan and run nothing (required: running a plan is the scheduler's, #288)
@@ -906,9 +906,9 @@ pub enum WorkflowCmd {
         #[arg(long, value_name = "ID")]
         session: Option<String>,
     },
-    /// Compare two workflows or saved plans (names, .toml paths or .json plans)
+    /// Compare two routes or saved plans (names, .toml paths or .json plans)
     Diff { a: String, b: String },
-    /// Print the run-manifest.json a run of the workflow starts from
+    /// Print the run-manifest.json a run of the route starts from
     Manifest {
         target: String,
         /// The task input, or - to read it from stdin; only its hash and length are kept
@@ -918,7 +918,7 @@ pub enum WorkflowCmd {
         #[arg(long, value_name = "RUN")]
         rerun_of: Option<String>,
     },
-    /// Show, then write with --apply, the workflow's native subagents as Claude Code agent files
+    /// Show, then write with --apply, the route's native drivers as Claude Code driver files
     Export {
         target: String,
         /// Where the files go, relative to the project (default .claude/agents)
@@ -928,14 +928,14 @@ pub enum WorkflowCmd {
         #[arg(long, value_name = "HASH")]
         apply: Option<String>,
     },
-    /// Run a workflow on the scheduler, journaled, so a stopped run can be resumed
+    /// Run a route on the scheduler, journaled, so a stopped run can be resumed
     Run {
         name: String,
         input: String,
-        /// Say yes to what this step is held for, once; repeat for more (workflow plan lists them)
-        #[arg(long, value_name = "STEP")]
+        /// Say yes to what this stop is held for, once; repeat for more (route plan lists them)
+        #[arg(long, value_name = "STOP")]
         approve: Vec<String>,
-        /// Run at most this many steps at once, below the workflow's own limit
+        /// Run at most this many stops at once, below the route's own limit
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         max_parallel: Option<u32>,
         /// Play this RON script on the fake provider (for tests)
@@ -944,17 +944,17 @@ pub enum WorkflowCmd {
     },
     /// Carry on a stopped or interrupted run, by the id its report gave
     Resume {
-        run_id: Uuid,
-        /// Say yes to what this step is held for, once; repeat for more
-        #[arg(long, value_name = "STEP")]
+        journey_id: Uuid,
+        /// Say yes to what this stop is held for, once; repeat for more
+        #[arg(long, value_name = "STOP")]
         approve: Vec<String>,
-        /// This step that was cut off did happen
-        #[arg(long, value_name = "STEP")]
+        /// This stop that was cut off did happen
+        #[arg(long, value_name = "STOP")]
         applied: Vec<String>,
-        /// This step that was cut off did not happen, so it may run again
-        #[arg(long, value_name = "STEP")]
+        /// This stop that was cut off did not happen, so it may run again
+        #[arg(long, value_name = "STOP")]
         not_applied: Vec<String>,
-        /// Run at most this many steps at once, below the workflow's own limit
+        /// Run at most this many stops at once, below the route's own limit
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         max_parallel: Option<u32>,
         /// Play this RON script on the fake provider (for tests)
@@ -994,14 +994,14 @@ mod tests {
     const COMMANDS: &[&str] = &[
         "run",
         "depot",
-        "agent list",
-        "agent show",
-        "agent new",
-        "agent validate",
-        "agent import",
-        "agent where",
-        "agent stats",
-        "agent eval",
+        "driver list",
+        "driver show",
+        "driver new",
+        "driver validate",
+        "driver import",
+        "driver where",
+        "driver stats",
+        "driver eval",
         "skill list",
         "skill show",
         "skill validate",
@@ -1021,26 +1021,26 @@ mod tests {
         "session log",
         "session replay",
         "session prune",
-        "handoff create",
-        "handoff list",
-        "handoff show",
-        "ledger show",
-        "ledger new",
-        "ledger update",
+        "transfer create",
+        "transfer list",
+        "transfer show",
+        "logbook show",
+        "logbook new",
+        "logbook update",
         "memory recall",
         "memory add",
         "memory index",
-        "workflow list",
-        "workflow validate",
-        "workflow show",
-        "workflow run",
-        "workflow resume",
-        "workflow pack",
-        "workflow install",
-        "workflow plan",
-        "workflow diff",
-        "workflow manifest",
-        "workflow export",
+        "route list",
+        "route validate",
+        "route show",
+        "route run",
+        "route resume",
+        "route pack",
+        "route install",
+        "route plan",
+        "route diff",
+        "route manifest",
+        "route export",
         "runs list",
         "runs inspect",
         "runs replay",
@@ -1068,7 +1068,7 @@ mod tests {
         "extensions test",
         "extensions publish",
         "init",
-        "schedule print",
+        "timetable print",
         "config path",
         "config show",
         "config init",
@@ -1082,11 +1082,11 @@ mod tests {
 
     const GLOBAL_FLAGS: &[&str] = &[
         "model",
-        "advisor",
-        "router",
+        "instructor",
+        "navigator",
         "account",
-        "agent",
-        "agents",
+        "driver",
+        "drivers",
         "permission-mode",
         "allow",
         "deny",
@@ -1127,7 +1127,7 @@ mod tests {
     fn every_subcommand_in_the_spec_exists_and_nothing_else_does() {
         let mut found = Vec::new();
         leaves(&Cli::command(), "", &mut found);
-        // `agent`, `session` ... are not leaves of their own: only their children count.
+        // `driver`, `session` ... are not leaves of their own: only their children count.
         found.retain(|p| !p.is_empty());
         let mut want: Vec<String> = COMMANDS.iter().map(|s| (*s).to_owned()).collect();
         found.sort();
@@ -1249,7 +1249,7 @@ mod tests {
             panic!()
         };
         assert_eq!(session.as_deref(), Some("01JC0000000000000000000000"));
-        for sub in ["agent", "account", "session", "workflow"] {
+        for sub in ["driver", "account", "session", "route"] {
             assert!(
                 Cli::try_parse_from(["busfactory", sub, "list", "--names"]).is_ok(),
                 "{sub}"

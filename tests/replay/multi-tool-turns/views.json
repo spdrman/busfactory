@@ -1,6 +1,6 @@
 {
   "view:accounts": "Null",
-  "view:advisor_rail": {
+  "view:instructor_rail": {
     "Map": {
       "advice": {
         "List": []
@@ -46,10 +46,10 @@
         "Str": "on_call"
       },
       "subtitle": {
-        "Str": "advisor · on call"
+        "Str": "instructor · on call"
       },
       "title": {
-        "Str": "ADVISOR"
+        "Str": "INSTRUCTOR"
       },
       "tokens_read": {
         "I64": 0
@@ -59,7 +59,7 @@
       }
     }
   },
-  "view:agents": "Null",
+  "view:drivers": "Null",
   "view:animating": {
     "Bool": false
   },
@@ -68,7 +68,7 @@
       {
         "Map": {
           "border": {
-            "Str": "swarm"
+            "Str": "drivers"
           },
           "label": {
             "Str": "explore"
@@ -89,7 +89,7 @@
               }
             }
           },
-          "run_id": {
+          "shift_id": {
             "Str": "01M769A2VVNNYTM7A2ESF8Q4GS"
           },
           "selected": {
@@ -106,7 +106,7 @@
     ]
   },
   "view:cost": "Null",
-  "view:delegate_row": {
+  "view:assign_driver_row": {
     "Map": {
       "connectors": {
         "List": [
@@ -123,7 +123,7 @@
   "view:dirty": {
     "List": [
       {
-        "Str": "delegate_row"
+        "Str": "assign_driver_row"
       },
       {
         "Str": "cards"
@@ -136,7 +136,7 @@
       }
     ]
   },
-  "view:fork_layer": {
+  "view:junction_layer": {
     "Map": {
       "any_split": {
         "Bool": false
@@ -185,7 +185,7 @@
         ]
       },
       "title": {
-        "Str": "ROUTER · fork layer"
+        "Str": "NAVIGATOR · junction layer"
       }
     }
   },
@@ -197,7 +197,7 @@
           {
             "Map": {
               "role": {
-                "Str": "swarm"
+                "Str": "drivers"
               },
               "text": {
                 "Str": "fake-small · swarm"
@@ -230,8 +230,8 @@
       }
     }
   },
-  "view:run_status": "Null",
-  "view:run_tips": {
+  "view:shift_status": "Null",
+  "view:shift_tips": {
     "List": [
       {
         "Map": {
@@ -250,7 +250,7 @@
           "name": {
             "Str": "explore"
           },
-          "run_id": {
+          "shift_id": {
             "Str": "01M769A2VVNNYTM7A2ESF8Q4GS"
           }
         }
@@ -265,10 +265,10 @@
             "Str": "explore"
           },
           "actor_colour": {
-            "Str": "swarm"
+            "Str": "drivers"
           },
           "p": "Null",
-          "run": {
+          "shift": {
             "Str": "01M769A2VVNNYTM7A2ESF8Q4GS"
           },
           "text": {
@@ -289,7 +289,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "tool ls requested"
           },
@@ -308,7 +308,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "ls ok 6 ms"
           },
@@ -327,7 +327,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "tool glob requested"
           },
@@ -346,7 +346,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "glob ok 3 ms"
           },
@@ -365,7 +365,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "tool grep requested"
           },
@@ -384,7 +384,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "grep ok 3 ms"
           },
@@ -403,7 +403,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "tool read requested"
           },
@@ -422,7 +422,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "read ok 3 ms"
           },
@@ -438,10 +438,10 @@
             "Str": "explore"
           },
           "actor_colour": {
-            "Str": "swarm"
+            "Str": "drivers"
           },
           "p": "Null",
-          "run": {
+          "shift": {
             "Str": "01M769A2VVNNYTM7A2ESF8Q4GS"
           },
           "text": {
@@ -457,10 +457,10 @@
   },
   "view:status_bar": {
     "Map": {
-      "advisor": {
+      "instructor": {
         "Map": {
           "label": {
-            "Str": "advisor"
+            "Str": "instructor"
           },
           "state": {
             "Str": "on call"
@@ -473,9 +473,9 @@
       "cost": {
         "Str": "$0.0016"
       },
-      "ledger": "Null",
+      "shift_log": "Null",
       "mem": "Null",
-      "router": {
+      "navigator": {
         "Map": {
           "enabled": {
             "Bool": true
@@ -484,7 +484,7 @@
             "I64": 0
           },
           "label": {
-            "Str": "router"
+            "Str": "navigator"
           }
         }
       },
@@ -511,5 +511,5 @@
     }
   },
   "view:transcript": "Null",
-  "view:workflows": "Null"
+  "view:routes": "Null"
 }

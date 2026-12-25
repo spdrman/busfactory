@@ -1,9 +1,9 @@
-//! The lead's dealings with the advisor and the router (01 section 7), kept out of the main
-//! loop. `LeadAssist` holds what the lead run needs between turns; the loop calls it at five
+//! The lead's dealings with the instructor and the navigator (01 section 7), kept out of the main
+//! loop. `LeadAssist` holds what the lead shift needs between turns; the loop calls it at five
 //! points: before a request, after the model's reply, after the tool results, on a failed tool
 //! call and when the turn would end.
 //!
-//! Every run (not just the lead) also keeps the session ledger, which is what the advisor reads.
+//! Every shift (not just the lead) also keeps the session shift log, which is what the instructor reads.
 
 use std::sync::PoisonError;
 use std::time::Duration;
@@ -16,11 +16,11 @@ use serde_json::{json, Map};
 use smol_str::SmolStr;
 
 use super::{last_text, Task};
-use crate::advisor::Triggers;
-use crate::agent::{PermissionMode, Role};
+use crate::instructor::Triggers;
+use crate::driver::{PermissionMode, Role};
 use crate::assist::{complete, Assist};
-use crate::msg::{Checkpoint, Decision, HookEvent, Msg, RouterKind, RouterQuestion, Verdict};
-use crate::router::{self, RETRY_CHOICES};
+use crate::msg::{Checkpoint, Decision, HookEvent, Msg, NavigatorKind, NavigatorQuestion, Verdict};
+use crate::navigator::{self, RETRY_CHOICES};
 use crate::run::Conversation;
 use crate::tool::ToolCx;
 use crate::tools::effective_tools;
@@ -34,8 +34,8 @@ pub(super) enum RetryDecision {
 
 /// A pre-read file note carries this much of the file.
 const PREREAD_BYTES: usize = 16 * 1024;
-/// The advisor may look around with its read-only tools this many times before it answers.
-const ADVISOR_ROUNDS: usize = 4;
+/// The instructor may look around with its read-only tools this many times before it answers.
+const INSTRUCTOR_ROUNDS: usize = 4;
 const ADVICE_MAX_CHARS: usize = 4_000;
 
 fn head(text: &str, max: usize) -> &str {
@@ -46,12 +46,12 @@ fn head(text: &str, max: usize) -> &str {
 }
 
 impl Task<'_> {
-    /// The run starts: it gets its place in the ledger.
-    pub(super) fn ledger_begin(&self, conv: &Conversation) {
-        if let Some(a) = self.deps.assist.as_deref().filter(|a| a.advisor.is_some()) {
+    /// The shift starts: it gets its place in the shift log.
+    pub(super) fn logbook_begin(&self, conv: &Conversation) {
+        if let Some(a) = self.deps.assist.as_deref().filter(|a| an.instructor.is_some()) {
             let c = self.cfg;
-            a.ledger.begin(
-                c.run,
+            a.shift_log.begin(
+                c.shift,
                 &c.def.name,
                 c.def.role,
                 &c.prompt,
@@ -62,8 +62,8 @@ impl Task<'_> {
 
     /// Takes in what the conversation gained.
     pub(super) fn sync(&self, conv: &Conversation) {
-        if let Some(a) = self.deps.assist.as_deref().filter(|a| a.advisor.is_some()) {
-            a.ledger.sync(self.cfg.run, &conv.messages);
+        if let Some(a) = self.deps.assist.as_deref().filter(|a| an.instructor.is_some()) {
+            a.shift_log.sync(self.cfg.shift, &conv.messages);
         }
     }
 }
@@ -71,9 +71,9 @@ impl Task<'_> {
 pub(super) struct LeadAssist<'a> {
     assist: &'a Assist,
     triggers: Option<Triggers>,
-    /// System messages that go in before the next request: advice, and what the router said.
+    /// System messages that go in before the next request: advice, and what the navigator said.
     notes: Vec<String>,
-    /// Router questions asked in the current turn, and what they cost.
+    /// Navigator questions asked in the current turn, and what they cost.
     used: u32,
     spent: Duration,
     /// Messages of the conversation `which_file` has looked at.
@@ -83,18 +83,18 @@ pub(super) struct LeadAssist<'a> {
 }
 
 impl<'a> LeadAssist<'a> {
-    /// `None` unless this is the lead and there is an advisor or a router to consult.
+    /// `None` unless this is the lead and there is an instructor or a navigator to consult.
     pub(super) fn new(t: &Task<'a>) -> Option<Self> {
         if t.cfg.def.role != Role::Lead {
             return None;
         }
         let deps = t.deps;
         let assist = deps.assist.as_deref()?;
-        if assist.advisor.is_none() && assist.router.is_none() {
+        if assist.instructor.is_none() && assist.navigator.is_none() {
             return None;
         }
         let triggers = assist
-            .advisor
+            .instructor
             .as_ref()
             .map(|a| Triggers::new(&a.def.checkpoints, &a.enabled));
         Some(Self {
@@ -108,39 +108,39 @@ impl<'a> LeadAssist<'a> {
         })
     }
 
-    /// `[label]`, the prefix of what the router says.
+    /// `[label]`, the prefix of what the navigator says.
     fn tag(&self) -> String {
         let label = self
             .assist
-            .router
+            .navigator
             .as_ref()
-            .map_or("router", |r| r.label.as_str());
+            .map_or("navigator", |r| r.label.as_str());
         format!("[{}]", label.to_lowercase())
     }
 
-    /// One router question. `None` when the router is off, the turn's cap is used up, or it
+    /// One navigator question. `None` when the navigator is off, the turn's cap is used up, or it
     /// could not answer (the lead then carries on without it).
     async fn consult(
         &mut self,
         t: &Task<'_>,
-        q: RouterQuestion,
-    ) -> Option<crate::msg::RouterAnswer> {
-        let router = self.assist.router_now()?;
-        if self.used >= router.max_per_turn {
+        q: NavigatorQuestion,
+    ) -> Option<crate::msg::NavigatorAnswer> {
+        let navigator = self.assist.navigator_now()?;
+        if self.used >= navigator.max_per_turn {
             return None;
         }
         self.used += 1;
-        let fork = self.assist.next_fork();
-        match router::ask(&router, &q, t.cancel).await {
+        let fork = self.assist.next_junction();
+        match navigator::ask(&navigator, &q, t.cancel).await {
             Ok(answer) => {
                 self.spent += answer.latency;
                 let _span = tracing::trace_span!(
-                    target: "busfactory_trace", "router",
+                    target: "busfactory_trace", "navigator",
                     kind = q.kind.as_str(),
                     latency_ms = answer.latency.as_millis() as u64,
                     turn_ms = self.spent.as_millis() as u64,
                 );
-                t.send(Msg::RouterAnswered {
+                t.send(Msg::NavigatorAnswered {
                     fork,
                     question: q,
                     answer: answer.clone(),
@@ -149,7 +149,7 @@ impl<'a> LeadAssist<'a> {
                 Some(answer)
             }
             Err(error) => {
-                let context = format!("router {}", q.kind.as_str());
+                let context = format!("navigator {}", q.kind.as_str());
                 t.send(Msg::IoError { context, error }).await;
                 None
             }
@@ -169,7 +169,7 @@ impl<'a> LeadAssist<'a> {
 
     /// `which_file`: the newest message names a symbol that more than one file has.
     async fn which_file(&mut self, t: &Task<'_>, conv: &Conversation) {
-        if self.assist.router_now().is_none() || conv.messages.len() <= self.seen {
+        if self.assist.navigator_now().is_none() || conv.messages.len() <= self.seen {
             return;
         }
         self.seen = conv.messages.len();
@@ -204,15 +204,15 @@ impl<'a> LeadAssist<'a> {
         let cwd = t.cfg.cwd.clone();
         let asked = text.clone();
         let found =
-            tokio::task::spawn_blocking(move || router::which_file_candidates(&cwd, &asked))
+            tokio::task::spawn_blocking(move || navigator::which_file_candidates(&cwd, &asked))
                 .await
                 .ok()
                 .flatten();
         let Some((symbol, files)) = found else {
             return;
         };
-        let q = RouterQuestion {
-            kind: RouterKind::WhichFile,
+        let q = NavigatorQuestion {
+            kind: NavigatorKind::WhichFile,
             context: format!(
                 "The request mentions `{symbol}`, which is in more than one file.\nRequest: {}",
                 head(&text, 300)
@@ -225,7 +225,7 @@ impl<'a> LeadAssist<'a> {
         let tag = self.tag();
         let note = match a.verdict {
             Verdict::Sharp => {
-                let body = router::read_head(&t.cfg.cwd, &a.choice, PREREAD_BYTES);
+                let body = navigator::read_head(&t.cfg.cwd, &a.choice, PREREAD_BYTES);
                 let mut note = format!(
                     "{tag} which_file: {} for `{symbol}` (p={:.2}, sharp).",
                     a.choice, a.p
@@ -248,8 +248,8 @@ impl<'a> LeadAssist<'a> {
 
     /// A tool call failed. Sharp `retry once` and `stop + ask` are for the loop to carry out.
     pub(super) async fn retry_or_stop(&mut self, t: &Task<'_>, tool: &str, error: &str) -> RetryDecision {
-        let q = RouterQuestion {
-            kind: RouterKind::RetryOrStop,
+        let q = NavigatorQuestion {
+            kind: NavigatorKind::RetryOrStop,
             context: format!("The tool `{tool}` failed with:\n{}", head(error, 300)),
             choices: RETRY_CHOICES.map(String::from).to_vec(),
         };
@@ -282,11 +282,11 @@ impl<'a> LeadAssist<'a> {
     /// tool choice of the next request, split puts the guess in front of the lead. Either way
     /// the lead gets another turn.
     async fn which_tool(&mut self, t: &Task<'_>, conv: &Conversation, tools: &[ToolSpec]) -> bool {
-        if self.nudged || self.assist.router_now().is_none() || tools.is_empty() {
+        if self.nudged || self.assist.navigator_now().is_none() || tools.is_empty() {
             return false;
         }
         let said = last_text(conv);
-        if !router::ends_with_intention(&said) {
+        if !navigator::ends_with_intention(&said) {
             return false;
         }
         let tail: String = said
@@ -297,8 +297,8 @@ impl<'a> LeadAssist<'a> {
             .into_iter()
             .rev()
             .collect();
-        let q = RouterQuestion {
-            kind: RouterKind::WhichTool,
+        let q = NavigatorQuestion {
+            kind: NavigatorKind::WhichTool,
             context: format!("The lead said, and then called no tool:\n{tail}"),
             choices: tools.iter().map(|s| s.name.to_string()).collect(),
         };
@@ -368,8 +368,8 @@ impl<'a> LeadAssist<'a> {
         }
     }
 
-    /// The turn would end. `true` when the lead should go round once more: the router nudged
-    /// it, or an advisor note is waiting for it.
+    /// The turn would end. `true` when the lead should go round once more: the navigator nudged
+    /// it, or an instructor note is waiting for it.
     pub(super) async fn on_idle(
         &mut self,
         t: &Task<'_>,
@@ -380,15 +380,15 @@ impl<'a> LeadAssist<'a> {
         if self.which_tool(t, conv, tools).await {
             return true;
         }
-        let workers = self.assist.ledger.completed_workers();
-        let hit = self.triggers.as_mut().and_then(|tr| tr.on_idle(workers));
+        let drivers = self.assist.shift_log.completed_drivers();
+        let hit = self.triggers.as_mut().and_then(|tr| tr.on_idle(drivers));
         if let Some((cp, detail)) = hit {
             self.checkpoint(t, conv, mode, cp, detail).await;
         }
         !self.notes.is_empty()
     }
 
-    /// A checkpoint fired. The `checkpoint` hook can skip it (exit 2); otherwise the advisor
+    /// A checkpoint fired. The `checkpoint` hook can skip it (exit 2); otherwise the instructor
     /// reads the session and its advice waits in `notes`.
     async fn checkpoint(
         &mut self,
@@ -398,7 +398,7 @@ impl<'a> LeadAssist<'a> {
         cp: Checkpoint,
         detail: String,
     ) {
-        let Some(adv) = self.assist.advisor_now() else {
+        let Some(adv) = self.assist.instructor_now() else {
             return;
         };
         let extra = Map::from_iter([
@@ -417,7 +417,7 @@ impl<'a> LeadAssist<'a> {
         })
         .await;
         t.sync(conv);
-        let packet = self.assist.ledger.packet(adv.packet_max_tokens);
+        let packet = self.assist.shift_log.packet(adv.packet_max_tokens);
         let text = t.deps.hooks.redact(&packet.text).into_owned();
         let prompt = format!(
             "Checkpoint: {} ({detail}).\n\nThe session so far:\n\n{text}\nGive the lead short, \
@@ -428,37 +428,37 @@ impl<'a> LeadAssist<'a> {
             Ok(advice) => advice,
             Err(error) => {
                 t.send(Msg::IoError {
-                    context: "advisor".into(),
+                    context: "instructor".into(),
                     error,
                 })
                 .await;
                 String::new()
             }
         };
-        t.send(Msg::AdvisorSpoke {
+        t.send(Msg::InstructorSpoke {
             checkpoint: cp,
             advice: advice.clone(),
             tokens_read: packet.tokens,
         })
         .await;
         if !advice.is_empty() {
-            self.notes.push(format!("[advisor] {advice}"));
+            self.notes.push(format!("[instructor] {advice}"));
         }
     }
 }
 
-/// The advisor's turn: one request on its own model and account, with its read-only tools
-/// (never `delegate`, `edit`, `write` or `bash`, whatever its definition lists).
+/// The instructor's turn: one request on its own model and account, with its read-only tools
+/// (never `assign_driver`, `edit`, `write` or `bash`, whatever its definition lists).
 async fn advise(
     t: &Task<'_>,
-    adv: &crate::assist::AdvisorSeat,
+    adv: &crate::assist::InstructorSeat,
     prompt: &str,
 ) -> Result<String, String> {
-    let eff = effective_tools(&adv.def, Role::Advisor, 0, true, 0);
+    let eff = effective_tools(&adv.def, Role::Instructor, 0, true, 0);
     let specs = t.deps.tools.specs(&eff);
     let mut messages = vec![Message::text(MessageRole::User, prompt)];
     let cx = ToolCx {
-        run: t.cfg.run,
+        shift: t.cfg.shift,
         cwd: t.cfg.cwd.clone(),
         cancel: t.cancel.clone(),
         limits: t.cfg.limits,
@@ -466,7 +466,7 @@ async fn advise(
         memory: None,
     };
     let mut advice = String::new();
-    for _ in 0..ADVISOR_ROUNDS {
+    for _ in 0..INSTRUCTOR_ROUNDS {
         let req = ChatRequest {
             model: adv.seat.model.clone(),
             system: adv.def.system_prompt.clone(),

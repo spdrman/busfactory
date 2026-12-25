@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot_core::backend::{service_name, TaskState, MAX_ATTEMPTS};
+use busfactory_depot_core::backend::{service_name, TaskState, MAX_TRIPS};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, Limits};
 use busfactory_depot_core::fake::FakeBackend;
 #[path = "common/runner_rig.rs"]
 mod rig;
 
-use busfactory_depot_core::{ErrorCode, JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_depot_core::{ErrorCode, TicketId, PassengerRequest, PassengerState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -20,7 +20,7 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     config: DepotConfig,
     clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
@@ -28,12 +28,12 @@ struct Pool {
     _dir: tempfile::TempDir,
 }
 
-fn pool(limits: serde_json::Value) -> Pool {
+fn fleet(limits: serde_json::Value) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     for id in ["w1", "w2"] {
-        backend.add_worker(
+        backend.add_bus(
             id,
             ResourceRequest {
                 nano_cpus: 4_000_000_000,
@@ -54,7 +54,7 @@ fn pool(limits: serde_json::Value) -> Pool {
     );
     let coordinator =
         Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
-    Pool {
+    Fleet {
         config,
         clock,
         backend,
@@ -63,7 +63,7 @@ fn pool(limits: serde_json::Value) -> Pool {
     }
 }
 
-fn request(key: &str, retries: u32) -> JobRequest {
+fn request(key: &str, retries: u32) -> PassengerRequest {
     serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -75,27 +75,27 @@ fn request(key: &str, retries: u32) -> JobRequest {
     .unwrap()
 }
 
-impl Pool {
-    fn submit(&self, key: &str, retries: u32) -> JobId {
+impl Fleet {
+    fn submit(&self, key: &str, retries: u32) -> TicketId {
         self.coordinator
             .submit(&alice(), &request(key, retries))
             .unwrap()
-            .job_id
+            .ticket_id
     }
 
-    fn status(&self, job: JobId) -> busfactory_depot_core::JobStatus {
-        self.coordinator.status(&alice(), job).unwrap()
+    fn status(&self, passenger: TicketId) -> busfactory_depot_core::PassengerStatus {
+        self.coordinator.status(&alice(), passenger).unwrap()
     }
 
     async fn tick(&self) {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    async fn lose(&self, job: JobId) {
+    async fn lose(&self, passenger: TicketId) {
         self.tick().await;
-        let number = self.status(job).attempt.number;
+        let number = self.status(passenger).trip.number;
         self.backend
-            .set_task(&service_name("local", job, number), TaskState::Rejected, None);
+            .set_task(&service_name("local", passenger, number), TaskState::Rejected, None);
         self.tick().await;
     }
 
@@ -111,146 +111,146 @@ fn quiet() -> serde_json::Value {
 
 #[tokio::test]
 async fn an_infrastructure_failure_is_retried_after_a_delay() {
-    let pool = pool(quiet());
-    let job = pool.submit("a", 2);
-    pool.lose(job).await;
-    let status = pool.status(job);
-    assert_eq!(status.attempt.number, 2);
-    assert_eq!(status.state, JobState::Queued);
-    pool.wait_out(5_000).await;
-    assert_eq!(pool.status(job).state, JobState::Queued);
-    pool.wait_out(60_000).await;
-    assert_ne!(pool.status(job).state, JobState::Queued);
+    let fleet = fleet(quiet());
+    let passenger = fleet.submit("a", 2);
+    fleet.lose(passenger).await;
+    let status = fleet.status(passenger);
+    assert_eq!(status.trip.number, 2);
+    assert_eq!(status.state, PassengerState::Queued);
+    fleet.wait_out(5_000).await;
+    assert_eq!(fleet.status(passenger).state, PassengerState::Queued);
+    fleet.wait_out(60_000).await;
+    assert_ne!(fleet.status(passenger).state, PassengerState::Queued);
 }
 
 #[tokio::test]
 async fn the_budget_is_never_exceeded_even_across_restarts() {
-    let pool = pool(quiet());
-    let job = pool.submit("a", 2);
-    pool.lose(job).await;
-    pool.wait_out(10 * 60_000).await;
-    drop(pool.coordinator);
+    let fleet = fleet(quiet());
+    let passenger = fleet.submit("a", 2);
+    fleet.lose(passenger).await;
+    fleet.wait_out(10 * 60_000).await;
+    drop(fleet.coordinator);
     let coordinator = Coordinator::open(
-        pool.config.clone(),
+        fleet.config.clone(),
         None,
-        pool.backend.clone(),
-        pool.clock.clone(),
+        fleet.backend.clone(),
+        fleet.clock.clone(),
     )
     .unwrap();
-    let pool = Pool {
+    let fleet = Fleet {
         coordinator,
-        ..pool
+        ..fleet
     };
-    pool.lose(job).await;
-    assert_eq!(pool.status(job).attempt.number, 3);
-    pool.wait_out(10 * 60_000).await;
-    pool.lose(job).await;
-    pool.wait_out(10 * 60_000).await;
-    let status = pool.status(job);
-    assert_eq!(status.attempt.number, 3);
-    assert_eq!(status.state, JobState::InfrastructureFailed);
+    fleet.lose(passenger).await;
+    assert_eq!(fleet.status(passenger).trip.number, 3);
+    fleet.wait_out(10 * 60_000).await;
+    fleet.lose(passenger).await;
+    fleet.wait_out(10 * 60_000).await;
+    let status = fleet.status(passenger);
+    assert_eq!(status.trip.number, 3);
+    assert_eq!(status.state, PassengerState::InfrastructureFailed);
 }
 
 #[tokio::test]
-async fn a_job_that_asked_for_nothing_is_never_retried() {
-    let pool = pool(quiet());
-    let job = pool.submit("a", 0);
-    pool.lose(job).await;
-    pool.wait_out(10 * 60_000).await;
-    let status = pool.status(job);
-    assert_eq!(status.attempt.number, 1);
-    assert_eq!(status.state, JobState::InfrastructureFailed);
+async fn a_passenger_that_asked_for_nothing_is_never_retried() {
+    let fleet = fleet(quiet());
+    let passenger = fleet.submit("a", 0);
+    fleet.lose(passenger).await;
+    fleet.wait_out(10 * 60_000).await;
+    let status = fleet.status(passenger);
+    assert_eq!(status.trip.number, 1);
+    assert_eq!(status.state, PassengerState::InfrastructureFailed);
 }
 
 #[tokio::test]
 async fn an_unknown_outcome_and_a_cancel_are_never_retried() {
-    let pool = pool(quiet());
-    let lost = pool.submit("lost", 2);
-    pool.tick().await;
-    pool.backend
+    let fleet = fleet(quiet());
+    let lost = fleet.submit("lost", 2);
+    fleet.tick().await;
+    fleet.backend
         .set_task(&service_name("local", lost, 1), TaskState::Orphaned, None);
-    pool.tick().await;
-    pool.wait_out(10 * 60_000).await;
-    assert_eq!(pool.status(lost).state, JobState::OutcomeUnknown);
-    assert_eq!(pool.status(lost).attempt.number, 1);
+    fleet.tick().await;
+    fleet.wait_out(10 * 60_000).await;
+    assert_eq!(fleet.status(lost).state, PassengerState::OutcomeUnknown);
+    assert_eq!(fleet.status(lost).trip.number, 1);
 
-    let cancelled = pool.submit("cancelled", 2);
-    pool.tick().await;
-    pool.coordinator.cancel(&alice(), cancelled).unwrap();
-    pool.tick().await;
-    pool.wait_out(10 * 60_000).await;
-    assert_eq!(pool.status(cancelled).attempt.number, 1);
+    let cancelled = fleet.submit("cancelled", 2);
+    fleet.tick().await;
+    fleet.coordinator.cancel(&alice(), cancelled).unwrap();
+    fleet.tick().await;
+    fleet.wait_out(10 * 60_000).await;
+    assert_eq!(fleet.status(cancelled).trip.number, 1);
 }
 
 #[tokio::test]
 async fn a_request_over_the_ceiling_is_refused_not_clamped() {
-    let pool = pool(quiet());
-    let refused = pool
+    let fleet = fleet(quiet());
+    let refused = fleet
         .coordinator
         .submit(&alice(), &request("a", 3))
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidArgument);
     assert!(refused.message.contains("max_auto_retries"), "{}", refused.message);
-    assert!(pool.coordinator.submit(&alice(), &request("b", 2)).is_ok());
+    assert!(fleet.coordinator.submit(&alice(), &request("b", 2)).is_ok());
 }
 
 #[tokio::test]
 async fn the_hourly_brake_holds_retries_as_queued_with_the_reason() {
-    let pool = pool(serde_json::json!({"max_auto_retries_per_hour": 1}));
-    let first = pool.submit("a", 2);
-    let second = pool.submit("b", 2);
-    pool.tick().await;
-    for job in [first, second] {
-        pool.backend.set_task(
-            &service_name("local", job, 1),
+    let fleet = fleet(serde_json::json!({"max_auto_retries_per_hour": 1}));
+    let first = fleet.submit("a", 2);
+    let second = fleet.submit("b", 2);
+    fleet.tick().await;
+    for passenger in [first, second] {
+        fleet.backend.set_task(
+            &service_name("local", passenger, 1),
             TaskState::Rejected,
             None,
         );
     }
-    pool.tick().await;
-    pool.wait_out(2 * 60_000).await;
-    assert_ne!(pool.status(first).state, JobState::Queued);
-    let held = pool.status(second);
-    assert_eq!(held.attempt.number, 2);
-    assert_eq!(held.state, JobState::Queued);
+    fleet.tick().await;
+    fleet.wait_out(2 * 60_000).await;
+    assert_ne!(fleet.status(first).state, PassengerState::Queued);
+    let held = fleet.status(second);
+    assert_eq!(held.trip.number, 2);
+    assert_eq!(held.state, PassengerState::Queued);
     assert!(
         held.reason.unwrap_or_default().contains("retr"),
         "the held retry says why"
     );
-    pool.wait_out(61 * 60_000).await;
-    assert_ne!(pool.status(second).state, JobState::Queued);
+    fleet.wait_out(61 * 60_000).await;
+    assert_ne!(fleet.status(second).state, PassengerState::Queued);
 }
 
 #[tokio::test]
-async fn the_retry_prefers_another_node() {
-    let pool = pool(quiet());
-    let job = pool.submit("a", 1);
-    pool.tick().await;
-    let before = pool.status(job).attempt.worker_id.clone();
+async fn the_retry_prefers_another_bus() {
+    let fleet = fleet(quiet());
+    let passenger = fleet.submit("a", 1);
+    fleet.tick().await;
+    let before = fleet.status(passenger).trip.bus_id.clone();
     assert!(before.is_some());
-    pool.lose(job).await;
-    pool.wait_out(2 * 60_000).await;
-    let after = pool.status(job).attempt.worker_id.clone();
+    fleet.lose(passenger).await;
+    fleet.wait_out(2 * 60_000).await;
+    let after = fleet.status(passenger).trip.bus_id.clone();
     assert!(after.is_some());
     assert_ne!(before, after);
 }
 
 #[tokio::test]
 async fn a_manual_retry_does_not_use_the_automatic_budget() {
-    let pool = pool(quiet());
-    let job = pool.submit("a", 0);
-    pool.lose(job).await;
-    let reply = pool.coordinator.retry(&alice(), job, false).unwrap();
-    assert_eq!(reply.attempt_number, 2);
+    let fleet = fleet(quiet());
+    let passenger = fleet.submit("a", 0);
+    fleet.lose(passenger).await;
+    let reply = fleet.coordinator.retry(&alice(), passenger, false).unwrap();
+    assert_eq!(reply.trip_number, 2);
 }
 
 #[test]
-fn the_manual_attempt_ceiling_is_fifty() {
-    assert_eq!(MAX_ATTEMPTS, 50);
+fn the_manual_trip_ceiling_is_fifty() {
+    assert_eq!(MAX_TRIPS, 50);
 }
 
-impl Pool {
-    async fn run_past_its_execution_timeout(&self, job: JobId) {
+impl Fleet {
+    async fn run_past_its_execution_timeout(&self, passenger: TicketId) {
         self.tick().await;
         self.tick().await;
         self.wait_out(601_000).await;
@@ -259,41 +259,41 @@ impl Pool {
 }
 
 #[tokio::test]
-async fn an_execution_timeout_is_retried_only_when_the_job_asked_for_it() {
-    let pool = pool(quiet());
+async fn an_execution_timeout_is_retried_only_when_the_passenger_asked_for_it() {
+    let fleet = fleet(quiet());
     let mut asked = request("asked", 2);
     asked.retry_on_timeout = true;
-    let asked = pool.coordinator.submit(&alice(), &asked).unwrap().job_id;
-    let plain = pool.submit("plain", 2);
-    pool.run_past_its_execution_timeout(asked).await;
-    let retried = pool.status(asked);
-    assert_eq!(retried.attempt.number, 2);
-    assert_eq!(retried.state, JobState::Queued);
-    let left = pool.status(plain);
-    assert_eq!(left.attempt.number, 1);
-    assert_eq!(left.state, JobState::TimedOut);
+    let asked = fleet.coordinator.submit(&alice(), &asked).unwrap().ticket_id;
+    let plain = fleet.submit("plain", 2);
+    fleet.run_past_its_execution_timeout(asked).await;
+    let retried = fleet.status(asked);
+    assert_eq!(retried.trip.number, 2);
+    assert_eq!(retried.state, PassengerState::Queued);
+    let left = fleet.status(plain);
+    assert_eq!(left.trip.number, 1);
+    assert_eq!(left.state, PassengerState::TimedOut);
 }
 
 #[tokio::test]
 async fn a_start_timeout_requeue_is_not_an_automatic_retry() {
-    let pool = pool(quiet());
+    let fleet = fleet(quiet());
     let mut asked = request("asked", 2);
     asked.retry_on_timeout = true;
-    let job = pool.coordinator.submit(&alice(), &asked).unwrap().job_id;
-    pool.tick().await;
-    pool.backend
-        .set_task(&service_name("local", job, 1), TaskState::Starting, None);
-    pool.tick().await;
-    pool.wait_out(601_000).await;
-    pool.tick().await;
-    pool.tick().await;
-    let status = pool.status(job);
-    assert_eq!(status.attempt.number, 2);
+    let passenger = fleet.coordinator.submit(&alice(), &asked).unwrap().ticket_id;
+    fleet.tick().await;
+    fleet.backend
+        .set_task(&service_name("local", passenger, 1), TaskState::Starting, None);
+    fleet.tick().await;
+    fleet.wait_out(601_000).await;
+    fleet.tick().await;
+    fleet.tick().await;
+    let status = fleet.status(passenger);
+    assert_eq!(status.trip.number, 2);
     let reason = status.reason.unwrap_or_default();
     assert!(!reason.contains("automatic retry"), "{reason}");
-    pool.lose(job).await;
-    pool.wait_out(10 * 60_000).await;
-    assert_eq!(pool.status(job).attempt.number, 3);
+    fleet.lose(passenger).await;
+    fleet.wait_out(10 * 60_000).await;
+    assert_eq!(fleet.status(passenger).trip.number, 3);
 }
 
 #[tokio::test]
@@ -307,16 +307,16 @@ async fn a_failed_command_is_never_retried() {
     rig.finish(&a, 7).await;
     rig.clock.advance(10 * 60_000);
     rig.tick().await;
-    let status = rig.status(a.job);
-    assert_eq!(status.state, JobState::Failed);
-    assert_eq!(status.attempt.number, 1);
+    let status = rig.status(a.passenger);
+    assert_eq!(status.state, PassengerState::Failed);
+    assert_eq!(status.trip.number, 1);
 }
 
 #[tokio::test]
 async fn a_retry_says_why_it_exists_in_the_status() {
-    let pool = pool(quiet());
-    let job = pool.submit("a", 2);
-    pool.lose(job).await;
-    let reason = pool.status(job).reason.unwrap_or_default();
+    let fleet = fleet(quiet());
+    let passenger = fleet.submit("a", 2);
+    fleet.lose(passenger).await;
+    let reason = fleet.status(passenger).reason.unwrap_or_default();
     assert!(reason.contains("automatic retry after infrastructure_failed"), "{reason}");
 }

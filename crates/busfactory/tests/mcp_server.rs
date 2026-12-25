@@ -11,7 +11,7 @@ mod common;
 use std::collections::HashSet;
 use std::fs;
 
-use busfactory_core::workflow::Workflow;
+use busfactory_core::route::Route;
 use busfactory_testkit::xdg_temp;
 use common::mcp_client::{lines_that_are_not_json_rpc, mcp_command, McpClient, Protocol};
 use common::schema;
@@ -45,7 +45,7 @@ fn every_stdout_line_is_json_rpc_even_with_trace_logging() {
             Protocol::V2025_11_25 => drop(c.initialize_legacy().expect("initialize")),
         }
         c.list_tools();
-        c.call("workflow_list", json!({})).expect("workflow_list");
+        c.call("route_list", json!({})).expect("route_list");
         // A method nobody implements still gets one JSON-RPC line back, not a log line.
         let line = json!({ "jsonrpc": "2.0", "id": 900, "method": "no/such/method", "params": {} });
         let answer = c.raw(&line.to_string());
@@ -201,11 +201,11 @@ fn every_tool_schema_is_valid_2020_12_and_every_result_matches_its_output_schema
             {
                 continue;
             }
-            // `workflow_validate` and `workflow_plan` take `name` or `toml` and the schema cannot
+            // `route_validate` and `route_plan` take `name` or `toml` and the schema cannot
             // say "one of", so they get a draft; every other tool here takes nothing.
             let args = match name {
-                "workflow_validate" | "workflow_plan" => {
-                    json!({ "toml": "[[step]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n" })
+                "route_validate" | "route_plan" => {
+                    json!({ "toml": "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n" })
                 }
                 _ => json!({}),
             };
@@ -250,12 +250,12 @@ fn an_unknown_tool_is_minus_32602() {
 #[test]
 fn the_default_flags_list_no_write_or_run_tool() {
     let off = [
-        "workflow_create",
-        "workflow_update",
-        "workflow_run",
-        "agent_run",
-        "run_status",
-        "run_cancel",
+        "route_create",
+        "route_update",
+        "route_run",
+        "driver_run",
+        "execution_status",
+        "execution_cancel",
     ];
     for p in Protocol::BOTH {
         let home = xdg_temp();
@@ -266,7 +266,7 @@ fn the_default_flags_list_no_write_or_run_tool() {
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect();
         assert!(
-            names.iter().any(|n| n == "workflow_list"),
+            names.iter().any(|n| n == "route_list"),
             "{p:?}: {names:?}"
         );
         for n in off {
@@ -285,20 +285,20 @@ fn the_default_flags_list_no_write_or_run_tool() {
 fn the_list_scenario_matches_its_golden_transcript() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
-        let dir = home.path().join("proj/.busfactory/workflows");
+        let dir = home.path().join("proj/.busfactory/routes");
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("ship.toml"),
             "name = \"ship\"\ndescription = \"Plan, build, check\"\n\n\
-             [[step]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-             [[step]]\nagent = \"build\"\nprompt = \"Build it: {{prev.summary}}\"\n",
+             [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+             [[stop]]\nagent = \"build\"\nprompt = \"Build it: {{prev.summary}}\"\n",
         )
         .unwrap();
         let mut c = client(home.path(), p, &[]);
         c.list_tools();
-        let r = c.call("workflow_list", json!({})).expect("workflow_list");
+        let r = c.call("route_list", json!({})).expect("route_list");
         assert_eq!(
-            r["structuredContent"]["workflows"][0]["name"], "ship",
+            r["structuredContent"]["routes"][0]["name"], "ship",
             "{p:?}: {r}"
         );
         c.transcript.assert_matches("list");
@@ -308,32 +308,32 @@ fn the_list_scenario_matches_its_golden_transcript() {
 #[test]
 fn the_read_scenarios_match_their_golden_transcripts() {
     for (scenario, tool, args) in [
-        ("get", "workflow_get", json!({ "name": "fix" })),
-        ("explain", "workflow_explain", json!({ "name": "fix" })),
+        ("get", "route_get", json!({ "name": "fix" })),
+        ("explain", "route_explain", json!({ "name": "fix" })),
         (
             "validate-good",
-            "workflow_validate",
-            json!({ "toml": "[[step]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n" }),
+            "route_validate",
+            json!({ "toml": "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n" }),
         ),
         (
             "validate-bad",
-            "workflow_validate",
-            json!({ "toml": "[[step]]\nagent = \"nobody\"\nprompt = \"{{input}}\"\n" }),
+            "route_validate",
+            json!({ "toml": "[[stop]]\nagent = \"nobody\"\nprompt = \"{{input}}\"\n" }),
         ),
         (
             "dry-run",
-            "workflow_dry_run",
+            "route_dry_run",
             json!({ "name": "fix", "input": "login fails" }),
         ),
-        ("agents", "agent_list", json!({})),
+        ("drivers", "driver_list", json!({})),
     ] {
         for p in Protocol::BOTH {
             let home = xdg_temp();
-            let dir = home.path().join("proj/.busfactory/workflows");
+            let dir = home.path().join("proj/.busfactory/routes");
             fs::create_dir_all(&dir).unwrap();
             fs::write(
                 dir.join("fix.toml"),
-                include_str!("../../../crates/busfactory-core/assets/workflows/fix.toml"),
+                include_str!("../../../crates/busfactory-core/assets/routes/fix.toml"),
             )
             .unwrap();
             let mut c = client(home.path(), p, &[]);
@@ -350,11 +350,11 @@ fn the_read_scenarios_match_their_golden_transcripts() {
 fn the_resource_and_prompt_scenarios_match_their_golden_transcripts() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
-        let dir = home.path().join("proj/.busfactory/workflows");
+        let dir = home.path().join("proj/.busfactory/routes");
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("fix.toml"),
-            include_str!("../../../crates/busfactory-core/assets/workflows/fix.toml"),
+            include_str!("../../../crates/busfactory-core/assets/routes/fix.toml"),
         )
         .unwrap();
         let mut c = client(home.path(), p, &[]);
@@ -362,26 +362,26 @@ fn the_resource_and_prompt_scenarios_match_their_golden_transcripts() {
             .expect("resources/list");
         c.request("resources/templates/list", json!({}))
             .expect("resources/templates/list");
-        c.read_resource("busfactory://workflows/project/fix")
-            .expect("a workflow resource");
-        c.read_resource("busfactory://schema/workflow")
+        c.read_resource("busfactory://routes/project/fix")
+            .expect("a route resource");
+        c.read_resource("busfactory://schema/route")
             .expect("the schema resource");
         assert_eq!(
-            c.read_resource("busfactory://workflows/project/%2e%2e")
+            c.read_resource("busfactory://routes/project/%2e%2e")
                 .expect_err("a path-shaped name")
                 .code,
             -32602
         );
         c.list_prompts().expect("prompts/list");
-        c.get_prompt("review_workflow", json!({ "name": "fix" }))
-            .expect("review_workflow");
+        c.get_prompt("review_route", json!({ "name": "fix" }))
+            .expect("review_route");
         c.transcript.assert_matches("resources-prompts");
     }
 }
 
 const SHIP: &str = "name = \"ship\"\ndescription = \"Plan, then build\"\n\n\
-    [[step]]\nagent = \"explore\"\nprompt = \"Look: {{input}}\"\n\n\
-    [[step]]\nagent = \"plan\"\nprompt = \"Plan: {{prev.summary}}\"\n";
+    [[stop]]\nagent = \"explore\"\nprompt = \"Look: {{input}}\"\n\n\
+    [[stop]]\nagent = \"plan\"\nprompt = \"Plan: {{prev.summary}}\"\n";
 
 #[test]
 fn write_tools_are_absent_without_the_flag_and_present_with_it() {
@@ -398,38 +398,38 @@ fn write_tools_are_absent_without_the_flag_and_present_with_it() {
         assert!(
             !names(&mut c)
                 .iter()
-                .any(|n| n.starts_with("workflow_c") || n == "workflow_update"),
+                .any(|n| n.starts_with("route_c") || n == "route_update"),
             "{p:?}"
         );
         let args = json!({ "name": "x", "scope": "project", "toml": SHIP });
         assert_eq!(
-            c.call("workflow_create", args.clone()).unwrap_err().code,
+            c.call("route_create", args.clone()).unwrap_err().code,
             -32602,
             "{p:?}"
         );
 
         let mut c = client(home.path(), p, &["--allow", "write"]);
         let listed = names(&mut c);
-        for n in ["workflow_create", "workflow_update"] {
+        for n in ["route_create", "route_update"] {
             assert!(listed.iter().any(|x| x == n), "{p:?}: {n} in {listed:?}");
         }
         // A gate is refused without the second flag and written with it.
         let gated = format!("{SHIP}gate = \"cargo test\"\n");
         let args = json!({ "name": "gated", "scope": "project", "toml": gated });
         let refused = c
-            .call("workflow_create", args.clone())
+            .call("route_create", args.clone())
             .expect("a tool error, not a protocol one");
         assert_eq!(refused["isError"], true, "{p:?}: {refused}");
         assert!(!home
             .path()
-            .join("proj/.busfactory/workflows/gated.toml")
+            .join("proj/.busfactory/routes/gated.toml")
             .exists());
         let mut c = client(home.path(), p, &["--allow", "write", "--allow", "gates"]);
-        let made = c.call("workflow_create", args).expect("create");
+        let made = c.call("route_create", args).expect("create");
         assert_ne!(made["isError"], true, "{p:?}: {made}");
         assert!(home
             .path()
-            .join("proj/.busfactory/workflows/gated.toml")
+            .join("proj/.busfactory/routes/gated.toml")
             .is_file());
         // `--allow gates` alone is a usage error.
         let out = common::busfactory(home.path(), &["mcp", "--allow", "gates"]);
@@ -448,7 +448,7 @@ fn the_create_update_conflict_scenario_matches_its_golden_transcript() {
         c.list_tools();
         let created = c
             .call(
-                "workflow_create",
+                "route_create",
                 json!({ "name": "ship", "scope": "project", "toml": SHIP }),
             )
             .expect("create");
@@ -458,7 +458,7 @@ fn the_create_update_conflict_scenario_matches_its_golden_transcript() {
             .to_owned();
         let v2 = SHIP.replace("Plan, then build", "Plan, build, check");
         let first = c
-            .call("workflow_update", json!({ "name": "ship", "scope": "project", "toml": v2, "expected_revision": rev1 }))
+            .call("route_update", json!({ "name": "ship", "scope": "project", "toml": v2, "expected_revision": rev1 }))
             .expect("update");
         let rev2 = first["structuredContent"]["revision"]
             .as_str()
@@ -468,24 +468,24 @@ fn the_create_update_conflict_scenario_matches_its_golden_transcript() {
         // The same revision again: the conflict names the one the first update produced.
         let v3 = SHIP.replace("Plan, then build", "other");
         let second = c
-            .call("workflow_update", json!({ "name": "ship", "scope": "project", "toml": v3, "expected_revision": rev1 }))
+            .call("route_update", json!({ "name": "ship", "scope": "project", "toml": v3, "expected_revision": rev1 }))
             .expect("update");
         assert_eq!(second["isError"], true, "{p:?}: {second}");
         assert!(second.to_string().contains(&rev2), "{p:?}: {second}");
         let read =
-            fs::read_to_string(home.path().join("proj/.busfactory/workflows/ship.toml")).unwrap();
+            fs::read_to_string(home.path().join("proj/.busfactory/routes/ship.toml")).unwrap();
         assert_eq!(read, v2);
         c.transcript.assert_matches("create_update_conflict");
     }
 }
 
-/// Polls `run_status` until the run has an exit code and has left `running`: the exit code is
+/// Polls `execution_status` until the run has an exit code and has left `running`: the exit code is
 /// read off the child's last event, a moment before the process is reaped and the status settles.
 fn finished(c: &mut McpClient, run: &str) -> Value {
     for _ in 0..120 {
         let r = c
-            .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
-            .expect("run_status");
+            .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+            .expect("execution_status");
         assert_ne!(r["isError"], true, "{r}");
         let body = &r["structuredContent"];
         if !body["exit_code"].is_null()
@@ -501,7 +501,7 @@ fn finished(c: &mut McpClient, run: &str) -> Value {
 fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
-        let dir = home.path().join("proj/.busfactory/workflows");
+        let dir = home.path().join("proj/.busfactory/routes");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("ship.toml"), SHIP).unwrap();
         let mut c = client(home.path(), p, &["--allow", "run"]);
@@ -510,7 +510,7 @@ fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect();
-        for n in ["workflow_run", "agent_run", "run_status", "run_cancel"] {
+        for n in ["route_run", "driver_run", "execution_status", "execution_cancel"] {
             assert!(names.iter().any(|x| x == n), "{p:?}: {n} in {names:?}");
         }
         // Read-only until the first run: no session exists yet.
@@ -523,10 +523,10 @@ fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
         );
         let started = c
             .call(
-                "workflow_run",
+                "route_run",
                 json!({ "name": "ship", "scope": "project", "input": "the repo" }),
             )
-            .expect("workflow_run");
+            .expect("route_run");
         assert_eq!(
             started["structuredContent"]["status"], "starting",
             "{started}"
@@ -543,18 +543,18 @@ fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
         // How many polls it took depends on timing, so the golden file starts here: the final
         // status, a cancel of the finished run (which changes nothing), and an unknown handle.
         c.transcript = common::transcript::Transcript::new(home.path());
-        c.call("run_status", json!({ "run": run }))
-            .expect("run_status");
+        c.call("execution_status", json!({ "run": run }))
+            .expect("execution_status");
         let cancelled = c
-            .call("run_cancel", json!({ "run": run }))
-            .expect("run_cancel");
+            .call("execution_cancel", json!({ "run": run }))
+            .expect("execution_cancel");
         assert_eq!(
             cancelled["structuredContent"]["status"], "completed",
             "{cancelled}"
         );
         let unknown = c
             .call(
-                "run_status",
+                "execution_status",
                 json!({ "run": "run-00000000000000000000000000" }),
             )
             .expect("unknown");
@@ -567,17 +567,17 @@ fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
 fn the_run_resources_scenario_matches_its_golden_transcript() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
-        let dir = home.path().join("proj/.busfactory/workflows");
+        let dir = home.path().join("proj/.busfactory/routes");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("ship.toml"), SHIP).unwrap();
         let mut c = client(home.path(), p, &["--allow", "run"]);
         c.list_tools();
         let started = c
             .call(
-                "workflow_run",
+                "route_run",
                 json!({ "name": "ship", "scope": "project", "input": "the repo" }),
             )
-            .expect("workflow_run");
+            .expect("route_run");
         let run = started["structuredContent"]["run"]
             .as_str()
             .unwrap()
@@ -617,28 +617,28 @@ fn the_run_resources_scenario_matches_its_golden_transcript() {
     );
 }
 
-/// #183: the write round trip against the binary. What `workflow_create` wrote is what
-/// `workflow_get` returns (byte for byte, with the provenance line on top), it parses, the
+/// #183: the write round trip against the binary. What `route_create` wrote is what
+/// `route_get` returns (byte for byte, with the provenance line on top), it parses, the
 /// revision `create` gave is the one `get` gives and the one `update` insists on, and
-/// `busfactory workflow list --json` shows the file.
+/// `busfactory route list --json` shows the file.
 #[test]
 fn the_write_round_trip_matches_what_get_returns_and_the_cli_lists_it() {
     const PROVENANCE: &str = "# written through busfactory mcp, ";
     for p in Protocol::BOTH {
         let home = xdg_temp();
         fs::create_dir_all(home.path().join("proj/.busfactory")).unwrap();
-        let on_disk = home.path().join("proj/.busfactory/workflows/ship.toml");
+        let on_disk = home.path().join("proj/.busfactory/routes/ship.toml");
         let mut c = client(home.path(), p, &["--allow", "write"]);
         c.list_tools();
 
         let draft = c
-            .call("workflow_validate", json!({ "toml": SHIP }))
+            .call("route_validate", json!({ "toml": SHIP }))
             .expect("validate a draft");
         assert_eq!(draft["structuredContent"]["ok"], true, "{p:?}: {draft}");
 
         let made = c
             .call(
-                "workflow_create",
+                "route_create",
                 json!({ "name": "ship", "scope": "project", "toml": SHIP }),
             )
             .expect("create");
@@ -650,7 +650,7 @@ fn the_write_round_trip_matches_what_get_returns_and_the_cli_lists_it() {
 
         let got = c
             .call(
-                "workflow_get",
+                "route_get",
                 json!({ "name": "ship", "scope": "project" }),
             )
             .expect("get");
@@ -667,8 +667,8 @@ fn the_write_round_trip_matches_what_get_returns_and_the_cli_lists_it() {
         let (first, rest) = text.split_once('\n').expect("a provenance line and a body");
         assert!(first.starts_with(PROVENANCE), "{p:?}: {first}");
         assert_eq!(rest, SHIP, "{p:?}: the body is not what was submitted");
-        let parsed = Workflow::parse("ship", &text).expect("the written file parses");
-        assert_eq!(parsed.steps.len(), 2);
+        let parsed = Route::parse("ship", &text).expect("the written file parses");
+        assert_eq!(parsed.stops.len(), 2);
         assert_eq!(
             fs::read_dir(on_disk.parent().unwrap()).unwrap().count(),
             1,
@@ -679,7 +679,7 @@ fn the_write_round_trip_matches_what_get_returns_and_the_cli_lists_it() {
         // then conflicts and writes nothing.
         let v2 = SHIP.replace("Plan, then build", "Plan, build, check");
         let updated = c
-            .call("workflow_update", json!({ "name": "ship", "scope": "project", "toml": v2, "expected_revision": rev1 }))
+            .call("route_update", json!({ "name": "ship", "scope": "project", "toml": v2, "expected_revision": rev1 }))
             .expect("update");
         assert_ne!(updated["isError"], true, "{p:?}: {updated}");
         let rev2 = updated["structuredContent"]["revision"]
@@ -690,7 +690,7 @@ fn the_write_round_trip_matches_what_get_returns_and_the_cli_lists_it() {
         let now = fs::read_to_string(&on_disk).unwrap();
         assert_eq!(now.split_once('\n').unwrap(), (first, v2.as_str()), "{p:?}");
         let stale = c
-            .call("workflow_update", json!({ "name": "ship", "scope": "project", "toml": SHIP, "expected_revision": rev1 }))
+            .call("route_update", json!({ "name": "ship", "scope": "project", "toml": SHIP, "expected_revision": rev1 }))
             .expect("a tool error");
         assert_eq!(stale["isError"], true, "{p:?}: {stale}");
         assert_eq!(
@@ -701,16 +701,16 @@ fn the_write_round_trip_matches_what_get_returns_and_the_cli_lists_it() {
 
         let checked = c
             .call(
-                "workflow_validate",
+                "route_validate",
                 json!({ "name": "ship", "scope": "project" }),
             )
             .expect("validate");
         assert_eq!(checked["structuredContent"]["ok"], true, "{p:?}: {checked}");
-        let listed = c.call("workflow_list", json!({})).expect("list");
+        let listed = c.call("route_list", json!({})).expect("list");
         assert!(listed.to_string().contains("\"ship\""), "{p:?}: {listed}");
 
         // The CLI sees the same file.
-        let out = common::busfactory(home.path(), &["workflow", "list", "--json"]);
+        let out = common::busfactory(home.path(), &["route", "list", "--json"]);
         assert!(
             out.status.success(),
             "{}",
@@ -721,7 +721,7 @@ fn the_write_round_trip_matches_what_get_returns_and_the_cli_lists_it() {
             .iter()
             .find(|r| r["name"] == "ship")
             .unwrap_or_else(|| panic!("{p:?}: ship not in {rows:?}"));
-        assert_eq!(row["steps"], json!(["explore", "plan"]), "{p:?}");
+        assert_eq!(row["stops"], json!(["explore", "plan"]), "{p:?}");
         assert_eq!(row["description"], "Plan, build, check", "{p:?}");
         assert!(row.get("error").is_none_or(Value::is_null), "{p:?}: {row}");
     }
@@ -740,13 +740,13 @@ fn find(dir: &std::path::Path, name: &str, out: &mut Vec<std::path::PathBuf>) {
 }
 
 /// #183: the run round trip against the binary, on the fake provider: `starting` to `completed`
-/// through `run_status`, the report at `busfactory://runs/{run}/log`, the commit log in the session
+/// through `execution_status`, the report at `busfactory://runs/{run}/log`, the commit log in the session
 /// directory, a cancel of the finished run that changes nothing, and one audit line per call.
 #[test]
 fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_call() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
-        let dir = home.path().join("proj/.busfactory/workflows");
+        let dir = home.path().join("proj/.busfactory/routes");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("ship.toml"), SHIP).unwrap();
         let mut c = client(home.path(), p, &["--allow", "run"]);
@@ -756,11 +756,11 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
 
         let started = c
             .call(
-                "workflow_run",
+                "route_run",
                 json!({ "name": "ship", "scope": "project", "input": "the repo" }),
             )
-            .expect("workflow_run");
-        tools.push("workflow_run");
+            .expect("route_run");
+        tools.push("route_run");
         assert_eq!(
             started["structuredContent"]["status"], "starting",
             "{p:?}: {started}"
@@ -773,9 +773,9 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
         let mut seen = vec!["starting".to_owned()];
         let done = loop {
             let r = c
-                .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
-                .expect("run_status");
-            tools.push("run_status");
+                .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+                .expect("execution_status");
+            tools.push("execution_status");
             assert_ne!(r["isError"], true, "{p:?}: {r}");
             let body = r["structuredContent"].clone();
             let status = body["status"].as_str().unwrap().to_owned();
@@ -815,9 +815,9 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
         );
 
         let cancelled = c
-            .call("run_cancel", json!({ "run": run }))
-            .expect("run_cancel");
-        tools.push("run_cancel");
+            .call("execution_cancel", json!({ "run": run }))
+            .expect("execution_cancel");
+        tools.push("execution_cancel");
         assert_eq!(
             cancelled["structuredContent"]["status"], "completed",
             "{p:?}: {cancelled}"
@@ -875,7 +875,7 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
         assert_eq!(audit.len(), 1 + tools.len() + reads, "{p:?}: {audit:?}");
         assert!(audit
             .iter()
-            .filter(|l| l["tool"] == "workflow_run")
+            .filter(|l| l["tool"] == "route_run")
             .all(|l| l["run"].is_string() || l["ok"] == true));
     }
 }

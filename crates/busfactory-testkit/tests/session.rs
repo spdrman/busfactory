@@ -7,9 +7,9 @@ use busfactory_testkit::{big_session, xdg_temp};
 
 #[test]
 fn big_session_is_deterministic_and_the_size_the_spec_names() {
-    let (a, runs) = big_session(MiniGraph::new);
+    let (a, shifts) = big_session(MiniGraph::new);
     let (b, _) = big_session(MiniGraph::new);
-    assert_eq!(runs.len(), 8);
+    assert_eq!(shifts.len(), 8);
     assert_eq!(snapshot_hash(&a.graph), snapshot_hash(&b.graph));
     assert_eq!(a.graph.now(), b.graph.now());
     assert!(a.graph.now() > 2_000, "{}", a.graph.now());

@@ -1,22 +1,22 @@
-//! The workflow drawn in the centre column (#518): what is loaded, where it is scrolled, and the
-//! run it follows. The data is `distribution::flow`; `diagram::workflow` draws it.
+//! The route drawn in the centre column (#518): what is loaded, where it is scrolled, and the
+//! run it follows. The data is `distribution::flow`; `diagram::route` draws it.
 
 use std::cell::Cell;
 
 use busfactory_core::attach::clean;
-use busfactory_core::workflow::matrix::{routing, Matrix};
-use busfactory_core::workflow::{distribution, durable};
+use busfactory_core::route::matrix::{routing, Matrix};
+use busfactory_core::route::{distribution, durable};
 use serde_json::Value;
 
 use crate::Ui;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Step {
+pub struct Stop {
     pub key: String,
-    pub agent: String,
+    pub driver: String,
     pub model: String,
     pub status: Option<String>,
-    /// The attached session a running step is on.
+    /// The attached session a running stop is on.
     pub session: Option<String>,
     pub since_ms: Option<u64>,
     pub attempts: u32,
@@ -26,9 +26,9 @@ pub struct Step {
 pub struct Link {
     pub from: usize,
     pub to: usize,
-    /// The condition, when it is not "the step before completed".
+    /// The condition, when it is not "the stop before completed".
     pub when: Option<String>,
-    /// `max_iterations`: the route goes back.
+    /// `max_iterations`: the connection goes back.
     pub times: Option<u64>,
 }
 
@@ -43,10 +43,10 @@ pub struct FlowView {
     pub name: String,
     /// The followed run's state.
     pub state: Option<String>,
-    pub steps: Vec<Step>,
+    pub stops: Vec<Stop>,
     pub links: Vec<Link>,
     pub groups: Vec<Group>,
-    /// The critical path, as step indexes.
+    /// The critical path, as stop indexes.
     pub path: Vec<usize>,
     /// The client whose panel this came with; it closes with the panel.
     pub client: Option<String>,
@@ -56,19 +56,19 @@ pub struct FlowView {
     seen_live: bool,
     pub expanded: bool,
     pub timeline: bool,
-    pub chart: Option<busfactory_core::workflow::timeline::Timeline>,
+    pub chart: Option<busfactory_core::route::timeline::Timeline>,
     pub routing: bool,
     pub matrix: Option<Matrix>,
     pub sessions: std::collections::BTreeMap<String, String>,
-    /// Pinned (#528): Esc leaves it, the end of its run leaves it, only `/workflow unpin` closes it.
+    /// Pinned (#528): Esc leaves it, the end of its run leaves it, only `/route unpin` closes it.
     pub pinned: bool,
     /// A pinned pane folded to one line (F7).
     pub collapsed: bool,
     /// A pinned pane that has PgUp, PgDn and Ctrl+O (F6).
     pub focused: bool,
-    /// The first row shown; `None` follows the first running step.
+    /// The first row shown; `None` follows the first running stop.
     pub scroll: Option<usize>,
-    /// (first row, rows, rows that fit) of the last frame, which scrolling steps from.
+    /// (first row, rows, rows that fit) of the last frame, which scrolling stops from.
     pub drawn: Cell<(usize, usize, usize)>,
 }
 
@@ -77,12 +77,12 @@ impl FlowView {
         let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
         // A client's text is drawn, so it is cut and cleaned here.
         let word = |v: &Value| v.as_str().map(|s| clean(s, 80, false));
-        let steps: Vec<Step> = list(&flow["steps"])
+        let stops: Vec<Stop> = list(&flow["stops"])
             .iter()
             .take(512)
-            .map(|s| Step {
+            .map(|s| Stop {
                 key: word(&s["key"]).unwrap_or_default(),
-                agent: word(&s["agent"]).unwrap_or_default(),
+                driver: word(&s["driver"]).unwrap_or_default(),
                 model: word(&s["model"]).unwrap_or_default(),
                 status: word(&s["status"]),
                 session: word(&s["session"]),
@@ -92,10 +92,10 @@ impl FlowView {
             .collect();
         let at = |v: &Value| {
             v.as_str()
-                .and_then(|k| steps.iter().position(|s| s.key == k))
+                .and_then(|k| stops.iter().position(|s| s.key == k))
         };
-        let index = |v: &Value| v.as_u64().map(|n| n as usize).filter(|n| *n < steps.len());
-        let links = list(&flow["edges"])
+        let index = |v: &Value| v.as_u64().map(|n| n as usize).filter(|n| *n < stops.len());
+        let links = list(&flow["connections"])
             .iter()
             .take(2048)
             .filter_map(|e| {
@@ -129,7 +129,7 @@ impl FlowView {
             })
             .collect();
         let path = list(&flow["path"]).iter().filter_map(&index).collect();
-        (!steps.is_empty()).then(|| Self {
+        (!stops.is_empty()).then(|| Self {
             name: word(&flow["name"]).unwrap_or_default(),
             state: word(&flow["state"]),
             run: word(&flow["run"]),
@@ -137,7 +137,7 @@ impl FlowView {
             links,
             groups,
             path,
-            steps,
+            stops,
             ..Self::default()
         })
     }
@@ -145,23 +145,23 @@ impl FlowView {
     /// PgUp and PgDn: a screen of rows at a time.
     pub fn page(&mut self, down: bool) {
         let (first, rows, fit) = self.drawn.get();
-        let step = fit.max(1);
+        let stop = fit.max(1);
         let to = if down {
-            first + step
+            first + stop
         } else {
-            first.saturating_sub(step)
+            first.saturating_sub(stop)
         };
         self.scroll = Some(to.min(rows.saturating_sub(step)));
     }
 }
 
 impl Ui {
-    pub fn journal_of(&self, run: &busfactory_core::tools::LeadlessRun) -> Option<String> {
+    pub fn journal_of(&self, run: &busfactory_core::tools::LeadlessJourney) -> Option<String> {
         if let Some(journal) = run.journal {
             return Some(journal.to_string());
         }
         let (root, project) = self.journals.as_deref().zip(self.project.as_deref())?;
-        durable::live_run(root, project, &run.workflow).filter(|_| run.state == "running")
+        durable::live_journey(root, project, &run.route).filter(|_| run.state == "running")
     }
 
     /// Draws `flow` (`distribution::flow`) in the centre column until Esc.
@@ -178,13 +178,13 @@ impl Ui {
             return;
         }
         // A run that is already going is looked for once, here. One that starts later is waited
-        // for only when this session started it (`awaited_run`).
+        // for only when this session started it (`awaited_journey`).
         if view.run.is_none() {
             view.run = self
                 .journals
                 .as_deref()
                 .zip(self.project.as_deref())
-                .and_then(|(root, project)| durable::live_run(root, project, &view.name));
+                .and_then(|(root, project)| durable::live_journey(root, project, &view.name));
         }
         self.flow = Some(view);
         if let Some(clock) = &mut self.flow_clock {
@@ -204,7 +204,7 @@ impl Ui {
                         Some("completed" | "failed" | "cancelled")
                     ))
         });
-        if !followed && self.awaited_run.is_none() {
+        if !followed && self.awaited_journey.is_none() {
             return std::future::pending().await;
         }
         self.flow_clock
@@ -224,18 +224,18 @@ impl Ui {
         let root = self.journals.clone()?;
         // A run that has not begun after this long is not coming.
         let wait = std::time::Duration::from_secs(600);
-        self.awaited_run
+        self.awaited_journey
             .take_if(|(_, since)| since.elapsed() > wait);
-        if let Some((name, _)) = &self.awaited_run {
+        if let Some((name, _)) = &self.awaited_journey {
             if let Some((plan, view)) = self
                 .project
                 .as_deref()
-                .and_then(|project| durable::live_run(&root, project, name))
+                .and_then(|project| durable::live_journey(&root, project, name))
                 .and_then(|id| durable::watch(&root, &id))
             {
-                self.awaited_run = None;
+                self.awaited_journey = None;
                 let mut flow = distribution::flow(&plan, Some(&view));
-                flow["run"] = view["run_id"].clone();
+                flow["run"] = view["shift_id"].clone();
                 // A pinned pane follows the run it was waiting for, as it was left.
                 let kept = self.flow.take().filter(|f| f.pinned);
                 self.flow = FlowView::parse(&flow).map(|now| match kept {
@@ -252,18 +252,18 @@ impl Ui {
         let queue = self.attach.queue();
         let status = self.attach.status();
         let pool = status["pool"].clone();
-        let reports = self.attach.steps().iter().map(busfactory_core::attach::Step::row).collect::<Vec<_>>();
+        let reports = self.attach.stops().iter().map(busfactory_core::attach::Stop::row).collect::<Vec<_>>();
         let old = self.flow.as_mut()?;
         let (plan, mut seen) = durable::watch(&root, old.run.as_deref()?)?;
-        if let Some(rows) = seen["steps"].as_array_mut() {
+        if let Some(rows) = seen["stops"].as_array_mut() {
             let queue = queue.as_array().cloned().unwrap_or_default();
             distribution::place_sessions(rows, &plan, queue);
         }
         let live = seen["live"] == true;
         let mut sessions = std::mem::take(&mut old.sessions);
-        for row in seen["steps"].as_array().into_iter().flatten() {
-            if let (Some(step), Some(session)) = (row["step"].as_str(), row["session"].as_str()) {
-                sessions.insert(step.to_owned(), session.to_owned());
+        for row in seen["stops"].as_array().into_iter().flatten() {
+            if let (Some(stop), Some(session)) = (row["stop"].as_str(), row["session"].as_str()) {
+                sessions.insert(stop.to_owned(), session.to_owned());
             }
         }
         let matrix = old
@@ -285,7 +285,7 @@ impl Ui {
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64);
-            busfactory_core::workflow::timeline::load(&root, old.run.as_deref()?, Some(at)).map(|mut chart| {
+            busfactory_core::route::timeline::load(&root, old.run.as_deref()?, Some(at)).map(|mut chart| {
                 chart.attach_telemetry(&plan, &reports);
                 chart
             })
@@ -303,7 +303,7 @@ impl Ui {
             );
         if ended {
             let said = format!(
-                "workflow {} {}",
+                "route {} {}",
                 now.name,
                 now.state.as_deref().unwrap_or_default()
             );

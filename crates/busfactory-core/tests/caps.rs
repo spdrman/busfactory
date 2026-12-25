@@ -1,5 +1,5 @@
-//! 08 section 3: the limits that are filled rather than read off a constant. The per-run
-//! channels (1024 chunks, 64 mails) are in `run_actor.rs` next to the run they belong to, and
+//! 08 section 3: the limits that are filled rather than read off a constant. The per-shift
+//! channels (1024 chunks, 64 mails) are in `run_actor.rs` next to the shift they belong to, and
 //! the hook capture (1 MiB, 3 MiB of output) in `hooks.rs`. Here: the loop's channel and the
 //! `bash` tool's default cap.
 
@@ -47,7 +47,7 @@ async fn bash_output_over_256_kib_keeps_its_tail_with_a_head_marker() {
         deny: vec![],
     };
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: Path::new(dir.path()).to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),

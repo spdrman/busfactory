@@ -1,8 +1,8 @@
-use busfactory_depot_core::pool_watch::silent_nodes;
-use busfactory_depot_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
+use busfactory_depot_core::fleet_watch::silent_buses;
+use busfactory_depot_core::{Arch, Availability, Platform, ResourceRequest, BusInfo};
 
-fn silent(host: &str, arch: Arch) -> WorkerInfo {
-    WorkerInfo {
+fn silent(host: &str, arch: Arch) -> BusInfo {
+    BusInfo {
         id: format!("id-{host}"),
         hostname: host.into(),
         platform: Platform { arch },
@@ -29,8 +29,8 @@ fn silent(host: &str, arch: Arch) -> WorkerInfo {
 }
 
 #[test]
-fn issue_722_a_silent_arm64_node_is_told_to_build_the_guard_image_first() {
-    let out = silent_nodes(&[silent("colima", Arch::Arm64)]);
+fn issue_722_a_silent_arm64_bus_is_told_to_build_the_guard_image_first() {
+    let out = silent_buses(&[silent("colima", Arch::Arm64)]);
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(out[0].contains("tools/depot-guard-image.sh"), "{out:?}");
     assert!(out[0].contains("arm64"), "{out:?}");
@@ -41,8 +41,8 @@ fn issue_722_a_silent_arm64_node_is_told_to_build_the_guard_image_first() {
 }
 
 #[test]
-fn issue_722_a_silent_amd64_node_keeps_the_plain_fix() {
-    let out = silent_nodes(&[silent("MARS", Arch::Amd64)]);
+fn issue_722_a_silent_amd64_bus_keeps_the_plain_fix() {
+    let out = silent_buses(&[silent("MARS", Arch::Amd64)]);
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(
         out[0].contains("busfactory depot guard update MARS"),

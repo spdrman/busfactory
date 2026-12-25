@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Paths {
-    /// `~/.config/busfactory`: `config.toml`, user agents and workflows.
+    /// `~/.config/busfactory`: `config.toml`, user drivers and routes.
     pub config: PathBuf,
     /// `~/.local/share/busfactory`: memory and the index.
     pub data: PathBuf,

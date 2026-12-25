@@ -10,7 +10,7 @@ use busfactory_core::persist::commits;
 use busfactory_core::persist::frames::read_lines;
 use busfactory_core::persist::session::{load, write_snapshot, SessionWriter, MSGS};
 use busfactory_core::replay::{msg_from_json, replay_hash};
-use busfactory_core::{AccountName, App, Msg, Redactor, RunId};
+use busfactory_core::{AccountName, App, Msg, Redactor, ShiftId};
 use busfactory_graph::mini::MiniGraph;
 use busfactory_graph::Graph;
 use busfactory_provider::StreamChunk;
@@ -53,12 +53,12 @@ fn lines(path: &Path) -> Vec<serde_json::Value> {
 }
 
 fn run_dir(dir: &Path) -> PathBuf {
-    let runs: Vec<_> = std::fs::read_dir(dir.join("runs"))
+    let shifts: Vec<_> = std::fs::read_dir(dir.join("runs"))
         .unwrap()
         .flatten()
         .collect();
-    assert_eq!(runs.len(), 1);
-    runs[0].path()
+    assert_eq!(shifts.len(), 1);
+    shifts[0].path()
 }
 
 fn drive(w: &mut SessionWriter, app: &mut App<MiniGraph>, msgs: impl IntoIterator<Item = Msg>) {
@@ -136,12 +136,12 @@ fn a_transcript_has_the_07_line_types_and_meta_json() {
     let mut a = app();
     let mut w = writer(dir.path(), Redactor::new(), &Persist::default());
     let msgs = recorded();
-    let Msg::RunStarted { run, .. } = &msgs[0] else {
+    let Msg::ShiftStarted { shift, .. } = &msgs[0] else {
         panic!()
     };
-    let run = *run;
+    let shift = *shift;
     drive(&mut w, &mut a, msgs[..1].to_vec());
-    w.prompt(run, SystemTime::now(), "map this repo", None)
+    w.prompt(shift, SystemTime::now(), "map this repo", None)
         .unwrap();
     drive(&mut w, &mut a, msgs[1..].to_vec());
     w.finish(&mut a).unwrap();
@@ -179,7 +179,7 @@ fn a_transcript_has_the_07_line_types_and_meta_json() {
 
     let meta: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(rd.join("meta.json")).unwrap()).unwrap();
-    assert_eq!(meta["agent"], "explore");
+    assert_eq!(meta["driver"], "explore");
     assert_eq!(meta["status"], "completed");
     assert_eq!(meta["turns"], 2);
     assert_eq!(meta["input_tokens"], 400);
@@ -194,13 +194,13 @@ fn a_registered_secret_never_reaches_the_transcript_or_msgs() {
     let mut a = app();
     let mut w = writer(dir.path(), redactor, &Persist::default());
     let msgs = recorded();
-    let Msg::RunStarted { run, .. } = &msgs[0] else {
+    let Msg::ShiftStarted { shift, .. } = &msgs[0] else {
         panic!()
     };
-    let run = *run;
+    let shift = *shift;
     drive(&mut w, &mut a, msgs[..1].to_vec());
     w.prompt(
-        run,
+        shift,
         SystemTime::now(),
         "use sk-test-SECRET-0123456789 please",
         None,
@@ -210,7 +210,7 @@ fn a_registered_secret_never_reaches_the_transcript_or_msgs() {
         &mut w,
         &mut a,
         [Msg::Stream {
-            run,
+            shift,
             chunks: vec![
                 StreamChunk::TextDelta("key is sk-test-SECRET-0123456789".into()),
                 StreamChunk::Done(busfactory_provider::StopReason::EndTurn),
@@ -252,17 +252,17 @@ fn every_credential_kind_stays_out_of_the_transcript_msgs_and_every_file() {
     let mut a = app();
     let mut w = writer(dir.path(), redactor, &Persist::default());
     let msgs = recorded();
-    let Msg::RunStarted { run, .. } = &msgs[0] else {
+    let Msg::ShiftStarted { shift, .. } = &msgs[0] else {
         panic!()
     };
-    let run = *run;
+    let shift = *shift;
     drive(&mut w, &mut a, msgs[..1].to_vec());
-    w.prompt(run, SystemTime::now(), &planted, None).unwrap();
+    w.prompt(shift, SystemTime::now(), &planted, None).unwrap();
     drive(
         &mut w,
         &mut a,
         [Msg::Stream {
-            run,
+            shift,
             chunks: vec![
                 StreamChunk::TextDelta(planted.clone()),
                 StreamChunk::Done(busfactory_provider::StopReason::EndTurn),
@@ -303,7 +303,7 @@ fn a_result_over_the_cap_is_cut_and_the_whole_text_goes_to_a_side_file() {
     let mut w = writer(dir.path(), Redactor::new(), &Persist::default());
     let msgs = recorded();
     let Some(Msg::ToolCallFinished {
-        run,
+        shift,
         call_id,
         duration,
         ..
@@ -320,7 +320,7 @@ fn a_result_over_the_cap_is_cut_and_the_whole_text_goes_to_a_side_file() {
         &mut w,
         &mut a,
         [Msg::ToolCallFinished {
-            run,
+            shift,
             call_id,
             result: busfactory_core::ToolResult {
                 content: big.clone(),
@@ -353,16 +353,16 @@ fn thinking_is_stored_only_when_store_thinking_is_on() {
         };
         let mut w = writer(dir.path(), Redactor::new(), &persist);
         let msgs = recorded();
-        let Msg::RunStarted { run, .. } = &msgs[0] else {
+        let Msg::ShiftStarted { shift, .. } = &msgs[0] else {
             panic!()
         };
-        let run: RunId = *run;
+        let shift: ShiftId = *shift;
         drive(&mut w, &mut a, msgs[..1].to_vec());
         drive(
             &mut w,
             &mut a,
             [Msg::Stream {
-                run,
+                shift,
                 chunks: vec![
                     StreamChunk::ThinkingDelta("hmm, secretly".into()),
                     StreamChunk::TextDelta("answer".into()),

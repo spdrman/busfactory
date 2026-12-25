@@ -1,4 +1,4 @@
-                   delegate to subagents · Haiku 5.5
+                   assign to drivers · Haiku 5.5
                                     ●
                ············●···········●················
       ┌ ▸ search ───────┐ ┌ grep ───────────┐ ┌ audit ──────────┐

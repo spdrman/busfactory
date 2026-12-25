@@ -1,6 +1,6 @@
 //! #420: `busfactory mcp --depot` over real stdio, against a real coordinator and HTTP API over the
 //! fake backend. The test plays the runner. The refusals of each tool are covered against the
-//! in-memory pool in `busfactory-mcp`'s `depot_tools_420`.
+//! in-memory fleet in `busfactory-mcp`'s `depot_tools_420`.
 
 #![cfg(unix)]
 
@@ -15,14 +15,14 @@ use std::time::{Duration, Instant};
 use busfactory_depot::auth::Tokens;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
-use busfactory_depot_core::api::ArtifactInfo;
+use busfactory_depot_core::api::ParcelInfo;
 use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream, Termination, ATTEMPT_ENV};
-use busfactory_depot_core::snapshot::LuggageManifest;
-use busfactory_depot_core::{JobId, ResourceRequest};
+use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream, Termination, TRIP_ENV};
+use busfactory_depot_core::luggage::LuggageManifest;
+use busfactory_depot_core::{TicketId, ResourceRequest};
 use busfactory_testkit::xdg_temp;
 use common::mcp_client::{lines_that_are_not_json_rpc, mcp_command, McpClient, Protocol};
 use serde_json::{json, Value};
@@ -57,12 +57,12 @@ fn ok(c: &mut McpClient, tool: &str, args: Value) -> Value {
 }
 
 #[test]
-fn an_agent_builds_its_own_worktree_and_reads_the_result() {
+fn a_driver_builds_its_own_worktree_and_reads_the_result() {
     let home = xdg_temp();
     let dir = home.path();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 8_000_000_000,
@@ -88,7 +88,7 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
     let address = listener.local_addr().unwrap().to_string();
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.join("state");
-    config.server.worker_url = Some(format!("http://{address}"));
+    config.server.bus_url = Some(format!("http://{address}"));
     config.images.insert(
         "rust".into(),
         Image {
@@ -133,14 +133,14 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
     );
     let submit = json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "lint", "image": "rust", "idempotency_key": "once"});
     let made = ok(&mut c, "depot_submit", submit.clone());
-    assert_eq!(made["snapshot"].as_str().unwrap().len(), 64, "{made}");
-    let job = made["job_id"].as_str().unwrap().to_owned();
-    // Sent again, it is the same job: the same tree gives the same snapshot.
+    assert_eq!(made["luggage"].as_str().unwrap().len(), 64, "{made}");
+    let passenger = made["ticket_id"].as_str().unwrap().to_owned();
+    // Sent again, it is the same passenger: the same tree gives the same luggage.
     let again = ok(&mut c, "depot_submit", submit);
-    assert_eq!(again["job_id"], job.as_str());
+    assert_eq!(again["ticket_id"], passenger.as_str());
     assert_eq!(again["deduplicated"], true);
 
-    let name = service_name("local", job.parse::<JobId>().unwrap(), 1);
+    let name = service_name("local", passenger.parse::<TicketId>().unwrap(), 1);
     let deadline = Instant::now() + Duration::from_secs(30);
     let spec = loop {
         if let Some(spec) = backend.spec(&name) {
@@ -151,9 +151,9 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
     };
     let authorization = format!("Bearer {}", spec.secrets[0].data.as_ref().unwrap());
     let status = coordinator
-        .runner(&spec.env[ATTEMPT_ENV], Some(&authorization))
+        .runner(&spec.env[TRIP_ENV], Some(&authorization))
         .unwrap();
-    let manifest = coordinator.runner_snapshot(&status, "json").unwrap();
+    let manifest = coordinator.runner_luggage(&status, "json").unwrap();
     let manifest: LuggageManifest =
         serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
     let paths: Vec<&str> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
@@ -163,7 +163,7 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
         ok(
             &mut c,
             "depot_wait",
-            json!({"job_id": job, "timeout_ms": 100})
+            json!({"ticket_id": passenger, "timeout_ms": 100})
         )["terminal"],
         false
     );
@@ -187,14 +187,14 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
     let upload = dir.join("upload");
     std::fs::write(&upload, built).unwrap();
     coordinator
-        .runner_artifact(&status, &sha256, &upload, built.len() as u64)
+        .runner_parcel(&status, &sha256, &upload, built.len() as u64)
         .unwrap();
     coordinator
         .runner_report(
             &status,
             &FinalReport {
-                job_id: status.id,
-                attempt_id: status.attempt.id,
+                ticket_id: status.id,
+                trip_id: status.trip.id,
                 termination: Termination::Exited,
                 command_exit_code: Some(0),
                 signal: None,
@@ -202,13 +202,13 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
                 finished_at_ms: 2,
                 last_log_seq: 1,
                 logs_truncated: false,
-                artifacts: vec![ArtifactInfo {
+                parcels: vec![ParcelInfo {
                     id: "a0".into(),
                     name: "out/app.bin".into(),
                     size: built.len() as u64,
                     sha256: sha256.clone(),
                 }],
-                missing_artifacts: Vec::new(),
+                missing_parcels: Vec::new(),
                 oom_killed: false,
                 peak_memory_bytes: None,
                 peak_anon_bytes: None,
@@ -227,30 +227,30 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
     let waited = ok(
         &mut c,
         "depot_wait",
-        json!({"job_id": job, "timeout_ms": 30000}),
+        json!({"ticket_id": passenger, "timeout_ms": 30000}),
     );
     assert_eq!(waited["terminal"], true, "{waited}");
-    assert_eq!(waited["job"]["state"], "succeeded", "{waited}");
-    let logs = ok(&mut c, "depot_logs", json!({"job_id": job}));
+    assert_eq!(waited["passenger"]["state"], "succeeded", "{waited}");
+    let logs = ok(&mut c, "depot_logs", json!({"ticket_id": passenger}));
     assert_eq!(logs["chunks"][0]["data"], "1 test passed\n", "{logs}");
-    let listed = ok(&mut c, "depot_artifacts", json!({"job_id": job}));
-    let artifact = &listed["artifacts"][0];
+    let listed = ok(&mut c, "depot_parcels", json!({"ticket_id": passenger}));
+    let parcel = &listed["parcels"][0];
     let saved = ok(
         &mut c,
-        "depot_fetch_artifact",
-        json!({"job_id": job, "artifact_id": artifact["id"], "destination": "app.bin"}),
+        "depot_fetch_parcel",
+        json!({"ticket_id": passenger, "parcel_id": parcel["id"], "destination": "app.bin"}),
     );
     assert_eq!(saved["sha256"], sha256.as_str());
     assert_eq!(std::fs::read(work.join("app.bin")).unwrap(), built);
     assert_eq!(
-        ok(&mut c, "depot_workers", json!({}))["workers"]
+        ok(&mut c, "depot_buses", json!({}))["buses"]
             .as_array()
             .unwrap()
             .len(),
         1
     );
 
-    // The command line sees the same job.
+    // The command line sees the same passenger.
     let cli = common::command(dir)
         .env_remove("DEPOT_CONFIG")
         .args([
@@ -263,8 +263,8 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
         .output()
         .unwrap();
     let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
-    assert_eq!(cli["jobs"].as_array().unwrap().len(), 1, "{cli}");
-    assert_eq!(cli["jobs"][0]["id"], waited["job"]["id"]);
+    assert_eq!(cli["passengers"].as_array().unwrap().len(), 1, "{cli}");
+    assert_eq!(cli["passengers"][0]["id"], waited["passenger"]["id"]);
 
     let (done, lines) = c.finish();
     assert_eq!(lines_that_are_not_json_rpc(&lines), Vec::<String>::new());
@@ -272,7 +272,7 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
 }
 
 #[test]
-fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
+fn both_protocols_list_the_tools_and_an_unreachable_fleet_is_said_so() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
         // Nothing listens on port 1.
@@ -296,7 +296,7 @@ fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
         let tools = c.list_tools();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(
-            names.contains(&"workflow_list"),
+            names.contains(&"route_list"),
             "depot adds to the server: {names:?}"
         );
         assert_eq!(
@@ -305,7 +305,7 @@ fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
             "{names:?}"
         );
 
-        let down = c.call("depot_list", json!({})).expect("depot_list");
+        let down = c.call("depot_passengers", json!({})).expect("depot_passengers");
         assert_eq!(down["isError"], true, "{down}");
         assert!(
             down["content"][0]["text"]
@@ -315,7 +315,7 @@ fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
             "{down}"
         );
         let bad = c
-            .call("depot_wait", json!({"job_id": "x", "timeout_ms": 60000}))
+            .call("depot_wait", json!({"ticket_id": "x", "timeout_ms": 60000}))
             .unwrap_err();
         assert_eq!(bad.code, -32602);
 
@@ -383,7 +383,7 @@ fn depot_control_adds_cancel_and_retry_and_the_instructions_say_what_is_on() {
         let text = hello["instructions"].as_str().unwrap();
         for part in [
             "read-only unless it was started with --allow flags or --depot",
-            "sends the workspace to a worker pool and runs a command there",
+            "sends the workspace to a bus fleet and runs a command there",
             said,
         ] {
             assert!(text.contains(part), "{part}: {text}");

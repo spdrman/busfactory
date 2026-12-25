@@ -10,7 +10,7 @@ const SWARM_PORT: u16 = 2377;
 pub struct JoinSpec {
     pub manager: HostSpec,
     pub manager_address: String,
-    pub node: HostSpec,
+    pub bus: HostSpec,
     pub hostname: String,
     pub reserve: Reserve,
     pub label: String,
@@ -90,14 +90,14 @@ fn members(listing: &str) -> Vec<Member> {
         .collect()
 }
 
-const LIST_NODES: &str = "docker node ls --format '{{.ID}} {{.Hostname}} {{.Status}}'";
+const LIST_BUSES: &str = "docker node ls --format '{{.ID}} {{.Hostname}} {{.Status}}'";
 
 pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>, StepFailure> {
     let mut run = Progress {
         shell,
         done: Vec::new(),
     };
-    let (manager, node, name) = (&spec.manager, &spec.node, &spec.hostname);
+    let (manager, bus, name) = (&spec.manager, &spec.bus, &spec.hostname);
     for (field, value, extra) in [
         ("hostname", name.as_str(), ""),
         ("manager address", spec.manager_address.as_str(), ":"),
@@ -115,7 +115,7 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     let state = run
         .ask(
             "state",
-            node,
+            bus,
             "docker info --format '{{.Swarm.LocalNodeState}}'",
             None,
         )
@@ -127,7 +127,7 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     };
     run.passed("state");
 
-    let listing = run.ask("stale", manager, LIST_NODES, None).await?;
+    let listing = run.ask("stale", manager, LIST_BUSES, None).await?;
     let same_name: Vec<Member> = members(&listing)
         .into_iter()
         .filter(|m| &m.hostname == name)
@@ -135,11 +135,11 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     if !member && same_name.iter().any(|m| m.status != "Down") {
         return Err(run.fail(
             "stale",
-            format!("the swarm already lists a node named {name} that is not Down, but the node says it is not a member"),
+            format!("the swarm already lists a bus named {name} that is not Down, but the bus says it is not a member"),
         ));
     }
     for stale in same_name.iter().filter(|m| m.status == "Down") {
-        plain("node id", &stale.id, "").map_err(|why| run.fail("stale", why))?;
+        plain("bus id", &stale.id, "").map_err(|why| run.fail("stale", why))?;
         run.ask(
             "stale",
             manager,
@@ -159,21 +159,21 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
             "sh -c 'read -r T; docker swarm join --token \"$T\" {}:{SWARM_PORT}'",
             spec.manager_address
         );
-        run.ask("join", node, &command, Some(&format!("{}\n", token.trim())))
+        run.ask("join", bus, &command, Some(&format!("{}\n", token.trim())))
             .await?;
         run.passed("join");
     }
 
     let Reserve { cpus, memory } = &spec.reserve;
     let guard = format!("depot-guard-{name}");
-    let reservation = format!("--reserve-cpu {cpus} --reserve-memory {memory}");
+    let seat_reservation = format!("--reserve-cpu {cpus} --reserve-memory {memory}");
     let guard_command = match &spec.guard_image {
         Some(image) => format!(
-            "{} || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {reservation} --env NODE_ID={{{{.Node.ID}}}} --env DEPOT_CONFIG=/etc/depot/config.toml --secret source=depot-guard-token,target=depot-guard-token --config source=depot-guard-config,target=/etc/depot/config.toml --config source=depot-ca,target=/etc/depot/ca.pem {image} sh -c 'busfactory depot probe --node \"$NODE_ID\"'",
-            crate::guard::update_command(&guard, &reservation, image, true, None)
+            "{} || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} --env BUS_ID={{{{.Node.ID}}}} --env DEPOT_CONFIG=/etc/depot/config.toml --secret source=depot-guard-token,target=depot-guard-token --config source=depot-guard-config,target=/etc/depot/config.toml --config source=depot-ca,target=/etc/depot/ca.pem {image} sh -c 'busfactory depot probe --node \"$BUS_ID\"'",
+            crate::guard::update_command(&guard, &seat_reservation, image, true, None)
         ),
         None => format!(
-            "docker service update {reservation} {guard} >/dev/null 2>&1 || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {reservation} {} sleep infinity",
+            "docker service update {seat_reservation} {guard} >/dev/null 2>&1 || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} {} sleep infinity",
             spec.helper_image
         ),
     };
@@ -208,10 +208,10 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     let proof = format!("depot-proof-{name}");
     let proved = run
         .ask(
-            "proof job",
+            "proof passenger",
             manager,
             &format!(
-                "docker service create --name {proof} --mode replicated-job --constraint node.hostname=={name} --detach=false {} true",
+                "docker service create --name {proof} --mode replicated-passenger --constraint node.hostname=={name} --detach=false {} true",
                 spec.helper_image
             ),
             None,
@@ -221,11 +221,11 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
         .run(manager, &format!("docker service rm {proof}"))
         .await;
     proved?;
-    run.passed("proof job");
+    run.passed("proof passenger");
 
     let mut id = None;
     for _ in 0..spec.wait_tries {
-        let listing = run.ask("label", manager, LIST_NODES, None).await?;
+        let listing = run.ask("label", manager, LIST_BUSES, None).await?;
         id = members(&listing)
             .into_iter()
             .find(|m| &m.hostname == name && m.status == "Ready")
@@ -236,9 +236,9 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
         tokio::time::sleep(delay).await;
     }
     let Some(id) = id else {
-        return Err(run.fail("label", format!("{name} is not a Ready node of the swarm")));
+        return Err(run.fail("label", format!("{name} is not a Ready bus of the swarm")));
     };
-    plain("node id", &id, "").map_err(|why| run.fail("label", why))?;
+    plain("bus id", &id, "").map_err(|why| run.fail("label", why))?;
     run.ask(
         "label",
         manager,

@@ -99,7 +99,7 @@ fn the_reference_engine_is_the_supervisors_claude_normaliser() {
     use std::time::SystemTime;
     let m = manifest();
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: m.id.clone(),
@@ -180,7 +180,7 @@ async fn the_reference_extension_runs_a_recorded_delegation_through_the_sandbox_
     )
     .unwrap();
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: m.id.clone(),
@@ -206,7 +206,7 @@ async fn the_reference_extension_runs_a_recorded_delegation_through_the_sandbox_
         .all(|e| e.visibility == Visibility::Observed));
     // Every metric carries a data quality, and the cost is an estimate, never a bill.
     let p = project(&events);
-    assert!(p.agents.len() >= 3, "lead and two children");
+    assert!(p.drivers.len() >= 3, "lead and two children");
 }
 
 /// `BUSFACTORY_BLESS=1` rewrites the expected files; otherwise this only checks they exist.
@@ -259,9 +259,9 @@ fn expected_json(o: &busfactory_extension::conformance::Observed) -> String {
 }
 
 /// #334: the reference extension is regenerated as schema 2 with the typed `--model` and `--agents`
-/// the workflow compiler and the scheduler need, and nothing else about its argv changed.
+/// the route compiler and the scheduler need, and nothing else about its argv changed.
 #[test]
-fn issue_334_the_reference_extension_is_schema_2_with_a_typed_model_and_agents() {
+fn issue_334_the_reference_extension_is_schema_2_with_a_typed_model_and_drivers() {
     use busfactory_extension::manifest::ValueKind;
     let m = manifest();
     assert_eq!(m.schema_version, "2");
@@ -276,7 +276,7 @@ fn issue_334_the_reference_extension_is_schema_2_with_a_typed_model_and_agents()
         typed,
         [
             ("--model", ValueKind::ModelId),
-            ("--agents", ValueKind::AgentList)
+            ("--agents", ValueKind::DriverList)
         ]
     );
     assert!(!m

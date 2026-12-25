@@ -3,20 +3,20 @@ mod rig;
 
 use std::time::Duration;
 
-use busfactory_depot::commands::{probe, worker_lines};
+use busfactory_depot::commands::{probe, bus_lines};
 use busfactory_depot_core::clock::Clock;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::io_attribution::{IoTop, IoUser};
-use busfactory_depot_core::worker::{LoadReport, NodeLoad};
+use busfactory_depot_core::bus::{LoadReport, BusLoad};
 use rig::{rig, rig_with, Rig};
 
 const MIN: u64 = 60_000;
 
-fn io(pct: u32) -> NodeLoad {
-    NodeLoad {
+fn io(pct: u32) -> BusLoad {
+    BusLoad {
         io_pct: pct,
         load1_x100: 100,
-        ..NodeLoad::default()
+        ..BusLoad::default()
     }
 }
 
@@ -112,7 +112,7 @@ async fn issue_735_the_plateau_ends_with_an_entry_that_carries_the_last_top() {
 }
 
 #[tokio::test]
-async fn issue_735_a_node_that_stops_reporting_mid_plateau_gets_an_end_entry_saying_why() {
+async fn issue_735_a_bus_that_stops_reporting_mid_plateau_gets_an_end_entry_saying_why() {
     let rig = rig().await;
     plateau_started(&rig).await;
     rig.coordinator.report_io_top("w1", top(Some(writer())));
@@ -129,7 +129,7 @@ async fn issue_735_a_node_that_stops_reporting_mid_plateau_gets_an_end_entry_say
 }
 
 #[tokio::test]
-async fn issue_735_a_node_that_reported_within_the_load_staleness_keeps_its_plateau() {
+async fn issue_735_a_bus_that_reported_within_the_load_staleness_keeps_its_plateau() {
     let rig = rig().await;
     plateau_started(&rig).await;
     rig.clock.advance(60_000);
@@ -139,7 +139,7 @@ async fn issue_735_a_node_that_reported_within_the_load_staleness_keeps_its_plat
 }
 
 #[tokio::test]
-async fn issue_735_a_node_that_keeps_reporting_never_ends_by_silence() {
+async fn issue_735_a_bus_that_keeps_reporting_never_ends_by_silence() {
     let rig = rig().await;
     plateau_started(&rig).await;
     for _ in 0..6 {
@@ -151,7 +151,7 @@ async fn issue_735_a_node_that_keeps_reporting_never_ends_by_silence() {
 }
 
 #[tokio::test]
-async fn issue_735_a_node_back_after_silence_needs_a_whole_new_plateau() {
+async fn issue_735_a_bus_back_after_silence_needs_a_whole_new_plateau() {
     let rig = rig().await;
     plateau_started(&rig).await;
     rig.clock.advance(61_000);
@@ -164,12 +164,12 @@ async fn issue_735_a_node_back_after_silence_needs_a_whole_new_plateau() {
 }
 
 #[tokio::test]
-async fn issue_735_the_thresholds_come_from_the_pool_settings() {
+async fn issue_735_the_thresholds_come_from_the_fleet_settings() {
     let rig = rig_with(|config, _| {
-        config.pool =
-            DepotConfig::parse("[pool]\nio_attribution_percent = 50\nio_attribution_minutes = 1\n")
+        config.fleet =
+            DepotConfig::parse("[fleet]\nio_attribution_percent = 50\nio_attribution_minutes = 1\n")
                 .unwrap()
-                .pool;
+                .fleet;
     })
     .await;
     rig.tick().await;
@@ -202,16 +202,16 @@ async fn issue_735_a_top_sent_outside_a_plateau_is_ignored() {
     rig.tick().await;
     rig.coordinator.report_load("w1", io(2));
     rig.coordinator.report_io_top("w1", top(Some(writer())));
-    assert!(rig.coordinator.workers().await.io_top.is_empty());
+    assert!(rig.coordinator.buses().await.io_top.is_empty());
 }
 
 #[tokio::test]
-async fn issue_735_workers_shows_the_top_users_during_a_plateau() {
+async fn issue_735_buses_shows_the_top_users_during_a_plateau() {
     let rig = rig().await;
     plateau_started(&rig).await;
     rig.coordinator.report_io_top("w1", top(Some(writer())));
-    let reply = rig.coordinator.workers().await;
-    let lines = worker_lines(&reply).join("\n");
+    let reply = rig.coordinator.buses().await;
+    let lines = bus_lines(&reply).join("\n");
     assert!(
         lines.contains(
             "io 42.0 MB/s, top: system.slice/docker-ab12cd34ef56.scope read 0.0 write 40.0 MB/s"
@@ -221,11 +221,11 @@ async fn issue_735_workers_shows_the_top_users_during_a_plateau() {
 }
 
 #[tokio::test]
-async fn issue_735_workers_says_attribution_needs_the_guards_cgroup_mount_without_it() {
+async fn issue_735_buses_says_attribution_needs_the_guards_cgroup_mount_without_it() {
     let rig = rig().await;
     plateau_started(&rig).await;
     rig.coordinator.report_io_top("w1", top(None));
-    let lines = worker_lines(&rig.coordinator.workers().await).join("\n");
+    let lines = bus_lines(&rig.coordinator.buses().await).join("\n");
     assert!(
         lines.contains("io 42.0 MB/s, attribution needs the guard's cgroup mount"),
         "{lines}"
@@ -238,11 +238,11 @@ async fn issue_735_a_top_that_is_a_minute_old_is_not_shown() {
     plateau_started(&rig).await;
     rig.coordinator.report_io_top("w1", top(Some(writer())));
     rig.clock.advance(2 * MIN);
-    assert!(rig.coordinator.workers().await.io_top.is_empty());
+    assert!(rig.coordinator.buses().await.io_top.is_empty());
 }
 
 #[tokio::test]
-async fn issue_735_a_report_with_io_top_reaches_workers_over_http() {
+async fn issue_735_a_report_with_io_top_reaches_buses_over_http() {
     let rig = rig().await;
     plateau_started(&rig).await;
     let report = LoadReport {
@@ -252,13 +252,13 @@ async fn issue_735_a_report_with_io_top_reaches_workers_over_http() {
     };
     rig.client().send_report("w1", &report).await.unwrap();
     assert_eq!(
-        rig.coordinator.workers().await.io_top.get("w1"),
+        rig.coordinator.buses().await.io_top.get("w1"),
         Some(&top(Some(writer())))
     );
 }
 
 #[tokio::test]
-async fn issue_735_the_slow_pass_warning_names_the_top_io_users_of_a_node_under_a_plateau() {
+async fn issue_735_the_slow_pass_warning_names_the_top_io_users_of_a_bus_under_a_plateau() {
     let rig = rig_with(|config, _| config.limits.pass_budget_ms = 20).await;
     rig.backend.delay("health", Duration::from_millis(120));
     rig.tick().await;
@@ -270,7 +270,7 @@ async fn issue_735_the_slow_pass_warning_names_the_top_io_users_of_a_node_under_
 }
 
 #[tokio::test]
-async fn issue_735_the_slow_pass_warning_stays_as_it_was_when_no_node_has_a_plateau() {
+async fn issue_735_the_slow_pass_warning_stays_as_it_was_when_no_bus_has_a_plateau() {
     let rig = rig_with(|config, _| config.limits.pass_budget_ms = 20).await;
     rig.backend.delay("health", Duration::from_millis(120));
     rig.tick().await;
@@ -316,7 +316,7 @@ async fn issue_735_the_probe_samples_diskstats_and_cgroups_while_asked_and_repor
         )
         .unwrap();
         tokio::time::sleep(Duration::from_millis(250)).await;
-        if let Some(top) = rig.coordinator.workers().await.io_top.get("w1") {
+        if let Some(top) = rig.coordinator.buses().await.io_top.get("w1") {
             found = Some(top.clone());
             break;
         }

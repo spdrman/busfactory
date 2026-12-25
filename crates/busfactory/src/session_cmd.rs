@@ -15,8 +15,8 @@ use busfactory_core::persist::retention::{parse_age, prune, worktrees};
 use busfactory_core::persist::session::{load, read_snapshot, SessionMeta, MSGS};
 use busfactory_core::replay::replay_hash;
 use busfactory_core::state::value::{get, value_to_json};
-use busfactory_core::state::{HANDOFF_LATEST, LEDGER};
-use busfactory_core::{App, BusfactoryError, Redactor, RunId, SessionId};
+use busfactory_core::state::{TRANSFER_LATEST, LOGBOOK};
+use busfactory_core::{App, BusfactoryError, Redactor, ShiftId, SessionId};
 use busfactory_graph::mini::MiniGraph;
 use serde_json::{json, Value as Json};
 
@@ -24,7 +24,7 @@ use crate::cli::{Global, RunArgs, SessionCmd};
 use crate::startup::now_ms;
 
 /// `session resume <id> --run <run> "<message>"` as the arguments of a headless run that
-/// continues that run in that session (01 section 5.4).
+/// continues that shift in that session (01 section 5.4).
 pub fn resume_args(
     g: &Global,
     id: &str,
@@ -37,9 +37,9 @@ pub fn resume_args(
     if !dir.join("session.json").is_file() {
         return Err(BusfactoryError::Usage(format!("no session {id}")));
     }
-    let run_id: RunId = run
+    let journey_id: ShiftId = run
         .parse()
-        .map_err(|_| BusfactoryError::Usage(format!("run {run}: not a run id")))?;
+        .map_err(|_| BusfactoryError::Usage(format!("run {run}: not a shift id")))?;
     if !dir
         .join("runs")
         .join(run)
@@ -51,12 +51,12 @@ pub fn resume_args(
         )));
     }
     let message = message.filter(|m| !m.trim().is_empty()).ok_or_else(|| {
-        BusfactoryError::Usage("session resume --run <run> needs a message".into())
+        BusfactoryError::Usage("session resume --shift <run> needs a message".into())
     })?;
     Ok(RunArgs {
         prompt: Some(message),
         session_dir: Some(dir),
-        resume: Some(run_id),
+        resume: Some(journey_id),
         ..RunArgs::default()
     })
 }
@@ -111,13 +111,13 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
             // `session` is session.json as it is on disk, which has `started`, `lead` and `cwd`.
             shown["session"] =
                 serde_json::to_value(SessionMeta::read(&dir)?).map_err(std::io::Error::other)?;
-            // The latest handoff and the ledger are what the graph held at the last snapshot.
+            // The latest transfer and the logbook are what the graph held at the last snapshot.
             let snap = read_snapshot(&dir).ok();
             let input = |k: &str| snap.as_ref().and_then(|s| s.inputs.get(k));
-            shown["handoff"] = input(HANDOFF_LATEST)
+            shown["transfer"] = input(TRANSFER_LATEST)
                 .and_then(|h| get(h, "path"))
                 .map_or(Json::Null, value_to_json);
-            shown["ledger"] = input(LEDGER).map_or(Json::Null, value_to_json);
+            shown["logbook"] = input(LOGBOOK).map_or(Json::Null, value_to_json);
             redactor.redact_json(&mut shown);
             if g.json {
                 writeln!(out, "{shown}")?;
@@ -171,7 +171,7 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
                     busfactory_core::persist::fs::create_private_dir(&dir.join("export"))?;
                     busfactory_core::persist::fs::write_atomic(
                         &file,
-                        markdown(&run.id, &run.agent, &lines),
+                        markdown(&run.id, &run.driver, &lines),
                     )?;
                     writeln!(out, "{}", file.display())?;
                 } else {
@@ -223,7 +223,7 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
                 )?;
             }
             if run.is_some() || message.is_some() {
-                eprintln!("busfactory: session resume: continuing a run needs the interactive loop: not yet");
+                eprintln!("busfactory: session resume: continuing a shift needs the interactive loop: not yet");
                 return Ok(2);
             }
         }
@@ -250,8 +250,8 @@ pub(crate) fn index(paths: &Paths, rebuild: bool) -> Result<Index, BusfactoryErr
 }
 
 /// One run's transcript as Markdown.
-fn markdown(run: &str, agent: &str, lines: &[Json]) -> String {
-    let mut md = format!("# Run {run} ({agent})\n");
+fn markdown(run: &str, driver: &str, lines: &[Json]) -> String {
+    let mut md = format!("# Run {run} ({driver})\n");
     for l in lines {
         let when = l["t"].as_str().unwrap_or("");
         match l["type"].as_str().unwrap_or("") {

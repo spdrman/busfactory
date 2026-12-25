@@ -1,24 +1,24 @@
-{"account":"fake","agent":"lead","model":"fake-small","msg":"RunStarted","parent":null,"role":"lead","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"read"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\"missing.txt\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"msg":"UsageUpdate","run":"01M769A6E5FSJ230CQ5QC7SSF9","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"call":"00000000000000000000000001","input":{"path":"missing.txt"},"msg":"ToolCallRequested","name":"read","needs_permission":false,"run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"call":"00000000000000000000000001","content_len":42,"is_error":true,"ms":1,"msg":"ToolCallFinished","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"read"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\"missing.txt\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"msg":"UsageUpdate","run":"01M769A6E5FSJ230CQ5QC7SSF9","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"call":"00000000000000000000000001","input":{"path":"missing.txt"},"msg":"ToolCallRequested","name":"read","needs_permission":false,"run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"call":"00000000000000000000000001","content_len":42,"is_error":true,"ms":1,"msg":"ToolCallFinished","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"account":"fake","driver":"lead","model":"fake-small","msg":"ShiftStarted","parent":null,"role":"lead","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"read"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\"missing.txt\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"msg":"UsageUpdate","shift":"01M769A6E5FSJ230CQ5QC7SSF9","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"call":"00000000000000000000000001","input":{"path":"missing.txt"},"msg":"ToolCallRequested","name":"read","needs_permission":false,"shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"call":"00000000000000000000000001","content_len":42,"is_error":true,"ms":1,"msg":"ToolCallFinished","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"read"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\"missing.txt\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"msg":"UsageUpdate","shift":"01M769A6E5FSJ230CQ5QC7SSF9","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"call":"00000000000000000000000001","input":{"path":"missing.txt"},"msg":"ToolCallRequested","name":"read","needs_permission":false,"shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"call":"00000000000000000000000001","content_len":42,"is_error":true,"ms":1,"msg":"ToolCallFinished","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
 {"checkpoint":"same_error_x2","detail":"read failed twice with: io: No such file or directory (os error 2)","msg":"CheckpointHit"}
-{"advice":"try ls before reading","checkpoint":"same_error_x2","msg":"AdvisorSpoke","tokens_read":70}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"ls"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\".\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"msg":"UsageUpdate","run":"01M769A6E5FSJ230CQ5QC7SSF9","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"call":"00000000000000000000000001","input":{"path":"."},"msg":"ToolCallRequested","name":"ls","needs_permission":false,"run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"call":"00000000000000000000000001","content_len":14,"is_error":false,"ms":14,"msg":"ToolCallFinished","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"chunks":[{"k":"text","v":"found the file list"},{"k":"done","v":"EndTurn"}],"msg":"Stream","run":"01M769A6E5FSJ230CQ5QC7SSF9"}
-{"msg":"UsageUpdate","run":"01M769A6E5FSJ230CQ5QC7SSF9","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"msg":"RunFinished","result":{"agent":"lead","duration":{"nanos":39545942,"secs":0},"error":null,"run_id":"01M769A6E5FSJ230CQ5QC7SSF9","status":"Completed","summary":"","summary_file":null,"summary_len":19,"turns":4,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"run":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"advice":"try ls before reading","checkpoint":"same_error_x2","msg":"InstructorSpoke","tokens_read":70}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"ls"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\".\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"msg":"UsageUpdate","shift":"01M769A6E5FSJ230CQ5QC7SSF9","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"call":"00000000000000000000000001","input":{"path":"."},"msg":"ToolCallRequested","name":"ls","needs_permission":false,"shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"call":"00000000000000000000000001","content_len":14,"is_error":false,"ms":14,"msg":"ToolCallFinished","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"chunks":[{"k":"text","v":"found the file list"},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A6E5FSJ230CQ5QC7SSF9"}
+{"msg":"UsageUpdate","shift":"01M769A6E5FSJ230CQ5QC7SSF9","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"msg":"ShiftFinished","result":{"driver":"lead","duration":{"nanos":39545942,"secs":0},"error":null,"shift_id":"01M769A6E5FSJ230CQ5QC7SSF9","status":"Completed","summary":"","summary_file":null,"summary_len":19,"turns":4,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"shift":"01M769A6E5FSJ230CQ5QC7SSF9"}

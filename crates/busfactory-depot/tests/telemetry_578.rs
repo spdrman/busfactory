@@ -3,36 +3,36 @@ use std::sync::Arc;
 
 use busfactory_depot::auth::Tokens;
 use busfactory_depot::client::{coordinator_url, HttpClient};
-use busfactory_depot::commands::worker_lines;
+use busfactory_depot::commands::bus_lines;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::reload::ReloadingClient;
 use busfactory_depot::server;
-use busfactory_depot_core::api::WorkersResponse;
+use busfactory_depot_core::api::BusesResponse;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::worker::availability_reason;
-use busfactory_depot_core::{Arch, Availability, ErrorCode, Platform, ResourceRequest, WorkerInfo};
+use busfactory_depot_core::bus::availability_reason;
+use busfactory_depot_core::{Arch, Availability, ErrorCode, Platform, ResourceRequest, BusInfo};
 
 const ALICE: &str = "alice-token-0123456789";
 
-struct Pool {
+struct Fleet {
     address: std::net::SocketAddr,
 }
 
-async fn pool(dir: &Path, worker: &str) -> Pool {
+async fn fleet(dir: &Path, bus: &str) -> Fleet {
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
-        worker,
+    backend.add_bus(
+        bus,
         ResourceRequest {
             nano_cpus: 4_000_000_000,
             memory_bytes: 8 << 30,
         },
     );
     let mut config = DepotConfig::default();
-    config.server.state_dir = dir.join(format!("state-{worker}"));
+    config.server.state_dir = dir.join(format!("state-{bus}"));
     config.images.insert(
         "rust".into(),
         Image {
@@ -42,7 +42,7 @@ async fn pool(dir: &Path, worker: &str) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
-    let path = dir.join(format!("tokens-{worker}.json"));
+    let path = dir.join(format!("tokens-{bus}.json"));
     std::fs::write(
         &path,
         format!(r#"{{"tokens":[{{"principal":"alice","token":"{ALICE}"}}]}}"#),
@@ -58,7 +58,7 @@ async fn pool(dir: &Path, worker: &str) -> Pool {
         listener,
         std::future::pending(),
     ));
-    Pool { address }
+    Fleet { address }
 }
 
 fn write_config(path: &Path, text: &str) {
@@ -95,13 +95,13 @@ fn a_missing_token_file_names_the_config_file_and_the_key() {
 #[tokio::test]
 async fn a_session_picks_up_a_fixed_config_and_a_rotated_token_without_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = pool(dir.path(), "w1").await;
+    let fleet = fleet(dir.path(), "w1").await;
     let config = dir.path().join("depot.toml");
-    let url = format!("http://127.0.0.1:{}", pool.address.port());
+    let url = format!("http://127.0.0.1:{}", fleet.address.port());
     write_config(&config, &format!("[client]\nurl = \"{url}\"\n"));
     let client = ReloadingClient::new(Some(&config), None);
 
-    let broken = client.workers().await.unwrap_err();
+    let broken = client.buses().await.unwrap_err();
     assert!(
         broken.message.contains("client.token_file"),
         "{}",
@@ -118,7 +118,7 @@ async fn a_session_picks_up_a_fixed_config_and_a_rotated_token_without_a_restart
         &config,
         &format!("[client]\nurl = \"{url}\"\ntoken_file = {good:?}\n"),
     );
-    assert_eq!(client.workers().await.unwrap().workers[0].id, "w1");
+    assert_eq!(client.buses().await.unwrap().buses[0].id, "w1");
 
     let stale = token_file(dir.path(), "stale.token", "not-a-token-0123456789");
     write_config(
@@ -126,7 +126,7 @@ async fn a_session_picks_up_a_fixed_config_and_a_rotated_token_without_a_restart
         &format!("[client]\nurl = \"{url}\"\ntoken_file = {stale:?}\n"),
     );
     assert_eq!(
-        client.workers().await.unwrap_err().code,
+        client.buses().await.unwrap_err().code,
         ErrorCode::Unauthenticated
     );
     write_config(
@@ -139,25 +139,25 @@ async fn a_session_picks_up_a_fixed_config_and_a_rotated_token_without_a_restart
 #[tokio::test]
 async fn a_token_file_written_after_the_config_is_picked_up_too() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = pool(dir.path(), "w1").await;
+    let fleet = fleet(dir.path(), "w1").await;
     let config = dir.path().join("depot.toml");
-    let url = format!("http://127.0.0.1:{}", pool.address.port());
+    let url = format!("http://127.0.0.1:{}", fleet.address.port());
     let late = dir.path().join("late.token");
     write_config(
         &config,
         &format!("[client]\nurl = \"{url}\"\ntoken_file = {late:?}\n"),
     );
     let client = ReloadingClient::new(Some(&config), None);
-    assert!(client.workers().await.is_err());
+    assert!(client.buses().await.is_err());
     std::fs::write(&late, ALICE).unwrap();
-    assert_eq!(client.workers().await.unwrap().workers[0].id, "w1");
+    assert_eq!(client.buses().await.unwrap().buses[0].id, "w1");
 }
 
 #[tokio::test]
 async fn several_coordinators_are_chosen_by_name() {
     let dir = tempfile::tempdir().unwrap();
-    let home = pool(dir.path(), "home-worker").await;
-    let lab = pool(dir.path(), "lab-worker").await;
+    let home = fleet(dir.path(), "home-bus").await;
+    let lab = fleet(dir.path(), "lab-bus").await;
     let token = token_file(dir.path(), "alice.token", ALICE);
     let config = dir.path().join("depot.toml");
     write_config(
@@ -171,19 +171,19 @@ async fn several_coordinators_are_chosen_by_name() {
     let default = ReloadingClient::new(Some(&config), None);
     let named = ReloadingClient::new(Some(&config), Some("lab"));
     assert_eq!(
-        default.workers().await.unwrap().workers[0].id,
-        "home-worker"
+        default.buses().await.unwrap().buses[0].id,
+        "home-bus"
     );
-    assert_eq!(named.workers().await.unwrap().workers[0].id, "lab-worker");
+    assert_eq!(named.buses().await.unwrap().buses[0].id, "lab-bus");
 
     let missing = ReloadingClient::new(Some(&config), Some("nas"));
-    let error = missing.workers().await.unwrap_err();
+    let error = missing.buses().await.unwrap_err();
     assert!(error.message.contains("\"nas\""), "{}", error.message);
     assert!(error.message.contains("lab"), "{}", error.message);
 }
 
-fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
-    WorkerInfo {
+fn bus(id: &str, hostname: &str, arch: Arch) -> BusInfo {
+    BusInfo {
         id: id.into(),
         hostname: hostname.into(),
         platform: Platform { arch },
@@ -213,23 +213,23 @@ fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
 }
 
 #[test]
-fn workers_are_named_for_the_host_with_the_hostname_and_arch_beside_it() {
-    let mut vm = worker("n1", "colima", Arch::Arm64);
+fn buses_are_named_for_the_host_with_the_hostname_and_arch_beside_it() {
+    let mut vm = bus("n1", "colima", Arch::Arm64);
     vm.host = Some("mercury".into());
-    let mut paused = worker("n2", "docker-desktop", Arch::Amd64);
+    let mut paused = bus("n2", "docker-desktop", Arch::Amd64);
     paused.host = Some("macbook".into());
     paused.availability = Availability::Draining;
     paused.availability_reason = Some("paused for the benchmark run".into());
-    let plain = worker("n3", "nas-01", Arch::Amd64);
+    let plain = bus("n3", "nas-01", Arch::Amd64);
     assert_eq!(vm.display_name(), "mercury");
     assert_eq!(plain.display_name(), "nas-01");
 
-    let lines = worker_lines(&WorkersResponse {
-        workers: vec![vm, paused, plain],
+    let lines = bus_lines(&BusesResponse {
+        buses: vec![vm, paused, plain],
         observed_at_ms: 0,
         backend_healthy: true,
         backend_error: None,
-        ..WorkersResponse::default()
+        ..BusesResponse::default()
     });
     let header = &lines[0];
     for column in ["NAME", "HOSTNAME", "ARCH", "STATE"] {
@@ -294,11 +294,11 @@ fn a_named_coordinator_beats_the_environment_and_the_environment_beats_the_clien
 }
 
 #[test]
-fn workers_shows_the_measured_pressure_next_to_the_reservations_667() {
-    let mut busy = worker("n1", "higara", Arch::Amd64);
-    busy.load = Some(busfactory_depot_core::worker::NodeLoad { cpu_pct: 12, io_pct: 55, memory_pct: 3, load1_x100: 120, cpu_busy_pct: None });
-    let silent = worker("n2", "mars", Arch::Amd64);
-    let lines = worker_lines(&WorkersResponse { workers: vec![busy, silent], ..WorkersResponse::default() });
+fn buses_shows_the_measured_pressure_next_to_the_seat_reservations_667() {
+    let mut busy = bus("n1", "higara", Arch::Amd64);
+    busy.load = Some(busfactory_depot_core::bus::BusLoad { cpu_pct: 12, io_pct: 55, memory_pct: 3, load1_x100: 120, cpu_busy_pct: None });
+    let silent = bus("n2", "mars", Arch::Amd64);
+    let lines = bus_lines(&BusesResponse { buses: vec![busy, silent], ..BusesResponse::default() });
     let row = |name: &str| lines.iter().find(|l| l.starts_with(name)).unwrap().clone();
     assert!(row("higara").contains("measured cpu pressure 12% io 55% mem 3% load 1.20"), "{}", row("higara"));
     assert!(!row("mars").contains("measured"), "{}", row("mars"));

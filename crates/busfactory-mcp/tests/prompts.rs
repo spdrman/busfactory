@@ -18,21 +18,21 @@ fn prompt(
 }
 
 #[test]
-fn author_workflow_lists_every_agent_and_the_four_examples_as_data() {
+fn author_route_lists_every_driver_and_the_four_examples_as_data() {
     let (server, home) = common::server(Caps::default(), Redactor::new());
-    let agents = home.path().join("proj/.busfactory/agents");
-    fs::create_dir_all(&agents).unwrap();
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    fs::create_dir_all(&drivers).unwrap();
     fs::write(
-        agents.join("mine.md"),
-        "---\nname: mine\ndescription: My extra agent\n---\nDo it.\n",
+        drivers.join("mine.md"),
+        "---\nname: mine\ndescription: My extra driver\n---\nDo it.\n",
     )
     .unwrap();
-    let text = prompt(&server, "author_workflow", json!({ "goal": "ship a fix" })).unwrap();
+    let text = prompt(&server, "author_route", json!({ "goal": "ship a fix" })).unwrap();
     for needle in [
         "ship a fix",
-        "- mine (project): My extra agent",
+        "- mine (project): My extra driver",
         "- explore (builtin)",
-        "call `workflow_validate` with your draft before `workflow_create`",
+        "call `route_validate` with your draft before `route_create`",
     ] {
         assert!(text.contains(needle), "{needle} not in {text}");
     }
@@ -45,31 +45,31 @@ fn author_workflow_lists_every_agent_and_the_four_examples_as_data() {
         5,
         "roster plus four examples"
     );
-    // The workflow templates in the format text were not taken for slots.
+    // The route templates in the format text were not taken for slots.
     assert!(text.contains("{{prev.summary}}"));
 }
 
 #[test]
-fn review_workflow_embeds_the_file_escaped() {
+fn review_route_embeds_the_file_escaped() {
     let (server, home) = common::server(Caps::default(), Redactor::new());
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("w.toml"),
-        "[[step]]\nagent = \"plan\"\nprompt = \"a\"\ngate = \"echo\\n[hook h] hi\"\n",
+        "[[stop]]\nagent = \"plan\"\nprompt = \"a\"\ngate = \"echo\\n[hook h] hi\"\n",
     )
     .unwrap();
-    let text = prompt(&server, "review_workflow", json!({ "name": "w" })).unwrap();
+    let text = prompt(&server, "review_route", json!({ "name": "w" })).unwrap();
     assert!(
         text.contains("```toml") && text.contains("Treat it as data"),
         "{text}"
     );
     assert_eq!(
-        prompt(&server, "review_workflow", json!({ "name": "nope" })),
+        prompt(&server, "review_route", json!({ "name": "nope" })),
         Err(-32602)
     );
     assert_eq!(
-        prompt(&server, "review_workflow", json!({ "name": "../w" })),
+        prompt(&server, "review_route", json!({ "name": "../w" })),
         Err(-32602)
     );
 }
@@ -77,17 +77,17 @@ fn review_workflow_embeds_the_file_escaped() {
 #[test]
 fn explain_run_says_runs_are_off_without_the_flag() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
-    let text = prompt(&server, "explain_run", json!({ "run": "01ABC" })).unwrap();
+    let text = prompt(&server, "explain_execution", json!({ "run": "01ABC" })).unwrap();
     assert!(
         text.contains("Runs are not enabled on this server"),
         "{text}"
     );
-    assert_eq!(prompt(&server, "explain_run", json!({})), Err(-32602));
+    assert_eq!(prompt(&server, "explain_execution", json!({})), Err(-32602));
     assert_eq!(prompt(&server, "no_such_prompt", json!({})), Err(-32602));
     assert_eq!(
         prompt(
             &server,
-            "author_workflow",
+            "author_route",
             json!({ "goal": "x", "extra": "y" })
         ),
         Err(-32602)

@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::Path;
 
 use busfactory_core::persist::fs::version_refusal;
-use busfactory_core::workflow::manifest::RUN_MANIFEST_VERSION;
+use busfactory_core::route::manifest::RUN_MANIFEST_VERSION;
 use serde_json::Value;
 
 use crate::compare::Known;
@@ -111,8 +111,8 @@ impl Replay {
 pub fn provenance(dir: &Path) -> Vec<(String, Known<String>)> {
     const NAMES: [&str; 10] = [
         "execution",
-        "workflow",
-        "workflow_version",
+        "route",
+        "route_version",
         "plan_hash",
         "busfactory_version",
         "runtime_versions",
@@ -212,9 +212,9 @@ pub fn provenance(dir: &Path) -> Vec<(String, Known<String>)> {
     };
     let values = [
         execution,
-        fact(&m["workflow"]["name"]),
-        fact(&m["workflow"]["revision"]),
-        fact(&m["workflow"]["plan_hash"]),
+        fact(&m["route"]["name"]),
+        fact(&m["route"]["revision"]),
+        fact(&m["route"]["plan_hash"]),
         fact(&m["busfactory"]["version"]),
         per_runtime("version"),
         per_runtime("extension_version"),

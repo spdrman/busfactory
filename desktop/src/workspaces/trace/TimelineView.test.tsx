@@ -10,7 +10,7 @@ import type { RowDto } from "../../../../crates/busfactory-bridge/bindings/RowDt
 import type { SpanDto } from "../../../../crates/busfactory-bridge/bindings/SpanDto";
 import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import type { Graph } from "../../data/graph";
-import { agent } from "../run/testNodes";
+import { driver } from "../run/testNodes";
 import { TraceContext, type Selection, type TraceState } from "./context";
 import { InspectorView } from "./InspectorView";
 import { TimelineView } from "./TimelineView";
@@ -42,7 +42,7 @@ beforeAll(() => {
   });
 });
 
-const row = (i: number, agentId: string, over: Partial<RowDto> = {}): RowDto => ({
+const row = (i: number, driverId: string, over: Partial<RowDto> = {}): RowDto => ({
   event: {
     event_id: `0190-${String(i).padStart(6, "0")}`,
     position: i + 1,
@@ -52,8 +52,8 @@ const row = (i: number, agentId: string, over: Partial<RowDto> = {}): RowDto => 
     origin: "cli_stream",
     visibility: "observed",
     attempt_id: "att",
-    agent_id: agentId,
-    parent_agent_id: null,
+    driver_id: driverId,
+    parent_driver_id: null,
     parent_tool_use_id: null,
     tool_use_id: null,
     corroborates: null,
@@ -67,8 +67,8 @@ const row = (i: number, agentId: string, over: Partial<RowDto> = {}): RowDto => 
 const run = Array.from({ length: 100_000 }, (_, i) => row(i, i % 2 ? "child-1" : "lead-1"));
 run[99_999] = row(99_999, "child-1", { artifact: "report.md" });
 
-const span = (kind: SpanDto["kind"], agentId: string, label: string, over: Partial<SpanDto> = {}): SpanDto => ({
-  kind, attempt_id: "att", agent_id: agentId, tool_use_id: null, event_id: "0190-000000", depth: 0, label, status: "completed",
+const span = (kind: SpanDto["kind"], driverId: string, label: string, over: Partial<SpanDto> = {}): SpanDto => ({
+  kind, attempt_id: "att", driver_id: driverId, tool_use_id: null, event_id: "0190-000000", depth: 0, label, status: "completed",
   failed: false, start_ms: 0, end_ms: 400, duration: "0.400 s", children: 0, collapsed: false, ...over,
 });
 
@@ -78,14 +78,14 @@ const invoke: Invoke = async (json) => {
   asked.push(command);
   const ok = (reply: unknown) => JSON.stringify({ status: "ok", reply });
   if (command.cmd === "rows") {
-    const mine = command.filter.agent_id ? run.filter((r) => r.event.agent_id === command.filter.agent_id) : run;
+    const mine = command.filter.driver_id ? run.filter((r) => r.event.driver_id === command.filter.driver_id) : run;
     const offset = command.offset ?? 0;
     return ok({ kind: "rows", total: run.length, matched: mine.length, offset, rows: mine.slice(offset, offset + (command.limit ?? 200)) });
   }
   if (command.cmd === "spans")
     return ok({
       kind: "spans", total: 3, offset: command.offset, run_ms: 1000, reveal: command.reveal ? 1 : null,
-      spans: [span("agent", "lead-1", "lead", { children: 2 }), span("agent", "child-1", "worker", { depth: 1, start_ms: 100, end_ms: 500 }), span("tool", "child-1", "Read", { depth: 2, failed: true, status: "failed" })],
+      spans: [span("agent", "lead-1", "lead", { children: 2 }), span("agent", "child-1", "driver", { depth: 1, start_ms: 100, end_ms: 500 }), span("tool", "child-1", "Read", { depth: 2, failed: true, status: "failed" })],
     });
   if (command.cmd === "metrics")
     return ok({ kind: "metrics", metrics: { duration: "unknown", status: null, tools: 0, tools_failed: 0, retries: NOT_REPORTED, usage: [{ name: "cost", text: NOT_REPORTED, quality: null, source: null }] } });
@@ -95,9 +95,9 @@ const invoke: Invoke = async (json) => {
 };
 
 const graph: Graph = {
-  schema_version: 1, run: "r", next: "e", workflow_run_id: "wf", events: run.length, agents: 2, tools: 0, gaps: 0,
+  schema_version: 1, run: "r", next: "e", journey_id: "wf", events: run.length, drivers: 2, tools: 0, gaps: 0,
   attempts: [{ attempt_id: "att", status: null, requires_reconciliation: false }],
-  nodes: new Map([agent("lead-1", null), agent("child-1", "lead-1")].map((n) => [`att/${n.agent_id}`, n])),
+  nodes: new Map([driver("lead-1", null), driver("child-1", "lead-1")].map((n) => [`att/${n.driver_id}`, n])),
   levels: "", parent_unavailable: "",
 };
 
@@ -160,7 +160,7 @@ describe("timeline over a long run", () => {
     }
   });
 
-  it("narrows to an agent picked elsewhere, and a row picked here leaves the list alone", async () => {
+  it("narrows to a driver picked elsewhere, and a row picked here leaves the list alone", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await waitFor(() => expect(count()).toHaveTextContent("100000 events"));
@@ -185,7 +185,7 @@ describe("timeline over a long run", () => {
     await waitFor(() => expect(asked[asked.length - 1]).toMatchObject({ cmd: "rows", filter: { search: "Read", kind: "tool_failed", failures: true } }));
   });
 
-  it("opens an artifact only after a yes, by event id", async () => {
+  it("opens a artifact only after a yes, by event id", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(await screen.findByRole("button", { name: "Reveal" }));
@@ -217,21 +217,21 @@ describe("timeline over a long run", () => {
   it("labels missing numbers with the stored text", async () => {
     render(<Harness />);
     act(() => pickOutside({ kind: "agent", key: "att/child-1" }));
-    const metrics = await screen.findByRole("region", { name: "Agent metrics" });
+    const metrics = await screen.findByRole("region", { name: "Driver metrics" });
     await waitFor(() => expect(within(metrics).getAllByText(NOT_REPORTED)).toHaveLength(2));
     expect(metrics.textContent).not.toMatch(/Unavailable|\$0/);
   });
 
-  it("highlights the picked agent's bar in the waterfall and folds a subtree", async () => {
+  it("highlights the picked driver's bar in the waterfall and folds a subtree", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await user.click(screen.getByRole("button", { name: "Waterfall" }));
-    const worker = await screen.findByRole("row", { name: "agent worker, completed, 0.400 s" });
-    expect(worker.querySelector<HTMLElement>(".span__bar")!.style.left).toBe("10%");
-    expect(worker.querySelector<HTMLElement>(".span__bar")!.style.width).toBe("40%");
+    const driver = await screen.findByRole("row", { name: "driver driver, completed, 0.400 s" });
+    expect(driver.querySelector<HTMLElement>(".span__bar")!.style.left).toBe("10%");
+    expect(driver.querySelector<HTMLElement>(".span__bar")!.style.width).toBe("40%");
     act(() => pickOutside({ kind: "agent", key: "att/child-1" }));
-    expect(worker).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("row", { name: /^agent lead/ })).toHaveAttribute("aria-selected", "false");
+    expect(driver).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("row", { name: /^driver lead/ })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("row", { name: "tool Read, failed, 0.400 s" })).toHaveTextContent("(failed)");
     await user.click(screen.getByRole("button", { name: "Collapse lead" }));
     await waitFor(() => expect(asked[asked.length - 1]).toMatchObject({ cmd: "spans", collapsed: ["att/lead-1"] }));

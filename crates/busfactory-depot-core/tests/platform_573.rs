@@ -1,4 +1,4 @@
-use busfactory_depot_core::config::{DepotConfig, Image, JobSpec};
+use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
 use busfactory_depot_core::{Arch, Platform};
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -19,19 +19,19 @@ fn config(aliases: &[(&str, Arch)]) -> DepotConfig {
     config
 }
 
-fn spec(image: &str) -> JobSpec {
-    JobSpec {
+fn spec(image: &str) -> PassengerSpec {
+    PassengerSpec {
         argv: vec!["cargo".into(), "test".into()],
         profile: Some("unit-test".into()),
         image: Some(image.into()),
-        ..JobSpec::default()
+        ..PassengerSpec::default()
     }
 }
 
 #[test]
-fn a_platform_that_is_asked_for_beats_the_alias_and_the_pool_then_says_no() {
+fn a_platform_that_is_asked_for_beats_the_alias_and_the_fleet_then_says_no() {
     let c = config(&[("rust", Arch::Amd64)]);
-    let s = JobSpec {
+    let s = PassengerSpec {
         platform: Some(Platform { arch: Arch::Arm64 }),
         ..spec("rust")
     };
@@ -43,7 +43,7 @@ fn a_platform_that_is_asked_for_beats_the_alias_and_the_pool_then_says_no() {
 #[test]
 fn a_refusal_for_the_wrong_platform_says_which_flag_fixes_it() {
     let c = config(&[("rust-arm64", Arch::Arm64)]);
-    let s = JobSpec {
+    let s = PassengerSpec {
         platform: Some(Platform { arch: Arch::Amd64 }),
         ..spec("rust-arm64")
     };
@@ -78,7 +78,7 @@ fn any_arch_makes_one_request_that_carries_the_image_of_each_architecture_the_fa
 #[test]
 fn a_key_that_was_given_is_kept_as_it_is_on_the_one_request() {
     let c = config(&[("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]);
-    let s = JobSpec {
+    let s = PassengerSpec {
         idempotency_key: Some("k1".into()),
         ..spec("rust")
     };

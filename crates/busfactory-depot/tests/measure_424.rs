@@ -17,10 +17,10 @@ use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::{FakeClock, SystemClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
 use tokio::task::JoinHandle;
 
-const WORKERS: u64 = 10;
+const BUSES: u64 = 10;
 const RUNNING: usize = 20;
 const QUEUED: usize = 100;
 
@@ -52,8 +52,8 @@ async fn start(
     )
 }
 
-/// Every job's id and state, through the API.
-async fn jobs(client: &HttpClient) -> Vec<(JobId, JobState)> {
+/// Every passenger's id and state, through the API.
+async fn passengers(client: &HttpClient) -> Vec<(TicketId, PassengerState)> {
     let mut all = Vec::new();
     let mut cursor = None;
     loop {
@@ -65,7 +65,7 @@ async fn jobs(client: &HttpClient) -> Vec<(JobId, JobState)> {
             })
             .await
             .unwrap();
-        all.extend(page.jobs.iter().map(|j| (j.id, j.state)));
+        all.extend(page.passengers.iter().map(|j| (j.id, j.state)));
         cursor = page.next_cursor;
         if cursor.is_none() {
             return all;
@@ -73,7 +73,7 @@ async fn jobs(client: &HttpClient) -> Vec<(JobId, JobState)> {
     }
 }
 
-fn of(all: &[(JobId, JobState)], state: JobState) -> Vec<JobId> {
+fn of(all: &[(TicketId, PassengerState)], state: PassengerState) -> Vec<TicketId> {
     all.iter().filter(|j| j.1 == state).map(|j| j.0).collect()
 }
 
@@ -99,8 +99,8 @@ async fn coordinator_targets_over_the_fake_backend() {
         nano_cpus: 2_000_000_000,
         memory_bytes: 4 << 30,
     };
-    for n in 0..WORKERS {
-        backend.add_worker(&format!("w{n}"), one);
+    for n in 0..BUSES {
+        backend.add_bus(&format!("w{n}"), one);
     }
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
@@ -114,7 +114,7 @@ async fn coordinator_targets_over_the_fake_backend() {
     );
     let (_, client, tasks) = start(&config, &backend).await;
     for n in 0..RUNNING + QUEUED {
-        let request: JobRequest = serde_json::from_value(serde_json::json!({
+        let request: PassengerRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "test"],
             "image": "rust",
             "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
@@ -125,24 +125,24 @@ async fn coordinator_targets_over_the_fake_backend() {
         client.submit(&request).await.unwrap();
     }
     let settle = Instant::now();
-    while of(&jobs(&client).await, JobState::Running).len() < RUNNING {
+    while of(&passengers(&client).await, PassengerState::Running).len() < RUNNING {
         assert!(settle.elapsed() < Duration::from_secs(120), "never filled");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let all = jobs(&client).await;
+    let all = passengers(&client).await;
     println!(
-        "MEASURE pool: {WORKERS} workers of 2 CPU, {} jobs, {} running, {} not running yet",
+        "MEASURE fleet: {BUSES} buses of 2 CPU, {} passengers, {} running, {} not running yet",
         all.len(),
-        of(&all, JobState::Running).len(),
-        all.len() - of(&all, JobState::Running).len()
+        of(&all, PassengerState::Running).len(),
+        all.len() - of(&all, PassengerState::Running).len()
     );
-    for w in backend.workers().await.unwrap() {
+    for w in backend.buses().await.unwrap() {
         let used = w.reserved.unwrap();
-        assert!(used.fits(&w.total), "over its reservations: {w:?}");
+        assert!(used.fits(&w.total), "over its seat reservations: {w:?}");
     }
-    println!("MEASURE reservations: no worker above its declared CPU or memory");
+    println!("MEASURE seat reservations: no bus above its declared CPU or memory");
 
-    let ids: Vec<JobId> = all.iter().map(|j| j.0).collect();
+    let ids: Vec<TicketId> = all.iter().map(|j| j.0).collect();
     let (mut status, mut list) = (Vec::new(), Vec::new());
     for n in 0..1000 {
         let t = Instant::now();
@@ -155,16 +155,16 @@ async fn coordinator_targets_over_the_fake_backend() {
     report("status API, loopback", status);
     report("list API (default page), loopback", list);
 
-    // From a job ending to the next one running in its place.
+    // From a passenger ending to the next one running in its place.
     let mut gaps = Vec::new();
     for _ in 0..30 {
-        let before = jobs(&client).await;
-        let running = of(&before, JobState::Running);
+        let before = passengers(&client).await;
+        let running = of(&before, PassengerState::Running);
         let ending = running[0];
         let t = Instant::now();
         backend.finish(&service_name("local", ending, 1), 0);
         loop {
-            let now = of(&jobs(&client).await, JobState::Running);
+            let now = of(&passengers(&client).await, PassengerState::Running);
             if now.len() == RUNNING && now.iter().any(|j| !running.contains(j)) {
                 break;
             }
@@ -176,7 +176,7 @@ async fn coordinator_targets_over_the_fake_backend() {
         }
         gaps.push(t.elapsed());
     }
-    report("freed capacity to next job running", gaps);
+    report("freed capacity to next passenger running", gaps);
 
     // A coordinator that stops and one that takes over its journal. The last round above may still
     // owe a dispatch, which is not the restart's doing.
@@ -184,7 +184,7 @@ async fn coordinator_targets_over_the_fake_backend() {
     let creates = backend.creates();
     let mut recoveries = Vec::new();
     let mut tasks = tasks;
-    let before = jobs(&client).await;
+    let before = passengers(&client).await;
     for _ in 0..5 {
         for task in tasks {
             task.abort();
@@ -195,13 +195,13 @@ async fn coordinator_targets_over_the_fake_backend() {
         let t = Instant::now();
         let (coordinator, client, next) = start(&config, &backend).await;
         coordinator.reconcile().await.unwrap();
-        let after = jobs(&client).await;
+        let after = passengers(&client).await;
         recoveries.push(t.elapsed());
-        assert_eq!(after.len(), before.len(), "a job was lost");
-        assert_eq!(of(&after, JobState::Running).len(), RUNNING);
+        assert_eq!(after.len(), before.len(), "a passenger was lost");
+        assert_eq!(of(&after, PassengerState::Running).len(), RUNNING);
         tasks = next;
     }
-    report("restart: open, reconcile and list every job", recoveries);
+    report("restart: open, reconcile and list every passenger", recoveries);
     println!(
         "MEASURE restart: services created by the five restarts: {}",
         backend.creates() - creates

@@ -106,7 +106,7 @@ async fn doctor_does_not_warn_when_the_coordinator_approves_images() {
 }
 
 #[tokio::test]
-async fn doctor_flags_a_profile_whose_image_the_pool_does_not_approve() {
+async fn doctor_flags_a_profile_whose_image_the_fleet_does_not_approve() {
     let rig = rig().await;
     let mut config = client_config(&rig);
     config
@@ -163,11 +163,11 @@ async fn the_client_names_the_alias_before_it_uploads_anything() {
     let client = HttpClient::connect(&config).unwrap();
     let code = run_with(action, &config, &client, true, rig.dir.path()).await;
     assert_eq!(code, exit::VALIDATION);
-    let staged = std::fs::read_dir(rig.dir.path().join("state").join("snapshots"))
+    let staged = std::fs::read_dir(rig.dir.path().join("state").join("luggage"))
         .map(|d| d.count())
         .unwrap_or(0);
     assert_eq!(
         staged, 0,
-        "the source was sent for a job that could never run"
+        "the source was sent for a passenger that could never run"
     );
 }

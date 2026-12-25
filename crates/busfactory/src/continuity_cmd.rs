@@ -1,27 +1,27 @@
-//! `busfactory ledger`, `busfactory handoff` and `busfactory memory` (06 section 1): the continuity files
+//! `busfactory logbook`, `busfactory transfer` and `busfactory memory` (06 section 1): the continuity files
 //! (01 section 8) from the command line. None of them starts a session or needs an account.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use busfactory_core::config::{self, Config};
-use busfactory_core::continuity::handoff::{self, Front, Handoff};
+use busfactory_core::continuity::transfer::{self, Front, Transfer};
 use busfactory_core::continuity::learn::{self, Learning};
 use busfactory_core::continuity::recall::MemoryIndex;
-use busfactory_core::continuity::{clean_topic, ledger, memory, Layout};
+use busfactory_core::continuity::{clean_topic, logbook, memory, Layout};
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::paths::project_dir;
 use busfactory_core::persist::time::date;
 use busfactory_core::{BusfactoryError, MemoryScope, Redactor};
 use serde_json::{json, Value};
 
-use crate::cli::{Global, HandoffCmd, LedgerCmd, MemoryCmd};
+use crate::cli::{Global, TransferCmd, LogbookCmd, MemoryCmd};
 
 fn usage(msg: impl Into<String>) -> BusfactoryError {
     BusfactoryError::Usage(msg.into())
 }
 
-/// The layout for `--topic` or the newest ledger, and the config it came from.
+/// The layout for `--topic` or the newest logbook, and the config it came from.
 fn open(g: &Global) -> Result<(Layout, Config), BusfactoryError> {
     let paths = g.paths()?;
     let cwd = g.project_dir()?;
@@ -49,7 +49,7 @@ fn print_json(v: &Value) -> Result<(), BusfactoryError> {
     Ok(())
 }
 
-fn ledger_json(l: &ledger::Ledger, path: &Path) -> Value {
+fn logbook_json(l: &logbook::Logbook, path: &Path) -> Value {
     let sections: serde_json::Map<String, Value> = l
         .sections
         .iter()
@@ -58,70 +58,70 @@ fn ledger_json(l: &ledger::Ledger, path: &Path) -> Value {
     json!({ "topic": l.topic, "path": path, "updated": l.updated, "sections": sections })
 }
 
-pub fn ledger(cmd: &LedgerCmd, g: &Global) -> Result<u8, BusfactoryError> {
+pub fn logbook(cmd: &LogbookCmd, g: &Global) -> Result<u8, BusfactoryError> {
     let (mut layout, _) = open(g)?;
     match cmd {
-        LedgerCmd::Show => {
-            let l = ledger::read(&layout)?.ok_or_else(|| {
+        LogbookCmd::Show => {
+            let l = logbook::read(&layout)?.ok_or_else(|| {
                 usage(format!(
-                    "no ledger for the topic {}; `busfactory ledger new {}` starts one",
+                    "no logbook for the topic {}; `busfactory logbook new {}` starts one",
                     layout.topic, layout.topic
                 ))
             })?;
             if g.json {
-                print_json(&ledger_json(&l, &layout.ledger()))?;
+                print_json(&logbook_json(&l, &layout.logbook()))?;
             } else {
                 print!("{}", l.render());
             }
         }
-        LedgerCmd::New { topic } => {
+        LogbookCmd::New { topic } => {
             layout.topic = clean_topic(topic).map_err(usage)?;
-            let l = ledger::create(&layout, &today()).map_err(|e| match e.kind() {
+            let l = logbook::create(&layout, &today()).map_err(|e| match e.kind() {
                 std::io::ErrorKind::AlreadyExists => usage(e.to_string()),
                 _ => e.into(),
             })?;
             if g.json {
-                print_json(&ledger_json(&l, &layout.ledger()))?;
+                print_json(&logbook_json(&l, &layout.logbook()))?;
             } else {
-                println!("{}", layout.ledger().display());
+                println!("{}", layout.logbook().display());
             }
         }
-        LedgerCmd::Update {
+        LogbookCmd::Update {
             section,
             text,
             append,
         } => {
             let l =
-                ledger::update(&layout, section, text, *append, &today()).map_err(|e| {
+                logbook::update(&layout, section, text, *append, &today()).map_err(|e| {
                     match e.kind() {
                         std::io::ErrorKind::InvalidInput => usage(e.to_string()),
                         _ => e.into(),
                     }
                 })?;
             if g.json {
-                print_json(&ledger_json(&l, &layout.ledger()))?;
+                print_json(&logbook_json(&l, &layout.logbook()))?;
             } else {
-                println!("{}", layout.ledger().display());
+                println!("{}", layout.logbook().display());
             }
         }
     }
     Ok(0)
 }
 
-pub fn handoff(cmd: &HandoffCmd, g: &Global) -> Result<u8, BusfactoryError> {
+pub fn transfer(cmd: &TransferCmd, g: &Global) -> Result<u8, BusfactoryError> {
     let (layout, _) = open(g)?;
     // `list` and `show` look in one topic only when `--topic` names it.
     let topic = g.topic.as_ref().map(|_| layout.topic.as_str());
     match cmd {
-        HandoffCmd::Create { outcome, goal, now } => {
+        TransferCmd::Create { outcome, goal, now } => {
             let outcome = crate::env::outcome(outcome.as_deref(), |v| std::env::var(v).ok())?;
-            let ledger = ledger::read(&layout)?;
-            let mut body = handoff::summarise(ledger.as_ref(), None);
+            let logbook = logbook::read(&layout)?;
+            let mut body = transfer::summarise(logbook.as_ref(), None);
             if let Some(g) = goal {
                 body.insert("goal".into(), g.clone().into());
-            } else if ledger.as_ref().is_none_or(|l| l.goal().trim().is_empty()) {
+            } else if logbook.as_ref().is_none_or(|l| l.goal().trim().is_empty()) {
                 return Err(usage(format!(
-                    "no goal: the ledger for {} has none, so pass --goal or `busfactory ledger update goal <text>`",
+                    "no goal: the logbook for {} has none, so pass --goal or `busfactory logbook update goal <text>`",
                     layout.topic
                 )));
             }
@@ -140,23 +140,23 @@ pub fn handoff(cmd: &HandoffCmd, g: &Global) -> Result<u8, BusfactoryError> {
                 status,
                 outcome: outcome.as_deref(),
             };
-            let h = Handoff::build(&front, &body).map_err(usage)?;
-            let path = handoff::write(&layout, &h, false, at)?;
+            let h = Transfer::build(&front, &body).map_err(usage)?;
+            let path = transfer::write(&layout, &h, false, at)?;
             if g.json {
                 print_json(&json!({ "path": path }))?;
             } else {
                 println!("{}", path.display());
             }
         }
-        HandoffCmd::List => {
-            let found = handoff::list(&layout.handoffs(), topic);
+        TransferCmd::List => {
+            let found = transfer::list(&layout.transfers(), topic);
             if g.json {
                 print_json(
-                    &json!({ "handoffs": found.iter().map(|p| handoff::summary(p)).collect::<Vec<_>>() }),
+                    &json!({ "transfers": found.iter().map(|p| transfer::summary(p)).collect::<Vec<_>>() }),
                 )?;
             } else {
                 for p in &found {
-                    let s = handoff::summary(p);
+                    let s = transfer::summary(p);
                     let field = |k: &str| s[k].as_str().unwrap_or("-").to_owned();
                     println!(
                         "{}\t{}\t{}\t{}",
@@ -168,16 +168,16 @@ pub fn handoff(cmd: &HandoffCmd, g: &Global) -> Result<u8, BusfactoryError> {
                 }
             }
         }
-        HandoffCmd::Show { path } => {
+        TransferCmd::Show { path } => {
             let path: PathBuf = match path {
                 Some(p) => p.clone(),
-                None => handoff::latest(&layout.handoffs(), topic).ok_or_else(|| {
-                    usage("no handoff yet; `busfactory handoff create` writes one")
+                None => transfer::latest(&layout.transfers(), topic).ok_or_else(|| {
+                    usage("no transfer yet; `busfactory transfer create` writes one")
                 })?,
             };
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| usage(format!("{}: {e}", path.display())))?;
-            let h = Handoff::parse(&text).map_err(|e| usage(format!("{}: {e}", path.display())))?;
+            let h = Transfer::parse(&text).map_err(|e| usage(format!("{}: {e}", path.display())))?;
             if g.json {
                 print_json(&h.to_json())?;
             } else {

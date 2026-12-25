@@ -8,7 +8,7 @@ event: message_start
 data: {"type":"message_start","message":{"id":"msg_01Aq9nHq3tT6vUe2yXk8B7rD","type":"message","role":"assistant","model":"claude-sonnet-4-5-20250929","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1,"service_tier":"standard"}}}
 
 event: content_block_start
-data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_01NoArgs","name":"list_agents","input":{}}}
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_01NoArgs","name":"list_drivers","input":{}}}
 
 event: content_block_stop
 data: {"type":"content_block_stop","index":0}

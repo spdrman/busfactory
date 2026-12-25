@@ -24,7 +24,7 @@ use crate::eval::{
 
 pub const MANIFEST_VERSION: u32 = 1;
 
-/// One side of an A/B. `pins` is what the variant fixes (workflow file, provider extension,
+/// One side of an A/B. `pins` is what the variant fixes (route file, provider extension,
 /// model), as free key and value pairs.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Variant {

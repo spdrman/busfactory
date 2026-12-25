@@ -1,0 +1,15 @@
+# expect: connection 1: when:
+[[stop]]
+id = "a"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q"
+
+[[connection]]
+from = "a"
+to = "b"
+when = "a.completed; rm -rf /"

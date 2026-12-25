@@ -29,7 +29,7 @@ fn lease(role: Role, for_seconds: u64) -> RoleLeaseChange {
 fn open(state: &std::path::Path, clock: &Arc<FakeClock>) -> Arc<Coordinator> {
     let mut config = DepotConfig::default();
     config.server.state_dir = state.to_path_buf();
-    config.pool.expected_workers = vec!["MARS".into()];
+    config.fleet.expected_buses = vec!["MARS".into()];
     Coordinator::open(
         config,
         None,
@@ -61,7 +61,7 @@ fn rig() -> Rig {
 
 fn role_in_config(c: &Coordinator, host: &str) -> Option<Role> {
     c.config()
-        .node_roles()
+        .bus_roles()
         .find(|(name, _)| name.eq_ignore_ascii_case(host))
         .map(|(_, role)| role)
 }
@@ -92,16 +92,16 @@ async fn a_leased_role_applies_at_once_743() {
     let rig = rig();
     set(&rig.coordinator, "colima", Role::Control).await;
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 45 * 60))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 45 * 60))
         .await
         .unwrap();
     assert_eq!(
         role_in_config(&rig.coordinator, "colima"),
-        Some(Role::Worker)
+        Some(Role::Bus)
     );
     assert_eq!(
         role_in_roster(&rig.coordinator, "colima"),
-        Some(Role::Worker)
+        Some(Role::Bus)
     );
 }
 
@@ -110,14 +110,14 @@ async fn the_role_goes_back_to_what_it_was_when_the_lease_ends_743() {
     let rig = rig();
     set(&rig.coordinator, "colima", Role::Control).await;
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 45 * 60))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 45 * 60))
         .await
         .unwrap();
     rig.clock.advance(FORTY_FIVE_MIN_MS - 1);
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(
         role_in_config(&rig.coordinator, "colima"),
-        Some(Role::Worker)
+        Some(Role::Bus)
     );
     rig.clock.advance(1);
     rig.coordinator.reconcile().await.unwrap();
@@ -132,10 +132,10 @@ async fn the_role_goes_back_to_what_it_was_when_the_lease_ends_743() {
 }
 
 #[tokio::test]
-async fn a_node_that_had_no_role_has_none_again_after_the_lease_743() {
+async fn a_bus_that_had_no_role_has_none_again_after_the_lease_743() {
     let rig = rig();
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 60))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 60))
         .await
         .unwrap();
     rig.clock.advance(60_000);
@@ -149,13 +149,13 @@ async fn a_lease_outlives_a_coordinator_restart_743() {
     let rig = rig();
     set(&rig.coordinator, "colima", Role::Control).await;
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 45 * 60))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 45 * 60))
         .await
         .unwrap();
     drop(rig.coordinator);
     rig.clock.advance(10 * 60 * 1000);
     let second = open(&rig.state, &rig.clock);
-    assert_eq!(role_in_config(&second, "colima"), Some(Role::Worker));
+    assert_eq!(role_in_config(&second, "colima"), Some(Role::Bus));
     rig.clock.advance(35 * 60 * 1000);
     second.reconcile().await.unwrap();
     assert_eq!(role_in_config(&second, "colima"), Some(Role::Control));
@@ -166,7 +166,7 @@ async fn a_lease_that_ran_out_while_the_coordinator_was_down_is_reverted_at_the_
     let rig = rig();
     set(&rig.coordinator, "colima", Role::Control).await;
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 45 * 60))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 45 * 60))
         .await
         .unwrap();
     drop(rig.coordinator);
@@ -181,19 +181,19 @@ async fn asking_again_before_the_end_pushes_the_end_out_and_keeps_the_first_role
     let rig = rig();
     set(&rig.coordinator, "colima", Role::Control).await;
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 600))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 600))
         .await
         .unwrap();
     rig.clock.advance(500_000);
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 600))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 600))
         .await
         .unwrap();
     rig.clock.advance(500_000);
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(
         role_in_config(&rig.coordinator, "colima"),
-        Some(Role::Worker)
+        Some(Role::Bus)
     );
     rig.clock.advance(100_000);
     rig.coordinator.reconcile().await.unwrap();
@@ -204,19 +204,19 @@ async fn asking_again_before_the_end_pushes_the_end_out_and_keeps_the_first_role
 }
 
 #[tokio::test]
-async fn a_client_that_dies_and_stops_asking_leaves_the_node_as_it_was_743() {
+async fn a_client_that_dies_and_stops_asking_leaves_the_bus_as_it_was_743() {
     let rig = rig();
     set(&rig.coordinator, "colima", Role::Control).await;
     for _ in 0..3 {
         rig.coordinator
-            .lease_role(&operator(), "colima", &lease(Role::Worker, 120))
+            .lease_role(&operator(), "colima", &lease(Role::Bus, 120))
             .await
             .unwrap();
         rig.clock.advance(100_000);
         rig.coordinator.reconcile().await.unwrap();
         assert_eq!(
             role_in_config(&rig.coordinator, "colima"),
-            Some(Role::Worker)
+            Some(Role::Bus)
         );
     }
     rig.clock.advance(21_000);
@@ -232,17 +232,17 @@ async fn a_role_set_by_hand_during_a_lease_ends_it_and_stays_743() {
     let rig = rig();
     set(&rig.coordinator, "colima", Role::Control).await;
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 600))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 600))
         .await
         .unwrap();
-    set(&rig.coordinator, "colima", Role::Worker).await;
+    set(&rig.coordinator, "colima", Role::Bus).await;
     set(&rig.coordinator, "colima", Role::Control).await;
-    set(&rig.coordinator, "colima", Role::Worker).await;
+    set(&rig.coordinator, "colima", Role::Bus).await;
     rig.clock.advance(600_000);
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(
         role_in_config(&rig.coordinator, "colima"),
-        Some(Role::Worker)
+        Some(Role::Bus)
     );
 }
 
@@ -255,27 +255,27 @@ async fn only_an_operator_leases_and_the_time_is_bounded_743() {
     };
     assert!(rig
         .coordinator
-        .lease_role(&guest, "colima", &lease(Role::Worker, 60))
+        .lease_role(&guest, "colima", &lease(Role::Bus, 60))
         .await
         .is_err());
     assert!(rig
         .coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 0))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 0))
         .await
         .is_err());
     assert!(rig
         .coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 24 * 3600 + 1))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 24 * 3600 + 1))
         .await
         .is_err());
     assert!(rig
         .coordinator
-        .lease_role(&operator(), "colima; rm", &lease(Role::Worker, 60))
+        .lease_role(&operator(), "colima; rm", &lease(Role::Bus, 60))
         .await
         .is_err());
     assert_eq!(role_in_roster(&rig.coordinator, "colima"), None);
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 24 * 3600))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 24 * 3600))
         .await
         .unwrap();
 }
@@ -284,7 +284,7 @@ async fn only_an_operator_leases_and_the_time_is_bounded_743() {
 async fn the_audit_names_the_start_and_the_end_of_a_lease_743() {
     let rig = rig();
     rig.coordinator
-        .lease_role(&operator(), "colima", &lease(Role::Worker, 60))
+        .lease_role(&operator(), "colima", &lease(Role::Bus, 60))
         .await
         .unwrap();
     rig.clock.advance(60_000);

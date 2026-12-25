@@ -60,7 +60,7 @@ If you ever ran the early spike build, its webview data is still under
 
 1. The window opens titled "busfactory Desktop", and the banner says **Fixture** with "Recorded fixture, not
    a live run".
-2. In Run and Trace the graph grows over about 5 seconds to one `lead` agent and two subagents
+2. In Run and Trace the graph grows over about 5 seconds to one `lead` driver and two subagents
    (`reader-a`, `reader-b`), each with a tool count and a labelled delegation edge. Clicking a node or an
    edge label fills Details, with the supporting event ids for an edge.
 3. The terminal prints the Tauri and WebKit versions.
@@ -70,10 +70,10 @@ If you ever ran the early spike build, its webview data is still under
 
 ### Designer and runtime controls (#309, #312)
 
-6. Workflow: **New**, name it, add a second step, tick `shell` under "Hold for a person's yes",
+6. Route: **New**, name it, add a second stop, tick `shell` under "Hold for a person's yes",
    **Review changes**, **Write file**. The Gate field is read only and says how to add one.
-   Providers: start that workflow (this needs an account `busfactory` already has, skip if you would
-   rather not). The held step lists what an approval says yes to. Approve it, start a second run,
+   Providers: start that route (this needs an account `busfactory` already has, skip if you would
+   rather not). The held stop lists what an approval says yes to. Approve it, start a second run,
    approve that too and cancel it while it is going. Both states match `busfactory` in the terminal.
 7. Providers lists each installed extension with its version, sign-in commands and publisher, and "Check"
    shows the CLI version. A control that is off shows its reason as text, in light and dark.

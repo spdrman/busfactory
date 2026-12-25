@@ -25,7 +25,7 @@ fn bootstrap() -> Bootstrap {
         name: NAME.into(),
         address: ADDRESS.into(),
         scratch: "/volume2/workspace/depot".into(),
-        pool: "home".into(),
+        fleet: "home".into(),
         coordinator_image: "registry.local:5000/busfactory@sha256:aaaa".into(),
         registry_image: "registry:2".into(),
     }
@@ -190,16 +190,16 @@ fn the_coordinator_gets_the_socket_the_scratch_directory_and_the_same_certificat
         "tls_cert = \"/depot/tls/server.crt\"",
         "tls_key = \"/depot/tls/server.key\"",
         "tokens_file = \"/depot/tokens.json\"",
-        "worker_url = \"https://higara:8787\"",
-        "worker_ca = \"/depot/tls/ca.crt\"",
+        "bus_url = \"https://higara:8787\"",
+        "bus_ca = \"/depot/tls/ca.crt\"",
         "name = \"home\"",
-        "[nodes.higara]",
+        "[buses.higara]",
         "role = \"control\"",
     ] {
         assert!(config.contains(line), "{line}\n{config}");
     }
     let parsed = busfactory_depot_core::config::DepotConfig::parse(config).unwrap();
-    assert_eq!(parsed.pool.name, "home");
+    assert_eq!(parsed.fleet.name, "home");
 }
 
 #[derive(Default)]

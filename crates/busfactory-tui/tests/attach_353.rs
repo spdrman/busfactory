@@ -1,12 +1,12 @@
-//! #353: a workflow step with `runtime = "attached"` reaches the attached agent through the same
-//! pull as #322, on screen, tagged with the client, and the workflow hears how it ended. Nothing
+//! #353: a route stop with `runtime = "attached"` reaches the attached driver through the same
+//! pull as #322, on screen, tagged with the client, and the route hears how it ended. Nothing
 //! changes in who accepts: the typed code is still the keyboard's.
 
 use std::time::Duration;
 
 mod common;
 
-use busfactory_core::attach::{Attachments, Dispatch, StepState};
+use busfactory_core::attach::{Attachments, Dispatch, StopState};
 use busfactory_core::remote::{Ask, Remote};
 use busfactory_core::state::value::{as_str, get};
 use busfactory_tui::{remote, Theme};
@@ -27,7 +27,7 @@ fn call(r: &mut Rig, ask: Ask) -> Result<Json, String> {
         reply: tx,
     };
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
-        app.step(m)
+        app.stop(m)
     })
     .unwrap();
     r.settle();
@@ -35,7 +35,7 @@ fn call(r: &mut Rig, ask: Ask) -> Result<Json, String> {
 }
 
 fn send(r: &mut Rig, d: Dispatch) {
-    remote::workflow_step(&mut r.app, &mut r.ui, d, &mut |app, m| app.step(m)).unwrap();
+    remote::route_stop(&mut r.app, &mut r.ui, d, &mut |app, m| app.stop(m)).unwrap();
     r.settle();
 }
 
@@ -54,7 +54,7 @@ fn attached(r: &mut Rig) {
         client: "editor".into(),
     };
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
-        app.step(m)
+        app.stop(m)
     })
     .unwrap();
     call(
@@ -79,23 +79,23 @@ fn attached(r: &mut Rig) {
         &mut r.app,
         &mut r.ui,
         std::time::Instant::now(),
-        &mut |app, m| app.step(m),
+        &mut |app, m| app.stop(m),
     )
     .unwrap()
     .unwrap();
     r.settle();
 }
 
-fn step_ask(
+fn stop_ask(
     name: &str,
     prompt: &str,
 ) -> (
     Dispatch,
-    tokio::sync::oneshot::Receiver<Result<busfactory_core::attach::StepEnd, String>>,
+    tokio::sync::oneshot::Receiver<Result<busfactory_core::attach::StopEnd, String>>,
 ) {
     let (reply, rx) = tokio::sync::oneshot::channel();
     (
-        Dispatch::Step {
+        Dispatch::Stop {
             name: name.into(),
             prompt: prompt.into(),
             within: Duration::from_secs(60),
@@ -108,25 +108,25 @@ fn step_ask(
 }
 
 #[test]
-fn a_workflow_step_is_pulled_answered_and_the_workflow_hears_it_with_a_tagged_log() {
+fn a_route_stop_is_pulled_answered_and_the_route_hears_it_with_a_tagged_log() {
     let mut r = rig(true);
     attached(&mut r);
-    let (ask, mut ended) = step_ask("plan", "Review what was found");
+    let (ask, mut ended) = stop_ask("plan", "Review what was found");
     send(&mut r, ask);
-    assert!(log_text(&r).contains("workflow step"), "{}", log_text(&r));
+    assert!(log_text(&r).contains("route stop"), "{}", log_text(&r));
     assert!(
         ended.try_recv().is_err(),
-        "the workflow waits for the agent"
+        "the route waits for the driver"
     );
-    let pulled = call(&mut r, Ask::NextStep).unwrap();
-    assert!(pulled["step"]["prompt"]
+    let pulled = call(&mut r, Ask::NextStop).unwrap();
+    assert!(pulled["stop"]["prompt"]
         .as_str()
         .unwrap()
         .contains("Review what was found"));
-    let token = pulled["step"]["token"].as_str().unwrap().to_owned();
+    let token = pulled["stop"]["token"].as_str().unwrap().to_owned();
     call(
         &mut r,
-        Ask::StepResult {
+        Ask::StopResult {
             token,
             status: "done".into(),
             summary: "two findings".into(),
@@ -134,8 +134,8 @@ fn a_workflow_step_is_pulled_answered_and_the_workflow_hears_it_with_a_tagged_lo
         },
     )
     .unwrap();
-    let end = ended.try_recv().expect("the workflow was told").unwrap();
-    assert_eq!(end.state, StepState::Done);
+    let end = ended.try_recv().expect("the route was told").unwrap();
+    assert_eq!(end.state, StopState::Done);
     assert_eq!(end.summary, "two findings");
     assert!(r
         .app
@@ -146,22 +146,22 @@ fn a_workflow_step_is_pulled_answered_and_the_workflow_hears_it_with_a_tagged_lo
 }
 
 #[test]
-fn a_step_is_refused_when_nobody_is_attached_or_the_session_did_not_opt_in() {
+fn a_stop_is_refused_when_nobody_is_attached_or_the_session_did_not_opt_in() {
     for opted_in in [true, false] {
         let mut r = rig(opted_in);
-        let (ask, mut ended) = step_ask("plan", "x");
+        let (ask, mut ended) = stop_ask("plan", "x");
         send(&mut r, ask);
         let why = ended.try_recv().expect("answered at once").unwrap_err();
         assert!(why.contains("no attached session"), "{why}");
-        assert!(r.ui.attach.steps().is_empty());
+        assert!(r.ui.attach.stops().is_empty());
     }
 }
 
 #[test]
-fn a_client_that_goes_away_ends_the_workflows_step() {
+fn a_client_that_goes_away_ends_the_routes_stop() {
     let mut r = rig(true);
     attached(&mut r);
-    let (ask, mut ended) = step_ask("plan", "x");
+    let (ask, mut ended) = stop_ask("plan", "x");
     send(&mut r, ask);
     remote::handle(
         &mut r.app,
@@ -170,11 +170,11 @@ fn a_client_that_goes_away_ends_the_workflows_step() {
             client: "editor".into(),
         },
         false,
-        &mut |app, m| app.step(m),
+        &mut |app, m| app.stop(m),
     )
     .unwrap();
     assert_eq!(
         ended.try_recv().unwrap().unwrap().state,
-        StepState::Unavailable
+        StopState::Unavailable
     );
 }

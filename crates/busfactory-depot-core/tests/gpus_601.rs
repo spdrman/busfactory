@@ -1,14 +1,14 @@
-use busfactory_depot_core::config::{DepotConfig, JobSpec};
-use busfactory_depot_core::JobRequest;
+use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
+use busfactory_depot_core::PassengerRequest;
 
-fn spec(profile: Option<&str>, gpus: u32) -> JobSpec {
-    JobSpec {
+fn spec(profile: Option<&str>, gpus: u32) -> PassengerSpec {
+    PassengerSpec {
         argv: vec!["true".into()],
         profile: profile.map(Into::into),
         cpu: Some("1".into()),
         memory: Some("1GiB".into()),
         gpus,
-        ..JobSpec::default()
+        ..PassengerSpec::default()
     }
 }
 
@@ -30,7 +30,7 @@ fn a_request_without_gpus_leaves_the_field_out() {
 fn a_request_from_an_older_client_still_parses_with_no_gpus() {
     let request = DepotConfig::default().request(spec(None, 0)).unwrap();
     let json = serde_json::to_value(&request).unwrap();
-    let back: JobRequest = serde_json::from_value(json).unwrap();
+    let back: PassengerRequest = serde_json::from_value(json).unwrap();
     assert_eq!(back.gpus, 0);
 }
 
@@ -54,13 +54,13 @@ fn the_flag_can_ask_for_more_than_the_profile() {
 }
 
 #[test]
-fn a_request_for_more_gpus_than_any_node_could_hold_is_refused() {
+fn a_request_for_more_gpus_than_any_bus_could_hold_is_refused() {
     let e = DepotConfig::default().request(spec(None, 9)).unwrap_err();
     assert!(e.message.contains("gpus"), "{}", e.message);
 }
 
 #[test]
-fn node_gpus_come_from_the_pool_config() {
-    let c = DepotConfig::parse("[nodes.mars]\ngpus = 2\n").unwrap();
-    assert_eq!(c.nodes["mars"].gpus, 2);
+fn bus_gpus_come_from_the_fleet_config() {
+    let c = DepotConfig::parse("[buses.mars]\ngpus = 2\n").unwrap();
+    assert_eq!(c.buses["mars"].gpus, 2);
 }

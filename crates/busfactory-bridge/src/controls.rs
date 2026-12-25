@@ -1,15 +1,15 @@
-//! What the Providers workspace shows (#312): the installed extensions, the policy, the workflows
+//! What the Providers workspace shows (#312): the installed extensions, the policy, the routes
 //! that can be started, the scheduled runs and what may be done to each. Every control that is off
 //! carries the reason, decided here so the UI never works one out. Nothing is started from this
-//! module, and no path, prompt, step output or credential is in what it returns.
+//! module, and no path, prompt, stop output or credential is in what it returns.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use busfactory_core::workflow::durable::{self, Input};
-use busfactory_core::workflow::host::unhosted;
-use busfactory_core::workflow::jev::runtime_info;
-use busfactory_core::workflow::{self, Runtime};
+use busfactory_core::route::durable::{self, Input};
+use busfactory_core::route::host::unhosted;
+use busfactory_core::route::jev::runtime_info;
+use busfactory_core::route::{self, Runtime};
 use busfactory_core::Redactor;
 use busfactory_extension::manifest::{Manifest, Support};
 use busfactory_extension::negotiate::check_host;
@@ -36,11 +36,11 @@ pub struct Dirs {
     pub extensions: PathBuf,
     /// `<config>/extension-policy.toml`
     pub policy: PathBuf,
-    /// `<config>`, for the user's workflows.
+    /// `<config>`, for the user's routes.
     pub config: PathBuf,
-    /// The project whose workflows are listed and where runs start.
+    /// The project whose routes are listed and where runs start.
     pub project: PathBuf,
-    /// `<state>/workflow-runs`
+    /// `<state>/route-runs`
     pub runs: PathBuf,
     /// `<cache>/worktrees`
     pub worktrees: PathBuf,
@@ -89,7 +89,7 @@ pub struct ProviderDto {
     pub name: String,
     pub provider: String,
     pub version: Option<String>,
-    /// Why no step can run on it, when none can.
+    /// Why no stop can run on it, when none can.
     pub blocked: Option<String>,
     pub publisher: String,
     pub publisher_url: String,
@@ -155,7 +155,7 @@ pub struct ProvidersDto {
 }
 
 #[derive(Serialize, TS, Clone, Debug, PartialEq)]
-pub struct WorkflowDto {
+pub struct RouteDto {
     pub name: String,
     /// `project` or `user`.
     pub scope: String,
@@ -171,17 +171,17 @@ pub struct HoldDto {
 }
 
 #[derive(Serialize, TS, Clone, Debug, PartialEq)]
-pub struct StepDto {
+pub struct StopDto {
     pub key: String,
     pub status: String,
     pub detail: Option<String>,
-    /// What an approval of this step would say yes to.
+    /// What an approval of this stop would say yes to.
     pub holds: Vec<HoldDto>,
 }
 
 #[derive(Serialize, TS, Clone, Debug, PartialEq)]
 pub struct DecisionDto {
-    pub step: Option<String>,
+    pub stop: Option<String>,
     pub reason_code: String,
     pub runtime: Option<String>,
     pub mode: Option<String>,
@@ -192,7 +192,7 @@ pub struct DecisionDto {
 #[derive(Serialize, TS, Clone, Debug, PartialEq)]
 pub struct ScheduledRunDto {
     pub id: String,
-    pub workflow: String,
+    pub route: String,
     pub state: String,
     /// A process holds the run.
     pub live: bool,
@@ -202,13 +202,13 @@ pub struct ScheduledRunDto {
     /// Why an approval or a reconciliation cannot be sent.
     pub answer_blocked: Option<String>,
     pub cancel_blocked: Option<String>,
-    pub steps: Vec<StepDto>,
+    pub stops: Vec<StopDto>,
     pub decisions: Vec<DecisionDto>,
     /// The journal could not be replayed.
     pub problem: Option<String>,
 }
 
-/// A worktree an isolated step left behind.
+/// A worktree an isolated stop left behind.
 #[derive(Serialize, TS, Clone, Debug, PartialEq)]
 pub struct WorktreeDto {
     pub session: String,
@@ -219,7 +219,7 @@ pub struct WorktreeDto {
 /// A process this app started, until the app closes.
 #[derive(Serialize, TS, Clone, Debug, PartialEq)]
 pub struct LaunchDto {
-    pub workflow: String,
+    pub route: String,
     pub run: Option<String>,
     pub running: bool,
     pub exit_code: Option<i32>,
@@ -231,7 +231,7 @@ pub struct LaunchDto {
 pub struct ControlsDto {
     /// The project directory's name.
     pub project: String,
-    pub workflows: Vec<WorkflowDto>,
+    pub routes: Vec<RouteDto>,
     pub runs: Vec<ScheduledRunDto>,
     pub worktrees: Vec<WorktreeDto>,
     pub launches: Vec<LaunchDto>,
@@ -379,7 +379,7 @@ pub fn providers(dirs: &Dirs) -> ProvidersDto {
     ProvidersDto {
         providers: list,
         policy: PolicyDto {
-            jev_revision: workflow::jev::policy_revision(),
+            jev_revision: route::jev::policy_revision(),
             runtimes: runtimes.into(),
             require_signature: policy.require_signature,
             allow_publishers: policy.allow_publishers.clone(),
@@ -390,18 +390,18 @@ pub fn providers(dirs: &Dirs) -> ProvidersDto {
     }
 }
 
-/// The workflows of the project and the user. `no_cli` says why nothing can be started at all.
-pub fn workflows(dirs: &Dirs, no_cli: Option<&str>) -> Vec<WorkflowDto> {
+/// The routes of the project and the user. `no_cli` says why nothing can be started at all.
+pub fn routes(dirs: &Dirs, no_cli: Option<&str>) -> Vec<RouteDto> {
     let installed = providers(dirs).providers;
-    workflow::list(&workflow::dirs(&dirs.project, Some(&dirs.config)))
+    route::list(&route::dirs(&dirs.project, Some(&dirs.config)))
         .into_iter()
         .map(|found| {
             let (runtimes, blocked) = match found.trusted() {
                 Err(why) => (Vec::new(), Some(why)),
                 Ok(wf) => {
                     let used: BTreeSet<&str> =
-                        wf.steps.iter().map(|s| s.runtime.as_str()).collect();
-                    let vendor = wf.steps.iter().find_map(|s| {
+                        wf.stops.iter().map(|s| s.runtime.as_str()).collect();
+                    let vendor = wf.stops.iter().find_map(|s| {
                         let id = busfactory_extension::extension_id(s.runtime)?;
                         let runtime = s.runtime.as_str();
                         match installed.iter().find(|p| p.id == id) {
@@ -417,14 +417,14 @@ pub fn workflows(dirs: &Dirs, no_cli: Option<&str>) -> Vec<WorkflowDto> {
                     let why = unhosted(wf)
                         .or_else(|| {
                             wf.uses_attached().then(|| {
-                                "an attached step runs only inside a terminal session".to_owned()
+                                "an attached stop runs only inside a terminal session".to_owned()
                             })
                         })
                         .or(vendor);
                     (used.into_iter().map(str::to_owned).collect(), why)
                 }
             };
-            WorkflowDto {
+            RouteDto {
                 name: clean(&found.name, 160),
                 scope: found.scope.to_owned(),
                 runtimes,
@@ -436,16 +436,16 @@ pub fn workflows(dirs: &Dirs, no_cli: Option<&str>) -> Vec<WorkflowDto> {
         .collect()
 }
 
-/// A hold in words. A handoff says what would move and where.
+/// A hold in words. A driver_handoff says what would move and where.
 fn hold(dir: &Path, accounts: &BTreeMap<String, (String, String)>, id: String) -> HoldDto {
     let text =
-        if let Some((from, to)) = id.strip_prefix("handoff:").and_then(|e| e.split_once("->")) {
+        if let Some((from, to)) = id.strip_prefix("driver_handoff:").and_then(|e| e.split_once("->")) {
             let size = std::fs::metadata(dir.join(format!("out-{from}.txt"))).map_or_else(
                 |_| "size unknown".to_owned(),
                 |m| format!("{} bytes", m.len()),
             );
-            let on = |step: &str| {
-                accounts.get(step).map_or_else(
+            let on = |stop: &str| {
+                accounts.get(stop).map_or_else(
                     || "an unknown account".to_owned(),
                     |(p, a)| format!("{p} ({a})"),
                 )
@@ -456,7 +456,7 @@ fn hold(dir: &Path, accounts: &BTreeMap<String, (String, String)>, id: String) -
                 on(to)
             )
         } else if let Some(capability) = id.strip_prefix("approval:") {
-            format!("let the step use {capability}")
+            format!("let the stop use {capability}")
         } else if id == "runtime:openrouter" {
             "make a separately billed OpenRouter API call".to_owned()
         } else {
@@ -471,22 +471,22 @@ fn hold(dir: &Path, accounts: &BTreeMap<String, (String, String)>, id: String) -
 fn run(
     dirs: &Dirs,
     id: Uuid,
-    workflows: &[WorkflowDto],
+    routes: &[RouteDto],
     no_cli: Option<&str>,
     ours: &BTreeSet<Uuid>,
 ) -> ScheduledRunDto {
-    let saved = workflow::host::saved(&dirs.runs, id);
+    let saved = route::host::saved(&dirs.runs, id);
     let name = saved.map_or_else(|_| "unknown".to_owned(), |(name, _)| name);
     let mut out = ScheduledRunDto {
         id: id.to_string(),
-        workflow: clean(&name, 160),
+        route: clean(&name, 160),
         state: "unreadable".to_owned(),
         live: false,
         ours: false,
         resume_blocked: Some("the journal cannot be read".to_owned()),
         answer_blocked: Some("the journal cannot be read".to_owned()),
         cancel_blocked: Some("the journal cannot be read".to_owned()),
-        steps: Vec::new(),
+        stops: Vec::new(),
         decisions: Vec::new(),
         problem: None,
     };
@@ -502,10 +502,10 @@ fn run(
         .iter()
         .filter_map(|r| match &r.input {
             Input::SetAccount {
-                step,
+                stop,
                 provider,
                 account,
-            } => Some((step.clone(), (provider.clone(), account.clone()))),
+            } => Some((stop.clone(), (provider.clone(), account.clone()))),
             _ => None,
         })
         .collect();
@@ -514,8 +514,8 @@ fn run(
     out.state = wire(sched.state());
     out.live = peek.live;
     out.ours = peek.live && ours.contains(&id);
-    out.steps = sched
-        .steps()
+    out.stops = sched
+        .stops()
         .map(|(key, status)| {
             // A status is a word, or a word with its reason.
             let value = serde_json::to_value(status).unwrap_or_default();
@@ -536,7 +536,7 @@ fn run(
             } else {
                 Vec::new()
             };
-            StepDto {
+            StopDto {
                 key: key.to_owned(),
                 status: word,
                 detail,
@@ -551,7 +551,7 @@ fn run(
         }
         let text = |k: &str| d[k].as_str().map(|s| clean(s, 160));
         let decision = DecisionDto {
-            step: event.step.clone(),
+            stop: event.stop.clone(),
             reason_code: text("reason_code").unwrap_or_default(),
             runtime: text("selected_runtime"),
             mode: text("execution_mode"),
@@ -578,18 +578,18 @@ fn run(
             return held("a process is working on this run");
         }
         match out.state.as_str() {
-            "completed" | "cancelled" => held("the run is over; start the workflow again"),
-            "failed" => held("a failed run has no retry command yet; start the workflow again"),
-            _ => match workflows.iter().find(|w| w.name == name) {
-                None => held("its workflow is not in this project or your user directory"),
+            "completed" | "cancelled" => held("the run is over; start the route again"),
+            "failed" => held("a failed run has no retry command yet; start the route again"),
+            _ => match routes.iter().find(|w| w.name == name) {
+                None => held("its route is not in this project or your user directory"),
                 Some(w) => w.start_blocked.clone(),
             },
         }
     });
     out.answer_blocked = carry_on.clone();
     out.resume_blocked = carry_on.or_else(|| match out.state.as_str() {
-        "waiting_approval" => held("answer the held step below"),
-        "requires_reconciliation" => held("say below whether the cut-off step happened"),
+        "waiting_approval" => held("answer the held stop below"),
+        "requires_reconciliation" => held("say below whether the cut-off stop happened"),
         _ => None,
     });
     out.cancel_blocked = if out.ours {
@@ -605,7 +605,7 @@ fn run(
 /// The newest scheduled runs. `ours` are the runs a process of this app is on.
 pub fn runs(
     dirs: &Dirs,
-    workflows: &[WorkflowDto],
+    routes: &[RouteDto],
     no_cli: Option<&str>,
     ours: &BTreeSet<Uuid>,
 ) -> Vec<ScheduledRunDto> {
@@ -619,11 +619,11 @@ pub fn runs(
     ids.sort_unstable_by(|a, b| b.cmp(a));
     ids.truncate(MAX_RUNS);
     ids.into_iter()
-        .map(|id| run(dirs, id, workflows, no_cli, ours))
+        .map(|id| run(dirs, id, routes, no_cli, ours))
         .collect()
 }
 
-/// The worktrees isolated steps left. Reviewing one is not something this app can do yet.
+/// The worktrees isolated stops left. Reviewing one is not something this app can do yet.
 pub fn worktrees(dirs: &Dirs) -> Vec<WorktreeDto> {
     let names = |dir: &Path| -> Vec<String> {
         let mut out: Vec<String> = std::fs::read_dir(dir)

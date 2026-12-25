@@ -1,5 +1,5 @@
 //! Hydrating the reference snapshot (10 section 9): the snapshot of the 03 section 11 session
-//! (100k transcript lines behind handles, 8 runs, 2,000 log rows) into a fresh `App`, which is
+//! (100k transcript lines behind handles, 8 shifts, 2,000 log rows) into a fresh `App`, which is
 //! what `session resume` does after it has read the file. Gated against the baseline for the
 //! runner class; the budget is a generous ceiling, since the spec gives no number.
 

@@ -185,8 +185,8 @@ async fn match_prompt_branches_on_system_and_messages() {
 }
 
 #[tokio::test]
-async fn router_answer_is_json_with_a_logprob_only_when_asked() {
-    let fake = FakeProvider::new(Script::new().then(Step::RouterAnswer {
+async fn navigator_answer_is_json_with_a_logprob_only_when_asked() {
+    let fake = FakeProvider::new(Script::new().then(Step::NavigatorAnswer {
         choice: "src/auth.ts".into(),
         p: 0.5,
     }));
@@ -202,7 +202,7 @@ async fn router_answer_is_json_with_a_logprob_only_when_asked() {
     });
     assert_eq!(lp, Some(("src/auth.ts".to_owned(), 0.5f32.ln())));
 
-    let fake = FakeProvider::new(Script::new().then(Step::RouterAnswer {
+    let fake = FakeProvider::new(Script::new().then(Step::NavigatorAnswer {
         choice: "x".into(),
         p: 0.9,
     }));
@@ -460,7 +460,7 @@ async fn first_message_system_role_folds_the_system_prompt() {
     run(
         &fake,
         &fake_credential(),
-        request("You are a worker.", "do it"),
+        request("You are a driver.", "do it"),
     )
     .await
     .0
@@ -470,7 +470,7 @@ async fn first_message_system_role_folds_the_system_prompt() {
     assert_eq!(seen.messages.len(), 1);
     assert_eq!(
         seen.messages[0].plain_text(),
-        "You are a worker.\n\n\ndo it"
+        "You are a driver.\n\n\ndo it"
     );
 }
 

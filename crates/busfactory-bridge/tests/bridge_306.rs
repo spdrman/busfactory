@@ -14,11 +14,11 @@ use busfactory_trace::{AttemptRef, EventIds, EventKind, Origin, TraceEvent};
 use serde_json::json;
 use uuid::Uuid;
 
-/// A run of `chunks` message events after a lead agent, a delegation, a child and one tool, written
+/// A run of `chunks` message events after a lead driver, a delegation, a child and one tool, written
 /// as `<root>/run-a/events.jsonl` the way the store writes it.
 fn write_run(root: &Path, chunks: u64) {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -42,21 +42,21 @@ fn write_run(root: &Path, chunks: u64) {
     };
     use busfactory_trace::Visibility::{Inferred, Observed};
     push(EventKind::AttemptStarted, Observed, &|_| {});
-    push(EventKind::AgentStarted, Observed, &|e| {
-        e.agent_id = Some("lead".into());
+    push(EventKind::DriverStarted, Observed, &|e| {
+        e.driver_id = Some("lead".into());
         e.data = json!({ "role": "lead" });
     });
     push(EventKind::TaskDelegated, Inferred, &|e| {
-        e.agent_id = Some("lead".into());
+        e.driver_id = Some("lead".into());
         e.native.tool_use_id = Some("toolu_A".into());
     });
-    push(EventKind::AgentStarted, Inferred, &|e| {
-        e.agent_id = Some("child".into());
-        e.parent_agent_id = Some("lead".into());
+    push(EventKind::DriverStarted, Inferred, &|e| {
+        e.driver_id = Some("child".into());
+        e.parent_driver_id = Some("lead".into());
         e.parent_tool_use_id = Some("toolu_A".into());
     });
     push(EventKind::ToolStarted, Observed, &|e| {
-        e.agent_id = Some("child".into());
+        e.driver_id = Some("child".into());
         e.native.tool_use_id = Some("toolu_R".into());
         e.data = json!({ "tool": "Read" });
     });
@@ -239,7 +239,7 @@ fn the_projection_keeps_the_trace_visibility_on_edges_and_tools_306() {
     let Reply::Projection { projection: p } = handle(tmp.path(), &proj).unwrap() else {
         panic!()
     };
-    let ids: Vec<_> = p.agents.iter().map(|a| a.agent_id.as_str()).collect();
+    let ids: Vec<_> = p.drivers.iter().map(|a| a.driver_id.as_str()).collect();
     assert_eq!(ids, ["lead", "child"]);
     assert_eq!(p.tools.len(), 1);
     assert_eq!(p.tools[0].name.as_deref(), Some("Read"));

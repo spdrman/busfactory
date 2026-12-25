@@ -43,7 +43,7 @@ pub struct Bootstrap {
     pub name: String,
     pub address: String,
     pub scratch: String,
-    pub pool: String,
+    pub fleet: String,
     pub coordinator_image: String,
     pub registry_image: String,
 }
@@ -85,7 +85,7 @@ fn valid_for(params: &mut CertificateParams, years: i32) {
 fn ca_params() -> CertificateParams {
     let mut params = CertificateParams::default();
     let mut name = DistinguishedName::new();
-    name.push(DnType::CommonName, "depot pool CA");
+    name.push(DnType::CommonName, "depot fleet CA");
     params.distinguished_name = name;
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
@@ -232,8 +232,8 @@ pub fn plan(b: &Bootstrap, m: &Material) -> Vec<Step> {
         )
     };
     let config = format!(
-        "[pool]\nname = {pool:?}\n\n[server]\nlisten = \"0.0.0.0:{API_PORT}\"\nstate_dir = \"/depot/state\"\ntls_cert = \"/depot/tls/server.crt\"\ntls_key = \"/depot/tls/server.key\"\ntokens_file = \"/depot/tokens.json\"\nworker_url = \"https://{name}:{API_PORT}\"\nworker_ca = \"/depot/tls/ca.crt\"\n\n[nodes.{name}]\nrole = \"control\"\n",
-        pool = b.pool,
+        "[fleet]\nname = {fleet:?}\n\n[server]\nlisten = \"0.0.0.0:{API_PORT}\"\nstate_dir = \"/depot/state\"\ntls_cert = \"/depot/tls/server.crt\"\ntls_key = \"/depot/tls/server.key\"\ntokens_file = \"/depot/tokens.json\"\nbus_url = \"https://{name}:{API_PORT}\"\nbus_ca = \"/depot/tls/ca.crt\"\n\n[buses.{name}]\nrole = \"control\"\n",
+        fleet = b.fleet,
         name = b.name,
     );
     vec![

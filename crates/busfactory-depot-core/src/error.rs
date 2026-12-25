@@ -24,10 +24,10 @@ pub enum ErrorCode {
     RetryNeedsAcknowledge,
     QuotaExceeded,
     PayloadTooLarge,
-    SnapshotInvalid,
-    SnapshotChanged,
+    LuggageInvalid,
+    LuggageChanged,
     /// The source a retry would need was removed by retention.
-    SnapshotExpired,
+    LuggageExpired,
     CoordinatorUnavailable,
     ManagerUnavailable,
     UnsupportedProtocol,
@@ -38,7 +38,7 @@ pub enum ErrorCode {
     ExecutionTimeout,
     OutOfMemory,
     RunnerReportMissing,
-    ArtifactMissing,
+    ParcelMissing,
     OutcomeUnknown,
     NotImplemented,
     Internal,
@@ -46,7 +46,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Whether the same call can work later without the caller changing anything. It never
-    /// licenses an automatic rerun of a job: retries of work are always asked for.
+    /// licenses an automatic rerun of a passenger: retries of work are always asked for.
     pub fn retryable(self) -> bool {
         matches!(
             self,
@@ -54,7 +54,7 @@ impl ErrorCode {
                 | Self::ManagerUnavailable
                 | Self::BackendError
                 | Self::QuotaExceeded
-                | Self::SnapshotChanged
+                | Self::LuggageChanged
         )
     }
 

@@ -10,15 +10,15 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::backend::MAX_POOL_NAME;
+use crate::backend::MAX_FLEET_NAME;
 use crate::client::DepotClient;
 use crate::error::{DepotError, ErrorCode};
-use crate::id::JobId;
-use crate::request::{is_name, Alternative, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
+use crate::id::TicketId;
+use crate::request::{is_name, Alternative, ParcelPattern, PassengerRequest, Priority, DEFAULT_PIDS_LIMIT};
 use crate::resources::{
     format_bytes, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
 };
-use crate::worker::{Arch, NodeLoad, Platform, WorkerInfo};
+use crate::bus::{Arch, BusLoad, Platform, BusInfo};
 
 pub const CONFIG_ENV: &str = "DEPOT_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -29,7 +29,7 @@ pub const DEFAULT_EXECUTION_TIMEOUT_SECONDS: u64 = 1800;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DepotConfig {
-    pub pool: Pool,
+    pub fleet: Fleet,
     pub server: Server,
     pub client: Client,
     pub limits: Limits,
@@ -43,7 +43,7 @@ pub struct DepotConfig {
     pub source: Option<PathBuf>,
     #[serde(skip)]
     pub chosen: Option<String>,
-    pub nodes: BTreeMap<String, Node>,
+    pub buses: BTreeMap<String, Bus>,
     pub disk_groups: BTreeMap<String, DiskGroup>,
 }
 
@@ -91,12 +91,12 @@ fn differing(path: String, old: &serde_json::Value, new: &serde_json::Value, out
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Control,
-    Worker,
+    Bus,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Node {
+pub struct Bus {
     pub role: Option<Role>,
     pub labels: Vec<String>,
     pub exclusive: Vec<String>,
@@ -117,33 +117,33 @@ pub enum DeriveReserve {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Pool {
+pub struct Fleet {
     pub name: String,
-    /// `key=value` a node needs to take jobs.
+    /// `key=value` a bus needs to take passengers.
     pub node_label: String,
-    pub node_engines: BTreeMap<String, String>,
+    pub bus_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
-    pub max_accepted_jobs: u32,
-    pub expected_workers: Vec<String>,
+    pub max_accepted_passengers: u32,
+    pub expected_buses: Vec<String>,
     pub restore_label: bool,
     pub label_drift_grace_seconds: u64,
-    pub max_jobs_per_project: u32,
+    pub max_passengers_per_project: u32,
     pub max_memory_overcommit: f64,
     pub derive_reserve: DeriveReserve,
-    pub manager_takes_jobs: bool,
+    pub manager_takes_passengers: bool,
     pub max_cpu_pressure: u32,
     pub max_io_pressure: u32,
     pub max_memory_pressure: u32,
     pub placement_io_weight: f64,
     pub placement_cpu_weight: f64,
-    pub unreported_max_jobs: Option<u32>,
+    pub unreported_max_passengers: Option<u32>,
     pub arch_share: BTreeMap<Arch, f64>,
     pub io_attribution_percent: u32,
     pub io_attribution_minutes: u64,
 }
 
-impl Pool {
-    pub fn holds_back(&self, load: &NodeLoad, threads: Option<u32>) -> Option<String> {
+impl Fleet {
+    pub fn holds_back(&self, load: &BusLoad, threads: Option<u32>) -> Option<String> {
         let pressure = |what: &str, now: u32, limit: u32| (now > limit).then(|| format!("{what} pressure {now}%"));
         let cpu = match (load.cpu_busy_pct, threads) {
             (Some(busy), _) => (busy > self.max_cpu_pressure)
@@ -165,27 +165,27 @@ impl Pool {
     }
 }
 
-impl Default for Pool {
+impl Default for Fleet {
     fn default() -> Self {
         Self {
             name: "local".into(),
             node_label: "depot.enabled=true".into(),
-            node_engines: BTreeMap::new(),
+            bus_engines: BTreeMap::new(),
             max_outstanding_services: 32,
-            max_accepted_jobs: 1000,
-            expected_workers: Vec::new(),
+            max_accepted_passengers: 1000,
+            expected_buses: Vec::new(),
             restore_label: false,
             label_drift_grace_seconds: 600,
-            max_jobs_per_project: 500,
+            max_passengers_per_project: 500,
             max_memory_overcommit: 1.0,
             derive_reserve: DeriveReserve::Suggest,
-            manager_takes_jobs: false,
+            manager_takes_passengers: false,
             max_cpu_pressure: 80,
             max_io_pressure: 30,
             max_memory_pressure: 30,
             placement_io_weight: 1.0,
             placement_cpu_weight: 0.5,
-            unreported_max_jobs: None,
+            unreported_max_passengers: None,
             arch_share: BTreeMap::new(),
             io_attribution_percent: 15,
             io_attribution_minutes: 5,
@@ -203,11 +203,11 @@ pub struct Server {
     pub tls_key: Option<PathBuf>,
     /// Client tokens and their principals; readable by the coordinator's account only.
     pub tokens_file: Option<PathBuf>,
-    /// How worker containers reach the coordinator. With it the pool's images run `depot-runner`,
-    /// which reports back here; without it a job's argv is the container's command.
-    pub worker_url: Option<String>,
-    /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
-    pub worker_ca: Option<PathBuf>,
+    /// How bus containers reach the coordinator. With it the fleet's images run `depot-runner`,
+    /// which reports back here; without it a passenger's argv is the container's command.
+    pub bus_url: Option<String>,
+    /// The CA (PEM) buses check the coordinator's certificate against, when it is not public.
+    pub bus_ca: Option<PathBuf>,
     pub public_url: Option<String>,
     pub backup: Option<Backup>,
     pub report_wait_seconds: Option<u64>,
@@ -245,7 +245,7 @@ fn backup_keep() -> usize {
 
 impl Server {
     pub fn report_wait(&self) -> u64 {
-        match self.worker_url {
+        match self.bus_url {
             Some(_) => self.report_wait_seconds.unwrap_or(600),
             None => 0,
         }
@@ -265,8 +265,8 @@ impl Default for Server {
             tls_cert: None,
             tls_key: None,
             tokens_file: None,
-            worker_url: None,
-            worker_ca: None,
+            bus_url: None,
+            bus_ca: None,
             public_url: None,
             backup: None,
             report_wait_seconds: None,
@@ -285,9 +285,9 @@ pub struct Client {
     /// The bearer token's file. Tokens are never written in this config.
     pub token_file: Option<PathBuf>,
     pub ca_file: Option<PathBuf>,
-    /// Directories a snapshot may be taken from. Empty allows the current worktree only.
+    /// Directories a luggage may be taken from. Empty allows the current worktree only.
     pub workspace_roots: Vec<PathBuf>,
-    /// Added to the built-in secret exclusions of snapshots.
+    /// Added to the built-in secret exclusions of luggage.
     pub exclude: Vec<String>,
 }
 
@@ -339,13 +339,13 @@ pub enum ReapMode {
 pub struct Cache {
     pub affinity_wait_seconds: u64,
     pub idle_days: u32,
-    pub max_bytes_per_node: String,
+    pub max_bytes_per_bus: String,
     pub forge: Option<Forge>,
 }
 
 impl Default for Cache {
     fn default() -> Self {
-        Self { affinity_wait_seconds: 120, idle_days: 7, max_bytes_per_node: "50GiB".into(), forge: None }
+        Self { affinity_wait_seconds: 120, idle_days: 7, max_bytes_per_bus: "50GiB".into(), forge: None }
     }
 }
 
@@ -380,13 +380,13 @@ fn loopback_or_socket(url: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-    /// Per job.
+    /// Per passenger.
     #[serde(deserialize_with = "cpu_text")]
     pub max_cpu: String,
     pub max_memory: String,
-    pub max_snapshot: String,
-    pub max_log_per_job: String,
-    pub max_artifacts_per_job: String,
+    pub max_luggage: String,
+    pub max_log_per_passenger: String,
+    pub max_parcels_per_passenger: String,
     pub queue_timeout_seconds: u64,
     pub cancel_confirm_seconds: u64,
     pub start_timeout_seconds: u64,
@@ -395,8 +395,8 @@ pub struct Limits {
     pub max_memory_stall_minutes: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
-    /// How long one artifact upload from a runner may take, start to end.
-    pub artifact_upload_timeout_seconds: u64,
+    /// How long one parcel upload from a runner may take, start to end.
+    pub parcel_upload_timeout_seconds: u64,
     pub report_retry_seconds: u64,
     pub report_settle_seconds: u64,
     pub report_grace_seconds: u64,
@@ -413,9 +413,9 @@ impl Default for Limits {
         Self {
             max_cpu: "16".into(),
             max_memory: "64GiB".into(),
-            max_snapshot: "1GiB".into(),
-            max_log_per_job: "32MiB".into(),
-            max_artifacts_per_job: "1GiB".into(),
+            max_luggage: "1GiB".into(),
+            max_log_per_passenger: "32MiB".into(),
+            max_parcels_per_passenger: "1GiB".into(),
             queue_timeout_seconds: 14_400,
             cancel_confirm_seconds: 180,
             start_timeout_seconds: 600,
@@ -424,7 +424,7 @@ impl Default for Limits {
             max_memory_stall_minutes: 15,
             max_concurrent_staging: 4,
             retention_days: 7,
-            artifact_upload_timeout_seconds: 900,
+            parcel_upload_timeout_seconds: 900,
             report_retry_seconds: 1800,
             report_settle_seconds: 120,
             report_grace_seconds: 21_600,
@@ -490,7 +490,7 @@ pub fn unknown_image_alias(alias: &str, approved: &BTreeMap<String, Image>) -> D
     DepotError::new(
         ErrorCode::UnknownImageAlias,
         format!(
-            "unknown image alias {alias:?}; this pool approves: {}",
+            "unknown image alias {alias:?}; this fleet approves: {}",
             if known.is_empty() {
                 "none (add [images.<alias>])".to_string()
             } else {
@@ -516,11 +516,11 @@ fn cpu_text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     })
 }
 
-pub const RETRY_BRAKE_REASON: &str = "held back by the pool's limit of";
+pub const RETRY_BRAKE_REASON: &str = "held back by the fleet's limit of";
 
-/// A job as a person or an agent describes it, before the profile is applied.
+/// A passenger as a person or a driver describes it, before the profile is applied.
 #[derive(Clone, Debug, Default)]
-pub struct JobSpec {
+pub struct PassengerSpec {
     pub argv: Vec<String>,
     pub profile: Option<String>,
     pub cpu: Option<String>,
@@ -532,13 +532,13 @@ pub struct JobSpec {
     pub execution_timeout_seconds: Option<u64>,
     pub queue_timeout_seconds: Option<u64>,
     pub env: BTreeMap<String, String>,
-    pub artifacts: Vec<ArtifactPattern>,
+    pub parcels: Vec<ParcelPattern>,
     /// A fresh one is made when absent, so only a caller that repeats a key gets deduplication.
     pub idempotency_key: Option<String>,
-    pub snapshot: Option<String>,
-    pub extra_snapshots: BTreeMap<String, String>,
+    pub luggage: Option<String>,
+    pub extra_luggage: BTreeMap<String, String>,
     pub project: Option<String>,
-    pub agent: Option<String>,
+    pub driver: Option<String>,
     pub priority: Priority,
     pub requires: Vec<String>,
     pub gpus: u32,
@@ -621,7 +621,7 @@ fn check_reserve(memory: u64, reserve: u64, overcommit: f64) -> Result<(), Depot
         return Err(DepotError::new(
             ErrorCode::InvalidResourceRequest,
             format!(
-                "reserve_memory {reserve} against a limit of {memory} is deeper than pool.max_memory_overcommit {overcommit} allows"
+                "reserve_memory {reserve} against a limit of {memory} is deeper than fleet.max_memory_overcommit {overcommit} allows"
             ),
         ));
     }
@@ -711,21 +711,21 @@ impl DepotConfig {
     }
 
     pub fn validate(&self) -> Result<(), DepotError> {
-        let pool = &self.pool.name;
-        if !is_name(pool) || pool.len() > MAX_POOL_NAME || pool.contains(['.', '_']) {
+        let fleet = &self.fleet.name;
+        if !is_name(fleet) || fleet.len() > MAX_FLEET_NAME || fleet.contains(['.', '_']) {
             return Err(invalid(format!(
-                "pool.name {pool:?} must be 1 to {MAX_POOL_NAME} lower case letters, digits or `-` (it goes into service names)"
+                "fleet.name {fleet:?} must be 1 to {MAX_FLEET_NAME} lower case letters, digits or `-` (it goes into service names)"
             )));
         }
         if !self
-            .pool
+            .fleet
             .node_label
             .split_once('=')
             .is_some_and(|(k, v)| !k.is_empty() && !v.is_empty())
         {
             return Err(invalid(format!(
-                "pool.node_label {:?} must be `key=value`",
-                self.pool.node_label
+                "fleet.node_label {:?} must be `key=value`",
+                self.fleet.node_label
             )));
         }
         if let Some(backup) = &self.server.backup {
@@ -739,28 +739,28 @@ impl DepotConfig {
                 return Err(invalid("server.backup.keep must be at least 1".into()));
             }
         }
-        if self.pool.max_outstanding_services == 0
-            || self.pool.max_accepted_jobs == 0
-            || self.pool.max_jobs_per_project == 0
+        if self.fleet.max_outstanding_services == 0
+            || self.fleet.max_accepted_passengers == 0
+            || self.fleet.max_passengers_per_project == 0
         {
             return Err(invalid(
-                "pool.max_outstanding_services, max_accepted_jobs and max_jobs_per_project must be at least 1"
+                "fleet.max_outstanding_services, max_accepted_passengers and max_passengers_per_project must be at least 1"
                     .into(),
             ));
         }
-        for (name, node) in &self.nodes {
-            if node.disk_slots == Some(0) {
-                return Err(invalid(format!("nodes.{name}.disk_slots must be at least 1")));
+        for (name, bus) in &self.buses {
+            if bus.disk_slots == Some(0) {
+                return Err(invalid(format!("buses.{name}.disk_slots must be at least 1")));
             }
-            if let Some(group) = &node.disk_group {
-                if node.disk_slots.is_some() {
+            if let Some(group) = &bus.disk_group {
+                if bus.disk_slots.is_some() {
                     return Err(invalid(format!(
-                        "nodes.{name} has both disk_group and disk_slots; the group's disk_slots is the budget, so drop the node's"
+                        "buses.{name} has both disk_group and disk_slots; the group's disk_slots is the budget, so drop the bus's"
                     )));
                 }
                 if !self.disk_groups.contains_key(group) {
                     return Err(invalid(format!(
-                        "nodes.{name}.disk_group {group:?} has no [disk_groups.{group}] entry"
+                        "buses.{name}.disk_group {group:?} has no [disk_groups.{group}] entry"
                     )));
                 }
             }
@@ -770,39 +770,39 @@ impl DepotConfig {
                 return Err(invalid(format!("disk_groups.{name}.disk_slots must be at least 1")));
             }
         }
-        for (node, url) in &self.cleanup.docker_hosts {
+        for (bus, url) in &self.cleanup.docker_hosts {
             if !loopback_or_socket(url) {
                 return Err(invalid(format!(
-                    "cleanup.docker_hosts.{node} {url:?} must be a unix:// socket or a loopback tcp:// address: the Docker API takes no password, so forward a remote node's socket (for example over ssh) instead of exposing it"
+                    "cleanup.docker_hosts.{bus} {url:?} must be a unix:// socket or a loopback tcp:// address: the Docker API takes no password, so forward a remote bus's socket (for example over ssh) instead of exposing it"
                 )));
             }
         }
         parse_bytes(&self.cleanup.state_dir_ceiling)
             .map_err(|e| invalid(format!("cleanup.state_dir_ceiling: {}", e.message)))?;
         let mut listed = std::collections::BTreeSet::new();
-        for name in &self.pool.expected_workers {
+        for name in &self.fleet.expected_buses {
             let plain = !name.is_empty()
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
             if !plain || !listed.insert(name.to_ascii_lowercase()) {
                 return Err(invalid(format!(
-                    "pool.expected_workers entry {name:?} must be a host name (letters, digits, `.`, `_`, `-`) listed once"
+                    "fleet.expected_buses entry {name:?} must be a host name (letters, digits, `.`, `_`, `-`) listed once"
                 )));
             }
         }
-        if self.pool.manager_takes_jobs && self.server.reserve.is_none() {
+        if self.fleet.manager_takes_passengers && self.server.reserve.is_none() {
             return Err(invalid(
-                "pool.manager_takes_jobs = true makes the coordinator's node a worker, which needs server.reserve to hold the control plane's share back: set server.reserve, or remove pool.manager_takes_jobs"
+                "fleet.manager_takes_passengers = true makes the coordinator's bus a bus, which needs server.reserve to hold the control plane's share back: set server.reserve, or remove fleet.manager_takes_passengers"
                     .into(),
             ));
         }
-        for name in &self.pool.expected_workers {
+        for name in &self.fleet.expected_buses {
             let control = self
-                .nodes
+                .buses
                 .iter()
-                .any(|(node, n)| node.eq_ignore_ascii_case(name) && n.role == Some(Role::Control));
+                .any(|(bus, n)| bus.eq_ignore_ascii_case(name) && n.role == Some(Role::Control));
             if control {
                 return Err(invalid(format!(
-                    "pool.expected_workers lists {name:?}, but nodes.{name}.role is \"control\": a control node never takes jobs"
+                    "fleet.expected_buses lists {name:?}, but buses.{name}.role is \"control\": a control bus never takes passengers"
                 )));
             }
         }
@@ -822,11 +822,11 @@ impl DepotConfig {
                 "server.listen {listen} is not loopback, so server.tls_cert and server.tls_key are required"
             )));
         }
-        if let Some(url) = &self.server.worker_url {
+        if let Some(url) = &self.server.bus_url {
             let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
             if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
                 return Err(invalid(format!(
-                    "server.worker_url {url:?} must be https, so a job's token is not sent in the clear"
+                    "server.bus_url {url:?} must be https, so a passenger's token is not sent in the clear"
                 )));
             }
         }
@@ -839,32 +839,32 @@ impl DepotConfig {
             }
         }
         self.server_reserve()?;
-        let overcommit = self.pool.max_memory_overcommit;
+        let overcommit = self.fleet.max_memory_overcommit;
         if !overcommit.is_finite() || overcommit < 1.0 {
             return Err(invalid(
-                "pool.max_memory_overcommit must be a number of at least 1".into(),
+                "fleet.max_memory_overcommit must be a number of at least 1".into(),
             ));
         }
-        let shares = self.pool.arch_share.values();
+        let shares = self.fleet.arch_share.values();
         if shares.clone().any(|s| !(0.0..=1.0).contains(s)) || shares.sum::<f64>() > 1.0 {
             return Err(invalid(
-                "pool.arch_share takes a share from 0 to 1 per arch, adding up to at most 1".into(),
+                "fleet.arch_share takes a share from 0 to 1 per arch, adding up to at most 1".into(),
             ));
         }
-        if self.pool.unreported_max_jobs == Some(0) {
+        if self.fleet.unreported_max_passengers == Some(0) {
             return Err(invalid(
-                "pool.unreported_max_jobs must be at least 1; leave it out to not cap a node that sends no load report".into(),
+                "fleet.unreported_max_passengers must be at least 1; leave it out to not cap a bus that sends no load report".into(),
             ));
         }
-        if !(1..=100).contains(&self.pool.io_attribution_percent) || self.pool.io_attribution_minutes == 0 {
+        if !(1..=100).contains(&self.fleet.io_attribution_percent) || self.fleet.io_attribution_minutes == 0 {
             return Err(invalid(
-                "pool.io_attribution_percent must be 1 to 100 and pool.io_attribution_minutes at least 1".into(),
+                "fleet.io_attribution_percent must be 1 to 100 and fleet.io_attribution_minutes at least 1".into(),
             ));
         }
         let cap = self.cap()?;
-        for (name, node) in &self.nodes {
-            if let Some(disk) = &node.disk {
-                parse_bytes(disk).map_err(|e| invalid(format!("nodes.{name}.disk: {e}")))?;
+        for (name, bus) in &self.buses {
+            if let Some(disk) = &bus.disk {
+                parse_bytes(disk).map_err(|e| invalid(format!("buses.{name}.disk: {e}")))?;
             }
         }
         if let Some(max) = &self.limits.max_disk {
@@ -878,14 +878,14 @@ impl DepotConfig {
             ));
         }
         for (key, value) in [
-            ("max_snapshot", &self.limits.max_snapshot),
-            ("max_log_per_job", &self.limits.max_log_per_job),
-            ("max_artifacts_per_job", &self.limits.max_artifacts_per_job),
+            ("max_luggage", &self.limits.max_luggage),
+            ("max_log_per_passenger", &self.limits.max_log_per_passenger),
+            ("max_parcels_per_passenger", &self.limits.max_parcels_per_passenger),
         ] {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
-        parse_bytes(&self.cache.max_bytes_per_node)
-            .map_err(|e| invalid(format!("cache.max_bytes_per_node: {e}")))?;
+        parse_bytes(&self.cache.max_bytes_per_bus)
+            .map_err(|e| invalid(format!("cache.max_bytes_per_bus: {e}")))?;
         if self.limits.pass_budget_ms == 0 {
             return Err(invalid("limits.pass_budget_ms must be at least 1".into()));
         }
@@ -894,7 +894,7 @@ impl DepotConfig {
             || self.limits.start_timeout_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
-            || self.limits.artifact_upload_timeout_seconds == 0
+            || self.limits.parcel_upload_timeout_seconds == 0
             || self.limits.report_settle_seconds == 0
         {
             return Err(invalid(
@@ -917,7 +917,7 @@ impl DepotConfig {
                 .reference
                 .split_once("@sha256:")
                 .is_some_and(|(repo, digest)| {
-                    !repo.is_empty() && crate::snapshot::is_digest(digest)
+                    !repo.is_empty() && crate::luggage::is_digest(digest)
                 });
             if !is_name(name) || !pinned {
                 return Err(invalid(format!(
@@ -927,19 +927,19 @@ impl DepotConfig {
             }
         }
         let declared: BTreeSet<&str> = self
-            .nodes
+            .buses
             .values()
             .flat_map(|n| n.labels.iter().map(String::as_str))
             .collect();
-        for (name, node) in &self.nodes {
-            if let Some(label) = node.labels.iter().find(|l| !is_name(l)) {
+        for (name, bus) in &self.buses {
+            if let Some(label) = bus.labels.iter().find(|l| !is_name(l)) {
                 return Err(invalid(format!(
-                    "nodes.{name}: label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+                    "buses.{name}: label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
                 )));
             }
-            if let Some(label) = node.exclusive.iter().find(|l| !node.labels.contains(l)) {
+            if let Some(label) = bus.exclusive.iter().find(|l| !bus.labels.contains(l)) {
                 return Err(invalid(format!(
-                    "nodes.{name}: exclusive label {label:?} is not one of its labels"
+                    "buses.{name}: exclusive label {label:?} is not one of its labels"
                 )));
             }
         }
@@ -950,7 +950,7 @@ impl DepotConfig {
                 .find(|l| !is_name(l) || !declared.contains(l.as_str()))
             {
                 return Err(invalid(format!(
-                    "profiles.{name}: requires {label:?}, which no [nodes.*] declares"
+                    "profiles.{name}: requires {label:?}, which no [buses.*] declares"
                 )));
             }
             let at = |e: DepotError| invalid(format!("profiles.{name}: {e}"));
@@ -999,7 +999,7 @@ impl DepotConfig {
             .transpose()
     }
 
-    /// The per-job resource ceiling.
+    /// The per-passenger resource ceiling.
     pub fn cap(&self) -> Result<ResourceRequest, DepotError> {
         Ok(ResourceRequest {
             nano_cpus: parse_cpu(&self.limits.max_cpu)
@@ -1049,16 +1049,16 @@ impl DepotConfig {
         next.server = self.server.clone();
         next.client = self.client.clone();
         next.coordinators = self.coordinators.clone();
-        next.pool.name = self.pool.name.clone();
-        next.pool.node_label = self.pool.node_label.clone();
-        next.pool.node_engines = self.pool.node_engines.clone();
-        next.pool.manager_takes_jobs = self.pool.manager_takes_jobs;
-        for (name, node) in &mut next.nodes {
-            node.role = self.nodes.get(name).and_then(|n| n.role);
+        next.fleet.name = self.fleet.name.clone();
+        next.fleet.node_label = self.fleet.node_label.clone();
+        next.fleet.bus_engines = self.fleet.bus_engines.clone();
+        next.fleet.manager_takes_passengers = self.fleet.manager_takes_passengers;
+        for (name, bus) in &mut next.buses {
+            bus.role = self.buses.get(name).and_then(|n| n.role);
         }
-        for (name, node) in &self.nodes {
-            if node.role.is_some() && !next.nodes.contains_key(name) {
-                next.nodes.insert(name.clone(), Node { role: node.role, ..Node::default() });
+        for (name, bus) in &self.buses {
+            if bus.role.is_some() && !next.buses.contains_key(name) {
+                next.buses.insert(name.clone(), Bus { role: bus.role, ..Bus::default() });
             }
         }
         let old = serde_json::to_value(self).unwrap_or_default();
@@ -1069,48 +1069,48 @@ impl DepotConfig {
         differing(String::new(), &old, &wanted, &mut asked);
         let pinned = |key: &String| {
             key.starts_with("server.")
-                || matches!(key.as_str(), "pool.name" | "pool.node_label" | "pool.node_engines" | "pool.manager_takes_jobs")
-                || (key.starts_with("nodes.") && key.ends_with(".role"))
+                || matches!(key.as_str(), "fleet.name" | "fleet.node_label" | "fleet.bus_engines" | "fleet.manager_takes_passengers")
+                || (key.starts_with("buses.") && key.ends_with(".role"))
         };
         Reloaded { config: next, changed, restart_needed: asked.into_iter().filter(pinned).collect() }
     }
 
-    pub fn set_node_role(&mut self, name: &str, role: Role) {
-        let key = self.nodes.keys().find(|k| k.eq_ignore_ascii_case(name)).cloned().unwrap_or_else(|| name.to_owned());
-        self.nodes.entry(key).or_default().role = Some(role);
+    pub fn set_bus_role(&mut self, name: &str, role: Role) {
+        let key = self.buses.keys().find(|k| k.eq_ignore_ascii_case(name)).cloned().unwrap_or_else(|| name.to_owned());
+        self.buses.entry(key).or_default().role = Some(role);
     }
 
-    pub fn node_roles(&self) -> impl Iterator<Item = (String, Role)> + '_ {
-        self.nodes.iter().filter_map(|(name, node)| Some((name.clone(), node.role?)))
+    pub fn bus_roles(&self) -> impl Iterator<Item = (String, Role)> + '_ {
+        self.buses.iter().filter_map(|(name, bus)| Some((name.clone(), bus.role?)))
     }
 
-    pub fn is_control(&self, node: &WorkerInfo) -> bool {
+    pub fn is_control(&self, bus: &BusInfo) -> bool {
         let role = self
-            .node_roles()
-            .find(|(name, _)| name.eq_ignore_ascii_case(&node.hostname))
+            .bus_roles()
+            .find(|(name, _)| name.eq_ignore_ascii_case(&bus.hostname))
             .map(|(_, role)| role);
         match role {
             Some(role) => role == Role::Control,
-            None => node.hosts_coordinator && !self.pool.manager_takes_jobs,
+            None => bus.hosts_coordinator && !self.fleet.manager_takes_passengers,
         }
     }
 
-    pub fn coordinator_eligible_failure(&self, nodes: &[WorkerInfo]) -> Option<String> {
-        nodes.iter().find(|n| n.eligible && n.hosts_coordinator && self.is_control(n)).map(|n| {
+    pub fn coordinator_eligible_failure(&self, buses: &[BusInfo]) -> Option<String> {
+        buses.iter().find(|n| n.eligible && n.hosts_coordinator && self.is_control(n)).map(|n| {
             format!(
-                "{} runs the coordinator and takes jobs: set pool.manager_takes_jobs = false (the default), or give it nodes.{}.role = \"worker\" together with server.reserve",
+                "{} runs the coordinator and takes passengers: set fleet.manager_takes_passengers = false (the default), or give it buses.{}.role = \"bus\" together with server.reserve",
                 n.hostname, n.hostname
             )
         })
     }
 
-    pub fn profile_shape_warnings(&self, nodes: &[WorkerInfo]) -> Vec<String> {
+    pub fn profile_shape_warnings(&self, buses: &[BusInfo]) -> Vec<String> {
         const GIB: f64 = (1u64 << 30) as f64;
         const SLACK: f64 = 1.5;
         let per_cpu = |r: &ResourceRequest| {
             r.memory_bytes as f64 / GIB / (r.nano_cpus as f64 / NANOS_PER_CPU as f64)
         };
-        let shapes: Vec<f64> = nodes
+        let shapes: Vec<f64> = buses
             .iter()
             .filter(|n| n.eligible && n.total.nano_cpus > 0)
             .map(|n| per_cpu(&n.total))
@@ -1134,7 +1134,7 @@ impl DepotConfig {
                 let ratio = per_cpu(&asks);
                 (ratio > roomiest * SLACK).then(|| {
                     format!(
-                        "profile {name:?} reserves {ratio:.1} GiB per CPU and no eligible node offers more than {roomiest:.1} GiB per CPU, so its CPUs will sit idle"
+                        "profile {name:?} reserves {ratio:.1} GiB per CPU and no eligible bus offers more than {roomiest:.1} GiB per CPU, so its CPUs will sit idle"
                     )
                 })
             })
@@ -1142,7 +1142,7 @@ impl DepotConfig {
     }
 
     /// What a client sends: the profile with the flags laid over it, then checked.
-    pub fn request(&self, spec: JobSpec) -> Result<JobRequest, DepotError> {
+    pub fn request(&self, spec: PassengerSpec) -> Result<PassengerRequest, DepotError> {
         let profile = spec
             .profile
             .as_deref()
@@ -1153,7 +1153,7 @@ impl DepotConfig {
                 DepotError::new(
                     ErrorCode::InvalidResourceRequest,
                     format!(
-                        "no {what}: give --{what}, or a --profile; jobs never run without a limit"
+                        "no {what}: give --{what}, or a --profile; passengers never run without a limit"
                     ),
                 )
             })
@@ -1180,7 +1180,7 @@ impl DepotConfig {
             })
             .or_else(|| self.images.get(&image).map(|i| i.platform))
             .unwrap_or_default();
-        let request = JobRequest {
+        let request = PassengerRequest {
             argv: spec.argv,
             cwd: spec.cwd.unwrap_or_else(|| ".".into()),
             image,
@@ -1193,15 +1193,15 @@ impl DepotConfig {
                 .unwrap_or(DEFAULT_EXECUTION_TIMEOUT_SECONDS),
             pids_limit: DEFAULT_PIDS_LIMIT,
             env: spec.env,
-            artifacts: spec.artifacts,
+            parcels: spec.parcels,
             idempotency_key: spec
                 .idempotency_key
-                .unwrap_or_else(|| JobId::new().to_string()),
-            snapshot: spec.snapshot,
-            extra_snapshots: spec.extra_snapshots,
+                .unwrap_or_else(|| TicketId::new().to_string()),
+            luggage: spec.luggage,
+            extra_luggage: spec.extra_luggage,
             profile: spec.profile,
             project: spec.project,
-            agent: spec.agent,
+            driver: spec.driver,
             priority: spec.priority,
             disk_bytes,
             requires: spec
@@ -1250,26 +1250,26 @@ impl DepotConfig {
         Ok(request)
     }
 
-    pub async fn with_pool_images(&self, profile: Option<&str>, any: bool, client: &dyn DepotClient) -> Self {
+    pub async fn with_fleet_images(&self, profile: Option<&str>, any: bool, client: &dyn DepotClient) -> Self {
         let mut config = self.clone();
         let portable = any
             || profile
                 .and_then(|name| self.profile(name).ok())
                 .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
         if portable {
-            if let Ok(pool) = client.images().await {
-                config.images = pool.images;
+            if let Ok(fleet) = client.images().await {
+                config.images = fleet.images;
             }
         }
         config
     }
 
-    pub fn any_arch(&self, spec: JobSpec) -> Result<JobRequest, DepotError> {
+    pub fn any_arch(&self, spec: PassengerSpec) -> Result<PassengerRequest, DepotError> {
         let request = self.request(spec)?;
         self.with_alternatives(request)
     }
 
-    fn with_alternatives(&self, mut request: JobRequest) -> Result<JobRequest, DepotError> {
+    fn with_alternatives(&self, mut request: PassengerRequest) -> Result<PassengerRequest, DepotError> {
         let family = request.image.clone();
         let mut found: Vec<Alternative> = Vec::new();
         for arch in [Arch::Amd64, Arch::Arm64] {
@@ -1292,7 +1292,7 @@ impl DepotConfig {
     }
 
     /// The coordinator's admission check; returns the approved image the alias names.
-    pub fn admit(&self, request: &JobRequest) -> Result<&Image, DepotError> {
+    pub fn admit(&self, request: &PassengerRequest) -> Result<&Image, DepotError> {
         request.check()?;
         let image = self
             .images
@@ -1319,7 +1319,7 @@ impl DepotConfig {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
                 format!(
-                    "image {:?} is built for {}, the job asks for {}: pass --platform {} or use an image built for {}",
+                    "image {:?} is built for {}, the passenger asks for {}: pass --platform {} or use an image built for {}",
                     request.image,
                     image.platform.arch.as_str(),
                     request.platform.arch.as_str(),
@@ -1333,7 +1333,7 @@ impl DepotConfig {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
                 format!(
-                    "retries {} is over this pool's limit of {} (limits.max_auto_retries)",
+                    "retries {} is over this fleet's limit of {} (limits.max_auto_retries)",
                     request.retries, self.limits.max_auto_retries
                 ),
             ));
@@ -1344,7 +1344,7 @@ impl DepotConfig {
                 return Err(DepotError::new(
                     ErrorCode::ResourceCapExceeded,
                     format!(
-                        "disk {} is over this pool's limit of {}",
+                        "disk {} is over this fleet's limit of {}",
                         format_bytes(disk),
                         format_bytes(max)
                     ),
@@ -1355,14 +1355,14 @@ impl DepotConfig {
             check_reserve(
                 request.resources.memory_bytes,
                 reserve,
-                self.pool.max_memory_overcommit,
+                self.fleet.max_memory_overcommit,
             )?;
         }
         if request.execution_timeout_seconds > self.limits.max_execution_timeout_seconds {
             return Err(DepotError::new(
                 ErrorCode::ResourceCapExceeded,
                 format!(
-                    "execution timeout {}s is over this pool's limit of {}s",
+                    "execution timeout {}s is over this fleet's limit of {}s",
                     request.execution_timeout_seconds, self.limits.max_execution_timeout_seconds
                 ),
             ));

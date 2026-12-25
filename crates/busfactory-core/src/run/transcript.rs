@@ -15,15 +15,15 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{ContentBlock, Conversation, Message};
-use crate::ids::{AccountName, AgentName, ModelId, RunId};
+use crate::ids::{AccountName, DriverName, ModelId, ShiftId};
 use crate::persist::fs::create_private_dir;
 
-/// How a start of the run came about.
+/// How a start of the shift came about.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Run,
-    /// A run that inherited its parent's conversation (01 section 5.2).
+    /// A shift that inherited its parent's conversation (01 section 5.2).
     Fork,
     Resume,
 }
@@ -32,10 +32,10 @@ pub enum Kind {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct RunMeta {
     pub kind: Kind,
-    pub agent: AgentName,
+    pub driver: DriverName,
     pub model: ModelId,
     pub account: AccountName,
-    pub parent: Option<RunId>,
+    pub parent: Option<ShiftId>,
     pub depth: u8,
 }
 
@@ -58,15 +58,15 @@ pub enum Line {
         pre_tokens: u64,
         messages: Vec<Message>,
     },
-    /// A fallback moved the run to another account before the first token of a turn (F9). The
-    /// `start` line names the account the run began on; a reader of the file sees both.
+    /// A fallback moved the shift to another account before the first token of a turn (F9). The
+    /// `start` line names the account the shift began on; a reader of the file sees both.
     Switch {
         account: AccountName,
         model: ModelId,
     },
 }
 
-/// What a transcript holds: the conversation as the run would send it now, and the latest
+/// What a transcript holds: the conversation as the shift would send it now, and the latest
 /// `start` line (for a fork that is the fork's, for a resumed run the resume's).
 #[derive(Debug)]
 pub struct Loaded {
@@ -96,7 +96,7 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
                     last.blocks.extend(blocks);
                 }
             }
-            // A record of where the run went; a resume starts again from its own `start` line.
+            // A record of where the shift went; a resume starts again from its own `start` line.
             Line::Switch { .. } => {}
             Line::CompactBoundary { messages, .. } => {
                 conv.messages = messages;
@@ -169,7 +169,7 @@ mod tests {
     fn meta(kind: Kind) -> RunMeta {
         RunMeta {
             kind,
-            agent: "lead".parse().unwrap(),
+            driver: "lead".parse().unwrap(),
             model: ModelId("m".into()),
             account: AccountName("a".into()),
             parent: None,

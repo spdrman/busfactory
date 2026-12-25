@@ -42,8 +42,8 @@ fn logged(r: &Rig, needle: &str) -> bool {
 
 fn keyboard(line: &str) -> Result<Vec<Msg>, String> {
     let env = Env {
-        agents: &[],
-        workflows: &[],
+        drivers: &[],
+        routes: &[],
         lead: None,
         focused: None,
         runs: &[],
@@ -51,7 +51,7 @@ fn keyboard(line: &str) -> Result<Vec<Msg>, String> {
         accounts: true,
         mcp: true,
         account_names: &[],
-        attached_workflows: &[],
+        attached_routes: &[],
     };
     match commands::send(line, &env) {
         Sent::Msgs(m) => Ok(m),

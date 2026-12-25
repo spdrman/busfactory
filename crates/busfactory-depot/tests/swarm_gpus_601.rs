@@ -5,14 +5,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use busfactory_depot::swarm::SwarmBackend;
 use busfactory_depot_core::backend::{Backend, ServiceSpec};
-use busfactory_depot_core::{AttemptId, JobId, Platform, ResourceRequest};
-use docker_api::{node, service, task, Api, Shared};
+use busfactory_depot_core::{TripId, TicketId, Platform, ResourceRequest};
+use docker_api::{bus, service, task, Api, Shared};
 use serde_json::{json, Value};
 
 async fn rig() -> (SwarmBackend, Shared) {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
@@ -28,10 +28,10 @@ fn lock(api: &Shared) -> MutexGuard<'_, Api> {
 
 fn spec(gpus: u32) -> ServiceSpec {
     ServiceSpec {
-        pool: "local".into(),
-        job_id: JobId::new(),
-        attempt_id: AttemptId::new(),
-        attempt_number: 1,
+        fleet: "local".into(),
+        ticket_id: TicketId::new(),
+        trip_id: TripId::new(),
+        trip_number: 1,
         image: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
         command: vec!["nvidia-smi".into(), "-L".into()],
         env: Default::default(),
@@ -51,7 +51,7 @@ fn spec(gpus: u32) -> ServiceSpec {
 }
 
 #[tokio::test]
-async fn a_gpu_job_reserves_the_generic_resource_and_a_cpu_job_does_not() {
+async fn a_gpu_passenger_reserves_the_generic_resource_and_a_cpu_passenger_does_not() {
     let (backend, api) = rig().await;
     backend.create(&spec(2)).await.unwrap();
     backend.create(&spec(0)).await.unwrap();
@@ -68,23 +68,23 @@ async fn a_gpu_job_reserves_the_generic_resource_and_a_cpu_job_does_not() {
 }
 
 #[tokio::test]
-async fn a_node_that_advertises_gpus_reports_how_many() {
+async fn a_bus_that_advertises_gpus_reports_how_many() {
     let (backend, api) = rig().await;
     {
         let mut api = lock(&api);
-        let mut counted = node("counted", 4, 8);
+        let mut counted = bus("counted", 4, 8);
         counted["Description"]["Resources"]["GenericResources"] =
             json!([{"DiscreteResourceSpec": {"Kind": "NVIDIA-GPU", "Value": 2}}]);
-        let mut named = node("named", 4, 8);
+        let mut named = bus("named", 4, 8);
         named["Description"]["Resources"]["GenericResources"] = json!([
             {"NamedResourceSpec": {"Kind": "NVIDIA-GPU", "Value": "GPU-a"}},
             {"NamedResourceSpec": {"Kind": "NVIDIA-GPU", "Value": "GPU-b"}},
             {"NamedResourceSpec": {"Kind": "SSD", "Value": "nvme0"}}
         ]);
-        api.nodes = vec![node("none", 4, 8), counted, named];
+        api.buses = vec![bus("none", 4, 8), counted, named];
     }
-    let workers = backend.workers().await.unwrap();
-    let total = |id: &str| workers.iter().find(|w| w.id == id).unwrap().gpus.total;
+    let buses = backend.buses().await.unwrap();
+    let total = |id: &str| buses.iter().find(|w| w.id == id).unwrap().gpus.total;
     assert_eq!(total("none"), 0);
     assert_eq!(total("counted"), 2);
     assert_eq!(total("named"), 2);
@@ -97,7 +97,7 @@ async fn the_cards_a_task_was_given_show_in_what_is_observed() {
         let mut api = lock(&api);
         let mut s = service(
             "depot-local-x-a1",
-            json!({"depot.managed": "true", "depot.pool": "local"}),
+            json!({"depot.managed": "true", "depot.fleet": "local"}),
         );
         s["ID"] = json!("id-depot-local-x-a1");
         let mut t: Value = task(&s, "running", "n1", "");
@@ -115,7 +115,7 @@ async fn the_cards_a_task_was_given_show_in_what_is_observed() {
 fn seeded(gpu: bool) -> (Vec<Value>, Vec<Value>) {
     let mut s = service(
         "depot-local-x-a1",
-        json!({"depot.managed": "true", "depot.pool": "local"}),
+        json!({"depot.managed": "true", "depot.fleet": "local"}),
     );
     s["ID"] = json!("id-depot-local-x-a1");
     let mut t: Value = task(&s, "running", "n1", "");
@@ -150,7 +150,7 @@ async fn an_engine_that_names_the_field_assigned_generic_resources_works_too() {
         let mut api = lock(&api);
         let mut s = service(
             "depot-local-x-a1",
-            json!({"depot.managed": "true", "depot.pool": "local"}),
+            json!({"depot.managed": "true", "depot.fleet": "local"}),
         );
         s["ID"] = json!("id-depot-local-x-a1");
         let mut t: Value = task(&s, "running", "n1", "");

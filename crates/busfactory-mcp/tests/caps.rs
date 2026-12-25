@@ -16,18 +16,18 @@ fn gates_without_write_is_a_usage_error() {
 
 #[test]
 fn the_tool_list_follows_the_flags_and_the_fixed_order() {
-    // `gates` lists nothing of its own: it widens what `workflow_create` and `workflow_update`
+    // `gates` lists nothing of its own: it widens what `route_create` and `route_update`
     // accept. The read tools are listed whatever the flags are, and come first.
     let (plain, _home) = common::server(Caps::default(), Redactor::new());
     let reading: Vec<String> = plain.tools().iter().map(|t| t.name.to_string()).collect();
-    assert_eq!(reading[0], "workflow_list");
+    assert_eq!(reading[0], "route_list");
     assert!(!reading.iter().any(|n| [
-        "workflow_create",
-        "workflow_update",
-        "workflow_run",
-        "agent_run",
-        "run_status",
-        "run_cancel"
+        "route_create",
+        "route_update",
+        "route_run",
+        "driver_run",
+        "execution_status",
+        "execution_cancel"
     ]
     .contains(&n.as_str())));
     for (write, gates, run) in [
@@ -44,27 +44,27 @@ fn the_tool_list_follows_the_flags_and_the_fixed_order() {
         let names: Vec<_> = server.tools().iter().map(|t| t.name.to_string()).collect();
         let mut want: Vec<&str> = reading.iter().map(String::as_str).collect();
         if write {
-            want.extend(["workflow_create", "workflow_update"]);
+            want.extend(["route_create", "route_update"]);
         }
         if run {
             want.extend([
-                "workflow_run",
-                "agent_run",
-                "run_status",
-                "run_cancel",
-                "workflow_resume",
+                "route_run",
+                "driver_run",
+                "execution_status",
+                "execution_cancel",
+                "journey_resume",
             ]);
         }
         assert_eq!(names, want, "write={write} gates={gates} run={run}");
         // What is not listed cannot be called, with or without the flag.
         for off in [
-            "workflow_create",
-            "workflow_update",
-            "workflow_run",
-            "workflow_resume",
-            "agent_run",
-            "run_status",
-            "run_cancel",
+            "route_create",
+            "route_update",
+            "route_run",
+            "journey_resume",
+            "driver_run",
+            "execution_status",
+            "execution_cancel",
         ] {
             if names.iter().any(|n| n == off) {
                 continue;
@@ -119,17 +119,17 @@ fn the_write_and_run_tools_say_what_they_do() {
         (a.read_only_hint, a.destructive_hint, a.idempotent_hint)
     };
     assert_eq!(
-        hints("workflow_create"),
+        hints("route_create"),
         (Some(false), Some(false), Some(true))
     );
     assert_eq!(
-        hints("workflow_update"),
+        hints("route_update"),
         (Some(false), Some(true), Some(true))
     );
     assert_eq!(
-        hints("workflow_run"),
+        hints("route_run"),
         (Some(false), Some(false), Some(false))
     );
-    assert_eq!(hints("run_status"), (Some(true), Some(false), Some(true)));
-    assert_eq!(hints("run_cancel"), (Some(false), Some(true), Some(true)));
+    assert_eq!(hints("execution_status"), (Some(true), Some(false), Some(true)));
+    assert_eq!(hints("execution_cancel"), (Some(false), Some(true), Some(true)));
 }

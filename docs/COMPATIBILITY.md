@@ -46,8 +46,8 @@ The issue lists a set of failures to test. I did not write new tests for them in
 | Case | Test | Gap |
 |---|---|---|
 | Crashes | `busfactory-supervisor/tests/host.rs`: `a_cli_killed_by_someone_else_is_interrupted_never_completed`, `a_nonzero_exit_is_failed`, `a_store_error_mid_run_still_ends_the_cli_and_its_children`; `busfactory-core/tests/durable_289.rs::a_crash_after_an_irreversible_action_requires_reconciliation` | Stand-in CLIs, not a real vendor crash |
-| Retries | `durable_289.rs::a_retry_is_a_new_attempt_and_the_old_trace_stays_readable`, `a_not_applied_answer_runs_the_step_again_only_after_its_approval` | A vendor step is never resumed, only started again after a yes |
-| Approvals | `busfactory-core/tests/sched_288.rs`, `handoff_360.rs`, `openrouter_359.rs` | No command takes the answer yet |
+| Retries | `durable_289.rs::a_retry_is_a_new_attempt_and_the_old_trace_stays_readable`, `a_not_applied_answer_runs_the_stop_again_only_after_its_approval` | A vendor stop is never resumed, only started again after a yes |
+| Approvals | `busfactory-core/tests/sched_288.rs`, `driver_handoff_360.rs`, `openrouter_359.rs` | No command takes the answer yet |
 | Worktree cleanup | unit tests in `busfactory-core/src/worktree.rs`: `a_clean_worktree_is_removed_and_a_dirty_one_kept`, `cleanup_keeps_uncommitted_work_even_when_a_tracked_file_is_edited`, `a_stale_base_ref_from_a_cut_off_attempt_is_replaced`, `reject_keeps_the_patch_and_leaves_the_project_alone` | Library only, no host calls it. Windows untested; case-insensitive volumes and a swapped `.git` file are open (docs/DEFERRED.md) |
 | Clean uninstall and rollback | `busfactory-extension/tests/store.rs`: `remove_deletes_the_record_and_every_installed_version_and_nothing_else`, `rollback_without_an_earlier_version_is_an_error`, `update_moves_to_the_newest_and_keeps_the_old_for_rollback`; `registry.rs` | Extensions only. busfactory itself has an installer, tested in `tests/installers/`; I did not re-run those |
 | Official runtime version changes | `negotiate.rs` (above) | No real second version of any CLI was run |

@@ -189,7 +189,7 @@ fn run_uses_the_named_account_and_exits_4_when_its_key_is_missing() {
         &[
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "--account",
             "work",
@@ -201,7 +201,7 @@ fn run_uses_the_named_account_and_exits_4_when_its_key_is_missing() {
     assert!(!stdout(&ok).contains(KEY));
 
     // The default account is the first that serves the model when nothing says otherwise.
-    let none = with_key(h, &["run", "--json", "--agent", "explore", "map this repo"]);
+    let none = with_key(h, &["run", "--json", "--driver", "explore", "map this repo"]);
     assert_eq!(none.status.code(), Some(0), "{}", stderr(&none));
     assert_eq!(ndjson(&none)[0]["account"], "work");
 
@@ -210,7 +210,7 @@ fn run_uses_the_named_account_and_exits_4_when_its_key_is_missing() {
         &[
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "--account",
             "other",
@@ -225,7 +225,7 @@ fn run_uses_the_named_account_and_exits_4_when_its_key_is_missing() {
         &[
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "--account",
             "ghost",
