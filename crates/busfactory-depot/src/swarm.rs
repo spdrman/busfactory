@@ -72,7 +72,6 @@ pub struct SwarmBackend {
     writes: Arc<Mutex<HashMap<String, Writing>>>,
     unsure: Arc<Mutex<HashSet<String>>>,
     last_write: Arc<Mutex<Option<std::time::Instant>>>,
-    removed_at: Mutex<HashMap<String, std::time::Instant>>,
     placement_wait: Mutex<Option<String>>,
 }
 
@@ -417,7 +416,6 @@ impl SwarmBackend {
             writes: Arc::default(),
             unsure: Arc::default(),
             last_write: Arc::default(),
-            removed_at: Mutex::default(),
             placement_wait: Mutex::default(),
         }
     }
@@ -888,13 +886,7 @@ impl SwarmBackend {
     /// This fleet's task records for a service name, which outlive the service until the
     /// container is really gone.
     async fn lingering(&self, name: &str) -> Result<Vec<Task>, BackendError> {
-        let not_before = self
-            .removed_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(name)
-            .copied()
-            .unwrap_or_else(std::time::Instant::now);
+        let not_before = std::time::Instant::now();
         let docker = self.docker().await?;
         let (tasks, _) = self
             .read("tasks", "list tasks", docker, fetch_tasks, Some(not_before))
@@ -2379,10 +2371,6 @@ impl Backend for SwarmBackend {
                     ));
                 }
             }
-            self.removed_at
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(name.to_string(), std::time::Instant::now());
             // Now, not only once the task record goes: a passenger already journalled as over is not
             // asked about again, and its token would stay. The last step below tries once more.
             if let Err(e) = self.drop_secrets(name).await {
@@ -2395,10 +2383,6 @@ impl Backend for SwarmBackend {
                 format!("{name} is removed but its task is not confirmed stopped"),
             ));
         }
-        self.removed_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(name);
         self.engines_confirm(name).await?;
         let ready = self.ready_buses().await?;
         {
