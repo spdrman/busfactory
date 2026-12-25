@@ -287,6 +287,14 @@ pub trait Backend: Send + Sync {
         Vec::new()
     }
 
+    fn take_waited_ms(&self) -> u64 {
+        0
+    }
+
+    fn not_yet_listed(&self) -> std::collections::HashSet<String> {
+        std::collections::HashSet::new()
+    }
+
     fn placement_wait(&self) -> Option<String> {
         (!self.stale_reads().is_empty()).then(|| "waiting for an answer from the manager".into())
     }

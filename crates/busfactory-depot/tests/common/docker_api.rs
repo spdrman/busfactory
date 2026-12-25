@@ -317,3 +317,23 @@ pub async fn serve(api: Shared) -> String {
     });
     address
 }
+
+#[allow(dead_code)]
+pub fn set_slow(api: &mut Api, calls: Vec<(&'static str, std::time::Duration)>) {
+    match std::env::var_os("DEPOT_STUB_STATE_AT_START") {
+        Some(_) => {
+            api.late = calls;
+            api.delays.clear();
+        }
+        None => {
+            api.delays = calls;
+            api.late.clear();
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn clear_slow(api: &mut Api) {
+    api.delays.clear();
+    api.late.clear();
+}

@@ -2819,6 +2819,7 @@ impl Coordinator {
         for (bus, detail) in silent {
             self.audit("coordinator", "io_plateau", &bus, detail);
         }
+        self.backend.take_waited_ms();
         let started = std::time::Instant::now();
         let calls = self.backend.calls();
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
@@ -2827,14 +2828,7 @@ impl Coordinator {
         let result = self.pass(started, &mut timings).await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         *lock(&self.last_pass_ms) = Some(duration_ms);
-        let waited_on_reads: u64 = match self.backend.stale_reads().is_empty() {
-            true => 0,
-            false => timings
-                .iter()
-                .filter(|(phase, _)| matches!(phase, Phase::Health | Phase::Observation))
-                .map(|(_, ms)| *ms)
-                .sum(),
-        };
+        let waited_on_reads = self.backend.take_waited_ms();
         self.note_pass(duration_ms.saturating_sub(waited_on_reads));
         let slowest_call = self.backend.take_slowest_call();
         let slow = (duration_ms >= self.config().limits.pass_budget_ms).then(|| {
@@ -2983,6 +2977,7 @@ impl Coordinator {
         let fleet_observation = fleet_observation.map_err(backend_error)?;
         let stale = self.backend.stale_reads();
         let placement_wait = self.backend.placement_wait();
+        let unlisted = self.backend.not_yet_listed();
         *lock(&self.stale_reads) = stale.clone();
         let followed = std::time::Instant::now();
         let outstanding: Vec<PassengerState> = PassengerState::ALL
@@ -2998,7 +2993,11 @@ impl Coordinator {
             .map(|s| (s.name.clone(), s))
             .collect();
         *lock(&self.live_services) = Some((
-            services.keys().cloned().collect(),
+            services
+                .keys()
+                .cloned()
+                .chain(unlisted.iter().cloned())
+                .collect(),
             std::time::Instant::now(),
         ));
         let mut stops = Vec::new();
@@ -3009,7 +3008,8 @@ impl Coordinator {
                 record.passenger.id,
                 record.passenger.trip.number,
             );
-            if !stale.is_empty() && !services.contains_key(&name) {
+            let judged_on_an_old_list = !stale.is_empty() || unlisted.contains(&name);
+            if judged_on_an_old_list && !services.contains_key(&name) {
                 continue;
             }
             let decided = stops.len();

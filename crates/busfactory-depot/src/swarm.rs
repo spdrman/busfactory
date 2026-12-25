@@ -71,7 +71,10 @@ pub struct SwarmBackend {
     stale: Mutex<HashMap<&'static str, (String, std::time::Instant)>>,
     writes: Arc<Mutex<HashMap<String, Writing>>>,
     unsure: Arc<Mutex<HashSet<String>>>,
-    last_write: Arc<Mutex<Option<std::time::Instant>>>,
+    done_writes: Arc<Mutex<HashMap<String, std::time::Instant>>>,
+    not_yet_listed: Mutex<HashSet<String>>,
+    waited_ms: AtomicU64,
+    pass_info: Mutex<Option<(models::SystemInfo, std::time::Instant)>>,
     placement_wait: Mutex<Option<String>>,
 }
 
@@ -415,7 +418,10 @@ impl SwarmBackend {
             stale: Mutex::default(),
             writes: Arc::default(),
             unsure: Arc::default(),
-            last_write: Arc::default(),
+            done_writes: Arc::default(),
+            not_yet_listed: Mutex::default(),
+            waited_ms: AtomicU64::new(0),
+            pass_info: Mutex::default(),
             placement_wait: Mutex::default(),
         }
     }
@@ -489,6 +495,7 @@ impl SwarmBackend {
 
     fn note_call(&self, call: &str, began: std::time::Instant) {
         let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.waited_ms.fetch_add(ms, Ordering::Relaxed);
         let mut slowest = self.slowest_call.lock().unwrap_or_else(|e| e.into_inner());
         if slowest.as_ref().is_none_or(|(_, kept)| ms > *kept) {
             *slowest = Some((call.to_string(), ms));
@@ -514,29 +521,50 @@ impl SwarmBackend {
         running: impl std::future::Future<Output = Result<T, Error>>,
     ) -> Result<T, Error> {
         let began = std::time::Instant::now();
-        let answer = match tokio::time::timeout(self.call_timeout, running).await {
+        let answer = match tokio::time::timeout(self.flight_limit(), running).await {
             Ok(answer) => answer,
-            Err(_) => Err(self.timed_out(self.call_timeout)),
+            Err(_) => Err(self.timed_out(self.flight_limit())),
         };
         self.note_call(call, began);
         answer
     }
 
     fn judge_placement(&self, lists_started: std::time::Instant) {
-        let behind_a_change = self
-            .last_write
+        let mut done = self
+            .done_writes
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some_and(|written| lists_started < written);
-        let writing = !self
+            .unwrap_or_else(PoisonError::into_inner);
+        done.retain(|_, at| at.elapsed() <= self.stale_limit);
+        let behind_a_change = done.values().any(|written| lists_started < *written);
+        let mut unlisted: HashSet<String> = done
+            .iter()
+            .filter(|(_, written)| lists_started < **written)
+            .filter_map(|(key, _)| key.strip_prefix("create service "))
+            .map(str::to_string)
+            .collect();
+        drop(done);
+        let writing: Vec<String> = self
             .writes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_empty();
+            .keys()
+            .cloned()
+            .collect();
+        unlisted.extend(
+            writing
+                .iter()
+                .filter_map(|key| key.strip_prefix("create service "))
+                .map(str::to_string),
+        );
+        *self
+            .not_yet_listed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = unlisted;
         *self
             .placement_wait
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = match (writing, behind_a_change) {
+            .unwrap_or_else(PoisonError::into_inner) = match (!writing.is_empty(), behind_a_change)
+        {
             (true, _) => Some("a change to the manager is still being made".to_string()),
             (false, true) => {
                 Some("the service and task lists were read before the last change here".into())
@@ -740,7 +768,7 @@ impl SwarmBackend {
                     writes.insert(key.clone(), receiver.clone());
                     let writes = Arc::clone(&self.writes);
                     let unsure = Arc::clone(&self.unsure);
-                    let last_write = Arc::clone(&self.last_write);
+                    let done_writes = Arc::clone(&self.done_writes);
                     let timed_out = self.timed_out(WRITE_LIMIT);
                     tokio::spawn(async move {
                         let (done, may_have_changed) =
@@ -756,8 +784,10 @@ impl SwarmBackend {
                                 }
                             };
                         if may_have_changed {
-                            *last_write.lock().unwrap_or_else(PoisonError::into_inner) =
-                                Some(std::time::Instant::now());
+                            done_writes
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .insert(key.clone(), std::time::Instant::now());
                         }
                         writes
                             .lock()
@@ -1634,10 +1664,14 @@ impl Backend for SwarmBackend {
         self.kick("nodes", docker, fetch_nodes);
         self.kick("services", docker, fetch_services);
         self.kick("tasks", docker, fetch_tasks);
-        let (info, _) = self
+        let (info, info_started) = self
             .read("info", "docker info", docker, fetch_info, None)
             .await
             .map_err(unavailable("docker info"))?;
+        *self
+            .pass_info
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((info.clone(), info_started));
         let version = info.server_version.unwrap_or_default();
         let manager = info.swarm.is_some_and(|s| {
             s.local_node_state == Some(models::LocalNodeState::ACTIVE)
@@ -1692,10 +1726,24 @@ impl Backend for SwarmBackend {
     async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
         let docker = self.docker().await?;
         self.calls.fetch_add(1, Ordering::Relaxed);
+        let handed = self
+            .pass_info
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .filter(|(_, started)| started.elapsed() <= self.stale_limit);
         let (buses, services, info, tasks) = tokio::join!(
             self.read("nodes", "list buses", docker, fetch_nodes, None),
             self.read("services", "list services", docker, fetch_services, None),
-            self.read("info", "docker info", docker, fetch_info, None),
+            async {
+                match handed {
+                    Some(handed) => Ok(handed),
+                    None => {
+                        self.read("info", "docker info", docker, fetch_info, None)
+                            .await
+                    }
+                }
+            },
             self.observed_tasks(),
         );
         let (buses, _) = buses.map_err(unavailable("list buses"))?;
@@ -1786,6 +1834,17 @@ impl Backend for SwarmBackend {
             .collect();
         stale.sort();
         stale
+    }
+
+    fn take_waited_ms(&self) -> u64 {
+        self.waited_ms.swap(0, Ordering::Relaxed)
+    }
+
+    fn not_yet_listed(&self) -> HashSet<String> {
+        self.not_yet_listed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn take_slowest_call(&self) -> Option<(String, u64)> {

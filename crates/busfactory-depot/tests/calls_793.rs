@@ -43,9 +43,20 @@ fn submit(c: &Coordinator, key: &str) -> TicketId {
 }
 
 struct Rig {
+    dir: std::path::PathBuf,
     c: Arc<Coordinator>,
     api: Shared,
     swarm: Arc<SwarmBackend>,
+}
+
+fn unknown_outcomes(r: &Rig) -> i64 {
+    let db = rusqlite::Connection::open(r.dir.join("journal.sqlite")).unwrap();
+    db.query_row(
+        "SELECT COUNT(*) FROM events WHERE state = 'outcome_unknown'",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
 }
 
 async fn rig(call_ms: u64, stale_ms: u64) -> Rig {
@@ -57,7 +68,8 @@ async fn rig(call_ms: u64, stale_ms: u64) -> Rig {
     let address = docker_api::serve(api.clone()).await;
     let dir = tempfile::tempdir().unwrap();
     let mut config = DepotConfig::default();
-    config.server.state_dir = dir.keep();
+    let dir = dir.keep();
+    config.server.state_dir = dir.clone();
     config.limits.prepull_images = false;
     config.images.insert(
         "rust".into(),
@@ -73,26 +85,31 @@ async fn rig(call_ms: u64, stale_ms: u64) -> Rig {
             .with_stale_limit(ms(stale_ms)),
     );
     let c = Coordinator::open(config, None, swarm.clone(), Arc::new(SystemClock)).unwrap();
-    Rig { c, api, swarm }
+    Rig { dir, c, api, swarm }
 }
 
 async fn placed_in(
     name: &str,
+    state_at_start: bool,
     warm: bool,
     delays: [u64; 4],
     poll: Option<u64>,
     window_ms: u64,
-) -> usize {
+) -> (usize, i64) {
     let r = rig(100, 3_000).await;
     if warm {
         r.c.reconcile().await.unwrap();
     }
-    r.api.lock().unwrap().delays = vec![
+    let slow = vec![
         ("GET /nodes", ms(delays[0])),
         ("GET /services", ms(delays[1])),
         ("GET /tasks", ms(delays[2])),
         ("GET /info", ms(delays[3])),
     ];
+    match state_at_start {
+        true => r.api.lock().unwrap().late = slow,
+        false => r.api.lock().unwrap().delays = slow,
+    }
     let poller = poll.map(|every| {
         let swarm = r.swarm.clone();
         tokio::spawn(async move {
@@ -117,10 +134,11 @@ async fn placed_in(
         poller.abort();
     }
     println!(
-        "RATE {name}: {placed} placed in {} s of scaled time (20 ms is 1 s)",
-        window_ms / 20
+        "RATE {name}: {placed} placed in {} s of scaled time (20 ms is 1 s), outcome unknown {}",
+        window_ms / 20,
+        unknown_outcomes(&r)
     );
-    placed
+    (placed, unknown_outcomes(&r))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
@@ -170,16 +188,64 @@ async fn placement_goes_on_with_every_read_slow_793() {
             Some(100),
         ),
     ];
-    let running: Vec<_> = cases
-        .into_iter()
-        .map(|(name, warm, delays, poll)| {
-            tokio::spawn(async move { (name, placed_in(name, warm, delays, poll, 24_000).await) })
-        })
-        .collect();
-    for one in running {
-        let (name, placed) = one.await.unwrap();
-        assert!(placed >= 3, "{name}: only {placed} placed");
+    for state_at_start in [false, true] {
+        let running: Vec<_> = cases
+            .iter()
+            .cloned()
+            .map(|(name, warm, delays, poll)| {
+                tokio::spawn(async move {
+                    let (placed, unknown) =
+                        placed_in(name, state_at_start, warm, delays, poll, 24_000).await;
+                    (name, placed, unknown)
+                })
+            })
+            .collect();
+        for one in running {
+            let (name, placed, unknown) = one.await.unwrap();
+            assert!(
+                placed >= 3,
+                "{name} (state at start {state_at_start}): only {placed} placed"
+            );
+            assert_eq!(
+                unknown, 0,
+                "{name} (state at start {state_at_start}): a placed passenger was judged missing"
+            );
+        }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_passenger_is_not_judged_missing_on_a_list_that_started_before_its_create_793() {
+    let r = rig(100, 3_000).await;
+    r.c.reconcile().await.unwrap();
+    r.api.lock().unwrap().late = vec![("GET /services", ms(400)), ("GET /tasks", ms(400))];
+    let began = Instant::now();
+    let mut placed = 0;
+    submit(&r.c, "k0");
+    while began.elapsed() < ms(8_000) {
+        let _ = r.c.reconcile().await;
+        if r.api.lock().unwrap().services.len() > placed {
+            placed += 1;
+            submit(&r.c, &format!("k{placed}"));
+        }
+        tokio::time::sleep(ms(20)).await;
+    }
+    assert!(placed >= 2, "only {placed} placed");
+    assert_eq!(unknown_outcomes(&r), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn time_spent_waiting_on_reads_does_not_count_as_a_stalled_pass_793() {
+    let fleet = fleet_rig::fleet(&[("w1", fleet_rig::size(8, 16))]);
+    fleet.backend.delay("health", Duration::from_millis(5_200));
+    fleet.backend.set_waits_on_reads_ms(5_200);
+    for n in 0..3 {
+        fleet.submit(&format!("k{n}"), 1);
+        fleet.coordinator.reconcile().await.unwrap();
+    }
+    fleet.submit("k3", 1);
+    fleet.coordinator.reconcile().await.unwrap();
+    assert_eq!(fleet.backend.creates(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

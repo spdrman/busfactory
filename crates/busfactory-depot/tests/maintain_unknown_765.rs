@@ -36,7 +36,8 @@ async fn rig(limit_ms: u64) -> (tempfile::TempDir, Arc<Coordinator>, Shared) {
         },
     );
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
-        .with_call_timeout(Duration::from_millis(limit_ms));
+        .with_call_timeout(Duration::from_millis(limit_ms))
+        .with_stale_limit(Duration::from_millis(limit_ms * 2));
     let c = Coordinator::open(
         config,
         None,

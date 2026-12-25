@@ -33,6 +33,7 @@ async fn engine(delays: &[(&'static str, u64)]) -> SwarmBackend {
     let address = docker_api::serve(api).await;
     SwarmBackend::new(Some(address), "local", "depot.enabled=true")
         .with_call_timeout(Duration::from_millis(LIMIT_MS))
+        .with_stale_limit(Duration::from_millis(LIMIT_MS * 2))
 }
 
 fn says_which_call_and_how_long(e: &BackendError, call: &str) {
