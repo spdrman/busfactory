@@ -914,7 +914,7 @@ pub fn summarise(text: &str, stem: &str, roster: &[DriverName]) -> (bool, String
 pub fn write_summary(tool: &str, input: &serde_json::Value) -> Option<String> {
     let text = |k: &str| input.get(k).and_then(serde_json::Value::as_str);
     match crate::mcp::write_tool(tool)?.id {
-        ToolId::WorkflowCreate => {
+        ToolId::RouteCreate => {
             let (name, scope, toml) = (text("name")?, text("scope")?, text("toml")?);
             let stops = Route::parse(name, toml).map_or_else(
                 |_| "an unreadable draft".to_owned(),
@@ -934,7 +934,7 @@ pub fn write_summary(tool: &str, input: &serde_json::Value) -> Option<String> {
             );
             Some(format!("create {name} ({scope}), {stops}"))
         }
-        ToolId::WorkflowUpdate => {
+        ToolId::RouteUpdate => {
             let (name, revision) = (text("name")?, text("expected_revision")?);
             Some(format!(
                 "update {name}, revision {}...",

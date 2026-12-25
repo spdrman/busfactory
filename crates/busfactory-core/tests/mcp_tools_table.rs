@@ -8,7 +8,7 @@ use busfactory_core::mcp_tools::{
 };
 use busfactory_core::{DefSource, Scope};
 
-const RETYPE_WORKFLOW: [&str; 6] = [
+const RETYPE_ROUTE: [&str; 6] = [
     "route_create",
     "route_update",
     "route_run",
@@ -25,16 +25,16 @@ const RETYPE_SESSION: [&str; 6] = [
     "session_permission",
 ];
 const RETYPE_COMMAND: [&str; 16] = [
-    "workflow_pack",
-    "workflow_install",
-    "workflow_manifest",
-    "workflow_export",
-    "agent_new",
+    "route_pack",
+    "route_install",
+    "route_manifest",
+    "route_export",
+    "driver_new",
     "driver_import",
     "config_init",
     "project_init",
-    "handoff_create",
-    "ledger_new",
+    "transfer_create",
+    "logbook_new",
     "logbook_update",
     "memory_add",
     "memory_index",
@@ -138,17 +138,17 @@ fn needs_today(name: &str) -> Needs {
         return Needs::Depot;
     }
     let command_caps = [
-        ("workflow_pack", "route-pack"),
-        ("workflow_install", "route-install"),
-        ("workflow_diff", "route-diff"),
-        ("workflow_manifest", "route-manifest"),
-        ("workflow_export", "route-export"),
-        ("agent_new", "driver-new"),
+        ("route_pack", "route-pack"),
+        ("route_install", "route-install"),
+        ("route_diff", "route-diff"),
+        ("route_manifest", "route-manifest"),
+        ("route_export", "route-export"),
+        ("driver_new", "driver-new"),
         ("driver_import", "driver-import"),
         ("config_init", "config-init"),
         ("project_init", "project-init"),
-        ("handoff_create", "transfer-create"),
-        ("ledger_new", "logbook-new"),
+        ("transfer_create", "transfer-create"),
+        ("logbook_new", "logbook-new"),
         ("logbook_update", "logbook-update"),
         ("memory_add", "memory-add"),
         ("memory_index", "memory-index"),
@@ -190,9 +190,8 @@ fn every_capability_a_row_needs_is_a_known_one() {
 fn today_s_gates_are_pinned_for_every_tool() {
     for row in TABLE {
         let n = row.name;
-        let retype = RETYPE_WORKFLOW.contains(&n)
-            || RETYPE_SESSION.contains(&n)
-            || RETYPE_COMMAND.contains(&n);
+        let retype =
+            RETYPE_ROUTE.contains(&n) || RETYPE_SESSION.contains(&n) || RETYPE_COMMAND.contains(&n);
         let confirmation = match (EVERY_TIME.contains(&n), retype) {
             (true, _) => Confirmation::RetypeEveryTime,
             (false, true) => Confirmation::Retype,
@@ -218,7 +217,7 @@ fn today_s_gates_are_pinned_for_every_tool() {
         assert_eq!(row.loop_guard, guard, "{n} loop guard");
         assert_eq!(row.needs, needs_today(n), "{n} needs");
     }
-    for n in RETYPE_WORKFLOW
+    for n in RETYPE_ROUTE
         .iter()
         .chain(&RETYPE_SESSION)
         .chain(&RETYPE_COMMAND)
@@ -230,7 +229,7 @@ fn today_s_gates_are_pinned_for_every_tool() {
 }
 
 #[test]
-fn only_the_two_workflow_writes_ask_every_time_and_only_through_the_write_server() {
+fn only_the_two_route_writes_ask_every_time_and_only_through_the_write_server() {
     for row in TABLE {
         let expected = EVERY_TIME.contains(&row.name);
         assert_eq!(
@@ -299,7 +298,7 @@ fn a_claude_code_name_loads_with_a_warning_in_both_lists_and_a_typo_does_not() {
 #[test]
 fn a_busfactory_mcp_pattern_for_a_tool_it_never_has_is_an_error_that_names_it() {
     for bad in [
-        "mcp:busfactory:workflow_runn",
+        "mcp:busfactory:route_runn",
         "mcp:busfactory-write:nothing",
         "mcp:busfactory:zz*",
         "mcp__busfactory__nothing",
@@ -316,7 +315,7 @@ fn a_busfactory_mcp_pattern_for_a_tool_it_never_has_is_an_error_that_names_it() 
         "mcp:busfactory:route_run",
         "mcp:busfactory-write:route_create",
         "mcp:busfactory:*",
-        "mcp:busfactory:workflow_*",
+        "mcp:busfactory:route_*",
         "mcp:github:anything_at_all",
         "mcp:*",
         "mcp__github__issue_create",
