@@ -77,6 +77,48 @@ pub(super) const KNOWN_TOOLS: [&str; 25] = [
     "skill",
 ];
 
+pub const CLAUDE_CODE_TOOLS: [&str; 18] = [
+    "driver",
+    "askuserquestion",
+    "bashoutput",
+    "enterplanmode",
+    "exitplanmode",
+    "killbash",
+    "killshell",
+    "listmcpresourcestool",
+    "multiedit",
+    "notebookedit",
+    "notebookread",
+    "readmcpresourcestool",
+    "slashcommand",
+    "task",
+    "todoread",
+    "todowrite",
+    "webfetch",
+    "websearch",
+];
+
+pub fn is_claude_code_tool(tool: &str) -> bool {
+    CLAUDE_CODE_TOOLS.contains(&tool.to_ascii_lowercase().as_str())
+}
+
+pub fn tool_is_known(tool: &str) -> bool {
+    tool_exists(tool) || is_claude_code_tool(tool)
+}
+
+pub fn tool_exists(tool: &str) -> bool {
+    let name = crate::mcp::allow_name(tool);
+    let Some(rest) = name.strip_prefix("mcp:") else {
+        return name.starts_with("mcp__") || KNOWN_TOOLS.contains(&&*name);
+    };
+    match rest.split_once(':') {
+        Some((server, name)) if server == "busfactory" || server == crate::mcp::WRITE_SERVER => {
+            crate::mcp_tools::provides(name)
+        }
+        _ => true,
+    }
+}
+
 /// 01 section 6.1.
 const HOOK_EVENTS: [&str; 11] = [
     "session_start",
@@ -230,7 +272,9 @@ pub fn validate_path(path: &Path, cx: &ValidateCx) -> Report {
             Err(e) => {
                 let field = match &e {
                     DefError::Missing(f) => *f,
-                    DefError::Field { field, .. } => field.as_str(),
+                    DefError::Field { field, .. } | DefError::UnknownTool { field, .. } => {
+                        field.as_str()
+                    }
                     DefError::Name(_) => "name",
                     _ => "frontmatter",
                 };

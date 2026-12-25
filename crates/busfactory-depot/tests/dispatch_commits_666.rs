@@ -19,7 +19,6 @@ fn alice() -> Principal {
 
 struct Fleet {
     _dir: tempfile::TempDir,
-    clock: Arc<FakeClock>,
     coordinator: Arc<Coordinator>,
 }
 
@@ -44,10 +43,9 @@ fn fleet(cpus: u64) -> Fleet {
             toolchains: Vec::new(),
         },
     );
-    let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
+    let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
     Fleet {
         _dir: dir,
-        clock,
         coordinator,
     }
 }
@@ -64,10 +62,6 @@ impl Fleet {
         }))
         .unwrap();
         self.coordinator.submit(&alice(), &request).unwrap().ticket_id
-    }
-
-    fn state(&self, passenger: TicketId) -> PassengerState {
-        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
     async fn commits_in_a_pass(&self) -> u64 {

@@ -30,28 +30,21 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, RoleServer};
 use serde_json::{json, Value};
 
+use busfactory_core::mcp_tools::{by_name, Confirmation, Cost};
+
 use crate::Server;
 
-/// The tools that change the disk or spend money, the ones the epic puts a human in front of.
-const GATED: [&str; 6] = [
-    "route_create",
-    "route_update",
-    "route_run",
-    "journey_resume",
-    "attached_route_run",
-    "driver_run",
-];
+fn gated(tool: &str) -> bool {
+    by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
+}
 
-/// The live-session tools that change the session (#274): the same question, with the session's
-/// short id to retype in place of a route name.
-const SESSION_GATED: [&str; 6] = [
-    "attached_journey_resume",
-    "attached_journey_cancel",
-    "session_send",
-    "session_command",
-    "session_cancel",
-    "session_permission",
-];
+fn session_gated(tool: &str) -> bool {
+    by_name(tool).is_some_and(|r| r.session_gate)
+}
+
+fn cost_capped(tool: &str) -> bool {
+    by_name(tool).is_some_and(|r| r.cost == Cost::Capped)
+}
 
 /// How much of a session id the form asks for, from its end.
 const SESSION_SHORT: usize = 8;
@@ -148,16 +141,14 @@ impl Server {
     /// form that cannot match.
     pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
         if !self.confirm.config.elicit
-            || !(GATED.contains(&tool)
-                || SESSION_GATED.contains(&tool)
-                || crate::cmd::changes(tool))
+            || !gated(tool)
         {
             return None;
         }
         let name = self.confirmation_target(tool, args)?;
         let name = name.as_str();
         let len = name.chars().count();
-        let session = SESSION_GATED.contains(&tool);
+        let session = session_gated(tool);
         let (title, description) = match session {
             true => (
                 "Session",
@@ -166,11 +157,13 @@ impl Server {
             false if crate::cmd::changes(tool) => {
                 ("Name", "Type the name shown above again to confirm.")
             }
-            false if tool == "driver_run" => (
-                "Driver name",
-                "Type the name of the driver again to confirm.",
+            false if tool == "driver_run" => {
+                ("Driver name", "Type the name of the driver again to confirm.")
+            }
+            false => (
+                "Route name",
+                "Type the name of the route again to confirm.",
             ),
-            false => ("Route name", "Type the name of the route again to confirm."),
         };
         let mut properties = json!({
             "name": {
@@ -186,7 +179,7 @@ impl Server {
             .confirm
             .config
             .run_cap_usd
-            .filter(|_| matches!(tool, "route_run" | "journey_resume" | "driver_run"));
+            .filter(|_| cost_capped(tool));
         if let Some(cap) = cap {
             properties["max_cost_usd"] = json!({
                 "type": "number",
@@ -238,7 +231,7 @@ impl Server {
     /// What the form asks the user to retype: the route's name, or the last eight characters
     /// (the random part) of the live session's id.
     fn confirmation_target(&self, tool: &str, args: &Value) -> Option<String> {
-        if SESSION_GATED.contains(&tool) {
+        if session_gated(tool) {
             let id = self.session.as_ref()?.target().ok()?;
             // The tail of a ulid is its random part; the head is a timestamp that sessions
             // started minutes apart share.
@@ -288,7 +281,7 @@ impl Server {
         let typed = content.and_then(|c| c.get("name")).and_then(Value::as_str);
         let want = self.confirmation_target(tool, args);
         if typed.is_none() || typed != want.as_deref() {
-            return Err(match SESSION_GATED.contains(&tool) {
+            return Err(match session_gated(tool) {
                 true => "the id typed in the confirmation is not the session's, so nothing was sent".into(),
                 false if crate::cmd::changes(tool) => "the name typed in the confirmation is not the one asked for, so nothing was started".into(),
                 false if tool == "driver_run" => "the name typed in the confirmation is not the driver's name, so nothing was started".into(),
@@ -299,7 +292,7 @@ impl Server {
             .confirm
             .config
             .run_cap_usd
-            .filter(|_| matches!(tool, "route_run" | "journey_resume" | "driver_run"))
+            .filter(|_| cost_capped(tool))
         {
             let cost = content
                 .and_then(|c| c.get("max_cost_usd"))
@@ -384,10 +377,8 @@ impl Server {
         addr: Option<SocketAddr>,
     ) -> Option<CallToolResponse> {
         let tool = request.name.as_ref();
-        let gated =
-            GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool);
         if !self.confirm.config.elicit
-            || !gated
+            || !gated(tool)
             || !self
                 .shared
                 .tools_for(self.who(client))

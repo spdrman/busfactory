@@ -189,6 +189,23 @@ fn a_file_the_passenger_made_in_src_is_gone_on_the_next_run_and_an_edited_one_is
 }
 
 #[test]
+fn an_edit_that_keeps_the_size_and_the_mtime_is_restored_697() {
+    let volume = Volume::new();
+    let files = tree(&[("a", "original"), ("b", "untouched")]);
+    volume.run(files.path(), "true");
+    let b_before = mtime(&volume.work().join("src/b"));
+    volume.run(
+        files.path(),
+        "cp -p a ref && echo changed > a && touch -r ref a && rm ref",
+    );
+    volume.run(files.path(), "true");
+    let src = volume.work().join("src");
+    assert_eq!(std::fs::read_to_string(src.join("a")).unwrap(), "original");
+    assert!(!src.join("ref").exists());
+    assert_eq!(mtime(&src.join("b")), b_before);
+}
+
+#[test]
 fn a_lost_manifest_rebuilds_src_and_keeps_target_697() {
     let volume = Volume::new();
     let files = tree(&[("a", "1")]);

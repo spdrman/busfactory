@@ -18,6 +18,8 @@ mod read;
 pub mod resources;
 mod run;
 mod session;
+#[cfg(test)]
+mod table_tests;
 mod tools_cap;
 mod write;
 
@@ -26,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use busfactory_core::mcp_tools::{by_name, LoopGuard, Needs, TABLE};
 use busfactory_core::persist::paths::Paths;
 use busfactory_core::{route, DriverName, Redactor};
 use rmcp::model::{
@@ -214,7 +217,9 @@ impl Caps {
 
     /// Some live-session tool is on, so the server needs a way into a session.
     pub fn session(&self) -> bool {
-        session::TOOLS.iter().any(|(_, flag, ..)| self.on(flag)) || self.attach || self.present || self.attach_run
+        TABLE
+            .iter()
+            .any(|r| matches!(r.needs, Needs::Session(cap) if self.on(cap)))
     }
 }
 
@@ -595,17 +600,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         // A stop from busfactory is in flight on this server's client: anything that would start more
         // work through busfactory is a loop (#322).
-        if matches!(
-            name,
-            "route_run"
-                | "journey_resume"
-                | "attached_route_run"
-                | "attached_journey_resume"
-                | "driver_run"
-                | "session_send"
-                | "session_command"
-                | "next_stop"
-        ) {
+        if by_name(name).is_some_and(|r| r.loop_guard == LoopGuard::Guarded) {
             let held = self
                 .in_flight
                 .lock()
@@ -909,13 +904,7 @@ pub fn serve_stdio(server: Server) -> Result<(), String> {
 }
 
 /// The tools a set of flags lists, in the epic's table order. A tool that is off is not listed.
-pub(crate) fn listing(
-    caps: &Caps,
-    session: bool,
-    depot: bool,
-    hosts: bool,
-    changeable: bool,
-) -> Vec<Tool> {
+pub(crate) fn every_tool() -> Vec<Tool> {
     let item = json!({
         "type": "object",
         "properties": {
@@ -954,30 +943,33 @@ pub(crate) fn listing(
     )];
     tools.extend(read::tools());
     tools.extend(cli_read::tools());
-    tools.extend(capability::tools(changeable));
-    if caps.write {
-        tools.extend(write::tools());
-    }
-    if caps.run {
-        tools.extend(run::tools());
-    }
-    if session {
-        tools.extend(session::tools(|cap| caps.on(cap)));
-        tools.extend(attach::tools(|cap| caps.on(cap)));
-    }
-    if depot {
-        tools.extend(depot::tools(caps.depot_control));
-        if hosts {
-            tools.push(hosts::tool());
-            if caps.depot_setup {
-                tools.extend(setup::tools());
-            }
-        }
-    }
-    tools.extend(cmd::tools(|cap| caps.on(cap)));
-    if caps.tools {
-        tools.extend(tools_cap::tools());
-    }
+    tools.extend(capability::tools());
+    tools.extend(write::tools());
+    tools.extend(run::tools());
+    tools.extend(session::tools());
+    tools.extend(attach::tools());
+    tools.extend(depot::tools());
+    tools.push(hosts::tool());
+    tools.extend(setup::tools());
+    tools.extend(cmd::tools());
+    tools.extend(tools_cap::tools());
+    tools
+}
+
+pub(crate) fn listing(
+    caps: &Caps,
+    session: bool,
+    depot: bool,
+    hosts: bool,
+    changeable: bool,
+) -> Vec<Tool> {
+    let mut tools = every_tool();
+    tools.retain(|t| {
+        by_name(&t.name).is_some_and(|r| {
+            r.needs
+                .listed(|cap| caps.on(cap), session, depot, hosts, changeable)
+        })
+    });
     tools
 }
 

@@ -330,7 +330,7 @@ fn printed(rig: &Rig, action: Action) -> (u8, String) {
     let _held = STDOUT.lock().unwrap_or_else(|e| e.into_inner());
     let (fake, config) = client(rig);
     let file = tempfile::NamedTempFile::new().unwrap();
-    let saved = rustix::io::dup(unsafe { rustix::stdio::stdout() }).unwrap();
+    let saved = rustix::io::dup(rustix::stdio::stdout()).unwrap();
     rustix::stdio::dup2_stdout(&file).unwrap();
     let code = tokio::runtime::Builder::new_current_thread()
         .enable_all()

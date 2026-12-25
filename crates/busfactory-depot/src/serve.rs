@@ -36,6 +36,7 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
             Arc::new(backend),
             Arc::new(SystemClock),
         )?;
+        coordinator.refuse_another_coordinator().await?;
         if let Some(janitor) = crate::cleanup_docker::janitor(&coordinator.config())? {
             coordinator.set_janitor(janitor);
         }

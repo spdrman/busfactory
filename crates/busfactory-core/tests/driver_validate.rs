@@ -74,12 +74,17 @@ fn a_clean_definition_has_no_findings() {
 }
 
 #[test]
-fn unknown_tools_in_either_list_are_warnings_and_mcp_patterns_pass() {
+fn unknown_tools_in_either_list_are_errors_and_mcp_patterns_of_other_servers_pass() {
     let dir = tree("unknown_tools");
-    let file = write(
+    write(
         &dir,
         "a.md",
-        "---\nname: a\ndescription: d\ntools: [read, teleport]\ndisallowed_tools: [bogus, mcp:x:*]\n---\n",
+        "---\nname: a\ndescription: d\ntools: [read, teleport, 'mcp:x:*']\n---\n",
+    );
+    write(
+        &dir,
+        "b.md",
+        "---\nname: b\ndescription: d\ndisallowed_tools: [bogus]\n---\n",
     );
     let accounts = accounts();
     let cx = ValidateCx {
@@ -87,18 +92,15 @@ fn unknown_tools_in_either_list_are_warnings_and_mcp_patterns_pass() {
         model_resolves: &|_| true,
         project_dir: &dir,
     };
-    let r = validate_path(&file, &cx);
-    assert!(r.ok && r.errors.is_empty(), "{r:?}");
+    let r = validate_path(&dir, &cx);
+    assert!(!r.ok && r.warnings.is_empty(), "{r:?}");
     assert_eq!(
-        fields(&r.warnings),
+        fields(&r.errors),
         [
-            (
-                "tools",
-                "`tools` lists `teleport`, which busfactory has no tool for, so it is ignored"
-            ),
+            ("tools", "field `tools`: `teleport` is not a tool busfactory has"),
             (
                 "disallowed_tools",
-                "`disallowed_tools` lists `bogus`, which busfactory has no tool for, so it is ignored"
+                "field `disallowed_tools`: `bogus` is not a tool busfactory has"
             )
         ]
     );
@@ -142,10 +144,7 @@ fn checkpoints_only_on_instructors_and_navigator_only_on_navigators() {
         fields(&r.errors),
         [
             ("checkpoints", "checkpoints are only for instructor drivers"),
-            (
-                "navigator",
-                "navigator settings are only for navigator drivers"
-            )
+            ("navigator", "navigator settings are only for navigator drivers")
         ]
     );
     let r = check(

@@ -18,7 +18,7 @@ fn alice() -> Principal {
 }
 
 struct Fleet {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
@@ -46,7 +46,7 @@ fn fleet() -> Fleet {
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
     Fleet {
-        dir,
+        _dir: dir,
         backend,
         coordinator,
     }

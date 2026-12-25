@@ -250,7 +250,7 @@ fn the_manual_trip_ceiling_is_fifty() {
 }
 
 impl Fleet {
-    async fn run_past_its_execution_timeout(&self, passenger: TicketId) {
+    async fn run_past_its_execution_timeout(&self, _job: TicketId) {
         self.tick().await;
         self.tick().await;
         self.wait_out(601_000).await;

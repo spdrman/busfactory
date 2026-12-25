@@ -19,6 +19,7 @@ pub mod instructor;
 pub mod live_tools;
 pub mod mcp;
 pub mod mcp_caps;
+pub mod mcp_tools;
 pub mod mem;
 pub mod msg;
 pub mod navigator;

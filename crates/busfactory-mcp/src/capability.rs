@@ -27,14 +27,11 @@ const TOOLS: [(&str, bool, &str); 3] = [
     ("capability_deny", true, "Switch off a capability you switched on for yourself. Refused while the user has locked the session."),
 ];
 
-/// The capability tools. `changeable` is whether this client may change capabilities at all: a
-/// live session has accepted it.
-pub(crate) fn tools(changeable: bool) -> Vec<Tool> {
+pub(crate) fn tools() -> Vec<Tool> {
     let object = |props: Value, required: Vec<&str>| json!({ "$schema": DRAFT_2020_12, "type": "object", "properties": props, "required": required, "additionalProperties": false });
     let names = json!({ "type": "array", "items": { "type": "string" } });
     TOOLS
         .iter()
-        .filter(|(_, change, _)| changeable || !change)
         .map(|(name, change, about)| {
             let input = if *change { object(json!({ "capability": { "type": "string", "enum": ALL.as_slice() } }), vec!["capability"]) } else { object(json!({}), vec![]) };
             let output = if *change {

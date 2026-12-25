@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use smol_str::SmolStr;
 use yaml_rust2::{Yaml, YamlLoader};
 
-use super::validate::KNOWN_TOOLS;
+use super::validate::{tool_is_known, KNOWN_TOOLS};
 use super::{
     CheckpointSpec, DefSource, DoneSpec, DriverDef, Effort, HookKind, HookSet, HookSpec, ModelRef,
     NavigatorSpec, PermissionMode, Role, ToolPattern, ToolPolicy,
@@ -31,6 +31,8 @@ pub enum DefError {
     Missing(&'static str),
     #[error("field `{field}`: expected {want}")]
     Field { field: String, want: &'static str },
+    #[error("field `{field}`: `{tool}` is not a tool busfactory has")]
+    UnknownTool { field: String, tool: String },
     #[error(transparent)]
     Name(#[from] InvalidDriverName),
     #[error("--agents: {0}")]
@@ -128,8 +130,6 @@ pub(crate) fn from_fields(
         None => Vec::new(),
     };
 
-    // A name with no counterpart (`TodoWrite`, `NotebookEdit`, `WebSearch`) does nothing: say so
-    // here, where both `driver validate` and a shift's startup read the warnings.
     for (field, list) in [
         ("tools", allow.as_deref().unwrap_or_default()),
         ("disallowed_tools", &deny[..]),
@@ -668,6 +668,12 @@ fn patterns(field: &'static str, v: Value) -> Result<Vec<ToolPattern>, DefError>
                     other => other.to_owned(),
                 }
             };
+            if !tool_is_known(&tool) {
+                return Err(DefError::UnknownTool {
+                    field: field.into(),
+                    tool,
+                });
+            }
             Ok(ToolPattern {
                 tool: tool.into(),
                 spec: spec.map(SmolStr::from),

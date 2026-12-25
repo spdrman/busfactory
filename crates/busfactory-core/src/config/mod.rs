@@ -641,6 +641,16 @@ impl Config {
                 );
             }
         }
+        for text in &self.tools.allow {
+            if let Ok(p) = text.parse::<crate::driver::ToolPattern>() {
+                if !crate::driver::validate::tool_is_known(&p.tool) {
+                    bad(
+                        "tools.allow",
+                        format!("{text:.60}: `{}` is not a tool busfactory has", p.tool),
+                    );
+                }
+            }
+        }
         for (i, s) in self.timetables.iter().enumerate() {
             for (field, why) in s.problems() {
                 bad(&format!("timetable.{i}.{field}"), why);

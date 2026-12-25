@@ -21,6 +21,8 @@ use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
 
+use busfactory_core::mcp_tools::{by_name, Confirmation};
+
 use crate::limits::WRITES_PER_MINUTE;
 use crate::{arguments, schema, Server, DRAFT_2020_12};
 
@@ -47,11 +49,11 @@ enum Kind {
 /// One command: its tool, its capability, what follows `busfactory`, its arguments (name, kind,
 /// required) and whether it changes anything.
 pub(crate) struct Cmd {
-    tool: &'static str,
+    pub(crate) tool: &'static str,
     pub(crate) cap: &'static str,
     argv: &'static [&'static str],
     args: &'static [(&'static str, Kind, bool)],
-    writes: bool,
+    pub(crate) writes: bool,
     /// Whether it deletes, prunes or overwrites, or runs with a force or apply flag.
     destructive: bool,
     about: &'static str,
@@ -125,12 +127,12 @@ pub(crate) fn is_tool(tool: &str) -> bool {
 
 /// Whether `tool` is one of these and changes something, so it asks first.
 pub(crate) fn changes(tool: &str) -> bool {
-    find(tool).is_some_and(|c| c.writes)
+    find(tool).is_some()
+        && by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
 }
 
-/// The tools whose capability `on` says is on.
-pub(crate) fn tools(on: impl Fn(&str) -> bool) -> impl Iterator<Item = Tool> {
-    CMDS.iter().filter(move |c| on(c.cap)).map(|c| {
+pub(crate) fn tools() -> impl Iterator<Item = Tool> {
+    CMDS.iter().map(|c| {
         let strings = json!({ "type": "array", "items": { "type": "string" } });
         let props: Map<String, Value> = c
             .args

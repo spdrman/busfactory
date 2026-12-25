@@ -1,4 +1,5 @@
 #[path = "common/docker_api.rs"]
+#[allow(dead_code)]
 mod docker_api;
 #[path = "common/runner_rig.rs"]
 mod rig;

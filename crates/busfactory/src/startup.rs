@@ -792,9 +792,16 @@ impl Step for EnterLoop {
         let i_know = std::env::var("BUSFACTORY_I_KNOW").ok();
         let bypass = bypass_allowed(def.permission_mode, i_know.as_deref())?;
         let pattern = |flag: &str, text: &str| {
-            text.parse::<ToolPattern>().map_err(|()| {
+            let parsed = text.parse::<ToolPattern>().map_err(|()| {
                 BusfactoryError::Usage(format!("{flag} {text}: want tool or tool(specifier)"))
-            })
+            })?;
+            match busfactory_core::driver::validate::tool_is_known(&parsed.tool) {
+                true => Ok(parsed),
+                false => Err(BusfactoryError::Usage(format!(
+                    "{flag} {text}: `{}` is not a tool busfactory has",
+                    parsed.tool
+                ))),
+            }
         };
         for text in &ctx.global.deny {
             def.tools.deny.push(pattern("--deny", text)?);

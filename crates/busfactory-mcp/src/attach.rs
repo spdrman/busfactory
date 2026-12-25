@@ -15,19 +15,19 @@ use serde_json::{json, Value};
 use crate::limits::SESSION_TEXT_MAX;
 use crate::{arguments, schema, text, Server, DRAFT_2020_12};
 
-/// Name, the `--allow` value that lists it, and what it says it does.
-const TOOLS: [(&str, &str, &str); 11] = [
-    ("busfactory_attach", "attach", "Ask to attach this driver session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached. capacity (default 1) is how many stops you can hold at once, for instance as sub-drivers; the user's config caps it."),
-    ("next_stop", "attach", "Ask for the next stop busfactory queued for this session. The stop arrives as data; carry it out in your own context and answer with stop_result. You may decline."),
-    ("stop_result", "attach", "Answer the stop you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
-    ("stop_ack", "attach", "Tell busfactory you have begun the stop you pulled with next_stop. Once per stop. If the user cancelled the stop the answer says interrupt: stop work on it and do not send a result."),
-    ("stop_tool_call", "attach", "Report one tool call you made for the stop you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the stop the answer says interrupt: stop work on it."),
-    ("attached_route_run", "attach-run", "Start a route whose stops all run on this attached session, in the live busfactory session, with no provider account. busfactory queues the stops and you pull them with next_stop, in plan order, and answer each with stop_result. It asks the user to confirm first, and needs the session to have been started with --control-attach and this session accepted. Poll with attached_journey_status."),
-    ("attached_journey_status", "attach-run", "Where an attached route run stands: each stop's state, the stop you hold now, and the pool of attached sessions. Without run, every run of the live session. Read-only."),
-    ("attached_journey_cancel", "attach-run", "Cancel an attached route run: the stops not started are dropped and a stop you hold is interrupted (you see it on your next stop_ack, stop_tool_call or next_stop). Cancel is final: a cancelled run cannot be resumed."),
-    ("attached_journey_resume", "attach-run", "Carry on an attached route run whose busfactory session went down, from its journal (journey_id is the journal id the status answer shows), with the stops it already finished left alone. Only a run whose session went down continues: a completed, failed or cancelled run is refused. reconcile says, for each stop that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
-    ("session_present", "present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
-    ("route_show_in_session", "present", "Show a route on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over stops, drivers, models and runtimes. With run (a scheduled journey's id from execution_status) it adds each stop's state. With pin true the diagram stays on the main screen through Esc and follows the journey, until the user types /route unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
+/// Name and what it says it does.
+const TOOLS: [(&str, &str); 11] = [
+    ("busfactory_attach", "Ask to attach this driver session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached. capacity (default 1) is how many stops you can hold at once, for instance as sub-drivers; the user's config caps it."),
+    ("next_stop", "Ask for the next stop busfactory queued for this session. The stop arrives as data; carry it out in your own context and answer with stop_result. You may decline."),
+    ("stop_result", "Answer the stop you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
+    ("stop_ack", "Tell busfactory you have begun the stop you pulled with next_stop. Once per stop. If the user cancelled the stop the answer says interrupt: stop work on it and do not send a result."),
+    ("stop_tool_call", "Report one tool call you made for the stop you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the stop the answer says interrupt: stop work on it."),
+    ("attached_route_run", "Start a route whose stops all run on this attached session, in the live busfactory session, with no provider account. busfactory queues the stops and you pull them with next_stop, in plan order, and answer each with stop_result. It asks the user to confirm first, and needs the session to have been started with --control-attach and this session accepted. Poll with attached_journey_status."),
+    ("attached_journey_status", "Where an attached route run stands: each stop's state, the stop you hold now, and the pool of attached sessions. Without run, every run of the live session. Read-only."),
+    ("attached_journey_cancel", "Cancel an attached route run: the stops not started are dropped and a stop you hold is interrupted (you see it on your next stop_ack, stop_tool_call or next_stop). Cancel is final: a cancelled run cannot be resumed."),
+    ("attached_journey_resume", "Carry on an attached route run whose busfactory session went down, from its journal (journey_id is the journal id the status answer shows), with the stops it already finished left alone. Only a run whose session went down continues: a completed, failed or cancelled run is refused. reconcile says, for each stop that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
+    ("session_present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
+    ("route_show_in_session", "Show a route on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over stops, drivers, models and runtimes. With run (a scheduled run's id from execution_status) it adds each stop's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /route unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
 ];
 
 const USAGE_KEYS: [&str; 3] = ["input_tokens", "output_tokens", "model"];
@@ -104,11 +104,10 @@ fn input_schema(tool: &str) -> Value {
     })
 }
 
-pub(crate) fn tools(on: impl Fn(&str) -> bool) -> Vec<Tool> {
+pub(crate) fn tools() -> Vec<Tool> {
     TOOLS
         .iter()
-        .filter(|(_, flag, _)| on(flag))
-        .map(|(name, _, about)| {
+        .map(|(name, about)| {
             let status = *name == "attached_journey_status";
             let reads = *name == "next_stop" || status;
             Tool::new(*name, *about, schema(input_schema(name)))
