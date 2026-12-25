@@ -186,6 +186,7 @@ fn fleet(argv: &[&str]) -> DepotView {
             reapable: Vec::new(),
             limits: None,
             io_top: Default::default(),
+            drive_life: Default::default(),
         },
         observed_at_ms: T0,
     }
