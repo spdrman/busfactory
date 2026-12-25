@@ -15,13 +15,13 @@ Causl, the shared state underneath both, keeps its own words (see [Words that ke
 | Word | What it is | Where you meet it |
 |---|---|---|
 | Depot | The whole distributed-execution part of BusFactory: the service, the client, the queue, the fleet, dispatch and the storage | `busfactory depot <action>`, `/depot`, `docs/depot/`, `DEPOT_CONFIG`, `depot_*` MCP tools |
-| Depot Coordinator | The server process that owns the state and talks to the Swarm | `busfactory depot serve`, `reload`, `restart` |
+| Depot Coordinator | The server process that owns the state and talks to the Swarm | `busfactory depot serve`, `busfactory depot reload`, `busfactory depot restart` |
 | Depot Client | The authenticated side you type into | `busfactory depot ...`, the `depot-protocol: 3` HTTP header |
 | Fleet | The managed compute capacity, all the Buses together | `[fleet]` in the config, `/v1/buses`, fleet metrics |
 | Bus | One compute machine in the fleet, an eligible Swarm node. It can run several Trips at once, as long as the seats allow | `busfactory depot buses`, `[buses.<name>]`, `depot_buses` |
 | Control Station | The machine that hosts the control side. It can be kept out of placement | `busfactory depot bus role <bus> control` |
 | Passenger | One logical unit of work: a command, an image, limits and what to bring back. It can have several Trips | `busfactory depot passengers`, `depot_passengers`, `/v1/passengers` |
-| Passenger Manifest | The full description of a Passenger: command, image, limits, environment, project, luggage, expected parcels | the body of `depot submit`, the submit tool's input |
+| Passenger Manifest | The full description of a Passenger: command, image, limits, environment, project, luggage, expected parcels | the body of `busfactory depot submit`, the submit tool's input |
 | Passenger Class | The grouping the tuning and the history use | `busfactory depot tune` |
 | Ticket | The durable handle of one Passenger. It is not a credential | `ticket_id`, `busfactory depot status <ticket>` |
 | Trip | One attempt to run a Passenger. A retry is a new Trip with its own id | `trip_id`, `busfactory depot retry <ticket>` |
@@ -32,19 +32,19 @@ Causl, the shared state underneath both, keeps its own words (see [Words that ke
 | Capacity Profile | A named resource request, such as `build` or `unit-test` | `--profile`, the profiles in the depot config |
 | Luggage | The immutable packed copy of your tree that rides along with a Passenger | `luggage_id`, the packing done by `busfactory depot submit` |
 | Parcel | A file a Trip hands back, with its digest | `busfactory depot parcels list|fetch <ticket>`, `--parcel`, `--require-parcel`, `required_parcels` |
-| Trip Report | What really happened: outcome, exit code, usage, errors | `depot status --json`, `depot_status` |
+| Trip Report | What really happened: outcome, exit code, usage, errors | `busfactory depot status --json`, `depot_status` |
 | Bus Guard | The small service on a Bus that holds back reserved room and reports host load | `busfactory depot guard update <bus>` |
 | Bus Probe | A look at the actual load of a host, as opposed to what is reserved | `busfactory depot probe --bus <id>`, `depot_probe_hosts` |
-| Dispatch Hold | Placement switched off on a Bus because of measured pressure | the buses view, `depot buses` |
+| Dispatch Hold | Placement switched off on a Bus because of measured pressure | the buses view, `busfactory depot buses` |
 | Retry Brake | The limit on automatic retries. A retry you ask for yourself is not braked | `busfactory depot retry`, the depot config |
 | Maintenance Yard | Where a Bus waits, kept in the roster but out of placement | `busfactory depot yard maintain <bus>` |
-| Bus Check-in, Check-out | Put a Bus in the roster, or take it out on purpose | `busfactory depot bus check-in <bus>`, `bus check-out <bus>` |
-| Switchboard | The rules that decide whether a shell command runs here or goes to the Depot | `[[tools.switchboard_rule]]`, `[tools].depot_local`, `[tools].depot_timeout_secs` |
+| Bus Check-in, Check-out | Put a Bus in the roster, or take it out on purpose | `busfactory depot bus check-in <bus>`, `busfactory depot bus check-out <bus>` |
+| Switchboard | The rules that decide whether a shell command runs here or goes to the Depot | `[[tools.depot_switchboard]]`, `[tools].depot_local`, `[tools].depot_timeout_secs` |
 | Depot Cache | The saved build caches, per cache key | `busfactory depot cache ...` |
-| Depot State | The journal, the stored files, backups and retention | `busfactory depot state move`, `backup-status`, `backup-drill` |
+| Depot State | The journal, the stored files, backups and retention | `busfactory depot state move`, `busfactory depot backup-status`, `busfactory depot backup-drill` |
 | Depot Audit | The durable trail of what the coordinator and the Buses did | `busfactory depot audit` |
-| Depot Inspection | The health check | `busfactory depot doctor` |
-| Depot Setup | Installing, joining and probing machines | `busfactory depot setup`, `busfactory depot join`, `depot_setup_plan`, `depot_setup_apply`, `depot_setup_verify` |
+| Depot Inspection | The health check | `busfactory doctor --depot` |
+| Depot Setup | Installing, joining and probing machines | `depot_setup_plan`, `depot_setup_apply`, `depot_setup_verify` |
 
 The states a Passenger moves through say exactly what is true, so I don't dress them up: `queued`, `pending_capacity`, `staging`, `submitted`, `starting`, `running`, `collecting`, `cancel_requested`, `cancelled`, `timed_out`, `unschedulable`, `outcome_unknown`, plus the terminal ones. A screen may say "waiting to board" for `queued`, but nothing is onboard before the Trip really starts. `outcome_unknown` is never read as success and is never retried by itself.
 
@@ -85,7 +85,7 @@ A day in the life: I run `ticket=$(busfactory depot submit --profile build -- ca
 | Connection | A line from one Stop to another, plain or conditional | the `connection` key in a route file |
 | Route Plan | The checked, compiled form of a Route, deterministic and hashed | `busfactory route plan`, `route_plan` |
 | Route Scheduler | Decides which Stops may start now: dependencies, approvals, how many at once | inside the engine, shown in the journey view |
-| Journey | One run of a Route from start to end | `journey_id`, `busfactory journey resume`, `journey_resume` |
+| Journey | One run of a Route from start to end | `journey_id`, `busfactory route resume`, `journey_resume` |
 | Stop Attempt | One try at one Stop. A retry never overwrites an earlier one | the journey timeline |
 | Leg | Optional word for walking one Connection during a Journey. Not a second kind of edge | prose only |
 | Gate | A condition or a permission a Journey has to pass | `gate` entries in a route file |
