@@ -101,10 +101,13 @@ Build the binary (Docker is all it needs) and install it on the manager:
 
 ```sh
 tools/depot-build.sh ./dist
-sudo install -m 755 dist/busfactory /usr/local/bin/busfactory
+sudo install -m 755 dist/busfactory /usr/local/bin/.busfactory.new
+sudo mv -f /usr/local/bin/.busfactory.new /usr/local/bin/busfactory
 sudo useradd --system --create-home --home-dir /var/lib/depot --groups docker depot
 sudo chmod 700 /var/lib/depot
 ```
+
+The binary goes in under a temporary name and is renamed over the old one, never copied over it, so a process that is running the old file keeps running it. On a Mac, check the staged file with `codesign --verify <staged file>` before the rename, and if that fails sign it with `codesign --force --sign - <staged file>`: a program whose signature does not verify is killed at start, usually with exit 137 and no message, and it cannot say so itself. `busfactory doctor` has a `signature` check for the program it runs from, and `codesign --verify <path>` tells the same for one that no longer starts.
 
 Membership of the `docker` group is as good as root on that host, so use the account for nothing else.
 
