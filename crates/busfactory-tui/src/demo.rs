@@ -343,7 +343,7 @@ fn lead_of(jsonl: &str) -> Option<ShiftId> {
     jsonl.lines().find_map(|l| {
         let v: serde_json::Value = serde_json::from_str(l).ok()?;
         (v["msg"] == "ShiftStarted" && v["parent"].is_null())
-            .then(|| v["run"].as_str()?.parse().ok())?
+            .then(|| v["shift"].as_str()?.parse().ok())?
     })
 }
 

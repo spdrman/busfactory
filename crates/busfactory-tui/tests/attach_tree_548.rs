@@ -97,7 +97,7 @@ fn j548_the_status_answer_and_the_keyboard_show_a_lane_with_three_sub_drivers() 
     assert!(shown.contains("scan") && shown.contains("lint") && shown.contains("types"), "{shown}");
 
     let pulled = call(&mut r, Ask::NextStop).unwrap();
-    assert_eq!(pulled["stop"]["run"], "run-01A");
+    assert_eq!(pulled["stop"]["journey"], "run-01A");
     assert_eq!(pulled["stop"]["driver"], "scan");
     assert_eq!(pulled["status"][0]["lanes"][0]["sub_drivers"].as_array().unwrap().len(), 3);
 }

@@ -125,7 +125,7 @@ Everything below is typed in the prompt line of the dashboard. `/` and then `Tab
 | Command | Arguments | What it does | Asks first |
 |---|---|---|---|
 | `/fork` | `<task>` | fork the lead with a new task | no |
-| `/assign` | `<driver> <assignment>` | start a background run of a driver | no |
+| `/assign` | `<driver> <assignment>` | start a background shift of a driver | no |
 | `/compact` |  | compact the lead's context | no |
 | `/clear` |  | clear the session log (asks first) | yes, before it clears |
 | `/transfer` |  | write a transfer | no |
@@ -145,10 +145,10 @@ Everything below is typed in the prompt line of the dashboard. `/` and then `Tab
 | `/cost` | `[@target]` | the session's cost per run, or one target's status | no |
 | `/log` | `[@target]` | open the run's transcript | no |
 | `/cancel` | `[@target]` | cancel the shift (asks first on the lead) | on the lead, yes |
-| `/retry` | `[@target]` | retry a failed or partial run | no |
-| `/message` | `@target <text>` | send a message to a run | no |
-| `/resume` | `[@target] [text]` | resume a finished run with a message | no |
-| `/background` | `[@target]` | move the run's wait to the background | no |
+| `/retry` | `[@target]` | retry a failed or partial shift | no |
+| `/message` | `@target <text>` | send a message to a shift | no |
+| `/resume` | `[@target] [text]` | resume a finished shift with a message | no |
+| `/background` | `[@target]` | move the shift's wait to the background | no |
 | `/login` | `[provider]` | add an account: pick a provider, name it, type the key | no |
 | `/logout` | `<account>` | remove an account and its key (asks first) | yes, before it removes the key |
 | `/quit` |  | quit | no |

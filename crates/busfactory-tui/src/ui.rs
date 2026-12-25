@@ -500,7 +500,7 @@ fn tip_lines(id: HitId, v: &Views) -> Option<Vec<String>> {
                 format!("{}  {}", word(line, "time"), word(line, "actor")),
                 word(line, "text"),
             ];
-            out.extend(of_shift(&word(line, "run")));
+            out.extend(of_shift(&word(line, "shift")));
             Some(out)
         }
         HitId::Status(Segment::Logbook) => {

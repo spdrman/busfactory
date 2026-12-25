@@ -570,7 +570,7 @@ fn session_log(store: &Store, t: &mut Tracker) -> Value {
                     "verdict",
                     get(&r, "verdict").cloned().unwrap_or(Value::Null),
                 ),
-                ("run", get(&r, "run").cloned().unwrap_or(Value::Null)),
+                ("shift", get(&r, "shift").cloned().unwrap_or(Value::Null)),
             ]);
             // A row a client of `busfactory mcp` caused (#274) carries its badge; the rest keep their shape.
             Some(match get(&r, "via") {
@@ -632,7 +632,7 @@ fn menu(t: &mut Tracker) -> Value {
     else {
         return Value::Null;
     };
-    let id = get(&m, "run").and_then(as_str).unwrap_or("").to_owned();
+    let id = get(&m, "shift").and_then(as_str).unwrap_or("").to_owned();
     let st = status(t, &id);
     let name = t
         .get_key(&shift_key(&id, "meta"))

@@ -434,7 +434,7 @@ pub fn status<G: Graph>(
         .iter()
         .map(|p| {
             let f = |k: &str| get(p, k).and_then(as_str).unwrap_or("").to_owned();
-            json!({"id": f("id"), "run": f("run"), "driver": f("driver"), "tool": f("tool"), "summary": text_of(app, get(p, "summary"))})
+            json!({"id": f("id"), "run": f("shift"), "driver": f("driver"), "tool": f("tool"), "summary": text_of(app, get(p, "summary"))})
         })
         .collect();
     json!({

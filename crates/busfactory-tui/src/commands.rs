@@ -449,7 +449,7 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "drivers",
         args: "",
-        help: "the agents screen",
+        help: "the drivers screen",
         asks: "",
         label: "drivers screen",
         hint: "A",
@@ -656,7 +656,7 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "open",
         args: "",
-        help: "open the run's transcript",
+        help: "open the shift's transcript",
         asks: "",
         label: "Open transcript",
         hint: "",
@@ -733,7 +733,7 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "status",
         args: "[@target]",
-        help: "a run's numbers, or a seat's (@instructor, @navigator)",
+        help: "a shift's numbers, or a seat's (@instructor, @navigator)",
         asks: "",
         label: "Status",
         hint: "",
@@ -764,7 +764,7 @@ pub const REGISTRY: &[Spec] = &[
     Spec {
         name: "log",
         args: "[@target]",
-        help: "open the run's transcript",
+        help: "open the shift's transcript",
         asks: "",
         label: "",
         hint: "",

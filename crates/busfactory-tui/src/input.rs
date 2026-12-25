@@ -134,7 +134,7 @@ impl Context {
             .read_key(LOG_LINES)
             .map_or(&[][..], as_list)
             .iter()
-            .map(|l| shift_of(l, "run"))
+            .map(|l| shift_of(l, "shift"))
             .collect();
         let menu = g
             .read_key(MENU_VIEW)
