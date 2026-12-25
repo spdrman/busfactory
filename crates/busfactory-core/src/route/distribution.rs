@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::{json, Value};
 
 /// The stop graph of a plan: keys in plan order, the stops each one hands over to (sequence and
-/// connection connections, never a loop or retry back connection), and how many earlier stops each one waits for.
+/// route connections, never a loop or retry back connection), and how many earlier stops each one waits for.
 pub(super) fn shape(plan: &Value) -> (Vec<&str>, Vec<Vec<usize>>, Vec<usize>) {
     let keys: Vec<&str> = plan["stops"]
         .as_array()

@@ -168,7 +168,7 @@ pub fn preview(t: &DriverTransfer) -> Value {
         Runtime::ClaudeCli => "Anthropic, through the Claude Code CLI under your own sign-in and plan",
         Runtime::CodexCli => "OpenAI, through the Codex CLI under your own sign-in and plan",
         Runtime::GeminiCli => "Google, through the Gemini CLI under your own sign-in and plan",
-        Runtime::OpenRouter => "OpenRouter and the model provider it connections to, billed to your OpenRouter key as separate credits, not to any subscription",
+        Runtime::OpenRouter => "OpenRouter and the model provider it connects to, billed to your OpenRouter key as separate credits, not to any subscription",
         Runtime::Attached => "the driver session attached to this one, under its own permissions",
         Runtime::Busfactory => "busfactory's own journey loop, under the provider and account named here",
     };

@@ -629,7 +629,7 @@ pub enum RunsQuery {
     All,
     /// One shift's graph and timeline, or with `node` the inspector of one driver, tool use or
     /// attempt.
-    Inspect { shift: String, node: Option<String> },
+    Inspect { run: String, node: Option<String> },
     /// The offline replay of one shift.
     Replay(String),
     /// Two recorded runs side by side (#294).
