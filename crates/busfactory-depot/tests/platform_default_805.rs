@@ -336,3 +336,68 @@ fn an_image_without_a_partner_is_submitted_pinned_and_not_refused_805() {
     assert!(status.request.alternatives.is_empty());
     assert_eq!(status.request.image, "lonely");
 }
+
+#[test]
+fn naming_an_arch_with_a_paired_image_picks_the_partner_for_that_arch_805() {
+    let config = config();
+    for (flag, image) in [(Arch::Arm64, "rust-arm64"), (Arch::Amd64, "rust")] {
+        let request = config
+            .request(PassengerSpec {
+                image: Some("rust".into()),
+                platform: Some(Platform { arch: flag }),
+                ..spec()
+            })
+            .unwrap();
+        assert_eq!(request.image, image);
+        assert_eq!(request.platform.arch, flag);
+        assert!(request.alternatives.is_empty());
+        assert!(config.admit(&request).is_ok());
+    }
+}
+
+#[test]
+fn a_profile_that_names_an_arch_picks_the_partner_of_its_default_image_805() {
+    let config = config();
+    let request = config
+        .request(PassengerSpec {
+            profile: Some("pin-arm".into()),
+            ..spec()
+        })
+        .unwrap();
+    assert_eq!(request.image, "rust-arm64");
+    assert_eq!(request.platform.arch, Arch::Arm64);
+    assert!(config.admit(&request).is_ok());
+}
+
+#[test]
+fn an_alias_that_names_the_other_arch_stays_a_refusal_with_a_clear_sentence_805() {
+    let config = config();
+    let request = config
+        .request(PassengerSpec {
+            image: Some("rust-arm64".into()),
+            platform: Some(Platform { arch: Arch::Amd64 }),
+            ..spec()
+        })
+        .unwrap();
+    assert_eq!(request.image, "rust-arm64");
+    let said = config.admit(&request).unwrap_err().to_string();
+    assert!(
+        said.contains("rust-arm64") && said.contains("--platform"),
+        "{said}"
+    );
+}
+
+#[test]
+fn submit_with_an_image_and_the_other_arch_sends_the_partner_805() {
+    let status = submitted(&rig(), &["--image", "rust", "--platform", "arm64"]);
+    assert_eq!(status.request.image, "rust-arm64");
+    assert_eq!(status.request.platform.arch, Arch::Arm64);
+}
+
+#[test]
+fn submit_with_an_image_and_the_other_arch_sends_the_partner_without_the_clients_images_805() {
+    let mut rig = rig();
+    rig.config.images.clear();
+    let status = submitted(&rig, &["--image", "rust", "--platform", "arm64"]);
+    assert_eq!(status.request.image, "rust-arm64");
+}
