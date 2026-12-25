@@ -797,7 +797,7 @@ impl Step for EnterLoop {
             let parsed = text.parse::<ToolPattern>().map_err(|()| {
                 BusfactoryError::Usage(format!("{flag} {text}: want tool or tool(specifier)"))
             })?;
-            match busfactory_core::agent::validate::tool_exists(&parsed.tool) {
+            match busfactory_core::agent::validate::tool_is_known(&parsed.tool) {
                 true => Ok(parsed),
                 false => Err(BusfactoryError::Usage(format!(
                     "{flag} {text}: `{}` is not a tool busfactory has",

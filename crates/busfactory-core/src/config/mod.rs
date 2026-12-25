@@ -640,7 +640,7 @@ impl Config {
         }
         for text in &self.tools.allow {
             if let Ok(p) = text.parse::<crate::agent::ToolPattern>() {
-                if !crate::agent::validate::tool_exists(&p.tool) {
+                if !crate::agent::validate::tool_is_known(&p.tool) {
                     bad(
                         "tools.allow",
                         format!("{text:.60}: `{}` is not a tool busfactory has", p.tool),

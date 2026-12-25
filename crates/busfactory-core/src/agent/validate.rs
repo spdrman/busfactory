@@ -77,6 +77,35 @@ pub(super) const KNOWN_TOOLS: [&str; 25] = [
     "skill",
 ];
 
+pub const CLAUDE_CODE_TOOLS: [&str; 18] = [
+    "agent",
+    "askuserquestion",
+    "bashoutput",
+    "enterplanmode",
+    "exitplanmode",
+    "killbash",
+    "killshell",
+    "listmcpresourcestool",
+    "multiedit",
+    "notebookedit",
+    "notebookread",
+    "readmcpresourcestool",
+    "slashcommand",
+    "task",
+    "todoread",
+    "todowrite",
+    "webfetch",
+    "websearch",
+];
+
+pub fn is_claude_code_tool(tool: &str) -> bool {
+    CLAUDE_CODE_TOOLS.contains(&tool.to_ascii_lowercase().as_str())
+}
+
+pub fn tool_is_known(tool: &str) -> bool {
+    tool_exists(tool) || is_claude_code_tool(tool)
+}
+
 pub fn tool_exists(tool: &str) -> bool {
     let name = crate::mcp::allow_name(tool);
     let Some(rest) = name.strip_prefix("mcp:") else {

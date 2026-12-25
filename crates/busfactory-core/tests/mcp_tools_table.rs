@@ -1,4 +1,5 @@
 use busfactory_core::agent::def::{parse, DefError};
+use busfactory_core::agent::validate::{is_claude_code_tool, tool_is_known, CLAUDE_CODE_TOOLS};
 use busfactory_core::config::Config;
 use busfactory_core::mcp::asks_every_time;
 use busfactory_core::mcp_caps::ALL;
@@ -271,8 +272,28 @@ fn a_plain_name_nobody_provides_is_an_error_that_names_it() {
         assert!(err.to_string().contains("teleport"), "{err}");
         assert!(err.to_string().contains(field), "{err}");
     }
-    let err = tools_of(&agent("tools", "Read, TodoWrite")).unwrap_err();
-    assert!(err.to_string().contains("todowrite"), "{err}");
+}
+
+#[test]
+fn a_claude_code_name_loads_with_a_warning_in_both_lists_and_a_typo_does_not() {
+    for field in ["tools", "disallowed_tools"] {
+        let text = agent(field, "TodoWrite, NotebookEdit, WebSearch");
+        let source = DefSource {
+            path: None,
+            scope: Scope::Project,
+        };
+        let (_, warnings) = parse(&text, source).unwrap();
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert!(warnings[0].contains("todowrite"), "{warnings:?}");
+    }
+    for name in CLAUDE_CODE_TOOLS {
+        assert!(tool_is_known(name) && is_claude_code_tool(name), "{name}");
+        assert!(tools_of(&agent("tools", name)).is_ok(), "{name}");
+    }
+    assert!(is_claude_code_tool("TodoWrite"));
+    assert!(!is_claude_code_tool("teleport"));
+    assert!(!tool_is_known("teleport"));
+    assert!(tool_is_known("web_fetch") && tool_is_known("mcp:other:x"));
 }
 
 #[test]
@@ -325,6 +346,7 @@ fn config_allow_lists_name_a_tool_nobody_provides() {
         "mcp:other:thing".into(),
         "mcp:busfactory:workflow_run".into(),
         "teleport".into(),
+        "TodoWrite".into(),
         "mcp:busfactory:nope".into(),
     ];
     let problems = config.problems();

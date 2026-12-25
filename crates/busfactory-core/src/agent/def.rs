@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use smol_str::SmolStr;
 use yaml_rust2::{Yaml, YamlLoader};
 
-use super::validate::tool_exists;
+use super::validate::{tool_is_known, KNOWN_TOOLS};
 use super::{
     AgentDef, CheckpointSpec, DefSource, DoneSpec, Effort, HookKind, HookSet, HookSpec, ModelRef,
     PermissionMode, Role, RouterSpec, ToolPattern, ToolPolicy,
@@ -128,6 +128,20 @@ pub(crate) fn from_fields(
         }
         None => Vec::new(),
     };
+
+    for (field, list) in [
+        ("tools", allow.as_deref().unwrap_or_default()),
+        ("disallowed_tools", &deny[..]),
+    ] {
+        for p in list {
+            if !KNOWN_TOOLS.contains(&p.tool.as_str()) && !p.tool.starts_with("mcp") {
+                warnings.push(format!(
+                    "`{field}` lists `{}`, which busfactory has no tool for, so it is ignored",
+                    p.tool
+                ));
+            }
+        }
+    }
 
     let model = match string(&mut m, "model")? {
         None => ModelRef::Inherit,
@@ -653,7 +667,7 @@ fn patterns(field: &'static str, v: Value) -> Result<Vec<ToolPattern>, DefError>
                     other => other.to_owned(),
                 }
             };
-            if !tool_exists(&tool) {
+            if !tool_is_known(&tool) {
                 return Err(DefError::UnknownTool {
                     field: field.into(),
                     tool,
