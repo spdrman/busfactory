@@ -722,7 +722,7 @@ mod tests {
     #[test]
     fn keys_prompt_and_state_file_are_settled() {
         let mut cfg = Config::default();
-        cfg.keys.insert("stop_run".into(), "X".into());
+        cfg.keys.insert("stop_shift".into(), "X".into());
         cfg.keys.insert("nonsense".into(), "z".into());
         let env = Env {
             home: Some("/home/me".into()),

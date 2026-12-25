@@ -46,7 +46,7 @@ pub const WIDGETS: [(&str, &str); 21] = [
     ("models", crate::views::MODELS),
     ("providers", crate::views::PROVIDERS),
     ("transcript", crate::views::TRANSCRIPT),
-    ("run_status", crate::views::RUN_STATUS),
+    ("shift_status", crate::views::RUN_STATUS),
     ("cost", crate::views::COST),
     ("routes", crate::views::ROUTES_VIEW),
 ];
@@ -717,7 +717,7 @@ pub fn register<G: Graph>(g: &mut G, store: Store) -> Vec<NodeKey> {
             "models" => Box::new(crate::views::models),
             "providers" => Box::new(crate::views::providers),
             "transcript" => Box::new(move |t| crate::views::transcript(&st, t)),
-            "run_status" => Box::new(crate::views::run_status),
+            "shift_status" => Box::new(crate::views::run_status),
             "cost" => Box::new(crate::views::cost),
             "routes" => Box::new(move |t| crate::views::routes(&st, t)),
             _ => Box::new(move |t| status_bar(&st, t)),

@@ -26,9 +26,9 @@ actions! {
     MoveDown "move_down" "down / scroll";
     CardPrev "card_prev" "previous card";
     CardNext "card_next" "next card";
-    StopRun "stop_run" "stop or dismiss shift";
-    RetryRun "retry_run" "retry failed shift";
-    MessageRun "message_run" "message the run";
+    StopRun "stop_shift" "stop or dismiss shift";
+    RetryRun "retry_shift" "retry failed shift";
+    MessageRun "message_shift" "message the shift";
     OpenMenu "open_menu" "context menu";
     ShowTooltip "show_tooltip" "show tooltip";
     PickMenuItem "pick_menu_item" "pick menu item";
@@ -50,7 +50,7 @@ actions! {
     TimeForward "time_forward" "step time forward";
     OpenDrivers "open_drivers" "drivers screen";
     OpenAccounts "open_accounts" "accounts screen";
-    OpenRunStatus "open_run_status" "run status";
+    OpenRunStatus "open_shift_status" "shift status";
     OpenCost "open_cost" "session cost";
     OpenTelemetry "open_telemetry" "net-new telemetry";
     OpenHelp "open_help" "this help";
@@ -60,7 +60,7 @@ actions! {
     ClearPrompt "clear_prompt" "clear the prompt";
     NextTool "next_tool" "next tool call";
     PrevTool "prev_tool" "previous tool call";
-    CompactRun "compact_run" "compact the run";
+    CompactRun "compact_shift" "compact the shift";
 }
 
 impl Action {
@@ -746,7 +746,7 @@ mod tests {
     #[test]
     fn the_spec_examples_rebind() {
         let cfg = BTreeMap::from([
-            ("stop_run".to_owned(), "X".to_owned()),
+            ("stop_shift".to_owned(), "X".to_owned()),
             ("open_palette".to_owned(), "ctrl+p".to_owned()),
         ]);
         let (m, w) = Keymap::load(&cfg, None);
@@ -789,7 +789,7 @@ mod tests {
         );
         assert!(
             w.iter()
-                .any(|s| s.contains("`x` is bound to both open_help and stop_run")),
+                .any(|s| s.contains("`x` is bound to both open_help and stop_shift")),
             "{w:?}"
         );
         assert_eq!(m.lookup(press("x"), Ctx::Cards), Some(OpenHelp));

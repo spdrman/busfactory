@@ -222,7 +222,7 @@ log_rows = 4
 tick_hz = 30
 
 [keys]                  # overrides; names are the actions in 05 section 4
-"stop_run" = "x"
+"stop_shift" = "x"
 "open_palette" = ":"
 ```
 
