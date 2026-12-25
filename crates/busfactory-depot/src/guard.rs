@@ -203,7 +203,7 @@ while [ "$n" -lt 60 ]; do
     Running*)
       if [ -z "$state" ] && [ "${task#*|}" = "$(docker service inspect --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' "$guard")" ]; then
         quiet=$((quiet+1))
-        if [ "$quiet" -ge 2 ]; then echo "the new guard of $guard is running"; exit 0; fi
+        if [ "$quiet" -ge 4 ]; then echo "the new guard of $guard is running"; exit 0; fi
       else
         quiet=0
       fi;;

@@ -250,7 +250,10 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
             tokio::time::sleep(delay).await;
         }
         let output = shell
-            .run(manager, &format!("docker service logs {proof} --tail 5 2>&1"))
+            .run(
+                manager,
+                &format!("if command -v timeout >/dev/null 2>&1; then timeout 10 docker service logs {proof} --tail 5 2>&1; else docker service logs {proof} --tail 5 >/tmp/{proof}.logs 2>&1 & p=$!; (sleep 10; kill $p 2>/dev/null) & k=$!; wait $p; kill $k 2>/dev/null; cat /tmp/{proof}.logs; rm -f /tmp/{proof}.logs; fi"),
+            )
             .await
             .unwrap_or_default();
         Err(run.fail(
