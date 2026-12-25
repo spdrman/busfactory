@@ -205,7 +205,7 @@ fn every_tool_schema_is_valid_2020_12_and_every_result_matches_its_output_schema
             // say "one of", so they get a draft; every other tool here takes nothing.
             let args = match name {
                 "route_validate" | "route_plan" => {
-                    json!({ "toml": "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n" })
+                    json!({ "toml": "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\n" })
                 }
                 _ => json!({}),
             };
@@ -287,8 +287,8 @@ fn the_list_scenario_matches_its_golden_transcript() {
         fs::write(
             dir.join("ship.toml"),
             "name = \"ship\"\ndescription = \"Plan, build, check\"\n\n\
-             [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-             [[stop]]\nagent = \"build\"\nprompt = \"Build it: {{prev.summary}}\"\n",
+             [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+             [[stop]]\ndriver = \"build\"\nprompt = \"Build it: {{prev.summary}}\"\n",
         )
         .unwrap();
         let mut c = client(home.path(), p, &[]);
@@ -310,12 +310,12 @@ fn the_read_scenarios_match_their_golden_transcripts() {
         (
             "validate-good",
             "route_validate",
-            json!({ "toml": "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n" }),
+            json!({ "toml": "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\n" }),
         ),
         (
             "validate-bad",
             "route_validate",
-            json!({ "toml": "[[stop]]\nagent = \"nobody\"\nprompt = \"{{input}}\"\n" }),
+            json!({ "toml": "[[stop]]\ndriver = \"nobody\"\nprompt = \"{{input}}\"\n" }),
         ),
         (
             "dry-run",
@@ -377,8 +377,8 @@ fn the_resource_and_prompt_scenarios_match_their_golden_transcripts() {
 }
 
 const SHIP: &str = "name = \"ship\"\ndescription = \"Plan, then build\"\n\n\
-    [[stop]]\nagent = \"explore\"\nprompt = \"Look: {{input}}\"\n\n\
-    [[stop]]\nagent = \"plan\"\nprompt = \"Plan: {{prev.summary}}\"\n";
+    [[stop]]\ndriver = \"explore\"\nprompt = \"Look: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan: {{prev.summary}}\"\n";
 
 #[test]
 fn write_tools_are_absent_without_the_flag_and_present_with_it() {

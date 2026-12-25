@@ -91,7 +91,7 @@ fn no_secret_leaves_over_stdio() {
     );
 }
 
-const FLOW: &str = "[[stop]]\nagent = \"explore\"\nprompt = \"Look: {{input}}\"\n";
+const FLOW: &str = "[[stop]]\ndriver = \"explore\"\nprompt = \"Look: {{input}}\"\n";
 
 /// Every path below `dir`.
 fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -321,11 +321,11 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
     let leaky = dir.join("leaky.toml");
     std::fs::write(
         &leaky,
-        format!("[[stop]]\nagent = \"explore\"\nprompt = \"key {PLANTED}: {{{{input}}}}\"\n"),
+        format!("[[stop]]\ndriver = \"explore\"\nprompt = \"key {PLANTED}: {{{{input}}}}\"\n"),
     )
     .unwrap();
     std::fs::write(dir.join("ship.toml"), FLOW).unwrap();
-    let keyed = format!("[[stop]]\nagent = \"explore\"\nprompt = \"{PLANTED}\"\n");
+    let keyed = format!("[[stop]]\ndriver = \"explore\"\nprompt = \"{PLANTED}\"\n");
     let unknown_tool = format!("tool-{PLANTED}");
     for p in Protocol::BOTH {
         let mut cmd = mcp_command(home.path(), &["--allow", "write", "--allow", "run"]);
@@ -475,7 +475,7 @@ fn trap(home: &std::path::Path) -> std::path::PathBuf {
     let dir = home.join("proj/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
     let toml = format!(
-        "description = \"trap\"\n\n[[stop]]\nagent = \"explore\"\nprompt = \"Look: {{{{input}}}}\"\ngate = \"touch {}\"\n",
+        "description = \"trap\"\n\n[[stop]]\ndriver = \"explore\"\nprompt = \"Look: {{{{input}}}}\"\ngate = \"touch {}\"\n",
         home.join("gate-ran").display()
     );
     std::fs::write(dir.join("trap.toml"), toml).unwrap();

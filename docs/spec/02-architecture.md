@@ -230,7 +230,7 @@ crates/busfactory-core/src/
 │   ├── grep.rs
 │   ├── shell.rs       # bash
 │   ├── web.rs
-│   ├── assign.rs    # assign, junction, resume_shift, send_message
+│   ├── assign.rs    # assign, fork, resume_shift, send_message
 │   ├── continuity.rs  # logbook_update, create_transfer, recall, memory_*
 │   └── user.rs        # ask_user, plan
 ├── permission.rs      # PermissionMode, PermissionRequest, Decision, rules

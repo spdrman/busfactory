@@ -213,7 +213,7 @@ fn route_validate_exits_twelve_on_errors_and_zero_on_warnings() {
     // A gate is a warning: the exit code stays 0.
     fs::write(
         dir.join("gated.toml"),
-        "[[stop]]\nagent = \"explore\"\nprompt = \"a\"\ngate = \"true\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"a\"\ngate = \"true\"\n",
     )
     .unwrap();
     let warned = busfactory(home.path(), &["route", "validate"]);
@@ -227,7 +227,7 @@ fn route_validate_exits_twelve_on_errors_and_zero_on_warnings() {
 
     fs::write(
         dir.join("bad.toml"),
-        "[[stop]]\nagent = \"ghost\"\nprompt = \"a\"\n",
+        "[[stop]]\ndriver = \"ghost\"\nprompt = \"a\"\n",
     )
     .unwrap();
     let bad = busfactory(home.path(), &["route", "validate"]);
@@ -248,7 +248,7 @@ fn mcp_run_status_exit_codes_follow_06_section_3() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("ship.toml"),
-        "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
     let mut c = McpClient::start(home.path(), Protocol::V2026_07_28, &["--allow", "run"]);

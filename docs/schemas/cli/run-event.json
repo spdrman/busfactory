@@ -42,7 +42,7 @@
           "type",
           "t",
           "run",
-          "agent",
+          "driver",
           "model",
           "account"
         ],
@@ -53,7 +53,7 @@
           "run": {
             "$ref": "#/definitions/ulid"
           },
-          "agent": {
+          "driver": {
             "type": "string"
           },
           "model": {
@@ -299,7 +299,7 @@
           "run": {
             "$ref": "#/definitions/ulid"
           },
-          "agent": {
+          "driver": {
             "type": "string"
           },
           "tool": {

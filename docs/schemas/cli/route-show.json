@@ -12,9 +12,9 @@
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["agent", "prompt"],
+        "required": ["driver", "prompt"],
         "properties": {
-          "agent": { "type": "string" },
+          "driver": { "type": "string" },
           "prompt": { "type": "string" },
           "gate": { "type": "string" },
           "on_fail": { "type": "string", "pattern": "^retry:[1-5]$" }

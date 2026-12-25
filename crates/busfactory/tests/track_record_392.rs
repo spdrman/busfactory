@@ -57,7 +57,7 @@ const DRIVER_REPLY: &str =
     r#"[{"type":"working_solution","confidence":"medium","content":"the driver learned this"}]"#;
 
 #[test]
-fn a_worker_with_memory_writes_its_own_learnings_and_the_leads_stay_the_leads() {
+fn a_driver_with_memory_writes_its_own_learnings_and_the_leads_stay_the_leads() {
     let home = xdg_temp();
     let h = home.path();
     driver(h, "scribe", "memory: project\n");
@@ -82,7 +82,7 @@ fn a_worker_with_memory_writes_its_own_learnings_and_the_leads_stay_the_leads() 
 }
 
 #[test]
-fn a_worker_without_memory_gets_no_learnings_file() {
+fn a_driver_without_memory_gets_no_learnings_file() {
     let home = xdg_temp();
     let h = home.path();
     driver(h, "plain", "");
@@ -98,7 +98,7 @@ fn a_worker_without_memory_gets_no_learnings_file() {
 }
 
 #[test]
-fn a_worker_with_local_memory_is_gitignored_and_not_committed() {
+fn a_driver_with_local_memory_is_gitignored_and_not_committed() {
     let home = xdg_temp();
     let h = home.path();
     let git = |args: &[&str]| {
@@ -123,7 +123,7 @@ fn a_worker_with_local_memory_is_gitignored_and_not_committed() {
     let file = proj(h).join(".busfactory/driver-memory-local/scribe/LEARNINGS.md");
     assert!(fs::read_to_string(&file)
         .unwrap()
-        .contains("the worker learned this"));
+        .contains("the driver learned this"));
     let ignore = fs::read_to_string(proj(h).join(".gitignore")).unwrap();
     assert!(
         ignore
@@ -137,7 +137,7 @@ fn a_worker_with_local_memory_is_gitignored_and_not_committed() {
 }
 
 #[test]
-fn an_earlier_lead_run_in_the_session_is_not_extracted_as_a_worker() {
+fn an_earlier_lead_run_in_the_session_is_not_extracted_as_a_driver() {
     let home = xdg_temp();
     let h = home.path();
     write(
@@ -202,7 +202,7 @@ fn past_run(home: &Path, n: u32, driver: &str, status: &str, cost: f64, summary:
     write(
         &dir.join(format!("runs/R{n:03}/meta.json")),
         &json!({
-            "id": format!("R{n:03}"), "parent_id": null, "driver": driver, "role": "worker", "model": "fake-small",
+            "id": format!("R{n:03}"), "parent_id": null, "driver": driver, "role": "driver", "model": "fake-small",
             "account": "fake", "status": status, "started_at": format!("2026-11-0{n}T00:00:00.000Z"),
             "ended_at": null, "turns": 3, "input_tokens": 10, "output_tokens": 5, "cost_usd": cost,
             "summary_head": summary,

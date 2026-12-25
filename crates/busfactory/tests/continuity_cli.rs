@@ -589,7 +589,7 @@ fn a_session_ends_with_a_transfer_a_learning_and_the_next_one_sees_both() {
 }
 
 #[test]
-fn another_topic_does_not_see_the_transfer_and_a_worker_never_sees_the_logbook() {
+fn another_topic_does_not_see_the_transfer_and_a_driver_never_sees_the_logbook() {
     let home = xdg_temp();
     let h = home.path();
     assert!(first_session(h).status.success());

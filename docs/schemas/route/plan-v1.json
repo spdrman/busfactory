@@ -71,7 +71,7 @@
       "type": "boolean"
     },
     "plan_only_because": {
-      "description": "Why the chain runner refuses this workflow (the scheduler, #288, runs it), or null.",
+      "description": "Why the chain runner refuses this route (the scheduler, #288, runs it), or null.",
       "type": [
         "string",
         "null"
@@ -85,7 +85,7 @@
         "required": [
           "key",
           "n",
-          "agent",
+          "driver",
           "driver_sha256",
           "runtime",
           "mode",
@@ -108,7 +108,7 @@
             "type": "integer",
             "minimum": 1
           },
-          "agent": {
+          "driver": {
             "type": "string"
           },
           "driver_sha256": {

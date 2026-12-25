@@ -159,7 +159,7 @@ fn route_validate_and_show_match_their_schemas() {
     let dir = home.path().join("proj/.busfactory/routes");
     fs::write(
         dir.join("bad.toml"),
-        "[[stop]]\nagent = \"ghost\"\nprompt = \"x\"\n",
+        "[[stop]]\ndriver = \"ghost\"\nprompt = \"x\"\n",
     )
     .unwrap();
     let bad = busfactory(home.path(), &["route", "validate", "bad", "--json"]);

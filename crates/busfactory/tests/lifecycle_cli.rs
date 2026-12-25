@@ -64,7 +64,7 @@ fn assign_to_scribe(home: &Path, script: &str) -> std::process::Output {
 }
 
 #[test]
-fn a_worker_writes_in_its_worktree_and_the_project_tree_is_unchanged() {
+fn a_driver_writes_in_its_worktree_and_the_project_tree_is_unchanged() {
     let home = xdg_temp();
     let proj = project(home.path());
     let out = assign_to_scribe(

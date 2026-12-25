@@ -9,7 +9,7 @@ use busfactory_testkit::xdg_temp;
 use common::mcp_client::{McpClient, Protocol};
 use serde_json::json;
 
-const STOP: &str = "[[stop]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\n";
+const STOP: &str = "[[stop]]\ndriver = \"general\"\nprompt = \"{{input}}\"\n\n";
 
 #[test]
 fn j497_help_describes_the_flag_and_its_default() {

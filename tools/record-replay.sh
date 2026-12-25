@@ -154,9 +154,9 @@ rec delegate-mention 0 '[Text("the child report"), Stop(EndTurn), Text("all done
 
 rec delegate-two-sequential 0 '[
     Text("Two searches, one after the other."),
-    ToolCall(name: "assign_driver", input: {"agent": "explore", "prompt": "map src", "background": false}), Stop(ToolUse),
+    ToolCall(name: "assign_driver", input: {"driver": "explore", "prompt": "map src", "background": false}), Stop(ToolUse),
     Text("src has a main.rs"), Stop(EndTurn),
-    ToolCall(name: "assign_driver", input: {"agent": "explore", "prompt": "map the docs", "background": false}), Stop(ToolUse),
+    ToolCall(name: "assign_driver", input: {"driver": "explore", "prompt": "map the docs", "background": false}), Stop(ToolUse),
     Text("the docs are one README"), Stop(EndTurn),
     Text("Both reports are in: a main.rs and a README."),
 ]' - "map src and the docs"

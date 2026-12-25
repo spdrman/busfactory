@@ -15,7 +15,7 @@ use common::mcp_client::{mcp_command, Answer, McpClient, Protocol};
 use serde_json::{json, Value};
 
 const TOML: &str = "name = \"ship\"\ndescription = \"Plan, build\"\n\n\
-                    [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
+                    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
 
 fn ship_file(home: &Path) -> std::path::PathBuf {
     home.join("proj/.busfactory/routes/ship.toml")

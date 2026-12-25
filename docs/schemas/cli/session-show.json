@@ -32,7 +32,7 @@
         "type": "object",
         "required": [
           "id",
-          "agent",
+          "driver",
           "status",
           "turns",
           "usage"
@@ -42,7 +42,7 @@
             "type": "string",
             "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
           },
-          "agent": {
+          "driver": {
             "type": "string"
           },
           "status": {

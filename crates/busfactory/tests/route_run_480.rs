@@ -91,7 +91,7 @@ fn j480_route_list_names_the_runner_and_calls_a_scheduler_route_runnable() {
         .find(|r| r["name"] == "fan-out")
         .unwrap();
     assert_eq!(row["runnable"], true, "{row}");
-    assert_eq!(row["runner"], "scheduler", "{row}");
+    assert_eq!(row["runner"], "route_scheduler", "{row}");
     assert!(row.get("not_runnable").is_none(), "{row}");
 }
 

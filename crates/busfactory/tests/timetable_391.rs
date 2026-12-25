@@ -85,8 +85,8 @@ fn the_command_of_every_form_runs_on_the_fake_provider_and_exits_zero() {
     let cfg = config(
         home.path(),
         &format!(
-            "[[timetable]]\nname = \"one\"\nagent = \"explore\"\nprompt = \"map this repo\"\ncron = \"0 6 * * *\"\nproject = {p:?}\n\n\
-             [[timetable]]\nname = \"two\"\nagent = \"general\"\nprompt = \"say hi\"\ncron = \"15 9 * * 1\"\nproject = {p:?}\nmax_cost_usd = 1.0\n",
+            "[[timetable]]\nname = \"one\"\ndriver = \"explore\"\nprompt = \"map this repo\"\ncron = \"0 6 * * *\"\nproject = {p:?}\n\n\
+             [[timetable]]\nname = \"two\"\ndriver = \"general\"\nprompt = \"say hi\"\ncron = \"15 9 * * 1\"\nproject = {p:?}\nmax_cost_usd = 1.0\n",
             p = proj.to_str().unwrap()
         ),
     );
@@ -147,7 +147,7 @@ fn a_bad_schedule_is_a_config_error_with_the_name_of_the_problem() {
     let home = xdg_temp();
     let one = |body: &str| {
         format!(
-            "[[timetable]]\nname = \"a\"\nagent = \"explore\"\nprompt = \"x\"\ncron = \"0 6 * * *\"\nproject = \"/p\"\n{body}"
+            "[[timetable]]\nname = \"a\"\ndriver = \"explore\"\nprompt = \"x\"\ncron = \"0 6 * * *\"\nproject = \"/p\"\n{body}"
         )
     };
     let swap = |from: &str, to: &str| one("").replace(from, to);

@@ -15,7 +15,7 @@ use busfactory_testkit::xdg_temp;
 use common::{busfactory, command, ndjson, stderr};
 use serde_json::{json, Value};
 
-const GOOD: &str = "name = \"pr-review\"\ndescription = \"Review a pull request and leave a summary\"\n\n[[stop]]\nagent = \"explore\"\nprompt = \"Find what changed: {{input}}\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"Review it: {{prev.summary}}\"\n";
+const GOOD: &str = "name = \"pr-review\"\ndescription = \"Review a pull request and leave a summary\"\n\n[[stop]]\ndriver = \"explore\"\nprompt = \"Find what changed: {{input}}\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"Review it: {{prev.summary}}\"\n";
 
 /// The text as a RON string literal (a JSON string is one).
 fn ron(text: &str) -> String {

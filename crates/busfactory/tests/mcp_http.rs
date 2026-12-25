@@ -367,8 +367,8 @@ fn the_list_scenario_matches_the_stdio_golden_transcript_over_http() {
     fs::write(
         dir.join("ship.toml"),
         "name = \"ship\"\ndescription = \"Plan, build, check\"\n\n\
-         [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-         [[stop]]\nagent = \"build\"\nprompt = \"Build it: {{prev.summary}}\"\n",
+         [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+         [[stop]]\ndriver = \"build\"\nprompt = \"Build it: {{prev.summary}}\"\n",
     )
     .unwrap();
     let server = Http::start(home.path(), Some(TOKEN), &[]);

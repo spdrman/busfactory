@@ -87,8 +87,8 @@ fn invalid_fixtures_fail_the_schema_and_parse_on_the_same_stop() {
 
 #[test]
 fn the_schema_rejects_unknown_keys_at_every_level() {
-    let top = "flavour = 1\n[[stop]]\nagent = \"explore\"\nprompt = \"p\"\n";
-    let stop = "[[stop]]\nagent = \"explore\"\nprompt = \"p\"\nflavour = 1\n";
+    let top = "flavour = 1\n[[stop]]\ndriver = \"explore\"\nprompt = \"p\"\n";
+    let stop = "[[stop]]\ndriver = \"explore\"\nprompt = \"p\"\nflavour = 1\n";
     for text in [top, stop] {
         assert!(!schema_errors(text).is_empty(), "{text}");
     }
@@ -192,7 +192,7 @@ fn plans_manifests_and_jev_records_fit_their_schemas() {
 /// #496: `output = "none"` marks a stop as a leaf on purpose, and the schema accepts it.
 #[test]
 fn j496_the_schema_accepts_output_none_and_still_refuses_other_words() {
-    let stop = |out: &str| format!("[[stop]]\nagent = \"explore\"\nprompt = \"p\"\noutput = \"{out}\"\n");
+    let stop = |out: &str| format!("[[stop]]\ndriver = \"explore\"\nprompt = \"p\"\noutput = \"{out}\"\n");
     assert!(schema_errors(&stop("none")).is_empty());
     assert!(!schema_errors(&stop("nothing")).is_empty());
     let v = validate(&stop("none"), "t", &roster());

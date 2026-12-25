@@ -25,7 +25,7 @@ The milestones are how I read the scope, not how the work is tracked. The tracke
 
 ### M2: sub-drivers
 
-- `assign_driver`, `junction`, `resume_shift`, `send_message`, background and foreground, nesting and concurrency limits, `model:orchestrator:runnable`, result wrapping and capping, worktree isolation, `subagent_start`/`subagent_stop` hooks, built-in `explore`, `plan`, `general`, `search`, `grep`, `audit`.
+- `assign_driver`, `fork`, `resume_shift`, `send_message`, background and foreground, nesting and concurrency limits, `model:orchestrator:runnable`, result wrapping and capping, worktree isolation, `subagent_start`/`subagent_stop` hooks, built-in `explore`, `plan`, `general`, `search`, `grep`, `audit`.
 - `busfactory-provider-openai` with the `openai`, `kimi` and `openai-compatible` dialects; account selection chain with two accounts of one provider tested.
 - `busfactory-graph::causl` host backend behind `causl-rs`, the differential replay test, `docs/BUILD.md` on how to obtain the crate.
 - Exit: a lead on Anthropic assigns to three drivers on Kimi in parallel, one in a worktree, results come back wrapped; the same session replays identically on both graph backends.

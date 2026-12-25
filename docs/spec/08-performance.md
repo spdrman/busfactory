@@ -68,7 +68,7 @@ A session running for 12 hours with 300 runs must stay under 500 MiB resident. T
 
 ## 7. Provider-side costs
 
-- Prompt caching: the system prompt, project rules and preloaded skills are stable per run and get the cache breakpoint on providers that support it; a junction's first request is byte-identical to the parent's prefix on purpose.
+- Prompt caching: the system prompt, project rules and preloaded skills are stable per run and get the cache breakpoint on providers that support it; a fork's first request is byte-identical to the parent's prefix on purpose.
 - The instructor packet (01 section 7.1) is capped by `instructor.packet_max_tokens` (400k); beyond that the oldest tool results are elided first, then oldest messages.
 - The navigator is capped at `navigator.max_per_turn` (10) questions and uses `max_output_tokens = 16`.
 - Token counting uses the provider endpoint when there is one, else a per-family heuristic with a 10 % safety margin on `auto_compact_at`.

@@ -87,7 +87,7 @@ fn route_list_describes_each_chain_and_names_a_broken_one() {
     ok(h, &["init"]);
     fs::write(
         proj(h).join(".busfactory/routes/broken.toml"),
-        "[[stop]]\nagent = \"x\"\nprompt = \"{{nope}}\"\n",
+        "[[stop]]\ndriver = \"x\"\nprompt = \"{{nope}}\"\n",
     )
     .unwrap();
     let out = ok(h, &["route", "list", "--json"]);

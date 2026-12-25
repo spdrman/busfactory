@@ -151,7 +151,7 @@ fn count_session(state: &Path) {
 /// returns at once: a provider verify takes seconds, and the dashboard keeps drawing meanwhile.
 /// The work runs on a thread of its own (`account test` starts a runtime of its own), and what
 /// it did comes back as `Msg::AccountOpDone`, after a `Msg::AccountsReloaded` when the accounts
-/// changed. The key stays a `Secret` until the worker feeds it to `account add` as its stdin.
+/// changed. The key stays a `Secret` until the thread feeds it to `account add` as its stdin.
 fn account_op(
     op: AccountOp,
     tx: tokio::sync::mpsc::Sender<Msg>,
@@ -246,7 +246,7 @@ fn account_op(
             to: provider_login,
             redactor: redactor.clone(),
         };
-        // The only copy of the key outside the keychain: wiped when the worker is done with it.
+        // The only copy of the key outside the keychain: wiped when the thread is done with it.
         let bytes = zeroize::Zeroizing::new(
             key.map(|k| k.expose().clone().into_bytes())
                 .unwrap_or_default(),
@@ -317,9 +317,9 @@ fn account_op(
     shown
 }
 
-/// The worker's `out`: keeps everything for the final line and, for a browser login, sends each
+/// The thread's `out`: keeps everything for the final line and, for a browser login, sends each
 /// finished line to the login modal as it is written (a `try_send`, since the flow writes from
-/// inside its runtime). The lines are redacted like every other text that leaves the worker.
+/// inside its runtime). The lines are redacted like every other text that leaves the thread.
 struct Lines {
     all: Vec<u8>,
     sent: usize,

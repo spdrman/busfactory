@@ -121,7 +121,7 @@ fn list_follows_the_precedence_and_names_is_one_per_line() {
 
     let out = busfactory(home.path(), &["driver", "list"]);
     assert!(
-        stdout(&out).contains("explore\tproject\tworker\tsonnet\tMine.\n"),
+        stdout(&out).contains("explore\tproject\tdriver\tsonnet\tMine.\n"),
         "{}",
         stdout(&out)
     );

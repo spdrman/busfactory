@@ -108,7 +108,7 @@ pub fn route_list(g: &Global, names: bool) -> Result<u8, BusfactoryError> {
         match (&f.parsed, f.runner()) {
             (Ok(w), Ok(runner)) => {
                 let drivers: Vec<&str> = w.stops.iter().map(|s| s.driver.as_str()).collect();
-                let on = if runner == "scheduler" {
+                let on = if runner == "route_scheduler" {
                     " (runs on the scheduler)"
                 } else {
                     ""

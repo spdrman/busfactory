@@ -187,7 +187,7 @@ fn pack_with_drivers_carries_the_project_driver_and_install_puts_it_back() {
     fs::create_dir_all(project_flows(h)).unwrap();
     fs::write(
         project_flows(h).join("check.toml"),
-        "[[stop]]\nagent = \"checker\"\nprompt = \"Check {{input}}\"\n",
+        "[[stop]]\ndriver = \"checker\"\nprompt = \"Check {{input}}\"\n",
     )
     .unwrap();
     ok(
@@ -331,7 +331,7 @@ fn route_text_reaches_the_terminal_without_escape_sequences() {
     let home = xdg_temp();
     let h = home.path();
     fs::create_dir_all(project_flows(h)).unwrap();
-    let flow = "description = \"ok\\u001b]0;pwned\\u0007\\u001b[2J\"\n[[stop]]\nagent = \"explore\"\nprompt = \"look\\u001b]0;t\\u0007 at {{input}}\\u001b[2J\"\n";
+    let flow = "description = \"ok\\u001b]0;pwned\\u0007\\u001b[2J\"\n[[stop]]\ndriver = \"explore\"\nprompt = \"look\\u001b]0;t\\u0007 at {{input}}\\u001b[2J\"\n";
     fs::write(project_flows(h).join("esc.toml"), flow).unwrap();
     for args in [
         &["route", "list"][..],
@@ -365,7 +365,7 @@ fn installing_over_a_built_in_driver_needs_force_and_says_which() {
     fs::create_dir_all(project_flows(h)).unwrap();
     fs::write(
         project_flows(h).join("p.toml"),
-        "[[stop]]\nagent = \"plan\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\ndriver = \"plan\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
     ok(

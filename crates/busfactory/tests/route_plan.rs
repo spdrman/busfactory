@@ -107,7 +107,7 @@ fn an_invalid_route_gets_no_plan_and_exits_12() {
     let dir = h.join("proj/.busfactory/routes");
     fs::write(
         dir.join("weak.toml"),
-        "[[stop]]\nagent = \"explore\"\nrequires = [\"shell\"]\nprompt = \"p\"\n",
+        "[[stop]]\ndriver = \"explore\"\nrequires = [\"shell\"]\nprompt = \"p\"\n",
     )
     .unwrap();
     for args in [
@@ -311,13 +311,13 @@ fn a_route_file_that_is_not_utf8_or_is_huge_is_refused_without_a_panic() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("bin.toml"),
-        b"[[stop]]\nagent = \"plan\"\nprompt = \"\xff\xfe\"\n",
+        b"[[stop]]\ndriver = \"plan\"\nprompt = \"\xff\xfe\"\n",
     )
     .unwrap();
     let mut big = String::new();
     while big.len() <= 1024 * 1024 {
         big.push_str(
-            "[[stop]]\nagent = \"plan\"\nprompt = \"a long enough prompt to fill a megabyte\"\n",
+            "[[stop]]\ndriver = \"plan\"\nprompt = \"a long enough prompt to fill a megabyte\"\n",
         );
     }
     fs::write(dir.join("big.toml"), big).unwrap();
@@ -347,7 +347,7 @@ fn running_a_route_with_no_host_is_refused_before_anything_starts() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("fan-out.toml"),
-        "[[stop]]\nagent = \"explore\"\nruntime = \"openrouter\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\ndriver = \"explore\"\nruntime = \"openrouter\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
     let script = h.join("s.ron");
@@ -415,7 +415,7 @@ fn plan_and_diff_print_no_escape_sequences_and_a_bundled_name_plans() {
     let h = home.path();
     let dir = h.join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
-    let esc = "name = \"esc\"\ndescription = \"d\"\n\n[[stop]]\nagent = \"explore\"\nprompt = \"look \\u001b[2J{{input}}\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"{{prev.summary}}\"\ngate = \"printf '\\u001b]0;owned\\u0007'; exit 0\"\n";
+    let esc = "name = \"esc\"\ndescription = \"d\"\n\n[[stop]]\ndriver = \"explore\"\nprompt = \"look \\u001b[2J{{input}}\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"{{prev.summary}}\"\ngate = \"printf '\\u001b]0;owned\\u0007'; exit 0\"\n";
     fs::write(dir.join("esc.toml"), esc).unwrap();
     fs::copy(
         root().join("crates/busfactory-core/assets/routes/fix.toml"),
@@ -542,8 +542,8 @@ fn plan_dry_run_names_the_stops_a_declared_retry_reruns_and_marks_side_effects()
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("again.toml"),
-        "[[stop]]\nagent = \"explore\"\nprompt = \"look at {{input}}\"\n\n\
-         [[stop]]\nagent = \"general\"\nprompt = \"fix it\"\non_fail = \"retry:2\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"look at {{input}}\"\n\n\
+         [[stop]]\ndriver = \"general\"\nprompt = \"fix it\"\non_fail = \"retry:2\"\n",
     )
     .unwrap();
     let out = busfactory(h, &["route", "plan", "again", "--dry-run"]);

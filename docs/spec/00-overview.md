@@ -10,11 +10,11 @@ It recreates three things and welds them into one program:
 
 2. **The continuity model from Continuous-Claude-v3.** "Continuous" there means: a logbook tracks state inside a session, a YAML transfer carries it to the next one, a memory store accumulates learnings, hooks save state before compaction and load it at session start, and meta-routes chain drivers (sleuth, then premortem, then kraken, then arbiter...). The mantra is "compound, don't compact". busfactory keeps the shape and drops the Python, Docker and PostgreSQL.
 
-3. **The dashboard UI from the screen recording.** A lead session box, a junction layer that makes cheap routing decisions, three drivers driver cards with progress bars, an instructor rail that wakes on checkpoints ("before a plan", "same error x2", "before done"), a session log and a status bar. Section 04 grounds every widget in the frames.
+3. **The dashboard UI from the screen recording.** A lead session box, a junction layer that makes cheap routing decisions, three driver cards with progress bars, an instructor rail that wakes on checkpoints ("before a plan", "same error x2", "before done"), a session log and a status bar. Section 04 grounds every widget in the frames.
 
 ## Sources I read for this spec
 
-- `https://code.claude.com/docs/en/sub-drivers`, the whole page in three passes (frontmatter table, built-in drivers, delegation, foreground/background, resume, context isolation, junctions, memory scopes, hooks, examples, transcripts, compaction).
+- `https://code.claude.com/docs/en/sub-agents`, the whole page in three passes (frontmatter table, built-in drivers, delegation, foreground/background, resume, context isolation, forks, memory scopes, hooks, examples, transcripts, compaction).
 - `https://code.claude.com/docs/en/hooks`, the event table, stdin JSON shape, exit code semantics, hook types and timeouts.
 - `parcadei/Continuous-Claude-v3`, default branch `main`: README (1288 lines), `.claude/hooks/README.md`, `.claude/hooks/src/pre-compact-continuity.ts`, `session-start-continuity.ts`, `.claude/skills/create_transfer/SKILL.md`, `continuity_logbook/SKILL.md`, `driver-context-isolation/SKILL.md`, `.claude/agents/scout.md`, `maestro.md`, `maestro.json`, `kraken.json`, `.claude/rules/proactive-delegation.md`, `driver-model-selection.md`, `.claude/settings.json`, `skills/skill-rules.json`, `docs/MULTI-SESSION-ARCHITECTURE.md`, and the full tree (1176 paths: 32 drivers, 108 skills, 30 hooks).
 - Frames `f01.png` to `f37.png` of the recording (720x900 each, one per second, terminal reported as `98x46`).

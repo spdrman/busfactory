@@ -241,11 +241,11 @@ A driver run's context is built from scratch, in this order:
 
 A driver never sees the parent's conversation, the files it read, or its tool results. That is the whole point.
 
-### 5.2 Junctions
+### 5.2 Forks
 
-A junction is a shift that inherits the parent's **entire** conversation instead of starting fresh: same system prompt, same tools, same model, same account. Its own tool calls still stay out of the parent; only its result returns. The lead starts one with the `junction` tool or the user types `/junction <task>` in the TUI. A junction cannot junction. Junctions share the parent's prompt cache where the provider supports it (Anthropic cache breakpoints are preserved because the prefix is byte-identical).
+A fork is a shift that inherits the parent's **entire** conversation instead of starting fresh: same system prompt, same tools, same model, same account. Its own tool calls still stay out of the parent; only its result returns. The lead starts one with the `fork` tool or the user types `/fork <task>` in the TUI. A fork cannot fork. Forks share the parent's prompt cache where the provider supports it (Anthropic cache breakpoints are preserved because the prefix is byte-identical).
 
-The recording's "JEV · junction layer" is not this kind of junction; it is the navigator (section 7.2). The word collision is unfortunate but the recording counts "junctions" and the spec keeps that label on the navigator's counter.
+The recording's "JEV · junction layer" is not this kind of fork; it is the navigator (section 7.2). Each question the navigator answers is a junction, and the panel's counter counts junctions, so the two words no longer collide.
 
 ### 5.3 What comes back
 
@@ -415,7 +415,7 @@ This is the Continuous-Claude loop, native.
 ```
 session_start ──► load latest transfer + logbook + memory recall
       │
-   working ──► logbook updates (lead tool `logbook_update`), worker results indexed
+   working ──► logbook updates (lead tool `logbook_update`), driver results indexed
       │
  pre_compact ──► auto-transfer YAML written, logbook appended
       │
@@ -538,7 +538,7 @@ With any connection the file order is no longer the run order: the first stop st
 
 ## 9. Tools
 
-The tool set workers can be granted. Names are lower-case; specifiers in parentheses restrict arguments with a glob.
+The tool set drivers can be granted. Names are lower-case; specifiers in parentheses restrict arguments with a glob.
 
 | Tool | Args | Notes |
 |---|---|---|
@@ -550,9 +550,9 @@ The tool set workers can be granted. Names are lower-case; specifiers in parenth
 | `ls` | `path` | |
 | `bash` | `command`, `timeout?`, `background?` | 08 section 3; specifier `bash(git *)` |
 | `web_fetch` | `url`, `prompt?` | off by default, `tools.web = true` |
-| `skill` | `name` | read-only; lead and workers; offered when a skill exists (1.6) |
-| `assign_driver` | 4.1 | lead and workers below depth limit |
-| `junction` | `prompt` | lead only |
+| `skill` | `name` | read-only; lead and drivers; offered when a skill exists (1.6) |
+| `assign_driver` | 4.1 | lead and drivers below depth limit |
+| `fork` | `prompt` | lead only |
 | `resume_shift`, `send_message` | | lead only |
 | `report_artifact` | `path`, `kind` | marks a file as an output of this run |
 | `logbook_update`, `create_transfer`, `recall` | | lead only |
