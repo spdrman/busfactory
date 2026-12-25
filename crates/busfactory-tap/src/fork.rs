@@ -74,7 +74,7 @@ pub fn launch(
         &control::control_dir(env)?.join("audit.jsonl"),
         &json!({
             "ts_ms": now_ms, "via": "tap", "client": "claude", "session": session.session_id,
-            "action": "fork", "outcome": "started", "run": run.to_string(),
+            "action": "fork", "outcome": "started", "shift": run.to_string(),
             "sha256": busfactory_trace::sha256_hex(clean.as_bytes()),
         }),
     )?;
