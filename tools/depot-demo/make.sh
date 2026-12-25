@@ -6,7 +6,12 @@ binary=$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")
 out=${2:-depot-demo.gif}
 [ $# -ge 2 ] && shift 2 || shift
 args=${*:-depot}
-work=${WORK:-$(mktemp -d)}
+if [ -n "${WORK:-}" ]; then
+  work=$WORK
+else
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+fi
 mkdir -p "$work"
 case $out in /*) ;; *) out=$PWD/$out ;; esac
 docker run --rm --platform linux/arm64 --cpus 1 --memory 1g \
