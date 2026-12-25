@@ -20,7 +20,7 @@ pub enum Ask {
     /// Answers an open permission prompt: `allow`, `allow_session` or `deny`. Refused unless the
     /// session was started with `--control-permission`.
     Permission { id: String, decision: String },
-    /// A shift's transcript (the lead's without `run`) and the session log rows.
+    /// A shift's transcript (the lead's without `shift`) and the session log rows.
     Transcript {
         shift: Option<String>,
         /// The last rows of the session log to return (100 without it).
@@ -63,17 +63,17 @@ pub enum Ask {
     },
     /// The attached session reports one tool call (by name) it made for its step (#346).
     StopToolCall { token: String, name: String },
-    /// The attached session starts a route whose steps all shift on it (#531). The shift host is the
+    /// The attached session starts a route whose stops all run on it (#531). The journey host is the
     /// session's (#530); this only carries the request.
     AttachedRouteRun { name: String, input: String },
-    /// The attached session asks where its attached shifts stand: one run, or all of them (#531).
-    AttachedJourneyStatus { shift: Option<String> },
-    /// The attached session cancels an attached shift (#531).
-    AttachedJourneyCancel { shift: String },
-    /// The attached session carries on an attached shift from its journal (#531).
-    /// `shift_id` is the route scheduler's journal id of the shift (`journal` in the status answer). `reconcile`
+    /// The attached session asks where its attached journeys stand: one journey, or all of them (#531).
+    AttachedJourneyStatus { journey: Option<String> },
+    /// The attached session cancels an attached journey (#531).
+    AttachedJourneyCancel { journey: String },
+    /// The attached session carries on an attached journey from its journal (#531).
+    /// `journey_id` is the route scheduler's journal id of the journey (`journal` in the status answer). `reconcile`
     /// says, for each step key that was in flight when the session went down, whether it happened.
-    AttachedJourneyResume { shift_id: String, reconcile: Vec<(String, bool)> },
+    AttachedJourneyResume { journey_id: String, reconcile: Vec<(String, bool)> },
     /// A client asks for a capability for itself, or gives one back (#476). The token is the one the
     /// keyboard handed it when it accepted it: without it the session does not know the client.
     Capability {

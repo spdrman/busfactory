@@ -1012,15 +1012,15 @@ fn attached<G: Graph>(
                 }))
             }
         }
-        Ask::AttachedJourneyStatus { shift } => {
+        Ask::AttachedJourneyStatus { journey } => {
             let journeys: Vec<Json> = ui.leadless.as_ref().map_or_else(Vec::new, |(tool, _)| {
                 tool.leadless_journeys()
                     .iter()
-                    .filter(|r| shift.as_ref().is_none_or(|want| *want == r.journey.to_string()))
+                    .filter(|r| journey.as_ref().is_none_or(|want| *want == r.journey.to_string()))
                     .map(|r| json!({"journey": r.journey.to_string(), "route": r.route, "state": r.state, "journal": ui.journal_of(r)}))
                     .collect()
             });
-            match (shift, journeys.is_empty()) {
+            match (journey, journeys.is_empty()) {
                 (Some(journey), true) => Err(format!("no journey {}", short(journey, 64))),
                 _ => Ok(json!({
                     "journeys": journeys,
@@ -1031,25 +1031,25 @@ fn attached<G: Graph>(
                 })),
             }
         }
-        Ask::AttachedJourneyCancel { shift } => {
+        Ask::AttachedJourneyCancel { journey } => {
             let found = ui.leadless.as_ref().and_then(|(tool, _)| {
-                let id = tool.leadless_journeys().into_iter().find(|r| r.journey.to_string() == *shift)?.journey;
+                let id = tool.leadless_journeys().into_iter().find(|r| r.journey.to_string() == *journey)?.journey;
                 Some(tool.cancel_journey(id))
             });
             match found {
-                None => Err(format!("no journey {}", short(shift, 64))),
-                Some(false) => Err(format!("journey {} is not running, so there is nothing to cancel", short(shift, 64))),
+                None => Err(format!("no journey {}", short(journey, 64))),
+                Some(false) => Err(format!("journey {} is not running, so there is nothing to cancel", short(journey, 64))),
                 Some(true) => {
-                    note_row(app, step, client, format!("attached ({client}): cancelled journey {}", short(shift, 64)))?;
-                    Ok(json!({"journey": shift, "state": "cancelling", "final": true}))
+                    note_row(app, step, client, format!("attached ({client}): cancelled journey {}", short(journey, 64)))?;
+                    Ok(json!({"journey": journey, "state": "cancelling", "final": true}))
                 }
             }
         }
-        Ask::AttachedJourneyResume { shift_id, reconcile } => {
+        Ask::AttachedJourneyResume { journey_id, reconcile } => {
             let Some((tool, stop)) = ui.leadless.as_ref() else {
                 return Ok(Err("this session has no route scheduler, so a journey cannot be resumed".into()));
             };
-            let journal: uuid::Uuid = match shift_id.parse() {
+            let journal: uuid::Uuid = match journey_id.parse() {
                 Ok(j) => j,
                 Err(_) => return Ok(Err("journey_id is the journal id (a uuid) the status answer shows as journal".into())),
             };

@@ -411,14 +411,14 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             false,
         ),
         "attached_journey_status" => (
-            Ask::AttachedJourneyStatus { shift: v.get("journey").and_then(Value::as_str).map(str::to_owned) },
+            Ask::AttachedJourneyStatus { journey: v.get("journey").and_then(Value::as_str).map(str::to_owned) },
             false,
             false,
         ),
-        "attached_journey_cancel" => (Ask::AttachedJourneyCancel { shift: field("journey")? }, true, false),
+        "attached_journey_cancel" => (Ask::AttachedJourneyCancel { journey: field("journey")? }, true, false),
         "attached_journey_resume" => (
             Ask::AttachedJourneyResume {
-                shift_id: field("journey_id")?,
+                journey_id: field("journey_id")?,
                 reconcile: v
                     .get("reconcile")
                     .and_then(Value::as_array)

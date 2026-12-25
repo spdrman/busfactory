@@ -84,7 +84,7 @@ fn j548_the_status_answer_and_the_keyboard_show_a_lane_with_three_sub_drivers() 
     for name in ["scan", "lint", "types"] {
         send(&mut r, name);
     }
-    let status = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
+    let status = call(&mut r, Ask::AttachedJourneyStatus { journey: None }).unwrap();
     let subs = status["tree"][0]["lanes"][0]["sub_drivers"].as_array().unwrap();
     assert_eq!(subs.len(), 3);
     assert_eq!(status["tree"][0]["journey"], "run-01A");

@@ -56,9 +56,9 @@ fn attach_and_accept(r: &mut Rig) {
 fn asks() -> [Ask; 4] {
     [
         Ask::AttachedRouteRun { name: "all-attached".into(), input: "go".into() },
-        Ask::AttachedJourneyStatus { shift: None },
-        Ask::AttachedJourneyCancel { shift: "run-01A".into() },
-        Ask::AttachedJourneyResume { shift_id: "01JCRUN0000000000000000001".into(), reconcile: vec![] },
+        Ask::AttachedJourneyStatus { journey: None },
+        Ask::AttachedJourneyCancel { journey: "run-01A".into() },
+        Ask::AttachedJourneyResume { journey_id: "01JCRUN0000000000000000001".into(), reconcile: vec![] },
     ]
 }
 
@@ -84,9 +84,9 @@ fn j531_a_session_without_control_attach_refuses_all_four() {
 fn j531_status_of_an_accepted_client_with_no_run_is_an_empty_list_not_an_error() {
     let mut r = rig(true);
     attach_and_accept(&mut r);
-    let out = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
+    let out = call(&mut r, Ask::AttachedJourneyStatus { journey: None }).unwrap();
     assert_eq!(out["journeys"], serde_json::json!([]));
-    let why = call(&mut r, Ask::AttachedJourneyStatus { shift: Some("run-nope".into()) }).unwrap_err();
+    let why = call(&mut r, Ask::AttachedJourneyStatus { journey: Some("run-nope".into()) }).unwrap_err();
     assert!(why.contains("no journey"), "{why}");
 }
 
@@ -160,7 +160,7 @@ fn j531_a_start_from_a_client_that_is_not_attached_sends_nothing() {
 fn j531_status_answers_with_the_pool_the_queue_and_the_attached_sessions() {
     let mut r = with_route("xl", ALL_ATTACHED);
     attach_and_accept(&mut r);
-    let out = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
+    let out = call(&mut r, Ask::AttachedJourneyStatus { journey: None }).unwrap();
     assert_eq!(out["queue"], serde_json::json!([]), "nothing queued yet: {out}");
     assert_eq!(out["attached_sessions"][0]["client"], "editor", "{out}");
     assert_eq!(out["pool"][0]["capacity"], 1, "{out}");
@@ -222,13 +222,13 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
     attach_and_accept(&mut r);
     let (host, _) = (r.ui.leadless.clone().unwrap(), ());
     let id = host.0.run_without_lead("xl", "go", &host.1).to_string();
-    let seen = call(&mut r, Ask::AttachedJourneyStatus { shift: Some(id.clone()) }).unwrap();
+    let seen = call(&mut r, Ask::AttachedJourneyStatus { journey: Some(id.clone()) }).unwrap();
     assert_eq!(seen["journeys"][0]["route"], "xl", "{seen}");
     assert_eq!(seen["journeys"][0]["journey"], id.as_str());
-    let all = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
+    let all = call(&mut r, Ask::AttachedJourneyStatus { journey: None }).unwrap();
     assert_eq!(all["journeys"].as_array().unwrap().len(), 1, "{all}");
     // An id nobody started.
-    let why = call(&mut r, Ask::AttachedJourneyCancel { shift: "run-nope".into() }).unwrap_err();
+    let why = call(&mut r, Ask::AttachedJourneyCancel { journey: "run-nope".into() }).unwrap_err();
     assert!(why.contains("no journey"), "{why}");
     // A run that already ended has nothing to cancel.
     for _ in 0..200 {
@@ -237,14 +237,14 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    let why = call(&mut r, Ask::AttachedJourneyCancel { shift: id }).unwrap_err();
+    let why = call(&mut r, Ask::AttachedJourneyCancel { journey: id }).unwrap_err();
     assert!(why.contains("not running"), "{why}");
     // A resume names a journal, and the host has no scheduler here.
-    let why = call(&mut r, Ask::AttachedJourneyResume { shift_id: "not-a-uuid".into(), reconcile: vec![] }).unwrap_err();
+    let why = call(&mut r, Ask::AttachedJourneyResume { journey_id: "not-a-uuid".into(), reconcile: vec![] }).unwrap_err();
     assert!(why.contains("journal id"), "{why}");
     let why = call(
         &mut r,
-        Ask::AttachedJourneyResume { shift_id: uuid::Uuid::nil().to_string(), reconcile: vec![("find".into(), true)] },
+        Ask::AttachedJourneyResume { journey_id: uuid::Uuid::nil().to_string(), reconcile: vec![("find".into(), true)] },
     )
     .unwrap_err();
     assert!(why.contains("no route scheduler"), "{why}");
