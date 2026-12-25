@@ -438,14 +438,19 @@ fn saved_plan(path: &Path) -> Result<Value, BusfactoryError> {
     let plan: Value = serde_json::from_str(&text).map_err(|e| {
         BusfactoryError::Usage(format!("{}: not a saved plan: {e}", path.display()))
     })?;
+    let named_plan = plan["kind"]
+        .as_str()
+        .is_some_and(|k| k.starts_with("busfactory.") && k.ends_with(".plan"));
+    if named_plan {
+        if let Some(said) = plan_refusal(&plan, path) {
+            return Err(BusfactoryError::Usage(said));
+        }
+    }
     if plan["kind"] != "busfactory.route.plan" {
         return Err(BusfactoryError::Usage(format!(
             "{}: not a saved plan (busfactory route plan --dry-run --json)",
             path.display()
         )));
-    }
-    if let Some(said) = plan_refusal(&plan, path) {
-        return Err(BusfactoryError::Usage(said));
     }
     if plan["plan_hash"].as_str() != Some(plan_hash(&plan).as_str()) {
         eprintln!("busfactory: warning: {} was edited after it was planned: its plan_hash does not match its content", path.display());
