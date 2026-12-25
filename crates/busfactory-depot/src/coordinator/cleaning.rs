@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use busfactory_depot_core::api::LastSweep;
-use busfactory_depot_core::TripId;
+use busfactory_depot_core::backend::service_name;
+use busfactory_depot_core::{PassengerState, TripId};
 
 use super::{lock, Coordinator};
 use crate::cleanup::{
@@ -237,6 +238,21 @@ impl Coordinator {
             .map(|(names, _)| names.clone())
             .unwrap_or_default();
         live.extend(lock(&self.holding).keys().cloned());
+        let outstanding: Vec<PassengerState> = PassengerState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding())
+            .collect();
+        let fleet = self.config().fleet.name.clone();
+        let riding = self
+            .readers
+            .get()
+            .and_then(|db| store::in_states(&db, &outstanding))
+            .unwrap_or_default();
+        live.extend(
+            riding
+                .iter()
+                .map(|r| service_name(&fleet, r.passenger.id, r.passenger.trip.number)),
+        );
         let reads = Duration::from_millis(self.config().limits.docker_call_timeout_ms);
         let live = &live;
         let policy = &janitor.policy;
