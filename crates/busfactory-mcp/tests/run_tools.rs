@@ -15,8 +15,8 @@ use busfactory_testkit::Xdg;
 use serde_json::{json, Value};
 
 const FLOW: &str = "description = \"Plan, then build\"\n\n\
-    [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[stop]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
 
 struct Rig {
     server: Server,
@@ -474,7 +474,7 @@ fn a_route_that_does_not_validate_or_is_hidden_starts_nothing() {
     let broken = rig.home.path().join("proj/.busfactory/routes/broken.toml");
     fs::write(
         &broken,
-        "[[stop]]\nagent = \"nobody-by-this-name\"\nprompt = \"x\"\n",
+        "[[stop]]\ndriver = \"nobody-by-this-name\"\nprompt = \"x\"\n",
     )
     .unwrap();
     let r = call(json!({ "name": "broken", "scope": "project", "input": "ok" }));

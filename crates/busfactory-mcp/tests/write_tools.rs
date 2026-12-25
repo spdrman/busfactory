@@ -15,12 +15,12 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const FLOW: &str = "description = \"Plan, then build\"\n\n\
-    [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[stop]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
 
 const GATED: &str = "description = \"Plan, then build\"\n\n\
-    [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[stop]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\ngate = \"cargo test\"\n";
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\ngate = \"cargo test\"\n";
 
 const PROVENANCE: &str = "# written through busfactory mcp, ";
 
@@ -265,11 +265,11 @@ fn a_route_that_does_not_validate_is_an_error_and_writes_nothing() {
         ("no stops", "description = \"x\"\n"),
         (
             "unknown driver",
-            "[[stop]]\nagent = \"nobody-by-this-name\"\nprompt = \"x\"\n",
+            "[[stop]]\ndriver = \"nobody-by-this-name\"\nprompt = \"x\"\n",
         ),
         (
             "bad template",
-            "[[stop]]\nagent = \"plan\"\nprompt = \"{{nope}}\"\n",
+            "[[stop]]\ndriver = \"plan\"\nprompt = \"{{nope}}\"\n",
         ),
     ] {
         let r = create(&server, "bad", "project", toml);
@@ -404,7 +404,7 @@ fn size_and_stop_caps_hold() {
 
     let stops = |n: usize| {
         (0..n)
-            .map(|_| "[[stop]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\n")
+            .map(|_| "[[stop]]\ndriver = \"general\"\nprompt = \"{{input}}\"\n\n")
             .collect::<String>()
     };
     let r = create(&server, "many", "project", &stops(33));
@@ -522,10 +522,10 @@ fn j496_lanes(leaf: &str) -> String {
     let mut text = String::from("description = \"lanes\"\n\n");
     for i in 1..=26 {
         text.push_str(&format!(
-            "[[stop]]\nagent = \"general\"\nprompt = \"lane {i} {{{{input}}}}\"\n{leaf}\n"
+            "[[stop]]\ndriver = \"general\"\nprompt = \"lane {i} {{{{input}}}}\"\n{leaf}\n"
         ));
     }
-    text.push_str("[[step]]\nagent = \"plan\"\nprompt = \"look at the PRs\"\n");
+    text.push_str("[[stop]]\ndriver = \"plan\"\nprompt = \"look at the PRs\"\n");
     text
 }
 

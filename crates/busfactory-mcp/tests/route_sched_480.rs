@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::route::compile::compile;
 use busfactory_core::route::durable::{Input, Run};
 use busfactory_core::route::sched::Outcome;
@@ -24,10 +24,10 @@ use serde_json::{json, Value};
 const FAN_OUT: &str = include_str!("../../../fixtures/routes/graph/fan-out.toml");
 const REVIEW: &str = include_str!("../../../fixtures/routes/graph/repo-review.toml");
 const CHAIN: &str = "description = \"Plan, then build\"\n\n\
-    [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[stop]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
 const OPENROUTER: &str = "description = \"One stop on openrouter\"\n\n\
-    [[stop]]\nagent = \"plan\"\nruntime = \"openrouter\"\nprompt = \"Plan this: {{input}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nruntime = \"openrouter\"\nprompt = \"Plan this: {{input}}\"\n";
 
 struct Rig {
     server: Server,

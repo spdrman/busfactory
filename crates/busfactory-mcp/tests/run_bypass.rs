@@ -21,7 +21,7 @@ fn bypass_is_unreachable_through_mcp_even_with_busfactory_i_know() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("ship.toml"),
-        "[[stop]]\nagent = \"plan\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\ndriver = \"plan\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
     let fake_dir = home.path().join("fake");

@@ -11,7 +11,7 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::route::compile::{compile, plan_hash};
 use busfactory_core::route::durable::{Input, Run};
 use busfactory_core::route::sched::Outcome;

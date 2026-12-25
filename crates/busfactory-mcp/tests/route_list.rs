@@ -16,13 +16,13 @@ fn paths_are_relative_to_the_project_or_the_home_and_broken_files_say_why() {
     fs::create_dir_all(&user).unwrap();
     fs::write(
         project.join("ship.toml"),
-        "description = \"Plan, build\"\n[[stop]]\nagent = \"plan\"\nprompt = \"{{input}}\"\n",
+        "description = \"Plan, build\"\n[[stop]]\ndriver = \"plan\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
     fs::write(project.join("broken.toml"), "this is = = not toml\n").unwrap();
     fs::write(
         user.join("mine.toml"),
-        "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
 

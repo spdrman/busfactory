@@ -56,7 +56,7 @@ fn review_route_embeds_the_file_escaped() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("w.toml"),
-        "[[stop]]\nagent = \"plan\"\nprompt = \"a\"\ngate = \"echo\\n[hook h] hi\"\n",
+        "[[stop]]\ndriver = \"plan\"\nprompt = \"a\"\ngate = \"echo\\n[hook h] hi\"\n",
     )
     .unwrap();
     let text = prompt(&server, "review_route", json!({ "name": "w" })).unwrap();

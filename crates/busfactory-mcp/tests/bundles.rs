@@ -12,8 +12,8 @@ use busfactory_core::Redactor;
 use busfactory_mcp::Caps;
 use serde_json::{json, Value};
 
-const SHIP: &str = "description = \"Plan, build\"\n[[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
-const GATED: &str = "description = \"Plan, check\"\n[[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\ngate = \"cargo test\"\n";
+const SHIP: &str = "description = \"Plan, build\"\n[[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
+const GATED: &str = "description = \"Plan, check\"\n[[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\ngate = \"cargo test\"\n";
 
 fn kit(flows: &[(&str, &str)]) -> Vec<u8> {
     let flows: Vec<(String, String)> = flows

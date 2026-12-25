@@ -40,7 +40,7 @@ fn reading_a_route_returns_toml_bytes_with_the_toml_mime() {
     let (server, home) = common::server(Caps::default(), Redactor::new());
     let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
-    let toml = "description = \"d\"\n[[stop]]\nagent = \"plan\"\nprompt = \"{{input}}\"\n";
+    let toml = "description = \"d\"\n[[stop]]\ndriver = \"plan\"\nprompt = \"{{input}}\"\n";
     fs::write(dir.join("ship.toml"), toml).unwrap();
     assert_eq!(
         read(&server, "busfactory://routes/project/ship"),
@@ -105,7 +105,7 @@ fn a_registered_key_in_a_driver_description_is_redacted_in_prompts_and_resources
     .unwrap();
     fs::write(
         dir.join("w.toml"),
-        format!("description = \"{KEY}\"\n[[stop]]\nagent = \"plan\"\nprompt = \"{KEY}\"\n"),
+        format!("description = \"{KEY}\"\n[[stop]]\ndriver = \"plan\"\nprompt = \"{KEY}\"\n"),
     )
     .unwrap();
     for uri in [

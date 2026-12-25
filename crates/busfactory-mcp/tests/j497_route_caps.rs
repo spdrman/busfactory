@@ -11,7 +11,7 @@ use busfactory_mcp::Caps;
 use busfactory_testkit::Xdg;
 use serde_json::{json, Value};
 
-const STOP: &str = "[[stop]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\n";
+const STOP: &str = "[[stop]]\ndriver = \"general\"\nprompt = \"{{input}}\"\n\n";
 
 fn setup(max: Option<usize>) -> (busfactory_mcp::Server, Xdg) {
     let mut caps = Caps::new(true, false, false, vec![]).unwrap();

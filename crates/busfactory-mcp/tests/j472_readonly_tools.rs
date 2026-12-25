@@ -80,7 +80,7 @@ fn planted() -> (Server, Xdg) {
         &home.paths.config_file(),
         &format!(
             "[[account]]\nname = \"work\"\nprovider = \"fake\"\nlabel = \"MARK-account {KEY}\"\nauth = {{ env = \"WORK_KEY\" }}\n\n\
-             [[timetable]]\nname = \"nightly\"\nagent = \"general\"\nprompt = \"MARK-timetable {KEY}\"\ncron = \"0 3 * * *\"\nproject = \"/tmp/p\"\n"
+             [[timetable]]\nname = \"nightly\"\ndriver = \"general\"\nprompt = \"MARK-timetable {KEY}\"\ncron = \"0 3 * * *\"\nproject = \"/tmp/p\"\n"
         ),
     );
     let dir = home.paths.state.join("sessions").join(SESSION);
@@ -208,7 +208,7 @@ fn j472_driver_show_where_and_stats() {
     );
     let stats = structured(&server, "driver_stats", json!({ "name": "a", "last": 5 }));
     assert_eq!(stats["driver"], "a");
-    assert_eq!(stats["runs"], 0);
+    assert_eq!(stats["shifts"], 0);
     assert_eq!(
         call(&server, "driver_stats", json!({ "name": "nobody" })).is_error,
         Some(true)

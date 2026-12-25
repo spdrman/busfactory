@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 const KEY: &str = "sk-ant-api03-Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P";
 
 const FLOW: &str = "description = \"Plan, then build\"\n\n\
-    [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-    [[stop]]\nagent = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+    [[stop]]\ndriver = \"general\"\nprompt = \"Build it: {{prev.summary}}\"\n";
 
 struct Rig {
     server: Server,

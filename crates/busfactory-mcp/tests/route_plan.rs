@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::route::compile::compile;
 use busfactory_core::route::Route;
 use busfactory_core::Redactor;
@@ -120,7 +120,7 @@ fn route_plan_refuses_an_invalid_or_secret_bearing_route() {
     let r = call(
         &server,
         "route_plan",
-        json!({ "toml": format!("[[stop]]\nagent = \"plan\"\nprompt = \"{key}\"\n") }),
+        json!({ "toml": format!("[[stop]]\ndriver = \"plan\"\nprompt = \"{key}\"\n") }),
     );
     assert_eq!(r.is_error, Some(true));
     assert!(!text_of(&r).contains(&key), "{}", text_of(&r));
@@ -181,7 +181,7 @@ fn a_written_route_with_a_gate_and_the_new_fields_still_needs_allow_gates() {
         Redactor::new(),
     );
     fs::create_dir_all(home.path().join("proj/.busfactory")).unwrap();
-    let gated = "revision = \"1\"\n[[stop]]\nid = \"a\"\nagent = \"plan\"\nrequires = [\"repo_read\"]\nprompt = \"p {{input}}\"\n\n[[stop]]\nid = \"b\"\nagent = \"general\"\nprompt = \"q\"\ngate = \"cargo test\"\n\n[[connection]]\nfrom = \"a\"\nto = \"b\"\n";
+    let gated = "revision = \"1\"\n[[stop]]\nid = \"a\"\ndriver = \"plan\"\nrequires = [\"repo_read\"]\nprompt = \"p {{input}}\"\n\n[[stop]]\nid = \"b\"\ndriver = \"general\"\nprompt = \"q\"\ngate = \"cargo test\"\n\n[[connection]]\nfrom = \"a\"\nto = \"b\"\n";
     let r = call(
         &server,
         "route_create",

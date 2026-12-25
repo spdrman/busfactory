@@ -14,7 +14,7 @@ use busfactory_mcp::{Caps, Server, ShiftConfig};
 use busfactory_testkit::Xdg;
 use serde_json::{json, Value};
 
-const FLOW: &str = "[[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
+const FLOW: &str = "[[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
 
 struct Rig {
     server: Server,
