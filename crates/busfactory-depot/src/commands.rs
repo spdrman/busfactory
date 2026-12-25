@@ -30,6 +30,7 @@ use crate::client::{download_parcel, HttpClient};
 use crate::register;
 
 const RECONNECT: Duration = Duration::from_secs(60);
+const REASON_AGAIN: Duration = Duration::from_secs(30);
 const INTERRUPTED: u8 = 130;
 
 fn say(line: &str) {
@@ -1642,6 +1643,7 @@ async fn follow(
     let mut lost: Option<tokio::time::Instant> = None;
     let mut reached = false;
     let mut state: Option<PassengerState> = None;
+    let mut told: Option<(Option<String>, tokio::time::Instant)> = None;
     let mut cut = false;
     loop {
         let page = match client.logs(passenger, cursor, MAX_LOG_PAGE_BYTES).await {
@@ -1677,10 +1679,20 @@ async fn follow(
             let asked = tokio::time::Instant::now();
             match client.wait_change(passenger, MAX_WAIT_MS).await {
                 Ok(now) => {
-                    if to == To::Streams && state != Some(now.passenger.state) {
+                    let changed = state != Some(now.passenger.state);
+                    let reworded = told.as_ref().is_some_and(|(reason, at)| {
+                        *reason != now.passenger.reason && at.elapsed() >= REASON_AGAIN
+                    });
+                    if to == To::Streams && (changed || reworded) {
                         state = Some(now.passenger.state);
-                        if let Some(reason) = &now.passenger.reason {
-                            eprintln!("depot: {}: {}", now.passenger.state.as_str(), plain(reason));
+                        told = Some((now.passenger.reason.clone(), tokio::time::Instant::now()));
+                        let name = now.passenger.state.as_str();
+                        match (&now.passenger.trip.bus_id, &now.passenger.reason) {
+                            (Some(bus), _) if now.passenger.state == PassengerState::Running => {
+                                eprintln!("depot: {name} on {}", plain(bus));
+                            }
+                            (_, Some(reason)) => eprintln!("depot: {name}: {}", plain(reason)),
+                            _ => eprintln!("depot: {name}"),
                         }
                     }
                 }
