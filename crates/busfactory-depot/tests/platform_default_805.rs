@@ -401,3 +401,36 @@ fn submit_with_an_image_and_the_other_arch_sends_the_partner_without_the_clients
     let status = submitted(&rig, &["--image", "rust", "--platform", "arm64"]);
     assert_eq!(status.request.image, "rust-arm64");
 }
+
+#[test]
+fn a_family_with_only_arch_named_aliases_resolves_for_each_arch_805() {
+    let mut config = config();
+    for (alias, arch) in [("pw-amd64", Arch::Amd64), ("pw-arm64", Arch::Arm64)] {
+        config.images.insert(
+            alias.into(),
+            Image {
+                reference: format!("registry.local/depot-pw@sha256:{}", "b".repeat(64)),
+                platform: Platform { arch },
+                toolchains: Vec::new(),
+            },
+        );
+    }
+    for (arch, image) in [(Arch::Amd64, "pw-amd64"), (Arch::Arm64, "pw-arm64")] {
+        let request = config
+            .request(PassengerSpec {
+                image: Some("pw".into()),
+                platform: Some(Platform { arch }),
+                ..spec()
+            })
+            .unwrap();
+        assert_eq!(request.image, image);
+        assert!(config.admit(&request).is_ok());
+    }
+    let portable = config
+        .request(PassengerSpec {
+            image: Some("pw".into()),
+            ..spec()
+        })
+        .unwrap();
+    assert_eq!(portable.alternatives.len(), 2);
+}

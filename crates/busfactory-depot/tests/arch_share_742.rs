@@ -620,3 +620,26 @@ async fn the_queue_says_when_one_arch_can_never_hold_a_wide_portable_job_805() {
     let reason = fleet.status(wide).reason.unwrap_or_default();
     assert!(reason.contains("arm can never hold"), "{reason}");
 }
+
+#[tokio::test]
+async fn a_warm_bus_that_can_never_hold_the_job_is_not_waited_for_805() {
+    let fleet = keyed_fleet(None, Some(size(6, 32)), None);
+    let first = fleet.keyed_any("first", "k");
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(first).as_deref(), Some("arm"));
+    fleet.coordinator.cancel(&alice(), first).unwrap();
+    fleet.tick().await;
+    fleet
+        .backend
+        .add_bus_info(bus("amd", Arch::Amd64, size(8, 32)));
+    let wide = fleet
+        .config
+        .request(PassengerSpec {
+            cache_key: Some("k".into()),
+            ..spec("wide", 8)
+        })
+        .unwrap();
+    let wide = fleet.submit(&wide);
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(wide).as_deref(), Some("amd"));
+}
