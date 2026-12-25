@@ -811,7 +811,7 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
                 let x = if before {
                     cx_b - 1
                 } else {
-                    (cx_b + 2).min(right_edge + 1 - said.chars().count() as i32)
+                    (cx_b + 2).min(right_edge - said.chars().count() as i32)
                 };
                 labels.push((from.row, g, x, before, said));
             }
@@ -845,7 +845,11 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
                 (end, "▾")
             };
             if let Some(said) = said {
-                let x = if to.lane.is_some() { to.x } else { cx_b + 2 };
+                let x = if to.lane.is_some() {
+                    to.x
+                } else {
+                    (cx_b + 2).min(right_edge - said.chars().count() as i32)
+                };
                 labels.push((to.row, yb - 1, x, false, said));
             }
             (corners, head)

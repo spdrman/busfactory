@@ -717,7 +717,7 @@ fn the_palette_is_fuzzy_over_commands_drivers_and_runs() {
     app.step(Msg::Command(Command::OpenPalette)).unwrap();
     let mut r = rig_with(app);
     let text = r.text();
-    for want in ["drivers screen", "assign to audit", "run lead"] {
+    for want in ["drivers screen", "assign to audit", "shift lead"] {
         assert!(text.contains(want), "{want}: {text}");
     }
     r.type_text("aud");

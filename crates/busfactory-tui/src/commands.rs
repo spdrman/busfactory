@@ -963,8 +963,8 @@ fn recorded(c: &Call, out: &mut Out) -> Result<(), String> {
     let words: Vec<&str> = c.args.split_whitespace().collect();
     let query = match words.as_slice() {
         [] => RunsQuery::All,
-        ["inspect", run] => RunsQuery::Inspect { shift: (*run).to_owned(), node: None },
-        ["inspect", run, node] => RunsQuery::Inspect { shift: (*run).to_owned(), node: Some((*node).to_owned()) },
+        ["inspect", run] => RunsQuery::Inspect { run: (*run).to_owned(), node: None },
+        ["inspect", run, node] => RunsQuery::Inspect { run: (*run).to_owned(), node: Some((*node).to_owned()) },
         ["replay", run] => RunsQuery::Replay((*run).to_owned()),
         ["compare", a, b] => RunsQuery::Compare { a: (*a).to_owned(), b: (*b).to_owned() },
         ["repro", run] => RunsQuery::Repro((*run).to_owned()),

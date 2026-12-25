@@ -26,13 +26,13 @@ pub fn apply(query: &RunsQuery, root: &Path) -> Vec<Msg> {
             "recorded runs".to_owned(),
             view::render_fleet(&view::fleet(root)),
         )),
-        RunsQuery::Inspect { shift: run, node: None } => open(run).map(|(name, rec)| {
+        RunsQuery::Inspect { run, node: None } => open(run).map(|(name, rec)| {
             let mut t = view::graph(&rec, &name);
             t.push_str(&view::timeline(&rec, &Filter::default()));
             (name, t)
         }),
         RunsQuery::Inspect {
-            shift: run,
+            run,
             node: Some(id),
         } => open(run).and_then(|(name, rec)| {
             view::inspect(&rec, id)
