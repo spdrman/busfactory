@@ -4,7 +4,7 @@
 //! `.docx` is a zip. The layout is fixed and nothing else is read:
 //!
 //! ```text
-//! manifest.toml            format = 1, name, description, routes = [...], drivers = [...]
+//! manifest.toml            format = 2, name, description, routes = [...], drivers = [...]
 //! routes/<name>.toml    one per route the manifest lists
 //! drivers/<name>.md         optional, one per driver the manifest lists
 //! README or README.md      optional
@@ -22,7 +22,7 @@ use super::{valid_name, validate, Route, MAX_STOPS};
 use crate::driver::{def, DefSource, PermissionMode, Scope};
 use crate::ids::DriverName;
 use crate::persist::fs::{
-    commit_staged, create_private_dir, read_regular, stage_private, ReadError,
+    commit_staged, create_private_dir, read_regular, stage_private, version_refusal, ReadError,
 };
 use crate::Redactor;
 
@@ -31,7 +31,7 @@ use crate::Redactor;
 pub const EXTENSION: &str = "busfactory";
 
 /// The `format` a manifest has to say.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// The most a bundle file may be, headers and padding included.
 pub const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
@@ -111,6 +111,8 @@ pub enum BundleError {
     Io(String, String),
     #[error("{0} holds a control character (an escape sequence would reach a terminal)")]
     Control(String),
+    #[error("{0}")]
+    Version(String),
 }
 
 /// A tar block.
@@ -354,6 +356,10 @@ fn matches(listed: &[String], present: &[(String, String)], what: &str) -> Resul
 /// Reads a bundle from its bytes. Every limit and refusal of the module comment applies, and
 /// nothing is written anywhere.
 pub fn read(bytes: &[u8], redactor: &Redactor) -> Result<Bundle, BundleError> {
+    read_named(bytes, redactor, "the bundle")
+}
+
+fn read_named(bytes: &[u8], redactor: &Redactor, name: &str) -> Result<Bundle, BundleError> {
     let mut manifest = None;
     let (mut routes, mut drivers, mut readme) = (Vec::new(), Vec::new(), None);
     for (path, data) in entries(bytes)? {
@@ -388,11 +394,12 @@ pub fn read(bytes: &[u8], redactor: &Redactor) -> Result<Bundle, BundleError> {
     if control(&manifest.name) || control(&manifest.description) {
         return Err(BundleError::Control("manifest.toml".into()));
     }
-    if manifest.format != FORMAT {
-        return Err(BundleError::Manifest(format!(
-            "format {} is not one this busfactory reads (it reads {FORMAT})",
-            manifest.format
-        )));
+    if let Some(said) = version_refusal(
+        Path::new(name),
+        u64::from(manifest.format),
+        u64::from(FORMAT),
+    ) {
+        return Err(BundleError::Version(said));
     }
     if !valid_name(&manifest.name) {
         return Err(BundleError::BadName(esc(&manifest.name)));
@@ -471,7 +478,7 @@ pub fn read_file(path: &Path, redactor: &Redactor) -> Result<Bundle, BundleError
         ReadError::TooBig(n, _) => BundleError::TooBig(n),
         e => BundleError::Io(path.display().to_string(), e.to_string()),
     })?;
-    read(&bytes, redactor)
+    read_named(&bytes, redactor, &path.display().to_string())
 }
 
 /// One ustar entry with fixed metadata.

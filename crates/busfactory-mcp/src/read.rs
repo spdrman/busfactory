@@ -10,7 +10,7 @@ use std::sync::Arc;
 use busfactory_core::agent::{self, def::model_str, def::to_json, Scope};
 use busfactory_core::config::Limits;
 use busfactory_core::live_tools::LiveTools;
-use busfactory_core::route::compile::{capability_problems, compile};
+use busfactory_core::route::compile::{capability_problems, compile, PLAN_VERSION};
 use busfactory_core::route::{self, Route};
 use busfactory_core::run::result::escape_markers;
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
@@ -40,7 +40,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "type": "object",
             "properties": {
                 "kind": { "const": "busfactory.route.plan" },
-                "manifest_version": { "const": 1 },
+                "manifest_version": { "const": PLAN_VERSION },
                 "compiler": text,
                 "route": object,
                 "entry": text,

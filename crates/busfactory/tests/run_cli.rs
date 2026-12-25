@@ -323,7 +323,7 @@ fn sessions_land_under_the_xdg_state_dir_with_private_modes() {
     assert_eq!(json["id"], id.as_str());
     assert_eq!(json["lead"], "explore");
     assert_eq!(json["outcome"], "completed");
-    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["schema_version"], 2);
     // The state dir itself and its parents we created are private too.
     assert_eq!(mode(&home.path().join(".local/state/busfactory")), 0o700);
 }

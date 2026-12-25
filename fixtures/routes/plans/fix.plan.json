@@ -52,7 +52,7 @@
     "required_for": [],
     "stops": {}
   },
-  "compiler": "busfactory-route-compiler/1",
+  "compiler": "busfactory-route-compiler/2",
   "connections": [
     {
       "from": "explore",
@@ -236,9 +236,9 @@
     "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.route.plan",
-  "manifest_version": 1,
+  "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:e218317875fb2e57f00502fa6c127df6d5c70c5f3cfcfb0bc3955bc50f17eaad",
+  "plan_hash": "sha256:e976975ed9832474bbfb143bcd27f79be3c3138941e320def3444ddd091d04c9",
   "plan_only_because": null,
   "prompts": {
     "sha256:3458bae05aa0b647229604f9ef2633ce10f2840dc62c610658491449d1be7062": "Verify the fix: run the project's tests and report what passed and what failed. Problem: {{input}}",
