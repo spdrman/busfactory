@@ -26,6 +26,7 @@ struct Reader {
     asked: Mutex<Vec<(String, Vec<String>)>>,
     written_units: Mutex<u64>,
     broken: Mutex<bool>,
+    recorded: Mutex<bool>,
 }
 
 fn fixture(name: &str) -> Value {
@@ -72,6 +73,20 @@ impl BusDocker for Reader {
             .push((image.to_owned(), devices.to_vec()));
         if *self.broken.lock().unwrap() {
             return Err("image not found".into());
+        }
+        if *self.recorded.lock().unwrap() {
+            let names = [
+                "real_hdd_st500lm021.json",
+                "real_ssd_850_evo.json",
+                "real_ssd_870_evo.json",
+                "real_iscsi_lun.json",
+                "real_nvme_kingston.json",
+            ];
+            return Ok(names
+                .iter()
+                .map(|name| serde_json::to_string(&fixture(name)).unwrap() + "\n")
+                .collect::<Vec<_>>()
+                .join("\n"));
         }
         let mut nvme = fixture("nvme.json");
         nvme["nvme_smart_health_information_log"]["data_units_written"] =
@@ -432,4 +447,42 @@ fn a_device_name_that_is_not_a_plain_disk_is_never_passed_in_764() {
     let devices = body.host_config.unwrap().devices.unwrap();
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].path_on_host.as_deref(), Some("/dev/sdb"));
+}
+
+#[tokio::test]
+async fn the_output_of_the_reader_for_five_recorded_drives_is_five_disks_and_no_serial_764() {
+    let (rig, reader) = on(|_| {}).await;
+    *reader.recorded.lock().unwrap() = true;
+    let names = ["sda", "sdb", "sdc", "sdd", "nvme0n1"];
+    rig.coordinator.report_hardware(
+        "w1",
+        Hardware {
+            storage: names
+                .iter()
+                .map(|name| StorageDevice {
+                    name: (*name).into(),
+                    kind: None,
+                    bytes: Some(TB),
+                })
+                .collect(),
+            ..Hardware::default()
+        },
+    );
+    rig.coordinator.read_drives().await;
+    let found = drives(&rig).await;
+    let seen: Vec<(&str, DriveKind)> = found.iter().map(|d| (d.device.as_str(), d.kind)).collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("sda", DriveKind::Hdd),
+            ("sdb", DriveKind::Ssd),
+            ("sdc", DriveKind::Ssd),
+            ("sdd", DriveKind::Virtual),
+            ("nvme0n1", DriveKind::Nvme),
+        ]
+    );
+    assert_eq!(found[0].outlook, Outlook::HardDisk);
+    assert_eq!(found[3].outlook, Outlook::NotAvailable);
+    let json = serde_json::to_string(&rig.coordinator.buses().await).unwrap();
+    assert!(!json.contains("EXAMPLE"), "{json}");
 }
