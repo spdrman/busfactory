@@ -188,3 +188,75 @@ pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
     }
     out
 }
+
+pub struct CliJournal {
+    path: PathBuf,
+    file: std::fs::File,
+    seq: u64,
+    len: u64,
+}
+
+pub fn journal_path(dir: &std::path::Path, attempt: Uuid) -> PathBuf {
+    dir.join(format!("clis-{attempt}.jsonl"))
+}
+
+impl CliJournal {
+    pub fn open(dir: &std::path::Path, attempt: Uuid) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind};
+        let path = journal_path(dir, attempt);
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).append(true).create(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&path)?;
+        let bytes = std::fs::read(&path)?;
+        let len = bytes
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |end| end + 1);
+        let text = String::from_utf8(bytes[..len].to_vec())
+            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+        let records = decode(&text).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+        if len as u64 != file.metadata()?.len() {
+            file.set_len(len as u64)?;
+            file.sync_all()?;
+        }
+        Ok(Self {
+            path,
+            file,
+            seq: records.len() as u64,
+            len: len as u64,
+        })
+    }
+
+    pub fn records(&self) -> std::io::Result<Vec<CliRecord>> {
+        let text = std::fs::read_to_string(&self.path)?;
+        decode(&text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+
+    pub fn record(&mut self, cli: Uuid, fact: CliFact) -> std::io::Result<()> {
+        use std::io::Write;
+        let at_unix_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let record = CliRecord {
+            version: CLI_JOURNAL_VERSION,
+            seq: self.seq + 1,
+            at_unix_ms,
+            cli,
+            fact,
+        };
+        let line = encode(&record)?;
+        let written = self
+            .file
+            .write_all(line.as_bytes())
+            .and_then(|()| self.file.sync_data());
+        if let Err(e) = written {
+            let _ = self.file.set_len(self.len);
+            return Err(e);
+        }
+        self.seq += 1;
+        self.len += line.len() as u64;
+        Ok(())
+    }
+}
