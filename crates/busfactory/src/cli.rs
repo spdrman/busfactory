@@ -40,6 +40,86 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+/// A first word that is no command, followed by a word that is one of our commands or actions
+/// (`busfactory <word> run x`): clap would take the first as the prompt and start a session on the
+/// rest. The reason to refuse it, or `None` for every call that works as it did.
+pub fn stray_command(args: &[std::ffi::OsString]) -> Option<String> {
+    use clap::CommandFactory;
+    let cmd = Cli::command();
+    let takes_value = |long: Option<&str>, short: Option<char>| {
+        cmd.get_arguments().any(|a| {
+            a.get_action().takes_values()
+                && ((long.is_some() && a.get_long() == long)
+                    || (short.is_some() && a.get_short() == short))
+        })
+    };
+    let mut words: Vec<&str> = Vec::new();
+    let mut rest = args.iter().filter_map(|a| a.to_str());
+    while let Some(arg) = rest.next() {
+        if arg == "--" {
+            words.extend(rest.by_ref());
+        } else if let Some(long) = arg.strip_prefix("--") {
+            if !long.contains('=') && takes_value(Some(long), None) {
+                rest.next();
+            }
+        } else if let Some(short) = arg.strip_prefix('-').filter(|s| s.chars().count() == 1) {
+            if takes_value(None, short.chars().next()) {
+                rest.next();
+            }
+        } else if !arg.starts_with('-') {
+            words.push(arg);
+        }
+        if words.len() == 2 {
+            break;
+        }
+    }
+    let [first, second] = words[..] else {
+        return None;
+    };
+    let top: Vec<&str> = cmd
+        .get_subcommands()
+        .flat_map(|c| std::iter::once(c.get_name()).chain(c.get_all_aliases()))
+        .chain(["help"])
+        .collect();
+    if top.contains(&first) {
+        return None;
+    }
+    let mut actions = cmd
+        .get_subcommands()
+        .flat_map(|c| c.get_subcommands().map(|s| s.get_name()))
+        .chain(top.iter().copied());
+    if !actions.any(|a| a == second) {
+        return None;
+    }
+    let distance = |a: &str, b: &str| {
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, x) in a.iter().enumerate() {
+            let mut diagonal = row[0];
+            row[0] = i + 1;
+            for (j, y) in b.iter().enumerate() {
+                let above = row[j + 1];
+                row[j + 1] = (diagonal + usize::from(x != y))
+                    .min(above + 1)
+                    .min(row[j] + 1);
+                diagonal = above;
+            }
+        }
+        row[b.len()]
+    };
+    let closest = top
+        .iter()
+        .map(|c| (distance(first, c), *c))
+        .filter(|(d, _)| *d <= 2)
+        .min()
+        .map_or(String::new(), |(_, c)| {
+            format!(" The closest command is `busfactory {c}`.")
+        });
+    Some(format!(
+        "busfactory has no command '{first}'.{closest} If '{first} {second} ...' is a prompt, put the whole prompt in quotes: busfactory \"{first} {second} ...\""
+    ))
+}
+
 /// Options that work before or after the subcommand.
 #[derive(Args, Debug, Default)]
 pub struct Global {
@@ -201,7 +281,7 @@ pub enum Command {
     Timetable(TimetableCmd),
     /// Serve routes to an MCP client over stdio or loopback HTTP
     Mcp(McpArgs),
-    /// The build and test queue on your own Docker Swarm: run, submit, wait, list, nodes (busfactory depot --help)
+    /// The build and test queue on your own Docker Swarm: run, submit, wait, passengers, buses (busfactory depot --help)
     Depot(DepotArgs),
     /// Put the example routes in .busfactory/routes
     Init,
@@ -1271,5 +1351,44 @@ mod tests {
         let err =
             Cli::try_parse_from(["busfactory", "--permission-mode", "yolo", "doctor"]).unwrap_err();
         assert_eq!(err.exit_code(), 2);
+    }
+
+    #[test]
+    fn a_first_word_that_is_no_command_before_a_command_is_stray() {
+        let stray = |args: &[&str]| {
+            stray_command(
+                &args
+                    .iter()
+                    .map(std::ffi::OsString::from)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for args in [
+            ["zzz", "run", "x"].as_slice(),
+            ["zzz", "list"].as_slice(),
+            ["--model", "haiku", "zzz", "show"].as_slice(),
+            ["-vv", "zzz", "doctor"].as_slice(),
+        ] {
+            assert!(
+                stray(args).is_some_and(|m| m.contains("in quotes")),
+                "{args:?}"
+            );
+        }
+        for args in [
+            [].as_slice(),
+            ["fix the build"].as_slice(),
+            ["zzz"].as_slice(),
+            ["zzz", "tests"].as_slice(),
+            ["run", "fix"].as_slice(),
+            ["route", "list"].as_slice(),
+            ["--model", "run", "doctor"].as_slice(),
+            ["--model=haiku", "run", "hi"].as_slice(),
+            ["help", "run"].as_slice(),
+            ["--cwd", "/some/dir", "route", "run", "ship", "x"].as_slice(),
+            ["--cwd", "/some/dir", "route", "resume", "id"].as_slice(),
+            ["--", "fix the", "build"].as_slice(),
+        ] {
+            assert_eq!(stray(args), None, "{args:?}");
+        }
     }
 }

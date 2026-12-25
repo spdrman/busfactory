@@ -488,7 +488,7 @@ pub struct PassengerArgs {
         help = "amd64, arm64 or any (default: what the image alias is built for)"
     )]
     pub platform: Option<PlatformChoice>,
-    /// The worktree to luggage (default: the one around the current directory)
+    /// The worktree to pack (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
     #[arg(

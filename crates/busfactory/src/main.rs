@@ -100,6 +100,12 @@ fn depot_main(args: impl Iterator<Item = std::ffi::OsString>) -> u8 {
 
 fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
     // clap prints its own help and usage errors and exits 0 or 2.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(why) = cli::stray_command(&argv) {
+        Cli::command()
+            .error(clap::error::ErrorKind::InvalidSubcommand, why)
+            .exit();
+    }
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {

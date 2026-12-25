@@ -2,7 +2,7 @@
 //! [`DepotClient`], the same calls the command line makes, so there is no second lifecycle here. The
 //! binary attaches the fleet with [`Server::with_depot`]; without it nothing is listed.
 //!
-//! Paths in arguments are the driver's own machine. A workspace to luggage and a file to save an
+//! Paths in arguments are the driver's own machine. A workspace to pack and a file to save an
 //! parcel into have to sit inside the workspace roots: `client.workspace_roots` of the depot
 //! config, or else the git worktree the server was started in.
 //!
@@ -51,7 +51,7 @@ pub struct Depot {
 
 /// Name, whether it only reads, whether it stops work, and what it says it does.
 const TOOLS: [(&str, bool, bool, &str); 12] = [
-    ("depot_submit", false, false, "Luggage a workspace, uncommitted changes included, and queue a command on the depot fleet. Give a profile, or cpu and memory. Returns at once with the passenger id; send the same idempotency_key to retry a submission safely."),
+    ("depot_submit", false, false, "Pack a workspace, uncommitted changes included, and queue a command on the depot fleet. Give a profile, or cpu and memory. Returns at once with the passenger id; send the same idempotency_key to retry a submission safely."),
     ("depot_status", true, false, "One passenger: state, reason, trip, bus, resource request, timestamps and outcome."),
     ("depot_passengers", true, false, "Passengers of the fleet, newest first, a page at a time."),
     ("depot_wait", true, false, "Wait up to 30 seconds for a passenger to settle. terminal=false means it is still going; call again later. Waiting never cancels the passenger."),
@@ -72,7 +72,7 @@ fn input_schema(tool: &str) -> Value {
     let (props, required): (Value, &[&str]) = match tool {
         "depot_submit" => (
             json!({
-                "workspace": { "type": "string", "description": "Directory to luggage, inside the workspace roots." },
+                "workspace": { "type": "string", "description": "Directory to pack, inside the workspace roots." },
                 "argv": { "type": "array", "items": string, "minItems": 1, "description": "Run directly, without a shell." },
                 "profile": string, "cpu": string, "memory": string, "disk": string, "cwd": string, "image": string,
                 "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "Defaults to the profile's platform, then to what the image alias is built for." },

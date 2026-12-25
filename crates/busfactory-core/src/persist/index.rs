@@ -104,23 +104,34 @@ impl Index {
         if let Some(dir) = path.parent() {
             create_private_dir(dir)?;
         }
+        let damaged = |e: &rusqlite::Error| {
+            matches!(
+                e.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+            )
+        };
         let conn = match connect(path) {
-            Err(e)
-                if matches!(
-                    e.sqlite_error_code(),
-                    Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
-                ) =>
-            {
-                let mut damaged = path.as_os_str().to_owned();
-                damaged.push(".damaged");
-                fs::rename(path, damaged)?;
-                for side in ["-wal", "-shm"] {
-                    let mut name = path.as_os_str().to_owned();
-                    name.push(side);
-                    let _ = fs::remove_file(name);
+            Err(e) if damaged(&e) => match connect(path) {
+                Err(e) if damaged(&e) => {
+                    let aside = |n: u32| {
+                        let mut name = path.as_os_str().to_owned();
+                        name.push(".damaged");
+                        if n > 0 {
+                            name.push(format!(".{n}"));
+                        }
+                        PathBuf::from(name)
+                    };
+                    let free = (0..).map(aside).find(|p| !p.exists()).unwrap();
+                    fs::rename(path, free)?;
+                    for side in ["-wal", "-shm"] {
+                        let mut name = path.as_os_str().to_owned();
+                        name.push(side);
+                        let _ = fs::remove_file(name);
+                    }
+                    connect(path).map_err(io_err)?
                 }
-                connect(path).map_err(io_err)?
-            }
+                other => other.map_err(io_err)?,
+            },
             other => other.map_err(io_err)?,
         };
         #[cfg(unix)]
@@ -569,5 +580,18 @@ INSERT INTO memory_files VALUES ('a.md', 'user', 'memory', 1, 'h');
                 .starts_with("this was never sqlite"),
             "the damaged file is kept"
         );
+    }
+
+    #[test]
+    fn a_second_damaged_file_does_not_overwrite_the_first_one_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("i.sqlite");
+        for round in ["first", "second"] {
+            fs::write(&path, format!("{round} {}", "not sqlite ".repeat(300))).unwrap();
+            drop(Index::open(&path).unwrap());
+        }
+        let kept = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(kept("i.sqlite.damaged").starts_with("first "));
+        assert!(kept("i.sqlite.damaged.1").starts_with("second "));
     }
 }
