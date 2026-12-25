@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use busfactory_depot_core::report::{KeepReport, KeepStart};
 use busfactory_depot_core::snapshot::{EntryKind, LuggageManifest};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub const STATE_FILE: &str = ".depot/manifest.json";
 pub const SOURCE_DIR: &str = "src";
@@ -221,13 +222,18 @@ pub fn sync(staged: &Path, manifest: &LuggageManifest, work: &Path) -> Result<()
         })
         .unwrap_or_default();
     let stamps = previous.as_ref().map(|p| &p.stamps);
+    let racy_from = fs::metadata(&state_path).map_or(i64::MIN, |m| m.mtime() - 1);
     for entry in &manifest.entries {
         let dest = source.join(&entry.path);
         let unchanged = before.get(entry.path.as_str()) == Some(&&entry.kind)
             && match &entry.kind {
-                EntryKind::File { .. } => {
-                    stamps.and_then(|s| s.get(&entry.path)).copied() == stamp(&dest)
-                        && stamp(&dest).is_some()
+                EntryKind::File { sha256, .. } => {
+                    let kept = stamps.and_then(|s| s.get(&entry.path)).copied();
+                    kept.is_some()
+                        && kept == stamp(&dest)
+                        && (kept.is_some_and(|(_, secs, _)| secs < racy_from)
+                            || fs::read(&dest)
+                                .is_ok_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == *sha256))
                 }
                 EntryKind::Symlink { target } => {
                     fs::read_link(&dest).is_ok_and(|now| now == Path::new(target))

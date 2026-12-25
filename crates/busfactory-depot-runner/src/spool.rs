@@ -148,7 +148,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let job = dir.path().join("attempt-1");
         let path = write(&job, &spooled()).unwrap();
-        assert_eq!(pending(dir.path()), [path.clone()]);
+        assert_eq!(pending(dir.path()), std::slice::from_ref(&path));
         let later = SystemTime::now() + Duration::from_secs(7200);
         assert_eq!(expire(dir.path(), later, Duration::from_secs(3600)), [path]);
     }
