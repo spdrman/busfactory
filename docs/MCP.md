@@ -586,15 +586,15 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `extensions install` | `extension_install` | `tools` | - | - |
 | `extensions verify` | `extension_verify` | `tools` | - | - |
 | `extensions update` | `extension_update` | `tools` | - | - |
-| `extensions list` | - | - | a client reads the installed set with `extension_verify` for one id, and the full list stays at the keyboard | - |
-| `extensions enable` | - | - | turns an installed extension on, which is the keyboard's: `extension_install` leaves the package disabled so a person decides | - |
-| `extensions disable` | - | - | a switch on what runs in the session, so a person flips it at the keyboard | - |
-| `extensions pin` | - | - | holds an extension at one version, a choice a person makes at the keyboard | - |
-| `extensions unpin` | - | - | releases a pin, a choice a person makes at the keyboard | - |
-| `extensions rollback` | - | - | puts an older version back in place of the current one, so a person does it at the keyboard | - |
+| `extensions list` | `extension_list` | `tools` | - | - |
+| `extensions enable` | `extension_enable` | `tools` | - | - |
+| `extensions disable` | `extension_disable` | `tools` | - | - |
+| `extensions pin` | `extension_pin` | `tools` | - | - |
+| `extensions unpin` | `extension_unpin` | `tools` | - | - |
+| `extensions rollback` | `extension_rollback` | `tools` | - | - |
 | `extensions remove` | `extension_remove` | `tools` | - | - |
 | `extensions test` | `extensions_test` | `extensions-test` | - | - |
-| `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
+| `extensions publish` | `extension_publish` | `tools` | - | - |
 
 The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows in this table. They, `route_create` and `route_update` (`--allow write`), and the other tools no command stands behind are in the second table below. `demo` is hidden from `--help` and is not listed.
 
@@ -720,8 +720,21 @@ A shell client that submitted a depot passenger can tell the open session about 
 | `extension_verify` | `id` | the recorded hash checked again, with the registry's revocations and the policy |
 | `extension_update` | `id` | the newest version that passes, verified |
 | `extension_remove` | `id` | removed |
+| `extension_list` | none | the installed set, as `busfactory --json extensions list` prints it |
+| `extension_enable` | `id`, `digest` | enabled, once the package is re-checked and its digest is the one given |
+| `extension_disable` | `id` | disabled |
+| `extension_pin` | `id` | pinned |
+| `extension_unpin` | `id` | unpinned |
+| `extension_rollback` | `id` | the previous version active again, re-hashed and checked |
+| `extension_publish` | `dir` | the package directory added to the registry directory, with its hash |
 
-What a client adds starts at ask. The permission mode and the sandbox apply to the new tool as they do to any `bash` call, and a command that only a tool a client added covers asks in every mode that can ask (bypass included) until you type `/tool allow tea`, or answer a prompt for it with "allow for the session". There is no tool for allowing: that stays at the keyboard, and `session_command` refuses `/tool` lines. The log row says `mcp` and the client's name, and the audit line carries the client too. An extension install keeps what the CLI checks (`busfactory extensions install`: the policy, the signature, the per-CLI flag allowlist), verifies the package before anything else, takes no secret and no `accept` list (an escalation is refused with the CLI's own message), and leaves the extension disabled until you run `busfactory extensions enable <id>`.
+What a client adds starts at ask. The permission mode and the sandbox apply to the new tool as they do to any `bash` call, and a command that only a tool a client added covers asks in every mode that can ask (bypass included) until you type `/tool allow tea`, or answer a prompt for it with "allow for the session". There is no tool for allowing: that stays at the keyboard, and `session_command` refuses `/tool` lines. The log row says `mcp` and the client's name, and the audit line carries the client too. An extension install keeps what the CLI checks (`busfactory extensions install`: the policy, the signature, the per-CLI flag allowlist), verifies the package before anything else, takes no secret and no `accept` list (an escalation is refused with the CLI's own message), and leaves the extension disabled until it is enabled.
+
+Installing, updating, rolling back, enabling and removing an extension ask first, the way the other write tools do (see Confirmation): the form says where the package comes from (the registry directory), its digest, and what it lets the host run (each program and whether it is on the host's allowlist, and the argv), and the call goes on only when the person retypes the extension's id. Enabling is what lets the host run foreign code, so `extension_enable` also needs the `digest` the package really has (read it from `extension_list` or `extension_verify`): a missing or different digest, a revoked package or a copy that no longer matches its recorded hash is refused with nothing changed, whether or not the client can be asked. `extension_publish` reads a directory you name and writes only the registry directory, and installs and enables nothing. No tool takes a secret, an `accept` list or a way around the digest.
+
+### Accounts stay out of MCP
+
+No tool adds, tests, enables, disables, removes or revokes an account, or shows or resolves a credential, and none ever will without a new decision from the owner (EPIC #799, part 5). `account_list` stays: it names the accounts and never a key. The reason is that every one of those commands either takes a key, hands one back, spends one against a provider or changes which key a run uses, and a result, an error or the audit line of an MCP call is text a model reads. Whatever the redactor catches, the safe place for a credential is a path no model can call. A test (`busfactory-mcp/tests/extensions_799_5.rs`) lists every tool with every capability on and fails when one that touches accounts shows up besides `account_list`.
 
 With `tools` off, every one of these calls is refused with a sentence that names `/mcp allow tools`. `/mcp lock` freezes the capabilities, so a client cannot change what the keyboard left, and `/mcp unlock` lifts it. `/mcp deny tools` takes the tools away again.
 
