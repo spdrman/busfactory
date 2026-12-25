@@ -1397,10 +1397,7 @@ impl DepotConfig {
         Ok((request, note))
     }
 
-    pub async fn with_fleet_images(
-        &self,
-        client: &dyn DepotClient,
-    ) -> Self {
+    pub async fn with_fleet_images(&self, client: &dyn DepotClient) -> Self {
         let mut config = self.clone();
         if let Ok(fleet) = client.images().await {
             config.images = fleet.images;
