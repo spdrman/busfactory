@@ -25,6 +25,13 @@ struct Fake {
 
 #[async_trait]
 impl DepotAdmin for Fake {
+    fn plan(&self, tool: &str, _args: &Map<String, Value>) -> Result<String, String> {
+        match tool {
+            "depot_lab_host" => Ok("big: /usr/bin/docker info --format '{{json .}}'".into()),
+            _ => Ok(String::new()),
+        }
+    }
+
     async fn run(&self, tool: &str, args: &Map<String, Value>) -> Result<Value, DepotError> {
         self.calls
             .lock()
@@ -164,12 +171,13 @@ const CONTROL: [&str; 12] = [
     "depot_disk_probe",
 ];
 const WITH_FLEET_ONLY: [&str; 1] = ["depot_report"];
-const RETYPED: [&str; 5] = [
+const RETYPED: [&str; 6] = [
     "depot_restart",
     "depot_state_move",
     "depot_config_set",
     "depot_backup_restore",
     "depot_failover",
+    "depot_lab_host",
 ];
 
 fn every() -> impl Iterator<Item = &'static str> {
@@ -429,6 +437,7 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
         ("depot_config_set", "client.url"),
         ("depot_backup_restore", "/srv/depot/restored"),
         ("depot_failover", "depot-b"),
+        ("depot_lab_host", "docker info --format"),
     ];
     for (name, mention) in sentences {
         let form = r

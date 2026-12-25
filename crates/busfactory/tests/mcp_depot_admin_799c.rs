@@ -191,6 +191,14 @@ fn refusal(client: &mut McpClient, tool: &str, args: Value) -> Value {
     serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
+fn blocked(client: &mut McpClient, tool: &str, args: Value) -> String {
+    let reply = client
+        .call(tool, args)
+        .unwrap_or_else(|e| panic!("{tool}: {e:?}"));
+    assert_eq!(reply["isError"], true, "{tool}: {reply}");
+    reply["content"][0]["text"].as_str().unwrap().to_owned()
+}
+
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -565,8 +573,7 @@ fn a_client_that_cannot_be_asked_is_refused_for_the_tools_that_need_a_person_and
     ];
     for (tool, args) in calls {
         assert!(listed.iter().any(|n| n == tool), "{tool} is not listed");
-        let reply = refusal(&mut c, tool, args);
-        let text = reply["content"][0]["text"].as_str().unwrap();
+        let text = blocked(&mut c, tool, args);
         assert!(text.contains("cannot be asked"), "{tool}: {text}");
         assert!(text.contains("--confirm never"), "{tool}: {text}");
     }
