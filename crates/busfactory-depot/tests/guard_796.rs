@@ -405,6 +405,14 @@ fn issue_796_a_bus_that_is_down_fails_and_says_so() {
     assert!(!said.contains("the bus is paused"), "{said}");
 }
 
+fn shell_is_missing(shell: &str) -> bool {
+    let missing = shell == "zsh" && Command::new(shell).args(["-c", "true"]).status().is_err();
+    if missing {
+        println!("skipping {shell}: it is not on PATH");
+    }
+    missing
+}
+
 fn stripped_guard_is_healed_by(shell: &str) {
     let service = Service::with(
         "image OLD\nreserve-cpu 1\nreserve-memory 4GiB\nlabel depot.guard=true\n",
@@ -430,6 +438,9 @@ fn stripped_guard_is_healed_by(shell: &str) {
 #[test]
 fn issue_796_a_stripped_guard_is_healed_under_sh_bash_and_zsh() {
     for shell in ["sh", "bash", "zsh"] {
+        if shell_is_missing(shell) {
+            continue;
+        }
         stripped_guard_is_healed_by(shell);
     }
 }
@@ -437,6 +448,9 @@ fn issue_796_a_stripped_guard_is_healed_under_sh_bash_and_zsh() {
 #[test]
 fn issue_796_the_guard_update_text_also_runs_under_bash_and_zsh() {
     for shell in ["bash", "zsh"] {
+        if shell_is_missing(shell) {
+            continue;
+        }
         let service = Service::with(FULL, "completed");
         let (ok, said) = service.run_in(shell, &mars());
         assert!(ok, "{shell}: {said}");

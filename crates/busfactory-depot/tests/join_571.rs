@@ -476,3 +476,38 @@ async fn ordinary_names_labels_images_and_addresses_still_pass_the_check() {
     }
     assert!(!shell.log().is_empty());
 }
+
+#[tokio::test]
+async fn issue_798_the_guard_is_created_detached_and_one_that_cannot_start_fails_with_the_tasks_error(
+) {
+    for image in [None, Some("registry:5000/depot-guard@sha256:abc")] {
+        let mut spec = spec();
+        spec.guard_image = image.map(str::to_owned);
+        let inner = world(World {
+            running_after: 99,
+            ..World::default()
+        });
+        let shell = Script::new(move |host, command, input| {
+            if host == "higara" && command.contains("{{.Error}}") {
+                Ok("Rejected 1 second ago \"failed to resolve reference: not found\"\n".to_owned())
+            } else {
+                (inner.answer)(host, command, input)
+            }
+        });
+        let failure = join(&shell, &spec).await.unwrap_err();
+        assert_eq!(failure.step, "guard running", "{image:?}");
+        assert!(
+            failure.why.contains("failed to resolve reference"),
+            "{image:?}: {}",
+            failure.why
+        );
+        assert!(
+            shell
+                .commands()
+                .iter()
+                .any(|c| c.contains("docker service create --detach --name depot-guard-mars")),
+            "{image:?}: {:?}",
+            shell.commands()
+        );
+    }
+}
