@@ -1047,7 +1047,7 @@ fn attached<G: Graph>(
         }
         Ask::AttachedJourneyResume { shift_id, reconcile } => {
             let Some((tool, stop)) = ui.leadless.as_ref() else {
-                return Ok(Err("this session has no journey host, so a journey cannot be resumed".into()));
+                return Ok(Err("this session has no route scheduler, so a journey cannot be resumed".into()));
             };
             let journal: uuid::Uuid = match shift_id.parse() {
                 Ok(j) => j,
