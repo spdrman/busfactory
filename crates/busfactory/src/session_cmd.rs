@@ -354,6 +354,29 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_index_file_is_rebuilt_and_the_session_list_still_answers() {
+        let home = busfactory_testkit::xdg_temp();
+        let dir = home.paths.state.join("sessions/fresh");
+        fs::create_dir_all(&dir).unwrap();
+        SessionMeta::new(
+            SessionId::new(),
+            "2026-12-01T00:00:00.000Z".into(),
+            Some("original".into()),
+            "/p".into(),
+            "lead",
+        )
+        .write(&dir)
+        .unwrap();
+        fs::create_dir_all(&home.paths.data).unwrap();
+        fs::write(home.paths.data.join("index.sqlite"), "garbage ".repeat(500)).unwrap();
+        for rebuild in [false, true] {
+            let rows = super::index(&home.paths, rebuild).unwrap().list().unwrap();
+            assert_eq!(rows.len(), 1, "rebuild {rebuild}");
+            assert_eq!(rows[0]["topic"], "original");
+        }
+    }
+
+    #[test]
     fn an_export_says_which_lines_a_client_sent() {
         let lines = [
             json!({"t": "t1", "type": "message", "role": "user", "via": "mcp", "client": "editor", "blocks": [{"type": "text", "text": "from the client"}]}),

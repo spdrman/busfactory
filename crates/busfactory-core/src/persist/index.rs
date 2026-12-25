@@ -38,26 +38,30 @@ pub(crate) fn io_err(e: rusqlite::Error) -> io::Error {
     io::Error::other(format!("index.sqlite: {e}"))
 }
 
-fn prepare(conn: &mut Connection) -> io::Result<()> {
+fn prepare(conn: &mut Connection) -> rusqlite::Result<()> {
     let version =
         |conn: &Connection| conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
-    if version(conn).map_err(io_err)? != VERSION {
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(io_err)?;
-        if version(&tx).map_err(io_err)? != VERSION {
+    if version(conn)? != VERSION {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&tx)? != VERSION {
             tx.execute_batch(
                 "DROP TABLE IF EXISTS memory_fts; DROP TABLE IF EXISTS memory_files;
                  DROP TABLE IF EXISTS runs; DROP TABLE IF EXISTS sessions;",
-            )
-            .map_err(io_err)?;
-            tx.execute_batch(SCHEMA).map_err(io_err)?;
-            tx.pragma_update(None, "user_version", VERSION)
-                .map_err(io_err)?;
+            )?;
+            tx.execute_batch(SCHEMA)?;
+            tx.pragma_update(None, "user_version", VERSION)?;
         }
-        tx.commit().map_err(io_err)?;
+        tx.commit()?;
     }
-    conn.execute_batch(SCHEMA).map_err(io_err)
+    conn.execute_batch(SCHEMA)
+}
+
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    let mut conn = Connection::open(path)?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    prepare(&mut conn)?;
+    Ok(conn)
 }
 
 fn current_sessions(
@@ -100,11 +104,25 @@ impl Index {
         if let Some(dir) = path.parent() {
             create_private_dir(dir)?;
         }
-        let mut conn = Connection::open(path).map_err(io_err)?;
-        conn.busy_timeout(BUSY_TIMEOUT).map_err(io_err)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL;")
-            .map_err(io_err)?;
-        prepare(&mut conn)?;
+        let conn = match connect(path) {
+            Err(e)
+                if matches!(
+                    e.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+                ) =>
+            {
+                let mut damaged = path.as_os_str().to_owned();
+                damaged.push(".damaged");
+                fs::rename(path, damaged)?;
+                for side in ["-wal", "-shm"] {
+                    let mut name = path.as_os_str().to_owned();
+                    name.push(side);
+                    let _ = fs::remove_file(name);
+                }
+                connect(path).map_err(io_err)?
+            }
+            other => other.map_err(io_err)?,
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -117,7 +135,7 @@ impl Index {
     /// caller can `rebuild` or `sync` it and ask, and the file on disk stays as it is.
     pub fn in_memory() -> io::Result<Self> {
         let mut conn = Connection::open_in_memory().map_err(io_err)?;
-        prepare(&mut conn)?;
+        prepare(&mut conn).map_err(io_err)?;
         Ok(Self { conn })
     }
 
@@ -531,6 +549,25 @@ INSERT INTO memory_files VALUES ('a.md', 'user', 'memory', 1, 'h');
             again.list().unwrap().len(),
             1,
             "a file of the current version is left alone"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_database_is_set_aside_and_the_index_starts_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("i.sqlite");
+        fs::write(&path, "this was never sqlite ".repeat(300)).unwrap();
+        let mut idx = Index::open(&path).unwrap();
+        assert!(idx.list().unwrap().is_empty());
+        idx.upsert(&session("S1", "2026-11-01T00:00:00.000Z"), &[])
+            .unwrap();
+        drop(idx);
+        assert_eq!(Index::open(&path).unwrap().list().unwrap().len(), 1);
+        assert!(
+            fs::read_to_string(dir.path().join("i.sqlite.damaged"))
+                .unwrap()
+                .starts_with("this was never sqlite"),
+            "the damaged file is kept"
         );
     }
 }
