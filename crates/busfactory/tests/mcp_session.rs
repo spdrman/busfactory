@@ -185,7 +185,7 @@ fn the_shift_a_client_names_reaches_the_session_as_it_was_written() {
             home.path(),
             run.path(),
             p,
-            &["--allow", "session-status", "--allow", "session-cancel", "--confirm", "never"],
+            &["--allow", "session-status", "--allow", "session-cancel", "--allow", "session-transcript", "--confirm", "never"],
         );
         let cancelled = c
             .call("session_cancel", json!({"shift": "01JCSHIFT0000000000000000A"}))
