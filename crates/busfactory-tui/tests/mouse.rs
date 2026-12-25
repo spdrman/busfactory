@@ -101,8 +101,8 @@ fn a_double_click_inside_400_ms_opens_the_transcript_and_a_slow_one_does_not() {
     );
 }
 
-fn testkit_run(seq: u128) -> RunId {
-    busfactory_testkit::tui::run_id(seq)
+fn testkit_run(seq: u128) -> ShiftId {
+    busfactory_testkit::tui::shift_id(seq)
 }
 
 #[test]
@@ -340,7 +340,10 @@ fn the_rail_strip_opens_on_a_click_and_a_checkpoint_opens_its_advice() {
     assert!(r.ui.drawn.areas.rail_open.is_some());
     assert!(r.text().contains("OPUS 5.5 ─"), "{}", r.text());
     let msgs = r.click(HitId::Checkpoint(0));
-    assert_eq!(names(&msgs), ["Ui(Focus(Advisor))", "Ui(Open(Advisor))"]);
+    assert_eq!(
+        names(&msgs),
+        ["Ui(Focus(Instructor))", "Ui(Open(Instructor))"]
+    );
     assert!(r.text().contains("last advice"), "{}", r.text());
     assert!(r.text().contains("plan skips auth"), "{}", r.text());
 }
@@ -409,13 +412,13 @@ fn every_mouse_action_has_a_keyboard_equivalent_with_the_same_message() {
     k.settle();
     assert_eq!(
         names(&k.press('a')),
-        ["Ui(Focus(Advisor))", "Ui(ToggleRail)"]
+        ["Ui(Focus(Instructor))", "Ui(ToggleRail)"]
     );
 
     // Click a checkpoint / Enter on the rail.
     assert_eq!(
         names(&k.key(crossterm::event::KeyCode::Enter)),
-        ["Ui(Open(Advisor))"]
+        ["Ui(Open(Instructor))"]
     );
 
     // The wheel / `k` and `j` in the log.
@@ -440,7 +443,7 @@ fn every_mouse_action_has_a_keyboard_equivalent_with_the_same_message() {
 fn eight(size: (u16, u16)) -> Rig {
     let mut app = session();
     for k in 0..8u128 {
-        worker(
+        driver(
             &mut app,
             2 + k,
             &format!("w{k}"),

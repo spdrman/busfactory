@@ -4,15 +4,15 @@ use async_trait::async_trait;
 use busfactory_depot::audit;
 use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
-use busfactory_depot::roster::{Member, NodeChange, RoleChange, Standing};
+use busfactory_depot::roster::{Member, BusChange, RoleChange, Standing};
 use busfactory_depot_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec, FleetObservation};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Role};
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::report::LogChunk;
-use busfactory_depot_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
+use busfactory_depot_core::{Arch, Availability, Platform, ResourceRequest, BusInfo};
 
-const NO_LABEL: &str = "no node label depot.enabled=true";
+const NO_LABEL: &str = "no bus label depot.enabled=true";
 const GRACE_S: u64 = 600;
 
 fn names(members: &[Member], standing: Standing) -> Vec<String> {
@@ -28,28 +28,28 @@ fn operator() -> Principal {
 }
 
 #[test]
-fn node_add_and_maintain_are_depot_actions_with_a_name_and_a_reason() {
-    use busfactory_depot::cli::{Action, DepotCli, NodeAction};
+fn bus_add_and_maintain_are_depot_actions_with_a_name_and_a_reason() {
+    use busfactory_depot::cli::{Action, DepotCli, BusAction};
     use clap::Parser;
-    let cli = DepotCli::try_parse_from(["depot", "node", "maintain", "MARS", "--why", "disk swap"]).unwrap();
+    let cli = DepotCli::try_parse_from(["depot", "bus", "maintain", "MARS", "--why", "disk swap"]).unwrap();
     match cli.action {
-        Some(Action::Node(NodeAction::Maintain { name, why })) => assert_eq!((name.as_str(), why.as_str()), ("MARS", "disk swap")),
+        Some(Action::Bus(BusAction::Maintain { name, why })) => assert_eq!((name.as_str(), why.as_str()), ("MARS", "disk swap")),
         other => panic!("{other:?}"),
     }
-    let cli = DepotCli::try_parse_from(["depot", "node", "add", "MARS"]).unwrap();
+    let cli = DepotCli::try_parse_from(["depot", "bus", "add", "MARS"]).unwrap();
     match cli.action {
-        Some(Action::Node(NodeAction::Add { name, why })) => assert_eq!((name.as_str(), why.as_str()), ("MARS", "by hand")),
+        Some(Action::Bus(BusAction::Add { name, why })) => assert_eq!((name.as_str(), why.as_str()), ("MARS", "by hand")),
         other => panic!("{other:?}"),
     }
 }
 
 struct Scripted {
     inner: Arc<FakeBackend>,
-    workers: Mutex<Vec<WorkerInfo>>,
+    buses: Mutex<Vec<BusInfo>>,
     restored: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
     roles: Mutex<Vec<(String, Role)>>,
-    workers_fail: Mutex<bool>,
+    buses_fail: Mutex<bool>,
 }
 
 #[async_trait]
@@ -57,16 +57,16 @@ impl Backend for Scripted {
     async fn health(&self) -> Result<String, BackendError> {
         self.inner.health().await
     }
-    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+    async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
         tokio::task::yield_now().await;
-        if *self.workers_fail.lock().unwrap() {
+        if *self.buses_fail.lock().unwrap() {
             return Err(BackendError::new(busfactory_depot_core::backend::BackendErrorKind::Unavailable, "the manager cannot be asked"));
         }
-        Ok(self.workers.lock().unwrap().clone())
+        Ok(self.buses.lock().unwrap().clone())
     }
-    async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
-        let workers = self.workers.lock().unwrap().clone();
-        Ok(FleetObservation { workers, services: self.inner.list_owned().await? })
+    async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
+        let buses = self.buses.lock().unwrap().clone();
+        Ok(FleetObservation { buses, services: self.inner.list_owned().await? })
     }
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
         self.inner.create(spec).await
@@ -91,13 +91,13 @@ impl Backend for Scripted {
         self.dropped.lock().unwrap().push(hostname.to_owned());
         Ok(())
     }
-    fn set_node_roles(&self, roles: Vec<(String, Role)>) {
+    fn set_bus_roles(&self, roles: Vec<(String, Role)>) {
         *self.roles.lock().unwrap() = roles;
     }
 }
 
-fn worker(host: &str, reasons: &[&str]) -> WorkerInfo {
-    WorkerInfo {
+fn bus(host: &str, reasons: &[&str]) -> BusInfo {
+    BusInfo {
         id: format!("id-{host}"),
         hostname: host.into(),
         platform: Platform { arch: Arch::Amd64 },
@@ -131,8 +131,8 @@ struct Rig {
 }
 
 impl Rig {
-    fn set_workers(&self, workers: Vec<WorkerInfo>) {
-        *self.backend.workers.lock().unwrap() = workers;
+    fn set_buses(&self, buses: Vec<BusInfo>) {
+        *self.backend.buses.lock().unwrap() = buses;
     }
 
     fn drift_entries(&self) -> Vec<audit::Entry> {
@@ -140,22 +140,22 @@ impl Rig {
     }
 }
 
-fn rig(expected: &[&str], grace_s: u64, workers: Vec<WorkerInfo>) -> Rig {
+fn rig(expected: &[&str], grace_s: u64, buses: Vec<BusInfo>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(Scripted {
         inner: Arc::new(FakeBackend::new(clock.clone())),
-        workers: Mutex::new(workers),
+        buses: Mutex::new(buses),
         restored: Mutex::default(),
         dropped: Mutex::default(),
         roles: Mutex::default(),
-        workers_fail: Mutex::default(),
+        buses_fail: Mutex::default(),
     });
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
-    config.pool.expected_workers = strings(expected);
-    config.pool.restore_label = true;
-    config.pool.label_drift_grace_seconds = grace_s;
+    config.fleet.expected_buses = strings(expected);
+    config.fleet.restore_label = true;
+    config.fleet.label_drift_grace_seconds = grace_s;
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     Rig { _dir: dir, clock, backend, coordinator }
 }
@@ -165,13 +165,13 @@ fn standing_of(rig: &Rig, host: &str) -> Standing {
 }
 
 async fn put(rig: &Rig, host: &str, standing: Standing) {
-    rig.coordinator.set_node(&operator(), host, &NodeChange { standing, why: "test".into() }).await.unwrap();
+    rig.coordinator.set_bus(&operator(), host, &BusChange { standing, why: "test".into() }).await.unwrap();
     rig.backend.restored.lock().unwrap().clear();
     rig.backend.dropped.lock().unwrap().clear();
 }
 
 #[tokio::test]
-async fn the_first_start_seeds_the_roster_from_expected_workers() {
+async fn the_first_start_seeds_the_roster_from_expected_buses() {
     let rig = rig(&["HIGARA", "MARS"], GRACE_S, Vec::new());
     assert_eq!(names(&rig.coordinator.roster().unwrap(), Standing::In), ["HIGARA", "MARS"]);
 }
@@ -184,7 +184,7 @@ async fn a_restart_with_a_different_config_list_does_not_change_the_roster() {
         let clock = Arc::new(FakeClock::at(1_000_000));
         let mut config = DepotConfig::default();
         config.server.state_dir = state.clone();
-        config.pool.expected_workers = strings(expected);
+        config.fleet.expected_buses = strings(expected);
         Coordinator::open(config, None, Arc::new(FakeBackend::new(clock.clone())), clock).unwrap()
     };
     drop(open(&["HIGARA", "MARS"]));
@@ -194,15 +194,15 @@ async fn a_restart_with_a_different_config_list_does_not_change_the_roster() {
 }
 
 #[tokio::test]
-async fn a_lost_label_on_a_wanted_node_is_reported_at_once_but_only_put_back_after_the_grace() {
-    let rig = rig(&["HIGARA"], GRACE_S, vec![worker("HIGARA", &[NO_LABEL])]);
+async fn a_lost_label_on_a_wanted_bus_is_reported_at_once_but_only_put_back_after_the_grace() {
+    let rig = rig(&["HIGARA"], GRACE_S, vec![bus("HIGARA", &[NO_LABEL])]);
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.backend.restored.lock().unwrap().is_empty());
     let drift = rig.drift_entries();
     assert_eq!(drift.len(), 1);
     assert_eq!(drift[0].subject, "HIGARA");
     let command = drift[0].detail["command"].as_str().unwrap();
-    assert!(command.contains("node maintain HIGARA") && command.contains("node add HIGARA"), "{command}");
+    assert!(command.contains("bus maintain HIGARA") && command.contains("bus add HIGARA"), "{command}");
     rig.clock.advance(GRACE_S * 1000 - 1);
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.backend.restored.lock().unwrap().is_empty());
@@ -214,35 +214,35 @@ async fn a_lost_label_on_a_wanted_node_is_reported_at_once_but_only_put_back_aft
 
 #[tokio::test]
 async fn a_label_that_comes_back_by_hand_inside_the_grace_ends_the_drift() {
-    let rig = rig(&["HIGARA"], GRACE_S, vec![worker("HIGARA", &[NO_LABEL])]);
+    let rig = rig(&["HIGARA"], GRACE_S, vec![bus("HIGARA", &[NO_LABEL])]);
     rig.coordinator.reconcile().await.unwrap();
-    rig.set_workers(vec![worker("HIGARA", &[])]);
+    rig.set_buses(vec![bus("HIGARA", &[])]);
     rig.clock.advance(GRACE_S * 1000 * 2);
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.backend.restored.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn a_node_in_maintenance_is_not_restored_even_after_the_grace() {
-    let rig = rig(&["HIGARA", "MARS"], 0, vec![worker("HIGARA", &[NO_LABEL]), worker("MARS", &[])]);
+async fn a_bus_in_maintenance_is_not_restored_even_after_the_grace() {
+    let rig = rig(&["HIGARA", "MARS"], 0, vec![bus("HIGARA", &[NO_LABEL]), bus("MARS", &[])]);
     put(&rig, "HIGARA", Standing::Maintenance).await;
     rig.coordinator.reconcile().await.unwrap();
     rig.clock.advance(3_600_000);
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.backend.restored.lock().unwrap().is_empty());
-    assert!(rig.coordinator.workers().await.degraded.is_empty());
+    assert!(rig.coordinator.buses().await.degraded.is_empty());
     assert_eq!(standing_of(&rig, "HIGARA"), Standing::Maintenance);
 }
 
 #[tokio::test]
-async fn a_label_on_a_node_the_roster_has_out_is_reported_and_dropped_only_after_the_grace() {
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
+async fn a_label_on_a_bus_the_roster_has_out_is_reported_and_dropped_only_after_the_grace() {
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[]), bus("HIGARA", &[])]);
     put(&rig, "HIGARA", Standing::Out).await;
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.backend.dropped.lock().unwrap().is_empty());
     let drift = rig.drift_entries();
     assert_eq!(drift.len(), 1);
-    assert!(drift[0].detail["command"].as_str().unwrap().contains("node add HIGARA"));
+    assert!(drift[0].detail["command"].as_str().unwrap().contains("bus add HIGARA"));
     rig.clock.advance(GRACE_S * 1000 + 1);
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(*rig.backend.dropped.lock().unwrap(), ["HIGARA"]);
@@ -255,16 +255,16 @@ async fn with_restore_off_a_drift_is_reported_but_never_applied() {
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(Scripted {
         inner: Arc::new(FakeBackend::new(clock.clone())),
-        workers: Mutex::new(vec![worker("HIGARA", &[NO_LABEL])]),
+        buses: Mutex::new(vec![bus("HIGARA", &[NO_LABEL])]),
         restored: Mutex::default(),
         dropped: Mutex::default(),
         roles: Mutex::default(),
-        workers_fail: Mutex::default(),
+        buses_fail: Mutex::default(),
     });
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
-    config.pool.expected_workers = strings(&["HIGARA"]);
-    config.pool.label_drift_grace_seconds = 0;
+    config.fleet.expected_buses = strings(&["HIGARA"]);
+    config.fleet.label_drift_grace_seconds = 0;
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     coordinator.reconcile().await.unwrap();
     clock.advance(3_600_000);
@@ -274,26 +274,26 @@ async fn with_restore_off_a_drift_is_reported_but_never_applied() {
 }
 
 #[tokio::test]
-async fn a_node_change_writes_the_roster_the_audit_under_the_operator_and_the_label() {
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
-    let change = |standing| NodeChange { standing, why: "disk swap".into() };
-    rig.coordinator.set_node(&operator(), "HIGARA", &change(Standing::Maintenance)).await.unwrap();
+async fn a_bus_change_writes_the_roster_the_audit_under_the_operator_and_the_label() {
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[]), bus("HIGARA", &[])]);
+    let change = |standing| BusChange { standing, why: "disk swap".into() };
+    rig.coordinator.set_bus(&operator(), "HIGARA", &change(Standing::Maintenance)).await.unwrap();
     assert_eq!(*rig.backend.dropped.lock().unwrap(), ["HIGARA"]);
     let member = rig.coordinator.roster().unwrap().into_iter().find(|m| m.hostname == "HIGARA").unwrap();
     assert_eq!((member.standing, member.why.as_str(), member.actor.as_str()), (Standing::Maintenance, "disk swap", "rom"));
-    rig.coordinator.set_node(&operator(), "HIGARA", &change(Standing::In)).await.unwrap();
+    rig.coordinator.set_bus(&operator(), "HIGARA", &change(Standing::In)).await.unwrap();
     assert_eq!(*rig.backend.restored.lock().unwrap(), ["HIGARA"]);
-    let trail: Vec<String> = rig.coordinator.audit_since(0).unwrap().into_iter().filter(|e| e.kind.starts_with("node_a") || e.kind.starts_with("node_m")).map(|e| format!("{} {} {}", e.actor, e.kind, e.subject)).collect();
-    assert_eq!(trail, ["rom node_maintain HIGARA", "rom node_add HIGARA"]);
+    let trail: Vec<String> = rig.coordinator.audit_since(0).unwrap().into_iter().filter(|e| e.kind.starts_with("bus_a") || e.kind.starts_with("bus_m")).map(|e| format!("{} {} {}", e.actor, e.kind, e.subject)).collect();
+    assert_eq!(trail, ["rom bus_maintain HIGARA", "rom bus_add HIGARA"]);
 }
 
 #[tokio::test]
-async fn only_an_operator_changes_a_node_and_the_name_must_be_a_host_name() {
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[])]);
-    let change = NodeChange { standing: Standing::Out, why: "x".into() };
+async fn only_an_operator_changes_a_bus_and_the_name_must_be_a_host_name() {
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[])]);
+    let change = BusChange { standing: Standing::Out, why: "x".into() };
     let guest = Principal { name: "alice".into(), operator: false };
-    assert!(rig.coordinator.set_node(&guest, "MARS", &change).await.is_err());
-    assert!(rig.coordinator.set_node(&operator(), "MARS; rm", &change).await.is_err());
+    assert!(rig.coordinator.set_bus(&guest, "MARS", &change).await.is_err());
+    assert!(rig.coordinator.set_bus(&operator(), "MARS; rm", &change).await.is_err());
     assert_eq!(standing_of(&rig, "MARS"), Standing::In);
     assert!(rig.backend.dropped.lock().unwrap().is_empty());
 }
@@ -307,31 +307,31 @@ fn role_change(role: Role) -> RoleChange {
 }
 
 #[test]
-fn node_role_is_a_depot_action_with_a_name_a_role_and_a_reason() {
-    use busfactory_depot::cli::{Action, DepotCli, NodeAction};
+fn bus_role_is_a_depot_action_with_a_name_a_role_and_a_reason() {
+    use busfactory_depot::cli::{Action, DepotCli, BusAction};
     use clap::Parser;
-    let cli = DepotCli::try_parse_from(["depot", "node", "role", "HIGARA", "control", "--why", "registry"]).unwrap();
+    let cli = DepotCli::try_parse_from(["depot", "bus", "role", "HIGARA", "control", "--why", "registry"]).unwrap();
     match cli.action {
-        Some(Action::Node(NodeAction::Role { name, role, why, .. })) => {
+        Some(Action::Bus(BusAction::Role { name, role, why, .. })) => {
             assert_eq!((name.as_str(), role, why.as_str()), ("HIGARA", Role::Control, "registry"))
         }
         other => panic!("{other:?}"),
     }
-    assert!(DepotCli::try_parse_from(["depot", "node", "role", "HIGARA", "boss"]).is_err());
+    assert!(DepotCli::try_parse_from(["depot", "bus", "role", "HIGARA", "boss"]).is_err());
 }
 
 #[tokio::test]
-async fn a_node_has_no_role_in_the_roster_until_one_is_set() {
+async fn a_bus_has_no_role_in_the_roster_until_one_is_set() {
     let rig = rig(&["HIGARA", "MARS"], GRACE_S, Vec::new());
     assert_eq!(role_of(&rig, "HIGARA"), None);
     assert_eq!(role_of(&rig, "MARS"), None);
 }
 
 #[tokio::test]
-async fn setting_a_role_keeps_who_and_why_writes_the_audit_and_leaves_other_nodes_alone() {
-    let rig = rig(&["HIGARA", "MARS"], GRACE_S, vec![worker("HIGARA", &[]), worker("MARS", &[])]);
-    rig.coordinator.set_role(&operator(), "MARS", &role_change(Role::Worker)).await.unwrap();
-    assert_eq!(role_of(&rig, "MARS"), Some(Role::Worker));
+async fn setting_a_role_keeps_who_and_why_writes_the_audit_and_leaves_other_buses_alone() {
+    let rig = rig(&["HIGARA", "MARS"], GRACE_S, vec![bus("HIGARA", &[]), bus("MARS", &[])]);
+    rig.coordinator.set_role(&operator(), "MARS", &role_change(Role::Bus)).await.unwrap();
+    assert_eq!(role_of(&rig, "MARS"), Some(Role::Bus));
     assert_eq!(role_of(&rig, "HIGARA"), None);
     let member = rig.coordinator.roster().unwrap().into_iter().find(|m| m.hostname == "MARS").unwrap();
     assert_eq!((member.standing, member.actor.as_str()), (Standing::In, "coordinator"));
@@ -340,46 +340,46 @@ async fn setting_a_role_keeps_who_and_why_writes_the_audit_and_leaves_other_node
         .audit_since(0)
         .unwrap()
         .into_iter()
-        .filter(|e| e.kind == "node_role")
+        .filter(|e| e.kind == "bus_role")
         .map(|e| format!("{} {} {}", e.actor, e.subject, e.detail["role"]))
         .collect();
-    assert_eq!(trail, ["rom MARS \"worker\""]);
+    assert_eq!(trail, ["rom MARS \"bus\""]);
 }
 
 #[tokio::test]
-async fn making_an_added_node_a_control_node_takes_it_out_of_the_roster_and_drops_its_label() {
-    let rig = rig(&["HIGARA", "MARS"], GRACE_S, vec![worker("HIGARA", &[]), worker("MARS", &[])]);
+async fn making_an_added_bus_a_control_bus_takes_it_out_of_the_roster_and_drops_its_label() {
+    let rig = rig(&["HIGARA", "MARS"], GRACE_S, vec![bus("HIGARA", &[]), bus("MARS", &[])]);
     rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
     assert_eq!(role_of(&rig, "HIGARA"), Some(Role::Control));
     assert_eq!(standing_of(&rig, "HIGARA"), Standing::Out);
     assert_eq!(*rig.backend.dropped.lock().unwrap(), ["HIGARA"]);
-    assert!(rig.coordinator.config().node_roles().any(|(name, role)| name == "HIGARA" && role == Role::Control));
+    assert!(rig.coordinator.config().bus_roles().any(|(name, role)| name == "HIGARA" && role == Role::Control));
 }
 
 #[tokio::test]
-async fn a_control_node_cannot_be_added_back_until_it_is_made_a_worker() {
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
+async fn a_control_bus_cannot_be_added_back_until_it_is_made_a_bus() {
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[]), bus("HIGARA", &[])]);
     rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
-    let add = NodeChange { standing: Standing::In, why: "x".into() };
-    assert!(rig.coordinator.set_node(&operator(), "HIGARA", &add).await.is_err());
-    rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Worker)).await.unwrap();
-    rig.coordinator.set_node(&operator(), "HIGARA", &add).await.unwrap();
+    let add = BusChange { standing: Standing::In, why: "x".into() };
+    assert!(rig.coordinator.set_bus(&operator(), "HIGARA", &add).await.is_err());
+    rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Bus)).await.unwrap();
+    rig.coordinator.set_bus(&operator(), "HIGARA", &add).await.unwrap();
     assert_eq!(standing_of(&rig, "HIGARA"), Standing::In);
 }
 
 #[tokio::test]
-async fn a_worker_role_on_the_node_that_runs_the_coordinator_needs_a_reserve() {
-    let mut host = worker("HIGARA", &[]);
+async fn a_bus_role_on_the_bus_that_runs_the_coordinator_needs_a_reserve() {
+    let mut host = bus("HIGARA", &[]);
     host.hosts_coordinator = true;
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), host]);
-    let refused = rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Worker)).await.unwrap_err();
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[]), host]);
+    let refused = rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Bus)).await.unwrap_err();
     assert!(refused.message.contains("server.reserve"), "{}", refused.message);
     assert_eq!(role_of(&rig, "HIGARA"), None);
 }
 
 #[tokio::test]
 async fn only_an_operator_sets_a_role_and_the_name_must_be_a_host_name() {
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[])]);
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[])]);
     let guest = Principal { name: "alice".into(), operator: false };
     assert!(rig.coordinator.set_role(&guest, "MARS", &role_change(Role::Control)).await.is_err());
     assert!(rig.coordinator.set_role(&operator(), "MARS; rm", &role_change(Role::Control)).await.is_err());
@@ -395,9 +395,9 @@ async fn a_role_set_in_the_roster_survives_a_restart_and_wins_over_the_config_fi
         let clock = Arc::new(FakeClock::at(1_000_000));
         let mut config = DepotConfig::default();
         config.server.state_dir = state.clone();
-        config.pool.expected_workers = strings(&["MARS"]);
+        config.fleet.expected_buses = strings(&["MARS"]);
         if let Some(role) = role_in_file {
-            config.nodes.entry("HIGARA".into()).or_default().role = Some(role);
+            config.buses.entry("HIGARA".into()).or_default().role = Some(role);
         }
         let backend = Arc::new(FakeBackend::new(clock.clone()));
         Coordinator::open(config, None, backend, clock).unwrap()
@@ -405,15 +405,15 @@ async fn a_role_set_in_the_roster_survives_a_restart_and_wins_over_the_config_fi
     let first = open(None);
     first.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
     drop(first);
-    let second = open(Some(Role::Worker));
-    assert!(second.config().node_roles().any(|(name, role)| name == "HIGARA" && role == Role::Control));
+    let second = open(Some(Role::Bus));
+    assert!(second.config().bus_roles().any(|(name, role)| name == "HIGARA" && role == Role::Control));
     let members = second.roster().unwrap();
     assert_eq!(members.iter().find(|m| m.hostname == "HIGARA").unwrap().role, Some(Role::Control));
 }
 
 #[tokio::test]
 async fn the_swarm_is_told_the_roles_on_the_next_pass() {
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[]), bus("HIGARA", &[])]);
     rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(*rig.backend.roles.lock().unwrap(), [("HIGARA".to_owned(), Role::Control)]);
@@ -421,27 +421,27 @@ async fn the_swarm_is_told_the_roles_on_the_next_pass() {
 
 #[tokio::test]
 async fn two_role_changes_at_once_both_land_in_the_running_config() {
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
-    let (who, worker_role, control_role) = (operator(), role_change(Role::Worker), role_change(Role::Control));
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[]), bus("HIGARA", &[])]);
+    let (who, bus_role, control_role) = (operator(), role_change(Role::Bus), role_change(Role::Control));
     let (first, second) = tokio::join!(
-        rig.coordinator.set_role(&who, "HIGARA", &worker_role),
+        rig.coordinator.set_role(&who, "HIGARA", &bus_role),
         rig.coordinator.set_role(&who, "MARS", &control_role),
     );
     first.unwrap();
     second.unwrap();
     let config = rig.coordinator.config();
-    let roles: Vec<(String, Role)> = config.node_roles().collect();
-    assert!(roles.contains(&("HIGARA".to_owned(), Role::Worker)), "{roles:?}");
+    let roles: Vec<(String, Role)> = config.bus_roles().collect();
+    assert!(roles.contains(&("HIGARA".to_owned(), Role::Bus)), "{roles:?}");
     assert!(roles.contains(&("MARS".to_owned(), Role::Control)), "{roles:?}");
 }
 
 #[tokio::test]
-async fn a_worker_role_is_refused_when_the_manager_cannot_say_which_node_runs_the_coordinator() {
-    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[])]);
-    *rig.backend.workers_fail.lock().unwrap() = true;
-    let refused = rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Worker)).await.unwrap_err();
+async fn a_bus_role_is_refused_when_the_manager_cannot_say_which_bus_runs_the_coordinator() {
+    let rig = rig(&["MARS"], GRACE_S, vec![bus("MARS", &[])]);
+    *rig.backend.buses_fail.lock().unwrap() = true;
+    let refused = rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Bus)).await.unwrap_err();
     assert!(refused.message.contains("manager"), "{}", refused.message);
     assert_eq!(role_of(&rig, "HIGARA"), None);
     let config = rig.coordinator.config();
-    assert!(config.node_roles().next().is_none());
+    assert!(config.bus_roles().next().is_none());
 }

@@ -1,7 +1,7 @@
-use busfactory_depot_core::tuning::{tune, AttemptTimes, Knobs};
+use busfactory_depot_core::tuning::{tune, TripTimes, Knobs};
 
-fn run_of(profile: &str, run: f64, timeout: u64) -> AttemptTimes {
-    AttemptTimes {
+fn run_of(profile: &str, run: f64, timeout: u64) -> TripTimes {
+    TripTimes {
         profile: profile.into(),
         queue_wait_s: 1.0,
         to_running_s: Some(5.0),
@@ -22,14 +22,14 @@ fn knobs(grace: u64, timeout: u64) -> Knobs {
 }
 
 #[test]
-fn a_timeout_change_says_how_many_attempts_it_would_have_cut() {
-    let attempts: Vec<_> = (1..=10)
+fn a_timeout_change_says_how_many_trips_it_would_have_cut() {
+    let trips: Vec<_> = (1..=10)
         .map(|i| run_of("rust", f64::from(i) * 100.0, 600))
         .collect();
-    let t = tune(&attempts, &[], &knobs(600, 600));
+    let t = tune(&trips, &[], &knobs(600, 600));
     assert!(
         t.effects.contains(
-            &"execution_timeout rust: 4 of 10 attempts lasted past the current 600 s, 0 past the recommended 1250 s"
+            &"execution_timeout rust: 4 of 10 trips lasted past the current 600 s, 0 past the recommended 1250 s"
                 .to_string()
         ),
         "{:?}",
@@ -39,8 +39,8 @@ fn a_timeout_change_says_how_many_attempts_it_would_have_cut() {
 
 #[test]
 fn a_grace_change_says_how_many_outages_outlasted_it() {
-    let attempts = [run_of("rust", 100.0, 1800)];
-    let t = tune(&attempts, &[100.0, 700.0, 7200.0], &knobs(600, 1800));
+    let trips = [run_of("rust", 100.0, 1800)];
+    let t = tune(&trips, &[100.0, 700.0, 7200.0], &knobs(600, 1800));
     assert!(
         t.effects.contains(
             &"report_wait: 2 of 3 outages lasted past the current 600 s, 0 past the recommended 9000 s"

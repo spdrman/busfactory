@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use busfactory_core::state::value::as_list;
 use busfactory_core::*;
 use busfactory_graph::{Graph, Value};
-use busfactory_testkit::tui::{answer, replay_app, run_id};
+use busfactory_testkit::tui::{answer, replay_app, shift_id};
 use busfactory_tui::hit::HitId;
 use busfactory_tui::view;
 use busfactory_tui::Theme;
@@ -46,7 +46,7 @@ fn the_views_have_the_shapes_of_05_section_2() {
     log_row(
         &mut app,
         1_700_000_000_000,
-        "router",
+        "navigator",
         "which file → src/auth.ts",
         vec![],
     );
@@ -55,13 +55,13 @@ fn the_views_have_the_shapes_of_05_section_2() {
         want(&["model_label", "label", "effort", "model_flag", "highlight"])
     );
     assert_eq!(
-        keys(&view_of(&app, view::DELEGATE_ROW)),
+        keys(&view_of(&app, view::ASSIGN_ROW)),
         want(&["swarm_model_label", "connectors"])
     );
     assert_eq!(
         keys(&as_list(&view_of(&app, view::CARDS))[0]),
         want(&[
-            "run_id",
+            "shift_id",
             "name",
             "model_label",
             "progress",
@@ -90,8 +90,8 @@ fn the_views_have_the_shapes_of_05_section_2() {
         ])
     );
     assert_eq!(
-        keys(&view_of(&app, view::FORK_LAYER)),
-        want(&["title", "forks", "rows", "any_split", "enabled"])
+        keys(&view_of(&app, view::JUNCTION_LAYER)),
+        want(&["title", "junctions", "rows", "any_split", "enabled"])
     );
     let line = as_list(&view_of(&app, view::LOG_LINES))
         .last()
@@ -104,10 +104,10 @@ fn the_views_have_the_shapes_of_05_section_2() {
     let status = keys(&view_of(&app, view::STATUS_BAR));
     for name in [
         "swarm",
-        "subagents",
-        "advisor",
-        "router",
-        "ledger",
+        "drivers",
+        "instructor",
+        "navigator",
+        "logbook",
         "alerts",
     ] {
         assert!(status.contains(name), "{name} is in {status:?}");
@@ -152,7 +152,7 @@ fn the_model_flag_is_dim_and_right_aligned_and_missing_on_the_default() {
 
 fn three_running() -> busfactory_core::App<busfactory_graph::mini::MiniGraph> {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "search",
@@ -160,7 +160,7 @@ fn three_running() -> busfactory_core::App<busfactory_graph::mini::MiniGraph> {
         Some(0.71),
         "running",
     );
-    worker(
+    driver(
         &mut app,
         3,
         "grep",
@@ -168,7 +168,7 @@ fn three_running() -> busfactory_core::App<busfactory_graph::mini::MiniGraph> {
         Some(0.35),
         "running",
     );
-    worker(&mut app, 4, "audit", "runs in a worktree", None, "running");
+    driver(&mut app, 4, "audit", "runs in a worktree", None, "running");
     app
 }
 
@@ -221,7 +221,7 @@ fn a_fraction_is_a_bar_and_a_percentage_and_an_unknown_one_a_bouncing_block() {
 #[test]
 fn a_done_card_is_a_full_bar_and_a_green_done_that_stays() {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "audit",
@@ -273,8 +273,8 @@ fn the_spinner_turns_per_tick_and_each_card_starts_somewhere_else() {
 #[test]
 fn more_than_three_cards_scroll_with_edge_markers_and_h_l() {
     let mut app = three_running();
-    worker(&mut app, 5, "lint", "checks style", Some(0.1), "running");
-    worker(&mut app, 6, "docs", "writes docs", Some(0.2), "running");
+    driver(&mut app, 5, "lint", "checks style", Some(0.1), "running");
+    driver(&mut app, 6, "docs", "writes docs", Some(0.2), "running");
     let mut r = rig(app, (98, 46));
     assert!(r.text().contains("2 more ▸"), "{}", r.text());
     assert!(!r.text().contains('◂'), "nothing to the left yet");
@@ -304,7 +304,7 @@ fn more_than_three_cards_scroll_with_edge_markers_and_h_l() {
 #[test]
 fn fewer_than_three_cards_are_centred() {
     let mut app = session();
-    worker(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
+    driver(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
     let r = rig(app, (98, 46));
     let card = r.rect(HitId::Card(0));
     let centre = r.ui.drawn.areas.centre;
@@ -343,8 +343,8 @@ fn dots(r: &Rig, fg: ratatui::style::Color) -> Vec<(u16, u16)> {
 fn a_dot_travels_one_cell_per_tick_down_the_path_to_a_working_card() {
     // Only the leftmost of three cards is working, so the path to it is the long one.
     let mut app = session();
-    worker(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
-    worker(
+    driver(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
+    driver(
         &mut app,
         3,
         "grep",
@@ -352,7 +352,7 @@ fn a_dot_travels_one_cell_per_tick_down_the_path_to_a_working_card() {
         Some(1.0),
         "completed",
     );
-    worker(
+    driver(
         &mut app,
         4,
         "audit",
@@ -387,7 +387,7 @@ fn a_dot_travels_one_cell_per_tick_down_the_path_to_a_working_card() {
 #[test]
 fn no_dot_travels_to_a_card_that_is_done() {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "audit",
@@ -408,7 +408,7 @@ fn the_arrowhead_pulses_while_a_result_is_in_flight_and_not_otherwise() {
     ticks(&mut r.app, 4);
     r.settle();
     assert_eq!(head(&r).fg, first, "steady while nothing is in flight");
-    // A worker has just ended while the lead is still going.
+    // A driver has just ended while the lead is still going.
     let mut app = three_running();
     poke_status(&mut app, 1, "running");
     meta(&mut app, 2, "ended_at", Value::I64(1_700_000_000_000 - 500));
@@ -430,7 +430,7 @@ fn poke_status(
 ) {
     busfactory_testkit::tui::poke(
         app,
-        &format!("model:run:{}:status", run_id(seq)),
+        &format!("model:run:{}:status", shift_id(seq)),
         Value::Str(st.into()),
     );
 }
@@ -439,11 +439,11 @@ fn poke_status(
 fn borders_turn_purple_for_the_checkpoint_they_belong_to() {
     let hit = |checkpoint: Checkpoint| {
         let mut app = session();
-        worker(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
-        app.step(Msg::RunFailed {
-            run: run_id(2),
-            error: RunError {
-                kind: RunErrorKind::Tool,
+        driver(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
+        app.step(Msg::ShiftFailed {
+            run: shift_id(2),
+            error: ShiftError {
+                kind: ShiftErrorKind::Tool,
                 message: "e".into(),
                 retryable: true,
             },
@@ -458,16 +458,16 @@ fn borders_turn_purple_for_the_checkpoint_they_belong_to() {
     };
     // before_plan: the lead box (its top border row carries the title).
     let r = hit(Checkpoint::BeforePlan);
-    assert_eq!(r.cell_of("┌ Sonnet 5.5 · main session").fg, TH.advisor);
+    assert_eq!(r.cell_of("┌ Sonnet 5.5 · main session").fg, TH.instructor);
     assert_eq!(r.cell_of("┌ back to").fg, TH.lead);
-    // same_error_x2: the failing worker's card.
+    // same_error_x2: the failing driver's card.
     let r = hit(Checkpoint::SameErrorX2);
     let card = r.rect(HitId::Card(0));
-    assert_eq!(r.cell(card.x, card.y).fg, TH.advisor);
+    assert_eq!(r.cell(card.x, card.y).fg, TH.instructor);
     assert_eq!(r.cell_of("┌ Sonnet 5.5 · main session").fg, TH.lead);
     // before_done: the box that takes the results back.
     let r = hit(Checkpoint::BeforeDone);
-    assert_eq!(r.cell_of("┌ back to").fg, TH.advisor);
+    assert_eq!(r.cell_of("┌ back to").fg, TH.instructor);
     assert_eq!(
         r.cell(r.rect(HitId::Card(0)).x, r.rect(HitId::Card(0)).y)
             .fg,
@@ -478,7 +478,7 @@ fn borders_turn_purple_for_the_checkpoint_they_belong_to() {
 #[test]
 fn the_active_checkpoint_is_joined_to_its_box_by_a_path_with_a_travelling_dot() {
     let mut app = session();
-    worker(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
+    driver(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
     app.step(Msg::CheckpointHit {
         checkpoint: Checkpoint::BeforePlan,
         detail: String::new(),
@@ -487,7 +487,7 @@ fn the_active_checkpoint_is_joined_to_its_box_by_a_path_with_a_travelling_dot() 
     let mut r = rig(app, (98, 46));
     let mut at = BTreeSet::new();
     for _ in 0..6 {
-        let d = dots(&r, TH.advisor);
+        let d = dots(&r, TH.instructor);
         assert_eq!(d.len(), 1, "{d:?}");
         at.insert(d[0]);
         ticks(&mut r.app, 1);
@@ -502,7 +502,7 @@ fn the_active_checkpoint_is_joined_to_its_box_by_a_path_with_a_travelling_dot() 
 fn the_rail_types_its_advice_one_character_per_tick_and_f31_is_reproducible() {
     let mut app = session();
     ticks(&mut app, 7);
-    app.step(Msg::AdvisorSpoke {
+    app.step(Msg::InstructorSpoke {
         checkpoint: Checkpoint::SameErrorX2,
         advice: "wrong fixture".into(),
         tokens_read: 1000,
@@ -530,7 +530,7 @@ fn the_rail_types_its_advice_one_character_per_tick_and_f31_is_reproducible() {
 fn tokens_read_is_in_thousands_up_to_1020k() {
     let mut app = session();
     for k in [122_000, 898_000] {
-        app.step(Msg::AdvisorSpoke {
+        app.step(Msg::InstructorSpoke {
             checkpoint: Checkpoint::BeforePlan,
             advice: "x".into(),
             tokens_read: k,
@@ -557,13 +557,13 @@ fn tokens_read_is_in_thousands_up_to_1020k() {
 }
 
 #[test]
-fn the_subtitle_follows_the_advisor_on_call_reading_advising_off() {
+fn the_subtitle_follows_the_instructor_on_call_reading_advising_off() {
     let sub = |r: &Rig| {
         [
-            "advisor · on call",
-            "advisor · reading",
-            "advisor · advising",
-            "advisor · off",
+            "instructor · on call",
+            "instructor · reading",
+            "instructor · advising",
+            "instructor · off",
         ]
         .into_iter()
         .find(|s| r.text().contains(s))
@@ -580,7 +580,7 @@ fn the_subtitle_follows_the_advisor_on_call_reading_advising_off() {
             .unwrap();
         }
         if n >= 2 {
-            app.step(Msg::AdvisorSpoke {
+            app.step(Msg::InstructorSpoke {
                 checkpoint: Checkpoint::BeforePlan,
                 advice: "plan skips auth".into(),
                 tokens_read: 1,
@@ -594,16 +594,16 @@ fn the_subtitle_follows_the_advisor_on_call_reading_advising_off() {
     };
     assert_eq!(
         sub(&rig(session(), (98, 46))).as_deref(),
-        Some("advisor · on call")
+        Some("instructor · on call")
     );
-    assert_eq!(sub(&stage(1)).as_deref(), Some("advisor · reading"));
-    assert_eq!(sub(&stage(2)).as_deref(), Some("advisor · advising"));
-    assert_eq!(sub(&stage(3)).as_deref(), Some("advisor · on call"));
+    assert_eq!(sub(&stage(1)).as_deref(), Some("instructor · reading"));
+    assert_eq!(sub(&stage(2)).as_deref(), Some("instructor · advising"));
+    assert_eq!(sub(&stage(3)).as_deref(), Some("instructor · on call"));
     let mut off = session();
     off.set_session_view(None, (Some("opus 5.5"), false), (Some("jev"), true))
         .unwrap();
     let r = rig(off, (98, 46));
-    assert_eq!(sub(&r).as_deref(), Some("advisor · off"));
+    assert_eq!(sub(&r).as_deref(), Some("instructor · off"));
     assert!(
         r.text().contains("opus [off]"),
         "the status bar says so too"
@@ -625,7 +625,7 @@ fn the_active_diamond_is_filled_and_its_row_highlighted() {
 #[test]
 fn enter_on_the_rail_shows_the_full_advice_even_while_it_is_still_typing() {
     let mut app = session();
-    app.step(Msg::AdvisorSpoke {
+    app.step(Msg::InstructorSpoke {
         checkpoint: Checkpoint::BeforePlan,
         advice: "split the work in three PRs".into(),
         tokens_read: 1,
@@ -633,7 +633,7 @@ fn enter_on_the_rail_shows_the_full_advice_even_while_it_is_still_typing() {
     .unwrap();
     let mut r = rig(app, (98, 46));
     assert!(!r.text().contains("three PRs"), "still typing");
-    r.click(HitId::Pane(Pane::Advisor));
+    r.click(HitId::Pane(Pane::Instructor));
     r.key(crossterm::event::KeyCode::Enter);
     assert!(
         r.text().contains("» split the work in three PRs"),
@@ -642,9 +642,9 @@ fn enter_on_the_rail_shows_the_full_advice_even_while_it_is_still_typing() {
     );
 }
 
-// ---- the fork layer --------------------------------------------------------------------------
+// ---- the junction layer --------------------------------------------------------------------------
 
-fn fork_row(r: &Rig, label: &str) -> (String, Vec<ratatui::buffer::Cell>) {
+fn junction_row(r: &Rig, label: &str) -> (String, Vec<ratatui::buffer::Cell>) {
     let (x, y) = r
         .find(label)
         .unwrap_or_else(|| panic!("{label}: {}", r.text()));
@@ -659,18 +659,18 @@ fn bars_are_ten_cells_filled_to_round_p_times_ten_with_a_half_cell() {
     answer(&mut app, 2, "which_tool", 0.5, Verdict::Sharp);
     answer(&mut app, 3, "retry_or_stop", 0.58, Verdict::Split);
     let r = rig(app, (98, 46));
-    let (bar, cells) = fork_row(&r, "which file");
+    let (bar, cells) = junction_row(&r, "which file");
     assert_eq!(bar.matches('█').count(), 9);
     assert!(bar.contains('▌'), "0.94 is 9 and a half: {bar:?}");
-    assert!(cells.iter().all(|c| c.fg == TH.router));
-    let (bar, _) = fork_row(&r, "which tool");
+    assert!(cells.iter().all(|c| c.fg == TH.navigator));
+    let (bar, _) = junction_row(&r, "which tool");
     assert_eq!(
         (bar.matches('█').count(), bar.contains('▌')),
         (5, false),
         "{bar:?}"
     );
     // A split row: orange bar, the rest in split_rest.
-    let (bar, cells) = fork_row(&r, "retry or stop");
+    let (bar, cells) = junction_row(&r, "retry or stop");
     assert_eq!(
         bar.chars().filter(|c| *c == '█').count(),
         10,
@@ -687,7 +687,7 @@ fn a_half_cell_on_a_split_row_sits_on_the_remainder_colour() {
     answer(&mut app, 1, "which_file", 0.5, Verdict::Split);
     answer(&mut app, 2, "which_tool", 0.55, Verdict::Split);
     let r = rig(app, (98, 46));
-    let (_, cells) = fork_row(&r, "which tool");
+    let (_, cells) = junction_row(&r, "which tool");
     assert_eq!(cells[5].symbol(), "▌");
     assert_eq!((cells[5].fg, cells[5].bg), (TH.split, TH.split_rest));
 }
@@ -724,19 +724,19 @@ fn the_counter_has_thousands_separators_and_counts_every_answer() {
     let mut app = session();
     answer(&mut app, 1313, "which_file", 0.9, Verdict::Sharp);
     let mut r = rig(app, (98, 46));
-    assert!(r.text().contains("forks 1,313"), "{}", r.text());
+    assert!(r.text().contains("junctions 1,313"), "{}", r.text());
     answer(&mut r.app, 1314, "which_tool", 0.9, Verdict::Sharp);
     r.settle();
-    assert!(r.text().contains("forks 1,314") && r.text().contains("jev [ 1,314 forks]"));
+    assert!(r.text().contains("junctions 1,314") && r.text().contains("jev [ 1,314 junctions]"));
     answer(&mut r.app, 1315, "which_tool", 0.9, Verdict::Sharp);
     r.settle();
-    assert!(r.text().contains("forks 1,315"));
+    assert!(r.text().contains("junctions 1,315"));
 }
 
 #[test]
-fn the_title_is_the_router_label_and_off_says_router_off() {
+fn the_title_is_the_navigator_label_and_off_says_navigator_off() {
     let r = rig(session(), (98, 46));
-    assert!(r.text().contains("JEV · fork layer"), "{}", r.text());
+    assert!(r.text().contains("JEV · junction layer"), "{}", r.text());
     let mut app = session();
     app.set_session_view(
         Some("--model sonnet"),
@@ -744,13 +744,15 @@ fn the_title_is_the_router_label_and_off_says_router_off() {
         (None, true),
     )
     .unwrap();
-    assert!(rig(app, (98, 46)).text().contains("ROUTER · fork layer"));
+    assert!(rig(app, (98, 46))
+        .text()
+        .contains("NAVIGATOR · junction layer"));
     let mut app = session();
     app.set_session_view(None, (Some("opus 5.5"), true), (Some("jev"), false))
         .unwrap();
     let r = rig(app, (98, 46));
-    assert!(r.text().contains("router · off"), "{}", r.text());
-    assert!(!r.text().contains("fork layer"));
+    assert!(r.text().contains("navigator · off"), "{}", r.text());
+    assert!(!r.text().contains("junction layer"));
 }
 
 // ---- the session log -------------------------------------------------------------------------
@@ -763,21 +765,21 @@ fn spec_log() -> busfactory_core::App<busfactory_graph::mini::MiniGraph> {
     log_row(
         &mut app,
         t,
-        "router",
+        "navigator",
         "which file → src/auth.ts",
         sharp(0.94),
     );
     log_row(
         &mut app,
         t + 2000,
-        "advisor",
+        "instructor",
         "before a plan · reading full session",
         vec![],
     );
     log_row(
         &mut app,
         t + 3000,
-        "router",
+        "navigator",
         "which tool → edit",
         sharp(0.94),
     );
@@ -788,21 +790,21 @@ fn spec_log() -> busfactory_core::App<busfactory_graph::mini::MiniGraph> {
     log_row(
         &mut app,
         t + 9000,
-        "router",
+        "navigator",
         "retry or stop → retry",
         vec![("p", Value::F64(0.58)), ("verdict", s("split"))],
     );
     log_row(
         &mut app,
         t + 10000,
-        "advisor",
+        "instructor",
         "same error x2 · reading full session",
         vec![],
     );
     log_row(
         &mut app,
         t + 11000,
-        "advisor",
+        "instructor",
         "before done · advice sent, back to sonnet",
         vec![],
     );
@@ -836,7 +838,7 @@ fn the_newest_row_is_at_the_bottom_and_older_rows_scroll_off_the_top() {
 }
 
 #[test]
-fn the_time_is_dim_the_actor_has_its_colour_and_router_rows_carry_p_and_the_verdict() {
+fn the_time_is_dim_the_actor_has_its_colour_and_navigator_rows_carry_p_and_the_verdict() {
     let mut r = rig(spec_log(), (98, 46));
     r.app
         .step(Msg::Ui(UiIntent::Scroll {
@@ -848,10 +850,10 @@ fn the_time_is_dim_the_actor_has_its_colour_and_router_rows_carry_p_and_the_verd
     r.settle();
     assert!(r.text().contains("p=0.94"), "{}", r.text());
     assert!(r.text().contains("sharp → code"));
-    assert_eq!(r.cell_of("jev").fg, TH.router);
-    assert_eq!(r.cell_of("opus 5.5").fg, TH.advisor);
+    assert_eq!(r.cell_of("jev").fg, TH.navigator);
+    assert_eq!(r.cell_of("opus 5.5").fg, TH.instructor);
     assert_eq!(r.cell_of("audit").fg, TH.swarm);
-    assert_eq!(r.cell_of("sharp → code").fg, TH.router);
+    assert_eq!(r.cell_of("sharp → code").fg, TH.navigator);
     let (x, y) = r.find("22:13").unwrap();
     assert_eq!(r.cell(x, y).fg, TH.dim_text);
     // A split row says where it went, in orange.
@@ -930,7 +932,7 @@ fn slash_filters_by_actor_or_text_and_escape_drops_it() {
     }
     assert!(r.text().contains("session log · /opus▌"), "{}", r.text());
     let shown = r.ui.drawn.log.total;
-    assert_eq!(shown, 3, "the three advisor rows");
+    assert_eq!(shown, 3, "the three instructor rows");
     // Enter keeps it; typing goes back to the keys.
     r.key(crossterm::event::KeyCode::Enter);
     assert!(r.text().contains("session log · /opus"), "{}", r.text());
@@ -952,20 +954,20 @@ fn slash_filters_by_actor_or_text_and_escape_drops_it() {
 #[test]
 fn enter_on_a_row_of_a_run_opens_that_runs_transcript() {
     let mut app = session();
-    worker(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
+    driver(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
     let mut r = rig(app, (98, 46));
-    // The row that says the worker started names its run.
-    let rows = busfactory_tui::input::Context::read(&r.app.graph).log_runs;
+    // The row that says the driver started names its run.
+    let rows = busfactory_tui::input::Context::read(&r.app.graph).log_shifts;
     let at = rows
         .iter()
-        .position(|x| *x == Some(run_id(2)))
-        .expect("a row of the worker");
+        .position(|x| *x == Some(shift_id(2)))
+        .expect("a row of the driver");
     r.click(HitId::LogRow(at));
     r.key(crossterm::event::KeyCode::Enter);
     let modal = r.app.graph.read_key("ctrl:modal").cloned();
     assert_eq!(
         modal,
-        Some(Value::Str(format!("transcript:{}", run_id(2)).into()))
+        Some(Value::Str(format!("transcript:{}", shift_id(2)).into()))
     );
 }
 
@@ -982,15 +984,15 @@ fn the_status_bar_has_four_segments() {
     let r = rig(app, (98, 46));
     let s = status(&r);
     assert!(s.contains("haiku [swarming]"), "{s}");
-    assert!(s.contains("subagents [3/3]"));
+    assert!(s.contains("drivers [3/3]"));
     assert!(s.contains("opus [on call]"));
-    assert!(s.contains("jev [ 1,314 forks]"));
+    assert!(s.contains("jev [ 1,314 junctions]"));
     assert_eq!(r.cell_of("haiku [swarming]").fg, TH.swarm);
-    assert_eq!(r.cell_of("subagents [3/3]").fg, TH.fg);
-    assert_eq!(r.cell_of("opus [on call]").fg, TH.advisor);
-    assert_eq!(r.cell_of("jev [").fg, TH.router);
+    assert_eq!(r.cell_of("drivers [3/3]").fg, TH.fg);
+    assert_eq!(r.cell_of("opus [on call]").fg, TH.instructor);
+    assert_eq!(r.cell_of("jev [").fg, TH.navigator);
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "audit",
@@ -1002,28 +1004,28 @@ fn the_status_bar_has_four_segments() {
 }
 
 #[test]
-fn the_ledger_shows_from_100_columns_and_the_alerts_beside_it() {
-    let ledger = |cols| {
+fn the_logbook_shows_from_100_columns_and_the_alerts_beside_it() {
+    let logbook = |cols| {
         let mut app = session();
-        app.step(Msg::Command(Command::LedgerUpdate {
+        app.step(Msg::Command(Command::LogbookUpdate {
             section: "goal".into(),
             text: "ship".into(),
         }))
         .unwrap();
-        app.step(Msg::Command(Command::LedgerUpdate {
+        app.step(Msg::Command(Command::LogbookUpdate {
             section: "now".into(),
             text: "test".into(),
         }))
         .unwrap();
         status(&rig(app, (cols, 46)))
     };
-    assert!(!ledger(98).contains("ledger"));
+    assert!(!logbook(98).contains("logbook"));
     assert!(
-        ledger(110).contains("ledger: ship · now: test"),
+        logbook(110).contains("logbook: ship · now: test"),
         "{}",
-        ledger(110)
+        logbook(110)
     );
-    assert!(ledger(120).contains("ledger: ship · now: test"));
+    assert!(logbook(120).contains("logbook: ship · now: test"));
 }
 
 #[test]
@@ -1033,8 +1035,8 @@ fn a_waiting_permission_a_bypass_and_memory_have_their_own_segments() {
     app.step(Msg::PermissionNeeded {
         request: PermissionRequest {
             id: busfactory_core::PermissionId(ulid::Ulid::from_parts(1, 2)),
-            agent: "search".parse().unwrap(),
-            run: run_id(1),
+            driver: "search".parse().unwrap(),
+            run: shift_id(1),
             call: busfactory_core::ToolCallId(ulid::Ulid::from_parts(1, 3)),
             tool: "bash".into(),
             summary: "cargo test".into(),
@@ -1087,7 +1089,7 @@ fn per_widget_snapshots_at_98x46() {
         }
     };
     let rail = |r: &Rig| a(r).rail;
-    let fork = |r: &Rig| {
+    let junction = |r: &Rig| {
         let c = a(r).centre;
         ratatui::layout::Rect {
             x: c.x + (c.width - 40) / 2,
@@ -1102,7 +1104,7 @@ fn per_widget_snapshots_at_98x46() {
     // Cards: three running, one done, five with the row scrolled, none.
     snap("w_cards_three_running", three_running(), 3, &cards, true);
     let mut done = session();
-    worker(
+    driver(
         &mut done,
         2,
         "audit",
@@ -1112,8 +1114,8 @@ fn per_widget_snapshots_at_98x46() {
     );
     snap("w_cards_one_done", done, 3, &cards, true);
     let mut five = three_running();
-    worker(&mut five, 5, "lint", "checks style", Some(0.1), "running");
-    worker(&mut five, 6, "docs", "writes docs", Some(0.2), "running");
+    driver(&mut five, 5, "lint", "checks style", Some(0.1), "running");
+    driver(&mut five, 6, "docs", "writes docs", Some(0.2), "running");
     five.step(Msg::Ui(UiIntent::Select(Pane::Cards, Selection::Index(4))))
         .unwrap();
     snap("w_cards_five_scrolled", five, 3, &cards, false);
@@ -1124,7 +1126,7 @@ fn per_widget_snapshots_at_98x46() {
                   text: &str,
                   read: u64,
                   cp: Checkpoint| {
-        app.step(Msg::AdvisorSpoke {
+        app.step(Msg::InstructorSpoke {
             checkpoint: cp.clone(),
             advice: text.into(),
             tokens_read: read,
@@ -1166,8 +1168,8 @@ fn per_widget_snapshots_at_98x46() {
     );
     strip(collapsed);
 
-    // The fork layer in f01 (all sharp), f02 (one split), f17 (two split) and off.
-    let forks = |split: &[bool; 3]| {
+    // The junction layer in f01 (all sharp), f02 (one split), f17 (two split) and off.
+    let junctions = |split: &[bool; 3]| {
         let mut app = session();
         for (i, (kind, p, p_split)) in [
             ("which_file", 0.94, 0.5),
@@ -1192,13 +1194,31 @@ fn per_widget_snapshots_at_98x46() {
         }
         app
     };
-    snap("w_fork_f01", forks(&[false, false, false]), 3, &fork, false);
-    snap("w_fork_f02", forks(&[false, false, true]), 3, &fork, true);
-    snap("w_fork_f17", forks(&[true, false, true]), 3, &fork, false);
-    let mut off = forks(&[false; 3]);
+    snap(
+        "w_junction_f01",
+        junctions(&[false, false, false]),
+        3,
+        &junction,
+        false,
+    );
+    snap(
+        "w_junction_f02",
+        junctions(&[false, false, true]),
+        3,
+        &junction,
+        true,
+    );
+    snap(
+        "w_junction_f17",
+        junctions(&[true, false, true]),
+        3,
+        &junction,
+        false,
+    );
+    let mut off = junctions(&[false; 3]);
     off.set_session_view(None, (Some("opus 5.5"), true), (Some("jev"), false))
         .unwrap();
-    snap("w_fork_off", off, 3, &fork, false);
+    snap("w_junction_off", off, 3, &junction, false);
 
     // The log with the ten lines of 05 section 2.7, tall enough to hold them.
     let mut tall = spec_log();
@@ -1218,7 +1238,7 @@ fn per_widget_snapshots_at_98x46() {
 #[test]
 fn x_dismisses_a_finished_card_and_stops_a_running_one() {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "audit",
@@ -1226,7 +1246,7 @@ fn x_dismisses_a_finished_card_and_stops_a_running_one() {
         Some(1.0),
         "completed",
     );
-    worker(
+    driver(
         &mut app,
         3,
         "grep",
@@ -1250,9 +1270,9 @@ fn x_dismisses_a_finished_card_and_stops_a_running_one() {
 }
 
 #[test]
-fn a_new_run_of_the_same_agent_replaces_a_finished_card() {
+fn a_new_run_of_the_same_driver_replaces_a_finished_card() {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "audit",
@@ -1263,7 +1283,7 @@ fn a_new_run_of_the_same_agent_replaces_a_finished_card() {
     let r = rig(app, (98, 46));
     assert!(r.text().contains("✓ done"));
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "audit",
@@ -1271,13 +1291,13 @@ fn a_new_run_of_the_same_agent_replaces_a_finished_card() {
         Some(1.0),
         "completed",
     );
-    worker(&mut app, 3, "audit", "runs it again", Some(0.2), "running");
+    driver(&mut app, 3, "audit", "runs it again", Some(0.2), "running");
     let r = rig(app, (98, 46));
-    assert_eq!(r.ui.drawn.cards, 1, "one card for one agent");
+    assert_eq!(r.ui.drawn.cards, 1, "one card for one driver");
     assert!(r.text().contains("runs it again") && !r.text().contains("✓ done"));
     // A still-running card is not replaced: two runs at once are two cards.
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "audit",
@@ -1285,7 +1305,7 @@ fn a_new_run_of_the_same_agent_replaces_a_finished_card() {
         Some(0.5),
         "running",
     );
-    worker(&mut app, 3, "audit", "runs it again", Some(0.2), "running");
+    driver(&mut app, 3, "audit", "runs it again", Some(0.2), "running");
     assert_eq!(rig(app, (98, 46)).ui.drawn.cards, 2);
 }
 
@@ -1297,7 +1317,7 @@ fn the_card_hit_rects_are_the_ones_the_window_gives_for_1_3_and_8_cards() {
         for n in [1usize, 3, 8] {
             let mut app = session();
             for k in 0..n {
-                worker(
+                driver(
                     &mut app,
                     2 + k as u128,
                     &format!("w{k}"),

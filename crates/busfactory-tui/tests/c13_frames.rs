@@ -1,7 +1,7 @@
 //! C1.3: the frame snapshot suite (10 section 6). f01, f02, f03, f04, f09 and f21 at 98x46 from
-//! one session, style snapshots of the cards, fork rows and status bar in f02 and f04, the
-//! 80x24 collapsed rail, 120x50 with the ledger, `ascii`, `mono`, the permission modal, the
-//! transcript collapsed and expanded, and the agents screen. Every frame is deterministic: the
+//! one session, style snapshots of the cards, junction rows and status bar in f02 and f04, the
+//! 80x24 collapsed rail, 120x50 with the logbook, `ascii`, `mono`, the permission modal, the
+//! transcript collapsed and expanded, and the drivers screen. Every frame is deterministic: the
 //! animation comes from the injected tick counter.
 
 mod common;
@@ -9,16 +9,16 @@ mod common;
 use busfactory_core::state::value::{map, s};
 use busfactory_core::*;
 use busfactory_graph::Value;
-use busfactory_testkit::tui::{answer, poke, render_in, replay_app, run_id};
+use busfactory_testkit::tui::{answer, poke, render_in, replay_app, shift_id};
 use busfactory_testkit::{assert_frame, assert_styles};
 use busfactory_tui::Theme;
 use common::*;
 
-/// The session of the recording, near f02, with the advisor idle.
+/// The session of the recording, near f02, with the instructor idle.
 fn base() -> busfactory_core::App<busfactory_graph::mini::MiniGraph> {
     let mut app = replay_app();
-    // `replay_app` ends with the advisor reading `before_plan`; each frame sets its own.
-    app.step(Msg::AdvisorSpoke {
+    // `replay_app` ends with the instructor reading `before_plan`; each frame sets its own.
+    app.step(Msg::InstructorSpoke {
         checkpoint: Checkpoint::BeforePlan,
         advice: "split in 3 PRs".into(),
         tokens_read: 91_000,
@@ -38,13 +38,13 @@ fn status(
 ) {
     poke(
         app,
-        &format!("model:run:{}:status", run_id(seq)),
+        &format!("model:run:{}:status", shift_id(seq)),
         Value::Str(st.into()),
     );
     if let Some(p) = p {
         poke(
             app,
-            &format!("model:run:{}:progress", run_id(seq)),
+            &format!("model:run:{}:progress", shift_id(seq)),
             Value::F64(p),
         );
     }
@@ -62,7 +62,7 @@ fn frame(
     }
 }
 
-/// f01: `before_plan` is active and no router row is split.
+/// f01: `before_plan` is active and no navigator row is split.
 #[test]
 fn f01_before_plan_no_split() {
     let mut app = base();
@@ -75,7 +75,7 @@ fn f01_before_plan_no_split() {
     frame("c13_f01", app, false);
 }
 
-/// f02: the same plan with a split row; the style snapshot covers cards, fork rows and the bar.
+/// f02: the same plan with a split row; the style snapshot covers cards, junction rows and the bar.
 #[test]
 fn f02_split_row() {
     let mut app = base();
@@ -95,13 +95,13 @@ fn f03_search_done() {
     frame("c13_f03", app, false);
 }
 
-/// f04: `same_error_x2` with the search card's border in the advisor colour.
+/// f04: `same_error_x2` with the search card's border in the instructor colour.
 #[test]
 fn f04_same_error_twice_purple_search_card() {
     let mut app = base();
     poke(
         &mut app,
-        &format!("model:run:{}:error", run_id(2)),
+        &format!("model:run:{}:error", shift_id(2)),
         map([
             ("kind", s("provider")),
             ("message", s("boom")),
@@ -117,7 +117,7 @@ fn f04_same_error_twice_purple_search_card() {
     frame("c13_f04", app, true);
 }
 
-/// f09: `before_done`, the return box in the advisor colour.
+/// f09: `before_done`, the return box in the instructor colour.
 #[test]
 fn f09_before_done_purple_return_box() {
     let mut app = base();
@@ -139,25 +139,25 @@ fn f21_audit_done() {
 }
 
 #[test]
-fn collapsed_rail_at_80x24_and_the_ledger_at_120x50() {
+fn collapsed_rail_at_80x24_and_the_logbook_at_120x50() {
     let mut app = base();
     assert_frame!(
         render_in(&mut app, (80, 24), 0, Theme::recording()),
         "c13_80x24_rail_collapsed"
     );
-    app.step(Msg::Command(Command::LedgerUpdate {
+    app.step(Msg::Command(Command::LogbookUpdate {
         section: "goal".into(),
         text: "ship the auth fix".into(),
     }))
     .unwrap();
-    app.step(Msg::Command(Command::LedgerUpdate {
+    app.step(Msg::Command(Command::LogbookUpdate {
         section: "now".into(),
         text: "tests".into(),
     }))
     .unwrap();
     assert_frame!(
         render_in(&mut app, (120, 50), 0, Theme::recording()),
-        "c13_120x50_ledger"
+        "c13_120x50_logbook"
     );
 }
 
@@ -211,16 +211,16 @@ fn permission_modal() {
 }
 
 #[test]
-fn agents_screen() {
+fn drivers_screen() {
     let mut app = session();
     let defs = common::defs(&["search", "grep", "audit"]);
-    app.step(Msg::AgentsReloaded {
+    app.step(Msg::DriversReloaded {
         defs,
         warnings: vec![],
     })
     .unwrap();
-    app.step(Msg::Command(Command::OpenScreen(Screen::Agents)))
+    app.step(Msg::Command(Command::OpenScreen(Screen::Drivers)))
         .unwrap();
     let r = Rig::new(app, (98, 46), Theme::recording());
-    assert_frame!(r.frame(), "c13_agents");
+    assert_frame!(r.frame(), "c13_drivers");
 }

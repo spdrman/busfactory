@@ -6,15 +6,15 @@ import type { ProbeDto } from "../../../crates/busfactory-bridge/bindings/ProbeD
 import type { ProvidersDto } from "../../../crates/busfactory-bridge/bindings/ProvidersDto";
 
 export type Answer =
-  | { kind: "approve"; step: string; holds: string[] }
-  | { kind: "reconcile"; step: string; applied: boolean };
+  | { kind: "approve"; stop: string; holds: string[] }
+  | { kind: "reconcile"; stop: string; applied: boolean };
 
 export const controlsApi = {
   providers: () => invoke<ProvidersDto>("provider_overview"),
   probe: (id: string) => invoke<ProbeDto>("provider_probe", { id }),
   runs: () => invoke<ControlsDto>("run_overview"),
-  start: (workflow: string, task: string) => invoke<void>("workflow_start", { workflow, task }),
-  resume: (run: string, answer: Answer | null) => invoke<void>("workflow_resume", { run, answer }),
+  start: (route: string, task: string) => invoke<void>("route_start", { route, task }),
+  resume: (run: string, answer: Answer | null) => invoke<void>("journey_resume", { run, answer }),
   cancel: (run: string) => invoke<void>("run_cancel", { run }),
 };
 

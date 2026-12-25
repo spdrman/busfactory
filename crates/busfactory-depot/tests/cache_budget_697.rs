@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_depot::auth::Principal;
-use busfactory_depot::cleanup::{ImageInfo, Janitor, NodeDocker, Policy, Resource};
+use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot_core::api::CacheDrop;
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::{ErrorCode, JobRequest};
+use busfactory_depot_core::{ErrorCode, PassengerRequest};
 use docker_api::Shared;
-use rig::{request, rig_with, Attempt, Rig};
+use rig::{request, rig_with, Rig, Trip};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -30,7 +30,7 @@ struct Engine {
 }
 
 #[async_trait]
-impl NodeDocker for Engine {
+impl BusDocker for Engine {
     async fn images(&self) -> Result<Vec<ImageInfo>, String> {
         Ok(Vec::new())
     }
@@ -95,25 +95,25 @@ async fn budget_rig(
 ) -> (Rig, Arc<Engine>) {
     let rig = rig_with(|config, _| {
         config
-            .pool
-            .node_engines
+            .fleet
+            .bus_engines
             .insert("w1".into(), "tcp://127.0.0.1:1".into());
         extra(config);
     })
     .await;
     let engine = Arc::new(Engine::default());
     rig.coordinator.set_janitor(Janitor {
-        nodes: BTreeMap::from([("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>)]),
+        buses: BTreeMap::from([("w1".to_string(), engine.clone() as Arc<dyn BusDocker>)]),
         policy: Policy {
             approved: Vec::new(),
             keep_last: 1,
-            pool_repos: Vec::new(),
+            fleet_repos: Vec::new(),
         },
     });
     (rig, engine)
 }
 
-fn keyed(id: &str, key: &str, extra: Value) -> JobRequest {
+fn keyed(id: &str, key: &str, extra: Value) -> PassengerRequest {
     let mut body = serde_json::to_value(request(id, &[])).unwrap();
     body["cache_key"] = json!(key);
     body.as_object_mut()
@@ -122,7 +122,7 @@ fn keyed(id: &str, key: &str, extra: Value) -> JobRequest {
     serde_json::from_value(body).unwrap()
 }
 
-async fn started(rig: &Rig, engine: &Engine, id: &str, key: &str, extra: Value) -> Attempt {
+async fn started(rig: &Rig, engine: &Engine, id: &str, key: &str, extra: Value) -> Trip {
     let a = rig.start(keyed(id, key, extra)).await;
     let volume = a
         .spec
@@ -139,7 +139,7 @@ async fn started(rig: &Rig, engine: &Engine, id: &str, key: &str, extra: Value) 
     a
 }
 
-async fn ended(rig: &Rig, a: &Attempt, bytes: u64) {
+async fn ended(rig: &Rig, a: &Trip, bytes: u64) {
     let mut report = serde_json::to_value(a.exited(rig, 0)).unwrap();
     report["keep"] = json!({"start": "cold", "generation": 1, "bytes": bytes});
     let body = serde_json::to_vec(&report).unwrap();
@@ -166,7 +166,7 @@ fn journal(rig: &Rig) -> Connection {
 
 fn copies(rig: &Rig) -> Vec<(String, i64)> {
     journal(rig)
-        .prepare("SELECT key, bytes FROM cache_key_nodes ORDER BY key")
+        .prepare("SELECT key, bytes FROM cache_key_buses ORDER BY key")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()
@@ -196,13 +196,13 @@ async fn the_size_the_runner_reports_is_kept_per_copy_and_listed_697() {
         ("feature-x", "clean", 1, false)
     );
     assert_eq!(
-        (key.copies[0].node.as_str(), key.copies[0].bytes),
+        (key.copies[0].bus.as_str(), key.copies[0].bytes),
         ("w1", 5000)
     );
 }
 
 #[tokio::test]
-async fn a_copy_idle_for_longer_than_idle_days_is_removed_from_its_node_697() {
+async fn a_copy_idle_for_longer_than_idle_days_is_removed_from_its_bus_697() {
     let (rig, engine) = budget_rig(|_| {}).await;
     held(&rig, &engine, "one", "feature-x", 5000).await;
     rig.clock.advance(6 * DAY);
@@ -226,8 +226,8 @@ async fn idle_days_is_configurable_697() {
 }
 
 #[tokio::test]
-async fn a_node_over_its_byte_budget_drops_the_least_recently_used_idle_copy_first_697() {
-    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_node = "10KiB".into()).await;
+async fn a_bus_over_its_byte_budget_drops_the_least_recently_used_idle_copy_first_697() {
+    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_bus = "10KiB".into()).await;
     held(&rig, &engine, "one", "old", 6000).await;
     rig.clock.advance(60_000);
     held(&rig, &engine, "two", "new", 6000).await;
@@ -238,7 +238,7 @@ async fn a_node_over_its_byte_budget_drops_the_least_recently_used_idle_copy_fir
 
 #[tokio::test]
 async fn a_busy_key_is_never_evicted_even_when_over_budget_697() {
-    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_node = "1KiB".into()).await;
+    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_bus = "1KiB".into()).await;
     held(&rig, &engine, "one", "busy", 6000).await;
     let running = started(&rig, &engine, "two", "busy", json!({})).await;
     rig.clock.advance(120_000);
@@ -253,7 +253,7 @@ async fn a_copy_marked_for_removal_goes_whatever_its_age_697() {
     let (rig, engine) = budget_rig(|_| {}).await;
     held(&rig, &engine, "one", "feature-x", 5000).await;
     journal(&rig)
-        .execute("UPDATE cache_key_nodes SET doomed = 1", [])
+        .execute("UPDATE cache_key_buses SET doomed = 1", [])
         .unwrap();
     rig.clock.advance(120_000);
     rig.tick().await;
@@ -266,7 +266,7 @@ async fn a_failed_removal_keeps_the_row_and_is_tried_again_697() {
     let (rig, engine) = budget_rig(|_| {}).await;
     held(&rig, &engine, "one", "feature-x", 5000).await;
     journal(&rig)
-        .execute("UPDATE cache_key_nodes SET doomed = 1", [])
+        .execute("UPDATE cache_key_buses SET doomed = 1", [])
         .unwrap();
     engine.failing.store(true, Ordering::SeqCst);
     rig.clock.advance(120_000);
@@ -412,7 +412,7 @@ async fn a_labelled_volume_with_no_row_is_a_leftover_only_operators_see_697() {
     assert_eq!(status.leftovers.len(), 1);
     assert_eq!(
         (
-            status.leftovers[0].node.as_str(),
+            status.leftovers[0].bus.as_str(),
             status.leftovers[0].volume.as_str()
         ),
         ("w1", "depot-keep-ghost-000000000000")
@@ -426,8 +426,8 @@ async fn a_labelled_volume_with_no_row_is_a_leftover_only_operators_see_697() {
 }
 
 #[tokio::test]
-async fn a_node_over_budget_shows_in_the_status_697() {
-    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_node = "4KiB".into()).await;
+async fn a_bus_over_budget_shows_in_the_status_697() {
+    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_bus = "4KiB".into()).await;
     let a = started(&rig, &engine, "one", "feature-x", json!({})).await;
     ended(&rig, &a, 9000).await;
     let running = started(&rig, &engine, "two", "feature-x", json!({})).await;
@@ -438,7 +438,7 @@ async fn a_node_over_budget_shows_in_the_status_697() {
         .unwrap();
     assert_eq!(
         (
-            status.over_budget[0].node.as_str(),
+            status.over_budget[0].bus.as_str(),
             status.over_budget[0].bytes,
             status.over_budget[0].max_bytes
         ),
@@ -466,17 +466,17 @@ async fn the_client_lists_and_drops_over_http_697() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_cache_status_names_every_node_the_coordinator_has_an_engine_for_697() {
+async fn the_cache_status_names_every_bus_the_coordinator_has_an_engine_for_697() {
     let (rig, _engine) = budget_rig(|config| {
         config
-            .pool
-            .node_engines
+            .fleet
+            .bus_engines
             .insert("w2".into(), "unix:///run/depot-engines/w2.sock".into());
     })
     .await;
     let status = rig.client().cache_status().await.unwrap();
     assert_eq!(
-        status.engine_nodes,
+        status.engine_buses,
         Some(vec!["w1".to_string(), "w2".to_string()])
     );
     let stranger = rig
@@ -484,15 +484,15 @@ async fn the_cache_status_names_every_node_the_coordinator_has_an_engine_for_697
         .cache_status(&person("mallory", false))
         .await
         .unwrap();
-    assert_eq!(stranger.engine_nodes, status.engine_nodes);
+    assert_eq!(stranger.engine_buses, status.engine_buses);
 }
 
 #[tokio::test]
-async fn a_volume_on_a_node_known_only_by_node_engines_is_removed_through_that_engine_706() {
+async fn a_volume_on_a_bus_known_only_by_bus_engines_is_removed_through_that_engine_706() {
     let api: Shared = Shared::default();
     let url = docker_api::serve(api.clone()).await;
     let rig = rig_with(|config, _| {
-        config.pool.node_engines.insert("w1".into(), url.clone());
+        config.fleet.bus_engines.insert("w1".into(), url.clone());
     })
     .await;
     let a = rig.start(keyed("one", "feature-x", json!({}))).await;
@@ -520,11 +520,11 @@ async fn a_volume_on_a_node_known_only_by_node_engines_is_removed_through_that_e
 }
 
 #[tokio::test]
-async fn a_node_that_never_answers_does_not_stall_the_dispatch_pass_706() {
+async fn a_bus_that_never_answers_does_not_stall_the_dispatch_pass_706() {
     let (rig, engine) = budget_rig(|_| {}).await;
     held(&rig, &engine, "one", "feature-x", 5000).await;
     journal(&rig)
-        .execute("UPDATE cache_key_nodes SET doomed = 1", [])
+        .execute("UPDATE cache_key_buses SET doomed = 1", [])
         .unwrap();
     engine.hang.store(true, Ordering::SeqCst);
     rig.clock.advance(120_000);
@@ -533,12 +533,12 @@ async fn a_node_that_never_answers_does_not_stall_the_dispatch_pass_706() {
         rig.coordinator.reconcile(),
     )
     .await
-    .expect("the pass finished while the node hangs")
+    .expect("the pass finished while the bus hangs")
     .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
-async fn every_node_call_of_the_upkeep_has_a_timeout_706() {
+async fn every_bus_call_of_the_upkeep_has_a_timeout_706() {
     let (rig, engine) = budget_rig(|_| {}).await;
     let db = journal(&rig);
     db.execute(
@@ -547,7 +547,7 @@ async fn every_node_call_of_the_upkeep_has_a_timeout_706() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO cache_key_nodes (principal, platform, key, node, volume, bytes, updated_ms, doomed) VALUES ('local', 'amd64', 'k', 'w1', 'depot-keep-x', 1, 0, 1)",
+        "INSERT INTO cache_key_buses (principal, platform, key, bus, volume, bytes, updated_ms, doomed) VALUES ('local', 'amd64', 'k', 'w1', 'depot-keep-x', 1, 0, 1)",
         [],
     )
     .unwrap();
@@ -558,7 +558,7 @@ async fn every_node_call_of_the_upkeep_has_a_timeout_706() {
         rig.coordinator.cache_upkeep(),
     )
     .await
-    .expect("the upkeep gives up on a node that does not answer")
+    .expect("the upkeep gives up on a bus that does not answer")
     .unwrap();
     assert_eq!(copies(&rig).len(), 1);
 }

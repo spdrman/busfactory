@@ -25,7 +25,7 @@ impl Host {
         };
         fake("nvidia-smi", &format!("echo 'GPU 0: NVIDIA GeForce RTX 4060 (UUID: {UUID})'"));
         fake("systemctl", &format!("echo \"systemctl $*\" >> {}/calls", dir.display()));
-        let ps = if busy { "echo depot-home-job-1" } else { "true" };
+        let ps = if busy { "echo depot-home-passenger-1" } else { "true" };
         fake(
             "docker",
             &format!(
@@ -111,7 +111,7 @@ fn apply_advertises_the_card_by_uuid_and_turns_on_the_swarm_resource() {
     let out = host.run("apply", &[]);
     assert!(out.status.success(), "{}", text(&out));
     let daemon: serde_json::Value = serde_json::from_str(&host.read("daemon.json")).unwrap();
-    assert_eq!(daemon["node-generic-resources"], serde_json::json!([format!("NVIDIA-GPU={UUID}")]));
+    assert_eq!(daemon["bus-generic-resources"], serde_json::json!([format!("NVIDIA-GPU={UUID}")]));
     assert_eq!(daemon["default-runtime"], "nvidia");
     assert_eq!(daemon["runtimes"]["nvidia"]["path"], "nvidia-container-runtime");
     let toml = host.read("config.toml");
@@ -131,7 +131,7 @@ fn apply_keeps_a_backup_of_both_files_first() {
 }
 
 #[test]
-fn apply_refuses_while_pool_jobs_run_on_the_node_and_touches_nothing() {
+fn apply_refuses_while_fleet_passengers_run_on_the_bus_and_touches_nothing() {
     let host = Host::new("busy", true);
     assert!(host.read("calls").is_empty());
     let out = host.run("apply", &[]);
@@ -195,5 +195,5 @@ fn the_default_runtime_can_be_left_out_when_the_real_run_shows_it_is_not_needed(
     assert!(host.run("apply", &[("GPU_DEFAULT_RUNTIME", "0")]).status.success());
     let daemon: serde_json::Value = serde_json::from_str(&host.read("daemon.json")).unwrap();
     assert!(daemon.get("default-runtime").is_none());
-    assert!(daemon.get("node-generic-resources").is_some());
+    assert!(daemon.get("bus-generic-resources").is_some());
 }

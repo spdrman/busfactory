@@ -1,17 +1,17 @@
-//! The runner protocol (#416, #417): what a worker is told to do and what it sends back.
+//! The runner protocol (#416, #417): what a bus is told to do and what it sends back.
 //!
-//! The runner calls these, under `{RUNNER_API}/{attempt}`, with its attempt's bearer token:
+//! The runner calls these, under `{RUNNER_API}/{trip}`, with its trip's bearer token:
 //!
 //! | Method and path | Request | Response |
 //! |---|---|---|
 //! | `GET /manifest` | | [`PassengerManifest`] |
-//! | `GET /snapshot/manifest` | | [`crate::snapshot::LuggageManifest`] |
-//! | `GET /snapshot/archive` | | the tar.zst bytes |
+//! | `GET /luggage/manifest` | | [`crate::luggage::LuggageManifest`] |
+//! | `GET /luggage/archive` | | the tar.zst bytes |
 //! | `POST /logs` | a JSON array of [`LogChunk`] | |
-//! | `PUT /artifacts/{sha256}` | the file's bytes (#417) | |
+//! | `PUT /parcels/{sha256}` | the file's bytes (#417) | |
 //! | `POST /report` | [`FinalReport`] | |
 //!
-//! Logs and artifacts go first, the report last. All of them can be sent again: a chunk number or a
+//! Logs and parcels go first, the report last. All of them can be sent again: a chunk number or a
 //! digest that is already stored changes nothing, and so does the same report.
 
 use std::collections::BTreeMap;
@@ -21,25 +21,25 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use crate::api::ArtifactInfo;
+use crate::api::ParcelInfo;
 use crate::error::{DepotError, ErrorCode};
-use crate::id::{AttemptId, JobId};
-use crate::outcome::{JobOutcome, OomEvidence, OutcomeKind};
-use crate::request::ArtifactPattern;
+use crate::id::{TripId, TicketId};
+use crate::outcome::{PassengerOutcome, OomEvidence, OutcomeKind};
+use crate::request::ParcelPattern;
 
-/// Where the runner finds its job-scoped credential (a Swarm secret, never argv or env).
+/// Where the runner finds its passenger-scoped credential (a Swarm secret, never argv or env).
 pub const TOKEN_SECRET_PATH: &str = "/run/secrets/depot-token";
 /// The CA that signed the coordinator's certificate. When it is there it is the only one trusted.
 pub const CA_SECRET_PATH: &str = "/run/secrets/depot-ca";
 /// The environment the coordinator sets on a service. None of it is secret, and the command never
 /// sees it.
 pub const URL_ENV: &str = "DEPOT_COORDINATOR_URL";
-pub const ATTEMPT_ENV: &str = "DEPOT_ATTEMPT_ID";
+pub const TRIP_ENV: &str = "DEPOT_TRIP_ID";
 /// The prefix of the runner's endpoints.
-pub const RUNNER_API: &str = "/v1/runner/attempts";
-/// The most files one attempt may bring back.
-pub const MAX_ARTIFACT_FILES: usize = 1000;
-/// Where the runner binary sits in a worker image.
+pub const RUNNER_API: &str = "/v1/runner/trips";
+/// The most files one trip may bring back.
+pub const MAX_PARCEL_FILES: usize = 1000;
+/// Where the runner binary sits in a bus image.
 pub const RUNNER_PATH: &str = "/usr/local/bin/depot-runner";
 pub const PROTOCOL_HEADER: &str = "depot-protocol";
 pub const PROTOCOL_VERSION: u32 = 3;
@@ -48,18 +48,18 @@ pub const DEFAULT_REPORT_RETRY_SECONDS: u64 = 1800;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PassengerManifest {
-    pub job_id: JobId,
-    pub attempt_id: AttemptId,
+    pub ticket_id: TicketId,
+    pub trip_id: TripId,
     pub argv: Vec<String>,
     pub cwd: String,
     pub env: BTreeMap<String, String>,
-    pub snapshot: Option<String>,
+    pub luggage: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra_snapshots: BTreeMap<String, String>,
+    pub extra_luggage: BTreeMap<String, String>,
     pub execution_timeout_seconds: u64,
-    pub artifacts: Vec<ArtifactPattern>,
+    pub parcels: Vec<ParcelPattern>,
     pub max_log_bytes: u64,
-    pub max_artifact_bytes: u64,
+    pub max_parcel_bytes: u64,
     #[serde(default = "default_report_retry_seconds")]
     pub report_retry_seconds: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,10 +119,10 @@ pub enum LogStream {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LogChunk {
-    /// Starts at 1 and grows by one per chunk of an attempt, across both streams.
+    /// Starts at 1 and grows by one per chunk of a trip, across both streams.
     pub seq: u64,
     pub stream: LogStream,
-    /// Text; bytes that are not UTF-8 are replaced. Untrusted data from the job.
+    /// Text; bytes that are not UTF-8 are replaced. Untrusted data from the passenger.
     pub data: String,
     pub at_ms: u64,
 }
@@ -136,15 +136,15 @@ pub enum Termination {
     TimedOut,
     MemoryStarved,
     Cancelled,
-    SnapshotInvalid,
+    LuggageInvalid,
     SpawnFailed,
 }
 
 /// Sent once, before the runner exits. No report means no success, whatever the container's code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FinalReport {
-    pub job_id: JobId,
-    pub attempt_id: AttemptId,
+    pub ticket_id: TicketId,
+    pub trip_id: TripId,
     pub termination: Termination,
     pub command_exit_code: Option<i32>,
     pub signal: Option<i32>,
@@ -153,9 +153,9 @@ pub struct FinalReport {
     /// The last chunk sent, so a gap is visible.
     pub last_log_seq: u64,
     pub logs_truncated: bool,
-    pub artifacts: Vec<ArtifactInfo>,
+    pub parcels: Vec<ParcelInfo>,
     /// Required patterns that matched nothing.
-    pub missing_artifacts: Vec<String>,
+    pub missing_parcels: Vec<String>,
     /// The kernel killed something in the container for memory, read from the cgroup. The manager
     /// only ever sees exit 137, and nothing when a child died and the command went on.
     #[serde(default)]
@@ -211,14 +211,14 @@ pub struct KeepReport {
     pub bytes: u64,
 }
 
-/// Whether a file, named relative to the job's working directory with `/`, matches an artifact
+/// Whether a file, named relative to the passenger's working directory with `/`, matches a parcel
 /// pattern. `*` stays inside one directory, `**` crosses them, and the pattern is anchored at the
 /// working directory. The runner picks files with this and the coordinator checks with it.
-pub fn artifact_matcher(glob: &str) -> Result<impl Fn(&str) -> bool, DepotError> {
+pub fn parcel_matcher(glob: &str) -> Result<impl Fn(&str) -> bool, DepotError> {
     let bad = |e: ignore::Error| {
         DepotError::new(
             ErrorCode::InvalidArgument,
-            format!("artifact pattern {glob:?}: {e}"),
+            format!("parcel pattern {glob:?}: {e}"),
         )
     };
     let mut builder = ignore::overrides::OverrideBuilder::new(".");
@@ -229,20 +229,20 @@ pub fn artifact_matcher(glob: &str) -> Result<impl Fn(&str) -> bool, DepotError>
 }
 
 impl FinalReport {
-    /// What this report says happened to the attempt.
-    pub fn outcome(&self) -> JobOutcome {
+    /// What this report says happened to the trip.
+    pub fn outcome(&self) -> PassengerOutcome {
         let clean_exit =
             self.termination == Termination::Exited && self.command_exit_code == Some(0);
         let (outcome, error_code) = match self.termination {
-            Termination::Exited if clean_exit && self.missing_artifacts.is_empty() => {
+            Termination::Exited if clean_exit && self.missing_parcels.is_empty() => {
                 (OutcomeKind::Succeeded, None)
             }
             Termination::Exited if clean_exit && self.collection_error.is_some() => (
                 OutcomeKind::InfrastructureFailed,
-                Some(ErrorCode::ArtifactMissing),
+                Some(ErrorCode::ParcelMissing),
             ),
             Termination::Exited if clean_exit => {
-                (OutcomeKind::CommandFailed, Some(ErrorCode::ArtifactMissing))
+                (OutcomeKind::CommandFailed, Some(ErrorCode::ParcelMissing))
             }
             Termination::Exited | Termination::Signalled => (
                 OutcomeKind::CommandFailed,
@@ -252,12 +252,12 @@ impl FinalReport {
             Termination::TimedOut => (OutcomeKind::TimedOut, Some(ErrorCode::ExecutionTimeout)),
             Termination::MemoryStarved => (OutcomeKind::CommandFailed, Some(ErrorCode::OutOfMemory)),
             Termination::Cancelled => (OutcomeKind::Cancelled, None),
-            Termination::SnapshotInvalid => (
+            Termination::LuggageInvalid => (
                 OutcomeKind::InfrastructureFailed,
-                Some(ErrorCode::SnapshotInvalid),
+                Some(ErrorCode::LuggageInvalid),
             ),
         };
-        JobOutcome {
+        PassengerOutcome {
             outcome,
             command_exit_code: self.command_exit_code,
             error_code,

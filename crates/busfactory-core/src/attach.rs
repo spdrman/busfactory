@@ -1,14 +1,14 @@
-//! An agent session that is already open, attached to this busfactory session (#322, Phase 1 spike).
+//! A driver session that is already open, attached to this busfactory session (#322, Phase 1 spike).
 //!
-//! Two directions share one attachment. The agent controls busfactory through the tools #274 added
-//! plus a read-only `present`, and busfactory runs a step on the agent: the step is queued here, the
-//! agent pulls it (`next_step`) and answers (`step_result`). Nothing here pushes: the pull leg is
-//! the one every MCP client has, and a hook at turn end only reminds the agent to pull.
+//! Two directions share one attachment. The driver controls busfactory through the tools #274 added
+//! plus a read-only `present`, and busfactory runs a stop on the driver: the stop is queued here, the
+//! driver pulls it (`next_stop`) and answers (`stop_result`). Nothing here pushes: the pull leg is
+//! the one every MCP client has, and a hook at turn end only reminds the driver to pull.
 //!
 //! Every rule that is not about drawing lives here so one test file can hold it: the session has
 //! to opt in, the keyboard accepts the attachment and the first panel with a code a client cannot
-//! type, one attachment, one step in flight, a deadline, a late or reused token is refused, the
-//! agent may decline, a client that goes away fails its steps, and a session that descends from
+//! type, one attachment, one stop in flight, a deadline, a late or reused token is refused, the
+//! driver may decline, a client that goes away fails its stops, and a session that descends from
 //! this one cannot attach back. Time is passed in, never read.
 
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use ulid::Ulid;
 
 /// How long a request waits for the keyboard.
 pub const ACCEPT_WITHIN: Duration = Duration::from_secs(60);
-/// A lineage this long (or longer) cannot attach: a busfactory session may be driven by an agent
+/// A lineage this long (or longer) cannot attach: a busfactory session may be driven by a driver
 /// that is itself driven by none, so a chain has depth 1 at most.
 pub const MAX_LINEAGE: usize = 1;
 /// The most a panel's title, message, table and cells hold.
@@ -30,12 +30,12 @@ const MESSAGE_MAX: usize = 4096;
 const ROWS_MAX: usize = 30;
 const COLS_MAX: usize = 8;
 const CELL_MAX: usize = 80;
-/// How long a step has to be answered when nobody says otherwise (the keyboard's `/attach step`
-/// and a workflow's attached step).
-pub const STEP_WITHIN: Duration = Duration::from_secs(10 * 60);
-/// The most a step's summary keeps.
+/// How long a stop has to be answered when nobody says otherwise (the keyboard's `/attach stop`
+/// and a route's attached stop).
+pub const STOP_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// The most a stop's summary keeps.
 const SUMMARY_MAX: usize = 16 * 1024;
-/// Where a cancel got to for a step the session had already pulled (#346). The pull leg cannot
+/// Where a cancel got to for a stop the session had already pulled (#346). The pull leg cannot
 /// push, so the interrupt waits for the session's next call and is shown to it once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interrupt {
@@ -45,7 +45,7 @@ pub enum Interrupt {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StepState {
+pub enum StopState {
     Queued,
     Delivered,
     Done,
@@ -56,22 +56,22 @@ pub enum StepState {
     Unavailable,
 }
 
-impl StepState {
+impl StopState {
     pub fn as_str(self) -> &'static str {
         match self {
-            StepState::Queued => "queued",
-            StepState::Delivered => "delivered",
-            StepState::Done => "done",
-            StepState::Declined => "declined",
-            StepState::Failed => "failed",
-            StepState::Cancelled => "cancelled",
-            StepState::TimedOut => "timed_out",
-            StepState::Unavailable => "unavailable",
+            StopState::Queued => "queued",
+            StopState::Delivered => "delivered",
+            StopState::Done => "done",
+            StopState::Declined => "declined",
+            StopState::Failed => "failed",
+            StopState::Cancelled => "cancelled",
+            StopState::TimedOut => "timed_out",
+            StopState::Unavailable => "unavailable",
         }
     }
 
     fn open(self) -> bool {
-        matches!(self, StepState::Queued | StepState::Delivered)
+        matches!(self, StopState::Queued | StopState::Delivered)
     }
 }
 
@@ -84,24 +84,24 @@ pub struct Reported {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct About {
-    pub run: String,
-    pub workflow: String,
-    pub step: String,
+    pub journey: String,
+    pub route: String,
+    pub stop: String,
 }
 
-pub fn pick_report<'a>(unclaimed: &mut Vec<&'a Value>, workflow: &str, key: &str, agent: &str) -> Option<&'a Value> {
+pub fn pick_report<'a>(unclaimed: &mut Vec<&'a Value>, route: &str, key: &str, driver: &str) -> Option<&'a Value> {
     let by_id = unclaimed
         .iter()
-        .position(|r| r["step"] == key && r["workflow"] == workflow)
-        .or_else(|| unclaimed.iter().position(|r| r["step"].is_null() && r["name"] == agent))?;
+        .position(|r| r["stop"] == key && r["route"] == route)
+        .or_else(|| unclaimed.iter().position(|r| r["stop"].is_null() && r["name"] == driver))?;
     Some(unclaimed.remove(by_id))
 }
 
-fn safe_run_name(run: &str) -> bool {
-    !run.is_empty()
-        && run.len() <= 200
-        && !run.starts_with('.')
-        && run.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+fn safe_journey_name(journey: &str) -> bool {
+    !journey.is_empty()
+        && journey.len() <= 200
+        && !journey.starts_with('.')
+        && journey.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 pub fn telemetry_text(row: &Value) -> String {
@@ -117,22 +117,22 @@ pub fn telemetry_text(row: &Value) -> String {
     format!("{calls}, {tokens}, cost not reported")
 }
 
-/// One step busfactory asked the attached session to carry out.
+/// One stop busfactory asked the attached session to carry out.
 #[derive(Clone, Debug)]
-pub struct Step {
+pub struct Stop {
     pub about: Option<About>,
     pub token: String,
-    /// The client whose session the step was queued for.
+    /// The client whose session the stop was queued for.
     pub client: String,
     pub name: String,
     pub prompt: String,
-    pub state: StepState,
+    pub state: StopState,
     pub summary: String,
     queued: Instant,
     delivered: Option<Instant>,
-    /// When the session said it began (`step_ack`).
+    /// When the session said it began (`stop_ack`).
     started: Option<Instant>,
-    /// Tool calls the session reported against this step's token, by name (capped), and how many.
+    /// Tool calls the session reported against this stop's token, by name (capped), and how many.
     calls: Vec<String>,
     call_count: u32,
     reported: Option<Reported>,
@@ -141,8 +141,8 @@ pub struct Step {
     deadline: Instant,
 }
 
-impl Step {
-    /// What busfactory knows about the step and how well, with the EPIC A labels: `visibility` is
+impl Stop {
+    /// What busfactory knows about the stop and how well, with the EPIC A labels: `visibility` is
     /// observed, correlated, inferred or unavailable; a number also says its `quality`.
     pub fn evidence(&self) -> Value {
         let ms = |a: Instant, b: Instant| b.saturating_duration_since(a).as_millis() as u64;
@@ -150,22 +150,22 @@ impl Step {
         let mut ev = json!({
             "dispatched": {"visibility": "observed", "source": "busfactory"},
             "received": match self.delivered {
-                Some(_) => json!({"visibility": "observed", "source": "next_step answered"}),
+                Some(_) => json!({"visibility": "observed", "source": "next_stop answered"}),
                 None => unavailable("the session never pulled it"),
             },
             "started": match self.started {
-                Some(at) => json!({"visibility": "observed", "source": "step_ack", "after_ms": ms(self.queued, at)}),
-                None => unavailable("the session sent no step_ack"),
+                Some(at) => json!({"visibility": "observed", "source": "stop_ack", "after_ms": ms(self.queued, at)}),
+                None => unavailable("the session sent no stop_ack"),
             },
             "tool_calls": if self.call_count == 0 {
-                unavailable("not reported: the session sent no step_tool_call")
+                unavailable("not reported: the session sent no stop_tool_call")
             } else {
-                json!({"visibility": "correlated", "source": "step_tool_call by step token, reported by the session", "count": self.call_count, "names": self.calls})
+                json!({"visibility": "correlated", "source": "stop_tool_call by stop token, reported by the session", "count": self.call_count, "names": self.calls})
             },
-            "summary": {"visibility": "inferred", "source": "agent reported"},
+            "summary": {"visibility": "inferred", "source": "driver reported"},
             "tokens": self.tokens_evidence(),
             "model": match self.reported.as_ref().and_then(|r| r.model.as_ref()) {
-                Some(m) => json!({"visibility": "reported", "source": "step_ack or step_result, reported by the session", "value": m}),
+                Some(m) => json!({"visibility": "reported", "source": "stop_ack or stop_result, reported by the session", "value": m}),
                 None => unavailable("not reported: the session sent no model"),
             },
             "cost": {"visibility": "unavailable", "quality": "unknown", "why": "not reported: busfactory has no price for an attached session"},
@@ -186,7 +186,7 @@ impl Step {
             return json!({"visibility": "unavailable", "quality": "unknown", "why": "not reported: the session sent no token counts"});
         }
         let total = input.zip(output).map(|(i, o)| i.saturating_add(o));
-        json!({"visibility": "reported", "quality": "reported", "source": "step_ack or step_result, reported by the session", "input": input, "output": output, "total": total})
+        json!({"visibility": "reported", "quality": "reported", "source": "stop_ack or stop_result, reported by the session", "input": input, "output": output, "total": total})
     }
 
     pub fn telemetry_line(&self) -> String {
@@ -201,8 +201,8 @@ impl Step {
         };
         let mut row = json!({"token": self.token, "name": self.name, "state": self.state.as_str(), "tool_calls": tool_calls, "tokens": tokens});
         if let Some(about) = &self.about {
-            row["step"] = json!(about.step);
-            row["workflow"] = json!(about.workflow);
+            row["stop"] = json!(about.stop);
+            row["route"] = json!(about.route);
         }
         row
     }
@@ -248,11 +248,11 @@ enum Wants {
         label: String,
         pid: Option<u32>,
         cwd: String,
-        /// What the session says its steps need, shown at the keyboard when it asks.
+        /// What the session says its stops need, shown at the keyboard when it asks.
         requires: Vec<String>,
         /// The model the client declared; shown as declared, and only a routing label.
         model: String,
-        /// How many steps it will hold at once, after the config's cap, and what it asked for (#532).
+        /// How many stops it will hold at once, after the config's cap, and what it asked for (#532).
         capacity: usize,
         asked: usize,
     },
@@ -313,27 +313,27 @@ fn digest(boot: &str, client: &str, token: &str) -> [u8; 32] {
     Sha256::digest(format!("{boot}\0{client}\0{token}")).into()
 }
 
-/// What a workflow run asks the session's loop, which owns the registry (#353).
+/// What a route journey asks the session's loop, which owns the registry (#353).
 pub enum Dispatch {
-    /// Is a session attached and free? Asked before a workflow with an attached step starts.
+    /// Is a session attached and free? Asked before a route with an attached stop starts.
     Check(tokio::sync::oneshot::Sender<Result<(), String>>),
-    /// One step for the attached session. The reply comes when the step ends, whichever way.
-    Step {
+    /// One stop for the attached session. The reply comes when the stop ends, whichever way.
+    Stop {
         name: String,
         prompt: String,
         within: Duration,
-        /// The pool session the step was placed on; `None` takes the first one that is free.
+        /// The pool session the stop was placed on; `None` takes the first one that is free.
         session: Option<String>,
         about: Option<About>,
-        reply: tokio::sync::oneshot::Sender<Result<StepEnd, String>>,
+        reply: tokio::sync::oneshot::Sender<Result<StopEnd, String>>,
     },
 }
 
-/// How a step the workflow handed to the attached session ended.
+/// How a stop the route handed to the attached session ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StepEnd {
+pub struct StopEnd {
     pub token: String,
-    pub state: StepState,
+    pub state: StopState,
     pub summary: String,
     pub telemetry: String,
 }
@@ -353,16 +353,16 @@ pub struct Attachments {
     /// Every accepted session, in the order they were accepted; each is also in the pool.
     attachments: Vec<Attachment>,
     pool: Arc<crate::attach_pool::Shared>,
-    /// The most steps one session may declare it holds at once (`[control] attach_capacity_max`).
+    /// The most stops one session may declare it holds at once (`[control] attach_capacity_max`).
     capacity_max: usize,
     /// The client whose first panel the keyboard allowed.
     presenter: Option<String>,
-    steps: Vec<Step>,
+    stops: Vec<Stop>,
     traces: Option<std::path::PathBuf>,
-    /// Workflow steps waiting for their end, by step token.
+    /// Route stops waiting for their end, by stop token.
     waiting: Vec<(
         String,
-        tokio::sync::oneshot::Sender<Result<StepEnd, String>>,
+        tokio::sync::oneshot::Sender<Result<StopEnd, String>>,
     )>,
 }
 
@@ -419,12 +419,12 @@ impl Attachments {
             pending: None,
             attachments: Vec::new(),
             pool: Arc::new(crate::attach_pool::Shared::new(
-                crate::Limits::default().max_concurrent_runs as usize,
+                crate::Limits::default().max_concurrent_shifts as usize,
             )),
             // `[control] attach_capacity_max` when the config does not say.
             capacity_max: 16,
             presenter: None,
-            steps: Vec::new(),
+            stops: Vec::new(),
             traces: None,
             waiting: Vec::new(),
         }
@@ -435,32 +435,32 @@ impl Attachments {
         self
     }
 
-    fn record_for_inspect(&self, run: &str) {
-        let Some(root) = self.traces.as_ref().filter(|_| safe_run_name(run)) else {
+    fn record_for_inspect(&self, journey: &str) {
+        let Some(root) = self.traces.as_ref().filter(|_| safe_journey_name(journey)) else {
             return;
         };
         let rows: Vec<Value> = self
-            .steps
+            .stops
             .iter()
             .filter_map(|s| {
-                let about = s.about.as_ref().filter(|a| a.run == run)?;
-                Some(json!({"step": about.step, "agent": s.name, "state": s.state.as_str(), "telemetry": s.telemetry_line()}))
+                let about = s.about.as_ref().filter(|a| a.journey == journey)?;
+                Some(json!({"stop": about.stop, "driver": s.name, "state": s.state.as_str(), "telemetry": s.telemetry_line()}))
             })
             .collect();
-        let dir = root.join(run);
+        let dir = root.join(journey);
         let written = std::fs::create_dir_all(&dir)
             .and_then(|()| std::fs::write(dir.join("attached.json.tmp"), Value::Array(rows).to_string()))
             .and_then(|()| std::fs::rename(dir.join("attached.json.tmp"), dir.join("attached.json")));
         drop(written);
     }
 
-    /// A workflow run asks for a check or hands over a step. The returned line is for the log.
+    /// A route journey asks for a check or hands over a stop. The returned line is for the log.
     pub fn handle(&mut self, ask: Dispatch, now: Instant) -> Option<String> {
         match ask {
             Dispatch::Check(reply) => {
                 self.expire(now);
                 let idle = self.attachments.iter().any(|a| self.has_room(&a.client));
-                let free = match self.steps.iter().find(|s| s.state.open()) {
+                let free = match self.stops.iter().find(|s| s.state.open()) {
                     _ if !self.attach_on => {
                         Err("this session was not started with --control-attach".to_owned())
                     }
@@ -469,18 +469,18 @@ impl Attachments {
                             .to_owned(),
                     ),
                     Some(s) if !idle => {
-                        Err(format!("busy: step {} is in flight on the attached session", s.token))
+                        Err(format!("busy: stop {} is in flight on the attached session", s.token))
                     }
                     _ => Ok(()),
                 };
                 let _ = reply.send(free);
                 None
             }
-            Dispatch::Step { reply, .. } if reply.is_closed() => {
-                // The workflow was cancelled while the step waited in the channel.
+            Dispatch::Stop { reply, .. } if reply.is_closed() => {
+                // The route was cancelled while the stop waited in the channel.
                 None
             }
-            Dispatch::Step {
+            Dispatch::Stop {
                 name,
                 prompt,
                 within,
@@ -489,12 +489,12 @@ impl Attachments {
                 reply,
             } => match self.dispatch(session.as_deref(), &name, &prompt, within, now) {
                 Ok(token) => {
-                    if let Some(step) = self.steps.iter_mut().find(|s| s.token == token) {
-                        step.about = about;
+                    if let Some(stop) = self.stops.iter_mut().find(|s| s.token == token) {
+                        stop.about = about;
                     }
                     self.waiting.push((token.clone(), reply));
                     Some(format!(
-                        "workflow step {token} ({}) queued for the attached session",
+                        "route stop {token} ({}) queued for the attached session",
                         clean(&name, 40, false)
                     ))
                 }
@@ -506,30 +506,30 @@ impl Attachments {
         }
     }
 
-    /// Ends what ran out of time, then answers every workflow step that has ended. A step whose
-    /// workflow stopped waiting (it was cancelled) is cancelled here, and queues an interrupt
+    /// Ends what ran out of time, then answers every route stop that has ended. A stop whose
+    /// route stopped waiting (it was cancelled) is cancelled here, and queues an interrupt
     /// for it. The lines are for the log.
     pub fn settle(&mut self, now: Instant) -> Vec<String> {
         let mut notes = self.expire(now);
         let mut i = 0;
         while i < self.waiting.len() {
-            let Some(step) = self.steps.iter_mut().find(|s| s.token == self.waiting[i].0) else {
+            let Some(stop) = self.stops.iter_mut().find(|s| s.token == self.waiting[i].0) else {
                 self.waiting.remove(i);
                 continue;
             };
-            if step.state.open() && self.waiting[i].1.is_closed() {
-                let said = Self::interrupt_step(step, now);
-                notes.push(format!("{said} (its workflow was cancelled)"));
+            if stop.state.open() && self.waiting[i].1.is_closed() {
+                let said = Self::interrupt_stop(stop, now);
+                notes.push(format!("{said} (its route was cancelled)"));
             }
-            if step.state.open() {
+            if stop.state.open() {
                 i += 1;
                 continue;
             }
-            let end = StepEnd {
-                token: step.token.clone(),
-                state: step.state,
-                summary: step.summary.clone(),
-                telemetry: step.telemetry_line(),
+            let end = StopEnd {
+                token: stop.token.clone(),
+                state: stop.state,
+                summary: stop.summary.clone(),
+                telemetry: stop.telemetry_line(),
             };
             let _ = self.waiting.remove(i).1.send(Ok(end));
         }
@@ -720,13 +720,13 @@ impl Attachments {
         self.capacity_max = max;
     }
 
-    /// Uses `pool` (made with the run cap) from now on. For a registry with nobody accepted yet.
+    /// Uses `pool` (made with the journey cap) from now on. For a registry with nobody accepted yet.
     pub fn set_pool(&mut self, pool: Arc<crate::attach_pool::Shared>) {
         self.pool = pool;
     }
 
-    pub fn steps(&self) -> &[Step] {
-        &self.steps
+    pub fn stops(&self) -> &[Stop] {
+        &self.stops
     }
 
     /// A client asks to attach. The answer carries the code the user has to type.
@@ -737,9 +737,9 @@ impl Attachments {
         label: Option<&str>,
         lineage: &[String],
         // the client's process id, its working directory and the model it says it runs on (only a
-        // label for routing steps); they are asked for and drawn together
+        // label for routing stops); they are asked for and drawn together
         who: (Option<u32>, Option<&str>, Option<&str>, Option<usize>),
-        // what the session declares its steps need; the accept prompt shows it
+        // what the session declares its stops need; the accept prompt shows it
         requires: &[String],
         // the claim the first "pending" answer gave this client (#492)
         claim: Option<&str>,
@@ -758,7 +758,7 @@ impl Attachments {
         }
         let asked = who.3.unwrap_or(1);
         if asked == 0 {
-            return Err("capacity 0 can never take a step: ask for 1 or more".into());
+            return Err("capacity 0 can never take a stop: ask for 1 or more".into());
         }
         self.expire(now);
         if let Some(a) = self.attachments.iter().find(|a| a.client == client) {
@@ -877,7 +877,7 @@ impl Attachments {
                 if capacity != asked {
                     who.push(format!("capacity {capacity}, asked for {asked}, capped by the config"));
                 } else if *capacity != 1 {
-                    who.push(format!("capacity {capacity}, steps at once"));
+                    who.push(format!("capacity {capacity}, stops at once"));
                 }
                 if !requires.is_empty() {
                     who.push(format!("needs {}", requires.join(", ")));
@@ -972,7 +972,7 @@ impl Attachments {
         self.pending.take().is_some()
     }
 
-    /// Whether the client holds fewer open steps than the capacity it declared (1 when it said none).
+    /// Whether the client holds fewer open stops than the capacity it declared (1 when it said none).
     fn has_room(&self, client: &str) -> bool {
         let capacity = self.pool.with(|p| {
             p.sessions()
@@ -980,15 +980,15 @@ impl Attachments {
                 .find(|s| s.name == client)
                 .map_or(1, |s| s.capacity)
         });
-        self.steps
+        self.stops
             .iter()
             .filter(|s| s.client == client && s.state.open())
             .count()
             < capacity
     }
 
-    /// Queues one step for `session` (a client name), or for the first one that has room. A session
-    /// holds as many steps at once as the capacity it declared, one when it declared none.
+    /// Queues one stop for `session` (a client name), or for the first one that has room. A session
+    /// holds as many stops at once as the capacity it declared, one when it declared none.
     pub fn dispatch(
         &mut self,
         session: Option<&str>,
@@ -1002,7 +1002,7 @@ impl Attachments {
             return Err("no attached session: a session attaches with busfactory_attach and the keyboard accepts it".into());
         }
         let busy = |client: &str| {
-            self.steps
+            self.stops
                 .iter()
                 .find(|s| s.client == client && s.state.open())
                 .map(|s| s.token.clone())
@@ -1015,7 +1015,7 @@ impl Attachments {
                 None => {
                     let s = busy(&self.attachments[0].client).unwrap_or_default();
                     return Err(format!(
-                        "busy: step {s} is in flight on the attached session"
+                        "busy: stop {s} is in flight on the attached session"
                     ));
                 }
             },
@@ -1023,17 +1023,17 @@ impl Attachments {
         if !self.has_room(&client) {
             let token = busy(&client).unwrap_or_default();
             return Err(format!(
-                "busy: step {token} is in flight on the attached session"
+                "busy: stop {token} is in flight on the attached session"
             ));
         }
         let token = format!("st-{}", Ulid::new());
-        self.steps.push(Step {
+        self.stops.push(Stop {
             about: None,
             token: token.clone(),
             client,
             name: clean(name, 40, false),
             prompt: prompt.to_owned(),
-            state: StepState::Queued,
+            state: StopState::Queued,
             summary: String::new(),
             queued: now,
             delivered: None,
@@ -1061,48 +1061,48 @@ impl Attachments {
         }
     }
 
-    /// The attached session pulls the next step, if there is one.
-    pub fn next_step(&mut self, client: &str, now: Instant) -> Result<Value, String> {
+    /// The attached session pulls the next stop, if there is one.
+    pub fn next_stop(&mut self, client: &str, now: Instant) -> Result<Value, String> {
         self.holds(client)?;
         self.expire(now);
         let lineage = self.lineage.clone();
         if let Some(s) = self
-            .steps
+            .stops
             .iter_mut()
             .find(|s| s.client == client && s.interrupt == Interrupt::Pending)
         {
             s.interrupt = Interrupt::Seen;
             return Ok(
-                json!({"step": null, "interrupt": {"token": s.token, "why": "cancelled at the busfactory keyboard or with its workflow"}}),
+                json!({"stop": null, "interrupt": {"token": s.token, "why": "cancelled at the busfactory keyboard or with its route"}}),
             );
         }
         let Some(s) = self
-            .steps
+            .stops
             .iter_mut()
-            .find(|s| s.client == client && s.state == StepState::Queued)
+            .find(|s| s.client == client && s.state == StopState::Queued)
         else {
-            return Ok(json!({"step": null}));
+            return Ok(json!({"stop": null}));
         };
-        s.state = StepState::Delivered;
+        s.state = StopState::Delivered;
         s.delivered = Some(now);
         let secs = s.deadline.saturating_duration_since(now).as_secs();
-        let mut step = json!({
-            "token": s.token, "name": s.name, "agent": s.name, "prompt": s.prompt, "deadline_secs": secs, "lineage": [lineage],
+        let mut stop = json!({
+            "token": s.token, "name": s.name, "driver": s.name, "prompt": s.prompt, "deadline_secs": secs, "lineage": [lineage],
         });
         let (token, about) = (s.token.clone(), s.about.clone());
         let status = self.tree(Some(client));
         if let Some(about) = about {
             let lane = status
                 .as_array()
-                .and_then(|runs| runs.iter().find(|r| r["run"] == about.run))
+                .and_then(|journeys| journeys.iter().find(|r| r["journey"] == about.journey))
                 .and_then(|r| r["lanes"].as_array())
-                .and_then(|lanes| lanes.iter().find(|l| l["sub_agents"].as_array().is_some_and(|a| a.iter().any(|x| x["token"] == token))))
+                .and_then(|lanes| lanes.iter().find(|l| l["sub_drivers"].as_array().is_some_and(|a| a.iter().any(|x| x["token"] == token))))
                 .map_or(0, |l| l["lane"].as_u64().unwrap_or(0));
-            step["run"] = json!(about.run);
-            step["workflow"] = json!(about.workflow);
-            step["lane"] = json!(lane);            step["model"] = json!(self.model_of(client));
+            stop["journey"] = json!(about.journey);
+            stop["route"] = json!(about.route);
+            stop["lane"] = json!(lane);            stop["model"] = json!(self.model_of(client));
         }
-        Ok(json!({"step": step, "status": status}))
+        Ok(json!({"stop": stop, "status": status}))
     }
 
     fn model_of(&self, client: &str) -> String {
@@ -1110,19 +1110,19 @@ impl Attachments {
     }
 
     pub fn tree(&self, client: Option<&str>) -> Value {
-        let mut runs: Vec<(&About, Vec<&Step>)> = Vec::new();
-        for s in &self.steps {
+        let mut journeys: Vec<(&About, Vec<&Stop>)> = Vec::new();
+        for s in &self.stops {
             let Some(about) = &s.about else { continue };
-            match runs.iter_mut().find(|(a, _)| a.run == about.run) {
-                Some((_, steps)) => steps.push(s),
-                None => runs.push((about, vec![s])),
+            match journeys.iter_mut().find(|(a, _)| a.journey == about.journey) {
+                Some((_, stops)) => stops.push(s),
+                None => journeys.push((about, vec![s])),
             }
         }
         Value::Array(
-            runs.into_iter()
-                .filter_map(|(about, steps)| {
+            journeys.into_iter()
+                .filter_map(|(about, stops)| {
                     let mut sessions: Vec<&str> = Vec::new();
-                    for s in &steps {
+                    for s in &stops {
                         if !sessions.contains(&s.client.as_str()) {
                             sessions.push(&s.client);
                         }
@@ -1132,15 +1132,15 @@ impl Attachments {
                         .enumerate()
                         .filter(|(_, session)| client.is_none_or(|c| c == **session))
                         .map(|(lane, session)| {
-                            let subs: Vec<Value> = steps
+                            let subs: Vec<Value> = stops
                                 .iter()
                                 .filter(|s| s.client == *session)
-                                .map(|s| json!({"token": s.token, "step": s.name, "agent": s.name, "state": s.state.as_str()}))
+                                .map(|s| json!({"token": s.token, "stop": s.name, "driver": s.name, "state": s.state.as_str()}))
                                 .collect();
-                            json!({"lane": lane, "session": session, "model": self.model_of(session), "sub_agents": subs})
+                            json!({"lane": lane, "session": session, "model": self.model_of(session), "sub_drivers": subs})
                         })
                         .collect();
-                    (!lanes.is_empty()).then(|| json!({"run": about.run, "workflow": about.workflow, "lanes": lanes}))
+                    (!lanes.is_empty()).then(|| json!({"journey": about.journey, "route": about.route, "lanes": lanes}))
                 })
                 .collect(),
         )
@@ -1148,13 +1148,13 @@ impl Attachments {
 
     pub fn tree_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        for run in self.tree(None).as_array().into_iter().flatten() {
-            let lanes = run["lanes"].as_array().cloned().unwrap_or_default();
+        for journey in self.tree(None).as_array().into_iter().flatten() {
+            let lanes = journey["lanes"].as_array().cloned().unwrap_or_default();
             let sessions: Vec<&str> = lanes.iter().filter_map(|l| l["session"].as_str()).collect();
             lines.push(format!(
                 "run {} ({}) on {}",
-                run["run"].as_str().unwrap_or_default(),
-                run["workflow"].as_str().unwrap_or_default(),
+                journey["journey"].as_str().unwrap_or_default(),
+                journey["route"].as_str().unwrap_or_default(),
                 sessions.join(", ")
             ));
             for lane in &lanes {
@@ -1164,10 +1164,10 @@ impl Attachments {
                     lane["lane"],
                     lane["model"].as_str().unwrap_or_default()
                 ));
-                for sub in lane["sub_agents"].as_array().into_iter().flatten() {
+                for sub in lane["sub_drivers"].as_array().into_iter().flatten() {
                     lines.push(format!(
-                        "    agent {} [{}] {session}",
-                        sub["step"].as_str().unwrap_or_default(),
+                        "    driver {} [{}] {session}",
+                        sub["stop"].as_str().unwrap_or_default(),
                         sub["state"].as_str().unwrap_or_default()
                     ));
                 }
@@ -1177,7 +1177,7 @@ impl Attachments {
     }
 
     /// The attached session answers. `status` is `done`, `declined` or `failed`.
-    pub fn step_result(
+    pub fn stop_result(
         &mut self,
         client: &str,
         token: &str,
@@ -1188,9 +1188,9 @@ impl Attachments {
         self.holds(client)?;
         self.expire(now);
         let state = match status {
-            "done" => StepState::Done,
-            "declined" => StepState::Declined,
-            "failed" => StepState::Failed,
+            "done" => StopState::Done,
+            "declined" => StopState::Declined,
+            "failed" => StopState::Failed,
             other => {
                 return Err(format!(
                     "status {:?}: want done, declined or failed",
@@ -1199,24 +1199,24 @@ impl Attachments {
             }
         };
         let Some(s) = self
-            .steps
+            .stops
             .iter_mut()
             .find(|s| s.token == token && s.client == client)
         else {
-            return Err(format!("no step {}", clean(token, 40, false)));
+            return Err(format!("no stop {}", clean(token, 40, false)));
         };
         if !s.state.open() {
             let why = match s.state {
-                StepState::Done | StepState::Declined | StepState::Failed => {
+                StopState::Done | StopState::Declined | StopState::Failed => {
                     "already answered".to_owned()
                 }
                 other => format!("it is {}", other.as_str()),
             };
-            return Err(format!("refused: step {} {why}", s.token));
+            return Err(format!("refused: stop {} {why}", s.token));
         }
-        if s.state == StepState::Queued {
+        if s.state == StopState::Queued {
             return Err(format!(
-                "refused: step {} was never pulled with next_step",
+                "refused: stop {} was never pulled with next_stop",
                 s.token
             ));
         }
@@ -1224,57 +1224,57 @@ impl Attachments {
         s.summary = clean(summary, SUMMARY_MAX, true);
         s.ended = Some(now);
         let out = json!({"token": s.token, "state": s.state.as_str(), "evidence": s.evidence()});
-        let run = s.about.as_ref().map(|a| a.run.clone());
-        if let Some(run) = run {
-            self.record_for_inspect(&run);
+        let journey = s.about.as_ref().map(|a| a.journey.clone());
+        if let Some(journey) = journey {
+            self.record_for_inspect(&journey);
         }
         Ok(out)
     }
 
-    /// The keyboard cancels the step in flight. A step the session already pulled is interrupted
-    /// on the pull leg: the session is told on its next `step_ack`, `step_tool_call` or
-    /// `next_step`, because nothing here can push to it. A late result is refused either way.
+    /// The keyboard cancels the stop in flight. A stop the session already pulled is interrupted
+    /// on the pull leg: the session is told on its next `stop_ack`, `stop_tool_call` or
+    /// `next_stop`, because nothing here can push to it. A late result is refused either way.
     pub fn cancel(&mut self, now: Instant) -> Result<String, String> {
-        let Some(s) = self.steps.iter_mut().find(|s| s.state.open()) else {
-            return Err("no step is in flight".into());
+        let Some(s) = self.stops.iter_mut().find(|s| s.state.open()) else {
+            return Err("no stop is in flight".into());
         };
-        Ok(Self::interrupt_step(s, now))
+        Ok(Self::interrupt_stop(s, now))
     }
 
-    fn interrupt_step(s: &mut Step, now: Instant) -> String {
-        let pulled = s.state == StepState::Delivered;
-        s.state = StepState::Cancelled;
+    fn interrupt_stop(s: &mut Stop, now: Instant) -> String {
+        let pulled = s.state == StopState::Delivered;
+        s.state = StopState::Cancelled;
         s.ended = Some(now);
         if pulled {
             s.interrupt = Interrupt::Pending;
-            format!("step {} cancelled; interrupt queued, the session sees it on its next step_ack, step_tool_call or next_step (it cannot be pushed), and a late result is refused", s.token)
+            format!("stop {} cancelled; interrupt queued, the session sees it on its next stop_ack, stop_tool_call or next_stop (it cannot be pushed), and a late result is refused", s.token)
         } else {
             format!(
-                "step {} cancelled before the session pulled it; a late result is refused",
+                "stop {} cancelled before the session pulled it; a late result is refused",
                 s.token
             )
         }
     }
 
-    /// The attached session says it has begun the step it pulled. Once only. A step that was
+    /// The attached session says it has begun the stop it pulled. Once only. A stop that was
     /// cancelled answers with the interrupt (once) instead of an error.
-    pub fn step_ack(&mut self, client: &str, token: &str, now: Instant) -> Result<Value, String> {
+    pub fn stop_ack(&mut self, client: &str, token: &str, now: Instant) -> Result<Value, String> {
         self.holds(client)?;
         self.expire(now);
-        let s = self.step_for_report(client, token)?;
+        let s = self.stop_for_report(client, token)?;
         if let Some(seen) = Self::seen_interrupt(s) {
             return Ok(seen);
         }
-        if s.state != StepState::Delivered {
+        if s.state != StopState::Delivered {
             return Err(format!(
-                "refused: step {} is {}, only a step that was pulled and is open takes an ack",
+                "refused: stop {} is {}, only a stop that was pulled and is open takes an ack",
                 s.token,
                 s.state.as_str()
             ));
         }
         if s.started.is_some() {
             return Err(format!(
-                "refused: step {} was already acknowledged",
+                "refused: stop {} was already acknowledged",
                 s.token
             ));
         }
@@ -1282,9 +1282,9 @@ impl Attachments {
         Ok(json!({"token": s.token, "state": "started"}))
     }
 
-    /// The attached session reports one tool call it made for the step it holds, by name only (no
+    /// The attached session reports one tool call it made for the stop it holds, by name only (no
     /// arguments, no output). The name is cleaned and capped, the count is capped, and what comes
-    /// back is labelled `correlated`: busfactory matched it to the step by token, it did not see the call.
+    /// back is labelled `correlated`: busfactory matched it to the stop by token, it did not see the call.
     pub fn tool_call(
         &mut self,
         client: &str,
@@ -1292,22 +1292,22 @@ impl Attachments {
         name: &str,
         now: Instant,
     ) -> Result<Value, String> {
-        /// Names a step keeps (the count goes on), a name's length, and the most calls counted.
+        /// Names a stop keeps (the count goes on), a name's length, and the most calls counted.
         const KEPT: usize = 100;
         const NAME_MAX: usize = 40;
         const COUNT_MAX: u32 = 10_000;
         self.holds(client)?;
         self.expire(now);
-        let s = self.step_for_report(client, token)?;
+        let s = self.stop_for_report(client, token)?;
         if let Some(seen) = Self::seen_interrupt(s) {
             return Ok(seen);
         }
-        if s.state != StepState::Delivered {
-            return Err(format!("refused: step {} is {}", s.token, s.state.as_str()));
+        if s.state != StopState::Delivered {
+            return Err(format!("refused: stop {} is {}", s.token, s.state.as_str()));
         }
         if s.call_count >= COUNT_MAX {
             return Err(format!(
-                "refused: step {} already holds {COUNT_MAX} reported calls",
+                "refused: stop {} already holds {COUNT_MAX} reported calls",
                 s.token
             ));
         }
@@ -1327,9 +1327,9 @@ impl Attachments {
     ) -> Result<Value, String> {
         self.holds(client)?;
         self.expire(now);
-        let s = self.step_for_report(client, token)?;
+        let s = self.stop_for_report(client, token)?;
         if !s.state.open() {
-            return Err(format!("refused: step {} is {}", s.token, s.state.as_str()));
+            return Err(format!("refused: stop {} is {}", s.token, s.state.as_str()));
         }
         let before = s.reported.take().unwrap_or_default();
         s.reported = Some(Reported {
@@ -1345,20 +1345,20 @@ impl Attachments {
         Ok(json!({"token": s.token, "usage": "recorded"}))
     }
 
-    fn step_for_report(&mut self, client: &str, token: &str) -> Result<&mut Step, String> {
-        self.steps
+    fn stop_for_report(&mut self, client: &str, token: &str) -> Result<&mut Stop, String> {
+        self.stops
             .iter_mut()
             .find(|s| s.token == token && s.client == client)
-            .ok_or_else(|| format!("no step {}", clean(token, 40, false)))
+            .ok_or_else(|| format!("no stop {}", clean(token, 40, false)))
     }
 
-    /// The interrupt, shown once, to a session that reports on a step that was cancelled.
-    fn seen_interrupt(s: &mut Step) -> Option<Value> {
+    /// The interrupt, shown once, to a session that reports on a stop that was cancelled.
+    fn seen_interrupt(s: &mut Stop) -> Option<Value> {
         match s.interrupt {
             Interrupt::Pending => {
                 s.interrupt = Interrupt::Seen;
                 Some(
-                    json!({"token": s.token, "interrupt": true, "why": "cancelled at the busfactory keyboard or with its workflow; stop work on this step"}),
+                    json!({"token": s.token, "interrupt": true, "why": "cancelled at the busfactory keyboard or with its route; stop work on this stop"}),
                 )
             }
             _ => None,
@@ -1397,13 +1397,13 @@ impl Attachments {
             !stale
         });
         for s in self
-            .steps
+            .stops
             .iter_mut()
             .filter(|s| s.state.open() && now > s.deadline)
         {
-            s.state = StepState::TimedOut;
+            s.state = StopState::TimedOut;
             s.ended = Some(now);
-            notes.push(format!("step {} timed_out", s.token));
+            notes.push(format!("stop {} timed_out", s.token));
         }
         notes
     }
@@ -1424,7 +1424,7 @@ impl Attachments {
         }
     }
 
-    /// The client is gone: the attachment ends and its open steps are unavailable.
+    /// The client is gone: the attachment ends and its open stops are unavailable.
     pub fn detach(&mut self, client: &str) -> Vec<String> {
         let mut notes = Vec::new();
         if self.presenter.as_deref() == Some(client) {
@@ -1432,24 +1432,24 @@ impl Attachments {
         }
         if self.attachments.iter().any(|a| a.client == client) {
             self.attachments.retain(|a| a.client != client);
-            // Its steps in the pool go back in the queue once, for another session.
+            // Its stops in the pool go back in the queue once, for another session.
             notes.extend(self.pool.with(|p| p.drop_session(client)));
             // An interrupt the client never saw dies with it: the next client must not get it.
             for s in self
-                .steps
+                .stops
                 .iter_mut()
                 .filter(|s| s.client == client && s.interrupt == Interrupt::Pending)
             {
                 s.interrupt = Interrupt::Seen;
             }
             for s in self
-                .steps
+                .stops
                 .iter_mut()
                 .filter(|s| s.client == client && s.state.open())
             {
-                s.state = StepState::Unavailable;
+                s.state = StopState::Unavailable;
                 notes.push(format!(
-                    "step {} unavailable: the attached session went away",
+                    "stop {} unavailable: the attached session went away",
                     s.token
                 ));
             }
@@ -1458,10 +1458,10 @@ impl Attachments {
         notes
     }
 
-    /// The step this client holds, if any: while it does, the client may not start more work.
-    pub fn in_flight(&self, client: &str) -> Option<&Step> {
+    /// The stop this client holds, if any: while it does, the client may not start more work.
+    pub fn in_flight(&self, client: &str) -> Option<&Stop> {
         self.attachments.iter().find(|a| a.client == client)?;
-        self.steps
+        self.stops
             .iter()
             .find(|s| s.client == client && s.state.open())
     }
@@ -1551,12 +1551,12 @@ impl Attachments {
         })
     }
 
-    /// The attached steps of workflows, oldest first: where each stands and which session holds it.
+    /// The attached stops of routes, oldest first: where each stands and which session holds it.
     pub fn queue(&self) -> Value {
         let rows = self.pool.with(|p| p.rows());
         Value::Array(
             rows.iter()
-                .map(|r| json!({"step": r.step, "state": format!("{:?}", r.state).to_lowercase(), "session": r.session, "attempts": r.attempts}))
+                .map(|r| json!({"stop": r.stop, "state": format!("{:?}", r.state).to_lowercase(), "session": r.session, "attempts": r.attempts}))
                 .collect(),
         )
     }
@@ -1570,10 +1570,10 @@ impl Attachments {
             "sessions": self.attachments.iter().map(|a| json!({"id": a.id, "client": a.client})).collect::<Vec<_>>(),
             "queue": self.queue(),
             "tree": self.tree(None),
-            // The pool's view of the same sessions: where each one works, on what model, and how many steps it takes.
+            // The pool's view of the same sessions: where each one works, on what model, and how many stops it takes.
             "pool": self.pool.with(|p| p.sessions().iter().map(|s| json!({"name": s.name, "cwd": s.cwd, "model": s.model, "capacity": s.capacity})).collect::<Vec<_>>()),
             "waiting": self.pending.as_ref().map(|p| p.client.as_str()),
-            "steps": self.steps.iter().rev().take(5).map(Step::row).collect::<Vec<_>>(),
+            "stops": self.stops.iter().rev().take(5).map(Stop::row).collect::<Vec<_>>(),
         })
     }
 }

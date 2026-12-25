@@ -1,4 +1,4 @@
-use busfactory_depot::guard::{update_command, update_node};
+use busfactory_depot::guard::{update_command, update_bus};
 
 const ARM64: &str = "192.168.0.10:5000/depot-guard@sha256:324c0523aa976e81f8f16d3e6dcbd1a08c1ed94431f3ce518b8af4c9675bbd02";
 
@@ -11,8 +11,8 @@ fn every_update_detaches(command: &str) {
 }
 
 #[test]
-fn guard_update_on_a_paused_node_does_not_wait_for_the_task_to_start() {
-    every_update_detaches(&update_node("mercury", ARM64, None).unwrap());
+fn guard_update_on_a_paused_bus_does_not_wait_for_the_task_to_start() {
+    every_update_detaches(&update_bus("mercury", ARM64, None).unwrap());
 }
 
 #[test]

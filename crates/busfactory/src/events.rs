@@ -84,15 +84,15 @@ impl<'a> Events<'a> {
 
     fn single(&mut self, msg: &Msg) -> Value {
         match msg {
-            Msg::RunStarted {
+            Msg::ShiftStarted {
                 run,
-                agent,
+                driver,
                 model,
                 account,
                 ..
             } => json!({
                 "run": run.to_string(),
-                "agent": agent.as_str(),
+                "driver": driver.as_str(),
                 "model": model.0.as_str(),
                 "account": account.0.as_str(),
             }),
@@ -118,7 +118,7 @@ impl<'a> Events<'a> {
             }),
             Msg::PermissionNeeded { request } => json!({
                 "id": request.id.to_string(),
-                "agent": request.agent.as_str(),
+                "driver": request.driver.as_str(),
                 "run": request.run.to_string(),
                 "tool": request.tool.as_str(),
                 "input": self.inputs.get(&request.call.0.to_string()).cloned().unwrap_or(Value::Null),
@@ -137,18 +137,18 @@ impl<'a> Events<'a> {
                 },
                 "reason": reason,
             }),
-            Msg::RouterAnswered {
-                fork,
+            Msg::NavigatorAnswered {
+                junction,
                 question,
                 answer,
             } => json!({
-                "fork": fork.0,
+                "junction": junction.0,
                 "kind": question.kind.as_str(),
                 "choice": answer.choice,
                 "p": (f64::from(answer.p) * 1e4).round() / 1e4,
                 "verdict": answer.verdict.as_str(),
             }),
-            Msg::AdvisorSpoke {
+            Msg::InstructorSpoke {
                 checkpoint,
                 advice,
                 tokens_read,
@@ -157,7 +157,7 @@ impl<'a> Events<'a> {
                 "advice": prefix(advice, self.max_bytes),
                 "tokens_read": tokens_read,
             }),
-            Msg::RunFinished { run, result } => json!({
+            Msg::ShiftFinished { run, result } => json!({
                 "run": run.to_string(),
                 "status": result.status.as_value(),
                 "turns": result.turns,
@@ -170,7 +170,7 @@ impl<'a> Events<'a> {
                 "summary_file": result.summary_file,
                 "verified": result.verified,
             }),
-            Msg::RunFailed { run, error } => json!({
+            Msg::ShiftFailed { run, error } => json!({
                 "run": run.to_string(),
                 "kind": error.kind.as_str(),
                 "message": error.message,
@@ -191,7 +191,7 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use super::*;
-    use busfactory_core::{RunId, ToolCall, ToolCallId};
+    use busfactory_core::{ShiftId, ToolCall, ToolCallId};
 
     #[test]
     fn dates_and_timestamps() {
@@ -208,7 +208,7 @@ mod tests {
 
     fn stream(text: &str) -> Msg {
         Msg::Stream {
-            run: RunId::new(),
+            run: ShiftId::new(),
             chunks: vec![StreamChunk::TextDelta(text.into())],
         }
     }
@@ -227,7 +227,7 @@ mod tests {
             .all(|l| l["text"].as_str().unwrap().len() <= 10));
         // A stream with no text (thinking only) prints nothing.
         let quiet = Msg::Stream {
-            run: RunId::new(),
+            run: ShiftId::new(),
             chunks: vec![StreamChunk::ThinkingDelta("hmm".into())],
         };
         assert!(ev.event(&quiet, UNIX_EPOCH).is_empty());
@@ -238,7 +238,7 @@ mod tests {
         let r = Redactor::new();
         let mut ev = Events::new(&r, 32);
         let call = |input: Value| Msg::ToolCallRequested {
-            run: RunId::new(),
+            run: ShiftId::new(),
             call: ToolCall {
                 id: ToolCallId(ulid::Ulid::new()),
                 name: "write".into(),

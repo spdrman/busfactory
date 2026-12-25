@@ -5,7 +5,7 @@
       │ maps the repo   │ │ finds c┌ grep ─────────────┐a       │
       │                 │ │ sites  │ ▸ Open transcript │        │
       │ ◓ running       │ │ ✓ done │   Cancel          │        │
-      └─────────────────┘ └────────│   Fork            │────────┘
+      └─────────────────┘ └────────│   Junction            │────────┘
                                    │   Resume          │
                ····················│   Copy id         │
                                    │   Copy result     │

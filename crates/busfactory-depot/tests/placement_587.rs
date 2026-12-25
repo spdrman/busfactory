@@ -8,7 +8,7 @@ use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::{
-    Arch, AttemptId, Availability, JobId, JobRequest, Platform, ResourceRequest, WorkerInfo,
+    Arch, TripId, Availability, TicketId, PassengerRequest, Platform, ResourceRequest, BusInfo,
 };
 use serde_json::{json, Value};
 
@@ -28,18 +28,18 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(workers: &[(&str, ResourceRequest)]) -> Pool {
+fn fleet(buses: &[(&str, ResourceRequest)]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    for (id, total) in workers {
-        backend.add_worker(id, *total);
+    for (id, total) in buses {
+        backend.add_bus(id, *total);
     }
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
@@ -52,14 +52,14 @@ fn pool(workers: &[(&str, ResourceRequest)]) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         backend,
         coordinator,
     }
 }
 
-fn request(key: &str, cpus: u64, gib: u64) -> JobRequest {
+fn request(key: &str, cpus: u64, gib: u64) -> PassengerRequest {
     serde_json::from_value(json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -70,13 +70,13 @@ fn request(key: &str, cpus: u64, gib: u64) -> JobRequest {
     .unwrap()
 }
 
-impl Pool {
+impl Fleet {
     async fn foreign(&self, cpus: u64, gib: u64) {
         let other = ServiceSpec {
-            pool: "other".into(),
-            job_id: JobId::new(),
-            attempt_id: AttemptId::new(),
-            attempt_number: 1,
+            fleet: "other".into(),
+            ticket_id: TicketId::new(),
+            trip_id: TripId::new(),
+            trip_number: 1,
             image: format!("registry.local/other@sha256:{}", "b".repeat(64)),
             command: vec!["sleep".into(), "infinity".into()],
             env: Default::default(),
@@ -93,11 +93,11 @@ impl Pool {
         self.backend.create(&other).await.unwrap();
     }
 
-    fn submit(&self, key: &str, cpus: u64, gib: u64) -> JobId {
+    fn submit(&self, key: &str, cpus: u64, gib: u64) -> TicketId {
         self.coordinator
             .submit(&alice(), &request(key, cpus, gib))
             .unwrap()
-            .job_id
+            .ticket_id
     }
 
     async fn tick(&self) {
@@ -105,22 +105,22 @@ impl Pool {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    fn status(&self, job: JobId) -> Value {
-        serde_json::to_value(self.coordinator.status(&alice(), job).unwrap()).unwrap()
+    fn status(&self, passenger: TicketId) -> Value {
+        serde_json::to_value(self.coordinator.status(&alice(), passenger).unwrap()).unwrap()
     }
 }
 
-fn node<'a>(status: &'a Value, worker: &str) -> &'a Value {
-    status["placement"]["nodes"]
+fn bus<'a>(status: &'a Value, bus: &str) -> &'a Value {
+    status["placement"]["buses"]
         .as_array()
         .unwrap_or_else(|| panic!("no placement: {status}"))
         .iter()
-        .find(|n| n["worker"] == worker)
-        .unwrap_or_else(|| panic!("no node {worker}: {status}"))
+        .find(|n| n["bus"] == bus)
+        .unwrap_or_else(|| panic!("no bus {bus}: {status}"))
 }
 
-fn kinds(node: &Value) -> Vec<&str> {
-    node["blockers"]
+fn kinds(bus: &Value) -> Vec<&str> {
+    bus["blockers"]
         .as_array()
         .unwrap()
         .iter()
@@ -129,51 +129,51 @@ fn kinds(node: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn a_waiting_job_says_which_resource_is_short_on_which_node() {
-    let pool = pool(&[("small-cpu", size(4, 16)), ("small-memory", size(16, 2))]);
-    pool.foreign(3, 1).await;
-    let job = pool.submit("a", 2, 4);
-    pool.tick().await;
-    let status = pool.status(job);
+async fn a_waiting_passenger_says_which_resource_is_short_on_which_bus() {
+    let fleet = fleet(&[("small-cpu", size(4, 16)), ("small-memory", size(16, 2))]);
+    fleet.foreign(3, 1).await;
+    let passenger = fleet.submit("a", 2, 4);
+    fleet.tick().await;
+    let status = fleet.status(passenger);
     assert_eq!(status["state"], "queued");
-    assert_eq!(kinds(node(&status, "small-cpu")), ["cpu"]);
-    let cpu = &node(&status, "small-cpu")["blockers"][0];
+    assert_eq!(kinds(bus(&status, "small-cpu")), ["cpu"]);
+    let cpu = &bus(&status, "small-cpu")["blockers"][0];
     assert_eq!(cpu["wanted_nano_cpus"], 2_000_000_000u64);
     assert_eq!(cpu["free_nano_cpus"], 1_000_000_000u64);
-    assert_eq!(kinds(node(&status, "small-memory")), ["memory"]);
-    let memory = &node(&status, "small-memory")["blockers"][0];
+    assert_eq!(kinds(bus(&status, "small-memory")), ["memory"]);
+    let memory = &bus(&status, "small-memory")["blockers"][0];
     assert_eq!(memory["wanted_bytes"], 4 * GIB);
     assert_eq!(memory["free_bytes"], 2 * GIB);
 }
 
 #[tokio::test]
-async fn a_node_that_could_take_the_job_has_no_blockers() {
-    let pool = pool(&[("w1", size(4, 8))]);
-    let first = pool.submit("a", 4, 4);
-    let second = pool.submit("b", 4, 4);
-    pool.tick().await;
-    assert_eq!(pool.status(first)["state"], "running");
-    assert!(pool.status(first).get("placement").is_none());
-    let waiting = pool.status(second);
-    assert_eq!(kinds(node(&waiting, "w1")), ["cpu"]);
+async fn a_bus_that_could_take_the_passenger_has_no_blockers() {
+    let fleet = fleet(&[("w1", size(4, 8))]);
+    let first = fleet.submit("a", 4, 4);
+    let second = fleet.submit("b", 4, 4);
+    fleet.tick().await;
+    assert_eq!(fleet.status(first)["state"], "running");
+    assert!(fleet.status(first).get("placement").is_none());
+    let waiting = fleet.status(second);
+    assert_eq!(kinds(bus(&waiting, "w1")), ["cpu"]);
 }
 
 #[tokio::test]
-async fn the_queue_position_counts_the_jobs_ahead() {
-    let pool = pool(&[("w1", size(4, 8))]);
-    let running = pool.submit("a", 4, 4);
-    let next = pool.submit("b", 4, 4);
-    let after = pool.submit("c", 4, 4);
-    pool.tick().await;
-    assert_eq!(pool.status(running)["state"], "running");
-    assert_eq!(pool.status(next)["placement"]["queue_position"], 1);
-    assert_eq!(pool.status(after)["placement"]["queue_position"], 2);
+async fn the_queue_position_counts_the_passengers_ahead() {
+    let fleet = fleet(&[("w1", size(4, 8))]);
+    let running = fleet.submit("a", 4, 4);
+    let next = fleet.submit("b", 4, 4);
+    let after = fleet.submit("c", 4, 4);
+    fleet.tick().await;
+    assert_eq!(fleet.status(running)["state"], "running");
+    assert_eq!(fleet.status(next)["placement"]["queue_position"], 1);
+    assert_eq!(fleet.status(after)["placement"]["queue_position"], 2);
 }
 
 #[tokio::test]
-async fn a_node_of_the_other_platform_or_not_in_the_pool_or_down_says_so() {
-    let pool = pool(&[("amd", size(2, 4))]);
-    let worker = |id: &str, arch, eligible, availability| WorkerInfo {
+async fn a_bus_of_the_other_platform_or_not_in_the_fleet_or_down_says_so() {
+    let fleet = fleet(&[("amd", size(2, 4))]);
+    let bus = |id: &str, arch, eligible, availability| BusInfo {
         id: id.into(),
         hostname: id.into(),
         platform: Platform { arch },
@@ -197,39 +197,39 @@ async fn a_node_of_the_other_platform_or_not_in_the_pool_or_down_says_so() {
         availability_reason: None,
         disk: None,
     };
-    pool.backend
-        .add_worker_info(worker("arm", Arch::Arm64, true, Availability::Ready));
-    pool.backend
-        .add_worker_info(worker("outside", Arch::Amd64, false, Availability::Ready));
-    pool.backend
-        .add_worker_info(worker("down", Arch::Amd64, true, Availability::Down));
-    pool.foreign(2, 1).await;
-    let job = pool.submit("a", 2, 2);
-    pool.tick().await;
-    let status = pool.status(job);
+    fleet.backend
+        .add_bus_info(bus("arm", Arch::Arm64, true, Availability::Ready));
+    fleet.backend
+        .add_bus_info(bus("outside", Arch::Amd64, false, Availability::Ready));
+    fleet.backend
+        .add_bus_info(bus("down", Arch::Amd64, true, Availability::Down));
+    fleet.foreign(2, 1).await;
+    let passenger = fleet.submit("a", 2, 2);
+    fleet.tick().await;
+    let status = fleet.status(passenger);
     assert_eq!(status["state"], "queued");
-    assert_eq!(kinds(node(&status, "arm")), ["platform"]);
-    assert_eq!(node(&status, "arm")["blockers"][0]["wanted"]["arch"], "amd64");
-    assert_eq!(node(&status, "arm")["blockers"][0]["node"]["arch"], "arm64");
-    assert_eq!(kinds(node(&status, "outside")), ["not_eligible"]);
-    assert_eq!(kinds(node(&status, "down")), ["not_ready"]);
-    assert_eq!(kinds(node(&status, "amd")), ["cpu"]);
+    assert_eq!(kinds(bus(&status, "arm")), ["platform"]);
+    assert_eq!(bus(&status, "arm")["blockers"][0]["wanted"]["arch"], "amd64");
+    assert_eq!(bus(&status, "arm")["blockers"][0]["bus"]["arch"], "arm64");
+    assert_eq!(kinds(bus(&status, "outside")), ["not_eligible"]);
+    assert_eq!(kinds(bus(&status, "down")), ["not_ready"]);
+    assert_eq!(kinds(bus(&status, "amd")), ["cpu"]);
 }
 
 #[tokio::test]
-async fn list_shows_reserved_against_total_for_every_worker() {
-    let pool = pool(&[("w1", size(4, 8)), ("w2", size(8, 16))]);
-    pool.foreign(3, 2).await;
-    pool.tick().await;
+async fn list_shows_reserved_against_total_for_every_bus() {
+    let fleet = fleet(&[("w1", size(4, 8)), ("w2", size(8, 16))]);
+    fleet.foreign(3, 2).await;
+    fleet.tick().await;
     let page = serde_json::to_value(
-        pool.coordinator
+        fleet.coordinator
             .list(&alice(), &ListQuery::default())
             .unwrap(),
     )
     .unwrap();
-    let workers = page["workers"].as_array().unwrap();
-    assert_eq!(workers.len(), 2);
-    let busy = workers
+    let buses = page["buses"].as_array().unwrap();
+    assert_eq!(buses.len(), 2);
+    let busy = buses
         .iter()
         .find(|w| w["reserved"]["nano_cpus"] == 3_000_000_000u64)
         .unwrap_or_else(|| panic!("{page}"));

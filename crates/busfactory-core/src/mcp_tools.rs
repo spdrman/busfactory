@@ -11,7 +11,7 @@ pub enum ToolId {
     WorkflowPlan,
     AgentShow,
     AgentWhere,
-    AgentStats,
+    DriverStats,
     SkillList,
     SkillShow,
     AccountList,
@@ -36,7 +36,7 @@ pub enum ToolId {
     WorkflowUpdate,
     WorkflowRun,
     AgentRun,
-    RunStatus,
+    ShiftStatus,
     RunCancel,
     WorkflowResume,
     SessionList,
@@ -47,10 +47,10 @@ pub enum ToolId {
     SessionTranscript,
     SessionPermission,
     BusfactoryAttach,
-    NextStep,
-    StepResult,
-    StepAck,
-    StepToolCall,
+    NextStop,
+    StopResult,
+    StopAck,
+    StopToolCall,
     AttachedWorkflowRun,
     AttachedWorkflowStatus,
     AttachedWorkflowCancel,
@@ -84,7 +84,7 @@ pub enum ToolId {
     ProjectInit,
     HandoffCreate,
     LedgerNew,
-    LedgerUpdate,
+    LogbookUpdate,
     MemoryAdd,
     MemoryIndex,
     SkillImport,
@@ -155,16 +155,16 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
 }
 
 pub static TABLE: [Row; 96] = [
-    row(ToolId::WorkflowList, "workflow_list", Needs::Always),
-    row(ToolId::WorkflowGet, "workflow_get", Needs::Always),
-    row(ToolId::WorkflowExplain, "workflow_explain", Needs::Always),
-    row(ToolId::WorkflowValidate, "workflow_validate", Needs::Always),
-    row(ToolId::WorkflowDryRun, "workflow_dry_run", Needs::Always),
-    row(ToolId::AgentList, "agent_list", Needs::Always),
-    row(ToolId::WorkflowPlan, "workflow_plan", Needs::Always),
+    row(ToolId::WorkflowList, "route_list", Needs::Always),
+    row(ToolId::WorkflowGet, "route_get", Needs::Always),
+    row(ToolId::WorkflowExplain, "route_explain", Needs::Always),
+    row(ToolId::WorkflowValidate, "route_validate", Needs::Always),
+    row(ToolId::WorkflowDryRun, "route_dry_run", Needs::Always),
+    row(ToolId::AgentList, "driver_list", Needs::Always),
+    row(ToolId::WorkflowPlan, "route_plan", Needs::Always),
     row(ToolId::AgentShow, "agent_show", Needs::Always),
     row(ToolId::AgentWhere, "agent_where", Needs::Always),
-    row(ToolId::AgentStats, "agent_stats", Needs::Always),
+    row(ToolId::DriverStats, "driver_stats", Needs::Always),
     row(ToolId::SkillList, "skill_list", Needs::Always),
     row(ToolId::SkillShow, "skill_show", Needs::Always),
     row(ToolId::AccountList, "account_list", Needs::Always),
@@ -199,39 +199,31 @@ pub static TABLE: [Row; 96] = [
     row(ToolId::CapabilityDeny, "capability_deny", Needs::Changeable),
     Row {
         confirmation: Confirmation::RetypeEveryTime,
-        ..row(
-            ToolId::WorkflowCreate,
-            "workflow_create",
-            Needs::Cap("write"),
-        )
+        ..row(ToolId::WorkflowCreate, "route_create", Needs::Cap("write"))
     },
     Row {
         confirmation: Confirmation::RetypeEveryTime,
-        ..row(
-            ToolId::WorkflowUpdate,
-            "workflow_update",
-            Needs::Cap("write"),
-        )
+        ..row(ToolId::WorkflowUpdate, "route_update", Needs::Cap("write"))
     },
     Row {
         confirmation: Confirmation::Retype,
         cost: Cost::Capped,
         loop_guard: LoopGuard::Guarded,
-        ..row(ToolId::WorkflowRun, "workflow_run", Needs::Cap("run"))
+        ..row(ToolId::WorkflowRun, "route_run", Needs::Cap("run"))
     },
     Row {
         confirmation: Confirmation::Retype,
         cost: Cost::Capped,
         loop_guard: LoopGuard::Guarded,
-        ..row(ToolId::AgentRun, "agent_run", Needs::Cap("run"))
+        ..row(ToolId::AgentRun, "driver_run", Needs::Cap("run"))
     },
-    row(ToolId::RunStatus, "run_status", Needs::Cap("run")),
-    row(ToolId::RunCancel, "run_cancel", Needs::Cap("run")),
+    row(ToolId::ShiftStatus, "shift_status", Needs::Cap("run")),
+    row(ToolId::RunCancel, "execution_cancel", Needs::Cap("run")),
     Row {
         confirmation: Confirmation::Retype,
         cost: Cost::Capped,
         loop_guard: LoopGuard::Guarded,
-        ..row(ToolId::WorkflowResume, "workflow_resume", Needs::Cap("run"))
+        ..row(ToolId::WorkflowResume, "journey_resume", Needs::Cap("run"))
     },
     row(
         ToolId::SessionList,
@@ -293,13 +285,13 @@ pub static TABLE: [Row; 96] = [
     ),
     Row {
         loop_guard: LoopGuard::Guarded,
-        ..row(ToolId::NextStep, "next_step", Needs::Session("attach"))
+        ..row(ToolId::NextStop, "next_stop", Needs::Session("attach"))
     },
-    row(ToolId::StepResult, "step_result", Needs::Session("attach")),
-    row(ToolId::StepAck, "step_ack", Needs::Session("attach")),
+    row(ToolId::StopResult, "stop_result", Needs::Session("attach")),
+    row(ToolId::StopAck, "stop_ack", Needs::Session("attach")),
     row(
-        ToolId::StepToolCall,
-        "step_tool_call",
+        ToolId::StopToolCall,
+        "stop_tool_call",
         Needs::Session("attach"),
     ),
     Row {
@@ -307,13 +299,13 @@ pub static TABLE: [Row; 96] = [
         loop_guard: LoopGuard::Guarded,
         ..row(
             ToolId::AttachedWorkflowRun,
-            "attached_workflow_run",
+            "attached_route_run",
             Needs::Session("attach-run"),
         )
     },
     row(
         ToolId::AttachedWorkflowStatus,
-        "attached_workflow_status",
+        "attached_journey_status",
         Needs::Session("attach-run"),
     ),
     Row {
@@ -321,7 +313,7 @@ pub static TABLE: [Row; 96] = [
         session_gate: true,
         ..row(
             ToolId::AttachedWorkflowCancel,
-            "attached_workflow_cancel",
+            "attached_journey_cancel",
             Needs::Session("attach-run"),
         )
     },
@@ -331,7 +323,7 @@ pub static TABLE: [Row; 96] = [
         loop_guard: LoopGuard::Guarded,
         ..row(
             ToolId::AttachedWorkflowResume,
-            "attached_workflow_resume",
+            "attached_journey_resume",
             Needs::Session("attach-run"),
         )
     },
@@ -342,21 +334,21 @@ pub static TABLE: [Row; 96] = [
     ),
     row(
         ToolId::WorkflowShowInSession,
-        "workflow_show_in_session",
+        "route_show_in_session",
         Needs::Session("present"),
     ),
     row(ToolId::DepotSubmit, "depot_submit", Needs::Depot),
     row(ToolId::DepotStatus, "depot_status", Needs::Depot),
-    row(ToolId::DepotList, "depot_list", Needs::Depot),
+    row(ToolId::DepotList, "depot_passengers", Needs::Depot),
     row(ToolId::DepotWait, "depot_wait", Needs::Depot),
     row(ToolId::DepotLogs, "depot_logs", Needs::Depot),
-    row(ToolId::DepotWorkers, "depot_workers", Needs::Depot),
+    row(ToolId::DepotWorkers, "depot_buses", Needs::Depot),
     row(ToolId::DepotQueue, "depot_queue", Needs::Depot),
     row(ToolId::DepotCacheList, "depot_cache_list", Needs::Depot),
-    row(ToolId::DepotArtifacts, "depot_artifacts", Needs::Depot),
+    row(ToolId::DepotArtifacts, "depot_parcels", Needs::Depot),
     row(
         ToolId::DepotFetchArtifact,
-        "depot_fetch_artifact",
+        "depot_fetch_parcel",
         Needs::Depot,
     ),
     row(
@@ -390,7 +382,7 @@ pub static TABLE: [Row; 96] = [
         ..row(
             ToolId::WorkflowPack,
             "workflow_pack",
-            Needs::Cap("workflow-pack"),
+            Needs::Cap("route-pack"),
         )
     },
     Row {
@@ -398,20 +390,20 @@ pub static TABLE: [Row; 96] = [
         ..row(
             ToolId::WorkflowInstall,
             "workflow_install",
-            Needs::Cap("workflow-install"),
+            Needs::Cap("route-install"),
         )
     },
     row(
         ToolId::WorkflowDiff,
         "workflow_diff",
-        Needs::Cap("workflow-diff"),
+        Needs::Cap("route-diff"),
     ),
     Row {
         confirmation: Confirmation::Retype,
         ..row(
             ToolId::WorkflowManifest,
             "workflow_manifest",
-            Needs::Cap("workflow-manifest"),
+            Needs::Cap("route-manifest"),
         )
     },
     Row {
@@ -419,19 +411,19 @@ pub static TABLE: [Row; 96] = [
         ..row(
             ToolId::WorkflowExport,
             "workflow_export",
-            Needs::Cap("workflow-export"),
+            Needs::Cap("route-export"),
         )
     },
     Row {
         confirmation: Confirmation::Retype,
-        ..row(ToolId::AgentNew, "agent_new", Needs::Cap("agent-new"))
+        ..row(ToolId::AgentNew, "agent_new", Needs::Cap("driver-new"))
     },
     Row {
         confirmation: Confirmation::Retype,
         ..row(
             ToolId::AgentImport,
-            "agent_import",
-            Needs::Cap("agent-import"),
+            "driver_import",
+            Needs::Cap("driver-import"),
         )
     },
     Row {
@@ -451,19 +443,19 @@ pub static TABLE: [Row; 96] = [
         ..row(
             ToolId::HandoffCreate,
             "handoff_create",
-            Needs::Cap("handoff-create"),
+            Needs::Cap("transfer-create"),
         )
     },
     Row {
         confirmation: Confirmation::Retype,
-        ..row(ToolId::LedgerNew, "ledger_new", Needs::Cap("ledger-new"))
+        ..row(ToolId::LedgerNew, "ledger_new", Needs::Cap("logbook-new"))
     },
     Row {
         confirmation: Confirmation::Retype,
         ..row(
-            ToolId::LedgerUpdate,
-            "ledger_update",
-            Needs::Cap("ledger-update"),
+            ToolId::LogbookUpdate,
+            "logbook_update",
+            Needs::Cap("logbook-update"),
         )
     },
     Row {

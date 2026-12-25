@@ -10,7 +10,7 @@ import type { RunDto } from "../../../../crates/busfactory-bridge/bindings/RunDt
 import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { DiagnosticsView } from "./DiagnosticsView";
 
-const run = (id: string): RunDto => ({ id, state: "completed", provider: null, last_seen: null, events: 1, attempts: 1, agents: 1, tools: 0, edges: [0, 0, 0, 0], gaps: 0, error: null });
+const run = (id: string): RunDto => ({ id, state: "completed", provider: null, last_seen: null, events: 1, attempts: 1, drivers: 1, tools: 0, edges: [0, 0, 0, 0], gaps: 0, error: null });
 
 const diagnostics: DiagnosticsDto = {
   run: "one",
@@ -22,14 +22,14 @@ const diagnostics: DiagnosticsDto = {
       id: "repeated_search:e7",
       title: "Repeated searches",
       observation: "lead made 3 Grep calls",
-      suggestion: "try giving the agent the answer once",
+      suggestion: "try giving the driver the answer once",
       direction: "fewer tool calls",
       confidence: "Hypothesis. Only suggested by the events.",
       limitation: "The trace holds no tool input.",
       evidence_total: 3,
       evidence: [
         {
-          event: { event_id: "e7", position: 7, observed_at: "", occurred_at: null, kind: "tool_started", origin: "cli_stream", visibility: "observed", attempt_id: "a", agent_id: "lead", parent_agent_id: null, parent_tool_use_id: null, tool_use_id: "g0", corroborates: null },
+          event: { event_id: "e7", position: 7, observed_at: "", occurred_at: null, kind: "tool_started", origin: "cli_stream", visibility: "observed", attempt_id: "a", driver_id: "lead", parent_driver_id: null, parent_tool_use_id: null, tool_use_id: "g0", corroborates: null },
           note: "Grep",
           failed: false,
           artifact: null,

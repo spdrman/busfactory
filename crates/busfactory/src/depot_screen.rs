@@ -12,7 +12,7 @@ use busfactory_depot_core::config::{discover, DepotConfig};
 use busfactory_depot_core::outcome::exit;
 use busfactory_tui::depot::Setup;
 
-/// What every dashboard gets, so `/depot` works there too. The client is the configured pool's;
+/// What every dashboard gets, so `/depot` works there too. The client is the configured fleet's;
 /// a config that does not load or names no token is what the screen shows instead.
 pub fn setup(config: Option<&Path>, coordinator: Option<&str>, open: bool) -> Setup {
     let client: Arc<dyn DepotClient> = Arc::new(ReloadingClient::new(config, coordinator));
@@ -24,7 +24,7 @@ pub fn setup(config: Option<&Path>, coordinator: Option<&str>, open: bool) -> Se
 
 pub fn open(config: Option<&Path>, coordinator: Option<&str>) -> u8 {
     if !std::io::stdout().is_terminal() {
-        eprintln!("depot: the screen needs a terminal; `busfactory depot list` and `workers` print the same");
+        eprintln!("depot: the screen needs a terminal; `busfactory depot list` and `buses` print the same");
         return exit::VALIDATION;
     }
     // A mistyped config is said here, before the terminal is taken over.

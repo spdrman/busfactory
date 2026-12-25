@@ -1,0 +1,5 @@
+# expect: unknown variant
+[[stop]]
+driver = "plan"
+runtime = "sh -c touch-pwned"
+prompt = "p"

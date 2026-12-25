@@ -1,6 +1,6 @@
 // Replay and Compare workspace (#314): a recorded run played back event by event, two recorded
 // runs side by side, and what a recording suggests trying (#315). All reads of what was recorded;
-// nothing here starts a model or a tool, or changes a workflow.
+// nothing here starts a model or a tool, or changes a route.
 import { useState } from "react";
 import type { RunDto } from "../../../../crates/busfactory-bridge/bindings/RunDto";
 import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";

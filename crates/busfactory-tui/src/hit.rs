@@ -9,10 +9,10 @@ use ratatui::layout::Rect;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Segment {
     Swarm,
-    Subagents,
-    Advisor,
-    Router,
-    Ledger,
+    Drivers,
+    Instructor,
+    Navigator,
+    Logbook,
     /// The permission alert.
     Alert,
 }
@@ -25,7 +25,7 @@ pub enum HitId {
     Card(usize),
     /// The nth line of the log view.
     LogRow(usize),
-    /// The nth advisor checkpoint diamond.
+    /// The nth instructor checkpoint diamond.
     Checkpoint(usize),
     /// A status bar segment.
     Status(Segment),
@@ -47,7 +47,7 @@ pub enum HitId {
     Modal,
     /// A real button of a modal or a screen: `allow`, `always`, `deny`, `edit`, `cancel`, ...
     Button(&'static str),
-    /// The nth row of the list in the palette, the agents screen or the accounts screen.
+    /// The nth row of the list in the palette, the drivers screen or the accounts screen.
     ListRow(usize),
     /// The nth row of the open transcript (index among the rows drawn).
     TrRow(usize),
@@ -204,7 +204,7 @@ mod tests {
         );
         m.add(
             Rect::new(0, 3, 22, 12),
-            HitId::Pane(Pane::Advisor),
+            HitId::Pane(Pane::Instructor),
             HitKind::Pane,
             z::OVERLAY,
         );
@@ -231,7 +231,7 @@ mod tests {
             // The handle is above the row that shares the border row.
             ((5, 16), Some(HitId::LogHandle)),
             ((79, 16), Some(HitId::LogHandle)),
-            ((10, 8), Some(HitId::Pane(Pane::Advisor))),
+            ((10, 8), Some(HitId::Pane(Pane::Instructor))),
             ((10, 5), Some(HitId::Checkpoint(0))),
             ((22, 5), Some(HitId::Pane(Pane::Input))),
             ((80, 5), None),

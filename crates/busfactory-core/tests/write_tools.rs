@@ -24,7 +24,7 @@ fn eff(allow: &[&str]) -> EffectiveTools {
 
 fn cx(cwd: &Path) -> ToolCx {
     ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: cwd.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -141,7 +141,7 @@ async fn replacing_a_file_keeps_its_permissions() {
         &eff(&["write"]),
         dir.path(),
         "write",
-        json!({"path": "run.sh", "content": "new"}),
+        json!({"path": "shift.sh", "content": "new"}),
     )
     .await
     .unwrap();

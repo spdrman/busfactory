@@ -1,5 +1,5 @@
 //! #417: retention. Only what is over and old goes; nothing active, and nothing that is not this
-//! pool's, is ever touched.
+//! fleet's, is ever touched.
 
 // Only part of the mock is needed here.
 #[allow(dead_code)]
@@ -12,14 +12,16 @@ use std::sync::{Arc, Mutex};
 
 use busfactory_depot::swarm::SwarmBackend;
 use busfactory_depot_core::backend::{Backend, SecretMount, ServiceSpec, TaskState};
-use busfactory_depot_core::snapshot::{pack, PackOptions};
-use busfactory_depot_core::{AttemptId, ErrorCode, JobId, JobState, Platform, ResourceRequest};
-use rig::{chunk, digest, info, operator, request, rig, Attempt, Rig, GIB};
+use busfactory_depot_core::luggage::{pack, PackOptions};
+use busfactory_depot_core::{
+    ErrorCode, PassengerState, Platform, ResourceRequest, TicketId, TripId,
+};
+use rig::{chunk, digest, info, operator, request, rig, Rig, Trip, GIB};
 use serde_json::json;
 
 const DAY_MS: u64 = 86_400_000;
 
-/// Uploads a snapshot's journal entry and files, as the API's upload does.
+/// Uploads a luggage's journal entry and files, as the API's upload does.
 fn stage(rig: &Rig, content: &str) -> String {
     let source = rig.dir.path().join(format!("source-{content}"));
     std::fs::create_dir_all(&source).unwrap();
@@ -34,19 +36,19 @@ fn stage(rig: &Rig, content: &str) -> String {
     id
 }
 
-/// Runs a job to success with one line of output and one artifact.
-async fn done(rig: &Rig, key: &str, snapshot: &str) -> Attempt {
+/// Runs a passenger to success with one line of output and one parcel.
+async fn done(rig: &Rig, key: &str, luggage: &str) -> Trip {
     let mut wanted = request(key, &[("out", true)]);
-    wanted.snapshot = Some(snapshot.into());
+    wanted.luggage = Some(luggage.into());
     let a = rig.start(wanted).await;
     rig.logs(&a, &[chunk(1, "ran\n")]).await;
     rig.upload(&a, &digest(b"result"), b"result").await;
     let mut report = a.exited(rig, 0);
-    report.artifacts = vec![info("a1", "out", b"result")];
+    report.parcels = vec![info("a1", "out", b"result")];
     report.last_log_seq = 1;
     rig.report(&a, &report).await;
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
     a
 }
 
@@ -57,32 +59,32 @@ async fn only_what_is_over_and_old_is_deleted() {
     let shared = stage(&rig, "shared");
     let lonely = stage(&rig, "lonely");
     let old = done(&rig, "old", &lonely).await;
-    let old_attempt = rig.status(old.job).attempt.id.to_string();
+    let old_trip = rig.status(old.passenger).trip.id.to_string();
 
-    // Running for longer than the retention, on a snapshot of the same age.
+    // Running for longer than the retention, on a luggage of the same age.
     let mut wanted = request("active", &[]);
-    wanted.snapshot = Some(shared.clone());
+    wanted.luggage = Some(shared.clone());
     wanted.execution_timeout_seconds = 80_000;
     let active = rig.start(wanted).await;
     rig.logs(&active, &[chunk(1, "still going\n")]).await;
-    // Lost worker: unknown, not over, so it is kept however long it takes.
+    // Lost bus: unknown, not over, so it is kept however long it takes.
     let unknown = rig.start(request("unknown", &[])).await;
     rig.logs(&unknown, &[chunk(1, "evidence\n")]).await;
     rig.backend
         .set_task(&unknown.name, TaskState::Orphaned, None);
 
-    // A service of this pool's name space that the journal does not know.
+    // A service of this fleet's name space that the journal does not know.
     let mut foreign = active.spec.clone();
-    foreign.job_id = JobId::new();
-    foreign.attempt_id = AttemptId::new();
+    foreign.ticket_id = TicketId::new();
+    foreign.trip_id = TripId::new();
     rig.backend.create(&foreign).await.unwrap();
 
-    let kept = |job| {
+    let kept = |passenger| {
         let rig = &rig;
         async move {
             let page = rig
                 .coordinator
-                .logs(&operator(), job, 0, 1024)
+                .logs(&operator(), passenger, 0, 1024)
                 .await
                 .unwrap();
             (page.chunks.len(), page.truncated)
@@ -90,34 +92,38 @@ async fn only_what_is_over_and_old_is_deleted() {
     };
     rig.clock.advance(6 * DAY_MS);
     rig.tick().await;
-    assert_eq!(kept(old.job).await, (1, false), "inside the retention");
+    assert_eq!(
+        kept(old.passenger).await,
+        (1, false),
+        "inside the retention"
+    );
 
-    // Past it. The running job's deadline is not what is under test.
+    // Past it. The running passenger's deadline is not what is under test.
     rig.clock.advance(2 * DAY_MS);
     rig.coordinator.reconcile().await.unwrap();
     // Gone, and the reader is told so.
-    assert_eq!(kept(old.job).await, (0, true));
+    assert_eq!(kept(old.passenger).await, (0, true));
     assert!(rig
         .coordinator
-        .artifacts(&operator(), old.job)
+        .parcels(&operator(), old.passenger)
         .unwrap()
-        .artifacts
+        .parcels
         .is_empty());
-    assert!(!state.join("artifacts").join(old_attempt).exists());
+    assert!(!state.join("parcels").join(old_trip).exists());
     assert!(!state
-        .join("snapshots")
+        .join("luggage")
         .join(format!("{lonely}.tar.zst"))
         .exists());
     // The record stays, and a retry without its source is refused.
-    assert_eq!(rig.state(old.job), JobState::Succeeded);
-    let retry = rig.coordinator.retry(&operator(), old.job, false);
+    assert_eq!(rig.state(old.passenger), PassengerState::Succeeded);
+    let retry = rig.coordinator.retry(&operator(), old.passenger, false);
     let refused = retry.unwrap_err();
-    assert_eq!(refused.code, ErrorCode::SnapshotExpired, "{refused}");
-    assert_eq!(refused.code.as_str(), "snapshot_expired");
+    assert_eq!(refused.code, ErrorCode::LuggageExpired, "{refused}");
+    assert_eq!(refused.code.as_str(), "luggage_expired");
 
-    assert_eq!(kept(unknown.job).await, (1, false));
+    assert_eq!(kept(unknown.passenger).await, (1, false));
     assert!(state
-        .join("snapshots")
+        .join("luggage")
         .join(format!("{shared}.tar.zst"))
         .exists());
     assert!(
@@ -149,16 +155,16 @@ async fn an_upload_left_behind_by_a_dead_coordinator_is_cleared_on_start() {
 async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
     let api: docker_api::Shared = Arc::new(Mutex::new(docker_api::Api {
         swarm_active: true,
-        nodes: vec![docker_api::node("n1", 4, 8)],
+        buses: vec![docker_api::bus("n1", 4, 8)],
         ..Default::default()
     }));
     let address = docker_api::serve(api.clone()).await;
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
     let spec = ServiceSpec {
-        pool: "local".into(),
-        job_id: JobId::new(),
-        attempt_id: AttemptId::new(),
-        attempt_number: 1,
+        fleet: "local".into(),
+        ticket_id: TicketId::new(),
+        trip_id: TripId::new(),
+        trip_number: 1,
         image: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
         command: vec!["/usr/local/bin/depot-runner".into()],
         env: Default::default(),
@@ -181,7 +187,7 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
     };
     let others = [
         json!({"ID": "f1", "Spec": {"Name": "theirs", "Labels": {
-            "depot.managed": "true", "depot.pool": "somebody-else", "depot.service": spec.name()}}}),
+            "depot.managed": "true", "depot.fleet": "somebody-else", "depot.service": spec.name()}}}),
         json!({"ID": "f2", "Spec": {"Name": "unlabelled"}}),
     ];
     api.lock().unwrap().secrets = others.to_vec();
@@ -191,7 +197,7 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
         let made = &api.secrets[2]["Spec"];
         assert_eq!(made["Data"], "dG9r");
         assert_eq!(made["Labels"]["depot.service"], spec.name());
-        assert_eq!(made["Labels"]["depot.pool"], "local");
+        assert_eq!(made["Labels"]["depot.fleet"], "local");
     }
     // A second try of the same create finds the secret there already.
     let again = backend.create(&spec).await.unwrap_err();
@@ -201,7 +207,7 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
     );
     backend.remove(&spec.name()).await.unwrap();
     assert_eq!(api.lock().unwrap().secrets, others);
-    // The task record can outlive the service for a while, and once the job is journalled as over
+    // The task record can outlive the service for a while, and once the passenger is journalled as over
     // nobody asks again. The token must not stay behind for that.
     backend.create(&spec).await.unwrap();
     {

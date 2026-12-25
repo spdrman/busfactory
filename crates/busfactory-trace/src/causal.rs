@@ -21,7 +21,7 @@ use crate::{project, DataQuality, EventKind, Metric, Origin, TraceEvent, Visibil
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeKind {
-    Agent,
+    Driver,
     Tool,
     Attempt,
 }
@@ -122,7 +122,7 @@ fn retained(rec: &Recorded, events: &[&TraceEvent]) -> Option<Retained> {
     })
 }
 
-/// The inspector of one agent id, tool use id or attempt id; `None` when nothing has that id.
+/// The inspector of one driver id, tool use id or attempt id; `None` when nothing has that id.
 pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
     let p = project(&rec.events);
     let seq_of: HashMap<Uuid, u64> = rec
@@ -141,13 +141,13 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
     };
 
     let (kind, attempt_id, mine): (NodeKind, Uuid, Vec<&TraceEvent>) =
-        if let Some(a) = p.agents.iter().find(|a| a.agent_id == node) {
+        if let Some(a) = p.drivers.iter().find(|a| a.driver_id == node) {
             let m = rec
                 .events
                 .iter()
-                .filter(|e| e.attempt_id == a.attempt_id && e.agent_id.as_deref() == Some(node))
+                .filter(|e| e.attempt_id == a.attempt_id && e.driver_id.as_deref() == Some(node))
                 .collect();
-            (NodeKind::Agent, a.attempt_id, m)
+            (NodeKind::Driver, a.attempt_id, m)
         } else if let Some(t) = p.tools.iter().find(|t| t.tool_use_id == node) {
             let m = rec
                 .events
@@ -193,9 +193,9 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
         .iter()
         .find(|e| e.attempt_id == attempt_id && e.child == node);
     let link = match kind {
-        NodeKind::Agent => match edge {
+        NodeKind::Driver => match edge {
             Some(e) if e.parent.is_none() => {
-                Known::Gap("no event names the parent of this agent (unavailable)".into())
+                Known::Gap("no event names the parent of this driver (unavailable)".into())
             }
             Some(e) => Known::Value(format!(
                 "parent {}; {}",
@@ -203,17 +203,17 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
                 edge_line(e)
             )),
             None if p
-                .agents
+                .drivers
                 .iter()
-                .any(|a| a.agent_id == node && a.role.as_deref() == Some("lead")) =>
+                .any(|a| a.driver_id == node && a.role.as_deref() == Some("lead")) =>
             {
                 Known::Value("none: the lead is the process busfactory started".into())
             }
             None => Known::Gap("no delegation edge in the trace".into()),
         },
-        NodeKind::Tool => match mine.iter().find_map(|e| e.agent_id.as_deref()) {
-            Some(a) => Known::Value(format!("run by agent {}", clean(a, 160))),
-            None => Known::Gap("no event names the agent that ran this tool use".into()),
+        NodeKind::Tool => match mine.iter().find_map(|e| e.driver_id.as_deref()) {
+            Some(a) => Known::Value(format!("run by driver {}", clean(a, 160))),
+            None => Known::Gap("no event names the driver that ran this tool use".into()),
         },
         NodeKind::Attempt => match rec
             .events
@@ -230,7 +230,7 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
 
     let prompt_gap = |why: &str| Known::Gap(format!("prompt text not retained: {why}"));
     let prompt = match kind {
-        NodeKind::Agent => match edge.and_then(|e| e.via_tool_use_id.as_deref()) {
+        NodeKind::Driver => match edge.and_then(|e| e.via_tool_use_id.as_deref()) {
             Some(via) => {
                 let delegating: Vec<&TraceEvent> = rec
                     .events
@@ -247,14 +247,14 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
                     Known::Value,
                 )
             }
-            None => prompt_gap("no delegating tool use is known for this agent (a plan keeps prompt hashes; text only under payload retention)"),
+            None => prompt_gap("no delegating tool use is known for this driver (a plan keeps prompt hashes; text only under payload retention)"),
         },
         NodeKind::Tool => Known::Gap("not applicable: a tool use has no prompt of its own".into()),
         NodeKind::Attempt => prompt_gap("an attempt has no prompt of its own"),
     };
 
     let output = match kind {
-        NodeKind::Agent => {
+        NodeKind::Driver => {
             let chunks = live(&mine, EventKind::MessageChunk);
             let refs: Vec<&TraceEvent> = chunks.iter().collect();
             retained(rec, &refs).map_or_else(
@@ -284,7 +284,7 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
             )
         }
         NodeKind::Attempt => {
-            Known::Gap("an attempt has no output of its own; open one of its agents".into())
+            Known::Gap("an attempt has no output of its own; open one of its drivers".into())
         }
     };
 
@@ -331,7 +331,7 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
     );
 
     let usage = match kind {
-        NodeKind::Agent => {
+        NodeKind::Driver => {
             let ms: Vec<Metric> = live(&mine, EventKind::UsageReported)
                 .iter()
                 .filter(|e| e.data["scope"] == "agent")
@@ -342,7 +342,7 @@ pub fn inspector(rec: &Recorded, node: &str) -> Option<InspectorView> {
                 .map(|m| clean_metric(&m))
                 .collect();
             if ms.is_empty() {
-                Known::Gap("usage not reported for this agent (unknown)".into())
+                Known::Gap("usage not reported for this driver (unknown)".into())
             } else {
                 Known::Value(ms)
             }
@@ -462,7 +462,7 @@ pub fn reproducibility(id: &str, rec: &Recorded) -> Reproducibility {
         "cli_version",
         "model",
         "permission_mode",
-        "workflow_plan",
+        "route_plan",
     ]
     .iter()
     .filter_map(|n| env.iter().find(|e| e.name == *n))

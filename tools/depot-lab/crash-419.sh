@@ -21,7 +21,7 @@ cleanup() {
   dk volume rm -f "$BIN_VOLUME" >/dev/null 2>&1 || true
 }
 
-watch_node() {
+watch_bus() {
   dk exec "$2" docker events --filter type=container --filter event=start --filter event=die \
     --format '{{.TimeNano}} {{.Action}} {{index .Actor.Attributes "com.docker.swarm.service.name"}}' >"$events/$1" 2>&1 &
   watchers[${#watchers[@]}]=$!
@@ -36,23 +36,23 @@ judge() {
   if [ -z "$starts" ]; then echo "OUTER FAILED no container events were seen"; return 1; fi
   if [ -n "$twice" ]; then echo "OUTER FAILED started more than once: $twice"; bad=1; fi
   a=$(most_at_once a); b=$(most_at_once b)
-  if [ "$a" -gt 2 ] || [ "$b" -gt 4 ]; then echo "OUTER FAILED a node held more one CPU jobs than it has CPUs"; bad=1; fi
+  if [ "$a" -gt 2 ] || [ "$b" -gt 4 ]; then echo "OUTER FAILED a bus held more one CPU passengers than it has CPUs"; bad=1; fi
   cat "$events/a" "$events/b" | sort -n | awk '
     $3 ~ /-a1$/ && $2 == "die" { died[substr($3, 1, length($3) - 3)] = $1 }
     $3 ~ /-a2$/ && $2 == "start" { started[substr($3, 1, length($3) - 3)] = $1 }
-    END { for (j in started) if (j in died) printf "OUTER SEEN attempt 2 started %.1f s after attempt 1 died (negative: both ran at once)\n", (started[j] - died[j]) / 1e9
-          else print "OUTER SEEN attempt 2 started and attempt 1 never reported dying" }'
+    END { for (j in started) if (j in died) printf "OUTER SEEN trip 2 started %.1f s after trip 1 died (negative: both ran at once)\n", (started[j] - died[j]) / 1e9
+          else print "OUTER SEEN trip 2 started and trip 1 never reported dying" }'
   touch "$events/never"
   while read -r s; do
     if printf '%s\n' "$starts" | grep -qx "$s"; then echo "OUTER FAILED $s was stopped before it started and a container of it started anyway"; bad=1
     else echo "OUTER SEEN $s never started a container"; fi
   done <"$events/never"
   if ! foreign_intact; then echo "OUTER FAILED the foreign service is gone"; bad=1; fi
-  [ $bad = 0 ] && echo "OUTER PASSED every attempt started once, no node over its CPUs, the foreign service is there"
+  [ $bad = 0 ] && echo "OUTER PASSED every trip started once, no bus over its CPUs, the foreign service is there"
 }
 
 plant_unpulled_image() {
-  na run --name "bf-lab-$LAB_ID-$1" "$JOB_IMAGE" sh -c "echo $1 >/planted" >/dev/null
+  na run --name "bf-lab-$LAB_ID-$1" "$PASSENGER_IMAGE" sh -c "echo $1 >/planted" >/dev/null
   na commit "bf-lab-$LAB_ID-$1" "$REG_ADDR/depot-lab/$1:1" >/dev/null
   na rm "bf-lab-$LAB_ID-$1" >/dev/null
   printf '%s/depot-lab/%s@%s\n' "$REG_ADDR" "$1" "$(na push "$REG_ADDR/depot-lab/$1:1" | tr -d '\r' | sed -n 's/.*digest: \(sha256:[0-9a-f]*\).*/\1/p' | tail -1)"
@@ -76,37 +76,37 @@ main() {
   build
   trap cleanup EXIT
   ./up.sh
-  local image slow late; image=$(cat "$JOB_IMAGE_FILE")
-  JOB_IMAGE=$image
+  local image slow late; image=$(cat "$PASSENGER_IMAGE_FILE")
+  PASSENGER_IMAGE=$image
   plant_foreign
   slow=$(plant_unpulled_image slow)
   late=$(plant_unpulled_image late)
-  say "images no node holds yet: $slow $late"
-  watch_node a "$NODE_A"
-  watch_node b "$NODE_B"
-  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$NODE_A" \
+  say "images no bus holds yet: $slow $late"
+  watch_bus a "$BUS_A"
+  watch_bus b "$BUS_B"
+  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$BUS_A" \
       --memory 1g --memory-swap 1g --cpus 1 -v "$BIN_VOLUME:/out:ro" \
-      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e JOB_IMAGE="$image" -e SLOW_IMAGE="$slow" -e LATE_IMAGE="$late" -e LAB_ARCH="$(arch_of "$PLATFORM")" \
+      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e PASSENGER_IMAGE="$image" -e SLOW_IMAGE="$slow" -e LATE_IMAGE="$late" -e LAB_ARCH="$(arch_of "$PLATFORM")" \
       "$RUST_IMAGE" timeout 2400 bash -c "$(cat ./crash-419-inside.sh)" </dev/null 2>&1 \
     | while IFS= read -r line; do
         printf '%s\n' "$line"
         case $line in
-          DEPOT-PARTITION-B) say "cutting $NODE_B off"; worker_partition </dev/null ;;
-          DEPOT-HEAL-B) say "reconnecting $NODE_B"; worker_heal </dev/null ;;
-          DEPOT-PAUSE-A) say "pausing $NODE_A"; dk pause "$NODE_A" </dev/null >/dev/null ;;
-          DEPOT-UNPAUSE-A) say "unpausing $NODE_A"; dk unpause "$NODE_A" </dev/null >/dev/null ;;
+          DEPOT-PARTITION-B) say "cutting $BUS_B off"; bus_partition </dev/null ;;
+          DEPOT-HEAL-B) say "reconnecting $BUS_B"; bus_heal </dev/null ;;
+          DEPOT-PAUSE-A) say "pausing $BUS_A"; dk pause "$BUS_A" </dev/null >/dev/null ;;
+          DEPOT-UNPAUSE-A) say "unpausing $BUS_A"; dk unpause "$BUS_A" </dev/null >/dev/null ;;
           DEPOT-PAUSE-REG) say "pausing the registry"; dk pause "$REG" </dev/null >/dev/null ;;
           DEPOT-UNPAUSE-REG) say "unpausing the registry"; dk unpause "$REG" </dev/null >/dev/null ;;
           DEPOT-NEVER-STARTED\ *) printf '%s\n' "${line#DEPOT-NEVER-STARTED }" >>"$events/never" ;;
           DEPOT-STATS)
-            for n in "$NODE_A" "$NODE_B"; do
+            for n in "$BUS_A" "$BUS_B"; do
               say "use on $n:"
               dk exec "$n" docker stats --no-stream --format '  {{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' </dev/null || true
             done ;;
         esac
       done || say "the inside script did not finish cleanly"
-  worker_heal >/dev/null 2>&1 || true
-  dk unpause "$NODE_A" >/dev/null 2>&1 || true
+  bus_heal >/dev/null 2>&1 || true
+  dk unpause "$BUS_A" >/dev/null 2>&1 || true
   dk unpause "$REG" >/dev/null 2>&1 || true
   sleep 5
   judge

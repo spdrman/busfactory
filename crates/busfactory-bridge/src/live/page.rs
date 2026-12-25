@@ -23,10 +23,10 @@ pub(super) struct Matched {
 
 #[derive(Clone, Copy)]
 enum Item {
-    Agent(usize),
+    Driver(usize),
     Tool(usize),
     /// A delegation with no tool call of its own to show: the child's index.
-    Handoff(usize),
+    DriverHandoff(usize),
 }
 
 pub(super) struct Waterfall {
@@ -35,7 +35,7 @@ pub(super) struct Waterfall {
     /// Item, depth, direct children.
     rows: Vec<(Item, u32, u32)>,
     /// Tool calls that delegated.
-    handoffs: HashSet<usize>,
+    driver_handoffs: HashSet<usize>,
 }
 
 fn redacted(s: &str) -> String {
@@ -76,7 +76,7 @@ fn matches(
     if f.attempt_id
         .as_ref()
         .is_some_and(|a| e.attempt_id.as_hyphenated().encode_lower(&mut id) != a)
-        || other(&f.agent_id, e.agent_id.as_deref())
+        || other(&f.driver_id, e.driver_id.as_deref())
         || other(&f.tool_use_id, e.native.tool_use_id.as_deref())
         || (f.kind.is_some() && kind != Some(e.kind))
         || f.level.is_some_and(|l| Visibility::from(e.visibility) != l)
@@ -89,7 +89,7 @@ fn matches(
     }
     let has = |s: &str| s.to_lowercase().contains(needle);
     // Cheapest first, and nothing after the first hit.
-    e.agent_id.as_deref().is_some_and(has)
+    e.driver_id.as_deref().is_some_and(has)
         || e.native.tool_use_id.as_deref().is_some_and(has)
         || has(e.event_id.as_hyphenated().encode_lower(&mut id))
         || has(&wire(e.kind))
@@ -165,20 +165,20 @@ impl Run {
                 .kind
                 .as_ref()
                 .and_then(|k| serde_json::from_value(k.as_str().into()).ok());
-            // One agent's rows come from its own index, not from the whole run.
+            // One driver's rows come from its own index, not from the whole run.
             let own: Option<&[u32]> = filter
                 .attempt_id
                 .as_ref()
                 .and_then(|a| a.parse::<Uuid>().ok())
-                .zip(filter.agent_id.clone())
+                .zip(filter.driver_id.clone())
                 .map(|(a, id)| {
                     // The webview sends the cleaned id it was given (#317); the index has the raw one.
                     let raw = self
-                        .by_agent
+                        .by_driver
                         .keys()
                         .find(|(at, k)| *at == a && clean(k, TEXT) == id)
                         .map_or(id, |(_, k)| k.clone());
-                    self.by_agent.get(&(a, raw)).map_or(&[][..], Vec::as_slice)
+                    self.by_driver.get(&(a, raw)).map_or(&[][..], Vec::as_slice)
                 });
             let end = own.map_or(total, <[u32]>::len);
             let mut notes = HashMap::new();
@@ -209,23 +209,23 @@ impl Run {
         }
     }
 
-    /// Agents as a tree, each followed by its tool calls and children in the order they began.
+    /// Drivers as a tree, each followed by its tool calls and children in the order they began.
     fn order(&self, collapsed: &[String]) -> Waterfall {
         let p = self.projector.so_far();
-        // Per agent, (position it began at, item).
-        let mut under: Vec<Vec<(u64, Item)>> = vec![Vec::new(); p.agents.len()];
+        // Per driver, (position it began at, item).
+        let mut under: Vec<Vec<(u64, Item)>> = vec![Vec::new(); p.drivers.len()];
         let mut roots: Vec<(u64, Item)> = Vec::new();
-        let mut handoffs = HashSet::new();
-        for (i, a) in p.agents.iter().enumerate() {
+        let mut driver_handoffs = HashSet::new();
+        for (i, a) in p.drivers.iter().enumerate() {
             let began = a.evidence.first().map_or(0, |e| e.position);
             let edge = self.projector.edge(i);
             let parent = edge
                 .as_ref()
                 .and_then(|e| e.parent.as_deref())
-                .and_then(|id| self.projector.agent_index(a.attempt_id, id))
+                .and_then(|id| self.projector.driver_index(a.attempt_id, id))
                 .filter(|j| *j != i);
             let Some(j) = parent else {
-                roots.push((began, Item::Agent(i)));
+                roots.push((began, Item::Driver(i)));
                 continue;
             };
             let edge = edge.unwrap_or_else(|| unreachable!("a parent comes from an edge"));
@@ -236,17 +236,17 @@ impl Run {
                 .and_then(|tu| self.projector.tool_index(a.attempt_id, tu))
             {
                 Some(t) => {
-                    handoffs.insert(t);
+                    driver_handoffs.insert(t);
                 }
-                None => under[j].push((at, Item::Handoff(i))),
+                None => under[j].push((at, Item::DriverHandoff(i))),
             }
-            under[j].push((began, Item::Agent(i)));
+            under[j].push((began, Item::Driver(i)));
         }
-        // Each agent's calls are already listed, so the agent is looked up once and not per call.
+        // Each driver's calls are already listed, so the driver is looked up once and not per call.
         let began = |i: usize| p.tools[i].evidence.first().map_or(0, |e| e.position);
         for ((attempt, id), calls) in &self.tools {
             let items = calls.calls.iter().map(|i| (began(*i), Item::Tool(*i)));
-            match self.projector.agent_index(*attempt, id) {
+            match self.projector.driver_index(*attempt, id) {
                 Some(a) => under[a].extend(items),
                 None => roots.extend(items),
             }
@@ -260,13 +260,13 @@ impl Run {
 
         let folded: HashSet<&str> = collapsed.iter().map(String::as_str).collect();
         let mut rows = Vec::new();
-        let mut seen = vec![false; p.agents.len()];
-        // A parent loop in a damaged trace leaves agents no root reaches; they are roots too.
-        let spare = (0..p.agents.len()).map(|i| (0, Item::Agent(i)));
+        let mut seen = vec![false; p.drivers.len()];
+        // A parent loop in a damaged trace leaves drivers no root reaches; they are roots too.
+        let spare = (0..p.drivers.len()).map(|i| (0, Item::Driver(i)));
         for (_, root) in roots.into_iter().chain(spare) {
             let mut stack = vec![(root, 0u32)];
             while let Some((item, depth)) = stack.pop() {
-                let Item::Agent(i) = item else {
+                let Item::Driver(i) = item else {
                     rows.push((item, depth, 0));
                     continue;
                 };
@@ -274,14 +274,14 @@ impl Run {
                     continue;
                 }
                 rows.push((item, depth, under[i].len() as u32));
-                let a = &p.agents[i];
-                let key = format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT));
+                let a = &p.drivers[i];
+                let key = format!("{}/{}", a.attempt_id, clean(&a.driver_id, TEXT));
                 if folded.contains(key.as_str()) {
                     // Folded away, not lost: nothing below may come back as a root.
                     let mut below = vec![i];
                     while let Some(k) = below.pop() {
                         for (_, c) in &under[k] {
-                            if let Item::Agent(c) = c {
+                            if let Item::Driver(c) = c {
                                 if !std::mem::replace(&mut seen[*c], true) {
                                     below.push(*c);
                                 }
@@ -297,7 +297,7 @@ impl Run {
             events: self.events.len(),
             collapsed: collapsed.to_vec(),
             rows,
-            handoffs,
+            driver_handoffs,
         }
     }
 
@@ -305,30 +305,30 @@ impl Run {
         let p = self.projector.so_far();
         let event = |position: u64| &self.events[position as usize - 1];
         let at = |e: &TraceEvent| millis(&e.observed_at).map(|ms| (ms - t0).max(0) as u32);
-        let (kind, attempt, agent, tool, first, end, label, status, bad) = match item {
-            Item::Agent(i) => {
-                let a = &p.agents[i];
+        let (kind, attempt, driver, tool, first, end, label, status, bad) = match item {
+            Item::Driver(i) => {
+                let a = &p.drivers[i];
                 let end = a
                     .evidence
                     .iter()
                     .map(|e| event(e.position))
-                    .find(|e| e.kind == EventKind::AgentStopped);
+                    .find(|e| e.kind == EventKind::DriverStopped);
                 let status = a
                     .status
                     .clone()
                     .unwrap_or_else(|| if end.is_some() { "stopped" } else { "running" }.into());
                 let tools_failed = self
                     .tools
-                    .get(&(a.attempt_id, a.agent_id.clone()))
+                    .get(&(a.attempt_id, a.driver_id.clone()))
                     .map_or(0, |t| t.failed);
                 (
-                    SpanKind::Agent,
+                    SpanKind::Driver,
                     a.attempt_id,
-                    Some(a.agent_id.clone()),
+                    Some(a.driver_id.clone()),
                     None,
                     a.evidence.first().map(|e| event(e.position)),
                     end,
-                    a.role.clone().unwrap_or_else(|| a.agent_id.clone()),
+                    a.role.clone().unwrap_or_else(|| a.driver_id.clone()),
                     status.clone(),
                     status == "failed" || tools_failed > 0,
                 )
@@ -343,13 +343,13 @@ impl Run {
                         })
                     });
                 (
-                    if w.handoffs.contains(&i) {
-                        SpanKind::Handoff
+                    if w.driver_handoffs.contains(&i) {
+                        SpanKind::DriverHandoff
                     } else {
                         SpanKind::Tool
                     },
                     t.attempt_id,
-                    t.agent_id.clone(),
+                    t.driver_id.clone(),
                     Some(t.tool_use_id.clone()),
                     t.evidence.first().map(|e| event(e.position)),
                     end,
@@ -363,22 +363,22 @@ impl Run {
                     t.outcome == ToolOutcome::Failed,
                 )
             }
-            Item::Handoff(i) => {
-                let a = &p.agents[i];
+            Item::DriverHandoff(i) => {
+                let a = &p.drivers[i];
                 let edge = self.projector.edge(i);
                 let first = edge
                     .as_ref()
                     .and_then(|e| e.sources.first())
                     .map(|s| event(s.position));
-                let child = a.role.clone().unwrap_or_else(|| a.agent_id.clone());
+                let child = a.role.clone().unwrap_or_else(|| a.driver_id.clone());
                 (
-                    SpanKind::Handoff,
+                    SpanKind::DriverHandoff,
                     a.attempt_id,
                     edge.as_ref().and_then(|e| e.parent.clone()),
                     edge.and_then(|e| e.via_tool_use_id),
                     first,
                     first,
-                    format!("handoff to {child}"),
+                    format!("driver_handoff to {child}"),
                     "delegated".into(),
                     false,
                 )
@@ -386,14 +386,14 @@ impl Run {
         };
         let start_ms = first.and_then(at);
         let end_ms = end.and_then(at);
-        let collapsed = matches!(item, Item::Agent(i) if w.collapsed.iter().any(|k| {
-            let a = &p.agents[i];
-            *k == format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT))
+        let collapsed = matches!(item, Item::Driver(i) if w.collapsed.iter().any(|k| {
+            let a = &p.drivers[i];
+            *k == format!("{}/{}", a.attempt_id, clean(&a.driver_id, TEXT))
         }));
         SpanDto {
             kind,
             attempt_id: attempt.to_string(),
-            agent_id: agent.map(|a| clean(&a, TEXT)),
+            driver_id: driver.map(|a| clean(&a, TEXT)),
             tool_use_id: tool.map(|t| clean(&t, TEXT)),
             event_id: first.map(|e| e.event_id.to_string()),
             depth,
@@ -430,9 +430,9 @@ impl Run {
         let p = self.projector.so_far();
         let reveal = reveal.and_then(|key| {
             w.rows.iter().position(|(item, ..)| {
-                matches!(item, Item::Agent(i) if {
-                    let a = &p.agents[*i];
-                    format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT)) == key
+                matches!(item, Item::Driver(i) if {
+                    let a = &p.drivers[*i];
+                    format!("{}/{}", a.attempt_id, clean(&a.driver_id, TEXT)) == key
                 })
             })
         });
@@ -457,32 +457,32 @@ impl Run {
         &mut self,
         run: &str,
         attempt_id: &str,
-        agent_id: Option<&str>,
+        driver_id: Option<&str>,
     ) -> Result<Reply, BridgeError> {
         let attempt: Uuid = attempt_id
             .parse()
             .map_err(|_| err(ErrorCode::BadRequest, format!("{run} has no such attempt")))?;
-        // `agent_id` is the cleaned id the webview was given (#317); the indexes use the raw one.
-        let raw = match agent_id {
+        // `driver_id` is the cleaned id the webview was given (#317); the indexes use the raw one.
+        let raw = match driver_id {
             Some(id) => {
-                let i = self.agent(run, attempt_id, id)?;
-                Some(self.projector.so_far().agents[i].agent_id.clone())
+                let i = self.driver(run, attempt_id, id)?;
+                Some(self.projector.so_far().drivers[i].driver_id.clone())
             }
             None => None,
         };
-        // One agent's events, from its index; none for the whole attempt, whose numbers are kept.
+        // One driver's events, from its index; none for the whole attempt, whose numbers are kept.
         let mine: Vec<&TraceEvent> = raw
             .as_ref()
-            .and_then(|a| self.by_agent.get(&(attempt, a.clone())))
+            .and_then(|a| self.by_driver.get(&(attempt, a.clone())))
             .into_iter()
             .flatten()
             .map(|i| &self.events[*i as usize])
             .collect();
         self.scanned += mine.len() as u64;
         let p = self.projector.so_far();
-        let (status, used): (Option<String>, Vec<Metric>) = match agent_id {
+        let (status, used): (Option<String>, Vec<Metric>) = match driver_id {
             Some(id) => {
-                let i = self.agent(run, attempt_id, id)?;
+                let i = self.driver(run, attempt_id, id)?;
                 // The latest report of each number wins.
                 let mut used: Vec<Metric> = Vec::new();
                 for e in &mine {
@@ -498,7 +498,7 @@ impl Run {
                         }
                     }
                 }
-                (p.agents[i].status.clone(), used)
+                (p.drivers[i].status.clone(), used)
             }
             None => {
                 let a = p.attempts.iter().find(|a| a.attempt_id == attempt);
@@ -520,7 +520,7 @@ impl Run {
                 });
             }
         }
-        let (duration, calls, bad) = match agent_id {
+        let (duration, calls, bad) = match driver_id {
             Some(_) => {
                 let t = raw
                     .as_ref()

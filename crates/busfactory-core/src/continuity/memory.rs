@@ -1,28 +1,28 @@
-//! Per-agent memory directories (01 section 8.3): where each scope keeps its files, how a tool
+//! Per-driver memory directories (01 section 8.3): where each scope keeps its files, how a tool
 //! path is kept inside one, and the `.gitignore` line for the local scope.
 
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use crate::agent::{AgentDef, MemoryScope};
+use crate::driver::{DriverDef, MemoryScope};
 
-const LOCAL: &str = ".busfactory/agent-memory-local/";
+const LOCAL: &str = ".busfactory/driver-memory-local/";
 
-/// Where `agent`'s memory lives in `scope`: `<data>/agent-memory/<agent>` for the user,
-/// `<project>/.busfactory/agent-memory/<agent>` and `<project>/.busfactory/agent-memory-local/<agent>`
+/// Where `driver`'s memory lives in `scope`: `<data>/driver-memory/<driver>` for the user,
+/// `<project>/.busfactory/driver-memory/<driver>` and `<project>/.busfactory/driver-memory-local/<driver>`
 /// for the project's two.
-pub fn scope_dir(scope: MemoryScope, agent: &str, project: &Path, data: &Path) -> PathBuf {
+pub fn scope_dir(scope: MemoryScope, driver: &str, project: &Path, data: &Path) -> PathBuf {
     match scope {
-        MemoryScope::User => data.join("agent-memory").join(agent),
-        MemoryScope::Project => project.join(".busfactory/agent-memory").join(agent),
-        MemoryScope::Local => project.join(".busfactory/agent-memory-local").join(agent),
+        MemoryScope::User => data.join("driver-memory").join(driver),
+        MemoryScope::Project => project.join(".busfactory/driver-memory").join(driver),
+        MemoryScope::Local => project.join(".busfactory/driver-memory-local").join(driver),
     }
 }
 
 /// The directory a definition's `memory` names, or `None` without one (or, for the user scope,
 /// without a data dir).
-pub fn memory_dir(def: &AgentDef, project: &Path, data: Option<&Path>) -> Option<PathBuf> {
+pub fn memory_dir(def: &DriverDef, project: &Path, data: Option<&Path>) -> Option<PathBuf> {
     let scope = def.memory?;
     let data = data.unwrap_or(Path::new(""));
     if scope == MemoryScope::User && data.as_os_str().is_empty() {
@@ -31,7 +31,7 @@ pub fn memory_dir(def: &AgentDef, project: &Path, data: Option<&Path>) -> Option
     Some(scope_dir(scope, def.name.as_str(), project, data))
 }
 
-/// Keeps `.busfactory/agent-memory-local/` out of version control (07 section 1): adds the line to
+/// Keeps `.busfactory/driver-memory-local/` out of version control (07 section 1): adds the line to
 /// the project's `.gitignore` unless it is there. There is no `busfactory init` command yet, so this
 /// runs whenever the local scope gets written to.
 pub fn ensure_local_ignored(project: &Path) -> io::Result<()> {
@@ -59,7 +59,7 @@ pub fn ensure_local_ignored(project: &Path) -> io::Result<()> {
 /// The project a local-scope memory directory belongs to, for `ensure_local_ignored`.
 pub fn local_project(dir: &Path) -> Option<&Path> {
     let scope = dir.parent()?;
-    (scope.file_name()? == "agent-memory-local").then_some(())?;
+    (scope.file_name()? == "driver-memory-local").then_some(())?;
     scope.parent()?.parent()
 }
 
@@ -108,15 +108,15 @@ mod tests {
         let (p, d) = (Path::new("/p"), Path::new("/d"));
         assert_eq!(
             scope_dir(MemoryScope::User, "lead", p, d),
-            Path::new("/d/agent-memory/lead")
+            Path::new("/d/driver-memory/lead")
         );
         assert_eq!(
             scope_dir(MemoryScope::Project, "lead", p, d),
-            Path::new("/p/.busfactory/agent-memory/lead")
+            Path::new("/p/.busfactory/driver-memory/lead")
         );
         assert_eq!(
             scope_dir(MemoryScope::Local, "lead", p, d),
-            Path::new("/p/.busfactory/agent-memory-local/lead")
+            Path::new("/p/.busfactory/driver-memory-local/lead")
         );
         assert_eq!(
             local_project(&scope_dir(MemoryScope::Local, "lead", p, d)),
@@ -134,22 +134,22 @@ mod tests {
         ensure_local_ignored(dir.path()).unwrap();
         ensure_local_ignored(dir.path()).unwrap();
         let text = fs::read_to_string(dir.path().join(".gitignore")).unwrap();
-        assert_eq!(text, ".busfactory/agent-memory-local/\n");
+        assert_eq!(text, ".busfactory/driver-memory-local/\n");
         fs::write(dir.path().join(".gitignore"), "target").unwrap();
         ensure_local_ignored(dir.path()).unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
-            "target\n.busfactory/agent-memory-local/\n"
+            "target\n.busfactory/driver-memory-local/\n"
         );
         fs::write(
             dir.path().join(".gitignore"),
-            "/.busfactory/agent-memory-local\n",
+            "/.busfactory/driver-memory-local\n",
         )
         .unwrap();
         ensure_local_ignored(dir.path()).unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
-            "/.busfactory/agent-memory-local\n"
+            "/.busfactory/driver-memory-local\n"
         );
     }
 

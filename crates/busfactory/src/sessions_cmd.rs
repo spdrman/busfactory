@@ -18,7 +18,7 @@ use busfactory_supervisor::{supervise, Normalizer};
 use busfactory_tap::client::{Claude, Client};
 use busfactory_tap::codex::Codex;
 use busfactory_tap::others::{Kind, Other};
-use busfactory_tap::{agents, fork, hooks, show, tap, transcript, Env};
+use busfactory_tap::{drivers, hooks, junction, show, tap, transcript, Env};
 use busfactory_trace::{AttemptStatus, PayloadPolicy, StoreLimits, TraceStore};
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
@@ -63,7 +63,7 @@ pub fn sessions(
             if g.json {
                 let row = |client: &str, s: &agents::Session| {
                     json!({
-                        "client": client, "session_id": s.session_id, "job_id": s.job_id,
+                        "client": client, "session_id": s.session_id, "ticket_id": s.ticket_id,
                         "name": s.name, "cwd": s.cwd, "kind": s.kind, "state": s.state,
                         "started_ms": s.started_ms, "pid": s.pid,
                         "can_do": if s.socket.is_some() { json!(["watch", "send"]) } else { json!(["watch"]) },
@@ -203,7 +203,7 @@ pub fn sessions(
             let s = agents::resolve(&list, session).map_err(usage)?;
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return Err(usage(
-                    "forking needs a terminal for both input and output to confirm at: there is no --yes, and no tty means no fork",
+                    "forking needs a terminal for both input and output to confirm at: there is no --yes, and no tty means no junction",
                 ));
             }
             let set: Vec<(&str, &str)> = config_dir
@@ -246,7 +246,7 @@ pub fn sessions(
                 std::io::stdin().lock().read_line(&mut line).is_ok()
                     && matches!(line.trim(), "y" | "Y" | "yes")
             };
-            let (mut launch, attempt) = fork::launch(
+            let (mut launch, attempt) = junction::launch(
                 &e,
                 s,
                 text,
@@ -259,7 +259,7 @@ pub fn sessions(
             if cfg!(target_os = "linux") {
                 launch.helper = Some("/proc/self/exe".into());
             }
-            let run = attempt.workflow_run_id.to_string();
+            let run = attempt.journey_id.to_string();
             let dir = g.paths()?.state.join("traces").join(&run);
             let (mut store, _) = TraceStore::open(
                 &dir,
@@ -553,7 +553,7 @@ fn follow_session(e: &Env, arg: &str, redactor: &Redactor) -> Result<(), Busfact
 fn list_json(list: &[agents::Session]) -> serde_json::Value {
     serde_json::Value::Array(
         list.iter()
-            .map(|s| json!({"sessionId": s.session_id, "id": s.job_id, "name": s.name, "cwd": s.cwd, "kind": s.kind, "startedAt": s.started_ms, "state": s.state, "pid": s.pid}))
+            .map(|s| json!({"sessionId": s.session_id, "id": s.ticket_id, "name": s.name, "cwd": s.cwd, "kind": s.kind, "startedAt": s.started_ms, "state": s.state, "pid": s.pid}))
             .collect(),
     )
 }

@@ -8,7 +8,9 @@ use busfactory_depot_core::backend::Backend;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{ErrorCode, JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_depot_core::{
+    ErrorCode, PassengerRequest, PassengerState, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 const TOKEN: &str = "alice-token-0123456789";
@@ -34,18 +36,18 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool_with(change: impl FnOnce(&mut DepotConfig)) -> Pool {
+fn fleet_with(change: impl FnOnce(&mut DepotConfig)) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker("w1", size(4, 8));
+    backend.add_bus("w1", size(4, 8));
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
@@ -58,7 +60,7 @@ fn pool_with(change: impl FnOnce(&mut DepotConfig)) -> Pool {
     );
     change(&mut config);
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
-    Pool {
+    Fleet {
         dir,
         clock,
         backend,
@@ -66,7 +68,7 @@ fn pool_with(change: impl FnOnce(&mut DepotConfig)) -> Pool {
     }
 }
 
-fn request(key: &str, project: Option<&str>, profile: Option<&str>) -> JobRequest {
+fn request(key: &str, project: Option<&str>, profile: Option<&str>) -> PassengerRequest {
     serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -79,16 +81,16 @@ fn request(key: &str, project: Option<&str>, profile: Option<&str>) -> JobReques
     .unwrap()
 }
 
-impl Pool {
-    fn submit(&self, key: &str) -> JobId {
+impl Fleet {
+    fn submit(&self, key: &str) -> TicketId {
         self.coordinator
             .submit(&alice(), &request(key, None, None))
             .unwrap()
-            .job_id
+            .ticket_id
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
     async fn tick(&self) {
@@ -104,39 +106,41 @@ fn resident_kib() -> Option<u64> {
 }
 
 #[tokio::test]
-async fn two_hundred_waiting_jobs_cost_no_services() {
-    let pool = pool_with(|_| {});
-    let ids: Vec<JobId> = (0..200).map(|i| pool.submit(&format!("a{i}"))).collect();
-    pool.tick().await;
+async fn two_hundred_waiting_passengers_cost_no_services() {
+    let fleet = fleet_with(|_| {});
+    let ids: Vec<TicketId> = (0..200).map(|i| fleet.submit(&format!("a{i}"))).collect();
+    fleet.tick().await;
 
-    assert_eq!(pool.backend.creates(), 4);
-    let running = ids.iter().filter(|j| pool.state(**j) == JobState::Running);
+    assert_eq!(fleet.backend.creates(), 4);
+    let running = ids
+        .iter()
+        .filter(|j| fleet.state(**j) == PassengerState::Running);
     assert_eq!(running.count(), 4);
-    assert_eq!(pool.backend.list_owned().await.unwrap().len(), 4);
+    assert_eq!(fleet.backend.list_owned().await.unwrap().len(), 4);
 
     let waiting = *ids.last().unwrap();
-    pool.coordinator.cancel(&alice(), waiting).unwrap();
-    assert_eq!(pool.state(waiting), JobState::Cancelled);
-    assert_eq!(pool.backend.list_owned().await.unwrap().len(), 4);
-    pool.coordinator.workers().await;
-    pool.coordinator.queue().await.unwrap();
+    fleet.coordinator.cancel(&alice(), waiting).unwrap();
+    assert_eq!(fleet.state(waiting), PassengerState::Cancelled);
+    assert_eq!(fleet.backend.list_owned().await.unwrap().len(), 4);
+    fleet.coordinator.buses().await;
+    fleet.coordinator.queue().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "timing and memory, run with --ignored"]
-async fn two_hundred_waiting_jobs_stay_cheap() {
-    let pool = pool_with(|_| {});
+async fn two_hundred_waiting_passengers_stay_cheap() {
+    let fleet = fleet_with(|_| {});
     let mut slowest = Duration::ZERO;
     let mut submit = |key: String| {
         let started = Instant::now();
-        pool.submit(&key);
+        fleet.submit(&key);
         slowest = slowest.max(started.elapsed());
     };
     (0..100).for_each(|i| submit(format!("a{i}")));
-    pool.tick().await;
+    fleet.tick().await;
     let after_first = resident_kib();
     (100..200).for_each(|i| submit(format!("a{i}")));
-    pool.tick().await;
+    fleet.tick().await;
     let after_all = resident_kib();
     assert!(
         slowest < Duration::from_secs(1),
@@ -149,25 +153,25 @@ async fn two_hundred_waiting_jobs_stay_cheap() {
         );
     }
     let listed = Instant::now();
-    pool.coordinator.workers().await;
-    pool.coordinator.queue().await.unwrap();
+    fleet.coordinator.buses().await;
+    fleet.coordinator.queue().await.unwrap();
     assert!(listed.elapsed() < Duration::from_secs(1));
 }
 
 #[tokio::test]
 async fn the_queue_limit_says_which_setting_and_when_to_retry() {
-    let pool = pool_with(|c| c.pool.max_accepted_jobs = 5);
+    let fleet = fleet_with(|c| c.fleet.max_accepted_passengers = 5);
     for i in 0..5 {
-        pool.submit(&format!("k{i}"));
+        fleet.submit(&format!("k{i}"));
     }
-    let full = pool
+    let full = fleet
         .coordinator
         .submit(&alice(), &request("k5", None, None))
         .unwrap_err();
     assert_eq!(full.code, ErrorCode::QuotaExceeded);
     assert!(full.retryable);
     assert!(
-        full.message.contains("pool.max_accepted_jobs"),
+        full.message.contains("fleet.max_accepted_passengers"),
         "{}",
         full.message
     );
@@ -176,45 +180,50 @@ async fn the_queue_limit_says_which_setting_and_when_to_retry() {
 
 #[tokio::test]
 async fn one_project_cannot_fill_the_queue() {
-    let pool = pool_with(|c| c.pool.max_jobs_per_project = 3);
+    let fleet = fleet_with(|c| c.fleet.max_passengers_per_project = 3);
     for i in 0..3 {
-        pool.coordinator
+        fleet
+            .coordinator
             .submit(&alice(), &request(&format!("a{i}"), Some("alpha"), None))
             .unwrap();
     }
-    let over = pool
+    let over = fleet
         .coordinator
         .submit(&alice(), &request("a3", Some("alpha"), None))
         .unwrap_err();
     assert_eq!(over.code, ErrorCode::QuotaExceeded);
     assert!(over.message.contains("alpha"), "{}", over.message);
     assert!(
-        over.message.contains("pool.max_jobs_per_project"),
+        over.message.contains("fleet.max_passengers_per_project"),
         "{}",
         over.message
     );
-    pool.coordinator
+    fleet
+        .coordinator
         .submit(&alice(), &request("b0", Some("beta"), None))
         .unwrap();
-    pool.coordinator
+    fleet
+        .coordinator
         .submit(&alice(), &request("none", None, None))
         .unwrap();
 }
 
 #[tokio::test]
 async fn naming_another_users_project_neither_fills_nor_dodges_the_share() {
-    let pool = pool_with(|c| c.pool.max_jobs_per_project = 2);
+    let fleet = fleet_with(|c| c.fleet.max_passengers_per_project = 2);
     for i in 0..2 {
-        pool.coordinator
+        fleet
+            .coordinator
             .submit(&alice(), &request(&format!("a{i}"), Some("alpha"), None))
             .unwrap();
     }
     for i in 0..2 {
-        pool.coordinator
+        fleet
+            .coordinator
             .submit(&bob(), &request(&format!("b{i}"), Some("alpha"), None))
             .unwrap();
     }
-    let over = pool
+    let over = fleet
         .coordinator
         .submit(&bob(), &request("b2", Some("alpha"), None))
         .unwrap_err();
@@ -224,26 +233,27 @@ async fn naming_another_users_project_neither_fills_nor_dodges_the_share() {
 
 #[tokio::test]
 async fn the_queue_view_counts_waits_per_profile_and_names_why_the_head_waits() {
-    let pool = pool_with(|_| {});
+    let fleet = fleet_with(|_| {});
     for i in 0..4 {
-        pool.coordinator
+        fleet
+            .coordinator
             .submit(
                 &alice(),
                 &request(&format!("run{i}"), None, Some("unit-test")),
             )
             .unwrap();
     }
-    pool.tick().await;
-    pool.clock.advance(90_000);
-    let head = pool
+    fleet.tick().await;
+    fleet.clock.advance(90_000);
+    let head = fleet
         .coordinator
         .submit(&alice(), &request("head", None, Some("build")))
         .unwrap()
-        .job_id;
-    pool.clock.advance(10_000);
-    pool.tick().await;
+        .ticket_id;
+    fleet.clock.advance(10_000);
+    fleet.tick().await;
 
-    let queue = pool.coordinator.queue().await.unwrap();
+    let queue = fleet.coordinator.queue().await.unwrap();
     assert_eq!(queue.queued, 1);
     assert_eq!(queue.outstanding, 4);
     assert_eq!(queue.accepted_limit, 1000);
@@ -255,28 +265,28 @@ async fn the_queue_view_counts_waits_per_profile_and_names_why_the_head_waits() 
     let placement = queue.head.unwrap();
     assert_eq!(placement.queue_position, Some(1));
     assert!(placement
-        .nodes
+        .buses
         .iter()
-        .any(|n| n.worker == "w1" && !n.blockers.is_empty()));
+        .any(|n| n.bus == "w1" && !n.blockers.is_empty()));
     assert_eq!(
-        pool.coordinator.status(&alice(), head).unwrap().placement,
+        fleet.coordinator.status(&alice(), head).unwrap().placement,
         Some(placement)
     );
 }
 
 #[tokio::test]
-async fn a_queue_longer_than_the_pool_can_start_in_time_is_a_warning() {
-    let pool = pool_with(|c| c.limits.queue_timeout_seconds = 1200);
+async fn a_queue_longer_than_the_fleet_can_start_in_time_is_a_warning() {
+    let fleet = fleet_with(|c| c.limits.queue_timeout_seconds = 1200);
     for i in 0..10 {
-        pool.submit(&format!("k{i}"));
+        fleet.submit(&format!("k{i}"));
     }
-    let queue = pool.coordinator.queue().await.unwrap();
+    let queue = fleet.coordinator.queue().await.unwrap();
     assert_eq!(queue.startable_within_timeout, 12);
     assert_eq!(queue.warning(), None);
     for i in 10..20 {
-        pool.submit(&format!("k{i}"));
+        fleet.submit(&format!("k{i}"));
     }
-    let queue = pool.coordinator.queue().await.unwrap();
+    let queue = fleet.coordinator.queue().await.unwrap();
     assert_eq!(queue.queued, 20);
     let warning = queue.warning().unwrap();
     assert!(
@@ -287,8 +297,8 @@ async fn a_queue_longer_than_the_pool_can_start_in_time_is_a_warning() {
 
 #[tokio::test]
 async fn the_http_refusal_carries_retry_after() {
-    let pool = pool_with(|c| c.pool.max_accepted_jobs = 1);
-    let path = pool.dir.path().join("tokens.json");
+    let fleet = fleet_with(|c| c.fleet.max_accepted_passengers = 1);
+    let path = fleet.dir.path().join("tokens.json");
     std::fs::write(
         &path,
         format!(r#"{{"tokens":[{{"principal":"alice","token":"{TOKEN}"}}]}}"#),
@@ -299,14 +309,14 @@ async fn the_http_refusal_carries_retry_after() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(server::serve(
-        pool.coordinator.clone(),
+        fleet.coordinator.clone(),
         tokens,
         listener,
         std::future::pending(),
     ));
     let http = reqwest::Client::new();
     let send = |key: &str| {
-        http.post(format!("http://{address}/v1/jobs"))
+        http.post(format!("http://{address}/v1/passengers"))
             .bearer_auth(TOKEN)
             .header("depot-protocol", "3")
             .body(serde_json::to_vec(&request(key, None, None)).unwrap())

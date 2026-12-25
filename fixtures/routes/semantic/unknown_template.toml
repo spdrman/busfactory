@@ -1,0 +1,3 @@
+[[stop]]
+driver = "explore"
+prompt = "Look: {{inpt}}"

@@ -27,17 +27,17 @@ check() {
   cat "$DAEMON"
   echo "== swarm-resource in $TOML"
   grep -n 'swarm-resource' "$TOML" || echo "no swarm-resource line"
-  echo "== pool jobs running here: $(busy)"
+  echo "== fleet passengers running here: $(busy)"
   [ -e "$DAEMON.before-gpu" ] && echo "backups exist: apply has been run" || echo "no backups: apply has not been run"
 }
 
 apply() {
   need_root
   if [ "$(busy)" != 0 ] && [ "${ALLOW_BUSY:-0}" != 1 ]; then
-    echo "pool jobs are still running here: drain the node first (docker node update --availability drain <node>), or set ALLOW_BUSY=1"
+    echo "fleet passengers are still running here: drain the bus first (docker node update --availability drain <bus>), or set ALLOW_BUSY=1"
     exit 1
   fi
-  if [ -e "$DAEMON.before-gpu" ] || grep -q node-generic-resources "$DAEMON"; then
+  if [ -e "$DAEMON.before-gpu" ] || grep -q bus-generic-resources "$DAEMON"; then
     echo "already applied: run rollback first if you want to apply again"
     exit 1
   fi
@@ -49,7 +49,7 @@ apply() {
 import json, os, sys
 path = sys.argv[1]
 d = json.load(open(path))
-d["node-generic-resources"] = ["NVIDIA-GPU=" + u for u in os.environ["CARDS"].split()]
+d["bus-generic-resources"] = ["NVIDIA-GPU=" + u for u in os.environ["CARDS"].split()]
 if os.environ["DEFAULT_RUNTIME"] == "1":
     d["default-runtime"] = "nvidia"
 json.dump(d, open(path, "w"), indent=4)

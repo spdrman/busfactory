@@ -1,19 +1,19 @@
-//! #417: output, exit results and how they are reconciled, against a fake pool. The tests make the
+//! #417: output, exit results and how they are reconciled, against a fake fleet. The tests make the
 //! runner's calls themselves; the real runner against this coordinator is `e2e_417` in its crate.
 
 #[path = "common/runner_rig.rs"]
 mod rig;
 
 use busfactory_depot_core::backend::TaskState;
-use busfactory_depot_core::report::{Termination, ATTEMPT_ENV, RUNNER_PATH, URL_ENV};
-use busfactory_depot_core::{ErrorCode, JobState, OomEvidence, OutcomeKind};
+use busfactory_depot_core::report::{Termination, RUNNER_PATH, TRIP_ENV, URL_ENV};
+use busfactory_depot_core::{ErrorCode, OomEvidence, OutcomeKind, PassengerState};
 use reqwest::{Method, StatusCode};
-use rig::{chunk, operator, request, rig, rig_with, Attempt, Rig};
+use rig::{chunk, operator, request, rig, rig_with, Rig, Trip};
 
-async fn page(rig: &Rig, a: &Attempt, cursor: u64, max: u32) -> (String, u64, bool, bool) {
+async fn page(rig: &Rig, a: &Trip, cursor: u64, max: u32) -> (String, u64, bool, bool) {
     let page = rig
         .coordinator
-        .logs(&operator(), a.job, cursor, max)
+        .logs(&operator(), a.passenger, cursor, max)
         .await
         .unwrap();
     let text = page.chunks.iter().map(|c| c.data.as_str()).collect();
@@ -21,21 +21,18 @@ async fn page(rig: &Rig, a: &Attempt, cursor: u64, max: u32) -> (String, u64, bo
 }
 
 #[tokio::test]
-async fn a_pool_with_runners_starts_the_runner_and_keeps_the_token_out_of_sight() {
+async fn a_fleet_with_runners_starts_the_runner_and_keeps_the_token_out_of_sight() {
     let rig = rig_with(|config, dir| {
-        std::fs::write(dir.join("ca.pem"), "the pool CA").unwrap();
-        config.server.worker_ca = Some(dir.join("ca.pem"));
+        std::fs::write(dir.join("ca.pem"), "the fleet CA").unwrap();
+        config.server.bus_ca = Some(dir.join("ca.pem"));
     })
     .await;
     let a = rig.start(request("a", &[])).await;
     assert_eq!(a.spec.command, [RUNNER_PATH]);
-    assert_eq!(
-        a.spec.env.keys().collect::<Vec<_>>(),
-        [ATTEMPT_ENV, URL_ENV]
-    );
+    assert_eq!(a.spec.env.keys().collect::<Vec<_>>(), [TRIP_ENV, URL_ENV]);
     let targets: Vec<&str> = a.spec.secrets.iter().map(|s| s.target.as_str()).collect();
     assert_eq!(targets, ["depot-token", "depot-ca"]);
-    assert_eq!(a.spec.secrets[1].data.as_deref(), Some("the pool CA"));
+    assert_eq!(a.spec.secrets[1].data.as_deref(), Some("the fleet CA"));
     let printed = format!("{:?} {}", a.spec, serde_json::to_string(&a.spec).unwrap());
     assert!(!printed.contains(&a.token));
     let body = rig
@@ -55,7 +52,7 @@ async fn a_pool_with_runners_starts_the_runner_and_keeps_the_token_out_of_sight(
 }
 
 #[tokio::test]
-async fn a_token_opens_its_own_attempt_only_and_only_while_it_runs() {
+async fn a_token_opens_its_own_trip_only_and_only_while_it_runs() {
     let rig = rig().await;
     let a = rig.start(request("a", &[])).await;
     let b = rig.start(request("b", &[])).await;
@@ -82,7 +79,7 @@ async fn a_token_opens_its_own_attempt_only_and_only_while_it_runs() {
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        get(format!("{}/v1/jobs", rig.url), a.token.clone()).await,
+        get(format!("{}/v1/passengers", rig.url), a.token.clone()).await,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(rig.report(&a, &a.exited(&rig, 0)).await, StatusCode::OK);
@@ -116,7 +113,7 @@ async fn a_reader_resumes_by_cursor_and_the_output_outlives_the_service() {
     report.last_log_seq = 3;
     assert_eq!(rig.report(&a, &report).await, StatusCode::OK);
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
     assert!(rig.backend.spec(&a.name).is_none(), "service removed");
     let (text, _, eof, truncated) = page(&rig, &a, cursor, 1024).await;
     assert_eq!((text.as_str(), eof, truncated), ("three\n", true, false));
@@ -124,7 +121,7 @@ async fn a_reader_resumes_by_cursor_and_the_output_outlives_the_service() {
 
 #[tokio::test]
 async fn output_that_never_arrived_or_did_not_fit_is_marked_as_cut() {
-    let rig = rig_with(|config, _| config.limits.max_log_per_job = "1KiB".into()).await;
+    let rig = rig_with(|config, _| config.limits.max_log_per_passenger = "1KiB".into()).await;
     let flood = rig.start(request("flood", &[])).await;
     let chunks: Vec<_> = (1..=40).map(|n| chunk(n, &"x".repeat(100))).collect();
     assert_eq!(rig.logs(&flood, &chunks).await, StatusCode::OK);
@@ -167,9 +164,9 @@ async fn the_command_exit_code_is_kept_and_memory_kills_are_graded() {
         other.command_exit_code = Some(0);
         assert_eq!(rig.report(&a, &other).await, StatusCode::CONFLICT);
         rig.finish(&a, code).await;
-        let status = rig.status(a.job);
-        assert_eq!(status.state, JobState::Failed, "{key}");
-        let outcome = status.attempt.outcome.unwrap();
+        let status = rig.status(a.passenger);
+        assert_eq!(status.state, PassengerState::Failed, "{key}");
+        let outcome = status.trip.outcome.unwrap();
         assert_eq!(outcome.command_exit_code, Some(code), "{key}");
         assert_eq!((outcome.oom, outcome.error_code), (oom, error), "{key}");
     }
@@ -187,9 +184,9 @@ async fn a_container_that_ends_without_a_report_never_succeeded() {
         rig.backend
             .push_log(&a.name, "depot-runner: manifest: refused\n");
         rig.finish(&a, code).await;
-        let status = rig.status(a.job);
-        assert_eq!(status.state, JobState::OutcomeUnknown, "{key}");
-        let outcome = status.attempt.outcome.unwrap();
+        let status = rig.status(a.passenger);
+        assert_eq!(status.state, PassengerState::OutcomeUnknown, "{key}");
+        let outcome = status.trip.outcome.unwrap();
         assert_eq!(outcome.error_code, Some(ErrorCode::RunnerReportMissing));
         assert_eq!((outcome.command_exit_code, outcome.oom), (None, oom));
         let (text, ..) = page(&rig, &a, 0, 1024).await;
@@ -204,22 +201,22 @@ async fn the_report_and_the_engine_are_reconciled() {
     let a = rig.start(request("disagree", &[])).await;
     rig.report(&a, &a.exited(&rig, 0)).await;
     rig.finish(&a, 1).await;
-    assert_eq!(rig.state(a.job), JobState::InfrastructureFailed);
+    assert_eq!(rig.state(a.passenger), PassengerState::InfrastructureFailed);
 
-    // The worker is lost after the report: the result is known.
+    // The bus is lost after the report: the result is known.
     let b = rig.start(request("lost-after", &[])).await;
     rig.report(&b, &b.exited(&rig, 7)).await;
     rig.backend.set_task(&b.name, TaskState::Orphaned, None);
     rig.tick().await;
-    assert_eq!(rig.state(b.job), JobState::Failed);
-    let outcome = rig.status(b.job).attempt.outcome.unwrap();
+    assert_eq!(rig.state(b.passenger), PassengerState::Failed);
+    let outcome = rig.status(b.passenger).trip.outcome.unwrap();
     assert_eq!(outcome.command_exit_code, Some(7));
 
     // Lost before any report: unknown, never guessed.
     let c = rig.start(request("lost-before", &[])).await;
     rig.backend.set_task(&c.name, TaskState::Orphaned, None);
     rig.tick().await;
-    assert_eq!(rig.state(c.job), JobState::OutcomeUnknown);
+    assert_eq!(rig.state(c.passenger), PassengerState::OutcomeUnknown);
 
     // Stopped from outside depot, which is not a cancel anybody asked for.
     let d = rig.start(request("stopped", &[])).await;
@@ -228,14 +225,14 @@ async fn the_report_and_the_engine_are_reconciled() {
     report.command_exit_code = None;
     rig.report(&d, &report).await;
     rig.finish(&d, 203).await;
-    assert_eq!(rig.state(d.job), JobState::InfrastructureFailed);
+    assert_eq!(rig.state(d.passenger), PassengerState::InfrastructureFailed);
 
     // The command ended before the cancel could stop it: it keeps its result.
     let e = rig.start(request("beat-the-cancel", &[])).await;
     rig.report(&e, &e.exited(&rig, 0)).await;
-    rig.coordinator.cancel(&operator(), e.job).unwrap();
+    rig.coordinator.cancel(&operator(), e.passenger).unwrap();
     rig.finish(&e, 0).await;
-    assert_eq!(rig.state(e.job), JobState::Succeeded);
+    assert_eq!(rig.state(e.passenger), PassengerState::Succeeded);
 
     // A runner that timed its command out says so itself.
     let f = rig.start(request("slow", &[])).await;
@@ -245,33 +242,30 @@ async fn the_report_and_the_engine_are_reconciled() {
     report.signal = Some(15);
     rig.report(&f, &report).await;
     rig.finish(&f, 204).await;
-    let status = rig.status(f.job);
-    assert_eq!(status.state, JobState::TimedOut);
-    assert_eq!(
-        status.attempt.outcome.unwrap().outcome,
-        OutcomeKind::TimedOut
-    );
+    let status = rig.status(f.passenger);
+    assert_eq!(status.state, PassengerState::TimedOut);
+    assert_eq!(status.trip.outcome.unwrap().outcome, OutcomeKind::TimedOut);
 }
 
 #[tokio::test]
 async fn a_cancel_keeps_the_output_it_cut_short() {
     // Without runners the engine's copy goes with the service, so it is read first.
-    let rig = rig_with(|config, _| config.server.worker_url = None).await;
-    let job = rig
+    let rig = rig_with(|config, _| config.server.bus_url = None).await;
+    let passenger = rig
         .coordinator
         .submit(&operator(), &request("a", &[]))
         .unwrap()
-        .job_id;
+        .ticket_id;
     rig.tick().await;
     rig.tick().await;
-    let name = busfactory_depot_core::backend::service_name("local", job, 1);
+    let name = busfactory_depot_core::backend::service_name("local", passenger, 1);
     rig.backend.push_log(&name, "halfway\n");
-    rig.coordinator.cancel(&operator(), job).unwrap();
+    rig.coordinator.cancel(&operator(), passenger).unwrap();
     rig.tick().await;
-    assert_eq!(rig.state(job), JobState::Cancelled);
+    assert_eq!(rig.state(passenger), PassengerState::Cancelled);
     let page = rig
         .coordinator
-        .logs(&operator(), job, 0, 1024)
+        .logs(&operator(), passenger, 0, 1024)
         .await
         .unwrap();
     assert_eq!(page.chunks[0].data, "halfway\n");

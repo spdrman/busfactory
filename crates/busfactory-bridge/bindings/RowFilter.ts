@@ -6,9 +6,9 @@ import type { Visibility } from "./Visibility";
  */
 export type RowFilter = { 
 /**
- * With `agent_id`, one agent's events.
+ * With `driver_id`, one driver's events.
  */
-attempt_id: string | null, agent_id: string | null, tool_use_id: string | null, 
+attempt_id: string | null, driver_id: string | null, tool_use_id: string | null, 
 /**
  * The trace's `EventKind` wire name.
  */

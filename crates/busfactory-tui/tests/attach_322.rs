@@ -1,4 +1,4 @@
-//! #322 (Phase 1 spike): an open agent session attached to this busfactory session. The attachment
+//! #322 (Phase 1 spike): an open driver session attached to this busfactory session. The attachment
 //! and the first `session_present` are accepted at the keyboard (a typed `/attach accept <code>`,
 //! which a client cannot send), a step goes out through a pull and comes back as a result, the
 //! presented panel is inert and badged, and nothing here opens a screen with live keys.
@@ -11,7 +11,7 @@ use busfactory_core::attach::{Attachments, Reported};
 use busfactory_core::remote::{Ask, Remote};
 use busfactory_core::state::value::{as_str, get};
 use busfactory_graph::Graph;
-use busfactory_testkit::tui::run_id;
+use busfactory_testkit::tui::shift_id;
 use busfactory_tui::input::Context;
 use busfactory_tui::{remote, Theme};
 use common::*;
@@ -62,7 +62,7 @@ fn type_line(r: &mut Rig, line: &str) -> Result<String, String> {
         &mut r.app,
         &mut r.ui,
         Instant::now(),
-        &mut |app, m| app.step(m),
+        &mut |app, m| app.stop(m),
     )
     .expect("an /attach line is the keyboard's");
     r.settle();
@@ -92,7 +92,7 @@ fn log_text(r: &Rig) -> String {
         .join("\n")
 }
 
-/// The code the screen shows (the last `code XXXX` of the log): the agent is never given it.
+/// The code the screen shows (the last `code XXXX` of the log): the driver is never given it.
 fn screen_code(r: &Rig) -> String {
     let log = log_text(r);
     let at = log.rfind("code ").expect("a code on screen") + 5;
@@ -104,7 +104,7 @@ fn attached(r: &mut Rig) {
     let out = call(r, attach_ask()).unwrap();
     assert!(
         out.get("code").is_none(),
-        "the agent is not given the code: {out}"
+        "the driver is not given the code: {out}"
     );
     let code = screen_code(r);
     type_line(r, &format!("/attach accept {code}")).unwrap();
@@ -115,8 +115,8 @@ fn present_ask(title: &str) -> Ask {
         claim: None,
         flow: None,
         title: title.into(),
-        message: "three steps".into(),
-        columns: vec!["step".into()],
+        message: "three stops".into(),
+        columns: vec!["stop".into()],
         rows: vec![vec!["one".into()]],
     }
 }
@@ -138,7 +138,7 @@ fn an_attach_request_shows_a_code_and_only_the_keyboard_can_accept_it() {
     let out = call(&mut r, attach_ask()).unwrap();
     assert!(
         out.get("code").is_none(),
-        "the agent is not given the code: {out}"
+        "the driver is not given the code: {out}"
     );
     let code = screen_code(&r);
     let log = log_text(&r);
@@ -170,20 +170,20 @@ fn an_attach_request_shows_a_code_and_only_the_keyboard_can_accept_it() {
 }
 
 #[test]
-fn a_step_goes_out_and_the_result_comes_back_tagged_in_the_log() {
+fn a_stop_goes_out_and_the_result_comes_back_tagged_in_the_log() {
     let mut r = rig(true, false);
     attached(&mut r);
-    let said = type_line(&mut r, "/attach step review the diff in ~/work/app").unwrap();
+    let said = type_line(&mut r, "/attach stop review the diff in ~/work/app").unwrap();
     assert!(said.contains("st-"), "{said}");
-    let step = call(&mut r, Ask::NextStep).unwrap();
-    let token = step["step"]["token"].as_str().unwrap().to_owned();
-    assert!(step["step"]["prompt"]
+    let stop = call(&mut r, Ask::NextStop).unwrap();
+    let token = stop["stop"]["token"].as_str().unwrap().to_owned();
+    assert!(stop["stop"]["prompt"]
         .as_str()
         .unwrap()
         .contains("review the diff"));
     let done = call(
         &mut r,
-        Ask::StepResult {
+        Ask::StopResult {
             token: token.clone(),
             status: "done".into(),
             summary: "two findings".into(),
@@ -206,7 +206,7 @@ fn a_step_goes_out_and_the_result_comes_back_tagged_in_the_log() {
     // A second use of the token is refused and the refusal is on screen.
     assert!(call(
         &mut r,
-        Ask::StepResult {
+        Ask::StopResult {
             token,
             status: "done".into(),
             summary: "again".into(),
@@ -217,11 +217,11 @@ fn a_step_goes_out_and_the_result_comes_back_tagged_in_the_log() {
 }
 
 #[test]
-fn a_step_in_flight_stops_the_attached_client_from_prompting_the_lead() {
+fn a_stop_in_flight_stops_the_attached_client_from_prompting_the_lead() {
     let mut r = rig(true, false);
     attached(&mut r);
-    type_line(&mut r, "/attach step review").unwrap();
-    call(&mut r, Ask::NextStep).unwrap();
+    type_line(&mut r, "/attach stop review").unwrap();
+    call(&mut r, Ask::NextStop).unwrap();
     let before = r.app.store.log_rows(200).len();
     for ask in [
         Ask::Send {
@@ -232,7 +232,7 @@ fn a_step_in_flight_stops_the_attached_client_from_prompting_the_lead() {
         },
     ] {
         let why = call(&mut r, ask).unwrap_err();
-        assert!(why.contains("would loop (step st-"), "{why}");
+        assert!(why.contains("would loop (stop st-"), "{why}");
     }
     assert!(
         r.app.store.log_rows(200).len() > before,
@@ -247,21 +247,21 @@ fn a_step_in_flight_stops_the_attached_client_from_prompting_the_lead() {
 fn as_str_runs(r: &Rig) -> Vec<String> {
     // The rig's session has one lead run (seq 1); a client line would have added another.
     use busfactory_core::state::value::as_list;
-    use busfactory_core::state::RUNS_ORDER;
-    as_list(r.app.graph.read_key(RUNS_ORDER).unwrap())
+    use busfactory_core::state::SHIFTS_ORDER;
+    as_list(r.app.graph.read_key(SHIFTS_ORDER).unwrap())
         .iter()
         .filter_map(as_str)
-        .filter(|id| *id != run_id(1).to_string())
+        .filter(|id| *id != shift_id(1).to_string())
         .map(str::to_owned)
         .collect()
 }
 
 #[test]
-fn a_session_that_disconnects_mid_step_makes_the_step_unavailable() {
+fn a_session_that_disconnects_mid_stop_makes_the_stop_unavailable() {
     let mut r = rig(true, false);
     attached(&mut r);
-    type_line(&mut r, "/attach step review").unwrap();
-    call(&mut r, Ask::NextStep).unwrap();
+    type_line(&mut r, "/attach stop review").unwrap();
+    call(&mut r, Ask::NextStop).unwrap();
     deliver(
         &mut r,
         Remote::Disconnected {
@@ -277,17 +277,17 @@ fn a_session_that_disconnects_mid_step_makes_the_step_unavailable() {
 }
 
 #[test]
-fn a_step_can_be_cancelled_from_the_keyboard_and_a_late_result_is_refused() {
+fn a_stop_can_be_cancelled_from_the_keyboard_and_a_late_result_is_refused() {
     let mut r = rig(true, false);
     attached(&mut r);
-    type_line(&mut r, "/attach step review").unwrap();
-    let step = call(&mut r, Ask::NextStep).unwrap();
-    let token = step["step"]["token"].as_str().unwrap().to_owned();
+    type_line(&mut r, "/attach stop review").unwrap();
+    let stop = call(&mut r, Ask::NextStop).unwrap();
+    let token = stop["stop"]["token"].as_str().unwrap().to_owned();
     let said = type_line(&mut r, "/attach cancel").unwrap();
     assert!(said.contains("interrupt queued"), "{said}");
     let why = call(
         &mut r,
-        Ask::StepResult {
+        Ask::StopResult {
             token,
             status: "done".into(),
             summary: "late".into(),
@@ -307,7 +307,7 @@ fn the_first_present_waits_for_the_keyboard_then_shows_an_inert_badged_panel() {
     assert_eq!(out["status"], "pending");
     assert!(
         out.get("code").is_none(),
-        "the agent is not given the code: {out}"
+        "the driver is not given the code: {out}"
     );
     assert!(
         !r.text().contains("the plan"),
@@ -318,7 +318,7 @@ fn the_first_present_waits_for_the_keyboard_then_shows_an_inert_badged_panel() {
     let screen = r.text();
     assert!(
         screen.contains("the plan")
-            && screen.contains("three steps")
+            && screen.contains("three stops")
             && screen.contains("mcp editor"),
         "{screen}"
     );
@@ -340,7 +340,7 @@ fn the_first_present_waits_for_the_keyboard_then_shows_an_inert_badged_panel() {
         &mut ctrl_c,
         false,
         Instant::now(),
-        &mut |app, m| app.step(m),
+        &mut |app, m| app.stop(m),
     )
     .unwrap();
     r.settle();
@@ -370,7 +370,7 @@ fn a_typed_attach_line_never_reaches_the_lead_and_a_bad_one_says_why() {
     let mut r = rig(true, false);
     let before = as_str_runs(&r);
     assert!(type_line(&mut r, "/attach accept").is_err());
-    assert!(type_line(&mut r, "/attach step go")
+    assert!(type_line(&mut r, "/attach stop go")
         .unwrap_err()
         .contains("no attached session"));
     assert!(type_line(&mut r, "/attach bogus").is_err());
@@ -381,7 +381,7 @@ fn a_typed_attach_line_never_reaches_the_lead_and_a_bad_one_says_why() {
             &mut r.app,
             &mut r.ui,
             Instant::now(),
-            &mut |app, m| app.step(m)
+            &mut |app, m| app.stop(m)
         )
         .is_none(),
         "other lines take the prompt's path"
@@ -393,12 +393,12 @@ fn a_typed_attach_line_never_reaches_the_lead_and_a_bad_one_says_why() {
 fn a_result_with_escape_and_bidi_characters_is_clean_in_the_stored_log() {
     let mut r = rig(true, false);
     attached(&mut r);
-    type_line(&mut r, "/attach step go").unwrap();
-    let step = call(&mut r, Ask::NextStep).unwrap();
-    let token = step["step"]["token"].as_str().unwrap().to_owned();
+    type_line(&mut r, "/attach stop go").unwrap();
+    let stop = call(&mut r, Ask::NextStop).unwrap();
+    let token = stop["stop"]["token"].as_str().unwrap().to_owned();
     call(
         &mut r,
-        Ask::StepResult {
+        Ask::StopResult {
             token,
             status: "done".into(),
             summary: "ok\x1b[2J\u{202e}evil\x07".into(),
@@ -434,18 +434,18 @@ fn the_transcript_a_client_reads_does_not_carry_the_acceptance_code() {
     );
 }
 
-// #346: step_ack, tool-call correlation and the interrupt through the screen's loop.
+// #346: stop_ack, tool-call correlation and the interrupt through the screen's loop.
 
 #[test]
 fn a_keyboard_cancel_after_the_pull_reaches_the_session_on_its_next_report() {
     let mut r = rig(true, false);
     attached(&mut r);
-    type_line(&mut r, "/attach step review").unwrap();
-    let step = call(&mut r, Ask::NextStep).unwrap();
-    let token = step["step"]["token"].as_str().unwrap().to_owned();
+    type_line(&mut r, "/attach stop review").unwrap();
+    let stop = call(&mut r, Ask::NextStop).unwrap();
+    let token = stop["stop"]["token"].as_str().unwrap().to_owned();
     let ack = call(
         &mut r,
-        Ask::StepAck {
+        Ask::StopAck {
             token: token.clone(),
             usage: Default::default(),
         },
@@ -454,7 +454,7 @@ fn a_keyboard_cancel_after_the_pull_reaches_the_session_on_its_next_report() {
     assert_eq!(ack["state"], "started");
     call(
         &mut r,
-        Ask::StepToolCall {
+        Ask::StopToolCall {
             token: token.clone(),
             name: "Read".into(),
         },
@@ -463,7 +463,7 @@ fn a_keyboard_cancel_after_the_pull_reaches_the_session_on_its_next_report() {
     type_line(&mut r, "/attach cancel").unwrap();
     let seen = call(
         &mut r,
-        Ask::StepToolCall {
+        Ask::StopToolCall {
             token: token.clone(),
             name: "Edit".into(),
         },
@@ -472,7 +472,7 @@ fn a_keyboard_cancel_after_the_pull_reaches_the_session_on_its_next_report() {
     assert_eq!(seen["interrupt"], true, "{seen}");
     let late = call(
         &mut r,
-        Ask::StepResult {
+        Ask::StopResult {
             token,
             status: "done".into(),
             summary: "late".into(),
@@ -489,7 +489,7 @@ fn a_client_that_does_not_hold_the_attachment_cannot_ack_or_report() {
     connect(&mut r);
     let why = call(
         &mut r,
-        Ask::StepAck {
+        Ask::StopAck {
             token: "st-1".into(),
             usage: Default::default(),
         },
@@ -498,7 +498,7 @@ fn a_client_that_does_not_hold_the_attachment_cannot_ack_or_report() {
     assert!(why.contains("not attached"), "{why}");
     let why = call(
         &mut r,
-        Ask::StepToolCall {
+        Ask::StopToolCall {
             token: "st-1".into(),
             name: "Read".into(),
         },
@@ -511,12 +511,12 @@ fn a_client_that_does_not_hold_the_attachment_cannot_ack_or_report() {
 fn usage_sent_with_the_ack_survives_a_result_that_sends_none() {
     let mut r = rig(true, false);
     attached(&mut r);
-    type_line(&mut r, "/attach step review the diff in ~/work/app").unwrap();
-    let step = call(&mut r, Ask::NextStep).unwrap();
-    let token = step["step"]["token"].as_str().unwrap().to_owned();
+    type_line(&mut r, "/attach stop review the diff in ~/work/app").unwrap();
+    let stop = call(&mut r, Ask::NextStop).unwrap();
+    let token = stop["stop"]["token"].as_str().unwrap().to_owned();
     call(
         &mut r,
-        Ask::StepAck {
+        Ask::StopAck {
             token: token.clone(),
             usage: Reported {
                 input_tokens: Some(900),
@@ -528,7 +528,7 @@ fn usage_sent_with_the_ack_survives_a_result_that_sends_none() {
     .unwrap();
     let done = call(
         &mut r,
-        Ask::StepResult {
+        Ask::StopResult {
             token,
             status: "done".into(),
             summary: "ok".into(),

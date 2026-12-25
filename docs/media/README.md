@@ -2,7 +2,7 @@
 
 `busfactory-ui.gif` is about ten seconds of the dashboard. It is made, not captured by hand.
 
-* `demo/script.ron` is a script for the fake provider: a lead plans, the advisor and router speak, three workers report.
+* `demo/script.ron` is a script for the fake provider: a lead plans, the instructor and navigator speak, three drivers report.
 * `tools/record-demo.sh msgs` runs it with the real engine (`busfactory run --record`, throwaway `$HOME`, no network, no keychain) and keeps the message stream as `demo/msgs.jsonl`.
 * `busfactory demo` (hidden subcommand) plays that stream into the real dashboard on a virtual clock: 30 Hz ticks, a typed prompt, text a few characters per tick, two mouse gestures. It is 98x40, the `recording` theme, one frame every 100 ms. It reads no config, clock, tty size or network, so two plays are identical (`crates/busfactory/tests/demo.rs`).
 * `tools/demo-cast.py` runs `busfactory demo` in a pseudo-terminal and writes an asciicast. The demo ends each frame with a private `ESC ] 7777 ; <ms> BEL`, which the script turns into the frame's time, so the cast follows the virtual clock.

@@ -1,4 +1,4 @@
-//! What a client asks for. [`JobRequest::check`] holds every rule that needs no configuration;
+//! What a client asks for. [`PassengerRequest::check`] holds every rule that needs no configuration;
 //! [`crate::config::DepotConfig::admit`] adds the operator's caps and image aliases.
 
 use std::collections::BTreeMap;
@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{DepotError, ErrorCode};
 use crate::resources::ResourceRequest;
-use crate::worker::{Arch, Platform};
+use crate::bus::{Arch, Platform};
 
 pub const MAX_ARGV_BYTES: usize = 64 * 1024;
-pub const MAX_ARTIFACT_PATTERNS: usize = 64;
+pub const MAX_PARCEL_PATTERNS: usize = 64;
 pub const MAX_ENV_VARS: usize = 64;
-pub const MAX_EXTRA_SNAPSHOTS: usize = 8;
+pub const MAX_EXTRA_LUGGAGE: usize = 8;
 pub const MAX_REQUIRES: usize = 16;
 pub const MAX_GPUS: u32 = 8;
 pub const DEFAULT_PIDS_LIMIT: u32 = 1024;
@@ -62,22 +62,22 @@ impl std::str::FromStr for Priority {
     }
 }
 
-/// Files to bring back, as a glob relative to the job's working directory.
+/// Files to bring back, as a glob relative to the passenger's working directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ArtifactPattern {
+pub struct ParcelPattern {
     pub glob: String,
-    /// A job whose required pattern matches nothing has not succeeded.
+    /// A passenger whose required pattern matches nothing has not succeeded.
     #[serde(default)]
     pub required: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct JobRequest {
+pub struct PassengerRequest {
     /// Executed directly, never through a shell. Ask for one with `["sh", "-lc", "..."]`.
     pub argv: Vec<String>,
-    /// Relative to the snapshot root.
+    /// Relative to the luggage root.
     #[serde(default = "dot")]
     pub cwd: String,
     /// An operator-approved image alias, never an image reference.
@@ -87,7 +87,7 @@ pub struct JobRequest {
     pub reserve_memory_bytes: Option<u64>,
     #[serde(default)]
     pub platform: Platform,
-    /// How long the job may wait before it starts. `None` takes the pool's default.
+    /// How long the passenger may wait before it starts. `None` takes the fleet's default.
     #[serde(default)]
     pub queue_timeout_seconds: Option<u64>,
     /// How long the command may run.
@@ -97,21 +97,21 @@ pub struct JobRequest {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     #[serde(default)]
-    pub artifacts: Vec<ArtifactPattern>,
+    pub parcels: Vec<ParcelPattern>,
     /// Scoped to the authenticated principal. The same key with different content is a conflict.
     pub idempotency_key: String,
-    /// Digest of a staged [`crate::snapshot::LuggageManifest`]; `None` runs on the image alone.
+    /// Digest of a staged [`crate::luggage::LuggageManifest`]; `None` runs on the image alone.
     #[serde(default)]
-    pub snapshot: Option<String>,
+    pub luggage: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub extra_snapshots: BTreeMap<String, String>,
+    pub extra_luggage: BTreeMap<String, String>,
     #[serde(default)]
     pub profile: Option<String>,
     /// Labels for filtering only; they grant nothing.
     #[serde(default)]
     pub project: Option<String>,
     #[serde(default)]
-    pub agent: Option<String>,
+    pub driver: Option<String>,
     #[serde(default, skip_serializing_if = "Priority::is_normal")]
     pub priority: Priority,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,8 +232,8 @@ pub fn is_env_name(name: &str) -> bool {
         && !name.starts_with("DEPOT_")
 }
 
-impl JobRequest {
-    pub fn reservation(&self) -> ResourceRequest {
+impl PassengerRequest {
+    pub fn seat_reservation(&self) -> ResourceRequest {
         ResourceRequest {
             nano_cpus: self.resources.nano_cpus,
             memory_bytes: self
@@ -297,13 +297,13 @@ impl JobRequest {
         self.alternatives.iter().map(|a| a.platform.arch).collect()
     }
 
-    pub fn arms(&self) -> Vec<JobRequest> {
+    pub fn arms(&self) -> Vec<PassengerRequest> {
         if self.alternatives.is_empty() {
             return vec![self.clone()];
         }
         self.alternatives
             .iter()
-            .map(|alt| JobRequest {
+            .map(|alt| PassengerRequest {
                 image: alt.image.clone(),
                 platform: alt.platform,
                 alternatives: Vec::new(),
@@ -354,7 +354,7 @@ impl JobRequest {
                 || !chosen
                 || self.alternatives.iter().any(|a| !is_name(&a.image))
             {
-                return invalid("alternatives need two or more image aliases of different architectures, one of them the job's own image and platform".into());
+                return invalid("alternatives need two or more image aliases of different architectures, one of them the passenger's own image and platform".into());
             }
         }
         self.resources.check()?;
@@ -391,12 +391,12 @@ impl JobRequest {
                 "required label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
             ));
         }
-        if self.artifacts.len() > MAX_ARTIFACT_PATTERNS {
-            return invalid(format!("at most {MAX_ARTIFACT_PATTERNS} artifact patterns"));
+        if self.parcels.len() > MAX_PARCEL_PATTERNS {
+            return invalid(format!("at most {MAX_PARCEL_PATTERNS} parcel patterns"));
         }
-        if let Some(a) = self.artifacts.iter().find(|a| !is_safe_relative(&a.glob)) {
+        if let Some(a) = self.parcels.iter().find(|a| !is_safe_relative(&a.glob)) {
             return invalid(format!(
-                "artifact pattern {:?} must be relative and without `..`",
+                "parcel pattern {:?} must be relative and without `..`",
                 a.glob
             ));
         }
@@ -406,26 +406,26 @@ impl JobRequest {
                 "the idempotency key is 1 to 128 printable ASCII characters without spaces".into(),
             );
         }
-        if self.extra_snapshots.len() > MAX_EXTRA_SNAPSHOTS {
-            return invalid(format!("at most {MAX_EXTRA_SNAPSHOTS} extra snapshots"));
+        if self.extra_luggage.len() > MAX_EXTRA_LUGGAGE {
+            return invalid(format!("at most {MAX_EXTRA_LUGGAGE} extra luggage"));
         }
-        for (name, digest) in &self.extra_snapshots {
+        for (name, digest) in &self.extra_luggage {
             if !is_env_name(name) || self.env.contains_key(name) {
                 return invalid(format!(
-                    "extra snapshot {name:?} must be a variable name that the job env does not set (letters, digits and `_`; `DEPOT_` is reserved)"
+                    "extra luggage {name:?} must be a variable name that the passenger env does not set (letters, digits and `_`; `DEPOT_` is reserved)"
                 ));
             }
-            if !crate::snapshot::is_digest(digest) {
+            if !crate::luggage::is_digest(digest) {
                 return Err(DepotError::new(
-                    ErrorCode::SnapshotInvalid,
+                    ErrorCode::LuggageInvalid,
                     format!("{digest:?} is not a sha256 digest"),
                 ));
             }
         }
-        if let Some(d) = &self.snapshot {
-            if !crate::snapshot::is_digest(d) {
+        if let Some(d) = &self.luggage {
+            if !crate::luggage::is_digest(d) {
                 return Err(DepotError::new(
-                    ErrorCode::SnapshotInvalid,
+                    ErrorCode::LuggageInvalid,
                     format!("{d:?} is not a sha256 digest"),
                 ));
             }

@@ -16,15 +16,15 @@ use uuid::Uuid;
 pub const ATTEMPT: Uuid = Uuid::from_u128(317);
 
 pub fn name(i: usize) -> String {
-    format!("agent-{i:04}")
+    format!("driver-{i:04}")
 }
 
-/// A run being written: `start` gives a lead and `agents - 1` subagents, `call` one tool call.
+/// A run being written: `start` gives a lead and `drivers - 1` subagents, `call` one tool call.
 pub struct Writer {
     ids: EventIds,
     n: u64,
     calls: usize,
-    agents: usize,
+    drivers: usize,
     pub path: PathBuf,
 }
 
@@ -32,7 +32,7 @@ impl Writer {
     fn line(&mut self, kind: EventKind, f: impl FnOnce(&mut TraceEvent)) -> String {
         self.n += 1;
         let attempt = AttemptRef {
-            workflow_run_id: Uuid::from_u128(316),
+            journey_id: Uuid::from_u128(316),
             attempt_id: ATTEMPT,
             parent_attempt_id: None,
             provider_extension: "claude-code".into(),
@@ -58,9 +58,9 @@ impl Writer {
         for _ in 0..calls {
             let k = self.calls;
             self.calls += 1;
-            let (who, id) = (name(k * 7 % self.agents), format!("tool-{k:06}"));
+            let (who, id) = (name(k * 7 % self.drivers), format!("tool-{k:06}"));
             text += &self.line(EventKind::ToolStarted, |e| {
-                e.agent_id = Some(who.clone());
+                e.driver_id = Some(who.clone());
                 e.native.tool_use_id = Some(id.clone());
                 e.data = json!({ "tool": (["Read", "Grep", "Edit", "Bash"][k % 4]) });
             });
@@ -70,39 +70,39 @@ impl Writer {
                 EventKind::ToolCompleted
             };
             text += &self.line(kind, |e| {
-                e.agent_id = Some(who);
+                e.driver_id = Some(who);
                 e.native.tool_use_id = Some(id);
             });
         }
         text
     }
 
-    pub fn start(root: &Path, run: &str, agents: usize, calls: usize) -> Self {
+    pub fn start(root: &Path, run: &str, drivers: usize, calls: usize) -> Self {
         let dir = root.join(run);
         fs::create_dir_all(&dir).unwrap();
         let mut w = Writer {
             ids: EventIds::default(),
             n: 0,
             calls: 0,
-            agents,
+            drivers,
             path: dir.join("events.jsonl"),
         };
         let mut text = w.line(EventKind::AttemptStarted, |_| {});
-        text += &w.line(EventKind::AgentStarted, |e| {
-            e.agent_id = Some(name(0));
+        text += &w.line(EventKind::DriverStarted, |e| {
+            e.driver_id = Some(name(0));
             e.data = json!({ "role": "lead" });
         });
-        for i in 1..agents {
+        for i in 1..drivers {
             let (parent, deleg) = (name((i - 1) / 4), format!("deleg-{i:04}"));
             text += &w.line(EventKind::TaskDelegated, |e| {
-                e.agent_id = Some(parent.clone());
+                e.driver_id = Some(parent.clone());
                 e.native.tool_use_id = Some(deleg.clone());
             });
-            text += &w.line(EventKind::AgentStarted, |e| {
-                e.agent_id = Some(name(i));
-                e.parent_agent_id = Some(parent);
+            text += &w.line(EventKind::DriverStarted, |e| {
+                e.driver_id = Some(name(i));
+                e.parent_driver_id = Some(parent);
                 e.parent_tool_use_id = Some(deleg);
-                e.data = json!({ "role": format!("worker-{}", i % 8) });
+                e.data = json!({ "role": format!("driver-{}", i % 8) });
             });
         }
         text += &w.calls_text(calls);
@@ -150,10 +150,10 @@ pub fn rows(run: &str, filter: RowFilter) -> Command {
     }
 }
 
-pub fn of_agent(i: usize) -> RowFilter {
+pub fn of_driver(i: usize) -> RowFilter {
     RowFilter {
         attempt_id: Some(ATTEMPT.to_string()),
-        agent_id: Some(name(i)),
+        driver_id: Some(name(i)),
         ..RowFilter::default()
     }
 }
@@ -168,10 +168,10 @@ pub fn spans(run: &str) -> Command {
     }
 }
 
-pub fn metrics(run: &str, agent: Option<usize>) -> Command {
+pub fn metrics(run: &str, driver: Option<usize>) -> Command {
     Command::Metrics {
         run: run.into(),
         attempt_id: ATTEMPT.to_string(),
-        agent_id: agent.map(name),
+        driver_id: driver.map(name),
     }
 }

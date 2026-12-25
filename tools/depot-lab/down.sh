@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
-for c in "$NODE_B" "$NODE_A" "$REG"; do
+for c in "$BUS_B" "$BUS_A" "$REG"; do
   dk container inspect "$c" >/dev/null 2>&1 || continue
   dk unpause "$c" >/dev/null 2>&1 || true
   dk rm -f -v "$c" >/dev/null && say "removed $c"
 done
-for n in "$NODE_A" "$NODE_B"; do
+for n in "$BUS_A" "$BUS_B"; do
   if dk container inspect "$n-hold" >/dev/null 2>&1; then dk rm -f "$n-hold" >/dev/null && say "removed $n-hold"; fi
   if dk volume inspect "$n-data" >/dev/null 2>&1; then dk volume rm "$n-data" >/dev/null && say "removed volume $n-data"; fi
 done

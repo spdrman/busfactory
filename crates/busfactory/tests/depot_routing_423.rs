@@ -1,4 +1,4 @@
-//! #423: the binary wires `[tools] depot_route` into the agents' `bash` tool, and with no pool to
+//! #423: the binary wires `[tools] depot_switchboard` into the drivers' `bash` tool, and with no fleet to
 //! reach the command fails instead of running here.
 
 #![cfg(unix)]
@@ -11,13 +11,13 @@ use busfactory_testkit::xdg_temp;
 use common::{command, stderr};
 
 #[test]
-fn a_routed_command_with_no_pool_never_runs_locally() {
+fn a_routed_command_with_no_fleet_never_runs_locally() {
     let home = xdg_temp();
     let config = home.path().join(".config/busfactory");
     fs::create_dir_all(&config).unwrap();
     fs::write(
         config.join("config.toml"),
-        "[[tools.depot_route]]\nmatch = \"touch *\"\nprofile = \"unit-test\"\n",
+        "[[tools.depot_switchboard]]\nmatch = \"touch *\"\nprofile = \"unit-test\"\n",
     )
     .unwrap();
     let script = home.path().join("bash.ron");
@@ -26,22 +26,22 @@ fn a_routed_command_with_no_pool_never_runs_locally() {
         r#"[ToolCall(name: "bash", input: {"command": "touch built > routed.log 2>&1"}), Stop(ToolUse), Text("done")]"#,
     )
     .unwrap();
-    // Nothing listens on port 1, so the test never reaches a pool the machine happens to run.
-    let pool = home.path().join("depot.toml");
+    // Nothing listens on port 1, so the test never reaches a fleet the machine happens to run.
+    let fleet = home.path().join("depot.toml");
     let token = home.path().join("token");
     fs::write(&token, "not-a-real-token-0000\n").unwrap();
     fs::write(
-        &pool,
+        &fleet,
         format!("[client]\nurl = \"http://127.0.0.1:1\"\ntoken_file = {token:?}\n"),
     )
     .unwrap();
     let out = command(home.path())
         .env("BUSFACTORY_I_KNOW", "1")
-        .env("DEPOT_CONFIG", &pool)
+        .env("DEPOT_CONFIG", &fleet)
         .args([
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "general",
             "--permission-mode",
             "bypass",

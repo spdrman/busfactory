@@ -61,9 +61,9 @@ export async function loadEdge(invoke: Invoke, run: string, attemptId: string, c
   return { edge: reply.edge, total: reply.total_sources };
 }
 
-export async function loadAgentTools(invoke: Invoke, run: string, attemptId: string, agentId: string, offset: number): Promise<{ tools: ToolCallDto[]; total: number }> {
-  const reply = await call(invoke, { cmd: "agent_tools", run, attempt_id: attemptId, agent_id: agentId, offset, limit: null });
-  if (reply.kind !== "agent_tools") throw new Error(`unexpected reply ${reply.kind}`);
+export async function loadDriverTools(invoke: Invoke, run: string, attemptId: string, driverId: string, offset: number): Promise<{ tools: ToolCallDto[]; total: number }> {
+  const reply = await call(invoke, { cmd: "driver_tools", run, attempt_id: attemptId, driver_id: driverId, offset, limit: null });
+  if (reply.kind !== "driver_tools") throw new Error(`unexpected reply ${reply.kind}`);
   return { tools: reply.tools, total: reply.total };
 }
 
@@ -79,8 +79,8 @@ export async function loadSpans(invoke: Invoke, run: string, collapsed: string[]
   return reply;
 }
 
-export async function loadMetrics(invoke: Invoke, run: string, attemptId: string, agentId: string | null): Promise<MetricsDto> {
-  const reply = await call(invoke, { cmd: "metrics", run, attempt_id: attemptId, agent_id: agentId });
+export async function loadMetrics(invoke: Invoke, run: string, attemptId: string, driverId: string | null): Promise<MetricsDto> {
+  const reply = await call(invoke, { cmd: "metrics", run, attempt_id: attemptId, driver_id: driverId });
   if (reply.kind !== "metrics") throw new Error(`unexpected reply ${reply.kind}`);
   return reply.metrics;
 }

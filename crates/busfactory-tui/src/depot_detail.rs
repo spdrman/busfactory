@@ -1,15 +1,15 @@
-//! One job on the depot screen (#422): what it is, how it ended, its output as it comes, the files it
-//! saved, and cancel and retry behind a question. The output is the job's own data: it is cleaned
+//! One passenger on the depot screen (#422): what it is, how it ended, its output as it comes, the files it
+//! saved, and cancel and retry behind a question. The output is the passenger's own data: it is cleaned
 //! of anything a terminal would obey when drawn, and only the newest [`MAX_LINES`] are kept.
 
 use std::collections::VecDeque;
 
 use busfactory_core::text::strip_ansi;
 use busfactory_core::{KeyCode, KeyEvent};
-use busfactory_depot_core::api::ArtifactInfo;
+use busfactory_depot_core::api::ParcelInfo;
 use busfactory_depot_core::report::{LogChunk, LogStream};
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory};
-use busfactory_depot_core::{AttemptId, DepotError, JobId, JobState, JobStatus};
+use busfactory_depot_core::{DepotError, PassengerState, PassengerStatus, TicketId, TripId};
 use busfactory_trace::view::clean;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Modifier, Style};
@@ -17,30 +17,30 @@ use ratatui::style::{Modifier, Style};
 use crate::depot::{ago, short_id, state_colour, Effect, Lines};
 use crate::theme::Theme;
 
-/// Output lines kept for one job.
+/// Output lines kept for one passenger.
 pub const MAX_LINES: usize = 5000;
 /// Characters kept of one line.
 pub const MAX_LINE_CHARS: usize = 4096;
 
-/// What one look at a watched job brought.
+/// What one look at a watched passenger brought.
 #[derive(Debug)]
-pub struct JobView {
-    pub status: JobStatus,
-    /// The output starts over: this is another attempt than the last look's.
+pub struct PassengerView {
+    pub status: PassengerStatus,
+    /// The output starts over: this is another trip than the last look's.
     pub restarted: bool,
     pub chunks: Vec<LogChunk>,
-    /// The pool dropped output to stay inside its limit.
+    /// The fleet dropped output to stay inside its limit.
     pub truncated: bool,
     /// Nothing follows these chunks.
     pub eof: bool,
     /// `None` when the list could not be read this time.
-    pub artifacts: Option<Vec<ArtifactInfo>>,
+    pub parcels: Option<Vec<ParcelInfo>>,
 }
 
 #[derive(Debug)]
 struct Line {
     stream: LogStream,
-    /// As the job wrote it; cleaned when drawn, so an escape split over two chunks is whole.
+    /// As the passenger wrote it; cleaned when drawn, so an escape split over two chunks is whole.
     raw: String,
     /// No newline yet.
     open: bool,
@@ -50,7 +50,7 @@ struct Line {
 enum Tab {
     #[default]
     Output,
-    Artifacts,
+    Parcels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,28 +59,28 @@ enum Action {
     Retry,
 }
 
-/// A question on screen. It names the attempt it is about, so an answer cannot land on another.
+/// A question on screen. It names the trip it is about, so an answer cannot land on another.
 #[derive(Clone, Copy, Debug)]
 struct Confirm {
     action: Action,
-    attempt: AttemptId,
+    trip: TripId,
     /// The previous outcome is unknown: only the acknowledging key says yes.
     unknown: bool,
 }
 
 #[derive(Debug)]
 pub struct Detail {
-    pub job: JobId,
-    /// Which watch of the job this is: answers to an earlier one are ignored.
+    pub passenger: TicketId,
+    /// Which watch of the passenger this is: answers to an earlier one are ignored.
     pub generation: u32,
-    status: Option<JobStatus>,
+    status: Option<PassengerStatus>,
     error: Option<DepotError>,
     lines: VecDeque<Line>,
     /// Lines that left the front of the buffer.
     dropped: usize,
     truncated: bool,
     eof: bool,
-    artifacts: Vec<ArtifactInfo>,
+    parcels: Vec<ParcelInfo>,
     tab: Tab,
     follow: bool,
     /// While paused, the line the window ends before, counted from the first ever received.
@@ -96,25 +96,25 @@ pub(crate) enum Pressed {
     Back,
 }
 
-fn can(action: Action, state: JobState) -> bool {
+fn can(action: Action, state: PassengerState) -> bool {
     match action {
-        Action::Cancel => state.can_become(JobState::CancelRequested),
+        Action::Cancel => state.can_become(PassengerState::CancelRequested),
         Action::Retry => state.is_settled(),
     }
 }
 
 impl Detail {
-    pub(crate) fn new(job: JobStatus, generation: u32) -> Self {
+    pub(crate) fn new(passenger: PassengerStatus, generation: u32) -> Self {
         Self {
-            job: job.id,
+            passenger: passenger.id,
             generation,
-            status: Some(job),
+            status: Some(passenger),
             error: None,
             lines: VecDeque::new(),
             dropped: 0,
             truncated: false,
             eof: false,
-            artifacts: Vec::new(),
+            parcels: Vec::new(),
             tab: Tab::Output,
             follow: true,
             bottom: 0,
@@ -123,7 +123,7 @@ impl Detail {
         }
     }
 
-    pub fn status(&self) -> Option<&JobStatus> {
+    pub fn status(&self) -> Option<&PassengerStatus> {
         self.status.as_ref()
     }
 
@@ -144,7 +144,7 @@ impl Detail {
         self.lines.is_empty()
     }
 
-    pub(crate) fn apply(&mut self, result: Result<JobView, DepotError>) {
+    pub(crate) fn apply(&mut self, result: Result<PassengerView, DepotError>) {
         let view = match result {
             // What is on screen stays; the watcher goes on from the same place.
             Err(e) => return self.error = Some(e),
@@ -162,8 +162,8 @@ impl Detail {
         }
         self.truncated = view.truncated;
         self.eof = view.eof;
-        if let Some(a) = view.artifacts {
-            self.artifacts = a;
+        if let Some(a) = view.parcels {
+            self.parcels = a;
         }
         self.status = Some(view.status);
     }
@@ -219,9 +219,11 @@ impl Detail {
         let Some(s) = &self.status else { return };
         if !can(action, s.state) {
             let why = match action {
-                Action::Cancel => format!("nothing to cancel: the job is {}", s.state.as_str()),
+                Action::Cancel => {
+                    format!("nothing to cancel: the passenger is {}", s.state.as_str())
+                }
                 Action::Retry => format!(
-                    "no retry yet: the job is {}; cancel it or wait",
+                    "no retry yet: the passenger is {}; cancel it or wait",
                     s.state.as_str()
                 ),
             };
@@ -231,8 +233,8 @@ impl Detail {
         self.message = None;
         self.confirm = Some(Confirm {
             action,
-            attempt: s.attempt.id,
-            unknown: action == Action::Retry && s.state == JobState::OutcomeUnknown,
+            trip: s.trip.id,
+            unknown: action == Action::Retry && s.state == PassengerState::OutcomeUnknown,
         });
     }
 
@@ -255,18 +257,18 @@ impl Detail {
         let still = self
             .status
             .as_ref()
-            .is_some_and(|s| s.attempt.id == c.attempt && can(c.action, s.state));
+            .is_some_and(|s| s.trip.id == c.trip && can(c.action, s.state));
         if !still {
             self.message = Some((
-                "the job changed while you were asked; nothing was done".into(),
+                "the passenger changed while you were asked; nothing was done".into(),
                 true,
             ));
             return None;
         }
-        self.message = Some(("asking the pool...".into(), false));
+        self.message = Some(("asking the fleet...".into(), false));
         Some(match c.action {
-            Action::Cancel => Effect::Cancel(self.job),
-            Action::Retry => Effect::Retry(self.job, c.unknown),
+            Action::Cancel => Effect::Cancel(self.passenger),
+            Action::Retry => Effect::Retry(self.passenger, c.unknown),
         })
     }
 
@@ -286,7 +288,7 @@ impl Detail {
             KeyCode::Char(' ') if self.follow => self.scroll(0),
             KeyCode::Char(' ') => self.follow = true,
             KeyCode::Char('o') => self.tab = Tab::Output,
-            KeyCode::Char('a') => self.tab = Tab::Artifacts,
+            KeyCode::Char('a') => self.tab = Tab::Parcels,
             KeyCode::Char('c') => self.ask(Action::Cancel),
             KeyCode::Char('R') => self.ask(Action::Retry),
             KeyCode::Char('r') => return Pressed::Stay(Some(Effect::Refresh)),
@@ -308,21 +310,17 @@ pub(crate) const HELP: [&str; 9] = [
     "PgUp/PgDn, g      a page, the first line kept",
     "space             pause and resume following",
     "G                 follow the newest output again",
-    "o, a              output, artifacts",
-    "c                 cancel the job (asks first)",
-    "R                 a new attempt of a finished job (asks first)",
-    "r                 ask the pool again now",
-    "Esc or q          back to the list; the job goes on",
+    "o, a              output, parcels",
+    "c                 cancel the passenger (asks first)",
+    "R                 a new trip of a finished passenger (asks first)",
+    "r                 ask the fleet again now",
+    "Esc or q          back to the list; the passenger goes on",
 ];
 
-/// What is known of the job, above its output.
-fn facts(buf: &mut Buffer, body: &mut Lines, s: &JobStatus, worker: &str, now: u64, th: &Theme) {
+/// What is known of the passenger, above its output.
+fn facts(buf: &mut Buffer, body: &mut Lines, s: &PassengerStatus, bus: &str, now: u64, th: &Theme) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
-    let head = format!(
-        "{}  attempt {}  worker {worker}",
-        s.state.as_str(),
-        s.attempt.number
-    );
+    let head = format!("{}  trip {}  bus {bus}", s.state.as_str(), s.trip.number);
     body.line(
         buf,
         &head,
@@ -358,15 +356,15 @@ fn facts(buf: &mut Buffer, body: &mut Lines, s: &JobStatus, worker: &str, now: u
         &format!(
             "created {}, started {}, finished {}",
             since(Some(s.created_at_ms)),
-            since(s.attempt.started_at_ms),
-            since(s.attempt.finished_at_ms)
+            since(s.trip.started_at_ms),
+            since(s.trip.finished_at_ms)
         ),
         dim,
     );
     if let Some(reason) = &s.reason {
         body.line(buf, &format!("reason: {}", clean(reason, 300)), fg);
     }
-    if let Some(o) = &s.attempt.outcome {
+    if let Some(o) = &s.trip.outcome {
         let mut line = format!("result: {:?}", o.outcome);
         if let Some(code) = o.command_exit_code {
             line.push_str(&format!(", exit code {code}"));
@@ -384,32 +382,32 @@ fn facts(buf: &mut Buffer, body: &mut Lines, s: &JobStatus, worker: &str, now: u
     }
 }
 
-/// Draws the job into the screen's body and its two bottom lines.
+/// Draws the passenger into the screen's body and its two bottom lines.
 pub(crate) fn render(
     buf: &mut Buffer,
     body: &mut Lines,
     bottom: &mut Lines,
     d: &Detail,
-    worker: &str,
+    bus: &str,
     now: u64,
     th: &Theme,
 ) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
     let bad = Style::new().fg(th.error).add_modifier(Modifier::BOLD);
     if let Some(s) = &d.status {
-        facts(buf, body, s, worker, now, th);
+        facts(buf, body, s, bus, now, th);
     }
     let width = usize::from(body.left.width);
     let tab = match d.tab {
         Tab::Output => {
-            let mut t = format!("[output] artifacts({})", d.artifacts.len());
+            let mut t = format!("[output] parcels({})", d.parcels.len());
             t.push_str(if d.follow {
                 "  following"
             } else {
                 "  PAUSED, space resumes"
             });
             if d.truncated {
-                t.push_str("  (pool dropped output)");
+                t.push_str("  (fleet dropped output)");
             }
             if d.dropped > 0 {
                 t.push_str(&format!("  ({} older lines not kept)", d.dropped));
@@ -419,7 +417,7 @@ pub(crate) fn render(
             }
             t
         }
-        Tab::Artifacts => format!("output [artifacts({})]", d.artifacts.len()),
+        Tab::Parcels => format!("output [parcels({})]", d.parcels.len()),
     };
     body.line(
         buf,
@@ -453,11 +451,11 @@ pub(crate) fn render(
                 body.next();
             }
         }
-        Tab::Artifacts => {
-            if d.artifacts.is_empty() {
-                body.line(buf, "  no artifacts", dim);
+        Tab::Parcels => {
+            if d.parcels.is_empty() {
+                body.line(buf, "  no parcels", dim);
             }
-            for a in d.artifacts.iter().take(room) {
+            for a in d.parcels.iter().take(room) {
                 let digest: String = a.sha256.chars().take(12).collect();
                 body.line(
                     buf,
@@ -470,7 +468,7 @@ pub(crate) fn render(
                     fg,
                 );
             }
-            for _ in d.artifacts.len().max(1)..room {
+            for _ in d.parcels.len().max(1)..room {
                 body.next();
             }
         }
@@ -478,10 +476,10 @@ pub(crate) fn render(
 
     match (&d.confirm, &d.message) {
         (Some(c), _) => {
-            let id = short_id(d.job);
+            let id = short_id(d.passenger);
             let ask = match (c.action, c.unknown) {
-                (Action::Cancel, _) => format!("cancel job {id}?  y yes, n no"),
-                (Action::Retry, false) => format!("run job {id} again?  y yes, n no"),
+                (Action::Cancel, _) => format!("cancel passenger {id}?  y yes, n no"),
+                (Action::Retry, false) => format!("run passenger {id} again?  y yes, n no"),
                 (Action::Retry, true) => {
                     format!("{id}: outcome unknown, it may have run. a accept and retry, n no")
                 }
@@ -497,10 +495,10 @@ pub(crate) fn render(
     }
 
     let keys = if usize::from(bottom.left.width) >= 76 {
-        "space pause  o output  a artifacts  c cancel  R retry  ? keys  Esc back"
+        "space pause  o output  a parcels  c cancel  R retry  ? keys  Esc back"
     } else {
         "space o a c R  ? keys  Esc back"
     };
-    bottom.line(buf, "leaving never cancels a job", dim);
+    bottom.line(buf, "leaving never cancels a passenger", dim);
     bottom.line(buf, keys, dim);
 }

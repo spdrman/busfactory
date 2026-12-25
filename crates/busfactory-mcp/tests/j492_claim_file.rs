@@ -1,6 +1,6 @@
 //! #492 (security): the claim the session gives with the first "pending" answer is what proves a
 //! process that comes back is the one that asked. `busfactory mcp` keeps it 0600 next to the token
-//! file, never shows it to the agent, and sends it with the next attach or panel request.
+//! file, never shows it to the driver, and sends it with the next attach or panel request.
 
 mod common;
 
@@ -56,7 +56,7 @@ fn j492_the_claim_is_kept_privately_next_to_the_token_and_sent_with_the_next_ask
             .unwrap(),
     )
     .unwrap();
-    assert!(!shown.contains("clm-SECRET-0123"), "the agent never sees it: {shown}");
+    assert!(!shown.contains("clm-SECRET-0123"), "the driver never sees it: {shown}");
     assert!(fake.sent.lock().unwrap()[0].get("claim").is_none_or(Value::is_null));
     assert_eq!(std::fs::read_to_string(&claim_file).unwrap().trim(), "clm-SECRET-0123");
     assert_eq!(

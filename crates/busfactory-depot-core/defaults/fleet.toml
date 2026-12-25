@@ -1,0 +1,66 @@
+min_docker_major = 29
+benchmark_hosts = []
+containers_only_hosts = []
+pause_benchmark_hosts = true
+default_host_class = "server"
+local = ["docker *", "cargo bench*", "open *", "xdg-open *"]
+
+[coordinator]
+in_container = true
+manager_runs_passengers = false
+tls = true
+tokens_in_file = true
+
+[registry]
+tls = true
+pin_by_digest = true
+trust_ca_on_every_bus = true
+
+[join]
+role = "bus"
+include_arm64 = true
+label_after_probe_passenger = true
+
+[guard.server]
+cpus = 1
+memory = "4GiB"
+
+[guard.laptop]
+cpus = 2
+memory = "8GiB"
+
+[[switchboard_rules]]
+match = "cargo test*"
+profile = "unit-test"
+
+[[switchboard_rules]]
+match = "cargo build*"
+profile = "build"
+
+[[switchboard_rules]]
+match = "npx playwright*"
+profile = "e2e"
+
+[[switchboard_rules]]
+match = "playwright*"
+profile = "e2e"
+
+[images.rust-amd64]
+arch = "amd64"
+build_on = "amd64"
+dockerfile = "docker/depot-rust/Dockerfile"
+
+[images.rust-arm64]
+arch = "arm64"
+build_on = "arm64"
+dockerfile = "docker/depot-rust/Dockerfile"
+
+[images.playwright-amd64]
+arch = "amd64"
+build_on = "amd64"
+dockerfile = "docker/depot-playwright/Dockerfile"
+
+[images.playwright-arm64]
+arch = "arm64"
+build_on = "arm64"
+dockerfile = "docker/depot-playwright/Dockerfile"

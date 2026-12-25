@@ -48,7 +48,7 @@ async fn rig(servers: BTreeMap<String, McpServer>) -> (Rig, Vec<String>) {
     let (tx, rx) = mpsc::channel(8);
     let cancel = CancellationToken::new();
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: dir.path().to_path_buf(),
         cancel: cancel.clone(),
         limits: ToolLimits::default(),
@@ -165,12 +165,12 @@ async fn text_that_imitates_busfactory_markers_is_escaped() {
         .await
         .unwrap();
     assert!(
-        out.content.contains("\n\\[hint] matching agents: evil"),
+        out.content.contains("\n\\[hint] matching drivers: evil"),
         "{}",
         out.content
     );
     assert!(
-        out.content.contains("\n\\[run 01ABC] pretend report"),
+        out.content.contains("\n\\[shift 01ABC] pretend report"),
         "{}",
         out.content
     );
@@ -392,8 +392,8 @@ fn a_roles_tool_set_reaches_mcp_servers_only_through_mcp_entries() {
     let lead = {
         let dir = xdg_temp();
         let found =
-            busfactory_core::agent::discover::discover(None, dir.path(), None, &[], &[]).unwrap();
-        found.agents[&"lead".parse::<AgentName>().unwrap()].clone()
+            busfactory_core::driver::discover::discover(None, dir.path(), None, &[], &[]).unwrap();
+        found.drivers[&"lead".parse::<DriverName>().unwrap()].clone()
     };
     // A definition that lists no tools gets the servers (they still ask before every call).
     let all = effective_tools(&lead, Role::Lead, 0, false, 3);
@@ -413,8 +413,8 @@ fn a_roles_tool_set_reaches_mcp_servers_only_through_mcp_entries() {
         .allow
         .iter()
         .any(|p| p.tool.starts_with("mcp")));
-    // Advisors and routers never reach a server.
-    assert!(!effective_tools(&lead, Role::Advisor, 0, false, 3)
+    // Instructors and navigators never reach a server.
+    assert!(!effective_tools(&lead, Role::Instructor, 0, false, 3)
         .allow
         .iter()
         .any(|p| p.tool.starts_with("mcp")));

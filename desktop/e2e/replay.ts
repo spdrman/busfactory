@@ -9,7 +9,7 @@ type Exchange = { source: string; command: Record<string, unknown>; response: un
 export const REPLAY_RUN = session.replay.run;
 
 const key = (source: unknown, c: Record<string, unknown>) =>
-  [source, c.cmd, c.run ?? "", c.after ?? "", c.attempt_id ?? "", c.child ?? c.agent_id ?? "", c.event_id ?? "", c.offset ?? "", c.at ?? "", c.a ?? "", c.b ?? ""].join("|");
+  [source, c.cmd, c.run ?? "", c.after ?? "", c.attempt_id ?? "", c.child ?? c.driver_id ?? "", c.event_id ?? "", c.offset ?? "", c.at ?? "", c.a ?? "", c.b ?? ""].join("|");
 
 export const HELD_DESIGNS = session.held;
 
@@ -18,7 +18,7 @@ const canonical = (v: unknown): string =>
   JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
 
 export class Recorded {
-  /** The designer exchanges in use: authoring one workflow, or the exit gate's held one. */
+  /** The designer exchanges in use: authoring one route, or the exit gate's held one. */
   designs: { command: object; saved: boolean; response: unknown }[] = session.designer;
   /** How many of the recorded start, resume and cancel calls the app has made. */
   controlled = 0;
@@ -45,7 +45,7 @@ export class Recorded {
     const { providers, views, calls } = session.controls;
     if (cmd === "provider_overview") return providers;
     if (cmd === "run_overview") return views[this.controlled];
-    if (cmd === "workflow_start" || cmd === "workflow_resume" || cmd === "run_cancel") {
+    if (cmd === "route_start" || cmd === "journey_resume" || cmd === "run_cancel") {
       // The host took exactly this call when the recording was made, in this order.
       const next = calls[this.controlled];
       if (next?.cmd === cmd && canonical(next.args) === canonical(args)) {

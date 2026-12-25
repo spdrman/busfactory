@@ -2,9 +2,6 @@
 #![forbid(unsafe_code)]
 
 mod account;
-mod agent_cmd;
-mod agent_track;
-mod agent_watch;
 mod author;
 mod cli;
 mod commands;
@@ -14,6 +11,9 @@ mod continuity_cmd;
 mod control;
 mod depot_screen;
 mod doctor;
+mod driver_cmd;
+mod driver_track;
+mod driver_watch;
 mod env;
 mod events;
 mod extensions_cmd;
@@ -29,8 +29,9 @@ mod net;
 mod oauth;
 mod plain;
 mod providers;
+mod route_host;
+mod route_plan;
 mod runs_cmd;
-mod schedule_cmd;
 mod session_cmd;
 #[cfg(unix)]
 mod sessions_cmd;
@@ -38,17 +39,16 @@ mod signals;
 mod skill_cmd;
 mod startup;
 mod term;
+mod timetable_cmd;
 mod trace;
 mod tui;
-mod workflow_host;
-mod workflow_plan;
 
 use std::io::IsTerminal;
 
 use busfactory_core::{BusfactoryError, Redactor};
 use clap::{CommandFactory, FromArgMatches};
 
-use cli::{Cli, Command, RunArgs, WorkflowCmd};
+use cli::{Cli, Command, RouteCmd, RunArgs};
 
 fn main() -> std::process::ExitCode {
     // The supervisor's subreaper helper (D-352): this binary started again by the host with the
@@ -122,7 +122,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             Ok(0)
         }
         Some(Command::Config(c)) => commands::config(&c, &cli.global),
-        Some(Command::Agent(c)) => agent_cmd::agent(&c, &cli.global),
+        Some(Command::Driver(c)) => driver_cmd::driver(&c, &cli.global),
         Some(Command::Skill(c)) => skill_cmd::skill(&c, &cli.global),
         Some(Command::Account(c)) => commands::account(&c, &cli.global, redactor),
         Some(Command::Session(cli::SessionCmd::Resume {
@@ -136,11 +136,11 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             headless::run(cli.global, args, redactor.clone())
         }
         Some(Command::Session(c)) => session_cmd::session(&c, &cli.global, redactor),
-        Some(Command::Ledger(c)) => continuity_cmd::ledger(&c, &cli.global),
-        Some(Command::Handoff(c)) => continuity_cmd::handoff(&c, &cli.global),
+        Some(Command::Logbook(c)) => continuity_cmd::logbook(&c, &cli.global),
+        Some(Command::Transfer(c)) => continuity_cmd::transfer(&c, &cli.global),
         Some(Command::Memory(c)) => continuity_cmd::memory(&c, &cli.global, redactor),
         Some(Command::Runs(c)) => runs_cmd::runs(&c, &cli.global),
-        Some(Command::Schedule(c)) => schedule_cmd::schedule(&c, &cli.global),
+        Some(Command::Timetable(c)) => timetable_cmd::timetable(&c, &cli.global),
         #[cfg(unix)]
         Some(Command::Sessions(c)) => sessions_cmd::sessions(&c, &cli.global, redactor),
         #[cfg(not(unix))]
@@ -149,36 +149,36 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 .into(),
         )),
         Some(Command::Extensions(c)) => extensions_cmd::extensions(&c, &cli.global),
-        Some(Command::Workflow(WorkflowCmd::List { names })) => {
-            commands::workflow_list(&cli.global, names)
+        Some(Command::Route(RouteCmd::List { names })) => {
+            commands::route_list(&cli.global, names)
         }
-        Some(Command::Workflow(WorkflowCmd::Validate { target })) => {
-            commands::workflow_validate(&cli.global, target.as_deref())
+        Some(Command::Route(RouteCmd::Validate { target })) => {
+            commands::route_validate(&cli.global, target.as_deref())
         }
-        Some(Command::Workflow(WorkflowCmd::Show { name })) => {
-            commands::workflow_show(&cli.global, &name)
+        Some(Command::Route(RouteCmd::Show { name })) => {
+            commands::route_show(&cli.global, &name)
         }
-        Some(Command::Workflow(WorkflowCmd::Pack {
+        Some(Command::Route(RouteCmd::Pack {
             names,
             output,
             description,
-            with_agents,
+            with_drivers,
             force,
-        })) => commands::workflow_pack(
+        })) => commands::route_pack(
             &cli.global,
             &names,
             &output,
             &description,
-            with_agents,
+            with_drivers,
             force,
             redactor,
         ),
-        Some(Command::Workflow(WorkflowCmd::Install {
+        Some(Command::Route(RouteCmd::Install {
             file,
             user,
             force,
             allow,
-        })) => commands::workflow_install(
+        })) => commands::route_install(
             &cli.global,
             &file,
             user,
@@ -186,13 +186,13 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             allow.iter().any(|a| a == "gates"),
             redactor,
         ),
-        Some(Command::Workflow(WorkflowCmd::Plan {
+        Some(Command::Route(RouteCmd::Plan {
             target,
             dry_run,
             locked,
             attached_now,
             session,
-        })) => workflow_plan::plan(
+        })) => route_plan::plan(
             &cli.global,
             &target,
             dry_run,
@@ -201,16 +201,16 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             session.as_deref(),
             redactor,
         ),
-        Some(Command::Workflow(WorkflowCmd::Diff { a, b })) => {
-            workflow_plan::diff_cmd(&cli.global, &a, &b, redactor)
+        Some(Command::Route(RouteCmd::Diff { a, b })) => {
+            route_plan::diff_cmd(&cli.global, &a, &b, redactor)
         }
-        Some(Command::Workflow(WorkflowCmd::Manifest {
+        Some(Command::Route(RouteCmd::Manifest {
             target,
             input,
             rerun_of,
-        })) => workflow_plan::manifest(&cli.global, &target, input.as_deref(), rerun_of, redactor),
-        Some(Command::Workflow(WorkflowCmd::Export { target, dir, apply })) => {
-            workflow_plan::export(
+        })) => route_plan::manifest(&cli.global, &target, input.as_deref(), rerun_of, redactor),
+        Some(Command::Route(RouteCmd::Export { target, dir, apply })) => {
+            route_plan::export(
                 &cli.global,
                 &target,
                 dir.as_deref(),
@@ -218,17 +218,17 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 redactor,
             )
         }
-        Some(Command::Workflow(WorkflowCmd::Run {
+        Some(Command::Route(RouteCmd::Run {
             name,
             input,
             approve,
             max_parallel,
             script,
         })) => {
-            // The same session as `busfactory run --workflow <name> <input>`.
+            // The same session as `busfactory run --route <name> <input>`.
             let args = RunArgs {
                 prompt: Some(input),
-                workflow: Some(name),
+                route: Some(name),
                 approve,
                 max_parallel,
                 script,
@@ -236,16 +236,16 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             };
             headless::run(cli.global, args, redactor.clone())
         }
-        Some(Command::Workflow(WorkflowCmd::Resume {
-            run_id,
+        Some(Command::Route(RouteCmd::Resume {
+            journey_id,
             approve,
             applied,
             not_applied,
             max_parallel,
             script,
         })) => {
-            let root = cli.global.paths()?.state.join("workflow-runs");
-            let (name, input) = busfactory_core::workflow::host::saved(&root, run_id)
+            let root = cli.global.paths()?.state.join("route-runs");
+            let (name, input) = busfactory_core::route::host::saved(&root, journey_id)
                 .map_err(BusfactoryError::Usage)?;
             let reconcile = applied
                 .into_iter()
@@ -254,10 +254,10 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 .collect();
             let args = RunArgs {
                 prompt: Some(input),
-                workflow: Some(name),
+                route: Some(name),
                 approve,
                 reconcile,
-                carry_on: Some(run_id),
+                carry_on: Some(journey_id),
                 max_parallel,
                 script,
                 ..RunArgs::default()

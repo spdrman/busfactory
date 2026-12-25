@@ -49,7 +49,7 @@ pub struct ToolCounts {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct RouteRow {
+pub struct ConnectionRow {
     pub position: u64,
     pub visibility: Visibility,
     pub origin: Origin,
@@ -103,11 +103,11 @@ pub struct RunSide {
     pub provider: Option<String>,
     pub events: usize,
     pub attempts: usize,
-    pub agents: usize,
+    pub drivers: usize,
     /// Delegation edges by level: observed, correlated, inferred, unavailable.
     pub edges: [usize; 4],
     pub gaps: usize,
-    /// The longest chain of delegations: 0 for a run with no child agent.
+    /// The longest chain of delegations: 0 for a run with no child driver.
     pub depth: usize,
     pub attempts_failed: usize,
     /// What the read of the trace skipped: lines that are not an event, bytes of a torn tail and
@@ -120,7 +120,7 @@ pub struct RunSide {
     pub latency: Metric,
     /// Attempt-wide usage with each number's quality; always has a `cost_usd` row.
     pub usage: Vec<Metric>,
-    pub routing: Known<Vec<RouteRow>>,
+    pub routing: Known<Vec<ConnectionRow>>,
     pub outputs: Outputs,
     pub quality: Known<Quality>,
     pub git_revision: Known<String>,
@@ -292,7 +292,7 @@ fn data_values(rec: &Recorded, kinds: &[EventKind], key: &str) -> Option<String>
 const UNIT_SEP: &str = "\u{1f}";
 
 /// Why `r` is not the evaluation result of the run in `rec`, when it is not: another result
-/// version, or a result whose `workflow_run_ids` do not name the run.
+/// version, or a result whose `journey_ids` do not name the run.
 pub fn result_mismatch(rec: &Recorded, r: &EvaluationResult) -> Option<String> {
     mismatch(&rec.events, r)
 }
@@ -304,12 +304,12 @@ fn mismatch(events: &[TraceEvent], r: &EvaluationResult) -> Option<String> {
             r.result_version
         ));
     }
-    let ids: BTreeSet<_> = events.iter().map(|e| e.workflow_run_id).collect();
-    let missing = ids.iter().find(|id| !r.workflow_run_ids.contains(id));
+    let ids: BTreeSet<_> = events.iter().map(|e| e.journey_id).collect();
+    let missing = ids.iter().find(|id| !r.journey_ids.contains(id));
     match (ids.is_empty(), missing) {
         (true, _) => Some("the trace has no events, so no evaluation result belongs to it".into()),
         (false, Some(id)) => Some(format!(
-            "the evaluation result is not for this run: its workflow_run_ids do not name {id}"
+            "the evaluation result is not for this run: its journey_ids do not name {id}"
         )),
         _ => None,
     }
@@ -353,7 +353,7 @@ fn bound<'a>(run: &RunInput<'a>) -> Option<&'a EvaluationResult> {
 /// run happened in, one entry per field, always in the same order. Values are compared as the
 /// trace has them (`raw`) and shown cleaned and cut (`value`).
 pub(crate) fn environment(rec: &Recorded, result: Option<&EvaluationResult>) -> Vec<EnvEntry> {
-    let started = [EventKind::AttemptStarted, EventKind::AgentStarted];
+    let started = [EventKind::AttemptStarted, EventKind::DriverStarted];
     let provider: BTreeSet<&str> = rec
         .events
         .iter()
@@ -416,7 +416,7 @@ pub(crate) fn environment(rec: &Recorded, result: Option<&EvaluationResult>) -> 
             "permission_mode",
             from_started("permission_mode", "no permission mode reported in the trace"),
         ),
-        entry("workflow_plan", plan),
+        entry("route_plan", plan),
         entry(
             "repository_revision",
             from_result(
@@ -495,22 +495,22 @@ pub fn side(run: &RunInput) -> RunSide {
         },
     );
 
-    let routes: Vec<RouteRow> = live
+    let connections: Vec<ConnectionRow> = live
         .iter()
-        .filter(|e| e.kind == EventKind::RouteDecided)
-        .map(|e| RouteRow {
+        .filter(|e| e.kind == EventKind::ConnectionDecided)
+        .map(|e| ConnectionRow {
             position: e.position,
             visibility: e.visibility,
             origin: e.origin,
             fields: fields_of(&e.data),
         })
         .collect();
-    let routing = if routes.is_empty() {
+    let routing = if connections.is_empty() {
         Known::Gap(
-            "no route_decided event in the trace: why it ran this way is not recorded".into(),
+            "no connection_decided event in the trace: why it ran this way is not recorded".into(),
         )
     } else {
-        Known::Value(routes)
+        Known::Value(connections)
     };
 
     let chunks: Vec<&&TraceEvent> = live
@@ -607,7 +607,7 @@ pub fn side(run: &RunInput) -> RunSide {
         provider: row.provider,
         events: row.events,
         attempts: row.attempts,
-        agents: row.agents,
+        drivers: row.drivers,
         edges: row.edges,
         gaps: row.gaps,
         corrupt_lines: row.corrupt_lines,
@@ -781,13 +781,13 @@ pub fn render(c: &Comparison) -> String {
     s.push_str("\nwhat ran\n");
     both(&mut s, &|r: &RunSide| {
         format!(
-            "{} {}, provider {}, {} events, {} attempts, {} agents, edges observed/correlated/inferred/unavailable {}/{}/{}/{}, {} gaps",
+            "{} {}, provider {}, {} events, {} attempts, {} drivers, edges observed/correlated/inferred/unavailable {}/{}/{}/{}, {} gaps",
             r.id,
             wire(r.state),
             r.provider.as_deref().unwrap_or("unknown"),
             r.events,
             r.attempts,
-            r.agents,
+            r.drivers,
             r.edges[0],
             r.edges[1],
             r.edges[2],

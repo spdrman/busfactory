@@ -3,8 +3,8 @@
 //! Each file is checked on its own first, so a mistake is reported against the file and line that
 //! hold it: a syntax or type error, a `key = "..."` under `auth`, and unknown keys (warnings).
 //! The merge works on the TOML tables before they become a `Config`: tables merge, arrays
-//! replace, `[[account]]`, `[[provider]]`, `[[schedule]]`, `[control]` and `tools.depot_local` come from the
-//! user file only, and the `[hooks]` arrays and `tools.depot_route` concatenate.
+//! replace, `[[account]]`, `[[provider]]`, `[[timetable]]`, `[control]` and `tools.depot_local` come from the
+//! user file only, and the `[hooks]` arrays and `tools.depot_switchboard` concatenate.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -120,15 +120,15 @@ fn merge(user: Table, project: Table) -> Table {
     let mut out = user;
     for (key, value) in project {
         match (key.as_str(), value) {
-            ("account" | "provider" | "schedule" | "control", _) => {}
+            ("account" | "provider" | "timetable" | "control", _) => {}
             // A project can send more to the depot pool and never pull work back to this machine.
             ("tools", Value::Table(mut tools)) => {
                 tools.remove("depot_local");
-                if let Some(Value::Array(theirs)) = tools.remove("depot_route") {
-                    let mine = out.get("tools").and_then(|t| t.get("depot_route"));
+                if let Some(Value::Array(theirs)) = tools.remove("depot_switchboard") {
+                    let mine = out.get("tools").and_then(|t| t.get("depot_switchboard"));
                     let mut all = mine.and_then(Value::as_array).cloned().unwrap_or_default();
                     all.extend(theirs);
-                    tools.insert("depot_route".into(), Value::Array(all));
+                    tools.insert("depot_switchboard".into(), Value::Array(all));
                 }
                 deep(&mut out, key, Value::Table(tools));
             }
@@ -170,7 +170,7 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
     }
     if let Some(path) = project {
         if let Some((t, w, text)) = read(path)? {
-            for table in ["account", "provider", "schedule"] {
+            for table in ["account", "provider", "timetable"] {
                 if t.contains_key(table) {
                     warnings.push(format!(
                         "{}:{}: [[{table}]] is user-only, ignored here",
@@ -492,7 +492,7 @@ mod tests {
             [limits]
             max_turns = 10
             max_cost_usd = 5.0
-            [agents]
+            [drivers]
             extra_dirs = ["a", "b"]
             [[account]]
             name = "u"
@@ -508,7 +508,7 @@ mod tests {
             r#"
             [limits]
             max_turns = 99
-            [agents]
+            [drivers]
             extra_dirs = ["c"]
             [[account]]
             name = "p"
@@ -523,7 +523,7 @@ mod tests {
         let c: Config = Value::Table(merge(user, project)).try_into().unwrap();
         assert_eq!(c.limits.max_turns, 99);
         assert_eq!(c.limits.max_cost_usd, 5.0);
-        assert_eq!(c.agents.extra_dirs, ["c"]);
+        assert_eq!(c.drivers.extra_dirs, ["c"]);
         assert_eq!(c.accounts.len(), 1);
         assert_eq!(c.accounts[0].name, "u");
         let cmds = |e: &str| -> Vec<&str> {
@@ -554,19 +554,19 @@ mod tests {
     }
 
     #[test]
-    fn a_project_file_cannot_replace_the_users_schedules() {
+    fn a_project_file_cannot_replace_the_users_timetables() {
         let dir = tempfile::tempdir().unwrap();
         let user = dir.path().join("config.toml");
         let project = dir.path().join("settings.toml");
         let row = |n: &str| {
-            format!("[[schedule]]\nname = \"{n}\"\nagent = \"explore\"\nprompt = \"x\"\ncron = \"0 6 * * *\"\nproject = \"/p\"\n")
+            format!("[[timetable]]\nname = \"{n}\"\nagent = \"explore\"\nprompt = \"x\"\ncron = \"0 6 * * *\"\nproject = \"/p\"\n")
         };
         std::fs::write(&user, row("mine")).unwrap();
         std::fs::write(&project, row("theirs")).unwrap();
         let l = load(&user, Some(&project)).unwrap();
-        assert_eq!(l.config.schedules.len(), 1);
-        assert_eq!(l.config.schedules[0].name, "mine");
-        assert!(l.warnings[0].contains("settings.toml:1: [[schedule]] is user-only"));
+        assert_eq!(l.config.timetables.len(), 1);
+        assert_eq!(l.config.timetables[0].name, "mine");
+        assert!(l.warnings[0].contains("settings.toml:1: [[timetable]] is user-only"));
     }
 
     #[test]
@@ -581,12 +581,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let user = dir.path().join("config.toml");
         let project = dir.path().join("settings.toml");
-        std::fs::write(&user, "[router]\nthreshold = 0.5\n").unwrap();
-        std::fs::write(&project, "# project\n[router]\nthreshold = 7.0\n").unwrap();
+        std::fs::write(&user, "[navigator]\nthreshold = 0.5\n").unwrap();
+        std::fs::write(&project, "# project\n[navigator]\nthreshold = 7.0\n").unwrap();
         let e = load(&user, Some(&project)).unwrap_err();
         assert_eq!(e.path, project);
         assert_eq!(e.line, Some(3));
-        assert!(e.message.starts_with("router.threshold:"));
+        assert!(e.message.starts_with("navigator.threshold:"));
     }
 
     #[test]

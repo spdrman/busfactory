@@ -3,15 +3,15 @@ use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::request::Alternative;
-use busfactory_depot_core::{Arch, JobRequest, JobStatus, Platform};
+use busfactory_depot_core::{Arch, PassengerRequest, PassengerStatus, Platform};
 use serde_json::json;
 
 const NOW: u64 = 10_000_000;
 const MINUTE: u64 = 60_000;
 
-async fn waiting(key: &str, arch: Arch, waited_ms: u64, blocked: bool) -> JobStatus {
+async fn waiting(key: &str, arch: Arch, waited_ms: u64, blocked: bool) -> PassengerStatus {
     let client = FakeClient::default();
-    let request: JobRequest = serde_json::from_value(json!({
+    let request: PassengerRequest = serde_json::from_value(json!({
         "argv": ["cargo", "test"],
         "image": "rust",
         "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
@@ -19,28 +19,28 @@ async fn waiting(key: &str, arch: Arch, waited_ms: u64, blocked: bool) -> JobSta
         "idempotency_key": "k",
     }))
     .unwrap();
-    let id = client.submit(&request).await.unwrap().job_id;
+    let id = client.submit(&request).await.unwrap().ticket_id;
     let mut status = client.status(id).await.unwrap();
     status.request.cache_key = Some(key.into());
     status.request.platform = Platform { arch };
-    status.attempt.created_at_ms = NOW - waited_ms;
+    status.trip.created_at_ms = NOW - waited_ms;
     status.reason = blocked
-        .then(|| format!("waits for job {id} on cache key {key}; submit without the key to run now"));
+        .then(|| format!("waits for passenger {id} on cache key {key}; submit without the key to run now"));
     status
 }
 
-fn queue(jobs: &[JobStatus]) -> QueueResponse {
-    QueueResponse::build(&DepotConfig::default(), &[], jobs, None, 0, NOW)
+fn queue(passengers: &[PassengerStatus]) -> QueueResponse {
+    QueueResponse::build(&DepotConfig::default(), &[], passengers, None, 0, NOW)
 }
 
 #[tokio::test]
-async fn three_jobs_waiting_on_one_cache_key_make_the_queue_warn_741() {
-    let jobs = vec![
+async fn three_passengers_waiting_on_one_cache_key_make_the_queue_warn_741() {
+    let passengers = vec![
         waiting("pr-7", Arch::Amd64, MINUTE, true).await,
         waiting("pr-7", Arch::Amd64, MINUTE, true).await,
         waiting("pr-7", Arch::Amd64, MINUTE, true).await,
     ];
-    let queue = queue(&jobs);
+    let queue = queue(&passengers);
     assert_eq!(queue.cache_chains.len(), 1);
     assert_eq!(queue.cache_chains[0].waiting, 3);
     let warning = queue.warning().expect("a warning");
@@ -49,11 +49,11 @@ async fn three_jobs_waiting_on_one_cache_key_make_the_queue_warn_741() {
 
 #[tokio::test]
 async fn two_young_waiters_are_counted_but_do_not_warn_741() {
-    let jobs = vec![
+    let passengers = vec![
         waiting("pr-7", Arch::Amd64, MINUTE, true).await,
         waiting("pr-7", Arch::Amd64, 2 * MINUTE, true).await,
     ];
-    let queue = queue(&jobs);
+    let queue = queue(&passengers);
     assert_eq!(queue.cache_chains.len(), 1);
     assert_eq!(queue.cache_chains[0].waiting, 2);
     assert_eq!(queue.cache_chains[0].oldest_wait_ms, 2 * MINUTE);
@@ -69,26 +69,26 @@ async fn one_waiter_older_than_ten_minutes_warns_and_ten_exactly_does_not_741() 
 }
 
 #[tokio::test]
-async fn keyed_jobs_that_wait_for_something_else_are_not_a_chain_741() {
-    let jobs = vec![
+async fn keyed_passengers_that_wait_for_something_else_are_not_a_chain_741() {
+    let passengers = vec![
         waiting("pr-9", Arch::Amd64, 30 * MINUTE, false).await,
         waiting("pr-9", Arch::Amd64, 30 * MINUTE, false).await,
         waiting("pr-9", Arch::Amd64, 30 * MINUTE, false).await,
     ];
-    let queue = queue(&jobs);
+    let queue = queue(&passengers);
     assert!(queue.cache_chains.is_empty());
     assert!(!queue.warning().unwrap_or_default().contains("pr-9"));
 }
 
 #[tokio::test]
 async fn keys_and_architectures_are_counted_apart_741() {
-    let jobs = vec![
+    let passengers = vec![
         waiting("a", Arch::Amd64, MINUTE, true).await,
         waiting("a", Arch::Amd64, MINUTE, true).await,
         waiting("a", Arch::Arm64, MINUTE, true).await,
         waiting("b", Arch::Amd64, MINUTE, true).await,
     ];
-    let queue = queue(&jobs);
+    let queue = queue(&passengers);
     let counts: Vec<(&str, &str, u32)> = queue
         .cache_chains
         .iter()
@@ -100,12 +100,12 @@ async fn keys_and_architectures_are_counted_apart_741() {
 
 #[tokio::test]
 async fn the_chain_warning_sits_beside_the_capacity_warning_741() {
-    let jobs = vec![
+    let passengers = vec![
         waiting("pr-7", Arch::Amd64, MINUTE, true).await,
         waiting("pr-7", Arch::Amd64, MINUTE, true).await,
         waiting("pr-7", Arch::Amd64, MINUTE, true).await,
     ];
-    let warning = queue(&jobs).warning().unwrap();
+    let warning = queue(&passengers).warning().unwrap();
     assert!(warning.contains("pr-7"), "{warning}");
     assert!(warning.contains("queue timeout"), "{warning}");
 }
@@ -124,21 +124,21 @@ async fn an_old_queue_reply_without_chains_still_parses_741() {
 }
 
 #[tokio::test]
-async fn portable_jobs_and_pinned_ones_behind_one_key_are_one_chain_741() {
-    let portable = |mut job: JobStatus| {
-        job.request.alternatives = [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]
+async fn portable_passengers_and_pinned_ones_behind_one_key_are_one_chain_741() {
+    let portable = |mut passenger: PassengerStatus| {
+        passenger.request.alternatives = [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]
             .into_iter()
             .map(|(image, arch)| Alternative { image: image.into(), platform: Platform { arch } })
             .collect();
-        job
+        passenger
     };
-    let jobs = vec![
+    let passengers = vec![
         waiting("pr-7", Arch::Amd64, MINUTE, true).await,
         waiting("pr-7", Arch::Arm64, 2 * MINUTE, true).await,
         portable(waiting("pr-7", Arch::Amd64, MINUTE, true).await),
         waiting("pr-8", Arch::Arm64, MINUTE, true).await,
     ];
-    let queue = queue(&jobs);
+    let queue = queue(&passengers);
     let counts: Vec<(&str, u32, u64)> = queue
         .cache_chains
         .iter()

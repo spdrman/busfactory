@@ -1,0 +1,253 @@
+{
+  "drivers": {
+    "explore": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    }
+  },
+  "approvals": {
+    "required_for": [],
+    "stops": {}
+  },
+  "compiler": "busfactory-route-compiler/1",
+  "connections": [
+    {
+      "from": "draft",
+      "kind": "sequence",
+      "to": "review"
+    },
+    {
+      "from": "input",
+      "kind": "data",
+      "to": "draft",
+      "via": "input"
+    },
+    {
+      "from": "draft",
+      "kind": "data",
+      "to": "review",
+      "via": "prev.summary"
+    }
+  ],
+  "entry": "draft",
+  "envelope": {
+    "max_driver_shifts": null,
+    "max_parallel": null,
+    "max_wall_seconds": null,
+    "worst_case_driver_shifts": 2
+  },
+  "fan_out": [],
+  "driver_handoffs": [
+    {
+      "accounts": "resolved when the stop runs",
+      "from": "draft",
+      "from_runtime": "cli.codex",
+      "needs_consent": true,
+      "to": "review",
+      "to_runtime": "cli.claude",
+      "via": "prev.summary"
+    }
+  ],
+  "jev": {
+    "decisions": [
+      {
+        "decision": {
+          "decision_source": "jev_deterministic",
+          "execution_mode": "busfactory_managed",
+          "policy_evidence": [
+            "risk:read_only",
+            "status:cli.codex=experimental",
+            "mode:as_requested"
+          ],
+          "reason_code": "pinned_runtime",
+          "selected_runtime": "cli.codex"
+        },
+        "request": {
+          "budget_class": "unbounded",
+          "candidates": [
+            "cli.codex"
+          ],
+          "parent_runtime": null,
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "requested_mode": "busfactory_managed",
+          "requires": [
+            "headless",
+            "one_shot"
+          ],
+          "risk_class": "read_only",
+          "task_id": "draft"
+        },
+        "stop": "draft"
+      },
+      {
+        "decision": {
+          "decision_source": "jev_deterministic",
+          "execution_mode": "busfactory_managed",
+          "policy_evidence": [
+            "risk:read_only",
+            "status:cli.claude=experimental",
+            "mode:as_requested"
+          ],
+          "reason_code": "pinned_runtime",
+          "selected_runtime": "cli.claude"
+        },
+        "request": {
+          "budget_class": "unbounded",
+          "candidates": [
+            "cli.claude"
+          ],
+          "parent_runtime": null,
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "requested_mode": "busfactory_managed",
+          "requires": [
+            "headless",
+            "one_shot"
+          ],
+          "risk_class": "read_only",
+          "task_id": "review"
+        },
+        "stop": "review"
+      }
+    ],
+    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
+  },
+  "kind": "busfactory.route.plan",
+  "manifest_version": 1,
+  "notes": [],
+  "plan_hash": "sha256:d42c46260640d5e434e749dfaded0b95b90ab871bec05f82a8ebd7398ae8c7d1",
+  "plan_only_because": "route cross-provider uses a runtime other than busfactory, which the route_scheduler (#288) runs and the chain runner does not; nothing was started (busfactory route plan cross-provider --dry-run shows the plan)",
+  "prompts": {
+    "sha256:29481936eba613c559b20f31ef9513e70cd677ce6c7c7ac7da3563b86c0a5a8a": "Draft a short answer to this: {{input}}",
+    "sha256:3e72e0cc0dcebd84e63f9c22fe16ac17b3acee7bd85faf3b77e47c1bd50f2e71": "Review this draft and say what is wrong with it: {{prev.summary}}"
+  },
+  "runnable_now": false,
+  "runtimes": {
+    "cli.claude": {
+      "capabilities": [
+        "cancel",
+        "headless",
+        "login_status",
+        "native_child_lineage",
+        "one_shot",
+        "structured_events",
+        "tool_events",
+        "usage_report"
+      ],
+      "status": "experimental"
+    },
+    "cli.codex": {
+      "capabilities": [
+        "cancel",
+        "headless",
+        "login_status",
+        "one_shot",
+        "structured_events",
+        "tool_events",
+        "usage_report"
+      ],
+      "status": "experimental"
+    }
+  },
+  "stops": [
+    {
+      "driver": "explore",
+      "driver_sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
+      "gate": null,
+      "invocation": {
+        "driver": "explore",
+        "extension": "org.devshell.busfactory.codex-cli",
+        "kind": "cli_shift",
+        "parent": null,
+        "prompt_via": "stdin"
+      },
+      "isolation": "none",
+      "key": "draft",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
+      "n": 1,
+      "output": "summary",
+      "parent": null,
+      "prompt": {
+        "reads": [
+          "input"
+        ],
+        "sha256": "sha256:29481936eba613c559b20f31ef9513e70cd677ce6c7c7ac7da3563b86c0a5a8a",
+        "stable_prefix_bytes": 30,
+        "volatile_at_end": true
+      },
+      "requires": [],
+      "retries": 0,
+      "runtime": "cli.codex"
+    },
+    {
+      "driver": "explore",
+      "driver_sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
+      "gate": null,
+      "invocation": {
+        "argv": [
+          "-p",
+          "<prompt of stop review, template sha256:3e72e0cc0dcebd84e63f9c22fe16ac17b3acee7bd85faf3b77e47c1bd50f2e71, rendered at run time>",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--no-session-persistence",
+          "--setting-sources",
+          "project",
+          "--strict-mcp-config",
+          "--permission-prompts",
+          "none",
+          "--tools",
+          "Glob,Grep,Read",
+          "--allowedTools",
+          "Glob,Grep,Read"
+        ],
+        "denied_until_approved": [],
+        "env_allowlist": [
+          "CLAUDE_CONFIG_DIR",
+          "HOME",
+          "LANG",
+          "PATH",
+          "USER"
+        ],
+        "kind": "process",
+        "program": "claude",
+        "shell": false,
+        "stdin": "null",
+        "writes_files": []
+      },
+      "isolation": "none",
+      "key": "review",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
+      "n": 2,
+      "output": "summary",
+      "parent": null,
+      "prompt": {
+        "reads": [
+          "prev.summary"
+        ],
+        "sha256": "sha256:3e72e0cc0dcebd84e63f9c22fe16ac17b3acee7bd85faf3b77e47c1bd50f2e71",
+        "stable_prefix_bytes": 49,
+        "volatile_at_end": true
+      },
+      "requires": [],
+      "retries": 0,
+      "runtime": "cli.claude"
+    }
+  ],
+  "route": {
+    "description": "Draft on one provider's CLI, review on another's; the driver_handoff needs your yes",
+    "name": "cross-provider",
+    "revision": null,
+    "source_sha256": "sha256:0c59cb39beab8dbf89575847329e507aef91203f94bfdfbad2773da7763c0824"
+  }
+}

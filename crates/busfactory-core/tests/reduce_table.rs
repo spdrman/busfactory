@@ -48,7 +48,7 @@ fn a_big_tool_input_goes_behind_a_handle_and_a_small_one_stays_inline() {
     let mut small = tool_call(false);
     small.input = serde_json::json!({"command": "ls"});
     a.step(busfactory_core::Msg::ToolCallRequested {
-        run: R(),
+        shift: R(),
         call: small,
     })
     .unwrap();
@@ -56,7 +56,7 @@ fn a_big_tool_input_goes_behind_a_handle_and_a_small_one_stays_inline() {
     big.id = busfactory_core::ToolCallId(ulid::Ulid::from_parts(1, 99));
     big.input = serde_json::json!({"content": "x".repeat(5000)});
     a.step(busfactory_core::Msg::ToolCallRequested {
-        run: R(),
+        shift: R(),
         call: big,
     })
     .unwrap();
@@ -73,15 +73,15 @@ fn a_big_tool_input_goes_behind_a_handle_and_a_small_one_stays_inline() {
 }
 
 #[test]
-fn the_agent_prompt_body_never_enters_the_graph() {
+fn the_driver_prompt_body_never_enters_the_graph() {
     let mut a = app();
     for c in cases()
         .into_iter()
-        .filter(|c| c.msg.name() == "AgentsReloaded")
+        .filter(|c| c.msg.name() == "DriversReloaded")
     {
         a.step(c.msg).unwrap();
     }
-    let Some(Value::List(items)) = a.graph.read_key("model:agents:defs") else {
+    let Some(Value::List(items)) = a.graph.read_key("model:drivers:defs") else {
         panic!()
     };
     assert!(matches!(get(&items[0], "prompt"), Some(Value::Handle(_))));

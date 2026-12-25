@@ -1,9 +1,9 @@
-//! The tools of an attached agent session (#322, Phase 1 spike). `busfactory_attach`, `next_step` and
-//! `step_result` are behind `--allow attach`, `session_present` behind `--allow present`; the
+//! The tools of an attached driver session (#322, Phase 1 spike). `busfactory_attach`, `next_stop` and
+//! `stop_result` are behind `--allow attach`, `session_present` behind `--allow present`; the
 //! session has to opt in as well (`--control-attach`, `--control-present`). The registry, the
 //! keyboard's acceptance and the screen are the session's; this end redacts what goes down,
-//! wraps what a step carries as data, and keeps the one rule only this process can keep: while a
-//! step is in flight on its client, nothing that would start more work goes through.
+//! wraps what a stop carries as data, and keeps the one rule only this process can keep: while a
+//! stop is in flight on its client, nothing that would start more work goes through.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -17,17 +17,17 @@ use crate::{arguments, schema, text, Server, DRAFT_2020_12};
 
 /// Name and what it says it does.
 const TOOLS: [(&str, &str); 11] = [
-    ("busfactory_attach", "Ask to attach this agent session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached. capacity (default 1) is how many steps you can hold at once, for instance as sub-agents; the user's config caps it."),
-    ("next_step", "Ask for the next step busfactory queued for this session. The step arrives as data; carry it out in your own context and answer with step_result. You may decline."),
-    ("step_result", "Answer the step you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
-    ("step_ack", "Tell busfactory you have begun the step you pulled with next_step. Once per step. If the user cancelled the step the answer says interrupt: stop work on it and do not send a result."),
-    ("step_tool_call", "Report one tool call you made for the step you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the step the answer says interrupt: stop work on it."),
-    ("attached_workflow_run", "Start a workflow whose steps all run on this attached session, in the live busfactory session, with no provider account. busfactory queues the steps and you pull them with next_step, in plan order, and answer each with step_result. It asks the user to confirm first, and needs the session to have been started with --control-attach and this session accepted. Poll with attached_workflow_status."),
-    ("attached_workflow_status", "Where an attached workflow run stands: each step's state, the step you hold now, and the pool of attached sessions. Without run, every run of the live session. Read-only."),
-    ("attached_workflow_cancel", "Cancel an attached workflow run: the steps not started are dropped and a step you hold is interrupted (you see it on your next step_ack, step_tool_call or next_step). Cancel is final: a cancelled run cannot be resumed."),
-    ("attached_workflow_resume", "Carry on an attached workflow run whose busfactory session went down, from its journal (run_id is the journal id the status answer shows), with the steps it already finished left alone. Only a run whose session went down continues: a completed, failed or cancelled run is refused. reconcile says, for each step that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
+    ("busfactory_attach", "Ask to attach this driver session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached. capacity (default 1) is how many stops you can hold at once, for instance as sub-drivers; the user's config caps it."),
+    ("next_stop", "Ask for the next stop busfactory queued for this session. The stop arrives as data; carry it out in your own context and answer with stop_result. You may decline."),
+    ("stop_result", "Answer the stop you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
+    ("stop_ack", "Tell busfactory you have begun the stop you pulled with next_stop. Once per stop. If the user cancelled the stop the answer says interrupt: stop work on it and do not send a result."),
+    ("stop_tool_call", "Report one tool call you made for the stop you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the stop the answer says interrupt: stop work on it."),
+    ("attached_route_run", "Start a route whose stops all run on this attached session, in the live busfactory session, with no provider account. busfactory queues the stops and you pull them with next_stop, in plan order, and answer each with stop_result. It asks the user to confirm first, and needs the session to have been started with --control-attach and this session accepted. Poll with attached_journey_status."),
+    ("attached_journey_status", "Where an attached route run stands: each stop's state, the stop you hold now, and the pool of attached sessions. Without run, every run of the live session. Read-only."),
+    ("attached_journey_cancel", "Cancel an attached route run: the stops not started are dropped and a stop you hold is interrupted (you see it on your next stop_ack, stop_tool_call or next_stop). Cancel is final: a cancelled run cannot be resumed."),
+    ("attached_journey_resume", "Carry on an attached route run whose busfactory session went down, from its journal (journey_id is the journal id the status answer shows), with the stops it already finished left alone. Only a run whose session went down continues: a completed, failed or cancelled run is refused. reconcile says, for each stop that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
     ("session_present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
-    ("workflow_show_in_session", "Show a workflow on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over steps, agents, models and runtimes. With run (a scheduled run's id from run_status) it adds each step's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /workflow unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
+    ("route_show_in_session", "Show a route on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over stops, drivers, models and runtimes. With run (a scheduled run's id from execution_status) it adds each stop's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /route unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
 ];
 
 const USAGE_KEYS: [&str; 3] = ["input_tokens", "output_tokens", "model"];
@@ -49,47 +49,47 @@ fn input_schema(tool: &str) -> Value {
             json!({ "label": string, "lineage": list, "requires": list, "model": string, "capacity": { "type": "integer", "minimum": 1 } }),
             vec![],
         ),
-        "next_step" => (
+        "next_stop" => (
             json!({ "wait_ms": { "type": "integer", "minimum": 0 } }),
             vec![],
         ),
-        "step_result" => (
+        "stop_result" => (
             json!({ "token": string, "status": { "type": "string", "enum": ["done", "declined", "failed"] }, "summary": string, "input_tokens": count, "output_tokens": count, "model": string }),
             vec!["token", "status", "summary"],
         ),
-        "step_ack" => (
+        "stop_ack" => (
             json!({ "token": string, "input_tokens": count, "output_tokens": count, "model": string }),
             vec!["token"],
         ),
-        "step_tool_call" => (
+        "stop_tool_call" => (
             json!({ "token": string, "name": string }),
             vec!["token", "name"],
         ),
-        "attached_workflow_run" => (
+        "attached_route_run" => (
             json!({ "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" }, "input": string }),
             vec!["name"],
         ),
-        "attached_workflow_status" | "attached_workflow_cancel" => (
+        "attached_journey_status" | "attached_journey_cancel" => (
             json!({ "run": string }),
-            if tool == "attached_workflow_cancel" { vec!["run"] } else { vec![] },
+            if tool == "attached_journey_cancel" { vec!["run"] } else { vec![] },
         ),
-        "attached_workflow_resume" => (
+        "attached_journey_resume" => (
             json!({
-                "run_id": string,
+                "journey_id": string,
                 "reconcile": { "type": "array", "maxItems": 64, "items": {
                     "type": "object",
-                    "properties": { "step": string, "applied": { "type": "boolean" } },
-                    "required": ["step", "applied"],
+                    "properties": { "stop": string, "applied": { "type": "boolean" } },
+                    "required": ["stop", "applied"],
                     "additionalProperties": false,
                 } },
             }),
-            vec!["run_id"],
+            vec!["journey_id"],
         ),
         "session_present" => (
             json!({ "title": string, "message": string, "columns": list, "rows": { "type": "array", "items": list } }),
             vec!["title"],
         ),
-        "workflow_show_in_session" => (
+        "route_show_in_session" => (
             json!({ "name": string, "run": string, "pin": { "type": "boolean" } }),
             vec!["name"],
         ),
@@ -108,8 +108,8 @@ pub(crate) fn tools() -> Vec<Tool> {
     TOOLS
         .iter()
         .map(|(name, about)| {
-            let status = *name == "attached_workflow_status";
-            let reads = *name == "next_step" || status;
+            let status = *name == "attached_journey_status";
+            let reads = *name == "next_stop" || status;
             Tool::new(*name, *about, schema(input_schema(name)))
                 .with_raw_output_schema(schema(
                     json!({ "$schema": DRAFT_2020_12, "type": "object" }),
@@ -135,7 +135,7 @@ fn list(server: &Server, v: Option<&Value>) -> Vec<String> {
     })
 }
 
-/// How often a waiting `next_step` asks the session again, and the longest it waits. The session
+/// How often a waiting `next_stop` asks the session again, and the longest it waits. The session
 /// answers at once, so the wait is here; the poll stays well inside the socket's line limit.
 const POLL: Duration = Duration::from_secs(3);
 const WAIT_MAX: Duration = Duration::from_secs(20);
@@ -199,9 +199,9 @@ fn store_token(file: &std::path::Path, token: &str) -> std::io::Result<()> {
 }
 
 impl Server {
-    /// `next_step` with `wait_ms`: asks until a step comes or the wait (at most 20 s) is spent,
+    /// `next_stop` with `wait_ms`: asks until a stop comes or the wait (at most 20 s) is spent,
     /// without holding the thread.
-    pub(crate) async fn next_step_waiting(
+    pub(crate) async fn next_stop_waiting(
         &self,
         client: Option<&Implementation>,
         addr: Option<SocketAddr>,
@@ -211,12 +211,12 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let until = tokio::time::Instant::now() + Duration::from_millis(wait_ms).min(WAIT_MAX);
         loop {
-            let answer = self.call_from(client, addr, "next_step", args.clone(), now);
+            let answer = self.call_from(client, addr, "next_stop", args.clone(), now);
             let empty = answer.as_ref().is_ok_and(|r| {
                 r.is_error != Some(true)
                     && r.structured_content
                         .as_ref()
-                        .is_some_and(|b| b["step"].is_null() && b.get("interrupt").is_none())
+                        .is_some_and(|b| b["stop"].is_null() && b.get("interrupt").is_none())
             });
             if !empty || tokio::time::Instant::now() + POLL > until {
                 return answer;
@@ -242,7 +242,7 @@ impl Server {
         let request = match name {
             "busfactory_attach" => {
                 let m = arguments(name, args, &[], &["label", "lineage", "requires", "model", "capacity"])?;
-                // How many steps this session holds at once, each run as a sub-agent; busfactory caps it.
+                // How many stops this session holds at once, each run as a sub-driver; busfactory caps it.
                 let capacity = match m.get("capacity") {
                     None | Some(Value::Null) => None,
                     Some(c) => match c.as_u64().filter(|n| *n >= 1) {
@@ -255,7 +255,7 @@ impl Server {
                         }
                     },
                 };
-                // The process that spawned this one is the agent session.
+                // The process that spawned this one is the driver session.
                 #[cfg(unix)]
                 let pid = Some(std::os::unix::process::parent_id());
                 #[cfg(not(unix))]
@@ -272,28 +272,28 @@ impl Server {
                     "cwd": std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
                 })
             }
-            "next_step" => {
+            "next_stop" => {
                 arguments(name, args, &[], &["wait_ms"])?;
-                json!({ "op": "next_step" })
+                json!({ "op": "next_stop" })
             }
-            "step_result" => {
+            "stop_result" => {
                 let m = arguments(name, args, &["token", "status", "summary"], &USAGE_KEYS)?;
                 let status = text(name, m, "status")?;
                 if !["done", "declined", "failed"].contains(&status) {
                     return Err(ErrorData::invalid_params(
-                        "step_result: status is done, declined or failed",
+                        "stop_result: status is done, declined or failed",
                         None,
                     ));
                 }
                 let summary = text(name, m, "summary")?;
                 if summary.len() > SESSION_TEXT_MAX {
                     return Ok(self.fail(format!(
-                        "step_result: the summary is over {} KiB, so nothing was sent",
+                        "stop_result: the summary is over {} KiB, so nothing was sent",
                         SESSION_TEXT_MAX / 1024
                     )));
                 }
                 let mut op = json!({
-                    "op": "step_result",
+                    "op": "stop_result",
                     "token": text(name, m, "token")?,
                     "status": status,
                     "summary": self.redactor.redact(summary),
@@ -301,81 +301,81 @@ impl Server {
                 with_usage(m, &mut op);
                 op
             }
-            "step_ack" => {
+            "stop_ack" => {
                 let m = arguments(name, args, &["token"], &USAGE_KEYS)?;
-                let mut op = json!({ "op": "step_ack", "token": text(name, m, "token")? });
+                let mut op = json!({ "op": "stop_ack", "token": text(name, m, "token")? });
                 with_usage(m, &mut op);
                 op
             }
-            "step_tool_call" => {
+            "stop_tool_call" => {
                 let m = arguments(name, args, &["token", "name"], &[])?;
                 json!({
-                    "op": "step_tool_call",
+                    "op": "stop_tool_call",
                     "token": text(name, m, "token")?,
                     "name": self.redactor.redact(text(name, m, "name")?),
                 })
             }
-            "attached_workflow_run" => {
+            "attached_route_run" => {
                 let m = arguments(name, args, &["name"], &["input"])?;
                 let wf = text(name, m, "name")?;
-                if !busfactory_core::workflow::valid_name(wf) {
+                if !busfactory_core::route::valid_name(wf) {
                     return Ok(self.fail("the name must match ^[a-z0-9][a-z0-9_-]{0,63}$"));
                 }
                 let input = m.get("input").map_or(Ok(""), |_| text(name, m, "input"))?;
                 if input.len() > SESSION_TEXT_MAX {
                     return Ok(self.fail(format!(
-                        "attached_workflow_run: the input is over {} KiB, so nothing was started",
+                        "attached_route_run: the input is over {} KiB, so nothing was started",
                         SESSION_TEXT_MAX / 1024
                     )));
                 }
-                json!({ "op": "attached_run", "name": wf, "input": self.redactor.redact(input) })
+                json!({ "op": "attached_route_run", "name": wf, "input": self.redactor.redact(input) })
             }
-            "attached_workflow_status" => {
+            "attached_journey_status" => {
                 let m = arguments(name, args, &[], &["run"])?;
-                let mut request = json!({ "op": "attached_run_status" });
+                let mut request = json!({ "op": "attached_journey_status" });
                 if m.contains_key("run") {
                     request["run"] = json!(text(name, m, "run")?);
                 }
                 request
             }
-            "attached_workflow_cancel" => {
+            "attached_journey_cancel" => {
                 let m = arguments(name, args, &["run"], &[])?;
-                json!({ "op": "attached_run_cancel", "run": text(name, m, "run")? })
+                json!({ "op": "attached_journey_cancel", "run": text(name, m, "run")? })
             }
-            "attached_workflow_resume" => {
-                let m = arguments(name, args, &["run_id"], &["reconcile"])?;
+            "attached_journey_resume" => {
+                let m = arguments(name, args, &["journey_id"], &["reconcile"])?;
                 let mut reconcile = Vec::new();
                 let given = match m.get("reconcile") {
                     None => &[][..],
                     Some(Value::Array(a)) => a.as_slice(),
                     Some(_) => {
                         return Err(ErrorData::invalid_params(
-                            "attached_workflow_resume: reconcile is a list of {step, applied}",
+                            "attached_journey_resume: reconcile is a list of {stop, applied}",
                             None,
                         ))
                     }
                 };
                 for r in given {
-                    let (Some(step), Some(applied)) = (
-                        r.get("step").and_then(Value::as_str),
+                    let (Some(stop), Some(applied)) = (
+                        r.get("stop").and_then(Value::as_str),
                         r.get("applied").and_then(Value::as_bool),
                     ) else {
                         return Err(ErrorData::invalid_params(
-                            "attached_workflow_resume: reconcile is a list of {step, applied}",
+                            "attached_journey_resume: reconcile is a list of {stop, applied}",
                             None,
                         ));
                     };
-                    reconcile.push(json!({ "step": self.redactor.redact(step), "applied": applied }));
+                    reconcile.push(json!({ "stop": self.redactor.redact(stop), "applied": applied }));
                 }
                 if reconcile.len() > 64 {
                     return Err(ErrorData::invalid_params(
-                        "attached_workflow_resume: at most 64 reconcile entries",
+                        "attached_journey_resume: at most 64 reconcile entries",
                         None,
                     ));
                 }
-                json!({ "op": "attached_run_resume", "run_id": text(name, m, "run_id")?, "reconcile": reconcile })
+                json!({ "op": "attached_journey_resume", "journey_id": text(name, m, "journey_id")?, "reconcile": reconcile })
             }
-            "workflow_show_in_session" => {
+            "route_show_in_session" => {
                 let m = arguments(name, args, &["name"], &["run", "pin"])?;
                 let pin = match m.get("pin") {
                     None => false,
@@ -387,7 +387,7 @@ impl Server {
                         ))
                     }
                 };
-                use busfactory_core::workflow::distribution::{distribution, flow, panel};
+                use busfactory_core::route::distribution::{distribution, flow, panel};
                 let (view, numbers, mut diagram) = match m.get("run").and_then(Value::as_str) {
                     None => match self.compiled(name, m)? {
                         Ok(plan) => (
@@ -409,7 +409,7 @@ impl Server {
                                 .and_then(|link| {
                                     link.call_quick(
                                         name,
-                                        json!({ "op": "attached_run_status", "run": id }),
+                                        json!({ "op": "attached_journey_status", "run": id }),
                                     )
                                     .ok()
                                 })
@@ -418,11 +418,11 @@ impl Server {
                             let Some(row) = row else {
                                 return Ok(self.fail("no run with that handle (it is unknown, or from another server process)"));
                             };
-                            if row["workflow"] != m["name"] {
+                            if row["route"] != m["name"] {
                                 return Ok(self.fail(format!(
                                     "run {id} is a run of {}, not of {}",
-                                    row["workflow"].as_str().unwrap_or("another workflow"),
-                                    m["name"].as_str().unwrap_or("that workflow")
+                                    row["route"].as_str().unwrap_or("another route"),
+                                    m["name"].as_str().unwrap_or("that route")
                                 )));
                             }
                             match self.compiled(name, m)? {
@@ -437,20 +437,20 @@ impl Server {
                         }
                         Some(mut body) => {
                             let Some(plan) = self.pinned_plan(&body, name) else {
-                                return Ok(self.fail("that run has no step view: only a run on the scheduler does, see run_status"));
+                                return Ok(self.fail("that run has no stop view: only a run on the scheduler does, see execution_status"));
                             };
-                            if plan["workflow"]["name"] != m["name"] {
+                            if plan["route"]["name"] != m["name"] {
                                 return Ok(self.fail(format!(
                                     "run {id} is a run of {}, not of {}",
-                                    plan["workflow"]["name"]
+                                    plan["route"]["name"]
                                         .as_str()
-                                        .unwrap_or("another workflow"),
-                                    m["name"].as_str().unwrap_or("that workflow")
+                                        .unwrap_or("another route"),
+                                    m["name"].as_str().unwrap_or("that route")
                                 )));
                             }
-                            self.place_steps(name, &mut body["scheduler"], &plan);
+                            self.place_stops(name, &mut body["scheduler"], &plan);
                             let mut diagram = flow(&plan, Some(&body["scheduler"]));
-                            diagram["run"] = body["scheduler"]["run_id"].clone();
+                            diagram["run"] = body["scheduler"]["journey_id"].clone();
                             (
                                 panel(&plan, Some(&body["scheduler"])),
                                 distribution(&plan),
@@ -503,7 +503,7 @@ impl Server {
         // from a stranger that only reuses its name. A refused resume changes nothing: it is asked.
         let resumes = matches!(
             name,
-            "busfactory_attach" | "session_present" | "workflow_show_in_session"
+            "busfactory_attach" | "session_present" | "route_show_in_session"
         );
         let file = token_file(client);
         if let (true, Some(token)) = (
@@ -536,7 +536,7 @@ impl Server {
         }
         let change = !matches!(
             name,
-            "next_step" | "step_ack" | "step_tool_call" | "attached_workflow_status"
+            "next_stop" | "stop_ack" | "stop_tool_call" | "attached_journey_status"
         );
         if change {
             let limited = self
@@ -553,8 +553,8 @@ impl Server {
         }
         let answer = link.call(client, request);
         // A result, whether the session took it or refused it as late or used, ends the wait:
-        // the step is over either way.
-        if name == "step_result" {
+        // the stop is over either way.
+        if name == "stop_result" {
             let mut held = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             if held.as_ref().map(|h| h.0.as_str()) == args.get("token").and_then(Value::as_str) {
                 *held = None;
@@ -564,7 +564,7 @@ impl Server {
             Ok(a) => a,
             Err(why) => return Ok(self.fail(why)),
         };
-        // The token the session hands back goes to a private file, never to the agent.
+        // The token the session hands back goes to a private file, never to the driver.
         if let Some(token) = answer
             .as_object_mut()
             .and_then(|o| o.remove("client_token"))
@@ -577,7 +577,7 @@ impl Server {
                 }
             }
         }
-        // The claim goes to a private file too, and is never shown to the agent.
+        // The claim goes to a private file too, and is never shown to the driver.
         if let Some(claim) = answer.as_object_mut().and_then(|o| o.remove("claim")) {
             if let (Some(f), Some(c)) = (claim_file.as_deref(), claim.as_str()) {
                 if let Err(e) = store_token(f, c) {
@@ -587,7 +587,7 @@ impl Server {
                 }
             }
         }
-        // An interrupt ends the wait: the step is over, and a late result would be refused.
+        // An interrupt ends the wait: the stop is over, and a late result would be refused.
         if answer["interrupt"].as_bool() == Some(true) {
             let mut held = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             if held.as_ref().map(|h| h.0.as_str()) == args.get("token").and_then(Value::as_str) {
@@ -595,17 +595,17 @@ impl Server {
             }
         }
         match name {
-            "next_step" => {
+            "next_stop" => {
                 let mut answer = answer;
-                if let Some(step) = answer.get_mut("step").filter(|s| !s.is_null()) {
-                    let token = step["token"].as_str().unwrap_or_default().to_owned();
-                    let prompt = step["prompt"].as_str().unwrap_or_default().to_owned();
-                    let what = "a step busfactory asks this session to carry out, from the busfactory session the user attached it to";
-                    step["prompt"] = json!(self.as_data(what, &prompt, None));
-                    step["how_to_answer"] = json!(format!(
-                        "carry it out here, then call step_result with token {token}; you may decline"
+                if let Some(stop) = answer.get_mut("stop").filter(|s| !s.is_null()) {
+                    let token = stop["token"].as_str().unwrap_or_default().to_owned();
+                    let prompt = stop["prompt"].as_str().unwrap_or_default().to_owned();
+                    let what = "a stop busfactory asks this session to carry out, from the busfactory session the user attached it to";
+                    stop["prompt"] = json!(self.as_data(what, &prompt, None));
+                    stop["how_to_answer"] = json!(format!(
+                        "carry it out here, then call stop_result with token {token}; you may decline"
                     ));
-                    let secs = step["deadline_secs"].as_u64().unwrap_or(0);
+                    let secs = stop["deadline_secs"].as_u64().unwrap_or(0);
                     *self.in_flight.lock().unwrap_or_else(|e| e.into_inner()) = Some((
                         token,
                         std::time::Instant::now() + std::time::Duration::from_secs(secs),
@@ -613,7 +613,7 @@ impl Server {
                 }
                 Ok(self.done(answer))
             }
-            "workflow_show_in_session" => {
+            "route_show_in_session" => {
                 let mut answer = answer;
                 answer["distribution"] = shown.unwrap_or(Value::Null);
                 Ok(self.done(answer))

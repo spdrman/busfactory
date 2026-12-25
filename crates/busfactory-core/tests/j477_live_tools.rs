@@ -1,17 +1,17 @@
-//! #477 (J7): tools added to a running session, and agent and workflow files read again when they
+//! #477 (J7): tools added to a running session, and driver and route files read again when they
 //! change. Every test is named with the issue number.
 
 mod common;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use busfactory_core::agent::discover::discover;
-use busfactory_core::agent::reload_summary;
+use busfactory_core::driver::discover::discover;
+use busfactory_core::driver::reload_summary;
 use busfactory_core::live_tools::LiveTools;
+use busfactory_core::route::compile::capability_problems;
+use busfactory_core::route::{self, Route};
 use busfactory_core::state::value::{as_str, get};
 use busfactory_core::tools::{Bash, ToolRegistry};
-use busfactory_core::workflow::compile::capability_problems;
-use busfactory_core::workflow::{self, Workflow};
 use busfactory_core::*;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 fn cx(cwd: &std::path::Path) -> ToolCx {
     ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: cwd.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -28,18 +28,18 @@ fn cx(cwd: &std::path::Path) -> ToolCx {
     }
 }
 
-fn explore() -> AgentDef {
+fn explore() -> DriverDef {
     let dir = tempfile::tempdir().unwrap();
-    let name: AgentName = "explore".parse().unwrap();
+    let name: DriverName = "explore".parse().unwrap();
     discover(None, dir.path(), None, &[], &[])
         .unwrap()
-        .agents
+        .drivers
         .swap_remove(&name)
         .unwrap()
 }
 
-/// What a run of `def` is allowed, with the live tools merged the way the run loop does at its start.
-fn eff(def: &AgentDef, live: &LiveTools) -> EffectiveTools {
+/// What a shift of `def` is allowed, with the live tools merged the way the shift loop does at its start.
+fn eff(def: &DriverDef, live: &LiveTools) -> EffectiveTools {
     let mut eff = effective_tools(def, def.role, 1, false, 3);
     eff.allow.extend(live.allow_for(def.name.as_str()));
     eff
@@ -78,7 +78,7 @@ async fn run_echo(
 }
 
 #[tokio::test]
-async fn j477_a_tool_added_with_tool_add_is_usable_by_the_next_run() {
+async fn j477_a_tool_added_with_tool_add_is_usable_by_the_next_shift() {
     let live = std::sync::Arc::new(LiveTools::default());
     let ex = executor(&live);
     let def = explore();
@@ -96,7 +96,7 @@ async fn j477_a_tool_added_with_tool_add_is_usable_by_the_next_run() {
         matches!(before, Err(ToolError::Denied { .. })),
         "{before:?}"
     );
-    // The keyboard adds it, with no restart: the next run's tool list has it.
+    // The keyboard adds it, with no restart: the next shift's tool list has it.
     live.run_line("add echo", None).unwrap();
     let after = run_echo(
         &ex,
@@ -112,7 +112,7 @@ async fn j477_a_tool_added_with_tool_add_is_usable_by_the_next_run() {
 }
 
 #[tokio::test]
-async fn j477_a_removed_tool_is_gone_from_the_next_run() {
+async fn j477_a_removed_tool_is_gone_from_the_next_shift() {
     let live = std::sync::Arc::new(LiveTools::default());
     let ex = executor(&live);
     let def = explore();
@@ -210,7 +210,7 @@ async fn j477_answering_allow_for_the_session_at_the_prompt_approves_the_held_to
 }
 
 #[test]
-fn j477_a_tool_goes_to_named_agents_or_to_all() {
+fn j477_a_tool_goes_to_named_drivers_or_to_all() {
     let live = LiveTools::default();
     live.run_line("add tea --agents explore,plan", None)
         .unwrap();
@@ -225,7 +225,7 @@ fn j477_a_tool_goes_to_named_agents_or_to_all() {
     assert_eq!(names("lead"), ["bash(jq *)"]);
     let listed = live.apply(&json!({"action": "list"}), None).unwrap();
     assert_eq!(listed["tools"][0]["pattern"], "bash(tea *)");
-    assert_eq!(listed["tools"][0]["agents"], json!(["explore", "plan"]));
+    assert_eq!(listed["tools"][0]["drivers"], json!(["explore", "plan"]));
 }
 
 #[test]
@@ -291,48 +291,48 @@ fn j477_a_saved_tool_added_over_mcp_comes_back_unapproved() {
 #[test]
 fn j477_a_step_that_requires_a_capability_a_live_tool_grants_validates() {
     let dir = tempfile::tempdir().unwrap();
-    let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
-    let text = "[[step]]\nagent = \"explore\"\nrequires = [\"shell\"]\nprompt = \"p {{input}}\"\n";
-    let wf = Workflow::parse("t", text).unwrap();
+    let drivers = discover(None, dir.path(), None, &[], &[]).unwrap().drivers;
+    let text = "[[stop]]\nagent = \"explore\"\nrequires = [\"shell\"]\nprompt = \"p {{input}}\"\n";
+    let wf = Route::parse("t", text).unwrap();
     assert_eq!(
-        capability_problems(&wf, &agents, &LiveTools::default()).len(),
+        capability_problems(&wf, &drivers, &LiveTools::default()).len(),
         1
     );
 
     let live = LiveTools::default();
-    assert_eq!(capability_problems(&wf, &agents, &live).len(), 1);
+    assert_eq!(capability_problems(&wf, &drivers, &live).len(), 1);
     live.run_line("add tea --agents plan", None).unwrap();
     assert_eq!(
-        capability_problems(&wf, &agents, &live).len(),
+        capability_problems(&wf, &drivers, &live).len(),
         1,
-        "a tool for another agent grants nothing here"
+        "a tool for another driver grants nothing here"
     );
     live.run_line("add glab --agents explore", None).unwrap();
-    assert!(capability_problems(&wf, &agents, &live).is_empty());
+    assert!(capability_problems(&wf, &drivers, &live).is_empty());
 
-    let net = "[[step]]\nagent = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";
-    let wf = Workflow::parse("t", net).unwrap();
-    assert_eq!(capability_problems(&wf, &agents, &live).len(), 1);
+    let net = "[[stop]]\nagent = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";
+    let wf = Route::parse("t", net).unwrap();
+    assert_eq!(capability_problems(&wf, &drivers, &live).len(), 1);
     live.run_line("add curl --agents explore --grants network", None)
         .unwrap();
-    assert!(capability_problems(&wf, &agents, &live).is_empty());
+    assert!(capability_problems(&wf, &drivers, &live).is_empty());
 }
 
 #[test]
-fn j477_an_edited_agent_file_is_picked_up_and_named_in_what_was_reloaded() {
+fn j477_an_edited_driver_file_is_picked_up_and_named_in_what_was_reloaded() {
     let home = tempfile::tempdir().unwrap();
-    let agents = home.path().join("agents");
-    std::fs::create_dir_all(&agents).unwrap();
-    let file = agents.join("scribe.md");
+    let drivers = home.path().join("drivers");
+    std::fs::create_dir_all(&drivers).unwrap();
+    let file = drivers.join("scribe.md");
     std::fs::write(
         &file,
         "---\nname: scribe\ndescription: first\n---\nWrite.\n",
     )
     .unwrap();
     let load = || {
-        discover(None, home.path(), Some(&agents), &[], &[])
+        discover(None, home.path(), Some(&drivers), &[], &[])
             .unwrap()
-            .agents
+            .drivers
             .into_values()
             .collect::<Vec<_>>()
     };
@@ -343,7 +343,7 @@ fn j477_an_edited_agent_file_is_picked_up_and_named_in_what_was_reloaded() {
     )
     .unwrap();
     std::fs::write(
-        agents.join("editor.md"),
+        drivers.join("editor.md"),
         "---\nname: editor\ndescription: e\n---\nEdit.\n",
     )
     .unwrap();
@@ -351,27 +351,27 @@ fn j477_an_edited_agent_file_is_picked_up_and_named_in_what_was_reloaded() {
     let said = reload_summary(&before, &after);
     assert_eq!(said, ["added editor", "changed scribe"]);
     assert!(reload_summary(&after, &after).is_empty());
-    std::fs::remove_file(agents.join("editor.md")).unwrap();
+    std::fs::remove_file(drivers.join("editor.md")).unwrap();
     assert_eq!(reload_summary(&after, &load()), ["removed editor"]);
 }
 
 #[test]
-fn j477_an_edited_workflow_file_is_picked_up_by_the_next_listing() {
+fn j477_an_edited_route_file_is_picked_up_by_the_next_listing() {
     let home = tempfile::tempdir().unwrap();
     let (project, config) = (home.path().join("proj"), home.path().join("cfg"));
-    let dir = workflow::dirs(&project, Some(&config)).remove(0);
+    let dir = route::dirs(&project, Some(&config)).remove(0);
     std::fs::create_dir_all(&dir).unwrap();
-    let step = "[[step]]\nagent = \"explore\"\nprompt = \"p {{input}}\"\n";
-    std::fs::write(dir.join("w.toml"), format!("description = \"one\"\n{step}")).unwrap();
+    let stop = "[[stop]]\nagent = \"explore\"\nprompt = \"p {{input}}\"\n";
+    std::fs::write(dir.join("w.toml"), format!("description = \"one\"\n{stop}")).unwrap();
     let described = || {
-        workflow::list(&workflow::dirs(&project, Some(&config)))
+        route::list(&route::dirs(&project, Some(&config)))
             .remove(0)
             .parsed
             .unwrap()
             .description
     };
     assert_eq!(described(), "one");
-    std::fs::write(dir.join("w.toml"), format!("description = \"two\"\n{step}")).unwrap();
+    std::fs::write(dir.join("w.toml"), format!("description = \"two\"\n{stop}")).unwrap();
     assert_eq!(described(), "two");
 }
 
@@ -379,11 +379,11 @@ fn j477_an_edited_workflow_file_is_picked_up_by_the_next_listing() {
 fn j477_the_session_logs_what_it_reloaded() {
     let mut a = common::app();
     a.step(Msg::Said {
-        text: "reloaded agents: changed scribe".into(),
+        text: "reloaded drivers: changed scribe".into(),
     })
     .unwrap();
     let rows = a.store.log_rows(50);
     assert!(rows
         .iter()
-        .any(|r| get(r, "text").and_then(as_str) == Some("reloaded agents: changed scribe")));
+        .any(|r| get(r, "text").and_then(as_str) == Some("reloaded drivers: changed scribe")));
 }

@@ -2,7 +2,7 @@
 mod replay_run;
 
 use busfactory_depot_core::Arch;
-use replay_run::{replay, rows, Jobs, Shape, Waits};
+use replay_run::{replay, rows, Passengers, Shape, Waits};
 
 fn show(name: &str, shape: &str, w: &Waits) {
     println!(
@@ -19,8 +19,8 @@ fn show(name: &str, shape: &str, w: &Waits) {
 }
 
 async fn both(shape: Shape, name: &str) -> (Waits, Waits) {
-    let pinned = replay(shape, Jobs::Pinned).await;
-    let portable = replay(shape, Jobs::Portable).await;
+    let pinned = replay(shape, Passengers::Pinned).await;
+    let portable = replay(shape, Passengers::Portable).await;
     show("pinned", name, &pinned);
     show("portable", name, &portable);
     (pinned, portable)
@@ -47,7 +47,7 @@ fn the_recorded_list_has_only_numbers_hashes_and_arches_747() {
 }
 
 #[tokio::test]
-async fn with_both_nodes_healthy_portable_jobs_wait_less_in_total_and_at_p95_747() {
+async fn with_both_buses_healthy_portable_passengers_wait_less_in_total_and_at_p95_747() {
     let (pinned, portable) = both(Shape::Healthy, "healthy").await;
     assert_eq!(pinned.started + pinned.never_started, rows().len());
     assert_eq!(portable.started, rows().len());
@@ -59,7 +59,7 @@ async fn with_both_nodes_healthy_portable_jobs_wait_less_in_total_and_at_p95_747
 }
 
 #[tokio::test]
-async fn with_mars_limited_to_two_jobs_portable_jobs_wait_less_in_total_747() {
+async fn with_mars_limited_to_two_passengers_portable_passengers_wait_less_in_total_747() {
     let (pinned, portable) = both(Shape::MarsLimited, "mars limited").await;
     assert_eq!(pinned.started, rows().len());
     assert_eq!(portable.started, rows().len());
@@ -68,7 +68,7 @@ async fn with_mars_limited_to_two_jobs_portable_jobs_wait_less_in_total_747() {
 }
 
 #[tokio::test]
-async fn with_mars_gone_every_portable_job_that_fits_the_macbook_starts_and_no_pinned_amd64_job_does_747(
+async fn with_mars_gone_every_portable_passenger_that_fits_the_macbook_starts_and_no_pinned_amd64_passenger_does_747(
 ) {
     let (pinned, portable) = both(Shape::MarsGone, "mars gone").await;
     let fits = |r: &replay_run::Row| r.cpu <= 6 && r.mem_mib <= 19 * 1024;

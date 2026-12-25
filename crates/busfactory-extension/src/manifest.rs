@@ -49,7 +49,7 @@ pub enum UsageQuality {
 }
 
 /// Who reads the CLI's events. The built-in engine is the host's own Claude parser (stateful: it
-/// keeps tool-use to agent maps, dedupes across channels and has a `finish` step, which a
+/// keeps tool-use to driver maps, dedupes across channels and has a `finish` stop, which a
 /// declarative manifest cannot express: amendment E1). The declarative engine is for CLIs whose
 /// events are one line, one event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,7 +156,7 @@ pub struct OptionalFlag {
 #[serde(rename_all = "snake_case")]
 pub enum ValueKind {
     ModelId,
-    AgentList,
+    DriverList,
     WorkdirPath,
 }
 

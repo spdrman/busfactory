@@ -1,5 +1,5 @@
-//! The lead's continuity tools (01 section 9): `ledger_update`, `create_handoff` and `recall`.
-//! Workers are not given them, so they never see the ledger (Q24).
+//! The lead's continuity tools (01 section 9): `logbook_update`, `create_transfer` and `recall`.
+//! Drivers are not given them, so they never see the logbook (Q24).
 
 use std::io;
 use std::time::SystemTime;
@@ -9,11 +9,11 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::readonly::input;
-use crate::agent::PermissionMode;
-use crate::continuity::handoff::{self, Front, Handoff};
-use crate::continuity::ledger;
+use crate::continuity::logbook;
 use crate::continuity::recall::MemoryIndex;
+use crate::continuity::transfer::{self, Front, Transfer};
 use crate::continuity::Layout;
+use crate::driver::PermissionMode;
 use crate::msg::{Command, Msg};
 use crate::persist::index::Index;
 use crate::persist::time::date;
@@ -40,13 +40,13 @@ async fn blocking<T: Send + 'static>(
     }
 }
 
-/// Changes one section of the topic's ledger, and tells the graph what the status bar shows.
-pub struct LedgerUpdate {
+/// Changes one section of the topic's logbook, and tells the graph what the status bar shows.
+pub struct LogbookUpdate {
     layout: Layout,
     redactor: Redactor,
 }
 
-impl LedgerUpdate {
+impl LogbookUpdate {
     pub fn new(layout: Layout, redactor: Redactor) -> Self {
         Self { layout, redactor }
     }
@@ -54,7 +54,7 @@ impl LedgerUpdate {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LedgerInput {
+struct LogbookInput {
     section: String,
     text: String,
     #[serde(default)]
@@ -62,21 +62,21 @@ struct LedgerInput {
 }
 
 #[async_trait::async_trait]
-impl Tool for LedgerUpdate {
+impl Tool for LogbookUpdate {
     fn name(&self) -> &'static str {
-        "ledger_update"
+        "logbook_update"
     }
 
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: "ledger_update".into(),
-            description: "Keep the continuity ledger of this project up to date. `section` is Goal, Completed, \
+            name: "logbook_update".into(),
+            description: "Keep the continuity logbook of this project up to date. `section` is Goal, Completed, \
                 In Progress, Blockers or Decisions. `text` replaces the section, or is added to it with \
                 `append`; every line of a list section becomes an item. The first In Progress item and the \
                 Goal are what the status bar shows."
                 .into(),
             schema: json!({"type":"object","required":["section","text"],"additionalProperties":false,"properties":{
-                "section":{"type":"string","enum":ledger::SECTIONS},
+                "section":{"type":"string","enum":logbook::SECTIONS},
                 "text":{"type":"string"},
                 "append":{"type":"boolean"}}}),
         }
@@ -87,38 +87,38 @@ impl Tool for LedgerUpdate {
     }
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
-        let i: LedgerInput = input(v)?;
+        let i: LogbookInput = input(v)?;
         let text = self.redactor.redact(&i.text).into_owned();
         let (layout, today) = (self.layout.clone(), date(SystemTime::now()));
         let (section, append) = (i.section, i.append);
-        let l = blocking(move || ledger::update(&layout, &section, &text, append, &today)).await?;
+        let l = blocking(move || logbook::update(&layout, &section, &text, append, &today)).await?;
         for (to, text) in [
             ("goal", l.goal()),
             ("in_progress", l.in_progress().unwrap_or("")),
         ] {
             let _ = cx
                 .tx
-                .send(Msg::Command(Command::LedgerUpdate {
+                .send(Msg::Command(Command::LogbookUpdate {
                     section: to.into(),
                     text: text.into(),
                 }))
                 .await;
         }
         Ok(json_out(
-            json!({ "ok": true, "path": self.layout.ledger(), "updated": l.updated }),
+            json!({ "ok": true, "path": self.layout.logbook(), "updated": l.updated }),
         ))
     }
 }
 
-/// Writes a handoff (01 section 8.2) for the topic.
-pub struct CreateHandoff {
+/// Writes a transfer (01 section 8.2) for the topic.
+pub struct CreateTransfer {
     layout: Layout,
     redactor: Redactor,
     /// `--outcome` or `BUSFACTORY_OUTCOME`, canonical: goes into the front matter.
     outcome: Option<String>,
 }
 
-impl CreateHandoff {
+impl CreateTransfer {
     pub fn new(layout: Layout, redactor: Redactor, outcome: Option<String>) -> Self {
         Self {
             layout,
@@ -129,23 +129,23 @@ impl CreateHandoff {
 }
 
 #[async_trait::async_trait]
-impl Tool for CreateHandoff {
+impl Tool for CreateTransfer {
     fn name(&self) -> &'static str {
-        "create_handoff"
+        "create_transfer"
     }
 
     fn spec(&self) -> ToolSpec {
         let list = json!({"type":"array"});
         ToolSpec {
-            name: "create_handoff".into(),
-            description: "Write a handoff for the next session: where the work stands and what to do first. \
-                `goal` and `now` are required; the rest follows the Continuous-Claude handoff schema."
+            name: "create_transfer".into(),
+            description: "Write a transfer for the next session: where the work stands and what to do first. \
+                `goal` and `now` are required; the rest follows the Continuous-Claude transfer schema."
                 .into(),
             schema: json!({"type":"object","required":["goal","now"],"additionalProperties":false,"properties":{
                 "goal":{"type":"string","minLength":1},
                 "now":{"type":"string","minLength":1},
-                "status":{"type":"string","enum":handoff::STATUSES},
-                "outcome":{"type":"string","enum":handoff::OUTCOMES},
+                "status":{"type":"string","enum":transfer::STATUSES},
+                "outcome":{"type":"string","enum":transfer::OUTCOMES},
                 "test":{"type":"string"},
                 "done_this_session":list, "blockers":list, "questions":list, "decisions":list,
                 "findings":list, "worked":list, "failed":list, "next":list,
@@ -176,17 +176,20 @@ impl Tool for CreateHandoff {
             status: &status,
             outcome: outcome.as_deref(),
         };
-        let h = Handoff::build(&front, body.as_object().unwrap_or(&Map::new()))
+        let h = Transfer::build(&front, body.as_object().unwrap_or(&Map::new()))
             .map_err(ToolError::Invalid)?;
         let layout = self.layout.clone();
-        let path = blocking(move || handoff::write(&layout, &h, false, now)).await?;
-        let _ = cx.tx.send(Msg::HandoffWritten { path: path.clone() }).await;
+        let path = blocking(move || transfer::write(&layout, &h, false, now)).await?;
+        let _ = cx
+            .tx
+            .send(Msg::TransferWritten { path: path.clone() })
+            .await;
         Ok(json_out(json!({ "ok": true, "path": path })))
     }
 }
 
-/// `recall(query, k)`: the best matches among the memory files, learnings, ledgers and
-/// handoffs in scope.
+/// `recall(query, k)`: the best matches among the memory files, learnings, logbooks and
+/// transfers in scope.
 pub struct Recall {
     layout: Layout,
     /// `memory.recall_k`, for a call that gives no `k`.
@@ -216,7 +219,7 @@ impl Tool for Recall {
         ToolSpec {
             name: "recall".into(),
             description:
-                "Search the memory files, learnings, ledgers and handoffs for a query. Returns \
+                "Search the memory files, learnings, logbooks and transfers for a query. Returns \
                 `[{path, score, snippet}]`, best first; read a file with `read` or `memory_read`."
                     .into(),
             schema: json!({"type":"object","required":["query"],"additionalProperties":false,"properties":{

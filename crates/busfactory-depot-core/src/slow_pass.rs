@@ -9,7 +9,7 @@ pub struct SlowPass {
     pub slowest_phase_ms: Option<u64>,
     pub lock_ms: u64,
     pub health_ms: u64,
-    pub snapshot_ms: u64,
+    pub observation_ms: u64,
     pub slowest_call: Option<String>,
     pub slowest_call_ms: Option<u64>,
     pub io_pressure_hundredths: Option<u32>,
@@ -22,8 +22,8 @@ impl SlowPass {
             parts.push(format!("the slowest phase was {phase} ({ms} ms)"));
         }
         parts.push(format!(
-            "tick lock {} ms, health {} ms, snapshot {} ms",
-            self.lock_ms, self.health_ms, self.snapshot_ms
+            "tick lock {} ms, health {} ms, luggage {} ms",
+            self.lock_ms, self.health_ms, self.observation_ms
         ));
         if let (Some(call), Some(ms)) = (&self.slowest_call, self.slowest_call_ms) {
             parts.push(format!("slowest call {call} ({ms} ms)"));

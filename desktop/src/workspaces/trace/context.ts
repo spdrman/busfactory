@@ -3,8 +3,8 @@ import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import type { Graph } from "../../data/graph";
 import type { ArtifactAction } from "../../data/ipc";
 
-/** A node of the graph, or the delegation edge into it. `key` is `keyOf(attempt, agent)`, or empty
-    for an event no agent owns. `event` is set when one event was picked in the timeline. */
+/** A node of the graph, or the delegation edge into it. `key` is `keyOf(attempt, driver)`, or empty
+    for an event no driver owns. `event` is set when one event was picked in the timeline. */
 export interface Selection {
   kind: "agent" | "edge";
   key: string;

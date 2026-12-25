@@ -362,13 +362,13 @@ fn the_legacy_handshake_works_over_http_too() {
 #[test]
 fn the_list_scenario_matches_the_stdio_golden_transcript_over_http() {
     let home = xdg_temp();
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("ship.toml"),
         "name = \"ship\"\ndescription = \"Plan, build, check\"\n\n\
-         [[step]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
-         [[step]]\nagent = \"build\"\nprompt = \"Build it: {{prev.summary}}\"\n",
+         [[stop]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n\n\
+         [[stop]]\nagent = \"build\"\nprompt = \"Build it: {{prev.summary}}\"\n",
     )
     .unwrap();
     let server = Http::start(home.path(), Some(TOKEN), &[]);
@@ -377,7 +377,7 @@ fn the_list_scenario_matches_the_stdio_golden_transcript_over_http() {
         ("tools/list", json!({})),
         (
             "tools/call",
-            json!({ "name": "workflow_list", "arguments": {} }),
+            json!({ "name": "route_list", "arguments": {} }),
         ),
     ] {
         let (request, reply) = server.rpc(&[], method, params);

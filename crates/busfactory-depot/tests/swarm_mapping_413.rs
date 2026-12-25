@@ -13,9 +13,9 @@ use busfactory_depot_core::clock::{Clock, FakeClock, SystemClock};
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::{
-    AttemptId, Availability, ErrorCode, JobId, JobRequest, JobState, Platform, ResourceRequest,
+    TripId, Availability, ErrorCode, TicketId, PassengerRequest, PassengerState, Platform, ResourceRequest,
 };
-use docker_api::{node, service, task, Api, Shared};
+use docker_api::{bus, service, task, Api, Shared};
 use serde_json::{json, Value};
 
 const GIB: u64 = 1 << 30;
@@ -23,7 +23,7 @@ const GIB: u64 = 1 << 30;
 async fn rig() -> (SwarmBackend, Shared) {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
@@ -37,10 +37,10 @@ fn lock(api: &Shared) -> MutexGuard<'_, Api> {
 
 fn spec() -> ServiceSpec {
     ServiceSpec {
-        pool: "local".into(),
-        job_id: JobId::new(),
-        attempt_id: AttemptId::new(),
-        attempt_number: 1,
+        fleet: "local".into(),
+        ticket_id: TicketId::new(),
+        trip_id: TripId::new(),
+        trip_number: 1,
         image: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
         command: vec!["cargo".into(), "test".into(), "a b;c".into()],
         env: [("RUST_BACKTRACE".to_string(), "1".to_string())].into(),
@@ -60,26 +60,26 @@ fn spec() -> ServiceSpec {
 }
 
 fn ours(name: &str) -> Value {
-    service(name, json!({"depot.managed": "true", "depot.pool": "local"}))
+    service(name, json!({"depot.managed": "true", "depot.fleet": "local"}))
 }
 
 fn foreign(name: &str) -> Value {
     service(
         name,
-        json!({"depot.managed": "true", "depot.pool": "somebody-else"}),
+        json!({"depot.managed": "true", "depot.fleet": "somebody-else"}),
     )
 }
 
-fn running(api: &Shared, name: &str, state: &str, node: &str, err: &str) {
+fn running(api: &Shared, name: &str, state: &str, bus: &str, err: &str) {
     let s = ours(name);
-    let t = task(&s, state, node, err);
+    let t = task(&s, state, bus, err);
     let mut api = lock(api);
     api.services = vec![s];
     api.tasks = vec![t];
 }
 
 #[tokio::test]
-async fn create_sends_one_capped_job_with_no_restart_and_no_swap() {
+async fn create_sends_one_capped_passenger_with_no_restart_and_no_swap() {
     let (backend, api) = rig().await;
     let mut spec = spec();
     spec.secrets = vec![SecretMount {
@@ -100,8 +100,8 @@ async fn create_sends_one_capped_job_with_no_restart_and_no_swap() {
         json!({"MaxConcurrent": 1, "TotalCompletions": 1})
     );
     assert_eq!(sent["Labels"]["depot.managed"], "true");
-    assert_eq!(sent["Labels"]["depot.pool"], "local");
-    assert_eq!(sent["Labels"]["depot.attempt"], spec.attempt_id.to_string());
+    assert_eq!(sent["Labels"]["depot.fleet"], "local");
+    assert_eq!(sent["Labels"]["depot.trip"], spec.trip_id.to_string());
     let template = &sent["TaskTemplate"];
     assert_eq!(template["RestartPolicy"]["Condition"], "none");
     let container = &template["ContainerSpec"];
@@ -141,15 +141,15 @@ async fn create_refuses_what_it_should_not_send() {
     let (backend, api) = rig().await;
     let mut unpinned = spec();
     unpinned.image = "registry.local/depot-rust:latest".into();
-    let mut other_pool = spec();
-    other_pool.pool = "somebody-else".into();
+    let mut other_fleet = spec();
+    other_fleet.fleet = "somebody-else".into();
     let mut no_secret = spec();
     no_secret.secrets = vec![SecretMount {
         secret: "absent".into(),
         target: "depot-token".into(),
         data: None,
     }];
-    for refused in [unpinned, other_pool, no_secret] {
+    for refused in [unpinned, other_fleet, no_secret] {
         let error = backend.create(&refused).await.unwrap_err();
         assert_eq!(error.kind, BackendErrorKind::Rejected, "{error}");
     }
@@ -188,7 +188,7 @@ async fn task_records_map_to_states_without_inventing_exit_codes() {
         (
             "pending",
             "",
-            "no suitable node (insufficient resources on 2 nodes)",
+            "no suitable bus (insufficient resources on 2 buses)",
             T::Pending(P::InsufficientResources),
             None,
         ),
@@ -196,7 +196,7 @@ async fn task_records_map_to_states_without_inventing_exit_codes() {
             "pending",
             "",
             "no suitable node (scheduling constraints not satisfied on 2 nodes)",
-            T::Pending(P::NoSuitableNode),
+            T::Pending(P::NoSuitableBus),
             None,
         ),
         ("new", "", "", T::Pending(P::Other), None),
@@ -228,13 +228,13 @@ async fn task_records_map_to_states_without_inventing_exit_codes() {
         ("shutdown", "n1", "", T::Shutdown, None),
         ("orphaned", "n1", "", T::Orphaned, None),
     ];
-    for &(state, node, err, want, code) in cases {
-        running(&api, "depot-local-x-a1", state, node, err);
+    for &(state, bus, err, want, code) in cases {
+        running(&api, "depot-local-x-a1", state, bus, err);
         let seen = backend.inspect("depot-local-x-a1").await.unwrap().unwrap();
         assert_eq!((seen.task, seen.exit_code), (want, code), "{state} {err}");
         assert_eq!(
-            seen.worker_id.as_deref(),
-            (!node.is_empty()).then_some(node)
+            seen.bus_id.as_deref(),
+            (!bus.is_empty()).then_some(bus)
         );
         assert_eq!(seen.message.as_deref(), (!err.is_empty()).then_some(err));
     }
@@ -246,10 +246,10 @@ async fn task_records_map_to_states_without_inventing_exit_codes() {
 }
 
 #[tokio::test]
-async fn a_task_on_a_silent_worker_is_not_reported_as_running() {
+async fn a_task_on_a_silent_bus_is_not_reported_as_running() {
     let (backend, api) = rig().await;
     running(&api, "depot-local-x-a1", "running", "n1", "");
-    lock(&api).nodes[0]["Status"]["State"] = json!("down");
+    lock(&api).buses[0]["Status"]["State"] = json!("down");
     let seen = backend.inspect("depot-local-x-a1").await.unwrap().unwrap();
     assert_eq!(seen.task, TaskState::Orphaned);
     assert_eq!(seen.exit_code, None);
@@ -317,47 +317,47 @@ async fn removal_is_not_confirmed_while_the_task_record_is_there() {
 }
 
 #[tokio::test]
-async fn a_stop_on_a_silent_worker_stays_unconfirmed_until_it_answers() {
+async fn a_stop_on_a_silent_bus_stays_unconfirmed_until_it_answers() {
     let (backend, api) = rig().await;
     let name = "depot-local-x-a1";
     running(&api, name, "running", "n1", "");
-    lock(&api).nodes[0]["Status"]["State"] = json!("down");
+    lock(&api).buses[0]["Status"]["State"] = json!("down");
 
     for _ in 0..2 {
         let error = backend.remove(name).await.unwrap_err();
         assert_eq!(error.kind, BackendErrorKind::Ambiguous, "{error}");
     }
-    lock(&api).nodes[0]["Status"]["State"] = json!("ready");
+    lock(&api).buses[0]["Status"]["State"] = json!("ready");
     backend.remove(name).await.unwrap();
 }
 
 #[tokio::test]
-async fn workers_show_capacity_less_the_guard_and_who_may_take_jobs() {
+async fn buses_show_capacity_less_the_guard_and_who_may_take_passengers() {
     let (backend, api) = rig().await;
     {
         let mut api = lock(&api);
-        let mut old = node("old-engine", 4, 8);
+        let mut old = bus("old-engine", 4, 8);
         old["Description"]["Engine"]["EngineVersion"] = json!("26.1.5");
-        let mut unlabelled = node("unlabelled", 4, 8);
+        let mut unlabelled = bus("unlabelled", 4, 8);
         unlabelled["Spec"]["Labels"] = json!({});
-        let mut drained = node("drained", 4, 8);
+        let mut drained = bus("drained", 4, 8);
         drained["Spec"]["Availability"] = json!("drain");
-        let mut down = node("down", 4, 8);
+        let mut down = bus("down", 4, 8);
         down["Status"]["State"] = json!("down");
-        api.nodes = vec![node("n1", 4, 8), old, unlabelled, drained, down];
+        api.buses = vec![bus("n1", 4, 8), old, unlabelled, drained, down];
 
         let guard = service("guard", json!({"depot.guard": "true"}));
-        let job = ours("depot-local-x-a1");
+        let passenger = ours("depot-local-x-a1");
         let done = ours("depot-local-y-a1");
         api.tasks = vec![
             task(&guard, "running", "n1", ""),
-            task(&job, "running", "n1", ""),
+            task(&passenger, "running", "n1", ""),
             task(&done, "complete", "n1", ""),
         ];
-        api.services = vec![guard, job, done];
+        api.services = vec![guard, passenger, done];
     }
-    let workers = backend.workers().await.unwrap();
-    let by = |id: &str| workers.iter().find(|w| w.id == id).unwrap();
+    let buses = backend.buses().await.unwrap();
+    let by = |id: &str| buses.iter().find(|w| w.id == id).unwrap();
     assert_eq!(
         by("n1").total,
         ResourceRequest {
@@ -413,7 +413,7 @@ async fn an_error_frame_from_the_manager_ends_the_logs_instead_of_failing_the_re
         (1, "requeued\n".into()),
         (
             3,
-            "Error grabbing logs: rpc error: code = Unknown desc = warning: incomplete log stream. some logs could not be retrieved for the following reasons: node n1 is not available".into(),
+            "Error grabbing logs: rpc error: code = Unknown desc = warning: incomplete log stream. some logs could not be retrieved for the following reasons: bus n1 is not available".into(),
         ),
     ];
     let all = backend.logs("depot-local-x-a1", 1024).await.unwrap();
@@ -474,7 +474,7 @@ fn alice() -> Principal {
     }
 }
 
-fn request() -> JobRequest {
+fn request() -> PassengerRequest {
     serde_json::from_value(json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -495,7 +495,7 @@ fn schedule(api: &Shared, state: &str) {
 async fn a_lost_create_response_and_a_restart_make_one_service_and_history_stays() {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         fail_create: Some((500, "rpc error: code = DeadlineExceeded", true)),
         logs: vec![(1, "ok\n".into())],
         ..Api::default()
@@ -503,16 +503,16 @@ async fn a_lost_create_response_and_a_restart_make_one_service_and_history_stays
     let address = docker_api::serve(api.clone()).await;
     let dir = tempfile::tempdir().unwrap();
     let first = coordinated(dir.path(), &address, Arc::new(SystemClock)).await;
-    let job = first.submit(&alice(), &request()).unwrap().job_id;
+    let passenger = first.submit(&alice(), &request()).unwrap().ticket_id;
     first.reconcile().await.unwrap();
     drop(first);
 
     let second = coordinated(dir.path(), &address, Arc::new(SystemClock)).await;
     schedule(&api, "running");
     second.reconcile().await.unwrap();
-    let seen = second.status(&alice(), job).unwrap();
-    assert_eq!(seen.state, JobState::Running);
-    assert_eq!(seen.attempt.worker_id.as_deref(), Some("n1"));
+    let seen = second.status(&alice(), passenger).unwrap();
+    assert_eq!(seen.state, PassengerState::Running);
+    assert_eq!(seen.trip.bus_id.as_deref(), Some("n1"));
 
     schedule(&api, "complete");
     second.reconcile().await.unwrap();
@@ -522,10 +522,10 @@ async fn a_lost_create_response_and_a_restart_make_one_service_and_history_stays
 
     let third = coordinated(dir.path(), &address, Arc::new(SystemClock)).await;
     assert_eq!(
-        third.status(&alice(), job).unwrap().state,
-        JobState::Succeeded
+        third.status(&alice(), passenger).unwrap().state,
+        PassengerState::Succeeded
     );
-    let page = third.logs(&alice(), job, 0, 1024).await.unwrap();
+    let page = third.logs(&alice(), passenger, 0, 1024).await.unwrap();
     assert_eq!(page.chunks[0].data, "ok\n");
 }
 
@@ -533,35 +533,35 @@ async fn a_lost_create_response_and_a_restart_make_one_service_and_history_stays
 async fn a_cancel_stays_requested_until_the_task_record_is_gone() {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         keep_tasks_on_delete: true,
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
     let dir = tempfile::tempdir().unwrap();
     let coordinator = coordinated(dir.path(), &address, Arc::new(SystemClock)).await;
-    let job = coordinator.submit(&alice(), &request()).unwrap().job_id;
+    let passenger = coordinator.submit(&alice(), &request()).unwrap().ticket_id;
     coordinator.reconcile().await.unwrap();
     schedule(&api, "running");
     coordinator.reconcile().await.unwrap();
 
-    coordinator.cancel(&alice(), job).unwrap();
-    let state = |c: &Coordinator| c.status(&alice(), job).unwrap().state;
+    coordinator.cancel(&alice(), passenger).unwrap();
+    let state = |c: &Coordinator| c.status(&alice(), passenger).unwrap().state;
     for _ in 0..2 {
         coordinator.reconcile().await.unwrap();
-        assert_eq!(state(&coordinator), JobState::CancelRequested);
+        assert_eq!(state(&coordinator), PassengerState::CancelRequested);
     }
     lock(&api).tasks.clear();
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     coordinator.reconcile().await.unwrap();
-    assert_eq!(state(&coordinator), JobState::Cancelled);
+    assert_eq!(state(&coordinator), PassengerState::Cancelled);
 }
 
 #[tokio::test]
 async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         keep_tasks_on_delete: true,
         ..Api::default()
     }));
@@ -571,18 +571,18 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     let coordinator = coordinated(dir.path(), &address, clock.clone()).await;
     let mut wanted = request();
     wanted.queue_timeout_seconds = Some(1);
-    let job = coordinator.submit(&alice(), &wanted).unwrap().job_id;
+    let passenger = coordinator.submit(&alice(), &wanted).unwrap().ticket_id;
     coordinator.reconcile().await.unwrap();
     schedule(&api, "preparing");
     coordinator.reconcile().await.unwrap();
-    let status = |c: &Coordinator| c.status(&alice(), job).unwrap();
-    assert_eq!(status(&coordinator).state, JobState::Starting);
+    let status = |c: &Coordinator| c.status(&alice(), passenger).unwrap();
+    assert_eq!(status(&coordinator).state, PassengerState::Starting);
 
     clock.advance(1100);
     for record in ["preparing", "preparing", "shutdown"] {
         lock(&api).tasks[0]["Status"] = json!({"State": record});
         coordinator.reconcile().await.unwrap();
-        assert_eq!(status(&coordinator).state, JobState::Starting, "{record}");
+        assert_eq!(status(&coordinator).state, PassengerState::Starting, "{record}");
     }
     assert!(lock(&api).services.is_empty());
 
@@ -590,9 +590,9 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     clock.advance(1100);
     coordinator.reconcile().await.unwrap();
     let ended = status(&coordinator);
-    assert_eq!(ended.state, JobState::TimedOut);
+    assert_eq!(ended.state, PassengerState::TimedOut);
     assert_eq!(
-        ended.attempt.outcome.unwrap().error_code,
+        ended.trip.outcome.unwrap().error_code,
         Some(ErrorCode::QueueTimeout)
     );
     assert_eq!(lock(&api).created.len(), 1);

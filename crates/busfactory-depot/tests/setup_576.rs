@@ -3,9 +3,9 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use busfactory_depot::setup::{apply, plan, scrub, Executor, PlannedStep};
-use busfactory_depot_core::defaults::{PoolDefaults, SHIPPED};
+use busfactory_depot_core::defaults::{FleetDefaults, SHIPPED};
 use busfactory_depot_core::probe::{Daemon, HostReport, Runtime, SwarmRole};
-use busfactory_depot_core::worker::Arch;
+use busfactory_depot_core::bus::Arch;
 
 const TOKEN: &str = "SWMTKN-1-0123456789abcdef";
 
@@ -28,7 +28,7 @@ fn report(name: &str, arch: Arch, swarm: SwarmRole) -> HostReport {
     }
 }
 
-fn pool() -> Vec<HostReport> {
+fn fleet() -> Vec<HostReport> {
     vec![
         report("higara", Arch::Amd64, SwarmRole::Manager),
         report("mars", Arch::Amd64, SwarmRole::Inactive),
@@ -36,8 +36,8 @@ fn pool() -> Vec<HostReport> {
     ]
 }
 
-fn defaults() -> PoolDefaults {
-    PoolDefaults::layered(SHIPPED, Some("benchmark_hosts = [\"mercury\"]\n"), None).unwrap()
+fn defaults() -> FleetDefaults {
+    FleetDefaults::layered(SHIPPED, Some("benchmark_hosts = [\"mercury\"]\n"), None).unwrap()
 }
 
 fn ids(steps: &[PlannedStep]) -> Vec<&str> {
@@ -46,7 +46,7 @@ fn ids(steps: &[PlannedStep]) -> Vec<&str> {
 
 #[test]
 fn a_clean_probe_needs_no_answer_and_every_decision_comes_from_the_defaults() {
-    let plan = plan(&pool(), &defaults()).unwrap();
+    let plan = plan(&fleet(), &defaults()).unwrap();
     assert_eq!(plan.manager, "higara");
     let got = ids(&plan.steps);
     let at = |id: &str| got.iter().position(|s| *s == id).unwrap_or_else(|| panic!("no {id} in {got:?}"));
@@ -65,16 +65,16 @@ fn a_clean_probe_needs_no_answer_and_every_decision_comes_from_the_defaults() {
 
 #[test]
 fn the_plan_says_what_each_step_changes_on_which_host() {
-    let plan = plan(&pool(), &defaults()).unwrap();
+    let plan = plan(&fleet(), &defaults()).unwrap();
     for step in &plan.steps {
         assert!(!step.summary.is_empty(), "{}", step.id);
-        assert!(pool().iter().any(|h| h.name == step.host), "{}", step.id);
+        assert!(fleet().iter().any(|h| h.name == step.host), "{}", step.id);
     }
 }
 
 #[test]
 fn a_host_that_cannot_be_reached_or_runs_old_docker_becomes_a_question_and_nothing_is_planned() {
-    let mut hosts = pool();
+    let mut hosts = fleet();
     hosts[1].reachable = false;
     hosts[1].problem = Some("ssh: Connection refused".into());
     hosts[2].docker_supported = Some(false);
@@ -95,10 +95,10 @@ fn an_architecture_with_no_host_to_build_on_is_a_question_about_that_image() {
 
 #[test]
 fn two_managers_are_a_question_and_no_manager_picks_the_first_host() {
-    let mut hosts = pool();
+    let mut hosts = fleet();
     hosts[1].swarm = Some(SwarmRole::Manager);
     assert!(plan(&hosts, &defaults()).is_err());
-    let mut hosts = pool();
+    let mut hosts = fleet();
     hosts[0].swarm = Some(SwarmRole::Inactive);
     assert_eq!(plan(&hosts, &defaults()).unwrap().manager, "higara");
 }
@@ -131,7 +131,7 @@ fn runner(fail_on: Option<&str>) -> Runner {
 async fn apply_runs_every_step_in_plan_order_and_records_them() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("setup.json");
-    let plan = plan(&pool(), &defaults()).unwrap();
+    let plan = plan(&fleet(), &defaults()).unwrap();
     let run = runner(None);
     let done = apply(&plan, &state, &run).await.unwrap();
     assert_eq!(*run.ran.lock().unwrap(), ids(&plan.steps));
@@ -144,7 +144,7 @@ async fn apply_runs_every_step_in_plan_order_and_records_them() {
 async fn a_failure_stops_at_that_step_and_a_retry_resumes_after_the_last_good_one() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("setup.json");
-    let plan = plan(&pool(), &defaults()).unwrap();
+    let plan = plan(&fleet(), &defaults()).unwrap();
 
     let first = runner(Some("join:mars"));
     let stopped = apply(&plan, &state, &first).await.unwrap_err();
@@ -165,9 +165,9 @@ async fn a_failure_stops_at_that_step_and_a_retry_resumes_after_the_last_good_on
 async fn a_plan_for_different_hosts_does_not_inherit_what_the_old_one_finished() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("setup.json");
-    apply(&plan(&pool(), &defaults()).unwrap(), &state, &runner(None)).await.unwrap();
+    apply(&plan(&fleet(), &defaults()).unwrap(), &state, &runner(None)).await.unwrap();
 
-    let mut hosts = pool();
+    let mut hosts = fleet();
     hosts.truncate(2);
     hosts.push(report("jupiter", Arch::Arm64, SwarmRole::Inactive));
     let second = plan(&hosts, &defaults()).unwrap();
@@ -181,7 +181,7 @@ async fn a_plan_for_different_hosts_does_not_inherit_what_the_old_one_finished()
 async fn no_secret_reaches_the_failure_or_the_state_file() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("setup.json");
-    let plan = plan(&pool(), &defaults()).unwrap();
+    let plan = plan(&fleet(), &defaults()).unwrap();
     let stopped = apply(&plan, &state, &runner(Some("join:mars"))).await.unwrap_err();
     assert!(!stopped.why.contains(TOKEN), "{}", stopped.why);
     assert!(stopped.why.contains("join failed"));
@@ -207,7 +207,7 @@ async fn an_unreadable_state_file_starts_over_instead_of_failing() {
     let state: &Path = &dir.path().join("setup.json");
     std::fs::write(state, "not json").unwrap();
     let run = runner(None);
-    let plan = plan(&pool(), &defaults()).unwrap();
+    let plan = plan(&fleet(), &defaults()).unwrap();
     apply(&plan, state, &run).await.unwrap();
     assert_eq!(run.ran.lock().unwrap().len(), plan.steps.len());
 }

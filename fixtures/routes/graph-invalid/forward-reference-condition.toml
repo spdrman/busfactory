@@ -1,0 +1,24 @@
+# expect: connection 1: when: `c` does not run before this connection
+[[stop]]
+id = "a"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q"
+
+[[stop]]
+id = "c"
+driver = "explore"
+prompt = "r"
+
+[[connection]]
+from = "a"
+to = "b"
+when = "a.completed && c.completed"
+
+[[connection]]
+from = "b"
+to = "c"

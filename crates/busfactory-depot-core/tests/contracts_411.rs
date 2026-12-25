@@ -7,32 +7,34 @@ use std::sync::Arc;
 
 use busfactory_depot_core::api::ListQuery;
 use busfactory_depot_core::backend::{
-    service_name, Backend, BackendErrorKind, PendingReason, ServiceSpec, TaskState, MAX_ATTEMPTS,
-    MAX_POOL_NAME,
+    service_name, Backend, BackendErrorKind, PendingReason, ServiceSpec, TaskState, MAX_FLEET_NAME,
+    MAX_TRIPS,
 };
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::config::{config_path, parse_duration_seconds, DepotConfig, JobSpec};
+use busfactory_depot_core::config::{
+    config_path, parse_duration_seconds, DepotConfig, PassengerSpec,
+};
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::resources::{format_bytes, format_cpu, parse_bytes, parse_cpu};
 use busfactory_depot_core::{
-    ArtifactPattern, AttemptId, ErrorCode, JobId, JobOutcome, JobRequest, JobState, OomEvidence,
-    OutcomeKind, ResourceRequest,
+    ErrorCode, OomEvidence, OutcomeKind, ParcelPattern, PassengerOutcome, PassengerRequest,
+    PassengerState, ResourceRequest, TicketId, TripId,
 };
 
 const GIB: u64 = 1 << 30;
 
-fn spec(argv: &[&str]) -> JobSpec {
-    JobSpec {
+fn spec(argv: &[&str]) -> PassengerSpec {
+    PassengerSpec {
         argv: argv.iter().map(|s| s.to_string()).collect(),
         profile: Some("unit-test".into()),
-        ..JobSpec::default()
+        ..PassengerSpec::default()
     }
 }
 
-fn request() -> JobRequest {
+fn request() -> PassengerRequest {
     DepotConfig::default()
         .request(spec(&["cargo", "test"]))
         .unwrap()
@@ -122,7 +124,7 @@ fn a_profile_fills_the_request_and_flags_win() {
         (1800, "rust", ".")
     );
     let r = config
-        .request(JobSpec {
+        .request(PassengerSpec {
             cpu: Some("3".into()),
             execution_timeout_seconds: Some(60),
             ..spec(&["true"])
@@ -132,7 +134,7 @@ fn a_profile_fills_the_request_and_flags_win() {
     assert_eq!(r.execution_timeout_seconds, 60);
     // Without a profile both limits are needed: nothing runs unlimited.
     let e = config
-        .request(JobSpec {
+        .request(PassengerSpec {
             profile: None,
             cpu: Some("1".into()),
             ..spec(&["true"])
@@ -141,20 +143,20 @@ fn a_profile_fills_the_request_and_flags_win() {
     assert_eq!(e.code, ErrorCode::InvalidResourceRequest);
     assert!(e.message.contains("--memory"), "{e}");
     let e = config
-        .request(JobSpec {
+        .request(PassengerSpec {
             profile: Some("nope".into()),
             ..spec(&["true"])
         })
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::UnknownProfile);
     assert!(e.message.contains("unit-test"), "{e}");
-    // Two submissions without a key are two jobs.
+    // Two submissions without a key are two passengers.
     assert_ne!(request().idempotency_key, request().idempotency_key);
 }
 
 #[test]
 fn invalid_requests_say_what_is_wrong() {
-    type Break = fn(&mut JobRequest);
+    type Break = fn(&mut PassengerRequest);
     let cases: [(ErrorCode, Break); 16] = [
         (ErrorCode::InvalidArgv, |r| r.argv.clear()),
         (ErrorCode::InvalidArgv, |r| r.argv = vec![String::new()]),
@@ -182,7 +184,7 @@ fn invalid_requests_say_what_is_wrong() {
             r.env.insert("A=B".into(), "x".into());
         }),
         (ErrorCode::InvalidArgument, |r| {
-            r.artifacts = vec![ArtifactPattern {
+            r.parcels = vec![ParcelPattern {
                 glob: "../secrets".into(),
                 required: false,
             }]
@@ -190,8 +192,8 @@ fn invalid_requests_say_what_is_wrong() {
         (ErrorCode::InvalidArgument, |r| {
             r.idempotency_key = "has space".into()
         }),
-        (ErrorCode::SnapshotInvalid, |r| {
-            r.snapshot = Some("abc".into())
+        (ErrorCode::LuggageInvalid, |r| {
+            r.luggage = Some("abc".into())
         }),
     ];
     for (i, (want, break_it)) in cases.into_iter().enumerate() {
@@ -220,7 +222,7 @@ fn admission_needs_an_approved_image_and_stays_under_the_caps() {
         .reference
         .starts_with("registry.local/"));
     let mut r = request();
-    r.image = "node".into();
+    r.image = "bus".into();
     let e = config.admit(&r).unwrap_err();
     assert_eq!(e.code, ErrorCode::UnknownImageAlias);
     assert!(e.message.contains("rust"), "{e}");
@@ -238,19 +240,22 @@ fn admission_needs_an_approved_image_and_stays_under_the_caps() {
 #[test]
 fn a_bad_config_is_refused_with_the_key_that_is_wrong() {
     for (text, word) in [
-        ("[pool]\nname = \"Has Space\"", "pool.name"),
-        ("[pool]\nname = \"a-pool-name-far-too-long\"", "pool.name"),
-        ("[pool]\nnode_label = \"depot\"", "node_label"),
+        ("[fleet]\nname = \"Has Space\"", "fleet.name"),
         (
-            "[pool]\nmax_outstanding_services = 0",
+            "[fleet]\nname = \"a-fleet-name-far-too-long\"",
+            "fleet.name",
+        ),
+        ("[fleet]\nnode_label = \"depot\"", "node_label"),
+        (
+            "[fleet]\nmax_outstanding_services = 0",
             "max_outstanding_services",
         ),
-        ("[pool]\nmax_servces = 4", "max_servces"),
+        ("[fleet]\nmax_servces = 4", "max_servces"),
         ("[server]\nlisten = \"0.0.0.0:8787\"", "tls_cert"),
         ("[server]\nlisten = \"localhost\"", "IP:PORT"),
         ("[server]\ntls_cert = \"c.pem\"", "tls_key"),
         ("[limits]\nmax_memory = \"64GB\"", "max_memory"),
-        ("[limits]\nmax_snapshot = \"big\"", "max_snapshot"),
+        ("[limits]\nmax_luggage = \"big\"", "max_luggage"),
         ("[images.rust]\nreference = \"rust:latest\"", "sha256"),
         (
             "[profiles.huge]\ncpu = 64\nmemory = \"1GiB\"\nexecution_timeout_seconds = 1",
@@ -281,12 +286,12 @@ fn the_flag_beats_the_variable_which_beats_the_default_file() {
     assert_eq!(config_path(None, None, Some(home.path())), None);
     let file = home.path().join("depot/config.toml");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "[pool]\nname = \"lab\"\n").unwrap();
+    std::fs::write(&file, "[fleet]\nname = \"lab\"\n").unwrap();
     assert_eq!(
         config_path(None, Some(Path::new("")), Some(home.path())).unwrap(),
         file
     );
-    assert_eq!(DepotConfig::load(Some(&file)).unwrap().pool.name, "lab");
+    assert_eq!(DepotConfig::load(Some(&file)).unwrap().fleet.name, "lab");
 }
 
 #[test]
@@ -305,7 +310,7 @@ fn durations() {
 
 #[test]
 fn the_lifecycle_moves_only_along_the_table() {
-    use JobState as S;
+    use PassengerState as S;
     for from in S::ALL {
         for to in S::ALL {
             if from.is_terminal() || from == to {
@@ -325,7 +330,7 @@ fn the_lifecycle_moves_only_along_the_table() {
                 assert!(from.can_become(any), "{from:?} -> {any:?}");
             }
         }
-        // Nothing goes back to the queue: a retry is a new attempt.
+        // Nothing goes back to the queue: a retry is a new trip.
         assert_eq!(from.can_become(S::Queued), from == S::Staging);
         assert_eq!(from.as_str().parse::<S>().unwrap(), from);
     }
@@ -344,7 +349,7 @@ fn the_lifecycle_moves_only_along_the_table() {
 
 #[test]
 fn exit_codes_never_turn_a_failure_into_zero() {
-    let outcome = |kind, code| JobOutcome {
+    let outcome = |kind, code| PassengerOutcome {
         outcome: kind,
         command_exit_code: code,
         error_code: None,
@@ -372,36 +377,43 @@ fn exit_codes_never_turn_a_failure_into_zero() {
 
 #[test]
 fn service_names_fit_swarm() {
-    let job = JobId::new();
-    let name = service_name(&"p".repeat(MAX_POOL_NAME), job, MAX_ATTEMPTS);
+    let passenger = TicketId::new();
+    let name = service_name(&"p".repeat(MAX_FLEET_NAME), passenger, MAX_TRIPS);
     assert!(name.len() <= 63, "{} {name}", name.len());
     assert_eq!(
-        service_name("local", job, 1),
-        format!("depot-local-{}-a1", job.0.simple())
+        service_name("local", passenger, 1),
+        format!("depot-local-{}-a1", passenger.0.simple())
     );
-    assert_eq!(job.to_string().parse::<JobId>().unwrap(), job);
-    assert_eq!(code("x".parse::<JobId>()), ErrorCode::InvalidArgument);
-    assert!(JobId::new() > job, "ids sort by creation");
+    assert_eq!(
+        passenger.to_string().parse::<TicketId>().unwrap(),
+        passenger
+    );
+    assert_eq!(code("x".parse::<TicketId>()), ErrorCode::InvalidArgument);
+    assert!(TicketId::new() > passenger, "ids sort by creation");
 }
 
 #[test]
-fn a_pool_name_over_the_limit_is_refused_and_the_longest_one_fits() {
-    assert_eq!(MAX_POOL_NAME, 19);
-    let longest = format!("[pool]\nname = \"{}\"\n", "p".repeat(MAX_POOL_NAME));
+fn a_fleet_name_over_the_limit_is_refused_and_the_longest_one_fits() {
+    assert_eq!(MAX_FLEET_NAME, 19);
+    let longest = format!("[fleet]\nname = \"{}\"\n", "p".repeat(MAX_FLEET_NAME));
     let mut config = DepotConfig::parse(&longest).unwrap();
     config.validate().unwrap();
-    config.pool.name.push('p');
+    config.fleet.name.push('p');
     let refused = config.validate().unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidConfig);
-    assert!(refused.message.contains("pool.name"), "{}", refused.message);
+    assert!(
+        refused.message.contains("fleet.name"),
+        "{}",
+        refused.message
+    );
 }
 
-fn service(job: JobId, cpu: &str, memory: &str) -> ServiceSpec {
+fn service(passenger: TicketId, cpu: &str, memory: &str) -> ServiceSpec {
     ServiceSpec {
-        pool: "local".into(),
-        job_id: job,
-        attempt_id: AttemptId::new(),
-        attempt_number: 1,
+        fleet: "local".into(),
+        ticket_id: passenger,
+        trip_id: TripId::new(),
+        trip_number: 1,
         image: "r@sha256:0".into(),
         command: vec!["true".into()],
         env: BTreeMap::new(),
@@ -418,77 +430,80 @@ fn service(job: JobId, cpu: &str, memory: &str) -> ServiceSpec {
 }
 
 #[tokio::test]
-async fn the_fake_pool_queues_by_reservation_and_places_when_room_frees() {
-    let pool = FakeBackend::new(Arc::new(FakeClock::at(5)));
-    pool.add_worker("a", ResourceRequest::parse("2", "4GiB").unwrap());
-    pool.add_worker("b", ResourceRequest::parse("4", "8GiB").unwrap());
+async fn the_fake_fleet_queues_by_seat_reservation_and_places_when_room_frees() {
+    let fleet = FakeBackend::new(Arc::new(FakeClock::at(5)));
+    fleet.add_bus("a", ResourceRequest::parse("2", "4GiB").unwrap());
+    fleet.add_bus("b", ResourceRequest::parse("4", "8GiB").unwrap());
     let specs = [("2", "4GiB"), ("4", "8GiB"), ("1", "1GiB"), ("8", "1GiB")]
-        .map(|(c, m)| service(JobId::new(), c, m));
+        .map(|(c, m)| service(TicketId::new(), c, m));
     for s in &specs {
-        pool.create(s).await.unwrap();
+        fleet.create(s).await.unwrap();
     }
     let task = |i: usize| {
         let name = specs[i].name();
-        let pool = &pool;
-        async move { pool.inspect(&name).await.unwrap().unwrap() }
+        let fleet = &fleet;
+        async move { fleet.inspect(&name).await.unwrap().unwrap() }
     };
-    assert_eq!(task(0).await.worker_id.as_deref(), Some("a"));
-    assert_eq!(task(1).await.worker_id.as_deref(), Some("b"));
+    assert_eq!(task(0).await.bus_id.as_deref(), Some("a"));
+    assert_eq!(task(1).await.bus_id.as_deref(), Some("b"));
     assert_eq!(
         task(2).await.task,
         TaskState::Pending(PendingReason::InsufficientResources)
     );
     assert_eq!(
         task(3).await.task,
-        TaskState::Pending(PendingReason::NoSuitableNode)
+        TaskState::Pending(PendingReason::NoSuitableBus)
     );
-    let workers = pool.workers().await.unwrap();
-    assert_eq!(workers[0].reserved, Some(specs[0].resources));
-    assert!(!workers
+    let buses = fleet.buses().await.unwrap();
+    assert_eq!(buses[0].reserved, Some(specs[0].resources));
+    assert!(!buses
         .iter()
         .any(|w| w.could_fit(&specs[3].resources, Default::default(), &[], 0)));
-    pool.finish(&specs[0].name(), 0);
+    fleet.finish(&specs[0].name(), 0);
     assert_eq!(task(2).await.task, TaskState::Running);
-    assert_eq!(task(0).await.task.job_state(), JobState::Collecting);
     assert_eq!(
-        pool.create(&specs[0]).await.unwrap_err().kind,
+        task(0).await.task.passenger_state(),
+        PassengerState::Collecting
+    );
+    assert_eq!(
+        fleet.create(&specs[0]).await.unwrap_err().kind,
         BackendErrorKind::AlreadyExists
     );
     let labels = task(0).await.labels;
     assert_eq!(labels["depot.managed"], "true");
-    assert_eq!(labels["depot.pool"], "local");
+    assert_eq!(labels["depot.fleet"], "local");
 }
 
 #[tokio::test]
-async fn the_fake_pool_can_lose_a_response_and_its_manager() {
-    let pool = FakeBackend::new(Arc::new(FakeClock::default()));
-    let s = service(JobId::new(), "1", "1GiB");
-    pool.fail_next_create(BackendErrorKind::Ambiguous);
+async fn the_fake_fleet_can_lose_a_response_and_its_manager() {
+    let fleet = FakeBackend::new(Arc::new(FakeClock::default()));
+    let s = service(TicketId::new(), "1", "1GiB");
+    fleet.fail_next_create(BackendErrorKind::Ambiguous);
     assert_eq!(
-        pool.create(&s).await.unwrap_err().kind,
+        fleet.create(&s).await.unwrap_err().kind,
         BackendErrorKind::Ambiguous
     );
     assert!(
-        pool.inspect(&s.name()).await.unwrap().is_some(),
+        fleet.inspect(&s.name()).await.unwrap().is_some(),
         "created, response lost"
     );
-    assert_eq!(pool.creates(), 1);
-    pool.set_unavailable(true);
+    assert_eq!(fleet.creates(), 1);
+    fleet.set_unavailable(true);
     assert_eq!(
-        pool.health().await.unwrap_err().kind,
+        fleet.health().await.unwrap_err().kind,
         BackendErrorKind::Unavailable
     );
     assert_eq!(
-        pool.remove(&s.name()).await.unwrap_err().kind,
+        fleet.remove(&s.name()).await.unwrap_err().kind,
         BackendErrorKind::Unavailable
     );
-    pool.set_unavailable(false);
-    pool.push_log(&s.name(), "one");
-    pool.push_log(&s.name(), "two");
-    assert_eq!(pool.logs(&s.name(), 4).await.unwrap().len(), 1);
-    pool.remove(&s.name()).await.unwrap();
-    pool.remove(&s.name()).await.unwrap();
-    assert!(pool.list_owned().await.unwrap().is_empty());
+    fleet.set_unavailable(false);
+    fleet.push_log(&s.name(), "one");
+    fleet.push_log(&s.name(), "two");
+    assert_eq!(fleet.logs(&s.name(), 4).await.unwrap().len(), 1);
+    fleet.remove(&s.name()).await.unwrap();
+    fleet.remove(&s.name()).await.unwrap();
+    assert!(fleet.list_owned().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -497,7 +512,10 @@ async fn the_fake_client_deduplicates_by_key_and_refuses_a_changed_request() {
     let r = request();
     let first = client.submit(&r).await.unwrap();
     let again = client.submit(&r).await.unwrap();
-    assert_eq!((again.job_id, again.deduplicated), (first.job_id, true));
+    assert_eq!(
+        (again.ticket_id, again.deduplicated),
+        (first.ticket_id, true)
+    );
     let mut changed = r.clone();
     changed.argv.push("--release".into());
     assert_eq!(
@@ -505,66 +523,73 @@ async fn the_fake_client_deduplicates_by_key_and_refuses_a_changed_request() {
         ErrorCode::IdempotencyConflict
     );
     let mut unstaged = request();
-    unstaged.snapshot = Some("b".repeat(64));
+    unstaged.luggage = Some("b".repeat(64));
     assert_eq!(
         code(client.submit(&unstaged).await),
-        ErrorCode::SnapshotInvalid
+        ErrorCode::LuggageInvalid
     );
 }
 
 #[tokio::test]
 async fn the_fake_client_follows_the_rules_for_logs_cancel_retry_and_lists() {
     let client = FakeClient::default();
-    let job = client.submit(&request()).await.unwrap().job_id;
-    for s in [JobState::Submitted, JobState::Running] {
-        client.set_state(job, s, None).unwrap();
+    let passenger = client.submit(&request()).await.unwrap().ticket_id;
+    for s in [PassengerState::Submitted, PassengerState::Running] {
+        client.set_state(passenger, s, None).unwrap();
     }
     assert_eq!(
-        code(client.set_state(job, JobState::Succeeded, None)),
+        code(client.set_state(passenger, PassengerState::Succeeded, None)),
         ErrorCode::InvalidState
     );
-    client.push_log(job, LogStream::Stdout, "aaaa").unwrap();
-    client.push_log(job, LogStream::Stderr, "bbbb").unwrap();
-    let page = client.logs(job, 0, 1).await.unwrap();
+    client
+        .push_log(passenger, LogStream::Stdout, "aaaa")
+        .unwrap();
+    client
+        .push_log(passenger, LogStream::Stderr, "bbbb")
+        .unwrap();
+    let page = client.logs(passenger, 0, 1).await.unwrap();
     assert_eq!(
         (page.chunks.len(), page.next_cursor, page.eof),
         (1, 1, false)
     );
-    let page = client.logs(job, page.next_cursor, 100).await.unwrap();
+    let page = client.logs(passenger, page.next_cursor, 100).await.unwrap();
     assert_eq!(
         (page.chunks[0].data.as_str(), page.next_cursor),
         ("bbbb", 2)
     );
-    // A wait that gives up leaves the job alone.
-    assert!(!client.wait(job, 1).await.unwrap().terminal);
+    // A wait that gives up leaves the passenger alone.
+    assert!(!client.wait(passenger, 1).await.unwrap().terminal);
     assert_eq!(
-        code(client.retry(job, false).await),
+        code(client.retry(passenger, false).await),
         ErrorCode::InvalidState
     );
     assert_eq!(
-        client.cancel(job).await.unwrap().state,
-        JobState::CancelRequested
+        client.cancel(passenger).await.unwrap().state,
+        PassengerState::CancelRequested
     );
     assert_eq!(
-        client.cancel(job).await.unwrap().state,
-        JobState::CancelRequested
+        client.cancel(passenger).await.unwrap().state,
+        PassengerState::CancelRequested
     );
     client
-        .set_state(job, JobState::OutcomeUnknown, Some("worker lost"))
+        .set_state(passenger, PassengerState::OutcomeUnknown, Some("bus lost"))
         .unwrap();
-    assert!(client.wait(job, 1).await.unwrap().terminal);
+    assert!(client.wait(passenger, 1).await.unwrap().terminal);
     assert_eq!(
-        code(client.retry(job, false).await),
+        code(client.retry(passenger, false).await),
         ErrorCode::RetryNeedsAcknowledge
     );
-    let retry = client.retry(job, true).await.unwrap();
+    let retry = client.retry(passenger, true).await.unwrap();
     assert_eq!(
-        (retry.attempt_number, retry.previous_outcome_unknown),
+        (retry.trip_number, retry.previous_outcome_unknown),
         (2, true)
     );
-    assert_eq!(client.status(job).await.unwrap().state, JobState::Queued);
+    assert_eq!(
+        client.status(passenger).await.unwrap().state,
+        PassengerState::Queued
+    );
 
-    let other = client.submit(&request()).await.unwrap().job_id;
+    let other = client.submit(&request()).await.unwrap().ticket_id;
     let page = client
         .list(&ListQuery {
             limit: Some(1),
@@ -572,7 +597,7 @@ async fn the_fake_client_follows_the_rules_for_logs_cancel_retry_and_lists() {
         })
         .await
         .unwrap();
-    assert_eq!(page.jobs[0].id, other, "newest first");
+    assert_eq!(page.passengers[0].id, other, "newest first");
     let page = client
         .list(&ListQuery {
             cursor: page.next_cursor,
@@ -581,22 +606,26 @@ async fn the_fake_client_follows_the_rules_for_logs_cancel_retry_and_lists() {
         .await
         .unwrap();
     assert_eq!(
-        (page.jobs.len(), page.jobs[0].id, page.next_cursor),
-        (1, job, None)
+        (
+            page.passengers.len(),
+            page.passengers[0].id,
+            page.next_cursor
+        ),
+        (1, passenger, None)
     );
 
-    client.add_artifact(job, "target/app", b"abc").unwrap();
-    let artifact = client.artifacts(job).await.unwrap().artifacts.remove(0);
-    assert!(artifact.sha256.starts_with("ba7816bf"));
+    client.add_parcel(passenger, "target/app", b"abc").unwrap();
+    let parcel = client.parcels(passenger).await.unwrap().parcels.remove(0);
+    assert!(parcel.sha256.starts_with("ba7816bf"));
     let mut out = Vec::new();
     client
-        .fetch_artifact(job, &artifact.id, &mut out)
+        .fetch_parcel(passenger, &parcel.id, &mut out)
         .await
         .unwrap();
     assert_eq!(out, b"abc");
 
     client.set_unavailable(true);
-    let e = client.status(job).await.unwrap_err();
+    let e = client.status(passenger).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::CoordinatorUnavailable);
     assert!(e.retryable);
 }

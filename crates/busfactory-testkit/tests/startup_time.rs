@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::persist::index::Index;
 use busfactory_core::{App, Msg};
 use busfactory_graph::mini::MiniGraph;
@@ -45,7 +45,7 @@ fn first_frame() -> App<MiniGraph> {
 
 fn definition(i: usize) -> String {
     format!(
-        "---\nname: agent-{i:03}\ndescription: Definition number {i} for the startup measurement.\nrole: worker\ntools: read, grep, glob, ls\nmodel: haiku\nmaxTurns: 20\n---\n\nYou are agent {i}. Do the one thing you were asked and report back.\n"
+        "---\nname: driver-{i:03}\ndescription: Definition number {i} for the startup measurement.\nrole: driver\ntools: read, grep, glob, ls\nmodel: haiku\nmaxTurns: 20\n---\n\nYou are driver {i}. Do the one thing you were asked and report back.\n"
     )
 }
 
@@ -62,10 +62,10 @@ fn first_frame_warm_and_cold() {
     println!("first frame, warm (config loaded): {warm:?} (target {WARM_TARGET:?})");
 
     let dir = tempfile::tempdir().unwrap();
-    let agents = dir.path().join(".busfactory/agents");
-    std::fs::create_dir_all(&agents).unwrap();
+    let drivers = dir.path().join(".busfactory/drivers");
+    std::fs::create_dir_all(&drivers).unwrap();
     for i in 0..100 {
-        std::fs::write(agents.join(format!("agent-{i:03}.md")), definition(i)).unwrap();
+        std::fs::write(drivers.join(format!("driver-{i:03}.md")), definition(i)).unwrap();
     }
     let start = Instant::now();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
@@ -75,9 +75,9 @@ fn first_frame_warm_and_cold() {
     first_frame();
     let cold = start.elapsed();
     assert!(
-        found.agents.len() >= 100,
+        found.drivers.len() >= 100,
         "{} definitions found",
-        found.agents.len()
+        found.drivers.len()
     );
     println!(
         "first frame, cold (100 definitions, SQLite open): {cold:?} (target {COLD_TARGET:?}); discovery {discovered:?}, index open done at {opened:?}"

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# #424 final acceptance on the lab: brings the two node lab up, builds busfactory and the reference
-# worker image from this tree, and runs accept-424-inside.sh next to the manager (five clients over
-# CLI, MCP and the screen, runners included). This side then checks from the nodes that nothing is
+# #424 final acceptance on the lab: brings the two bus lab up, builds busfactory and the reference
+# bus image from this tree, and runs accept-424-inside.sh next to the manager (five clients over
+# CLI, MCP and the screen, runners included). This side then checks from the buses that nothing is
 # left behind and a service depot did not make survived.
 # The lab is privileged, so it needs DEPOT_LAB_PRIVILEGED_OK=1. Env: see lib.sh.
 set -euo pipefail
 cd "$(dirname "$0")"
-# the 1 GiB tmpfs store lib.sh gives each node cannot hold the Rust worker image
+# the 1 GiB tmpfs store lib.sh gives each bus cannot hold the Rust bus image
 export DEPOT_LAB_TMPFS=${DEPOT_LAB_TMPFS:-0}
 . ./lib.sh
 . ./faults.sh
@@ -19,7 +19,7 @@ root=../..
 mkdir -p $root/docs/depot/data
 log=$root/docs/depot/data/424-accept-$(date -u +%Y%m%dT%H%M%SZ).log
 
-! dk container inspect "$NODE_A" >/dev/null 2>&1 || die "a lab with id $LAB_ID is already up"
+! dk container inspect "$BUS_A" >/dev/null 2>&1 || die "a lab with id $LAB_ID is already up"
 cleanup() {
   dk rm -f "$RUNNER" >/dev/null 2>&1 || true
   ./down.sh
@@ -40,29 +40,29 @@ main() {
   ./up.sh
   # up.sh sizes the registry for a few megabytes of alpine; the Rust image is hundreds.
   dk update --memory 1g --memory-swap 1g "$REG" >/dev/null
-  say "building the worker image"
+  say "building the bus image"
   tar -cf - -C $root Cargo.toml Cargo.lock crates docker/depot-rust \
     | dk build --platform "$PLATFORM" -f docker/depot-rust/Dockerfile -t "$IMAGE" -
-  dk save "$IMAGE" | dk exec -i "$NODE_A" docker load >/dev/null
+  dk save "$IMAGE" | dk exec -i "$BUS_A" docker load >/dev/null
   na tag "$IMAGE" "$REG_ADDR/depot-lab/rust:424"
   na push -q "$REG_ADDR/depot-lab/rust:424" >/dev/null
   local ref
   ref=$(na image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$REG_ADDR/depot-lab/rust:424" | tr -d '\r' | grep "^$REG_ADDR/" | head -1)
-  say "worker image $ref"
-  # Each node unpacks the image and starts it once before anything is timed: a first pull of the
+  say "bus image $ref"
+  # Each bus unpacks the image and starts it once before anything is timed: a first pull of the
   # Rust image can take minutes here, and the checks inside are about the queue, not the registry.
   na run --rm --entrypoint true "$ref"
   nb pull -q "$ref" >/dev/null
   nb run --rm --entrypoint true "$ref"
-  say "the image is on both nodes"
+  say "the image is on both buses"
   say "engines: $(na version --format '{{.Server.Version}}' | tr -d '\r') and $(nb version --format '{{.Server.Version}}' | tr -d '\r')"
 
-  JOB_IMAGE=$(cat "$JOB_IMAGE_FILE")
+  PASSENGER_IMAGE=$(cat "$PASSENGER_IMAGE_FILE")
   plant_foreign
   # coordinator and every client in one unprivileged container next to the manager
-  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$NODE_A" \
+  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$BUS_A" \
       --memory 1g --memory-swap 1g --cpus 1 -v "$BIN_VOLUME:/out:ro" \
-      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e JOB_IMAGE="$ref" -e HOST_IP="$IP_A" \
+      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e PASSENGER_IMAGE="$ref" -e HOST_IP="$IP_A" \
       "$GATE_IMAGE" timeout 2400 bash -c "$(cat ./accept-424-inside.sh)" </dev/null 2>&1
 
   local left

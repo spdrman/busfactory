@@ -11,12 +11,12 @@ use busfactory_depot_core::config::{discover, DepotConfig, RETRY_BRAKE_REASON};
 use busfactory_depot_core::journal_disk;
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{
-    Availability, DepotError, ErrorCode, JobState, JobStatus, Platform, WorkerInfo,
+    Availability, DepotError, ErrorCode, PassengerState, PassengerStatus, Platform, BusInfo,
 };
 use serde::Serialize;
 
 use crate::client::{coordinator_url, HttpClient, COORDINATOR_URL_ENV};
-use crate::swarm::{PoolService, SwarmBackend};
+use crate::swarm::{FleetService, SwarmBackend};
 
 const PROBE: Duration = Duration::from_secs(15);
 
@@ -42,7 +42,7 @@ struct Check {
 #[derive(Debug)]
 enum Auto {
     Setting(String, String),
-    Node(String),
+    Bus(String),
     Reload,
 }
 
@@ -50,41 +50,41 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("client", "every depot command fails to find the coordinator or its token", "busfactory depot config set client.url <coordinator url>, and client.token_file <path>"),
     ("coordinator", "the coordinator does not answer", "busfactory depot serve on the coordinator's host, or busfactory depot config set client.url <url> if it moved"),
     ("discovery", "the coordinator moved and clients still use the old address", "busfactory doctor --depot --fix discovery, or busfactory depot config set client.url <published url>"),
-    ("queue", "jobs wait so long they time out in the queue", "busfactory depot queue, then add a node or raise limits.queue_timeout_seconds"),
-    ("stuck", "a job sits in submitted, starting or collecting", "busfactory depot cancel --force <job>, then busfactory depot retry <job>"),
-    ("leftover", "a container is still running after its job was removed", "ssh <worker> docker rm -f <container>"),
-    ("pool-services", "the registry or guard service is down or failing", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
-    ("gpu", "a node lists fewer cards than it should or a card probe fails", "busfactory depot workers, then check nvidia-smi on the node and the probe's gpu_image"),
-    ("gone-nodes", "a node left the pool and nobody removed it", "busfactory depot node remove <name> if the node left on purpose, else bring it back and relabel it"),
-    ("expected-workers", "a node in the expected list is not taking jobs", "busfactory depot workers for the reason per node; busfactory depot node remove <name> to take one out on purpose"),
-    ("label-drift", "a guard runs on a node that has lost its depot label", "busfactory depot node add <node> puts the label back (doctor --fix label-drift does this only for a node the roster has in), busfactory depot node maintain <node> keeps the node out on purpose"),
-    ("control-eligible", "the coordinator's own node takes jobs", "busfactory depot node role <node> control keeps jobs off the node that runs the coordinator, busfactory depot node role <node> worker (with server.reserve) lets it take jobs, which is also how to undo doctor --fix control-eligible, except that the fix sets a node the roster has in to out, so after the worker role run busfactory depot node add <node>"),
-    ("no-load-report", "a guard does not report load, so placement is blind", "the operator runs busfactory depot guard update <node> on the manager, because it needs the docker CLI there and the coordinator's container has none, then watches busfactory depot workers for the load column; a node with no depot-guard service gets one first, from the depot-setup join step or with docker service create as docs/depot/INSTALL.md shows"),
-    ("io-attribution", "io pressure stays high and nobody can say who writes, because the guard has no cgroup mount", "the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly depot-guard-<node> on the manager (the mount is read-only and the probe only reads io.stat), then busfactory depot workers during the next plateau names the top users"),
-    ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory depot workers and busfactory depot list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
+    ("queue", "passengers wait so long they time out in the queue", "busfactory depot queue, then add a bus or raise limits.queue_timeout_seconds"),
+    ("stuck", "a passenger sits in submitted, starting or collecting", "busfactory depot cancel --force <passenger>, then busfactory depot retry <passenger>"),
+    ("leftover", "a container is still running after its passenger was removed", "ssh <bus> docker rm -f <container>"),
+    ("fleet-services", "the registry or guard service is down or failing", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
+    ("gpu", "a bus lists fewer cards than it should or a card probe fails", "busfactory depot buses, then check nvidia-smi on the bus and the probe's gpu_image"),
+    ("gone-buses", "a bus left the fleet and nobody removed it", "busfactory depot bus remove <name> if the bus left on purpose, else bring it back and relabel it"),
+    ("expected-buses", "a bus in the expected list is not taking passengers", "busfactory depot buses for the reason per bus; busfactory depot bus remove <name> to take one out on purpose"),
+    ("label-drift", "a guard runs on a bus that has lost its depot label", "busfactory depot bus add <bus> puts the label back (doctor --fix label-drift does this only for a bus the roster has in), busfactory depot bus maintain <bus> keeps the bus out on purpose"),
+    ("control-eligible", "the coordinator's own bus takes passengers", "busfactory depot bus role <bus> control keeps passengers off the bus that runs the coordinator, busfactory depot bus role <bus> bus (with server.reserve) lets it take passengers, which is also how to undo doctor --fix control-eligible, except that the fix sets a bus the roster has in to out, so after the bus role run busfactory depot bus add <bus>"),
+    ("no-load-report", "a guard does not report load, so placement is blind", "the operator runs busfactory depot guard update <bus> on the manager, because it needs the docker CLI there and the coordinator's container has none, then watches busfactory depot buses for the load column; a bus with no depot-guard service gets one first, from the depot-setup join step or with docker service create as docs/depot/INSTALL.md shows"),
+    ("io-attribution", "io pressure stays high and nobody can say who writes, because the guard has no cgroup mount", "the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly depot-guard-<bus> on the manager (the mount is read-only and the probe only reads io.stat), then busfactory depot buses during the next plateau names the top users"),
+    ("automatic-retries", "passengers retry again and again, or the retry brake holds them", "busfactory depot buses and busfactory depot list to see which bus or image is failing passengers; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory depot audit --since 1h to see what started and stopped the coordinator, restart with busfactory depot restart --reason \"<why>\", and apply config changes with busfactory depot reload instead of restarting"),
-    ("roster-config-diff", "the roster and pool.expected_workers disagree", "busfactory doctor --depot --fix roster-config-diff=<node> runs busfactory depot node add <node> through the coordinator for a Swarm node the roster does not know yet; for any other difference make [pool] expected_workers in the coordinator's config match the roster and run busfactory depot reload (doctor never changes a node the roster has out or in maintenance)"),
+    ("roster-config-diff", "the roster and fleet.expected_buses disagree", "busfactory doctor --depot --fix roster-config-diff=<bus> runs busfactory depot bus add <bus> through the coordinator for a Swarm bus the roster does not know yet; for any other difference make [fleet] expected_buses in the coordinator's config match the roster and run busfactory depot reload (doctor never changes a bus the roster has out or in maintenance)"),
     ("config-unapplied", "the coordinator's config file was edited but not reloaded, so it still runs the old settings", "busfactory doctor --depot --fix config-unapplied has the coordinator reload its own file through its API and records it in the audit (busfactory depot reload on the manager does the same by signal); keys listed as needing a restart take busfactory depot restart --reason \"<why>\""),
-    ("nodes", "a node is not taking jobs", "busfactory depot workers for the reason per node"),
-    ("manager", "the coordinator's node is not a Swarm manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
-    ("profiles", "a profile asks for more than any node has", "edit [profiles.<name>] in the coordinator's config so each fits a node"),
-    ("images-drift", "the client config lists images that differ from the pool's", "remove [images] from this config, the coordinator's list is used"),
+    ("buses", "a bus is not taking passengers", "busfactory depot buses for the reason per bus"),
+    ("manager", "the coordinator's bus is not a Swarm manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this bus is not a manager"),
+    ("profiles", "a profile asks for more than any bus has", "edit [profiles.<name>] in the coordinator's config so each fits a bus"),
+    ("images-drift", "the client config lists images that differ from the fleet's", "remove [images] from this config, the coordinator's list is used"),
     ("images", "no image is approved", "add [images.<alias>] to the coordinator's config"),
-    ("image", "an approved image is missing or does not fit any node", "docker pull the image into the registry on the manager, or label a node of the image's arch"),
-    ("profile", "a profile names an image the pool does not approve", "set the profile's image to one the pool approves, or approve it in the coordinator's config"),
+    ("image", "an approved image is missing or does not fit any bus", "docker pull the image into the registry on the manager, or label a bus of the image's arch"),
+    ("profile", "a profile names an image the fleet does not approve", "set the profile's image to one the fleet approves, or approve it in the coordinator's config"),
     ("journal-slow", "journal writes are slow and every handler lags", "busfactory depot disk-probe, then busfactory depot state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer)"),
-    ("blob-on-journal", "job output and snapshots share the journal's slow volume", "busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
+    ("blob-on-journal", "passenger output and luggage share the journal's slow volume", "busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
     ("pass-over-budget", "reconcile passes keep running past limits.pass_budget_ms", "busfactory depot queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --depot, journal-slow)"),
-    ("stop-unconfirmed", "a cancelled job stays cancel_requested because the node never confirms the stop", "busfactory depot workers for the node, ssh <node> docker rm -f <container> if it still runs, then busfactory depot cancel --force <job>"),
-    ("docker-root-network", "Docker's data root sits on a network mount and jobs crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory depot node maintain <node> first"),
+    ("stop-unconfirmed", "a cancelled passenger stays cancel_requested because the bus never confirms the stop", "busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force <passenger>"),
+    ("docker-root-network", "Docker's data root sits on a network mount and passengers crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no passengers running (needs root, so doctor only prints it); busfactory depot bus maintain <bus> first"),
     ("timeouts", "timeouts are shorter than the durations the journal holds", "busfactory depot tune, then set the timeouts it names"),
     ("backup", "the last backup or restore drill is overdue", "busfactory depot backup-status, then busfactory depot backup-drill <dir>"),
-    ("cache-leftovers", "a saved cache volume sits on a node with no cache key behind it", "busfactory depot cache list names it; docker volume rm <volume> on that node once no job mounts it"),
-    ("cache-over-budget", "a node holds more saved cache than cache.max_bytes_per_node", "busfactory depot cache list, then busfactory depot cache drop <key> for the oldest, or raise [cache] max_bytes_per_node"),
-    ("cache-destroy-pending", "a cache key has been destroying for a long time because a node does not answer", "busfactory depot cache list shows the key as destroying and its nodes; bring the node back, or busfactory depot cache drop --forget-node <node> when it is gone for good"),
-    ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory depot reload"),
-    ("cache-no-engine", "keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache", "set [pool.node_engines] <node> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory depot restart --reason \"node engine for <node>\", since a reload keeps pool.node_engines as it was"),
-    ("reapable", "exited task containers of finished attempts sit on a node and cleanup.reap is report", "run the ssh <node> docker rm <container> lines the check prints, or set [cleanup] reap = \"on\" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself"),
+    ("cache-leftovers", "a saved cache volume sits on a bus with no cache key behind it", "busfactory depot cache list names it; docker volume rm <volume> on that bus once no passenger mounts it"),
+    ("cache-over-budget", "a bus holds more saved cache than cache.max_bytes_per_bus", "busfactory depot cache list, then busfactory depot cache drop <key> for the oldest, or raise [cache] max_bytes_per_bus"),
+    ("cache-destroy-pending", "a cache key has been destroying for a long time because a bus does not answer", "busfactory depot cache list shows the key as destroying and its buses; bring the bus back, or busfactory depot cache drop --forget-bus <bus> when it is gone for good"),
+    ("cache-shared-volume", "a bus's work_volume points at a device, so every cache key on it would share one directory and keyed passengers run there without a saved cache", "remove work_volume from [buses.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory depot reload"),
+    ("cache-no-engine", "keyed passengers are in use but a bus has no fleet.bus_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed passengers there run without a saved cache", "set [fleet.bus_engines] <bus> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory depot restart --reason \"bus engine for <bus>\", since a reload keeps fleet.bus_engines as it was"),
+    ("reapable", "exited task containers of finished trips sit on a bus and cleanup.reap is report", "run the ssh <bus> docker rm <container> lines the check prints, or set [cleanup] reap = \"on\" in the coordinator's config and run busfactory depot reload so the coordinator removes them itself"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -92,7 +92,7 @@ const RENAMED: &[(&str, &str)] = &[
     ("journal-disk", "journal-slow"),
     ("guard-without-label", "label-drift"),
     ("load-report", "no-load-report"),
-    ("control-node", "control-eligible"),
+    ("control-bus", "control-eligible"),
     ("last-start", "restart-unexplained"),
     ("roster", "roster-config-diff"),
 ];
@@ -113,30 +113,30 @@ fn fix_text(id: &str) -> &'static str {
 }
 
 #[derive(Serialize)]
-struct Node {
+struct Bus {
     hostname: String,
     id: String,
     availability: Availability,
-    not_taking_jobs: Vec<String>,
+    not_taking_passengers: Vec<String>,
 }
 
 #[derive(Serialize)]
 pub struct Report {
     ok: bool,
     checks: Vec<Check>,
-    nodes: Vec<Node>,
+    buses: Vec<Bus>,
 }
 
-fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
-    workers
+fn gpu_checks(buses: &[BusInfo]) -> Vec<Check> {
+    buses
         .iter()
-        .flat_map(|worker| {
-            worker
+        .flat_map(|bus| {
+            bus
                 .gpus
                 .problem
                 .iter()
-                .chain(&worker.gpus.unhealthy)
-                .map(|why| check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()))
+                .chain(&bus.gpus.unhealthy)
+                .map(|why| check(format!("gpu {}", bus.hostname), Verdict::Warn, why.clone()))
         })
         .collect()
 }
@@ -200,7 +200,7 @@ fn roster_checks(members: &[crate::roster::Member], expected: &[String]) -> Vec<
         return if members.is_empty() {
             Vec::new()
         } else {
-            vec![check("roster", Verdict::Ok, "pool.expected_workers and the roster agree")]
+            vec![check("roster", Verdict::Ok, "fleet.expected_buses and the roster agree")]
         };
     }
     differences
@@ -209,53 +209,53 @@ fn roster_checks(members: &[crate::roster::Member], expected: &[String]) -> Vec<
             let found = check("roster", Verdict::Warn, difference.to_string());
             match difference {
                 Difference::Unknown(name) => {
-                    let mut found = with_fix(found, format!("busfactory doctor --depot --fix roster-config-diff={name} runs busfactory depot node add {name} through the coordinator while {name} is a Swarm node the roster does not know, or take {name} out of [pool] expected_workers in the coordinator's config and run busfactory depot reload"));
-                    found.auto = Some(Auto::Node((*name).to_owned()));
+                    let mut found = with_fix(found, format!("busfactory doctor --depot --fix roster-config-diff={name} runs busfactory depot bus add {name} through the coordinator while {name} is a Swarm bus the roster does not know, or take {name} out of [fleet] expected_buses in the coordinator's config and run busfactory depot reload"));
+                    found.auto = Some(Auto::Bus((*name).to_owned()));
                     found
                 }
-                Difference::NotIn(name, member) => with_fix(found, format!("the roster has {name} {} on purpose, so doctor leaves it: take {name} out of [pool] expected_workers in the coordinator's config and run busfactory depot reload, or run busfactory depot node add {name} yourself if it should take jobs again", member.standing.as_str())),
-                Difference::Unlisted(member) => with_fix(found, format!("add \"{}\" to [pool] expected_workers in the coordinator's config and run busfactory depot reload (busfactory doctor --depot --fix config-unapplied does that reload once the file is saved)", member.hostname)),
+                Difference::NotIn(name, member) => with_fix(found, format!("the roster has {name} {} on purpose, so doctor leaves it: take {name} out of [fleet] expected_buses in the coordinator's config and run busfactory depot reload, or run busfactory depot bus add {name} yourself if it should take passengers again", member.standing.as_str())),
+                Difference::Unlisted(member) => with_fix(found, format!("add \"{}\" to [fleet] expected_buses in the coordinator's config and run busfactory depot reload (busfactory doctor --depot --fix config-unapplied does that reload once the file is saved)", member.hostname)),
             }
         })
         .collect()
 }
 
-fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo], guards: Option<&[String]>) -> Vec<Check> {
-    let on = workers
+fn load_report_checks(buses: &[BusInfo], reported: &[BusInfo], guards: Option<&[String]>) -> Vec<Check> {
+    let on = buses
         .iter()
         .find(|w| w.hosts_coordinator)
         .map_or_else(|| "on the manager".to_owned(), |w| format!("on {}, the manager,", w.hostname));
-    let with_reported_load: Vec<WorkerInfo> = workers
+    let with_reported_load: Vec<BusInfo> = buses
         .iter()
-        .map(|w| WorkerInfo {
+        .map(|w| BusInfo {
             load: w.load.or_else(|| reported.iter().find(|r| r.id == w.id).and_then(|r| r.load)),
             ..w.clone()
         })
         .collect();
-    busfactory_depot_core::pool_watch::silent_nodes(&with_reported_load)
+    busfactory_depot_core::fleet_watch::silent_buses(&with_reported_load)
         .into_iter()
-        .filter_map(|why| workers.iter().find(|w| why.starts_with(&format!("{} ", w.hostname))))
+        .filter_map(|why| buses.iter().find(|w| why.starts_with(&format!("{} ", w.hostname))))
         .map(|w| {
             let host = &w.hostname;
             let arch = w.platform.arch.as_str();
-            let candidates = crate::guard::names_of(w, workers);
+            let candidates = crate::guard::names_of(w, buses);
             let service = guards.map(|names| {
                 candidates
                     .iter()
-                    .find_map(|wanted| names.iter().find_map(|n| n.strip_prefix("depot-guard-").filter(|node| node.eq_ignore_ascii_case(wanted))))
+                    .find_map(|wanted| names.iter().find_map(|n| n.strip_prefix("depot-guard-").filter(|bus| bus.eq_ignore_ascii_case(wanted))))
             });
             let image = format!("(when setup.toml beside the config lists no guard_images entry for {arch}, first build and push one with tools/depot-guard-image.sh --push {arch} <registry> on an {arch} machine and list the digest it prints under [guard_images] {arch}, or pass that digest as --image)");
             let named = candidates.last().copied().unwrap_or(host);
             let fix = match service {
-                Some(Some(node)) => format!("the operator runs busfactory depot guard update {node} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory depot workers for the load column"),
+                Some(Some(bus)) => format!("the operator runs busfactory depot guard update {bus} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory depot buses for the load column"),
                 Some(None) => format!("{host} has no depot-guard service, so there is no guard to update: the operator creates depot-guard-{named} {on} with the depot-setup join step for {named} and a guard image for {arch} under [guard_images] in setup.toml (tools/depot-guard-image.sh --push {arch} <registry> builds one), or with docker service create as docs/depot/INSTALL.md shows"),
-                None => format!("the operator runs busfactory depot guard update {named} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory depot workers for the load column; when it says {named} has no guard service, create depot-guard-{named} as docs/depot/INSTALL.md shows"),
+                None => format!("the operator runs busfactory depot guard update {named} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory depot buses for the load column; when it says {named} has no guard service, create depot-guard-{named} as docs/depot/INSTALL.md shows"),
             };
             with_fix(
                 check(
                     "load report",
                     Verdict::Fail,
-                    format!("{host} takes jobs but sent no load report in the last minute, so the pressure limits do not apply to it"),
+                    format!("{host} takes passengers but sent no load report in the last minute, so the pressure limits do not apply to it"),
                 ),
                 fix,
             )
@@ -263,16 +263,16 @@ fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo], guards: O
         .collect()
 }
 
-fn io_attribution_checks(workers: &[WorkerInfo], io_top: &BTreeMap<String, busfactory_depot_core::io_attribution::IoTop>) -> Vec<Check> {
-    workers
+fn io_attribution_checks(buses: &[BusInfo], io_top: &BTreeMap<String, busfactory_depot_core::io_attribution::IoTop>) -> Vec<Check> {
+    buses
         .iter()
         .filter_map(|w| {
             let top = io_top.get(&w.id).filter(|top| top.users.is_none())?;
             let host = &w.hostname;
-            let guard = crate::guard::names_of(w, workers).last().copied().unwrap_or(host);
+            let guard = crate::guard::names_of(w, buses).last().copied().unwrap_or(host);
             Some(with_fix(
                 check("io attribution", Verdict::Warn, format!("{host}: {}", top.describe())),
-                format!("the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly depot-guard-{guard} on the manager, then busfactory depot workers during the next plateau names the top users"),
+                format!("the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly depot-guard-{guard} on the manager, then busfactory depot buses during the next plateau names the top users"),
             ))
         })
         .collect()
@@ -307,7 +307,7 @@ fn same_volume(a: &Path, b: &Path) -> bool {
 
 fn blob_on_journal(same_volume: bool, journal_slow: bool) -> Option<String> {
     (same_volume && journal_slow).then(|| {
-        "job output, snapshots and artifacts (server.blob_dir, default state_dir) share the journal's volume while its writes are slow; put them on a big, slow one".to_string()
+        "passenger output, luggage and parcels (server.blob_dir, default state_dir) share the journal's volume while its writes are slow; put them on a big, slow one".to_string()
     })
 }
 
@@ -319,7 +319,7 @@ fn cache_checks(status: &busfactory_depot_core::api::CacheStatus, now_ms: u64) -
         let Some(since) = key.destroy_started_ms.filter(|since| now_ms.saturating_sub(*since) > DESTROY_PENDING_MS) else {
             continue;
         };
-        let nodes: Vec<&str> = key.copies.iter().map(|c| c.node.as_str()).collect();
+        let buses: Vec<&str> = key.copies.iter().map(|c| c.bus.as_str()).collect();
         found.push(check(
             "cache-destroy-pending",
             Verdict::Warn,
@@ -327,12 +327,12 @@ fn cache_checks(status: &busfactory_depot_core::api::CacheStatus, now_ms: u64) -
                 "cache key {} has been destroying for {} minutes; still on {}",
                 key.key,
                 now_ms.saturating_sub(since) / 60_000,
-                nodes.join(", ")
+                buses.join(", ")
             ),
         ));
     }
     if !status.leftovers.is_empty() {
-        let named: Vec<String> = status.leftovers.iter().take(3).map(|l| format!("{} on {}", l.volume, l.node)).collect();
+        let named: Vec<String> = status.leftovers.iter().take(3).map(|l| format!("{} on {}", l.volume, l.bus)).collect();
         found.push(check(
             "cache-leftovers",
             Verdict::Warn,
@@ -343,24 +343,24 @@ fn cache_checks(status: &busfactory_depot_core::api::CacheStatus, now_ms: u64) -
         found.push(check(
             "cache-over-budget",
             Verdict::Warn,
-            format!("{} holds {} bytes of saved cache, the budget is {}", over.node, over.bytes, over.max_bytes),
+            format!("{} holds {} bytes of saved cache, the budget is {}", over.bus, over.bytes, over.max_bytes),
         ));
     }
     found
 }
 
-fn cache_engine_checks(config: &DepotConfig, keys_in_use: bool, engines: Option<&[String]>, workers: &[WorkerInfo]) -> Vec<Check> {
+fn cache_engine_checks(config: &DepotConfig, keys_in_use: bool, engines: Option<&[String]>, buses: &[BusInfo]) -> Vec<Check> {
     if !keys_in_use {
         return Vec::new();
     }
-    workers
+    buses
         .iter()
         .filter(|w| {
             w.eligible
                 && match engines {
                     Some(named) => !named.contains(&w.hostname),
                     None => {
-                        !config.pool.node_engines.contains_key(&w.hostname)
+                        !config.fleet.bus_engines.contains_key(&w.hostname)
                             && !config.cleanup.docker_hosts.contains_key(&w.hostname)
                     }
                 }
@@ -370,7 +370,7 @@ fn cache_engine_checks(config: &DepotConfig, keys_in_use: bool, engines: Option<
                 "cache-no-engine",
                 Verdict::Warn,
                 format!(
-                    "cache keys are in use, but node {} has no pool.node_engines or cleanup.docker_hosts entry: its keyed jobs run without a saved cache volume",
+                    "cache keys are in use, but bus {} has no fleet.bus_engines or cleanup.docker_hosts entry: its keyed passengers run without a saved cache volume",
                     w.hostname
                 ),
             )
@@ -378,16 +378,16 @@ fn cache_engine_checks(config: &DepotConfig, keys_in_use: bool, engines: Option<
         .collect()
 }
 
-fn cache_node_checks(config: &DepotConfig) -> Vec<Check> {
+fn cache_bus_checks(config: &DepotConfig) -> Vec<Check> {
     config
-        .nodes
+        .buses
         .iter()
-        .filter_map(|(name, node)| {
-            let device = node.work_volume.as_ref()?.get("device")?;
+        .filter_map(|(name, bus)| {
+            let device = bus.work_volume.as_ref()?.get("device")?;
             Some(check(
                 "cache-shared-volume",
                 Verdict::Warn,
-                format!("node {name} has work_volume device {device}: cache keys cannot get a volume of their own there"),
+                format!("bus {name} has work_volume device {device}: cache keys cannot get a volume of their own there"),
             ))
         })
         .collect()
@@ -413,27 +413,27 @@ fn unconfirmed_stop_limit_ms(config: &DepotConfig) -> u64 {
     config.limits.cancel_confirm_seconds.saturating_mul(500).max(1)
 }
 
-fn is_unconfirmed_stop(job: &JobStatus) -> bool {
-    job.state == JobState::CancelRequested
-        && job.reason.as_deref().is_some_and(|reason| reason.contains(UNCONFIRMED_STOP))
+fn is_unconfirmed_stop(passenger: &PassengerStatus) -> bool {
+    passenger.state == PassengerState::CancelRequested
+        && passenger.reason.as_deref().is_some_and(|reason| reason.contains(UNCONFIRMED_STOP))
 }
 
-fn unconfirmed_stops(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
-    jobs.iter()
-        .filter(|job| is_unconfirmed_stop(job))
-        .filter(|job| now_ms.saturating_sub(job.updated_at_ms) >= limit_ms)
-        .map(|job| {
-            let minutes = now_ms.saturating_sub(job.updated_at_ms) / 60_000;
-            let why = job.reason.as_deref().unwrap_or_default();
+fn unconfirmed_stops(passengers: &[PassengerStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
+    passengers.iter()
+        .filter(|passenger| is_unconfirmed_stop(passenger))
+        .filter(|passenger| now_ms.saturating_sub(passenger.updated_at_ms) >= limit_ms)
+        .map(|passenger| {
+            let minutes = now_ms.saturating_sub(passenger.updated_at_ms) / 60_000;
+            let why = passenger.reason.as_deref().unwrap_or_default();
             with_fix(
                 check(
                     "stop unconfirmed",
                     Verdict::Warn,
-                    format!("{} has waited {minutes} min for its node to confirm the stop: {why}", job.id),
+                    format!("{} has waited {minutes} min for its bus to confirm the stop: {why}", passenger.id),
                 ),
                 format!(
-                    "busfactory depot workers for the node, ssh <node> docker rm -f <container> if it still runs, then busfactory depot cancel --force {}",
-                    job.id
+                    "busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force {}",
+                    passenger.id
                 ),
             )
         })
@@ -485,97 +485,97 @@ pub async fn record_fix(
         .await
 }
 
-pub async fn fix_node(
+pub async fn fix_bus(
     config: &DepotConfig,
     id: &str,
-    node: &str,
+    bus: &str,
 ) -> Result<(String, Option<DepotError>), DepotError> {
     let client = HttpClient::connect(config)?;
     let why = format!("busfactory doctor --depot --fix {id}");
     let refused = |message: String| DepotError::new(ErrorCode::InvalidArgument, message);
-    let (fix, node) = match id {
+    let (fix, bus) = match id {
         "control-eligible" => {
             let change = crate::roster::RoleChange { role: busfactory_depot_core::config::Role::Control, why };
-            client.set_role(node, &change).await?;
-            (format!("busfactory depot node role {node} control"), node.to_owned())
+            client.set_role(bus, &change).await?;
+            (format!("busfactory depot bus role {bus} control"), bus.to_owned())
         }
         "roster-config-diff" => {
-            if let Some(member) = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(node)) {
+            if let Some(member) = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(bus)) {
                 return Err(refused(format!(
-                    "the roster has {} {} ({}), so doctor leaves it; change [pool] expected_workers or run busfactory depot node add {} yourself",
+                    "the roster has {} {} ({}), so doctor leaves it; change [fleet] expected_buses or run busfactory depot bus add {} yourself",
                     member.hostname,
                     member.standing.as_str(),
                     member.why,
                     member.hostname
                 )));
             }
-            let workers = client.workers().await?.workers;
-            let Some(worker) = workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(node)) else {
+            let buses = client.buses().await?.buses;
+            let Some(bus) = buses.iter().find(|w| w.hostname.eq_ignore_ascii_case(bus)) else {
                 return Err(refused(format!(
-                    "{node} is not a node of the Swarm, so there is nothing to put in the pool: join it first, or take it out of [pool] expected_workers and run busfactory depot reload"
+                    "{bus} is not a bus of the Swarm, so there is nothing to put in the fleet: join it first, or take it out of [fleet] expected_buses and run busfactory depot reload"
                 )));
             };
-            let hostname = worker.hostname.clone();
-            client.set_node(&hostname, &crate::roster::NodeChange { standing: crate::roster::Standing::In, why }).await?;
-            (format!("busfactory depot node add {hostname}"), hostname)
+            let hostname = bus.hostname.clone();
+            client.set_bus(&hostname, &crate::roster::BusChange { standing: crate::roster::Standing::In, why }).await?;
+            (format!("busfactory depot bus add {hostname}"), hostname)
         }
         "label-drift" => {
-            let member = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(node));
+            let member = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(bus));
             if !member.is_some_and(|m| m.standing == crate::roster::Standing::In) {
                 return Err(DepotError::new(
                     ErrorCode::InvalidArgument,
-                    format!("{node} is not in the roster as in, so its missing label may be on purpose; run busfactory depot node add {node} yourself if it should take jobs"),
+                    format!("{bus} is not in the roster as in, so its missing label may be on purpose; run busfactory depot bus add {bus} yourself if it should take passengers"),
                 ));
             }
-            let change = crate::roster::NodeChange { standing: crate::roster::Standing::In, why };
-            client.set_node(node, &change).await?;
-            (format!("busfactory depot node add {node}"), node.to_owned())
+            let change = crate::roster::BusChange { standing: crate::roster::Standing::In, why };
+            client.set_bus(bus, &change).await?;
+            (format!("busfactory depot bus add {bus}"), bus.to_owned())
         }
         _ => return Err(DepotError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
     };
-    let audit = record_fix(config, id, &fix, serde_json::json!({"node": node})).await.err();
+    let audit = record_fix(config, id, &fix, serde_json::json!({"bus": bus})).await.err();
     Ok((fix, audit))
 }
 
-fn label_drift_checks(workers: &[WorkerInfo], guards: &[String]) -> Vec<Check> {
-    busfactory_depot_core::pool_watch::guard_without_label(workers, guards)
+fn label_drift_checks(buses: &[BusInfo], guards: &[String]) -> Vec<Check> {
+    busfactory_depot_core::fleet_watch::guard_without_label(buses, guards)
         .into_iter()
         .map(|warning| {
-            let node = workers.iter().find(|w| warning.starts_with(&format!("{} ", w.hostname)));
+            let bus = buses.iter().find(|w| warning.starts_with(&format!("{} ", w.hostname)));
             let mut found = check("guard without label", Verdict::Fail, warning.clone());
-            found.auto = node.map(|w| Auto::Node(w.hostname.clone()));
+            found.auto = bus.map(|w| Auto::Bus(w.hostname.clone()));
             found
         })
         .collect()
 }
 
-fn control_node(config: &DepotConfig, workers: &[WorkerInfo]) -> Option<String> {
-    workers
+fn control_bus(config: &DepotConfig, buses: &[BusInfo]) -> Option<String> {
+    buses
         .iter()
         .find(|n| n.eligible && n.hosts_coordinator && config.is_control(n))
         .map(|n| n.hostname.clone())
 }
 
 fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
-    let (id, node) = match request.split_once('=') {
-        Some((id, node)) => (id, Some(node)),
+    let (id, bus) = match request.split_once('=') {
+        Some((id, bus)) => (id, Some(bus)),
         None => (request, None),
     };
     let failing: Vec<&Check> = checks.iter().filter(|c| c.id == id && c.verdict != Verdict::Ok).collect();
-    let node_of = |c: &Check| match &c.auto {
-        Some(Auto::Node(n)) => Some(n.clone()),
+    let bus_of = |c: &Check| match &c.auto {
+        Some(Auto::Bus(n)) => Some(n.clone()),
         _ => None,
     };
-    match (node, failing.as_slice()) {
+    match (bus, failing.as_slice()) {
         (_, []) => Err(format!("no check {id} is failing or warning")),
-        (Some(node), _) => failing
+        (Some(bus), _) => failing
             .iter()
-            .find(|c| node_of(c).is_some_and(|n| n.eq_ignore_ascii_case(node)))
+            .find(|c| bus_of(c).is_some_and(|n| n.eq_ignore_ascii_case(bus)))
             .copied()
-            .ok_or_else(|| format!("no node {node} has {id} failing or warning")),
+            .ok_or_else(|| format!("no bus {bus} has {id} failing or warning")),
         (None, [only]) => Ok(only),
         (None, many) => {
-            let names: Vec<String> = many.iter().filter_map(|c| node_of(c)).collect();
+            let names: Vec<String> = many.iter().filter_map(|c| bus_of(c)).collect();
             if names.is_empty() {
                 let fixes: Vec<&str> = many.iter().map(|c| c.fix.as_str()).collect();
                 Err(format!("{id} fails {} times and is not fixed by doctor, run these yourself:\n  {}", many.len(), fixes.join("\n  ")))
@@ -591,22 +591,22 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
 }
 
 fn reapable_checks(reapable: &[busfactory_depot_core::api::Reapable]) -> Vec<Check> {
-    let mut nodes: Vec<&str> = reapable.iter().map(|r| r.node.as_str()).collect();
-    nodes.sort_unstable();
-    nodes.dedup();
-    nodes
+    let mut buses: Vec<&str> = reapable.iter().map(|r| r.bus.as_str()).collect();
+    buses.sort_unstable();
+    buses.dedup();
+    buses
         .into_iter()
-        .map(|node| {
+        .map(|bus| {
             let lines: Vec<String> = reapable
                 .iter()
-                .filter(|r| r.node == node)
-                .map(|r| format!("ssh {node} docker rm {}", r.id))
+                .filter(|r| r.bus == bus)
+                .map(|r| format!("ssh {bus} docker rm {}", r.id))
                 .collect();
             with_fix(
                 check(
                     "reapable container",
                     Verdict::Warn,
-                    format!("{} exited containers of finished attempts could be removed on {node}: {}", lines.len(), lines.join("; ")),
+                    format!("{} exited containers of finished trips could be removed on {bus}: {}", lines.len(), lines.join("; ")),
                 ),
                 lines.join("; "),
             )
@@ -626,15 +626,15 @@ async fn timed<T>(ask: impl Future<Output = Result<T, BackendError>>) -> Result<
     }
 }
 
-fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
-    jobs.iter()
+fn stuck(passengers: &[PassengerStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
+    passengers.iter()
         .filter(|j| {
             matches!(
                 j.state,
-                JobState::Submitted
-                    | JobState::Starting
-                    | JobState::Collecting
-                    | JobState::CancelRequested
+                PassengerState::Submitted
+                    | PassengerState::Starting
+                    | PassengerState::Collecting
+                    | PassengerState::CancelRequested
             )
         })
         .filter(|j| !is_unconfirmed_stop(j))
@@ -643,7 +643,7 @@ fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
             let minutes = now_ms.saturating_sub(j.updated_at_ms) / 60_000;
             with_fix(
                 check(
-                    "stuck job",
+                    "stuck passenger",
                     Verdict::Warn,
                     format!(
                         "{id} has been {state} for {minutes} min: busfactory depot cancel --force {id}, then busfactory depot retry {id} to run it again",
@@ -657,10 +657,10 @@ fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
         .collect()
 }
 
-fn held_retries(jobs: &[JobStatus]) -> Option<Check> {
-    let held: Vec<String> = jobs
+fn held_retries(passengers: &[PassengerStatus]) -> Option<Check> {
+    let held: Vec<String> = passengers
         .iter()
-        .filter(|j| j.state == JobState::Queued)
+        .filter(|j| j.state == PassengerState::Queued)
         .filter(|j| j.reason.as_deref().is_some_and(|r| r.contains(RETRY_BRAKE_REASON)))
         .map(|j| j.id.to_string())
         .collect();
@@ -669,7 +669,7 @@ fn held_retries(jobs: &[JobStatus]) -> Option<Check> {
             "automatic retries",
             Verdict::Warn,
             format!(
-                "the hourly brake (limits.max_auto_retries_per_hour) is holding {} retries back, which usually means a node or an image is failing jobs: {}",
+                "the hourly brake (limits.max_auto_retries_per_hour) is holding {} retries back, which usually means a bus or an image is failing passengers: {}",
                 held.len(),
                 held.join(", ")
             ),
@@ -677,50 +677,50 @@ fn held_retries(jobs: &[JobStatus]) -> Option<Check> {
     })
 }
 
-fn node(worker: WorkerInfo, mut why: Vec<String>) -> Node {
-    match worker.availability {
+fn bus(bus: BusInfo, mut why: Vec<String>) -> Bus {
+    match bus.availability {
         Availability::Ready => {}
         Availability::Draining => why.push("drained or paused".into()),
         Availability::Down => why.push("down".into()),
         Availability::Unknown => why.push("state unknown".into()),
     }
-    Node {
-        hostname: worker.hostname,
-        id: worker.id,
-        availability: worker.availability,
-        not_taking_jobs: why,
+    Bus {
+        hostname: bus.hostname,
+        id: bus.id,
+        availability: bus.availability,
+        not_taking_passengers: why,
     }
 }
 
-fn from_coordinator(workers: Vec<WorkerInfo>) -> (Vec<Node>, Vec<Platform>) {
-    let mut nodes = Vec::new();
+fn from_coordinator(buses: Vec<BusInfo>) -> (Vec<Bus>, Vec<Platform>) {
+    let mut buses = Vec::new();
     let mut takers = Vec::new();
-    for worker in workers {
-        let platform = worker.platform;
-        let why = worker.ineligible_reasons.clone();
-        let n = node(worker, why);
-        if n.not_taking_jobs.is_empty() {
+    for bus in buses {
+        let platform = bus.platform;
+        let why = bus.ineligible_reasons.clone();
+        let n = bus(bus, why);
+        if n.not_taking_passengers.is_empty() {
             takers.push(platform);
         }
-        nodes.push(n);
+        buses.push(n);
     }
-    (nodes, takers)
+    (buses, takers)
 }
 
-fn expected_check(expected: &[String], workers: &[WorkerInfo]) -> Option<Check> {
+fn expected_check(expected: &[String], buses: &[BusInfo]) -> Option<Check> {
     if expected.is_empty() {
         return None;
     }
-    let out = busfactory_depot_core::pool_watch::degraded(expected, workers);
+    let out = busfactory_depot_core::fleet_watch::degraded(expected, buses);
     Some(if out.is_empty() {
-        check("expected workers", Verdict::Ok, format!("all {} expected nodes are in the pool", expected.len()))
+        check("expected buses", Verdict::Ok, format!("all {} expected buses are in the fleet", expected.len()))
     } else {
         let said: Vec<String> = out.iter().map(|d| format!("{}: {}", d.hostname, d.why.join(", "))).collect();
-        check("expected workers", Verdict::Fail, said.join("; "))
+        check("expected buses", Verdict::Fail, said.join("; "))
     })
 }
 
-fn services_check(services: &[PoolService]) -> Check {
+fn services_check(services: &[FleetService]) -> Check {
     let down: Vec<String> = services
         .iter()
         .filter(|s| s.running == 0)
@@ -732,19 +732,19 @@ fn services_check(services: &[PoolService]) -> Check {
         .map(|s| format!("{} has failed tasks behind it ({})", s.name, s.failed.join("; ")))
         .collect();
     if !down.is_empty() {
-        check("pool services", Verdict::Fail, down.join("; "))
+        check("fleet services", Verdict::Fail, down.join("; "))
     } else if !shaky.is_empty() {
-        check("pool services", Verdict::Warn, shaky.join("; "))
+        check("fleet services", Verdict::Warn, shaky.join("; "))
     } else if services.is_empty() {
         check(
-            "pool services",
+            "fleet services",
             Verdict::Warn,
             "no registry or guard service found",
         )
     } else {
         let names: Vec<&str> = services.iter().map(|s| s.name.as_str()).collect();
         check(
-            "pool services",
+            "fleet services",
             Verdict::Ok,
             format!("{} running", names.join(", ")),
         )
@@ -772,14 +772,14 @@ pub async fn examine(config: &DepotConfig) -> Report {
     let mut checks = Vec::new();
 
     let mut seen = None;
-    let mut pool_images = None;
+    let mut fleet_images = None;
     let mut cache_in_use = false;
     let mut cache_engines: Option<Vec<String>> = None;
     match HttpClient::connect(config) {
         Err(e) => checks.push(check("client", Verdict::Fail, e.message)),
         Ok(client) => {
             checks.push(check("client", Verdict::Ok, "URL and token file read"));
-            match tokio::time::timeout(PROBE, client.workers()).await {
+            match tokio::time::timeout(PROBE, client.buses()).await {
                 Ok(Ok(reply)) => {
                     let (url, source) =
                         coordinator_url(config, std::env::var(COORDINATOR_URL_ENV).ok().as_deref());
@@ -797,8 +797,8 @@ pub async fn examine(config: &DepotConfig) -> Report {
                                     "discovery",
                                     Verdict::Warn,
                                     format!(
-                                        "the coordinator of pool {} publishes {moved}, not {url}; set client.url (or {COORDINATOR_URL_ENV}) to it",
-                                        pointer.pool
+                                        "the coordinator of fleet {} publishes {moved}, not {url}; set client.url (or {COORDINATOR_URL_ENV}) to it",
+                                        pointer.fleet
                                     ),
                                 ),
                                 format!("busfactory doctor --depot --fix discovery (runs: busfactory depot config set client.url {moved})"),
@@ -816,7 +816,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     }
                     if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
                         cache_in_use = !cache.keys.is_empty();
-                        cache_engines = cache.engine_nodes.clone();
+                        cache_engines = cache.engine_buses.clone();
                         checks.extend(cache_checks(
                             &cache,
                             std::time::SystemTime::now()
@@ -824,17 +824,17 @@ pub async fn examine(config: &DepotConfig) -> Report {
                                 .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)),
                         ));
                     }
-                    pool_images = tokio::time::timeout(PROBE, client.images())
+                    fleet_images = tokio::time::timeout(PROBE, client.images())
                         .await
                         .ok()
                         .and_then(Result::ok)
                         .map(|r| r.images);
-                    let mut jobs = Vec::new();
+                    let mut passengers = Vec::new();
                     for state in [
-                        JobState::Submitted,
-                        JobState::Starting,
-                        JobState::Collecting,
-                        JobState::CancelRequested,
+                        PassengerState::Submitted,
+                        PassengerState::Starting,
+                        PassengerState::Collecting,
+                        PassengerState::CancelRequested,
                     ] {
                         let query = ListQuery {
                             state: Some(state),
@@ -843,16 +843,16 @@ pub async fn examine(config: &DepotConfig) -> Report {
                         };
                         if let Ok(Ok(page)) = tokio::time::timeout(PROBE, client.list(&query)).await
                         {
-                            jobs.extend(page.jobs);
+                            passengers.extend(page.passengers);
                         }
                     }
                     let now_ms = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
                     let limit_ms = Duration::from_secs(600).as_millis() as u64;
-                    checks.extend(stuck(&jobs, now_ms, limit_ms));
-                    checks.extend(unconfirmed_stops(&jobs, now_ms, unconfirmed_stop_limit_ms(config)));
-                    checks.extend(held_retries(&jobs));
+                    checks.extend(stuck(&passengers, now_ms, limit_ms));
+                    checks.extend(unconfirmed_stops(&passengers, now_ms, unconfirmed_stop_limit_ms(config)));
+                    checks.extend(held_retries(&passengers));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(
@@ -864,10 +864,10 @@ pub async fn examine(config: &DepotConfig) -> Report {
         }
     }
 
-    let swarm = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
+    let swarm = SwarmBackend::new(None, &config.fleet.name, &config.fleet.node_label)
         .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default())
-        .with_manager_takes_jobs(config.pool.manager_takes_jobs)
-        .with_node_roles(config.node_roles());
+        .with_manager_takes_passengers(config.fleet.manager_takes_passengers)
+        .with_bus_roles(config.bus_roles());
     let local = timed(swarm.health()).await;
     let managed_elsewhere = seen.as_ref().is_some_and(|s| s.backend_healthy);
     checks.push(match (&seen, &local) {
@@ -897,94 +897,94 @@ pub async fn examine(config: &DepotConfig) -> Report {
                         Verdict::Warn,
                         format!(
                             "{} is still running on {} although its service is gone: ssh {} docker rm -f {}",
-                            l.service, l.worker, l.worker, l.container
+                            l.service, l.bus, l.bus, l.container
                         ),
                     ),
-                    format!("ssh {} docker rm -f {}", l.worker, l.container),
+                    format!("ssh {} docker rm -f {}", l.bus, l.container),
                 ));
             }
         }
     }
 
-    let mut nodes = Vec::new();
+    let mut buses = Vec::new();
     let mut guard_names: Vec<String> = Vec::new();
     if local.is_ok() {
-        checks.push(match timed(swarm.pool_services()).await {
+        checks.push(match timed(swarm.fleet_services()).await {
             Ok(services) => {
                 guard_names = services.iter().map(|s| s.name.clone()).collect();
                 services_check(&services)
             }
-            Err(e) => check("pool services", Verdict::Fail, e),
+            Err(e) => check("fleet services", Verdict::Fail, e),
         });
     }
-    let mut every_worker: Vec<WorkerInfo> = Vec::new();
+    let mut every_bus: Vec<BusInfo> = Vec::new();
     let explained = match &local {
-        Ok(_) => Some(timed(swarm.nodes()).await),
+        Ok(_) => Some(timed(swarm.buses()).await),
         Err(_) => None,
     };
-    let reported: Vec<WorkerInfo> = seen.iter().flat_map(|s| s.workers.clone()).collect();
+    let reported: Vec<BusInfo> = seen.iter().flat_map(|s| s.buses.clone()).collect();
     checks.extend(reapable_checks(seen.as_ref().map_or(&[], |s| s.reapable.as_slice())));
     checks.extend(gpu_checks(&reported));
     let mut takers = Vec::new();
-    let mut seen_workers = Vec::new();
+    let mut seen_buses = Vec::new();
     let mut io_top = BTreeMap::new();
     match (explained, seen) {
         (Some(Ok(found)), _) => {
-            for (worker, why) in found {
-                every_worker.push(worker.clone());
-                let platform = worker.platform;
-                seen_workers.push(worker.clone());
-                let n = node(worker, why);
-                if n.not_taking_jobs.is_empty() {
+            for (bus, why) in found {
+                every_bus.push(bus.clone());
+                let platform = bus.platform;
+                seen_buses.push(bus.clone());
+                let n = bus(bus, why);
+                if n.not_taking_passengers.is_empty() {
                     takers.push(platform);
                 }
-                nodes.push(n);
+                buses.push(n);
             }
         }
         (_, Some(reply)) => {
             if !reply.gone.is_empty() {
                 let gone: Vec<String> = reply.gone.iter().map(|g| g.describe()).collect();
-                checks.push(check("gone nodes", Verdict::Warn, gone.join("; ")));
+                checks.push(check("gone buses", Verdict::Warn, gone.join("; ")));
             }
-            every_worker = reply.workers.clone();
+            every_bus = reply.buses.clone();
             io_top = reply.io_top.clone();
-            seen_workers.extend(reply.workers.iter().cloned());
-            (nodes, takers) = from_coordinator(reply.workers);
+            seen_buses.extend(reply.buses.iter().cloned());
+            (buses, takers) = from_coordinator(reply.buses);
         }
-        (Some(Err(e)), None) => checks.push(check("nodes", Verdict::Fail, e)),
+        (Some(Err(e)), None) => checks.push(check("buses", Verdict::Fail, e)),
         (None, None) => {}
     }
-    checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
-    checks.extend(cache_node_checks(config));
-    checks.extend(cache_engine_checks(config, cache_in_use, cache_engines.as_deref(), &every_worker));
-    checks.extend(label_drift_checks(&every_worker, &guard_names));
-    checks.extend(load_report_checks(&every_worker, &reported, local.is_ok().then_some(guard_names.as_slice())));
-    checks.extend(io_attribution_checks(&every_worker, &io_top));
-    if !nodes.is_empty() {
+    checks.extend(expected_check(&config.fleet.expected_buses, &every_bus));
+    checks.extend(cache_bus_checks(config));
+    checks.extend(cache_engine_checks(config, cache_in_use, cache_engines.as_deref(), &every_bus));
+    checks.extend(label_drift_checks(&every_bus, &guard_names));
+    checks.extend(load_report_checks(&every_bus, &reported, local.is_ok().then_some(guard_names.as_slice())));
+    checks.extend(io_attribution_checks(&every_bus, &io_top));
+    if !buses.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
         } else {
             Verdict::Ok
         };
         checks.push(check(
-            "nodes",
+            "buses",
             verdict,
-            format!("{} of {} take jobs", takers.len(), nodes.len()),
+            format!("{} of {} take passengers", takers.len(), buses.len()),
         ));
     }
 
-    if let Some(failure) = config.coordinator_eligible_failure(&seen_workers) {
+    if let Some(failure) = config.coordinator_eligible_failure(&seen_buses) {
         let verdict = if local.is_ok() { Verdict::Fail } else { Verdict::Warn };
-        let mut found = check("control node", verdict, failure);
-        found.auto = control_node(config, &seen_workers).map(Auto::Node);
+        let mut found = check("control bus", verdict, failure);
+        found.auto = control_bus(config, &seen_buses).map(Auto::Bus);
         checks.push(found);
     }
-    let shape = config.profile_shape_warnings(&seen_workers);
+    let shape = config.profile_shape_warnings(&seen_buses);
     if !shape.is_empty() {
         checks.push(check("profiles", Verdict::Warn, shape.join("; ")));
     }
 
-    let approved = pool_images.as_ref().unwrap_or(&config.images);
+    let approved = fleet_images.as_ref().unwrap_or(&config.images);
     if approved.is_empty() {
         let verdict = if local.is_ok() || !managed_elsewhere {
             Verdict::Fail
@@ -996,7 +996,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
             verdict,
             "no image is approved: add [images.<alias>] to the coordinator's config",
         ));
-    } else if pool_images.is_some() {
+    } else if fleet_images.is_some() {
         let names: Vec<&str> = approved.keys().map(String::as_str).collect();
         checks.push(check(
             "images",
@@ -1030,7 +1030,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
                 format!("profile {name}"),
                 Verdict::Fail,
                 format!(
-                    "image {alias:?} is not approved by the pool; it approves {}",
+                    "image {alias:?} is not approved by the fleet; it approves {}",
                     names.join(", ")
                 ),
             ));
@@ -1052,7 +1052,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
                 name,
                 Verdict::Fail,
                 format!(
-                    "in its registry, but no node that takes jobs is {:?}",
+                    "in its registry, but no bus that takes passengers is {:?}",
                     image.platform.arch
                 ),
             ),
@@ -1119,7 +1119,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
             Err(e) => checks.push(check("last start", Verdict::Warn, e.message)),
         }
         match crate::roster::all(&db) {
-            Ok(members) => checks.extend(roster_checks(&members, &config.pool.expected_workers)),
+            Ok(members) => checks.extend(roster_checks(&members, &config.fleet.expected_buses)),
             Err(e) => checks.push(check("roster", Verdict::Warn, e.message)),
         }
         match crate::tuning::warnings(&db, config, now) {
@@ -1156,13 +1156,13 @@ pub async fn examine(config: &DepotConfig) -> Report {
     checks.push(check(
         "register",
         Verdict::Ok,
-        "agents on this machine run `busfactory depot run --register` to tell an open session about a job",
+        "drivers on this machine run `busfactory depot run --register` to tell an open session about a passenger",
     ));
 
     Report {
         ok: checks.iter().all(|c| c.verdict != Verdict::Fail),
         checks,
-        nodes,
+        buses,
     }
 }
 
@@ -1214,13 +1214,13 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Op
                 let _ = writeln!(out, "      fix [{}]: {}", c.id, plain(&c.fix));
             }
         }
-        for n in &report.nodes {
-            let why = if n.not_taking_jobs.is_empty() {
-                "takes jobs".to_string()
+        for n in &report.buses {
+            let why = if n.not_taking_passengers.is_empty() {
+                "takes passengers".to_string()
             } else {
-                format!("takes no jobs: {}", n.not_taking_jobs.join("; "))
+                format!("takes no passengers: {}", n.not_taking_passengers.join("; "))
             };
-            let _ = writeln!(out, "      node {}  {}", plain(&n.hostname), plain(&why));
+            let _ = writeln!(out, "      bus {}  {}", plain(&n.hostname), plain(&why));
         }
     }
     if report.ok {
@@ -1265,9 +1265,9 @@ fn apply_fix(
     };
     let (key, value) = match auto {
         Auto::Setting(key, value) => (key, value),
-        Auto::Node(_) | Auto::Reload => {
+        Auto::Bus(_) | Auto::Reload => {
             let ran = match auto {
-                Auto::Node(node) => runtime.block_on(fix_node(loaded, id, node)),
+                Auto::Bus(bus) => runtime.block_on(fix_bus(loaded, id, bus)),
                 _ => runtime.block_on(fix_reload(loaded)),
             };
             return match ran {
@@ -1336,8 +1336,8 @@ mod tests {
     }
 
 
-    fn worker(eligible: bool, reasons: &[&str]) -> WorkerInfo {
-        WorkerInfo {
+    fn bus(eligible: bool, reasons: &[&str]) -> BusInfo {
+        BusInfo {
             id: "n".into(),
             hostname: "h".into(),
             platform: Platform::default(),
@@ -1363,85 +1363,85 @@ mod tests {
         }
     }
 
-    fn drift(node: &str) -> Check {
-        let mut c = check("guard without label", Verdict::Fail, format!("{node} has a guard service but no node label"));
-        c.auto = Some(Auto::Node(node.into()));
+    fn drift(bus: &str) -> Check {
+        let mut c = check("guard without label", Verdict::Fail, format!("{bus} has a guard service but no bus label"));
+        c.auto = Some(Auto::Bus(bus.into()));
         c
     }
 
-    fn node_of(c: &Check) -> Option<&str> {
+    fn bus_of(c: &Check) -> Option<&str> {
         match &c.auto {
-            Some(Auto::Node(n)) => Some(n),
+            Some(Auto::Bus(n)) => Some(n),
             _ => None,
         }
     }
 
     #[test]
-    fn a_fix_with_several_nodes_failing_asks_which_one_674() {
+    fn a_fix_with_several_buses_failing_asks_which_one_674() {
         let checks = [drift("MARS"), drift("NAS")];
         let said = choose(&checks, "label-drift").unwrap_err();
         assert!(said.contains("MARS") && said.contains("NAS") && said.contains("label-drift=MARS"), "{said}");
     }
 
     #[test]
-    fn a_fix_doctor_does_not_run_lists_every_failing_node_s_command_674() {
+    fn a_fix_doctor_does_not_run_lists_every_failing_bus_s_command_674() {
         let checks = load_report_checks(&[silent("MARS"), silent("NAS")], &[], None);
         let said = choose(&checks, "no-load-report").unwrap_err();
         assert!(said.contains("guard update MARS") && said.contains("guard update NAS"), "{said}");
     }
 
     #[test]
-    fn a_named_node_picks_its_own_check_674() {
+    fn a_named_bus_picks_its_own_check_674() {
         let checks = [drift("MARS"), drift("NAS")];
-        assert_eq!(node_of(choose(&checks, "label-drift=NAS").unwrap()), Some("NAS"));
-        assert_eq!(node_of(choose(&[drift("MARS")], "label-drift").unwrap()), Some("MARS"));
+        assert_eq!(bus_of(choose(&checks, "label-drift=NAS").unwrap()), Some("NAS"));
+        assert_eq!(bus_of(choose(&[drift("MARS")], "label-drift").unwrap()), Some("MARS"));
     }
 
     #[test]
-    fn a_node_name_matches_without_regard_to_case_674() {
+    fn a_bus_name_matches_without_regard_to_case_674() {
         let checks = [drift("MARS"), drift("NAS")];
-        assert_eq!(node_of(choose(&checks, "label-drift=nas").unwrap()), Some("NAS"));
+        assert_eq!(bus_of(choose(&checks, "label-drift=nas").unwrap()), Some("NAS"));
     }
 
     #[test]
-    fn an_unknown_node_is_refused_by_name_674() {
+    fn an_unknown_bus_is_refused_by_name_674() {
         let said = choose(&[drift("MARS")], "label-drift=XYZ").unwrap_err();
         assert!(said.contains("XYZ"), "{said}");
         assert!(choose(&[drift("MARS")], "journal-slow").is_err());
     }
 
     #[test]
-    fn label_drift_checks_name_the_node_whose_label_is_gone_674() {
-        let mut lost = worker(false, &["no node label depot"]);
+    fn label_drift_checks_name_the_bus_whose_label_is_gone_674() {
+        let mut lost = bus(false, &["no bus label depot"]);
         lost.hostname = "MARS".into();
-        let mut fine = worker(true, &[]);
+        let mut fine = bus(true, &[]);
         fine.hostname = "NAS".into();
         let guards = vec!["depot-guard-MARS".to_string(), "depot-guard-NAS".to_string()];
         let found = label_drift_checks(&[lost, fine], &guards);
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].id.as_str(), node_of(&found[0])), ("label-drift", Some("MARS")));
+        assert_eq!((found[0].id.as_str(), bus_of(&found[0])), ("label-drift", Some("MARS")));
     }
 
     #[test]
-    fn the_control_check_names_the_node_that_hosts_the_coordinator_674() {
-        let mut other = worker(true, &[]);
+    fn the_control_check_names_the_bus_that_hosts_the_coordinator_674() {
+        let mut other = bus(true, &[]);
         other.hostname = "NAS".into();
-        let mut host = worker(true, &[]);
+        let mut host = bus(true, &[]);
         host.hostname = "HIGARA".into();
         host.hosts_coordinator = true;
-        assert_eq!(control_node(&DepotConfig::default(), &[other.clone(), host]), Some("HIGARA".into()));
-        assert_eq!(control_node(&DepotConfig::default(), &[other]), None);
+        assert_eq!(control_bus(&DepotConfig::default(), &[other.clone(), host]), Some("HIGARA".into()));
+        assert_eq!(control_bus(&DepotConfig::default(), &[other]), None);
     }
 
     #[test]
-    fn a_failed_card_probe_and_a_missing_declared_card_are_each_a_warning_naming_the_node() {
-        let mut broken = worker(true, &[]);
+    fn a_failed_card_probe_and_a_missing_declared_card_are_each_a_warning_naming_the_bus() {
+        let mut broken = bus(true, &[]);
         broken.hostname = "MARS".into();
         broken.gpus.unhealthy = Some("the card query failed: Driver/library version mismatch".into());
-        let mut short = worker(true, &[]);
+        let mut short = bus(true, &[]);
         short.hostname = "OTHER".into();
         short.gpus.problem = Some("declared 1, Swarm advertises 0".into());
-        let fine = worker(true, &[]);
+        let fine = bus(true, &[]);
         let checks = gpu_checks(&[broken, short, fine]);
         assert_eq!(checks.len(), 2);
         assert!(checks.iter().all(|c| c.verdict == Verdict::Warn));
@@ -1452,30 +1452,30 @@ mod tests {
     }
 
     #[test]
-    fn an_eligible_node_with_no_load_report_fails_and_names_the_guard_update_command_667() {
-        let mut silent = worker(true, &[]);
+    fn an_eligible_bus_with_no_load_report_fails_and_names_the_guard_update_command_667() {
+        let mut silent = bus(true, &[]);
         silent.hostname = "MARS".into();
-        let mut reporting = worker(true, &[]);
+        let mut reporting = bus(true, &[]);
         reporting.hostname = "HIGARA".into();
         reporting.load = Some(Default::default());
-        let mut ineligible = worker(false, &["no node label depot.enabled=true"]);
+        let mut ineligible = bus(false, &["no bus label depot.enabled=true"]);
         ineligible.hostname = "OLD".into();
         let checks = load_report_checks(&[silent, reporting, ineligible], &[], None);
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].id, "no-load-report");
         assert!(checks[0].verdict == Verdict::Fail);
         assert!(checks[0].detail.contains("MARS"), "{}", checks[0].detail);
-        assert!(fix_text("no-load-report").contains("busfactory depot guard update <node>"));
+        assert!(fix_text("no-load-report").contains("busfactory depot guard update <bus>"));
     }
 
     #[test]
-    fn a_node_read_from_the_manager_passes_when_the_coordinator_has_its_load_report_667() {
-        let mut from_manager = worker(true, &[]);
+    fn a_bus_read_from_the_manager_passes_when_the_coordinator_has_its_load_report_667() {
+        let mut from_manager = bus(true, &[]);
         from_manager.id = "p74ta9".into();
         from_manager.hostname = "MARS".into();
         let mut from_coordinator = from_manager.clone();
         from_coordinator.load = Some(Default::default());
-        let mut silent = worker(true, &[]);
+        let mut silent = bus(true, &[]);
         silent.id = "srgpvq".into();
         silent.hostname = "docker-desktop".into();
         let checks = load_report_checks(&[from_manager, silent.clone()], &[from_coordinator, silent], None);
@@ -1484,40 +1484,40 @@ mod tests {
     }
 
     #[test]
-    fn a_pool_whose_guard_is_the_placeholder_still_passes_the_setup_and_connect_gate_667() {
-        let mut silent = worker(true, &[]);
+    fn a_fleet_whose_guard_is_the_placeholder_still_passes_the_setup_and_connect_gate_667() {
+        let mut silent = bus(true, &[]);
         silent.hostname = "MARS".into();
         let checks = load_report_checks(&[silent], &[], None);
-        let report = Report { ok: false, checks, nodes: Vec::new() };
+        let report = Report { ok: false, checks, buses: Vec::new() };
         assert!(gate(&report).is_ok());
         let mut broken = report;
-        broken.checks.push(check("nodes", Verdict::Fail, "0 of 1 take jobs"));
-        assert!(gate(&broken).unwrap_err().contains("0 of 1 take jobs"));
+        broken.checks.push(check("buses", Verdict::Fail, "0 of 1 take passengers"));
+        assert!(gate(&broken).unwrap_err().contains("0 of 1 take passengers"));
     }
 
     #[test]
-    fn a_pool_that_lost_an_expected_node_fails_the_check_and_names_why() {
-        let lost = worker(false, &["no node label depot.enabled=true"]);
+    fn a_fleet_that_lost_an_expected_bus_fails_the_check_and_names_why() {
+        let lost = bus(false, &["no bus label depot.enabled=true"]);
         let mut named = lost.clone();
         named.hostname = "HIGARA".into();
         let c = expected_check(&["HIGARA".to_owned(), "MARS".to_owned()], &[named]).expect("a check");
         assert!(c.verdict == Verdict::Fail);
         assert!(c.detail.contains("HIGARA"), "{}", c.detail);
-        assert!(c.detail.contains("no node label depot.enabled=true"), "{}", c.detail);
+        assert!(c.detail.contains("no bus label depot.enabled=true"), "{}", c.detail);
         assert!(c.detail.contains("MARS"), "{}", c.detail);
     }
 
     #[test]
-    fn a_pool_with_every_expected_node_passes_and_one_with_no_list_says_nothing() {
-        let mut ok = worker(true, &[]);
+    fn a_fleet_with_every_expected_bus_passes_and_one_with_no_list_says_nothing() {
+        let mut ok = bus(true, &[]);
         ok.hostname = "HIGARA".into();
         let c = expected_check(&["HIGARA".to_owned()], &[ok.clone()]).expect("a check");
         assert!(c.verdict == Verdict::Ok);
         assert!(expected_check(&[], &[ok]).is_none());
     }
 
-    fn service(name: &str, running: u32, failed: &[&str]) -> PoolService {
-        PoolService {
+    fn service(name: &str, running: u32, failed: &[&str]) -> FleetService {
+        FleetService {
             name: name.into(),
             running,
             failed: failed.iter().map(|f| f.to_string()).collect(),
@@ -1525,28 +1525,28 @@ mod tests {
     }
 
     #[test]
-    fn a_client_is_told_why_a_node_is_out_by_the_coordinator_597() {
-        let (nodes, takers) = from_coordinator(vec![
-            worker(false, &["no node label depot.enabled=true"]),
-            worker(true, &[]),
+    fn a_client_is_told_why_a_bus_is_out_by_the_coordinator_597() {
+        let (buses, takers) = from_coordinator(vec![
+            bus(false, &["no bus label depot.enabled=true"]),
+            bus(true, &[]),
         ]);
         assert_eq!(
-            nodes[0].not_taking_jobs,
-            vec!["no node label depot.enabled=true".to_string()]
+            buses[0].not_taking_passengers,
+            vec!["no bus label depot.enabled=true".to_string()]
         );
-        assert!(nodes[1].not_taking_jobs.is_empty());
+        assert!(buses[1].not_taking_passengers.is_empty());
         assert_eq!(takers.len(), 1);
     }
 
     #[test]
-    fn pool_services_that_run_are_ok_596() {
+    fn fleet_services_that_run_are_ok_596() {
         let c = services_check(&[service("depot-registry", 1, &[]), service("depot-guard", 1, &[])]);
         assert!(c.verdict == Verdict::Ok);
         assert!(c.detail.contains("depot-registry") && c.detail.contains("depot-guard"), "{}", c.detail);
     }
 
     #[test]
-    fn a_pool_service_with_nothing_running_fails_and_is_named_596() {
+    fn a_fleet_service_with_nothing_running_fails_and_is_named_596() {
         let c = services_check(&[
             service("depot-registry", 0, &["exited (2)"]),
             service("depot-guard", 1, &[]),
@@ -1562,11 +1562,11 @@ mod tests {
         assert!(c.detail.contains("no space left"), "{}", c.detail);
     }
 
-    use busfactory_depot_core::{AttemptId, AttemptStatus, JobId, JobRequest};
+    use busfactory_depot_core::{TripId, TripStatus, TicketId, PassengerRequest};
 
 
-    fn job(state: JobState, updated_at_ms: u64) -> JobStatus {
-        let request: JobRequest = serde_json::from_value(serde_json::json!({
+    fn passenger(state: PassengerState, updated_at_ms: u64) -> PassengerStatus {
+        let request: PassengerRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "test"],
             "image": "rust",
             "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
@@ -1574,15 +1574,15 @@ mod tests {
             "idempotency_key": "k",
         }))
         .unwrap();
-        JobStatus {
-            id: JobId::new(),
+        PassengerStatus {
+            id: TicketId::new(),
             state,
             reason: None,
-            attempt: AttemptStatus {
-                id: AttemptId::new(),
+            trip: TripStatus {
+                id: TripId::new(),
                 number: 1,
                 state,
-                worker_id: None,
+                bus_id: None,
                 created_at_ms: 0,
                 started_at_ms: None,
                 finished_at_ms: None,
@@ -1605,14 +1605,14 @@ mod tests {
     }
 
     #[test]
-    fn a_job_stuck_in_a_transitional_state_is_listed_with_the_command_that_clears_it() {
+    fn a_passenger_stuck_in_a_transitional_state_is_listed_with_the_command_that_clears_it() {
         let now = 10_000_000;
         let limit = 600_000;
-        let stuck_cancel = job(JobState::CancelRequested, now - 3_600_000);
-        let stuck_starting = job(JobState::Starting, now - 1_800_000);
-        let fresh = job(JobState::CancelRequested, now - 1_000);
-        let waiting = job(JobState::PendingCapacity, now - 3_600_000);
-        let running = job(JobState::Running, now - 3_600_000);
+        let stuck_cancel = passenger(PassengerState::CancelRequested, now - 3_600_000);
+        let stuck_starting = passenger(PassengerState::Starting, now - 1_800_000);
+        let fresh = passenger(PassengerState::CancelRequested, now - 1_000);
+        let waiting = passenger(PassengerState::PendingCapacity, now - 3_600_000);
+        let running = passenger(PassengerState::Running, now - 3_600_000);
         let found = stuck(
             &[stuck_cancel.clone(), stuck_starting.clone(), fresh, waiting, running],
             now,
@@ -1655,11 +1655,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stuck_job_names_its_own_commands_as_the_fix_674() {
+    fn a_stuck_passenger_names_its_own_commands_as_the_fix_674() {
         let now = 10_000_000;
-        let j = job(JobState::Starting, now - 3_600_000);
+        let j = passenger(PassengerState::Starting, now - 3_600_000);
         let found = stuck(std::slice::from_ref(&j), now, 600_000);
-        assert_eq!(found[0].id, "stuck-job");
+        assert_eq!(found[0].id, "stuck-passenger");
         assert!(found[0].fix.contains(&format!("cancel --force {}", j.id)), "{}", found[0].fix);
     }
 
@@ -1669,7 +1669,7 @@ mod tests {
             ("journal disk", "journal-slow"),
             ("guard without label", "label-drift"),
             ("load report", "no-load-report"),
-            ("control node", "control-eligible"),
+            ("control bus", "control-eligible"),
             ("last start", "restart-unexplained"),
             ("roster", "roster-config-diff"),
         ];
@@ -1709,17 +1709,17 @@ mod tests {
     }
 
     #[test]
-    fn the_control_node_fix_names_node_role_and_is_not_the_manager_fix_674() {
+    fn the_control_bus_fix_names_bus_role_and_is_not_the_manager_fix_674() {
         let fix = fix_text("control-eligible");
-        assert!(fix.contains("depot node role <node> control"), "{fix}");
-        assert!(fix.contains("depot node role <node> worker"), "{fix}");
+        assert!(fix.contains("depot bus role <bus> control"), "{fix}");
+        assert!(fix.contains("depot bus role <bus> worker"), "{fix}");
         assert_ne!(fix, fix_text("manager"));
     }
 
     #[test]
     fn fix_texts_name_only_commands_that_exist_and_cover_automatic_retries_674() {
         let fix = fix_text("no-load-report");
-        assert!(fix.contains("busfactory depot guard update <node>"), "{fix}");
+        assert!(fix.contains("busfactory depot guard update <bus>"), "{fix}");
         let c = check("automatic retries", Verdict::Warn, "x");
         assert_eq!(c.id, "automatic-retries");
         assert!(c.fix.contains("limits.max_auto_retries_per_hour"), "{}", c.fix);
@@ -1727,9 +1727,9 @@ mod tests {
 
     #[test]
     fn a_tripped_retry_brake_is_a_warning_662() {
-        let mut held = job(JobState::Queued, 0);
-        held.reason = Some(format!("attempt 2 of 3; {RETRY_BRAKE_REASON} 20 automatic retries an hour"));
-        let plain = job(JobState::Queued, 0);
+        let mut held = passenger(PassengerState::Queued, 0);
+        held.reason = Some(format!("trip 2 of 3; {RETRY_BRAKE_REASON} 20 automatic retries an hour"));
+        let plain = passenger(PassengerState::Queued, 0);
         let warning = held_retries(&[held.clone(), plain.clone()]).unwrap();
         assert!(warning.verdict == Verdict::Warn);
         assert!(warning.detail.contains(&held.id.to_string()));
@@ -1782,11 +1782,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_the_node_never_confirmed_is_its_own_check_and_not_a_stuck_job_674() {
+    fn a_stop_the_bus_never_confirmed_is_its_own_check_and_not_a_stuck_passenger_674() {
         let now = 10_000_000;
-        let mut unconfirmed = job(JobState::CancelRequested, now - 3_600_000);
-        unconfirmed.reason = Some("depot-x is removed but its stop not confirmed on the node: c1 is still running on mars".into());
-        let plain = job(JobState::CancelRequested, now - 3_600_000);
+        let mut unconfirmed = passenger(PassengerState::CancelRequested, now - 3_600_000);
+        unconfirmed.reason = Some("depot-x is removed but its stop not confirmed on the bus: c1 is still running on mars".into());
+        let plain = passenger(PassengerState::CancelRequested, now - 3_600_000);
         let found = unconfirmed_stops(&[unconfirmed.clone(), plain.clone()], now, 600_000);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "stop-unconfirmed");
@@ -1796,7 +1796,7 @@ mod tests {
         let listed = stuck(&[unconfirmed, plain.clone()], now, 600_000);
         assert_eq!(listed.len(), 1);
         assert!(listed[0].detail.contains(&plain.id.to_string()));
-        assert!(unconfirmed_stops(&[job(JobState::CancelRequested, now - 1_000)], now, 600_000).is_empty());
+        assert!(unconfirmed_stops(&[passenger(PassengerState::CancelRequested, now - 1_000)], now, 600_000).is_empty());
     }
 
     #[test]
@@ -1805,8 +1805,8 @@ mod tests {
         let settles = config.limits.cancel_confirm_seconds * 1000;
         let limit = unconfirmed_stop_limit_ms(&config);
         assert!(limit > 0 && limit < settles, "{limit} vs {settles}");
-        let mut waiting = job(JobState::CancelRequested, 0);
-        waiting.reason = Some("stop not confirmed on the node".into());
+        let mut waiting = passenger(PassengerState::CancelRequested, 0);
+        waiting.reason = Some("stop not confirmed on the bus".into());
         assert_eq!(unconfirmed_stops(&[waiting], limit, limit).len(), 1);
     }
 
@@ -1844,12 +1844,12 @@ mod tests {
     }
 
     #[test]
-    fn reapable_containers_are_one_warning_per_node_with_the_exact_docker_rm_lines_737() {
-        let item = |node: &str, id: &str| busfactory_depot_core::api::Reapable {
-            node: node.into(),
+    fn reapable_containers_are_one_warning_per_bus_with_the_exact_docker_rm_lines_737() {
+        let item = |bus: &str, id: &str| busfactory_depot_core::api::Reapable {
+            bus: bus.into(),
             id: id.into(),
             name: format!("{id}-name"),
-            attempt: "a".into(),
+            trip: "a".into(),
             bytes: 1,
         };
         let checks = reapable_checks(&[item("MARS", "c1"), item("MARS", "c2"), item("NAS", "c3")]);
@@ -1904,26 +1904,26 @@ mod tests {
         assert!(found.auto.is_none());
         assert!(found.detail.contains("server.listen"), "{}", found.detail);
         assert!(found.fix.contains("busfactory depot restart --reason"), "{}", found.fix);
-        let both = unapplied_check(&Ok(changes(&["pool.max_cpu_pressure"], &["server.listen"]))).unwrap();
+        let both = unapplied_check(&Ok(changes(&["fleet.max_cpu_pressure"], &["server.listen"]))).unwrap();
         assert!(matches!(both.auto, Some(Auto::Reload)));
         assert!(both.fix.contains("--fix config-unapplied") && both.fix.contains("restart --reason"), "{}", both.fix);
     }
 
-    fn silent(hostname: &str) -> WorkerInfo {
-        let mut w = worker(true, &[]);
+    fn silent(hostname: &str) -> BusInfo {
+        let mut w = bus(true, &[]);
         w.hostname = hostname.into();
         w
     }
 
-    fn manager() -> WorkerInfo {
-        let mut w = worker(false, &["pool.manager_takes_jobs is false and the coordinator runs here"]);
+    fn manager() -> BusInfo {
+        let mut w = bus(false, &["fleet.manager_takes_passengers is false and the coordinator runs here"]);
         w.hostname = "HIGARA".into();
         w.hosts_coordinator = true;
         w
     }
 
     #[test]
-    fn a_silent_node_s_fix_names_its_guard_service_spelling_and_who_runs_it_674() {
+    fn a_silent_bus_s_fix_names_its_guard_service_spelling_and_who_runs_it_674() {
         let guards = ["depot-guard-mars".to_owned(), "depot-guard-higara".to_owned()];
         let checks = load_report_checks(&[silent("MARS"), manager()], &[], Some(&guards));
         assert_eq!(checks.len(), 1);
@@ -1934,7 +1934,7 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_node_with_no_guard_service_is_told_to_get_one_not_to_update_it_674() {
+    fn a_silent_bus_with_no_guard_service_is_told_to_get_one_not_to_update_it_674() {
         let guards = ["depot-guard-mars".to_owned()];
         let checks = load_report_checks(&[silent("docker-desktop"), manager()], &[], Some(&guards));
         assert_eq!(checks.len(), 1);
@@ -1948,11 +1948,11 @@ mod tests {
         let checks = load_report_checks(&[silent("MARS")], &[], None);
         assert!(checks[0].fix.contains("busfactory depot guard update MARS"), "{}", checks[0].fix);
         assert!(checks[0].fix.contains("on the manager"), "{}", checks[0].fix);
-        assert!(!checks[0].fix.contains("<node>"), "{}", checks[0].fix);
+        assert!(!checks[0].fix.contains("<bus>"), "{}", checks[0].fix);
     }
 
     #[test]
-    fn a_silent_arm64_node_s_fix_names_the_script_that_builds_its_guard_image_722() {
+    fn a_silent_arm64_bus_s_fix_names_the_script_that_builds_its_guard_image_722() {
         let mut colima = silent("colima");
         colima.platform.arch = busfactory_depot_core::Arch::Arm64;
         colima.host = Some("mercury".into());
@@ -1976,7 +1976,7 @@ mod tests {
     }
 
     #[test]
-    fn two_nodes_sharing_a_label_are_not_both_pointed_at_its_guard_722() {
+    fn two_buses_sharing_a_label_are_not_both_pointed_at_its_guard_722() {
         let mut a = silent("a");
         a.id = "a".into();
         a.host = Some("shared".into());
@@ -1993,7 +1993,7 @@ mod tests {
     }
 
     #[test]
-    fn a_labelled_node_with_no_guard_is_told_to_create_it_under_its_label_722() {
+    fn a_labelled_bus_with_no_guard_is_told_to_create_it_under_its_label_722() {
         let mut colima = silent("colima");
         colima.host = Some("mercury".into());
         let guards = ["depot-guard-mars".to_owned()];
@@ -2014,7 +2014,7 @@ mod tests {
     }
 
     #[test]
-    fn roster_differences_carry_their_own_fix_and_only_an_unknown_node_is_fixed_by_doctor_674() {
+    fn roster_differences_carry_their_own_fix_and_only_an_unknown_bus_is_fixed_by_doctor_674() {
         use crate::roster::Standing;
         let members = [member("MARS", Standing::In), member("OLD", Standing::Maintenance), member("EXTRA", Standing::In)];
         let expected = ["MARS".to_owned(), "OLD".to_owned(), "NAS".to_owned()];
@@ -2023,14 +2023,14 @@ mod tests {
         assert!(checks.iter().all(|c| c.id == "roster-config-diff"));
         let about = |name: &str| checks.iter().find(|c| c.detail.contains(name)).unwrap();
         let nas = about("NAS");
-        assert_eq!(node_of(nas), Some("NAS"));
+        assert_eq!(bus_of(nas), Some("NAS"));
         assert!(nas.fix.contains("busfactory doctor --depot --fix roster-config-diff=NAS"), "{}", nas.fix);
         let old = about("OLD");
         assert!(old.auto.is_none());
         assert!(old.fix.contains("maintenance") && old.fix.contains("busfactory depot reload"), "{}", old.fix);
         let extra = about("EXTRA");
         assert!(extra.auto.is_none());
-        assert!(extra.fix.contains("expected_workers") && extra.fix.contains("busfactory depot reload"), "{}", extra.fix);
+        assert!(extra.fix.contains("expected_buses") && extra.fix.contains("busfactory depot reload"), "{}", extra.fix);
     }
 
     #[test]
@@ -2054,15 +2054,15 @@ mod tests {
             keys: Vec::new(),
             leftovers: leftovers
                 .iter()
-                .map(|(node, volume)| busfactory_depot_core::api::CacheLeftover { node: node.to_string(), volume: volume.to_string() })
+                .map(|(bus, volume)| busfactory_depot_core::api::CacheLeftover { bus: bus.to_string(), volume: volume.to_string() })
                 .collect(),
             over_budget: over
                 .iter()
-                .map(|(node, bytes)| busfactory_depot_core::api::CacheOverBudget { node: node.to_string(), bytes: *bytes, max_bytes: 1000 })
+                .map(|(bus, bytes)| busfactory_depot_core::api::CacheOverBudget { bus: bus.to_string(), bytes: *bytes, max_bytes: 1000 })
                 .collect(),
             idle_days: 7,
-            max_bytes_per_node: 1000,
-            engine_nodes: None,
+            max_bytes_per_bus: 1000,
+            engine_buses: None,
         }
     }
 
@@ -2076,11 +2076,11 @@ mod tests {
     }
 
     #[test]
-    fn a_node_over_its_cache_budget_is_its_own_check_and_a_quiet_pool_has_none_697() {
+    fn a_bus_over_its_cache_budget_is_its_own_check_and_a_quiet_fleet_has_none_697() {
         let found = cache_checks(&cache_status(&[], &[("mars", 5000)]), 0);
         let over = found.iter().find(|c| c.id == "cache-over-budget").expect("cache-over-budget");
         assert!(over.detail.contains("mars") && over.detail.contains("5000"), "{}", over.detail);
-        assert!(over.fix.contains("max_bytes_per_node"), "{}", over.fix);
+        assert!(over.fix.contains("max_bytes_per_bus"), "{}", over.fix);
         assert!(cache_checks(&cache_status(&[], &[]), 0).is_empty());
     }
 
@@ -2098,7 +2098,7 @@ mod tests {
             busy: false,
             destroy_started_ms: started,
             copies: vec![busfactory_depot_core::api::CacheCopy {
-                node: "mars".into(),
+                bus: "mars".into(),
                 volume: "depot-keep-alice-0123456789ab".into(),
                 bytes: 1,
                 doomed: false,
@@ -2111,19 +2111,19 @@ mod tests {
         let pending = found.iter().find(|c| c.id == "cache-destroy-pending").expect("cache-destroy-pending");
         assert!(pending.verdict == Verdict::Warn);
         assert!(pending.detail.contains("pr-42") && pending.detail.contains("mars") && pending.detail.contains("20 minutes"), "{}", pending.detail);
-        assert!(pending.fix.contains("--forget-node"), "{}", pending.fix);
+        assert!(pending.fix.contains("--forget-bus"), "{}", pending.fix);
         assert!(cache_checks(&status, 1_000 + 60_000).is_empty());
         status.keys = vec![key(None)];
         assert!(cache_checks(&status, u64::MAX).is_empty());
     }
 
     #[test]
-    fn a_node_work_volume_on_a_device_is_a_warning_for_cache_keys_697() {
+    fn a_bus_work_volume_on_a_device_is_a_warning_for_cache_keys_697() {
         let config = DepotConfig::parse(
-            "[nodes.mars]\nwork_volume = { type = \"ext4\", device = \"/dev/sdc1\" }\n[nodes.higara]\nwork_volume = { type = \"tmpfs\", o = \"size=2g\" }\n[nodes.plain]\ndisk = \"1GiB\"\n",
+            "[buses.mars]\nwork_volume = { type = \"ext4\", device = \"/dev/sdc1\" }\n[buses.higara]\nwork_volume = { type = \"tmpfs\", o = \"size=2g\" }\n[buses.plain]\ndisk = \"1GiB\"\n",
         )
         .unwrap();
-        let found = cache_node_checks(&config);
+        let found = cache_bus_checks(&config);
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
         assert_eq!(found[0].id, "cache-shared-volume");
         assert!(found[0].verdict == Verdict::Warn);
@@ -2132,45 +2132,45 @@ mod tests {
     }
 
     #[test]
-    fn keyed_jobs_on_a_node_with_no_engine_entry_are_a_warning_that_names_the_node_697() {
+    fn keyed_passengers_on_a_bus_with_no_engine_entry_are_a_warning_that_names_the_bus_697() {
         let mut bare = DepotConfig::default();
-        let found = cache_engine_checks(&bare, true, None, &[worker(true, &[])]);
+        let found = cache_engine_checks(&bare, true, None, &[bus(true, &[])]);
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
         assert_eq!(found[0].id, "cache-no-engine");
         assert!(found[0].verdict == Verdict::Warn);
-        assert!(found[0].detail.contains("node h"), "{}", found[0].detail);
-        assert!(found[0].fix.contains("node_engines"), "{}", found[0].fix);
-        bare.pool.node_engines.insert("h".into(), "tcp://127.0.0.1:2375".into());
-        assert!(cache_engine_checks(&bare, true, None, &[worker(true, &[])]).is_empty());
+        assert!(found[0].detail.contains("bus h"), "{}", found[0].detail);
+        assert!(found[0].fix.contains("bus_engines"), "{}", found[0].fix);
+        bare.fleet.bus_engines.insert("h".into(), "tcp://127.0.0.1:2375".into());
+        assert!(cache_engine_checks(&bare, true, None, &[bus(true, &[])]).is_empty());
         let mut cleaned = DepotConfig::default();
         cleaned.cleanup.docker_hosts.insert("h".into(), "unix:///var/run/docker.sock".into());
-        assert!(cache_engine_checks(&cleaned, true, None, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&cleaned, true, None, &[bus(true, &[])]).is_empty());
     }
 
     #[test]
-    fn no_keys_in_use_or_a_node_that_takes_no_jobs_is_not_an_engine_warning_697() {
+    fn no_keys_in_use_or_a_bus_that_takes_no_passengers_is_not_an_engine_warning_697() {
         let bare = DepotConfig::default();
-        assert!(cache_engine_checks(&bare, false, None, &[worker(true, &[])]).is_empty());
-        assert!(cache_engine_checks(&bare, true, None, &[worker(false, &["no label"])]).is_empty());
+        assert!(cache_engine_checks(&bare, false, None, &[bus(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&bare, true, None, &[bus(false, &["no label"])]).is_empty());
     }
 
     #[test]
-    fn a_client_config_without_the_pool_tables_goes_by_the_engines_the_coordinator_names_697() {
+    fn a_client_config_without_the_fleet_tables_goes_by_the_engines_the_coordinator_names_697() {
         let client = DepotConfig::default();
         let named = ["h".to_string()];
-        assert!(cache_engine_checks(&client, true, Some(&named), &[worker(true, &[])]).is_empty());
-        let found = cache_engine_checks(&client, true, Some(&[]), &[worker(true, &[])]);
+        assert!(cache_engine_checks(&client, true, Some(&named), &[bus(true, &[])]).is_empty());
+        let found = cache_engine_checks(&client, true, Some(&[]), &[bus(true, &[])]);
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
-        assert!(found[0].detail.contains("node h"), "{}", found[0].detail);
+        assert!(found[0].detail.contains("bus h"), "{}", found[0].detail);
         let mut stale = DepotConfig::default();
-        stale.pool.node_engines.insert("h".into(), "unix:///run/depot-engines/h.sock".into());
-        assert_eq!(cache_engine_checks(&stale, true, Some(&[]), &[worker(true, &[])]).len(), 1);
+        stale.fleet.bus_engines.insert("h".into(), "unix:///run/depot-engines/h.sock".into());
+        assert_eq!(cache_engine_checks(&stale, true, Some(&[]), &[bus(true, &[])]).len(), 1);
     }
 
     #[test]
     fn nothing_stuck_lists_nothing() {
         let now = 10_000_000;
-        let jobs = [job(JobState::Starting, now - 1_000), job(JobState::Succeeded, 0)];
-        assert!(stuck(&jobs, now, 600_000).is_empty());
+        let passengers = [passenger(PassengerState::Starting, now - 1_000), passenger(PassengerState::Succeeded, 0)];
+        assert!(stuck(&passengers, now, 600_000).is_empty());
     }
 }

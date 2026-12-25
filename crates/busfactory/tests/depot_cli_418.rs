@@ -1,4 +1,4 @@
-//! #418: `run`, `logs`, `artifacts` and `retry` of `busfactory depot`, run as processes. The pool
+//! #418: `run`, `logs`, `parcels` and `retry` of `busfactory depot`, run as processes. The fleet
 //! is a real coordinator and HTTP API over the fake backend, and the test plays the runner.
 
 #![cfg(unix)]
@@ -15,20 +15,20 @@ use std::time::{Duration, Instant};
 use busfactory_depot::auth::Tokens;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
-use busfactory_depot_core::api::ArtifactInfo;
+use busfactory_depot_core::api::ParcelInfo;
 use busfactory_depot_core::backend::{service_name, Backend};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream, Termination, ATTEMPT_ENV};
-use busfactory_depot_core::snapshot::LuggageManifest;
-use busfactory_depot_core::{JobId, JobStatus, ResourceRequest};
+use busfactory_depot_core::luggage::LuggageManifest;
+use busfactory_depot_core::report::{FinalReport, LogChunk, LogStream, Termination, TRIP_ENV};
+use busfactory_depot_core::{PassengerStatus, ResourceRequest, TicketId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const TOKEN: &str = "alice-token-0123456789";
 
-struct Pool {
+struct Fleet {
     dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
@@ -37,11 +37,11 @@ struct Pool {
     runtime: tokio::runtime::Runtime,
 }
 
-fn pool() -> Pool {
+fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 8_000_000_000,
@@ -67,7 +67,7 @@ fn pool() -> Pool {
     let address = listener.local_addr().unwrap().to_string();
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
-    config.server.worker_url = Some(format!("http://{address}"));
+    config.server.bus_url = Some(format!("http://{address}"));
     config.images.insert(
         "rust".into(),
         Image {
@@ -96,7 +96,7 @@ fn pool() -> Pool {
         ),
     )
     .unwrap();
-    Pool {
+    Fleet {
         dir,
         backend,
         coordinator,
@@ -141,7 +141,7 @@ fn worktree(at: &Path) -> PathBuf {
     root
 }
 
-impl Pool {
+impl Fleet {
     fn command(&self, args: &[&str]) -> Command {
         let mut c = common::command(&self.home);
         c.env_remove("DEPOT_CONFIG")
@@ -180,8 +180,8 @@ impl Pool {
         stderr
     }
 
-    fn jobs(&self) -> Vec<Value> {
-        self.json(&["list", "--json"])["jobs"]
+    fn passengers(&self) -> Vec<Value> {
+        self.json(&["list", "--json"])["passengers"]
             .as_array()
             .unwrap()
             .clone()
@@ -189,29 +189,29 @@ impl Pool {
 
     fn submit(&self) -> String {
         let reply = self.json(&["submit", "--json", "--profile", "lint", "--", "true"]);
-        reply["job_id"].as_str().unwrap().to_string()
+        reply["ticket_id"].as_str().unwrap().to_string()
     }
 
-    fn state(&self, job: &str) -> String {
-        self.json(&["status", job, "--json"])["state"]
+    fn state(&self, passenger: &str) -> String {
+        self.json(&["status", passenger, "--json"])["state"]
             .as_str()
             .unwrap()
             .to_string()
     }
 
-    /// The service of the job's attempt, once it exists, and the job as the runner is told it.
-    fn runner(&self, job: &str, attempt: u32) -> (String, JobStatus) {
-        let name = service_name("local", job.parse::<JobId>().unwrap(), attempt);
+    /// The service of the passenger's trip, once it exists, and the passenger as the runner is told it.
+    fn runner(&self, passenger: &str, trip: u32) -> (String, PassengerStatus) {
+        let name = service_name("local", passenger.parse::<TicketId>().unwrap(), trip);
         let spec = until("a service", || self.backend.spec(&name));
         let authorization = format!("Bearer {}", spec.secrets[0].data.as_ref().unwrap());
         let status = self
             .coordinator
-            .runner(&spec.env[ATTEMPT_ENV], Some(&authorization))
+            .runner(&spec.env[TRIP_ENV], Some(&authorization))
             .unwrap();
         (name, status)
     }
 
-    fn say(&self, job: &JobStatus, chunks: &[(LogStream, &str)], from: u64) {
+    fn say(&self, passenger: &PassengerStatus, chunks: &[(LogStream, &str)], from: u64) {
         let chunks: Vec<LogChunk> = chunks
             .iter()
             .zip(from..)
@@ -222,12 +222,12 @@ impl Pool {
                 at_ms: 1,
             })
             .collect();
-        self.coordinator.runner_logs(job, &chunks).unwrap();
+        self.coordinator.runner_logs(passenger, &chunks).unwrap();
     }
 
     /// The runner's report, then the task ends as the engine sees it.
-    fn end(&self, name: &str, job: &JobStatus, code: i32, files: &[(&str, &[u8])]) {
-        let mut artifacts = Vec::new();
+    fn end(&self, name: &str, passenger: &PassengerStatus, code: i32, files: &[(&str, &[u8])]) {
+        let mut parcels = Vec::new();
         for (i, (path, bytes)) in files.iter().enumerate() {
             let sha256: String = Sha256::digest(bytes)
                 .iter()
@@ -236,9 +236,9 @@ impl Pool {
             let upload = self.dir.path().join(format!("upload-{i}"));
             std::fs::write(&upload, bytes).unwrap();
             self.coordinator
-                .runner_artifact(job, &sha256, &upload, bytes.len() as u64)
+                .runner_parcel(passenger, &sha256, &upload, bytes.len() as u64)
                 .unwrap();
-            artifacts.push(ArtifactInfo {
+            parcels.push(ParcelInfo {
                 id: format!("a{i}"),
                 name: (*path).into(),
                 size: bytes.len() as u64,
@@ -248,10 +248,10 @@ impl Pool {
         let last_log_seq = 0;
         self.coordinator
             .runner_report(
-                job,
+                passenger,
                 &FinalReport {
-                    job_id: job.id,
-                    attempt_id: job.attempt.id,
+                    ticket_id: passenger.id,
+                    trip_id: passenger.trip.id,
                     termination: Termination::Exited,
                     command_exit_code: Some(code),
                     signal: None,
@@ -259,8 +259,8 @@ impl Pool {
                     finished_at_ms: 2,
                     last_log_seq,
                     logs_truncated: false,
-                    artifacts,
-                    missing_artifacts: Vec::new(),
+                    parcels,
+                    missing_parcels: Vec::new(),
                     oom_killed: false,
                     peak_memory_bytes: None,
                     peak_anon_bytes: None,
@@ -286,9 +286,10 @@ fn piped(mut command: Command) -> Child {
         .unwrap()
 }
 
-fn only_job(pool: &Pool) -> String {
-    until("the job", || {
-        pool.jobs()
+fn only_passenger(fleet: &Fleet) -> String {
+    until("the passenger", || {
+        fleet
+            .passengers()
             .first()
             .map(|j| j["id"].as_str().unwrap().to_string())
     })
@@ -296,15 +297,15 @@ fn only_job(pool: &Pool) -> String {
 
 #[test]
 fn run_sends_the_worktree_follows_both_streams_and_exits_with_the_commands_code() {
-    let pool = pool();
-    let root = worktree(pool.dir.path());
-    let mut command = pool.command(&[
+    let fleet = fleet();
+    let root = worktree(fleet.dir.path());
+    let mut command = fleet.command(&[
         "run",
         "--profile",
         "unit-test",
         "--memory",
         "2GiB",
-        "--require-artifact",
+        "--require-parcel",
         "out/*.bin",
         "--",
         "cargo",
@@ -312,21 +313,21 @@ fn run_sends_the_worktree_follows_both_streams_and_exits_with_the_commands_code(
     ]);
     command.current_dir(root.join("sub"));
     let child = piped(command);
-    let job = only_job(&pool);
-    let (name, status) = pool.runner(&job, 1);
+    let passenger = only_passenger(&fleet);
+    let (name, status) = fleet.runner(&passenger, 1);
 
     // The profile with the flag over it, from where the caller stood.
     assert_eq!(status.request.resources.memory_bytes, 2 << 30);
     assert_eq!(status.request.resources.nano_cpus, 2_000_000_000);
     assert_eq!(status.request.cwd, "sub");
     // The worktree as it is now, without the secret.
-    let manifest = pool.coordinator.runner_snapshot(&status, "json").unwrap();
+    let manifest = fleet.coordinator.runner_luggage(&status, "json").unwrap();
     let manifest: LuggageManifest =
         serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
     let paths: Vec<&str> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(paths, ["sub/new.txt", "tracked.txt"]);
 
-    pool.say(
+    fleet.say(
         &status,
         &[
             (LogStream::Stdout, "compiling\n"),
@@ -335,24 +336,27 @@ fn run_sends_the_worktree_follows_both_streams_and_exits_with_the_commands_code(
         ],
         1,
     );
-    pool.end(&name, &status, 3, &[("out/app.bin", b"binary")]);
+    fleet.end(&name, &status, 3, &[("out/app.bin", b"binary")]);
     let out = child.wait_with_output().unwrap();
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(3), "{stderr}");
     assert_eq!(text(&out.stdout), "compiling\n1 test failed\n");
     assert!(stderr.contains("warning: unused\n"), "{stderr}");
-    assert!(stderr.contains(&format!("depot: job {job}")), "{stderr}");
+    assert!(
+        stderr.contains(&format!("depot: passenger {passenger}")),
+        "{stderr}"
+    );
     assert!(stderr.contains("left out 1 paths"), "{stderr}");
     assert!(stderr.contains(".env"), "{stderr}");
 
     // The same output again, later and from a cursor.
-    let logs = pool.depot(&["logs", &job]);
+    let logs = fleet.depot(&["logs", &passenger]);
     assert_eq!(logs.status.code(), Some(0), "{}", text(&logs.stderr));
     assert_eq!(text(&logs.stdout), "compiling\n1 test failed\n");
     assert_eq!(text(&logs.stderr), "warning: unused\n");
-    let rest = pool.depot(&["logs", &job, "--follow", "--cursor", "2"]);
+    let rest = fleet.depot(&["logs", &passenger, "--follow", "--cursor", "2"]);
     assert_eq!(text(&rest.stdout), "1 test failed\n");
-    let pages = pool.depot(&["logs", &job, "--json"]);
+    let pages = fleet.depot(&["logs", &passenger, "--json"]);
     let pages: Vec<Value> = text(&pages.stdout)
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -364,52 +368,51 @@ fn run_sends_the_worktree_follows_both_streams_and_exits_with_the_commands_code(
         .sum();
     assert_eq!(chunks, 3);
 
-    let listed = pool.json(&["artifacts", "list", &job, "--json"]);
-    assert_eq!(listed["artifacts"][0]["name"], "out/app.bin");
-    let into = pool.dir.path().join("fetched");
+    let listed = fleet.json(&["parcels", "list", &passenger, "--json"]);
+    assert_eq!(listed["parcels"][0]["name"], "out/app.bin");
+    let into = fleet.dir.path().join("fetched");
     let into_text = into.to_str().unwrap();
-    pool.refused(
+    fleet.refused(
         &[
-            "artifacts",
-            "fetch",
-            &job,
-            "--output",
-            into_text,
-            "--artifact",
-            "nope",
+            "parcels", "fetch", &passenger, "--output", into_text, "--parcel", "nope",
         ],
         "not_found",
     );
-    let fetched = pool.json(&["artifacts", "fetch", &job, "--output", into_text, "--json"]);
+    let fetched = fleet.json(&[
+        "parcels", "fetch", &passenger, "--output", into_text, "--json",
+    ]);
     assert_eq!(fetched["fetched"][0]["size"], 6);
     assert_eq!(std::fs::read(into.join("out/app.bin")).unwrap(), b"binary");
     // Nothing already there is overwritten.
-    pool.refused(
-        &["artifacts", "fetch", &job, "--output", into_text],
+    fleet.refused(
+        &["parcels", "fetch", &passenger, "--output", into_text],
         "already exists",
     );
 }
 
 #[test]
 fn run_json_keeps_stdout_to_one_document_without_escape_sequences() {
-    let pool = pool();
-    let child = piped(pool.command(&["run", "--json", "--profile", "lint", "--", "true"]));
-    let job = only_job(&pool);
-    let (name, status) = pool.runner(&job, 1);
-    assert_eq!(status.request.snapshot, None);
-    pool.say(
+    let fleet = fleet();
+    let child = piped(fleet.command(&["run", "--json", "--profile", "lint", "--", "true"]));
+    let passenger = only_passenger(&fleet);
+    let (name, status) = fleet.runner(&passenger, 1);
+    assert_eq!(status.request.luggage, None);
+    fleet.say(
         &status,
         &[(LogStream::Stdout, "\u{1b}[31mred\u{1b}[0m\r\n")],
         1,
     );
-    pool.end(&name, &status, 0, &[]);
+    fleet.end(&name, &status, 0, &[]);
     let out = child.wait_with_output().unwrap();
     let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     let result: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(result["terminal"], true);
-    assert_eq!(result["job"]["state"], "succeeded");
-    assert_eq!(result["job"]["attempt"]["outcome"]["command_exit_code"], 0);
+    assert_eq!(result["passenger"]["state"], "succeeded");
+    assert_eq!(
+        result["passenger"]["trip"]["outcome"]["command_exit_code"],
+        0
+    );
     assert!(stderr.contains("red"), "{stderr}");
     assert!(
         !stdout.contains('\u{1b}') && !stderr.contains('\u{1b}') && !stderr.contains('\r'),
@@ -418,75 +421,81 @@ fn run_json_keeps_stdout_to_one_document_without_escape_sequences() {
 }
 
 /// Starts `run`, waits until it follows and the task is up, then presses Ctrl-C.
-fn interrupted(pool: &Pool, extra: &[&str]) -> (String, Option<i32>, String) {
+fn interrupted(fleet: &Fleet, extra: &[&str]) -> (String, Option<i32>, String) {
     let mut args = vec!["run", "--profile", "lint"];
     args.extend(extra);
     args.extend(["--", "sleep", "600"]);
-    let before = pool.jobs().len();
-    let mut child = piped(pool.command(&args));
+    let before = fleet.passengers().len();
+    let mut child = piped(fleet.command(&args));
     let mut stderr = BufReader::new(child.stderr.take().unwrap());
-    let job = loop {
+    let passenger = loop {
         let mut line = String::new();
         assert!(
             stderr.read_line(&mut line).unwrap() > 0,
-            "no job was announced"
+            "no passenger was announced"
         );
-        if let Some(job) = line.trim().strip_prefix("depot: job ") {
-            break job.to_string();
+        if let Some(passenger) = line.trim().strip_prefix("depot: passenger ") {
+            break passenger.to_string();
         }
     };
-    assert_eq!(pool.jobs().len(), before + 1);
-    until("running", || (pool.state(&job) == "running").then_some(()));
+    assert_eq!(fleet.passengers().len(), before + 1);
+    until("running", || {
+        (fleet.state(&passenger) == "running").then_some(())
+    });
     let pid = rustix::process::Pid::from_child(&child);
     rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
     let mut rest = String::new();
     stderr.read_to_string(&mut rest).unwrap();
-    (job, child.wait().unwrap().code(), rest)
+    (passenger, child.wait().unwrap().code(), rest)
 }
 
 #[test]
 fn ctrl_c_detaches_and_only_the_flag_cancels() {
-    let pool = pool();
-    let (job, code, stderr) = interrupted(&pool, &[]);
+    let fleet = fleet();
+    let (passenger, code, stderr) = interrupted(&fleet, &[]);
     assert_eq!(code, Some(130), "{stderr}");
     assert!(stderr.contains("goes on"), "{stderr}");
-    assert_eq!(pool.state(&job), "running");
+    assert_eq!(fleet.state(&passenger), "running");
 
-    let (job, code, stderr) = interrupted(&pool, &["--cancel-on-interrupt"]);
+    let (passenger, code, stderr) = interrupted(&fleet, &["--cancel-on-interrupt"]);
     assert_eq!(code, Some(203), "{stderr}");
-    assert_eq!(pool.state(&job), "cancelled");
+    assert_eq!(fleet.state(&passenger), "cancelled");
 }
 
 #[test]
-fn retry_is_a_linked_attempt_and_an_unknown_outcome_has_to_be_acknowledged() {
-    let pool = pool();
-    let job = pool.submit();
-    let (name, status) = pool.runner(&job, 1);
-    pool.refused(&["retry", &job], "invalid_state");
-    pool.end(&name, &status, 1, &[]);
-    until("failed", || (pool.state(&job) == "failed").then_some(()));
-    let retried = pool.json(&["retry", &job, "--json"]);
-    assert_eq!(retried["job_id"], job.as_str());
-    assert_eq!(retried["attempt_number"], 2);
+fn retry_is_a_linked_trip_and_an_unknown_outcome_has_to_be_acknowledged() {
+    let fleet = fleet();
+    let passenger = fleet.submit();
+    let (name, status) = fleet.runner(&passenger, 1);
+    fleet.refused(&["retry", &passenger], "invalid_state");
+    fleet.end(&name, &status, 1, &[]);
+    until("failed", || {
+        (fleet.state(&passenger) == "failed").then_some(())
+    });
+    let retried = fleet.json(&["retry", &passenger, "--json"]);
+    assert_eq!(retried["ticket_id"], passenger.as_str());
+    assert_eq!(retried["trip_number"], 2);
     assert_eq!(retried["previous_outcome_unknown"], false);
 
-    // The second attempt's service vanishes while it runs: nobody can say how it ended.
-    let (name, _) = pool.runner(&job, 2);
-    until("running", || (pool.state(&job) == "running").then_some(()));
-    pool.runtime.block_on(pool.backend.remove(&name)).unwrap();
-    until("unknown", || {
-        (pool.state(&job) == "outcome_unknown").then_some(())
+    // The second trip's service vanishes while it runs: nobody can say how it ended.
+    let (name, _) = fleet.runner(&passenger, 2);
+    until("running", || {
+        (fleet.state(&passenger) == "running").then_some(())
     });
-    pool.refused(&["retry", &job], "--acknowledge-unknown");
-    // No automatic retry: it is still the second attempt.
+    fleet.runtime.block_on(fleet.backend.remove(&name)).unwrap();
+    until("unknown", || {
+        (fleet.state(&passenger) == "outcome_unknown").then_some(())
+    });
+    fleet.refused(&["retry", &passenger], "--acknowledge-unknown");
+    // No automatic retry: it is still the second trip.
     assert_eq!(
-        pool.json(&["status", &job, "--json"])["attempt"]["number"],
+        fleet.json(&["status", &passenger, "--json"])["trip"]["number"],
         2
     );
-    let out = pool.depot(&["retry", &job, "--acknowledge-unknown"]);
+    let out = fleet.depot(&["retry", &passenger, "--acknowledge-unknown"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(
-        text(&out.stdout).contains("attempt 3"),
+        text(&out.stdout).contains("trip 3"),
         "{}",
         text(&out.stdout)
     );
@@ -499,8 +508,8 @@ fn retry_is_a_linked_attempt_and_an_unknown_outcome_has_to_be_acknowledged() {
 
 #[test]
 fn the_command_itself_is_what_it_was() {
-    let pool = pool();
-    let help = common::busfactory(&pool.home, &["run", "--help"]);
+    let fleet = fleet();
+    let help = common::busfactory(&fleet.home, &["run", "--help"]);
     assert_eq!(help.status.code(), Some(0));
     assert!(
         text(&help.stdout).contains("busfactory run"),

@@ -3,9 +3,9 @@ mod common;
 use std::time::Instant;
 
 use busfactory_core::*;
-use busfactory_depot_core::api::WorkersResponse;
-use busfactory_depot_core::config::{DepotConfig, JobSpec};
-use busfactory_depot_core::{AttemptStatus, JobState, JobStatus};
+use busfactory_depot_core::api::BusesResponse;
+use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
+use busfactory_depot_core::{TripStatus, PassengerState, PassengerStatus};
 use busfactory_tui::app::{terminal_events, CtrlC};
 use busfactory_tui::depot::{Column, Depot, Direction, DepotView, Update};
 use busfactory_tui::Theme;
@@ -19,37 +19,37 @@ const T0: u64 = 1_000_000_000;
 struct Spec {
     n: u32,
     ms: u64,
-    state: JobState,
-    worker: Option<&'static str>,
+    state: PassengerState,
+    bus: Option<&'static str>,
     started: Option<u64>,
     finished: Option<u64>,
 }
 
-fn job(s: &Spec) -> JobStatus {
+fn passenger(s: &Spec) -> PassengerStatus {
     let request = DepotConfig::default()
-        .request(JobSpec {
+        .request(PassengerSpec {
             argv: vec!["cargo".into(), format!("task{}", s.n)],
             cpu: Some("2".into()),
             memory: Some("4GiB".into()),
             idempotency_key: Some(format!("k{}", s.n)),
             project: Some("busfactory".into()),
-            ..JobSpec::default()
+            ..PassengerSpec::default()
         })
         .unwrap();
     let id = format!("{:012x}7000800000000000{:04x}", s.ms, s.n)
         .parse()
         .unwrap();
-    JobStatus {
+    PassengerStatus {
         id,
         state: s.state,
         reason: None,
-        attempt: AttemptStatus {
+        trip: TripStatus {
             id: format!("{:012x}7000800000000001{:04x}", s.ms, s.n)
                 .parse()
                 .unwrap(),
             number: 1,
             state: s.state,
-            worker_id: s.worker.map(str::to_owned),
+            bus_id: s.bus.map(str::to_owned),
             created_at_ms: s.ms,
             started_at_ms: s.started,
             finished_at_ms: s.finished,
@@ -71,57 +71,57 @@ fn job(s: &Spec) -> JobStatus {
     }
 }
 
-fn pool() -> DepotView {
+fn fleet() -> DepotView {
     let t = T0;
     let specs = [
         Spec {
             n: 2,
             ms: t - 500_000,
-            state: JobState::Succeeded,
-            worker: Some("w2"),
+            state: PassengerState::Succeeded,
+            bus: Some("w2"),
             started: Some(t - 490_000),
             finished: Some(t - 400_000),
         },
         Spec {
             n: 5,
             ms: t - 100_000,
-            state: JobState::Queued,
-            worker: None,
+            state: PassengerState::Queued,
+            bus: None,
             started: None,
             finished: None,
         },
         Spec {
             n: 1,
             ms: t - 900_000,
-            state: JobState::Failed,
-            worker: Some("w1"),
+            state: PassengerState::Failed,
+            bus: Some("w1"),
             started: Some(t - 880_000),
             finished: Some(t - 850_000),
         },
         Spec {
             n: 4,
             ms: t - 300_000,
-            state: JobState::Running,
-            worker: Some("w1"),
+            state: PassengerState::Running,
+            bus: Some("w1"),
             started: Some(t - 300_000),
             finished: None,
         },
         Spec {
             n: 3,
             ms: t - 700_000,
-            state: JobState::Succeeded,
-            worker: Some("w2"),
+            state: PassengerState::Succeeded,
+            bus: Some("w2"),
             started: Some(t - 690_000),
             finished: Some(t - 680_000),
         },
     ];
     DepotView {
-        jobs: specs.iter().map(job).collect(),
+        passengers: specs.iter().map(passenger).collect(),
         more: false,
-        workers: WorkersResponse {
+        buses: BusesResponse {
             observed_at_ms: T0,
             backend_healthy: true,
-            ..WorkersResponse::default()
+            ..BusesResponse::default()
         },
         observed_at_ms: T0,
     }
@@ -133,7 +133,7 @@ fn open(size: (u16, u16)) -> Rig {
     r.key(K::Enter);
     assert_eq!(modal(&r).as_deref(), Some("depot"));
     r.ui.depot.tick(T0);
-    r.ui.depot.apply(Update::Pool(Ok(pool())));
+    r.ui.depot.apply(Update::Fleet(Ok(fleet())));
     r.settle();
     r
 }
@@ -185,7 +185,7 @@ fn heading_at(r: &Rig, word: &str) -> (u16, u16) {
     let (row, line) = text
         .lines()
         .enumerate()
-        .find(|(_, l)| l.contains(" job ") && l.contains(word) && l.contains("worker"))
+        .find(|(_, l)| l.contains(" passenger ") && l.contains(word) && l.contains("bus"))
         .unwrap_or_else(|| panic!("no heading row with {word:?}:\n{text}"));
     let col = line[..line.find(word).unwrap()].chars().count();
     (col as u16 + 1, row as u16)
@@ -202,7 +202,7 @@ fn row_of(r: &Rig, id_tail: &str) -> String {
 #[test]
 fn with_no_column_chosen_the_newest_uuid_v7_id_is_first_696() {
     let mut d = Depot::default();
-    d.apply(Update::Pool(Ok(pool())));
+    d.apply(Update::Fleet(Ok(fleet())));
     assert_eq!(d.sorted_by(), None);
     assert_eq!(order(&d), [5, 4, 2, 3, 1]);
 }
@@ -210,7 +210,7 @@ fn with_no_column_chosen_the_newest_uuid_v7_id_is_first_696() {
 #[test]
 fn a_column_cycles_descending_ascending_then_none_696() {
     let mut d = Depot::default();
-    d.apply(Update::Pool(Ok(pool())));
+    d.apply(Update::Fleet(Ok(fleet())));
     d.cycle_sort(Column::State);
     assert_eq!(d.sorted_by(), Some((Column::State, Direction::Descending)));
     d.cycle_sort(Column::State);
@@ -223,25 +223,25 @@ fn a_column_cycles_descending_ascending_then_none_696() {
 #[test]
 fn choosing_another_column_starts_it_descending_696() {
     let mut d = Depot::default();
-    d.apply(Update::Pool(Ok(pool())));
+    d.apply(Update::Fleet(Ok(fleet())));
     d.cycle_sort(Column::State);
     d.cycle_sort(Column::State);
-    d.cycle_sort(Column::Worker);
-    assert_eq!(d.sorted_by(), Some((Column::Worker, Direction::Descending)));
+    d.cycle_sort(Column::Bus);
+    assert_eq!(d.sorted_by(), Some((Column::Bus, Direction::Descending)));
 }
 
 #[test]
-fn the_job_column_sorts_by_the_id_time_696() {
+fn the_passenger_column_sorts_by_the_id_time_696() {
     let mut d = Depot::default();
-    d.apply(Update::Pool(Ok(pool())));
-    d.cycle_sort(Column::Job);
+    d.apply(Update::Fleet(Ok(fleet())));
+    d.cycle_sort(Column::Passenger);
     assert_eq!(order(&d), [5, 4, 2, 3, 1]);
-    d.cycle_sort(Column::Job);
+    d.cycle_sort(Column::Passenger);
     assert_eq!(order(&d), [1, 3, 2, 4, 5]);
 }
 
 #[test]
-fn the_duration_column_sorts_by_how_long_a_job_ran_and_puts_unstarted_last_696() {
+fn the_duration_column_sorts_by_how_long_a_passenger_ran_and_puts_unstarted_last_696() {
     let mut r = open((120, 40));
     r.ui.depot.cycle_sort(Column::Duration);
     assert_eq!(order(&r.ui.depot), [4, 2, 1, 3, 5]);
@@ -255,7 +255,7 @@ fn the_table_shows_duration_and_not_age_696() {
     let text = r.text();
     assert!(
         text.lines()
-            .any(|l| l.contains(" dur") && l.contains("worker")),
+            .any(|l| l.contains(" dur") && l.contains("bus")),
         "{text}"
     );
     assert!(!text.lines().any(|l| l.contains(" age ")), "{text}");
@@ -303,8 +303,8 @@ fn a_click_on_a_heading_cycles_its_sort_and_the_heading_shows_it_696() {
 fn a_click_lands_on_the_heading_whose_x_range_holds_it_696() {
     let mut r = open((120, 40));
     for (word, column) in [
-        ("job", Column::Job),
-        ("worker", Column::Worker),
+        ("passenger", Column::Passenger),
+        ("bus", Column::Bus),
         ("cpu/memory", Column::Resources),
         ("command", Column::Command),
     ] {
@@ -335,7 +335,7 @@ fn a_click_off_the_headings_changes_nothing_696() {
 #[test]
 fn the_keys_run_the_same_cycle_on_the_focused_column_696() {
     let mut d = Depot::default();
-    d.apply(Update::Pool(Ok(pool())));
+    d.apply(Update::Fleet(Ok(fleet())));
     key(&mut d, KeyCode::Right);
     key(&mut d, KeyCode::Char('s'));
     assert_eq!(d.sorted_by(), Some((Column::State, Direction::Descending)));
@@ -345,16 +345,16 @@ fn the_keys_run_the_same_cycle_on_the_focused_column_696() {
     assert_eq!(d.sorted_by(), None);
     key(&mut d, KeyCode::Left);
     key(&mut d, KeyCode::Char('s'));
-    assert_eq!(d.sorted_by(), Some((Column::Job, Direction::Descending)));
+    assert_eq!(d.sorted_by(), Some((Column::Passenger, Direction::Descending)));
 }
 
 #[test]
 fn the_title_names_the_sort_696() {
     let mut r = open((120, 40));
     assert!(r.text().contains("sort: newest"), "{}", r.text());
-    r.ui.depot.cycle_sort(Column::Worker);
+    r.ui.depot.cycle_sort(Column::Bus);
     r.settle();
-    assert!(r.text().contains("sort: worker desc"), "{}", r.text());
+    assert!(r.text().contains("sort: bus desc"), "{}", r.text());
 }
 
 #[test]

@@ -110,7 +110,7 @@ impl Accounts {
         let mut def = bypass("general");
         def.account = account.map(name);
         let hints = SelectHints {
-            agent: def.account.clone(),
+            driver: def.account.clone(),
             ..SelectHints::default()
         };
         let (chosen, model) = self
@@ -121,8 +121,8 @@ impl Accounts {
         let cwd = self.xdg.root().join("proj");
         std::fs::create_dir_all(&cwd).unwrap();
         let handle = spawn(
-            RunConfig {
-                run: RunId::new(),
+            ShiftConfig {
+                shift: ShiftId::new(),
                 def,
                 prompt: "hi".into(),
                 parent: None,
@@ -142,7 +142,7 @@ impl Accounts {
                 start: Start::New,
                 worktree: None,
             },
-            RunDeps {
+            ShiftDeps {
                 provider: self.registry.provider(&chosen).unwrap(),
                 creds: Arc::new(AccountCredential {
                     store: self.store.clone(),
@@ -158,7 +158,7 @@ impl Accounts {
         );
         let mut msgs = Vec::new();
         while let Some(m) = rx.recv().await {
-            let last = m.name() == "RunFinished";
+            let last = m.name() == "ShiftFinished";
             msgs.push(m);
             if last {
                 break;
@@ -169,10 +169,10 @@ impl Accounts {
     }
 }
 
-fn status(msgs: &[Msg]) -> RunStatus {
+fn status(msgs: &[Msg]) -> ShiftStatus {
     msgs.iter()
         .find_map(|m| match m {
-            Msg::RunFinished { result, .. } => Some(result.status),
+            Msg::ShiftFinished { result, .. } => Some(result.status),
             _ => None,
         })
         .unwrap()
@@ -182,18 +182,18 @@ fn status(msgs: &[Msg]) -> RunStatus {
 async fn two_anthropic_accounts_a_definition_with_account_anthropic_personal_uses_that_key() {
     let a = accounts();
     let personal = a.run(Some("anthropic-personal")).await;
-    // The fake accepts a credential only with its own account's key, so a completed run means
+    // The fake accepts a credential only with its own account's key, so a completed shift means
     // the request carried the personal key and not the default account's.
-    assert_eq!(status(&personal), RunStatus::Completed);
+    assert_eq!(status(&personal), ShiftStatus::Completed);
     assert_eq!(a.fake.requests()[0].account, name("anthropic-personal"));
-    let Some(Msg::RunStarted { account, .. }) = personal.first() else {
-        panic!("no RunStarted")
+    let Some(Msg::ShiftStarted { account, .. }) = personal.first() else {
+        panic!("no ShiftStarted")
     };
     assert_eq!(account, &name("anthropic-personal"));
 
     // A definition without one is served by the default account, with the other key.
     let work = a.run(None).await;
-    assert_eq!(status(&work), RunStatus::Completed);
+    assert_eq!(status(&work), ShiftStatus::Completed);
     assert_eq!(a.fake.requests()[1].account, name("anthropic-work"));
 }
 
@@ -201,7 +201,7 @@ async fn two_anthropic_accounts_a_definition_with_account_anthropic_personal_use
 async fn no_credential_appears_in_a_file_under_the_temp_xdg_dirs_or_in_the_log() {
     let a = accounts();
     let msgs = a.run(Some("anthropic-personal")).await;
-    assert_eq!(status(&msgs), RunStatus::Completed);
+    assert_eq!(status(&msgs), ShiftStatus::Completed);
     for m in &msgs {
         let line = format!("{m:?} {:?}", m.summary());
         assert!(
@@ -209,7 +209,7 @@ async fn no_credential_appears_in_a_file_under_the_temp_xdg_dirs_or_in_the_log()
             "{line}"
         );
     }
-    // The run left its conversation and result under the state dir, and the config is there.
+    // The shift left its conversation and result under the state dir, and the config is there.
     assert!(a.xdg.paths.state.join("runs").is_dir());
     assert!(a.xdg.paths.config.join("config.toml").is_file());
     a.xdg.assert_no_secret_on_disk();

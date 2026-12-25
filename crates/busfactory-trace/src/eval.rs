@@ -11,8 +11,8 @@
 //! primary gate is the deterministic checks. Human and model scores are secondary, never change the
 //! verdict, and a model score is refused unless the suite switched model judging on.
 //!
-//! A case may name an `agent` it targets (the per-agent evals of #392). #293 does not build those:
-//! the field is read, written and evaluated like any other case, so a per-agent suite does not need a
+//! A case may name an `agent` it targets (the per-driver evals of #392). #293 does not build those:
+//! the field is read, written and evaluated like any other case, so a per-driver suite does not need a
 //! new schema version.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,9 +60,9 @@ pub struct EvalCase {
     pub rubric: Vec<String>,
     pub privacy: PrivacyPolicy,
     pub envelope: Envelope,
-    /// The agent this case targets, for the per-agent evals of #392. `None` is the whole workflow.
+    /// The driver this case targets, for the per-driver evals of #392. `None` is the whole route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
+    pub driver: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -185,7 +185,7 @@ pub struct EvaluationResult {
     pub suite_version: u32,
     pub case_id: String,
     pub variant: String,
-    pub workflow_run_ids: Vec<Uuid>,
+    pub journey_ids: Vec<Uuid>,
     pub context: RunContext,
     /// The runner itself, as the assessor of the deterministic part.
     pub assessor: Assessor,
@@ -665,14 +665,14 @@ pub fn evaluate(suite: &EvalSuite, run: &RecordedRun) -> Result<EvaluationResult
         Verdict::Pass
     };
 
-    let ids: BTreeSet<Uuid> = run.events.iter().map(|e| e.workflow_run_id).collect();
+    let ids: BTreeSet<Uuid> = run.events.iter().map(|e| e.journey_id).collect();
     Ok(EvaluationResult {
         result_version: RESULT_VERSION,
         suite: suite.name.clone(),
         suite_version: suite.suite_version,
         case_id: case.case_id.clone(),
         variant: run.variant.clone(),
-        workflow_run_ids: ids.into_iter().collect(),
+        journey_ids: ids.into_iter().collect(),
         context: run.context.clone(),
         assessor: Assessor::Deterministic {
             tool: "busfactory-trace eval".into(),

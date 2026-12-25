@@ -1,0 +1,11 @@
+# expect: stop 2: mode native needs a runtime with native_child_lineage, and busfactory has none
+[[stop]]
+id = "lead"
+driver = "general"
+prompt = "p {{input}}"
+
+[[stop]]
+driver = "explore"
+parent = "lead"
+mode = "native"
+prompt = "q"

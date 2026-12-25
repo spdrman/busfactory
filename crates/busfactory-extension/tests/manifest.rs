@@ -578,7 +578,7 @@ fn argv_with_an_install_exec_or_eval_shape_is_refused() {
 
 /// A manifest cannot declare setup steps: nothing a package says is ever run to prepare it.
 #[test]
-fn a_manifest_with_prepare_steps_is_refused() {
+fn a_manifest_with_prepare_stops_is_refused() {
     for block in [
         "[[prepare]]\ncommand = \"gem install attacker-gem\"\n",
         "[prepare]\nargv = [\"x\"]\n",

@@ -6,14 +6,14 @@ use std::time::Duration;
 
 use busfactory_depot::swarm::SwarmBackend;
 use busfactory_depot_core::backend::{Backend, BackendErrorKind};
-use docker_api::{node, service, task, Api, Shared};
+use docker_api::{bus, service, task, Api, Shared};
 use serde_json::{json, Value};
 
-const SERVICE: &str = "depot-local-job-a1";
+const SERVICE: &str = "depot-local-passenger-a1";
 const CONTAINER: &str = "cafe01";
 
 fn labels() -> Value {
-    json!({"depot.managed": "true", "depot.pool": "local"})
+    json!({"depot.managed": "true", "depot.fleet": "local"})
 }
 
 fn running_task() -> Value {
@@ -33,7 +33,7 @@ fn container(running: bool) -> Value {
 async fn rig(engine_known: bool, containers: Vec<Value>) -> (SwarmBackend, Shared, Shared) {
     let manager: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         services: vec![service(SERVICE, labels())],
         tasks: vec![running_task()],
         ..Api::default()
@@ -43,13 +43,13 @@ async fn rig(engine_known: bool, containers: Vec<Value>) -> (SwarmBackend, Share
     let engine_at = docker_api::serve(engine.clone()).await;
     let mut backend = SwarmBackend::new(Some(manager_at), "local", "depot.enabled=true");
     if engine_known {
-        backend = backend.with_node_engines([("n1".to_string(), engine_at)]);
+        backend = backend.with_bus_engines([("n1".to_string(), engine_at)]);
     }
     (backend, manager, engine)
 }
 
 #[tokio::test]
-async fn a_stop_is_not_confirmed_while_the_container_still_runs_on_its_node() {
+async fn a_stop_is_not_confirmed_while_the_container_still_runs_on_its_bus() {
     let (backend, manager, _engine) = rig(true, vec![container(true)]).await;
     let refused = backend.remove(SERVICE).await.unwrap_err();
     assert_eq!(refused.kind, BackendErrorKind::Ambiguous, "{refused}");
@@ -86,11 +86,11 @@ async fn a_task_that_already_finished_needs_no_look_at_the_engine() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_node_without_an_engine_address_says_so_and_holds_for_a_grace_before_the_stop_counts() {
+async fn a_bus_without_an_engine_address_says_so_and_holds_for_a_grace_before_the_stop_counts() {
     let (backend, _manager, _engine) = rig(false, Vec::new()).await;
     let held = backend.remove(SERVICE).await.unwrap_err();
     assert_eq!(held.kind, BackendErrorKind::Ambiguous, "{held}");
-    assert!(held.message.contains("stop not confirmed on the node"), "{held}");
+    assert!(held.message.contains("stop not confirmed on the bus"), "{held}");
     tokio::time::advance(Duration::from_secs(60)).await;
     backend.remove(SERVICE).await.unwrap_err();
     tokio::time::advance(Duration::from_secs(70)).await;

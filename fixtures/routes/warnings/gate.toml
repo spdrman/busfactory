@@ -1,0 +1,8 @@
+[[stop]]
+driver = "explore"
+prompt = "Look: {{input}}"
+gate = "test -s /dev/stdin"
+
+[[stop]]
+driver = "general"
+prompt = "Go on: {{prev.summary}}"

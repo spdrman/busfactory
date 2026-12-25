@@ -41,7 +41,7 @@ fn all_views(rec: &Recorded, name: &str) -> String {
     let mut s = view::graph(rec, name);
     s.push_str(&view::timeline(rec, &Filter::default()));
     let p = busfactory_trace::project(&rec.events);
-    let mut nodes: Vec<String> = p.agents.iter().map(|a| a.agent_id.clone()).collect();
+    let mut nodes: Vec<String> = p.drivers.iter().map(|a| a.driver_id.clone()).collect();
     nodes.extend(p.tools.iter().map(|t| t.tool_use_id.clone()));
     for n in nodes {
         s.push_str("\ninspect ");
@@ -98,19 +98,19 @@ fn every_recorded_trace_renders_to_its_golden_views_and_replay() {
 
 /// The acceptance walk: the lead, two native subagents it delegated to (observed, and
 /// cross-checked once the hooks are in), each one's Read, and the attempt's result, and the raw
-/// events behind each step can be opened.
+/// events behind each stop can be opened.
 #[test]
 fn the_operator_follows_the_lead_to_two_native_children_to_their_tools_and_the_result() {
     let rec = load("11-foreground.hooks");
     let g = view::graph(&rec, "11-foreground.hooks");
     let lead = g
         .lines()
-        .position(|l| l.contains("agent ") && l.contains(" lead, "))
+        .position(|l| l.contains("driver ") && l.contains(" lead, "))
         .expect("a lead line");
     let children: Vec<usize> = g
         .lines()
         .enumerate()
-        .filter(|(_, l)| l.starts_with("  | agent "))
+        .filter(|(_, l)| l.starts_with("  | driver "))
         .map(|(i, _)| i)
         .collect();
     assert_eq!(children.len(), 2, "{g}");
@@ -141,7 +141,7 @@ fn the_operator_follows_the_lead_to_two_native_children_to_their_tools_and_the_r
     assert!(ins.contains("(reported, task_notification.usage)"));
     let row = ins
         .lines()
-        .find(|l| l.contains(" agent_started observed cli_stream"))
+        .find(|l| l.contains(" driver_started observed cli_stream"))
         .expect("its start event");
     assert!(
         row.contains("native system/task_started") && row.contains("raw sha256:"),
@@ -156,7 +156,7 @@ fn the_operator_follows_the_lead_to_two_native_children_to_their_tools_and_the_r
         .parse()
         .unwrap();
     let ev = view::event(&rec, seq).unwrap();
-    assert!(ev.contains("\"kind\": \"agent_started\""), "{ev}");
+    assert!(ev.contains("\"kind\": \"driver_started\""), "{ev}");
     assert!(ev.contains("\"raw_sha256\""));
     assert!(ev.contains("payload: not retained"));
 }
@@ -176,11 +176,11 @@ fn a_retained_trace_shows_the_messages_and_tool_output_it_kept() {
         ins.contains("payload local://objects/") && ins.contains("(redacted when it was stored)")
     );
     let lead = p
-        .agents
+        .drivers
         .iter()
         .find(|a| a.role.as_deref() == Some("lead"))
         .unwrap();
-    let ins = view::inspect(&rec, &lead.agent_id).unwrap();
+    let ins = view::inspect(&rec, &lead.driver_id).unwrap();
     assert!(
         ins.contains("messages:") && ins.contains("\"text\""),
         "{ins}"
@@ -198,8 +198,8 @@ fn a_missing_child_message_and_an_unknown_cost_are_marked_never_filled_in() {
     let t = Trace::new();
     let dir = t.write(&[
         t.ev(1, EventKind::AttemptStarted, |_| {}),
-        t.ev(2, EventKind::AgentStarted, |e| {
-            e.agent_id = Some("lead".into());
+        t.ev(2, EventKind::DriverStarted, |e| {
+            e.driver_id = Some("lead".into());
             e.data = json!({ "role": "lead" });
         }),
     ]);
@@ -232,7 +232,7 @@ fn every_edge_and_node_line_says_its_evidence_level() {
                     "{name}: an edge without its sources: {l}"
                 );
             }
-            if t.starts_with("agent ") || t.starts_with("tool ") || t.starts_with("attempt ") {
+            if t.starts_with("driver ") || t.starts_with("tool ") || t.starts_with("attempt ") {
                 assert!(
                     levels.iter().any(|v| t.contains(&format!("[{v} ")))
                         || t.contains("[no events]"),
@@ -258,14 +258,14 @@ fn replay_emits_the_recorded_trace_byte_for_byte_and_ends_in_the_same_graph() {
         let file = fs::read(traces().join(&name).join("events.jsonl")).unwrap();
         assert_eq!(rec.raw.concat(), file, "{name}");
         let r = view::replay(&rec, &name);
-        let (steps, end) = r.split_once("final state\n").unwrap();
+        let (stops, end) = r.split_once("final state\n").unwrap();
         assert_eq!(
             end,
             view::graph(&rec, &name),
             "{name}: the replay ends somewhere else"
         );
         // One transition per recorded event, in event id order.
-        let seqs: Vec<u64> = steps
+        let seqs: Vec<u64> = stops
             .lines()
             .skip(1)
             .map(|l| {
@@ -280,8 +280,8 @@ fn replay_emits_the_recorded_trace_byte_for_byte_and_ends_in_the_same_graph() {
         let mut want: Vec<u64> = rec.events.iter().map(|e| e.position).collect();
         want.sort_unstable();
         assert_eq!(seqs, want, "{name}");
-        assert!(steps.starts_with(&format!("replay of {name}: ")));
-        assert!(steps
+        assert!(stops.starts_with(&format!("replay of {name}: ")));
+        assert!(stops
             .lines()
             .next()
             .unwrap()
@@ -290,21 +290,21 @@ fn replay_emits_the_recorded_trace_byte_for_byte_and_ends_in_the_same_graph() {
 }
 
 #[test]
-fn the_timeline_filters_by_agent_tool_kind_and_level() {
+fn the_timeline_filters_by_driver_tool_kind_and_level() {
     let rec = load("07-deleg.hooks");
     let p = busfactory_trace::project(&rec.events);
     let child = p.edges[0].child.clone();
     let t = view::timeline(
         &rec,
         &Filter {
-            agent: Some(child.clone()),
+            driver: Some(child.clone()),
             ..Filter::default()
         },
     );
     assert!(
         t.lines()
             .skip(1)
-            .all(|l| l.contains(&format!("agent={child}"))),
+            .all(|l| l.contains(&format!("driver={child}"))),
         "{t}"
     );
     let t = view::timeline(
@@ -341,7 +341,7 @@ fn the_timeline_filters_by_agent_tool_kind_and_level() {
     let t = view::timeline(
         &rec,
         &Filter {
-            agent: Some("nobody".into()),
+            driver: Some("nobody".into()),
             ..Filter::default()
         },
     );
@@ -416,20 +416,20 @@ fn a_run_id_is_one_plain_name_or_a_unique_prefix() {
 fn a_recorded_plan_is_shown_as_intent_next_to_what_ran() {
     let t = Trace::new();
     let dir = t.write(&[
-        t.ev(1, EventKind::WorkflowStarted, |_| {}),
-        t.ev(2, EventKind::StepScheduled, |e| {
-            e.data = json!({ "step": "plan" })
+        t.ev(1, EventKind::JourneyStarted, |_| {}),
+        t.ev(2, EventKind::StopScheduled, |e| {
+            e.data = json!({ "stop": "plan" })
         }),
     ]);
     fs::write(
         dir.path().join("plan.json"),
         json!({
             "plan_hash": "sha256:abc",
-            "steps": [
-                { "key": "plan", "agent": "plan", "mode": "busfactory_managed", "runtime": "busfactory", "prompt": { "sha256": "sha256:p1" } },
-                { "key": "code", "agent": "explore", "mode": "provider_native", "runtime": "claude-code", "prompt": { "sha256": "sha256:p2" } }
+            "stops": [
+                { "key": "plan", "driver": "plan", "mode": "busfactory_managed", "runtime": "busfactory", "prompt": { "sha256": "sha256:p1" } },
+                { "key": "code", "driver": "explore", "mode": "provider_native", "runtime": "claude-code", "prompt": { "sha256": "sha256:p2" } }
             ],
-            "edges": [ { "from": "plan", "to": "code", "kind": "route", "when": "plan.completed" } ]
+            "edges": [ { "from": "plan", "to": "code", "kind": "connection", "when": "plan.completed" } ]
         })
         .to_string(),
     )
@@ -439,14 +439,14 @@ fn a_recorded_plan_is_shown_as_intent_next_to_what_ran() {
     assert!(g.contains("  plan_hash sha256:abc"));
     assert!(
         g.contains(
-            "  step plan agent plan busfactory_managed/busfactory prompt sha256:p1  scheduled #2"
+            "  stop plan driver plan busfactory_managed/busfactory prompt sha256:p1  scheduled #2"
         ),
         "{g}"
     );
     assert!(g.contains(
-        "  step code agent explore provider_native/claude-code prompt sha256:p2  not in the trace"
+        "  stop code driver explore provider_native/claude-code prompt sha256:p2  not in the trace"
     ));
-    assert!(g.contains("  route plan -> code when plan.completed"));
+    assert!(g.contains("  connection plan -> code when plan.completed"));
     assert!(view::graph(&load("06-basic"), "06-basic")
         .contains("  not recorded: this run has no plan.json"));
 }
@@ -471,24 +471,24 @@ fn a_busfactory_managed_child_attempt_is_labelled_as_linked_by_the_scheduler() {
 fn a_missing_parent_is_an_unavailable_edge_with_a_gap_and_a_cycle_is_still_shown() {
     let t = Trace::new();
     let dir = t.write(&[
-        t.ev(1, EventKind::AgentStarted, |e| {
-            e.agent_id = Some("orphan".into());
+        t.ev(1, EventKind::DriverStarted, |e| {
+            e.driver_id = Some("orphan".into());
         }),
-        t.ev(2, EventKind::AgentStarted, |e| {
-            e.agent_id = Some("a".into());
-            e.parent_agent_id = Some("b".into());
+        t.ev(2, EventKind::DriverStarted, |e| {
+            e.driver_id = Some("a".into());
+            e.parent_driver_id = Some("b".into());
         }),
-        t.ev(3, EventKind::AgentStarted, |e| {
-            e.agent_id = Some("b".into());
-            e.parent_agent_id = Some("a".into());
+        t.ev(3, EventKind::DriverStarted, |e| {
+            e.driver_id = Some("b".into());
+            e.parent_driver_id = Some("a".into());
         }),
-        t.ev(4, EventKind::AgentStarted, |e| {
-            e.agent_id = Some("lost".into());
-            e.parent_agent_id = Some("ghost".into());
+        t.ev(4, EventKind::DriverStarted, |e| {
+            e.driver_id = Some("lost".into());
+            e.parent_driver_id = Some("ghost".into());
         }),
-        t.ev(5, EventKind::AgentStarted, |e| {
-            e.agent_id = Some("me".into());
-            e.parent_agent_id = Some("me".into());
+        t.ev(5, EventKind::DriverStarted, |e| {
+            e.driver_id = Some("me".into());
+            e.parent_driver_id = Some("me".into());
         }),
     ]);
     let rec = Recorded::load(dir.path()).unwrap();
@@ -503,7 +503,7 @@ fn a_missing_parent_is_an_unavailable_edge_with_a_gap_and_a_cycle_is_still_shown
     assert!(g.contains("parent link points at itself; edge observed"));
     for id in ["orphan", "a", "b", "lost", "me"] {
         assert_eq!(
-            g.matches(&format!("agent {id} ")).count(),
+            g.matches(&format!("driver {id} ")).count(),
             1,
             "{id} once: {g}"
         );
@@ -521,7 +521,7 @@ impl Trace {
     fn new() -> Self {
         Self {
             attempt: AttemptRef {
-                workflow_run_id: Uuid::from_u128(1),
+                journey_id: Uuid::from_u128(1),
                 attempt_id: Uuid::from_u128(2),
                 parent_attempt_id: None,
                 provider_extension: "org.busfactory.test".into(),
@@ -566,9 +566,9 @@ fn every_view(what: &str, rec: &Recorded) -> usize {
     ];
     let p = busfactory_trace::project(&rec.events);
     for id in p
-        .agents
+        .drivers
         .iter()
-        .map(|a| &a.agent_id)
+        .map(|a| &a.driver_id)
         .chain(p.tools.iter().map(|t| &t.tool_use_id))
         .take(20)
     {
@@ -614,15 +614,15 @@ fn escape_sequences_in_names_ids_and_payloads_reach_the_terminal_as_text() {
     let mut evs = Vec::new();
     for (i, nasty) in NASTY.iter().enumerate() {
         let n = i as u64 * 4 + 1;
-        evs.push(t.ev(n, EventKind::AgentStarted, |e| {
-            e.agent_id = Some(format!("agent{nasty}"));
-            e.parent_agent_id = Some(format!("parent{nasty}"));
+        evs.push(t.ev(n, EventKind::DriverStarted, |e| {
+            e.driver_id = Some(format!("driver{nasty}"));
+            e.parent_driver_id = Some(format!("parent{nasty}"));
             e.observed_at = format!("2026{nasty}");
             e.provider_extension = format!("ext{nasty}");
             e.data = json!({ "role": nasty, "model": nasty });
         }));
         evs.push(t.ev(n + 1, EventKind::ToolFailed, |e| {
-            e.agent_id = Some(format!("agent{nasty}"));
+            e.driver_id = Some(format!("driver{nasty}"));
             e.native.tool_use_id = Some(format!("tool{nasty}"));
             e.native.native_type = Some(nasty.to_string());
             e.data = json!({ "tool": nasty, "reason": nasty });
@@ -636,11 +636,11 @@ fn escape_sequences_in_names_ids_and_payloads_reach_the_terminal_as_text() {
         }));
     }
     let dir = t.write(&evs);
-    fs::write(dir.path().join("plan.json"), json!({ "plan_hash": NASTY[0], "steps": [{ "key": NASTY[1], "agent": NASTY[2] }], "edges": [{ "from": NASTY[3], "to": NASTY[4], "kind": NASTY[5], "when": NASTY[6] }] }).to_string()).unwrap();
+    fs::write(dir.path().join("plan.json"), json!({ "plan_hash": NASTY[0], "stops": [{ "key": NASTY[1], "driver": NASTY[2] }], "edges": [{ "from": NASTY[3], "to": NASTY[4], "kind": NASTY[5], "when": NASTY[6] }] }).to_string()).unwrap();
     let rec = Recorded::load(dir.path()).unwrap();
     every_view("nasty", &rec);
     let g = view::graph(&rec, "nasty\u{1b}[31m");
-    assert!(g.contains("agent\\u{1b}[2J\\u{1b}[H"), "{g}");
+    assert!(g.contains("driver\\u{1b}[2J\\u{1b}[H"), "{g}");
     assert!(g.contains("run nasty\\u{1b}[31m"));
     assert!(g.contains("evil\\u{202e}gnp.exe"));
 }
@@ -697,13 +697,13 @@ fn hostile_traces_never_panic_and_stay_bounded() {
         body.extend_from_slice(&serde_json::to_vec(e).unwrap());
         body.push(b'\n');
     };
-    let a = t.ev(1, EventKind::AgentStarted, |e| {
-        e.agent_id = Some("lead".into())
+    let a = t.ev(1, EventKind::DriverStarted, |e| {
+        e.driver_id = Some("lead".into())
     });
     push(&a);
     push(&a);
-    push(&t.ev(1, EventKind::AgentStarted, |e| {
-        e.agent_id = Some("lead".into())
+    push(&t.ev(1, EventKind::DriverStarted, |e| {
+        e.driver_id = Some("lead".into())
     }));
     push(&t.ev(2, EventKind::ToolStarted, |e| {
         e.native.tool_use_id = Some("big".into());
@@ -731,12 +731,12 @@ fn hostile_traces_never_panic_and_stay_bounded() {
         "the 20 MB name is cut, not printed ({size} bytes)"
     );
 
-    // A chain 20,000 agents deep, and 20,000 duplicate ids of one tool.
+    // A chain 20,000 drivers deep, and 20,000 duplicate ids of one tool.
     let mut evs = Vec::new();
     for i in 0..20_000u64 {
-        evs.push(t.ev(i + 1, EventKind::AgentStarted, |e| {
-            e.agent_id = Some(format!("a{i}"));
-            e.parent_agent_id = (i > 0).then(|| format!("a{}", i - 1));
+        evs.push(t.ev(i + 1, EventKind::DriverStarted, |e| {
+            e.driver_id = Some(format!("a{i}"));
+            e.parent_driver_id = (i > 0).then(|| format!("a{}", i - 1));
             e.event_id = Uuid::from_u128(u128::from(i % 7));
         }));
     }
@@ -749,8 +749,8 @@ fn hostile_traces_never_panic_and_stay_bounded() {
     let rec = Recorded::load(dir.path()).unwrap();
     let g = view::graph(&rec, "deep");
     assert!(
-        g.contains("[depth 19999] agent a19999"),
-        "the deepest agent is still placed"
+        g.contains("[depth 19999] driver a19999"),
+        "the deepest driver is still placed"
     );
     assert!(
         g.lines().map(str::len).max().unwrap() < 400,
@@ -837,8 +837,8 @@ fn fuzz_32000_traces_through_every_view() {
                         let s = pool[rng.below(pool.len())];
                         (rng.below(5) > 0).then(|| s.to_owned())
                     };
-                    e.agent_id = name();
-                    e.parent_agent_id = name();
+                    e.driver_id = name();
+                    e.parent_driver_id = name();
                     e.parent_tool_use_id = name();
                     e.native.tool_use_id = name();
                     e.kind = kinds[rng.below(kinds.len())];
@@ -955,8 +955,8 @@ fn one_payload_trace(payload_ref: &str) -> tempfile::TempDir {
 #[test]
 fn issue_284_a_fifo_plan_json_does_not_hang_load_or_the_fleet() {
     let t = Trace::new();
-    let dir = t.write(&[t.ev(1, EventKind::AgentStarted, |e| {
-        e.agent_id = Some("lead".into())
+    let dir = t.write(&[t.ev(1, EventKind::DriverStarted, |e| {
+        e.driver_id = Some("lead".into())
     })]);
     mkfifo(&dir.path().join("plan.json"));
     let path = dir.path().to_owned();
@@ -1117,13 +1117,13 @@ fn issue_284_the_graph_and_replay_of_50000_attempts_stay_near_linear() {
             let mut e = TraceEvent::new(
                 &a,
                 EventIds::default().next(at, &[&n.to_le_bytes()]),
-                EventKind::AgentStarted,
+                EventKind::DriverStarted,
                 Origin::CliStream,
                 Visibility::Observed,
                 at,
                 "test/1",
             );
-            e.agent_id = Some(format!("agent{n}"));
+            e.driver_id = Some(format!("driver{n}"));
             e
         })
         .collect();
@@ -1134,7 +1134,7 @@ fn issue_284_the_graph_and_replay_of_50000_attempts_stay_near_linear() {
     let g_time = start.elapsed();
     let r = view::replay(&rec, "big");
     let both = start.elapsed();
-    assert!(g.contains("agent agent50000 "));
+    assert!(g.contains("driver driver50000 "));
     assert!(r.contains("final state"));
     // About a second in a debug build; the quadratic version took minutes at this size.
     assert!(g_time < Duration::from_secs(8), "graph {g_time:?}");

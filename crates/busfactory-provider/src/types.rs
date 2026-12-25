@@ -44,7 +44,7 @@ impl fmt::Display for ModelId {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct ToolCallId(pub Ulid);
 
-/// How an agent definition or the CLI names a model.
+/// How a driver definition or the CLI names a model.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ModelRef {
     Alias(SmolStr),
@@ -200,6 +200,6 @@ impl CostSource {
 /// Run and session ids for provider-side tracing. Never carries secrets.
 #[derive(Clone, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
 pub struct RequestMetadata {
-    pub run_id: Option<String>,
+    pub shift_id: Option<String>,
     pub session_id: Option<String>,
 }

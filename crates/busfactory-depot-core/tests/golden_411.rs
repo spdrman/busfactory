@@ -5,16 +5,16 @@ use std::fmt::Debug;
 use std::path::PathBuf;
 
 use busfactory_depot_core::api::{
-    ArtifactInfo, ListPage, LogPage, RetryResponse, SubmitResponse, WaitResponse, WorkersResponse,
+    ParcelInfo, ListPage, LogPage, RetryResponse, SubmitResponse, WaitResponse, BusesResponse,
 };
 use busfactory_depot_core::report::{
     FinalReport, LogAck, LogChunk, LogStream, PassengerManifest, Termination,
 };
-use busfactory_depot_core::snapshot::{EntryKind, ManifestEntry, LuggageManifest};
+use busfactory_depot_core::luggage::{EntryKind, ManifestEntry, LuggageManifest};
 use busfactory_depot_core::{
-    Arch, ArtifactPattern, AttemptId, AttemptStatus, Availability, DepotError, ErrorCode, JobId,
-    JobOutcome, JobRequest, JobState, JobStatus, OomEvidence, OutcomeKind, Platform, Priority,
-    ResourceRequest, WorkerInfo,
+    Arch, ParcelPattern, TripId, TripStatus, Availability, DepotError, ErrorCode, TicketId,
+    PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus, OomEvidence, OutcomeKind, Platform, Priority,
+    ResourceRequest, BusInfo,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -37,16 +37,16 @@ fn golden<T: Serialize + DeserializeOwned + PartialEq + Debug>(name: &str, value
     );
 }
 
-fn job_id() -> JobId {
+fn ticket_id() -> TicketId {
     "019a0000000070008000000000000001".parse().unwrap()
 }
 
-fn attempt_id() -> AttemptId {
+fn trip_id() -> TripId {
     "019a0000000070008000000000000002".parse().unwrap()
 }
 
-fn request() -> JobRequest {
-    JobRequest {
+fn request() -> PassengerRequest {
+    PassengerRequest {
         argv: vec!["cargo".into(), "test".into()],
         cwd: ".".into(),
         image: "rust".into(),
@@ -59,16 +59,16 @@ fn request() -> JobRequest {
         execution_timeout_seconds: 1800,
         pids_limit: 1024,
         env: [("CARGO_TERM_COLOR".to_string(), "never".to_string())].into(),
-        artifacts: vec![ArtifactPattern {
+        parcels: vec![ParcelPattern {
             glob: "target/release/app".into(),
             required: true,
         }],
         idempotency_key: "key-1".into(),
-        snapshot: Some("a".repeat(64)),
-        extra_snapshots: Default::default(),
+        luggage: Some("a".repeat(64)),
+        extra_luggage: Default::default(),
         profile: Some("unit-test".into()),
         project: Some("demo".into()),
-        agent: None,
+        driver: None,
         priority: Priority::Normal,
         disk_bytes: None,
         requires: Vec::new(),
@@ -85,16 +85,16 @@ fn request() -> JobRequest {
     }
 }
 
-fn status() -> JobStatus {
-    JobStatus {
-        id: job_id(),
-        state: JobState::Failed,
+fn status() -> PassengerStatus {
+    PassengerStatus {
+        id: ticket_id(),
+        state: PassengerState::Failed,
         reason: None,
-        attempt: AttemptStatus {
-            id: attempt_id(),
+        trip: TripStatus {
+            id: trip_id(),
             number: 1,
-            state: JobState::Failed,
-            worker_id: Some("node-1".into()),
+            state: PassengerState::Failed,
+            bus_id: Some("bus-1".into()),
             created_at_ms: 1000,
             started_at_ms: Some(2000),
             finished_at_ms: Some(3000),
@@ -102,7 +102,7 @@ fn status() -> JobStatus {
             leftover_note: None,
             cache_start: None,
             reserved_memory_bytes: None,
-            outcome: Some(JobOutcome {
+            outcome: Some(PassengerOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),
                 error_code: None,
@@ -122,8 +122,8 @@ fn status() -> JobStatus {
     }
 }
 
-fn artifact() -> ArtifactInfo {
-    ArtifactInfo {
+fn parcel() -> ParcelInfo {
+    ParcelInfo {
         id: "1".into(),
         name: "target/release/app".into(),
         size: 3,
@@ -141,9 +141,9 @@ fn chunk() -> LogChunk {
 }
 
 #[test]
-fn job_request_and_status() {
-    golden("job_request", &request());
-    golden("job_status", &status());
+fn passenger_request_and_status() {
+    golden("passenger_request", &request());
+    golden("passenger_status", &status());
 }
 
 #[test]
@@ -151,10 +151,10 @@ fn api_bodies() {
     golden(
         "submit_response",
         &SubmitResponse {
-            job_id: job_id(),
-            attempt_id: attempt_id(),
-            state: JobState::Queued,
-            snapshot: None,
+            ticket_id: ticket_id(),
+            trip_id: trip_id(),
+            state: PassengerState::Queued,
+            luggage: None,
             deduplicated: false,
             hint: None,
         },
@@ -162,16 +162,16 @@ fn api_bodies() {
     golden(
         "list_page",
         &ListPage {
-            jobs: vec![status()],
-            next_cursor: Some(job_id()),
+            passengers: vec![status()],
+            next_cursor: Some(ticket_id()),
             observed_at_ms: 4000,
-            workers: Vec::new(),
+            buses: Vec::new(),
         },
     );
     golden(
         "wait_response",
         &WaitResponse {
-            job: status(),
+            passenger: status(),
             terminal: true,
         },
     );
@@ -187,18 +187,18 @@ fn api_bodies() {
     golden(
         "retry_response",
         &RetryResponse {
-            job_id: job_id(),
-            attempt_id: attempt_id(),
-            attempt_number: 2,
-            previous_attempt_id: attempt_id(),
+            ticket_id: ticket_id(),
+            trip_id: trip_id(),
+            trip_number: 2,
+            previous_trip_id: trip_id(),
             previous_outcome_unknown: true,
         },
     );
     golden(
-        "workers_response",
-        &WorkersResponse {
-            workers: vec![WorkerInfo {
-                id: "node-1".into(),
+        "buses_response",
+        &BusesResponse {
+            buses: vec![BusInfo {
+                id: "bus-1".into(),
                 hostname: "dev-01".into(),
                 platform: Platform::default(),
                 eligible: true,
@@ -227,7 +227,7 @@ fn api_bodies() {
             observed_at_ms: 4000,
             backend_healthy: false,
             backend_error: Some("manager unreachable".into()),
-            ..WorkersResponse::default()
+            ..BusesResponse::default()
         },
     );
     let mut error = DepotError::new(ErrorCode::ManagerUnavailable, "manager unreachable");
@@ -236,21 +236,21 @@ fn api_bodies() {
 }
 
 #[test]
-fn runner_protocol_and_snapshot() {
+fn runner_protocol_and_luggage() {
     golden(
         "runner_manifest",
         &PassengerManifest {
-            job_id: job_id(),
-            attempt_id: attempt_id(),
+            ticket_id: ticket_id(),
+            trip_id: trip_id(),
             argv: request().argv,
             cwd: ".".into(),
             env: request().env,
-            snapshot: request().snapshot,
-            extra_snapshots: Default::default(),
+            luggage: request().luggage,
+            extra_luggage: Default::default(),
             execution_timeout_seconds: 1800,
-            artifacts: request().artifacts,
+            parcels: request().parcels,
             max_log_bytes: 32 << 20,
-            max_artifact_bytes: 1 << 30,
+            max_parcel_bytes: 1 << 30,
             report_retry_seconds: 1800,
             max_memory_stall_seconds: None,
         },
@@ -260,8 +260,8 @@ fn runner_protocol_and_snapshot() {
     golden(
         "final_report",
         &FinalReport {
-            job_id: job_id(),
-            attempt_id: attempt_id(),
+            ticket_id: ticket_id(),
+            trip_id: trip_id(),
             termination: Termination::Exited,
             command_exit_code: Some(0),
             signal: None,
@@ -269,8 +269,8 @@ fn runner_protocol_and_snapshot() {
             finished_at_ms: 3000,
             last_log_seq: 1,
             logs_truncated: false,
-            artifacts: vec![artifact()],
-            missing_artifacts: Vec::new(),
+            parcels: vec![parcel()],
+            missing_parcels: Vec::new(),
             oom_killed: false,
             peak_memory_bytes: None,
             peak_anon_bytes: None,
@@ -301,13 +301,13 @@ fn runner_protocol_and_snapshot() {
     ]);
     assert_eq!(manifest.entries[0].path, "link", "sorted by path");
     assert_eq!(manifest.total_bytes(), 12);
-    golden("snapshot_manifest", &manifest);
+    golden("luggage_manifest", &manifest);
 }
 
 #[test]
 fn every_state_and_error_code_keeps_its_name() {
-    golden("job_states", &JobState::ALL.to_vec());
-    for state in JobState::ALL {
+    golden("passenger_states", &PassengerState::ALL.to_vec());
+    for state in PassengerState::ALL {
         assert_eq!(serde_json::to_value(state).unwrap(), state.as_str());
     }
     assert_eq!(

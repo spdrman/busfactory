@@ -24,11 +24,11 @@ fn a_reload_applies_the_new_limits_without_a_restart() {
     let (_dir, path, coordinator) = rig("[limits]\nretention_days = 3\n");
     assert_eq!(coordinator.config().limits.retention_days, 3);
     let state = coordinator.config().server.state_dir.clone();
-    std::fs::write(&path, format!("[server]\nstate_dir = {state:?}\n[limits]\nretention_days = 9\n[pool]\nexpected_workers = [\"MARS\"]\n")).unwrap();
+    std::fs::write(&path, format!("[server]\nstate_dir = {state:?}\n[limits]\nretention_days = 9\n[fleet]\nexpected_buses = [\"MARS\"]\n")).unwrap();
     let reloaded = coordinator.reload("coordinator").unwrap();
     assert_eq!(coordinator.config().limits.retention_days, 9);
-    assert_eq!(coordinator.config().pool.expected_workers, ["MARS"]);
-    assert_eq!(reloaded.changed, ["limits.retention_days", "pool.expected_workers"]);
+    assert_eq!(coordinator.config().fleet.expected_buses, ["MARS"]);
+    assert_eq!(reloaded.changed, ["limits.retention_days", "fleet.expected_buses"]);
 }
 
 #[test]
@@ -112,14 +112,14 @@ async fn a_role_set_while_the_config_reloads_is_never_lost_from_the_running_conf
         })
     };
     let operator = Principal { name: "rom".into(), operator: true };
-    let names: Vec<String> = (0..150).map(|i| format!("node-{i}")).collect();
+    let names: Vec<String> = (0..150).map(|i| format!("bus-{i}")).collect();
     for name in &names {
         coordinator.set_role(&operator, name, &RoleChange { role: Role::Control, why: "race".into() }).await.unwrap();
     }
     reloading.store(false, std::sync::atomic::Ordering::Relaxed);
     reloader.join().unwrap();
     let config = coordinator.config();
-    let held: Vec<String> = config.node_roles().map(|(name, _)| name).collect();
+    let held: Vec<String> = config.bus_roles().map(|(name, _)| name).collect();
     let lost: Vec<&String> = names.iter().filter(|n| !held.contains(n)).collect();
     assert!(lost.is_empty(), "{} roles lost, first {:?}", lost.len(), lost.first());
 }

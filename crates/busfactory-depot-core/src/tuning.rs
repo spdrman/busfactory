@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AttemptTimes {
+pub struct TripTimes {
     pub profile: String,
     pub queue_wait_s: f64,
     pub to_running_s: Option<f64>,
@@ -36,7 +36,7 @@ pub struct Recommendation {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tuning {
-    pub attempts: usize,
+    pub trips: usize,
     pub queue_wait: Option<Spread>,
     pub to_running: Option<Spread>,
     pub report_latency: Option<Spread>,
@@ -110,10 +110,9 @@ fn judge_knob(
     });
 }
 
-pub fn tune(attempts: &[AttemptTimes], outages_s: &[f64], knobs: &Knobs) -> Tuning {
-    let column = |f: fn(&AttemptTimes) -> Option<f64>| -> Vec<f64> {
-        attempts.iter().filter_map(f).collect()
-    };
+pub fn tune(trips: &[TripTimes], outages_s: &[f64], knobs: &Knobs) -> Tuning {
+    let column =
+        |f: fn(&TripTimes) -> Option<f64>| -> Vec<f64> { trips.iter().filter_map(f).collect() };
     let mut out = Tuning {
         queue_wait: spread(&column(|a| Some(a.queue_wait_s))),
         to_running: spread(&column(|a| a.to_running_s)),
@@ -121,7 +120,7 @@ pub fn tune(attempts: &[AttemptTimes], outages_s: &[f64], knobs: &Knobs) -> Tuni
         recommendations: Vec::new(),
         warnings: Vec::new(),
         effects: Vec::new(),
-        attempts: attempts.len(),
+        trips: trips.len(),
     };
 
     let longest = outages_s.iter().copied().fold(0.0, f64::max);
@@ -143,13 +142,13 @@ pub fn tune(attempts: &[AttemptTimes], outages_s: &[f64], knobs: &Knobs) -> Tuni
             knobs.start_timeout_s,
             start,
             format!("p99 time to running {p:.0} s, with half as much again"),
-            (&to_running, "attempts"),
+            (&to_running, "trips"),
             &mut out,
         );
     }
 
     for (profile, current) in &knobs.execution_timeouts_s {
-        let runs: Vec<f64> = attempts
+        let runs: Vec<f64> = trips
             .iter()
             .filter(|a| &a.profile == profile)
             .filter_map(|a| a.run_s)
@@ -161,7 +160,7 @@ pub fn tune(attempts: &[AttemptTimes], outages_s: &[f64], knobs: &Knobs) -> Tuni
                 *current,
                 needed,
                 format!("p99 run time {p:.0} s, with a quarter more"),
-                (&runs, "attempts"),
+                (&runs, "trips"),
                 &mut out,
             );
         }

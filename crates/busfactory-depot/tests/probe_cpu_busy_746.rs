@@ -37,8 +37,8 @@ async fn a_one_shot_probe_takes_two_stat_readings_and_reports_the_busy_share() {
     mover.join().unwrap();
     rig.tick().await;
     assert_eq!(code, 0);
-    let workers = rig.coordinator.workers().await.workers;
-    assert_eq!(workers[0].load.and_then(|l| l.cpu_busy_pct), Some(25));
+    let buses = rig.coordinator.buses().await.buses;
+    assert_eq!(buses[0].load.and_then(|l| l.cpu_busy_pct), Some(25));
 }
 
 #[tokio::test]
@@ -48,19 +48,19 @@ async fn a_one_shot_probe_whose_counters_do_not_move_reports_no_figure() {
     let proc = proc_dir(Some(BEFORE));
     probe(&rig.client(), "w1", proc.path(), 10, true, None).await.unwrap();
     rig.tick().await;
-    let workers = rig.coordinator.workers().await.workers;
-    let load = workers[0].load.expect("the report still arrives");
+    let buses = rig.coordinator.buses().await.buses;
+    let load = buses[0].load.expect("the report still arrives");
     assert_eq!(load.cpu_busy_pct, None);
     assert_eq!(load.load1_x100, 700);
 }
 
 #[tokio::test]
-async fn a_node_without_a_stat_file_still_reports_pressure_and_load() {
+async fn a_bus_without_a_stat_file_still_reports_pressure_and_load() {
     let rig = rig().await;
     rig.tick().await;
     let proc = proc_dir(None);
     probe(&rig.client(), "w1", proc.path(), 10, true, None).await.unwrap();
     rig.tick().await;
-    let load = rig.coordinator.workers().await.workers[0].load.expect("reported");
+    let load = rig.coordinator.buses().await.buses[0].load.expect("reported");
     assert_eq!(load.cpu_busy_pct, None);
 }

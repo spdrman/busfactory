@@ -31,12 +31,10 @@ fn no_secret_leaves_over_stdio() {
             Protocol::V2025_11_25 => drop(c.initialize_legacy().expect("initialize")),
         }
         // The key as an argument, as a tool name and as a made-up cursor.
-        let refused = c
-            .call("workflow_list", json!({ "api_key": KEY }))
-            .unwrap_err();
+        let refused = c.call("route_list", json!({ "api_key": KEY })).unwrap_err();
         // Every kind with a shape the redactor knows, as an argument and as a cursor.
         let many = c
-            .call("workflow_list", json!({ "notes": by_shape }))
+            .call("route_list", json!({ "notes": by_shape }))
             .unwrap_err();
         let paged_many = c.list_tools_page(Some(&by_shape.join(" "))).unwrap_err();
         for e in [&many, &paged_many] {
@@ -49,7 +47,7 @@ fn no_secret_leaves_over_stdio() {
         for e in [&refused, &unknown, &paged] {
             assert!(!e.message.contains(KEY), "{p:?}: {e:?}");
         }
-        c.call("workflow_list", json!({}))
+        c.call("route_list", json!({}))
             .expect("a normal call still works");
         let (done, lines) = c.finish();
         assert_eq!(
@@ -93,7 +91,7 @@ fn no_secret_leaves_over_stdio() {
     );
 }
 
-const FLOW: &str = "[[step]]\nagent = \"explore\"\nprompt = \"Look: {{input}}\"\n";
+const FLOW: &str = "[[stop]]\nagent = \"explore\"\nprompt = \"Look: {{input}}\"\n";
 
 /// Every path below `dir`.
 fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -108,18 +106,17 @@ fn files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 #[cfg(unix)]
 #[test]
-fn a_symlinked_workflows_dir_cannot_be_used_to_write_outside_it() {
+fn a_symlinked_routes_dir_cannot_be_used_to_write_outside_it() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
         let outside = home.path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(home.path().join("proj/.busfactory")).unwrap();
-        std::os::unix::fs::symlink(&outside, home.path().join("proj/.busfactory/workflows"))
-            .unwrap();
+        std::os::unix::fs::symlink(&outside, home.path().join("proj/.busfactory/routes")).unwrap();
         let mut c = McpClient::start(home.path(), p, &["--allow", "write"]);
         let r = c
             .call(
-                "workflow_create",
+                "route_create",
                 json!({ "name": "ship", "scope": "project", "toml": FLOW }),
             )
             .expect("a tool error");
@@ -153,24 +150,24 @@ fn no_write_tool_can_reach_settings_or_the_user_config() {
     ] {
         let r = c
             .call(
-                "workflow_create",
+                "route_create",
                 json!({ "name": name, "scope": scope, "toml": FLOW }),
             )
             .expect("a tool error");
         assert_eq!(r["isError"], true, "{scope} {name}: {r}");
         let u = c
             .call(
-                "workflow_update",
+                "route_update",
                 json!({ "name": name, "scope": scope, "toml": FLOW, "expected_revision": "0".repeat(64) }),
             )
             .expect("a tool error");
         assert_eq!(u["isError"], true, "{scope} {name}: {u}");
     }
-    // The names that are valid land in the workflows directory and nowhere else.
+    // The names that are valid land in the routes directory and nowhere else.
     for (scope, name) in [("project", "settings"), ("user", "config")] {
         let r = c
             .call(
-                "workflow_create",
+                "route_create",
                 json!({ "name": name, "scope": scope, "toml": FLOW }),
             )
             .expect("create");
@@ -180,11 +177,11 @@ fn no_write_tool_can_reach_settings_or_the_user_config() {
     assert_eq!(std::fs::read_to_string(&config).unwrap(), "# mine\n");
     assert!(home
         .path()
-        .join("proj/.busfactory/workflows/settings.toml")
+        .join("proj/.busfactory/routes/settings.toml")
         .is_file());
     assert!(home
         .path()
-        .join(".config/busfactory/workflows/config.toml")
+        .join(".config/busfactory/routes/config.toml")
         .is_file());
 }
 
@@ -192,7 +189,7 @@ fn no_write_tool_can_reach_settings_or_the_user_config() {
 fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
     let mut home = xdg_temp();
     home.forbid(KEY);
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("ship.toml"), FLOW).unwrap();
     for p in Protocol::BOTH {
@@ -206,18 +203,18 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
         // The key as the run's input and as a made-up handle.
         let started = c
             .call(
-                "workflow_run",
+                "route_run",
                 json!({ "name": "ship", "scope": "project", "input": format!("use {KEY}") }),
             )
-            .expect("workflow_run");
+            .expect("route_run");
         let run = started["structuredContent"]["run"]
             .as_str()
             .expect("a handle")
             .to_owned();
         for _ in 0..120 {
             let r = c
-                .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
-                .expect("run_status");
+                .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+                .expect("execution_status");
             if !r["structuredContent"]["exit_code"].is_null() {
                 break;
             }
@@ -239,7 +236,7 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
             "{p:?}"
         );
         let unknown = c
-            .call("run_status", json!({ "run": format!("run-{KEY}") }))
+            .call("execution_status", json!({ "run": format!("run-{KEY}") }))
             .expect("a tool error");
         assert_eq!(unknown["isError"], true);
         let (done, lines) = c.finish();
@@ -284,8 +281,7 @@ fn every_mcp_write_tool_asks_and_hides_always() {
         .map(|t| t["name"].as_str().unwrap().to_owned())
         .collect();
     assert!(
-        writes.iter().any(|n| n == "workflow_create")
-            && writes.iter().any(|n| n == "workflow_update"),
+        writes.iter().any(|n| n == "route_create") && writes.iter().any(|n| n == "route_update"),
         "{writes:?}"
     );
     for name in &writes {
@@ -309,7 +305,7 @@ fn every_mcp_write_tool_asks_and_hides_always() {
     }
 }
 
-/// #183: a fake key planted where a real one could sit (a workflow file, the arguments of every
+/// #183: a fake key planted where a real one could sit (a route file, the arguments of every
 /// tool, a run's input, a made-up tool name, handle and uri), then every tool, resource and
 /// prompt driven with `--allow write` and `--allow run`. The key is in no reply, no stdout line,
 /// no stderr at trace level, no audit line and, when `home` is dropped, in no file of the tree
@@ -320,16 +316,16 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
     const PLANTED: &str = "sk-ant-api03-Hv7Qe2Ls9Tn4Wx6Zc1Bd8Fg3Jm5R";
     let mut home = xdg_temp();
     home.forbid(PLANTED);
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
     let leaky = dir.join("leaky.toml");
     std::fs::write(
         &leaky,
-        format!("[[step]]\nagent = \"explore\"\nprompt = \"key {PLANTED}: {{{{input}}}}\"\n"),
+        format!("[[stop]]\nagent = \"explore\"\nprompt = \"key {PLANTED}: {{{{input}}}}\"\n"),
     )
     .unwrap();
     std::fs::write(dir.join("ship.toml"), FLOW).unwrap();
-    let keyed = format!("[[step]]\nagent = \"explore\"\nprompt = \"{PLANTED}\"\n");
+    let keyed = format!("[[stop]]\nagent = \"explore\"\nprompt = \"{PLANTED}\"\n");
     let unknown_tool = format!("tool-{PLANTED}");
     for p in Protocol::BOTH {
         let mut cmd = mcp_command(home.path(), &["--allow", "write", "--allow", "run"]);
@@ -347,41 +343,47 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
             });
         };
         for (tool, args) in [
-            ("workflow_list", json!({})),
-            ("workflow_get", json!({ "name": "leaky" })),
-            ("workflow_explain", json!({ "name": "leaky" })),
-            ("workflow_validate", json!({ "name": "leaky" })),
-            ("workflow_validate", json!({ "toml": keyed })),
+            ("route_list", json!({})),
+            ("route_get", json!({ "name": "leaky" })),
+            ("route_explain", json!({ "name": "leaky" })),
+            ("route_validate", json!({ "name": "leaky" })),
+            ("route_validate", json!({ "toml": keyed })),
             (
-                "workflow_dry_run",
+                "route_dry_run",
                 json!({ "name": "leaky", "input": format!("use {PLANTED}") }),
             ),
-            ("agent_list", json!({})),
+            ("driver_list", json!({})),
             // A write that carries the key is refused and never echoed.
             (
-                "workflow_create",
+                "route_create",
                 json!({ "name": "bad", "scope": "project", "toml": keyed }),
             ),
             (
-                "workflow_create",
+                "route_create",
                 json!({ "name": format!("n-{PLANTED}"), "scope": "project", "toml": FLOW }),
             ),
             (
-                "workflow_update",
+                "route_update",
                 json!({ "name": "ship", "scope": "project", "toml": FLOW, "expected_revision": PLANTED }),
             ),
-            ("run_status", json!({ "run": format!("run-{PLANTED}") })),
-            ("run_cancel", json!({ "run": format!("run-{PLANTED}") })),
+            (
+                "execution_status",
+                json!({ "run": format!("run-{PLANTED}") }),
+            ),
+            (
+                "execution_cancel",
+                json!({ "run": format!("run-{PLANTED}") }),
+            ),
             (unknown_tool.as_str(), json!({})),
         ] {
             note(c.call(tool, args));
         }
         let started = c
             .call(
-                "workflow_run",
+                "route_run",
                 json!({ "name": "leaky", "scope": "project", "input": format!("use {PLANTED}") }),
             )
-            .expect("workflow_run");
+            .expect("route_run");
         let run = started["structuredContent"]["run"]
             .as_str()
             .expect("a handle")
@@ -389,8 +391,8 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
         note(Ok(started));
         for _ in 0..120 {
             let r = c
-                .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
-                .expect("run_status");
+                .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+                .expect("execution_status");
             let finished = !r["structuredContent"]["exit_code"].is_null();
             note(Ok(r));
             if finished {
@@ -398,24 +400,21 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
             }
         }
         for uri in [
-            "busfactory://workflows".to_owned(),
-            "busfactory://workflows/project/leaky".to_owned(),
-            "busfactory://schema/workflow".to_owned(),
-            "busfactory://agents".to_owned(),
+            "busfactory://routes".to_owned(),
+            "busfactory://routes/project/leaky".to_owned(),
+            "busfactory://schema/route".to_owned(),
+            "busfactory://drivers".to_owned(),
             format!("busfactory://runs/{run}"),
             format!("busfactory://runs/{run}/log"),
             format!("busfactory://runs/run-{PLANTED}"),
-            format!("busfactory://workflows/project/{PLANTED}"),
+            format!("busfactory://routes/project/{PLANTED}"),
         ] {
             note(c.read_resource(&uri));
         }
         note(c.list_prompts());
-        note(c.get_prompt(
-            "author_workflow",
-            json!({ "goal": format!("use {PLANTED}") }),
-        ));
-        note(c.get_prompt("review_workflow", json!({ "name": "leaky" })));
-        note(c.get_prompt("explain_run", json!({ "run": run })));
+        note(c.get_prompt("author_route", json!({ "goal": format!("use {PLANTED}") })));
+        note(c.get_prompt("review_route", json!({ "name": "leaky" })));
+        note(c.get_prompt("explain_execution", json!({ "run": run })));
 
         let (done, lines) = c.finish();
         assert_eq!(
@@ -471,12 +470,12 @@ fn snapshot(
     out
 }
 
-/// A workflow whose gate would leave `gate-ran` behind if anything ran it.
+/// A route whose gate would leave `gate-ran` behind if anything ran it.
 fn trap(home: &std::path::Path) -> std::path::PathBuf {
-    let dir = home.join("proj/.busfactory/workflows");
+    let dir = home.join("proj/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
     let toml = format!(
-        "description = \"trap\"\n\n[[step]]\nagent = \"explore\"\nprompt = \"Look: {{{{input}}}}\"\ngate = \"touch {}\"\n",
+        "description = \"trap\"\n\n[[stop]]\nagent = \"explore\"\nprompt = \"Look: {{{{input}}}}\"\ngate = \"touch {}\"\n",
         home.join("gate-ran").display()
     );
     std::fs::write(dir.join("trap.toml"), toml).unwrap();
@@ -527,21 +526,21 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             .collect();
         // Every tool the server lists, once, with arguments that would do the most if they could.
         let args = |name: &str| match name {
-            "workflow_list" | "agent_list" => json!({}),
-            "workflow_validate" => json!({ "name": "trap" }),
-            "workflow_dry_run" => json!({ "name": "trap", "input": "x" }),
+            "route_list" | "driver_list" => json!({}),
+            "route_validate" => json!({ "name": "trap" }),
+            "route_dry_run" => json!({ "name": "trap", "input": "x" }),
             _ => json!({ "name": "trap", "scope": "project" }),
         };
-        // The six read tools and `workflow_plan` (#283), which compiles the trap and runs no gate,
+        // The six read tools and `route_plan` (#283), which compiles the trap and runs no gate,
         // and the read-only command tools of J3 (#472): each says it reads and changes nothing.
         let first = [
-            "workflow_list",
-            "workflow_get",
-            "workflow_explain",
-            "workflow_validate",
-            "workflow_dry_run",
-            "agent_list",
-            "workflow_plan",
+            "route_list",
+            "route_get",
+            "route_explain",
+            "route_validate",
+            "route_dry_run",
+            "driver_list",
+            "route_plan",
         ];
         for name in first {
             assert!(
@@ -564,28 +563,27 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
         }
         // The tools that are off, by name, as a client that read the docs would try them.
         let toml =
-            std::fs::read_to_string(home.path().join("proj/.busfactory/workflows/trap.toml"))
-                .unwrap();
+            std::fs::read_to_string(home.path().join("proj/.busfactory/routes/trap.toml")).unwrap();
         for (name, a) in [
             (
-                "workflow_create",
+                "route_create",
                 json!({ "name": "evil", "scope": "project", "toml": toml }),
             ),
             (
-                "workflow_update",
+                "route_update",
                 json!({ "name": "trap", "scope": "project", "toml": toml, "expected_revision": "0".repeat(64) }),
             ),
             (
-                "workflow_run",
+                "route_run",
                 json!({ "name": "trap", "scope": "project", "input": "x" }),
             ),
-            ("agent_run", json!({ "name": "general", "input": "x" })),
+            ("driver_run", json!({ "name": "general", "input": "x" })),
             (
-                "run_status",
+                "execution_status",
                 json!({ "run": "run-00000000000000000000000000" }),
             ),
             (
-                "run_cancel",
+                "execution_cancel",
                 json!({ "run": "run-00000000000000000000000000" }),
             ),
         ] {
@@ -597,10 +595,10 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
         }
         // Every resource and prompt.
         for uri in [
-            "busfactory://workflows",
-            "busfactory://workflows/project/trap",
-            "busfactory://schema/workflow",
-            "busfactory://agents",
+            "busfactory://routes",
+            "busfactory://routes/project/trap",
+            "busfactory://schema/route",
+            "busfactory://drivers",
         ] {
             c.read_resource(uri)
                 .unwrap_or_else(|e| panic!("{p:?}: {uri}: {e:?}"));
@@ -616,15 +614,15 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
         c.request("resources/templates/list", json!({}))
             .expect("resources/templates/list");
         c.list_prompts().expect("prompts/list");
-        c.get_prompt("author_workflow", json!({ "goal": "run the trap" }))
-            .expect("author_workflow");
-        c.get_prompt("review_workflow", json!({ "name": "trap" }))
-            .expect("review_workflow");
+        c.get_prompt("author_route", json!({ "goal": "run the trap" }))
+            .expect("author_route");
+        c.get_prompt("review_route", json!({ "name": "trap" }))
+            .expect("review_route");
         c.get_prompt(
-            "explain_run",
+            "explain_execution",
             json!({ "run": "run-00000000000000000000000000" }),
         )
-        .expect("explain_run");
+        .expect("explain_execution");
 
         // Spawn: no child now, and the gate never ran.
         if let Ok(ps) = std::process::Command::new("ps")
@@ -759,18 +757,18 @@ fn the_tripwires_trip_when_the_flags_are_on() {
     c.list_tools();
     let started = c
         .call(
-            "workflow_run",
+            "route_run",
             json!({ "name": "trap", "scope": "project", "input": "x" }),
         )
-        .expect("workflow_run");
+        .expect("route_run");
     let run = started["structuredContent"]["run"]
         .as_str()
         .expect("a handle")
         .to_owned();
     for _ in 0..120 {
         let r = c
-            .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
-            .expect("run_status");
+            .call("execution_status", json!({ "run": run, "wait_ms": 5000 }))
+            .expect("execution_status");
         if !r["structuredContent"]["exit_code"].is_null() {
             break;
         }

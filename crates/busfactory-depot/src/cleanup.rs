@@ -34,7 +34,7 @@ pub struct Resource {
 pub struct Policy {
     pub approved: Vec<String>,
     pub keep_last: usize,
-    pub pool_repos: Vec<String>,
+    pub fleet_repos: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -58,7 +58,7 @@ pub struct Freed {
 }
 
 #[async_trait]
-pub trait NodeDocker: Send + Sync {
+pub trait BusDocker: Send + Sync {
     async fn images(&self) -> Result<Vec<ImageInfo>, String>;
     async fn remove_image(&self, id: &str) -> Result<(), String>;
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String>;
@@ -73,7 +73,7 @@ pub trait NodeDocker: Send + Sync {
     }
 }
 
-pub fn pool_repos<'a>(references: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+pub fn fleet_repos<'a>(references: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     references
         .into_iter()
         .filter(|reference| reference.split_once('/').is_some_and(|(host, _)| host.contains(['.', ':']) || host == "localhost"))
@@ -89,12 +89,12 @@ pub fn repo_of(reference: &str) -> &str {
     }
 }
 
-fn in_pool(image: &ImageInfo, policy: &Policy) -> bool {
+fn in_fleet(image: &ImageInfo, policy: &Policy) -> bool {
     image
         .tags
         .iter()
         .chain(&image.digests)
-        .any(|reference| policy.pool_repos.iter().any(|repo| repo_of(reference) == repo))
+        .any(|reference| policy.fleet_repos.iter().any(|repo| repo_of(reference) == repo))
 }
 
 fn keeps(image: &ImageInfo, policy: &Policy) -> bool {
@@ -102,17 +102,17 @@ fn keeps(image: &ImageInfo, policy: &Policy) -> bool {
 }
 
 fn removable_images(images: &[ImageInfo], keep_last: usize, policy: &Policy) -> Vec<ImageInfo> {
-    let mut candidates: Vec<&ImageInfo> = images.iter().filter(|i| in_pool(i, policy) && !keeps(i, policy)).collect();
+    let mut candidates: Vec<&ImageInfo> = images.iter().filter(|i| in_fleet(i, policy) && !keeps(i, policy)).collect();
     candidates.sort_by_key(|i| std::cmp::Reverse(i.last_used.unwrap_or(i.created)));
     candidates.into_iter().skip(keep_last).rev().cloned().collect()
 }
 
-async fn drop_images(node: &dyn NodeDocker, doomed: &[ImageInfo], enough: u64, report: &mut SweepReport) {
+async fn drop_images(bus: &dyn BusDocker, doomed: &[ImageInfo], enough: u64, report: &mut SweepReport) {
     for image in doomed {
         if report.freed >= enough {
             break;
         }
-        match node.remove_image(&image.id).await {
+        match bus.remove_image(&image.id).await {
             Ok(()) => {
                 report.freed += image.size;
                 report.removed.push(Removed { kind: "image", what: image.tags.first().cloned().unwrap_or_else(|| image.id.clone()), bytes: image.size });
@@ -123,43 +123,43 @@ async fn drop_images(node: &dyn NodeDocker, doomed: &[ImageInfo], enough: u64, r
 }
 
 pub struct Janitor {
-    pub nodes: std::collections::BTreeMap<String, std::sync::Arc<dyn NodeDocker>>,
+    pub buses: std::collections::BTreeMap<String, std::sync::Arc<dyn BusDocker>>,
     pub policy: Policy,
 }
 
-pub async fn trim_images(node: &dyn NodeDocker, policy: &Policy) -> Result<SweepReport, String> {
+pub async fn trim_images(bus: &dyn BusDocker, policy: &Policy) -> Result<SweepReport, String> {
     let mut report = SweepReport::default();
-    let doomed = removable_images(&node.images().await?, policy.keep_last, policy);
-    drop_images(node, &doomed, u64::MAX, &mut report).await;
+    let doomed = removable_images(&bus.images().await?, policy.keep_last, policy);
+    drop_images(bus, &doomed, u64::MAX, &mut report).await;
     Ok(report)
 }
 
-pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64, live: &HashSet<String>) -> Result<SweepReport, String> {
+pub async fn sweep(bus: &dyn BusDocker, policy: &Policy, shortfall: u64, live: &HashSet<String>) -> Result<SweepReport, String> {
     let mut report = SweepReport::default();
     if shortfall == 0 {
         return Ok(report);
     }
-    let doomed = removable_images(&node.images().await?, 0, policy);
-    drop_images(node, &doomed, shortfall, &mut report).await;
-    drop_stopped(node, live, shortfall, &mut report).await?;
+    let doomed = removable_images(&bus.images().await?, 0, policy);
+    drop_images(bus, &doomed, shortfall, &mut report).await;
+    drop_stopped(bus, live, shortfall, &mut report).await?;
     Ok(report)
 }
 
-pub async fn reap_stopped(node: &dyn NodeDocker, live: &HashSet<String>) -> Result<SweepReport, String> {
+pub async fn reap_stopped(bus: &dyn BusDocker, live: &HashSet<String>) -> Result<SweepReport, String> {
     let mut report = SweepReport::default();
-    drop_stopped(node, live, u64::MAX, &mut report).await?;
+    drop_stopped(bus, live, u64::MAX, &mut report).await?;
     Ok(report)
 }
 
-async fn drop_stopped(node: &dyn NodeDocker, live: &HashSet<String>, enough: u64, report: &mut SweepReport) -> Result<(), String> {
-    for container in node.stopped_containers().await? {
+async fn drop_stopped(bus: &dyn BusDocker, live: &HashSet<String>, enough: u64, report: &mut SweepReport) -> Result<(), String> {
+    for container in bus.stopped_containers().await? {
         if report.freed >= enough {
             break;
         }
         if container.service.as_ref().is_some_and(|service| live.contains(service)) {
             continue;
         }
-        match node.remove_container(&container.id).await {
+        match bus.remove_container(&container.id).await {
             Ok(()) => {
                 report.freed += container.bytes;
                 report.removed.push(Removed { kind: "container", what: container.name.clone(), bytes: container.bytes });
@@ -170,15 +170,15 @@ async fn drop_stopped(node: &dyn NodeDocker, live: &HashSet<String>, enough: u64
     Ok(())
 }
 
-pub async fn after_task(node: &dyn NodeDocker, service: &str) -> Result<Freed, String> {
+pub async fn after_task(bus: &dyn BusDocker, service: &str) -> Result<Freed, String> {
     let mut freed = Freed::default();
-    for left in node.leftovers(service).await? {
-        if left.volume { node.remove_volume(&left.id).await } else { node.remove_container(&left.id).await }
+    for left in bus.leftovers(service).await? {
+        if left.volume { bus.remove_volume(&left.id).await } else { bus.remove_container(&left.id).await }
             .map_err(|why| format!("{}: {why}", left.name))?;
         freed.bytes += left.bytes;
         freed.removed.push(left.id);
     }
-    let still = node.leftovers(service).await?;
+    let still = bus.leftovers(service).await?;
     if still.is_empty() {
         Ok(freed)
     } else {
@@ -186,10 +186,10 @@ pub async fn after_task(node: &dyn NodeDocker, service: &str) -> Result<Freed, S
     }
 }
 
-pub fn ceiling_entries(attempts: &[(u64, u64)], snapshots: &[(u64, u64)], now_ms: u64) -> Vec<(u64, u64)> {
-    attempts
+pub fn ceiling_entries(trips: &[(u64, u64)], luggage: &[(u64, u64)], now_ms: u64) -> Vec<(u64, u64)> {
+    trips
         .iter()
-        .chain(snapshots)
+        .chain(luggage)
         .map(|(at_ms, bytes)| (now_ms.saturating_sub(*at_ms) / 86_400_000, *bytes))
         .collect()
 }

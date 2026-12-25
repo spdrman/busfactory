@@ -273,7 +273,7 @@
         "max_duration_secs": 600,
         "max_cost_usd": 5
       },
-      "agent": "reviewer"
+      "driver": "reviewer"
     }
   ]
 }

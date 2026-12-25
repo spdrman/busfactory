@@ -1,0 +1,18 @@
+# expect: connection 1: the first stop is where the route starts; only a loop (max_iterations) may go back to it
+[[stop]]
+id = "a"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q"
+
+[[connection]]
+from = "b"
+to = "a"
+
+[[connection]]
+from = "a"
+to = "b"

@@ -1,25 +1,25 @@
 //! H1.5: the roster suffix is made from counts and nothing else, and is off unless a caller asks.
 
-use busfactory_core::agent::discover::discover;
-use busfactory_core::agent::roster::{self, RECENT_RUNS};
+use busfactory_core::driver::discover::discover;
+use busfactory_core::driver::roster::{self, RECENT_SHIFTS};
 use busfactory_testkit::xdg_temp;
 
 fn defs() -> (
     busfactory_testkit::Xdg,
-    Vec<busfactory_core::agent::AgentDef>,
+    Vec<busfactory_core::driver::DriverDef>,
 ) {
     let dir = xdg_temp();
-    let agents = dir.path().join(".busfactory/agents");
-    std::fs::create_dir_all(&agents).unwrap();
+    let drivers = dir.path().join(".busfactory/drivers");
+    std::fs::create_dir_all(&drivers).unwrap();
     for n in ["scribe", "newcomer"] {
         std::fs::write(
-            agents.join(format!("{n}.md")),
-            format!("---\nname: {n}\ndescription: Writes notes.\nrole: worker\n---\nWrite.\n"),
+            drivers.join(format!("{n}.md")),
+            format!("---\nname: {n}\ndescription: Writes notes.\nrole: driver\n---\nWrite.\n"),
         )
         .unwrap();
     }
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    let defs = found.agents.values().cloned().collect();
+    let defs = found.drivers.values().cloned().collect();
     (dir, defs)
 }
 
@@ -39,17 +39,17 @@ fn the_suffix_is_counts_only_and_bounded() {
         _ => None,
     });
     assert!(
-        text.contains("- scribe: Writes notes. (last 18 runs: 15 completed)\n"),
+        text.contains("- scribe: Writes notes. (last 18 shifts: 15 completed)\n"),
         "{text}"
     );
     assert!(
         text.contains("- newcomer: Writes notes.\n"),
-        "no runs yet, no suffix: {text}"
+        "no shifts yet, no suffix: {text}"
     );
 
     // A table that disagrees with itself still gives a line inside the bound.
     let wild = roster::text_with(defs.iter(), |_| Some((u32::MAX, u32::MAX)));
-    let line = format!("(last {RECENT_RUNS} runs: {RECENT_RUNS} completed)");
+    let line = format!("(last {RECENT_SHIFTS} shifts: {RECENT_SHIFTS} completed)");
     assert!(wild.contains(&line), "{wild}");
     let none = roster::text_with(defs.iter(), |_| Some((0, 0)));
     assert!(!none.contains("last"), "{none}");

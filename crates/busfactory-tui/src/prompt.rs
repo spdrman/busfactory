@@ -53,7 +53,7 @@ impl Default for Prompt {
         Self {
             cwd: "~/app".into(),
             text: String::new(),
-            placeholder: "busfactory --model sonnet --advisor opus".into(),
+            placeholder: "busfactory --model sonnet --instructor opus".into(),
             cursor: 0,
             anchor: None,
             history: Vec::new(),
@@ -342,17 +342,17 @@ impl Prompt {
         (start, before[start..].iter().collect())
     }
 
-    /// Candidates for the word at the cursor: `@agent-` names, and slash commands for the first
-    /// word of the line. `workflows` are the shorthands that exist.
+    /// Candidates for the word at the cursor: `@driver-` names, and slash commands for the first
+    /// word of the line. `routes` are the shorthands that exist.
     pub fn candidates(&self, env: &Env) -> (usize, Vec<String>) {
         let (from, word) = self.word();
         if word.starts_with('@') {
-            let typed = word.trim_start_matches('@').trim_start_matches("agent-");
+            let typed = word.trim_start_matches('@').trim_start_matches("driver-");
             let items = env
-                .agents
+                .drivers
                 .iter()
                 .filter(|a| a.starts_with(typed))
-                .map(|a| format!("@agent-{a}"))
+                .map(|a| format!("@driver-{a}"))
                 .collect();
             return (from, items);
         }
@@ -559,36 +559,36 @@ mod tests {
     }
 
     #[test]
-    fn tab_completes_slash_commands_and_agent_names() {
-        let agents = vec!["search".to_owned(), "grep".to_owned(), "audit".to_owned()];
+    fn tab_completes_slash_commands_and_driver_names() {
+        let drivers = vec!["search".to_owned(), "grep".to_owned(), "audit".to_owned()];
         let mut p = Prompt::default().with_text("/comp");
-        p.tab(&Env::bare(&agents, &[]));
+        p.tab(&Env::bare(&drivers, &[]));
         assert_eq!(p.text, "/compact ", "one candidate is taken at once");
         let mut p = Prompt::default().with_text("/");
-        p.tab(&Env::bare(&agents, &[]));
+        p.tab(&Env::bare(&drivers, &[]));
         let popup = p.popup.clone().unwrap();
         assert_eq!(popup.items.len(), 25);
-        p.tab(&Env::bare(&agents, &[]));
+        p.tab(&Env::bare(&drivers, &[]));
         assert_eq!(p.popup.as_ref().unwrap().sel, 1);
         assert!(p.accept_popup());
-        assert_eq!(p.text, "/delegate ");
-        let mut p = Prompt::default().with_text("ask @agent-gr");
-        p.tab(&Env::bare(&agents, &[]));
-        assert_eq!(p.text, "ask @agent-grep ");
+        assert_eq!(p.text, "/assign ");
+        let mut p = Prompt::default().with_text("ask @driver-gr");
+        p.tab(&Env::bare(&drivers, &[]));
+        assert_eq!(p.text, "ask @driver-grep ");
         let mut p = Prompt::default().with_text("@");
-        p.tab(&Env::bare(&agents, &[]));
+        p.tab(&Env::bare(&drivers, &[]));
         assert_eq!(
             p.popup.as_ref().unwrap().items,
-            ["@agent-search", "@agent-grep", "@agent-audit"]
+            ["@driver-search", "@driver-grep", "@driver-audit"]
         );
         // A slash in the middle of a sentence is not a command.
         let mut p = Prompt::default().with_text("see /com");
-        p.tab(&Env::bare(&agents, &[]));
+        p.tab(&Env::bare(&drivers, &[]));
         assert!(p.popup.is_none() && p.text == "see /com");
     }
 
     #[test]
-    fn workflow_shorthands_complete_only_when_the_workflow_exists() {
+    fn route_shorthands_complete_only_when_the_route_exists() {
         let mut p = Prompt::default().with_text("/fi");
         p.tab(&Env::bare(&[], &[]));
         assert_eq!(p.text, "/fi");

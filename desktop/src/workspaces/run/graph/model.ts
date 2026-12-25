@@ -1,4 +1,4 @@
-// Which part of the graph is on screen. A run can hold hundreds of agents; the canvas holds at most
+// Which part of the graph is on screen. A run can hold hundreds of drivers; the canvas holds at most
 // `MAX_VISIBLE` of them, chosen by collapse, focus, search and filters.
 import type { GraphNodeDto } from "../../../../../crates/busfactory-bridge/bindings/GraphNodeDto";
 import type { Visibility } from "../../../../../crates/busfactory-bridge/bindings/Visibility";
@@ -33,7 +33,7 @@ export interface Shown {
 
 export interface Visible {
   shown: Shown[];
-  /** Matching agents left out by the cap or by a collapsed parent. */
+  /** Matching drivers left out by the cap or by a collapsed parent. */
   hidden: number;
 }
 
@@ -44,7 +44,7 @@ function matches(n: GraphNodeDto, view: View, q: string) {
   if (view.status === "running" && (n.status !== null || n.ended_at !== null)) return false;
   if (view.status === "failed" && !(n.status === "failed" || n.tools_failed > 0)) return false;
   if (!q) return true;
-  return [n.agent_id, n.role, n.status, n.via_tool_use_id, n.provider, n.attempt_id].some((v) => v?.toLowerCase().includes(q));
+  return [n.driver_id, n.role, n.status, n.via_tool_use_id, n.provider, n.attempt_id].some((v) => v?.toLowerCase().includes(q));
 }
 
 export function visibleGraph(nodes: ReadonlyMap<string, GraphNodeDto>, view: View, cap = MAX_VISIBLE): Visible {

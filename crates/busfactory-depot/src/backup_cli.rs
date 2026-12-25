@@ -36,14 +36,14 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
                 Ok(report) if json => {
                     println!(
                         "{}",
-                        serde_json::json!({"jobs": report.job_count, "files": report.files_checked})
+                        serde_json::json!({"passengers": report.passenger_count, "files": report.files_checked})
                     );
                     0
                 }
                 Ok(report) => {
                     println!(
-                        "restored in a scratch directory: {} jobs, {} files checked",
-                        report.job_count, report.files_checked
+                        "restored in a scratch directory: {} passengers, {} files checked",
+                        report.passenger_count, report.files_checked
                     );
                     0
                 }
@@ -53,8 +53,8 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
         Action::BackupRestore { backup, state_dir } => match backup::restore(&backup, &state_dir) {
             Ok(report) => {
                 println!(
-                    "restored {} jobs ({} files); files that were there are kept as .superseded",
-                    report.job_count, report.files_checked
+                    "restored {} passengers ({} files); files that were there are kept as .superseded",
+                    report.passenger_count, report.files_checked
                 );
                 0
             }

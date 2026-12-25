@@ -6,11 +6,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use busfactory_depot::commands::probe;
 use busfactory_depot::gpu_probe::CardQuery;
-use busfactory_depot_core::worker::NodeLoad;
+use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::{GpuProbe, LoadReport};
 use rig::{request, rig, rig_with};
 
-const CALM: NodeLoad = NodeLoad {
+const CALM: BusLoad = BusLoad {
     cpu_pct: 3,
     io_pct: 2,
     memory_pct: 1,
@@ -33,17 +33,17 @@ fn healthy(cards: &[&str]) -> GpuProbe {
 }
 
 #[tokio::test]
-async fn an_operator_probe_that_fails_marks_the_node_unhealthy_over_http_and_the_next_pass_clears_it() {
+async fn an_operator_probe_that_fails_marks_the_bus_unhealthy_over_http_and_the_next_pass_clears_it() {
     let rig = rig().await;
     rig.backend.set_gpus("w1", 1);
     rig.tick().await;
     let why = "the card query failed: Driver/library version mismatch";
     rig.client().report_load("w1", &CALM, Some(failing(why))).await.unwrap();
     rig.tick().await;
-    assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy.as_deref(), Some(why));
+    assert_eq!(rig.coordinator.buses().await.buses[0].gpus.unhealthy.as_deref(), Some(why));
     rig.client().report_load("w1", &CALM, Some(healthy(&["GPU-4f2a"]))).await.unwrap();
     rig.tick().await;
-    assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
+    assert_eq!(rig.coordinator.buses().await.buses[0].gpus.unhealthy, None);
 }
 
 #[tokio::test]
@@ -53,7 +53,7 @@ async fn too_few_cards_over_http_is_unhealthy_with_the_counts() {
     rig.tick().await;
     rig.client().report_load("w1", &CALM, Some(healthy(&["GPU-4f2a"]))).await.unwrap();
     rig.tick().await;
-    let said = rig.coordinator.workers().await.workers[0].gpus.unhealthy.clone().unwrap();
+    let said = rig.coordinator.buses().await.buses[0].gpus.unhealthy.clone().unwrap();
     assert!(said.contains("1 of 2"), "{said}");
 }
 
@@ -62,7 +62,7 @@ async fn a_runner_token_cannot_report_a_gpu_probe() {
     let rig = rig().await;
     rig.backend.set_gpus("w1", 1);
     let a = rig.start(request("r", &[])).await;
-    let url = format!("{}/v1/workers/w1/load", rig.url);
+    let url = format!("{}/v1/buses/w1/load", rig.url);
     let body = serde_json::to_vec(&LoadReport {
         load: CALM,
         mem_available_bytes: None,
@@ -74,7 +74,7 @@ async fn a_runner_token_cannot_report_a_gpu_probe() {
     let status = rig.send(reqwest::Method::POST, url, &a.token, body).await;
     assert!(status.is_client_error(), "{status}");
     rig.tick().await;
-    assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
+    assert_eq!(rig.coordinator.buses().await.buses[0].gpus.unhealthy, None);
 }
 
 const CI_TOKEN: &str = "ci-token-0123456789abcdef";
@@ -101,7 +101,7 @@ async fn a_client_token_that_is_not_an_operator_is_stopped_by_the_operator_check
     let rig = rig_with_a_non_operator_token().await;
     rig.backend.set_gpus("w1", 1);
     rig.tick().await;
-    let url = format!("{}/v1/workers/w1/load", rig.url);
+    let url = format!("{}/v1/buses/w1/load", rig.url);
     let body = serde_json::to_vec(&LoadReport {
         load: CALM,
         mem_available_bytes: None,
@@ -113,7 +113,7 @@ async fn a_client_token_that_is_not_an_operator_is_stopped_by_the_operator_check
     let status = rig.send(reqwest::Method::POST, url, CI_TOKEN, body).await;
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
     rig.tick().await;
-    assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
+    assert_eq!(rig.coordinator.buses().await.buses[0].gpus.unhealthy, None);
 }
 
 struct Cards(Option<&'static str>);
@@ -158,9 +158,9 @@ async fn a_card_query_that_never_answers_does_not_hold_the_load_report_back_658(
     let ran = tokio::time::timeout(Duration::from_millis(2500), probe(&client, "w1", proc.path(), 1, false, Some((&stuck, 1)))).await;
     assert!(ran.is_err(), "the loop keeps running");
     rig.tick().await;
-    let worker = rig.coordinator.workers().await.workers.remove(0);
-    assert_eq!(worker.load.map(|l| l.io_pct), Some(2));
-    assert_eq!(worker.gpus.unhealthy, None);
+    let bus = rig.coordinator.buses().await.buses.remove(0);
+    assert_eq!(bus.load.map(|l| l.io_pct), Some(2));
+    assert_eq!(bus.gpus.unhealthy, None);
 }
 
 #[tokio::test]
@@ -173,7 +173,7 @@ async fn a_card_answer_that_comes_after_the_load_report_is_reported_on_its_own_6
     let client = rig.client();
     let _ = tokio::time::timeout(Duration::from_millis(1500), probe(&client, "w1", proc.path(), 1, false, Some((&one_card, 2)))).await;
     rig.tick().await;
-    let said = rig.coordinator.workers().await.workers[0].gpus.unhealthy.clone().unwrap();
+    let said = rig.coordinator.buses().await.buses[0].gpus.unhealthy.clone().unwrap();
     assert!(said.contains("1 of 2"), "{said}");
 }
 
@@ -186,9 +186,9 @@ async fn one_card_query_timeout_is_not_reported_but_two_in_a_row_are_658() {
     let client = rig.client();
     let _ = tokio::time::timeout(Duration::from_millis(500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
     rig.tick().await;
-    assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
+    assert_eq!(rig.coordinator.buses().await.buses[0].gpus.unhealthy, None);
     let _ = tokio::time::timeout(Duration::from_millis(2500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
     rig.tick().await;
-    let said = rig.coordinator.workers().await.workers[0].gpus.unhealthy.clone().unwrap();
+    let said = rig.coordinator.buses().await.buses[0].gpus.unhealthy.clone().unwrap();
     assert!(said.contains("no answer in"), "{said}");
 }

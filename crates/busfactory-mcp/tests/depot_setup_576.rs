@@ -9,7 +9,7 @@ use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::probe::{HostReport, HostShell, HostSpec, INFO_COMMAND};
-use busfactory_depot_core::snapshot::LuggageManifest;
+use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_mcp::{Caps, Depot, Server, Setup};
 use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
@@ -53,7 +53,7 @@ impl Setup for Backend {
 
     async fn verify(&self) -> Value {
         self.calls.lock().unwrap().push("verify".into());
-        json!({ "rows": [{ "node": "a", "ran": true }] })
+        json!({ "rows": [{ "bus": "a", "ran": true }] })
     }
 }
 
@@ -63,16 +63,16 @@ fn server(depot_setup: bool, backend: Arc<Backend>) -> (Server, busfactory_testk
         caps.allow("depot-setup").unwrap();
     }
     let (server, home) = common::server(caps, Redactor::new());
-    let pool = Arc::new(FakeClient::default());
-    let staging = pool.clone();
+    let fleet = Arc::new(FakeClient::default());
+    let staging = fleet.clone();
     let server = server
         .with_depot(Depot {
-            client: pool,
+            client: fleet,
             config: DepotConfig::default(),
             stage: Box::new(move |_root| {
-                let pool = staging.clone();
+                let fleet = staging.clone();
                 Box::pin(async move {
-                    pool.stage(&LuggageManifest::new(Vec::new()), std::path::Path::new("unused"))
+                    fleet.stage(&LuggageManifest::new(Vec::new()), std::path::Path::new("unused"))
                         .await
                         .map(|s| s.digest)
                 })

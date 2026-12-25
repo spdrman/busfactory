@@ -1,5 +1,5 @@
 //! Who is calling. Tokens live in a file only the coordinator's account can read; a request
-//! carries one as a bearer token, and every job belongs to the principal that submitted it.
+//! carries one as a bearer token, and every passenger belongs to the principal that submitted it.
 
 use std::io::Write;
 use std::path::Path;
@@ -13,7 +13,7 @@ use subtle::ConstantTimeEq;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Principal {
     pub name: String,
-    /// Sees and manages everybody's jobs; others only their own.
+    /// Sees and manages everybody's passengers; others only their own.
     pub operator: bool,
 }
 

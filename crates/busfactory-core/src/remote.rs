@@ -15,20 +15,20 @@ pub enum Ask {
     Send { text: String },
     /// A slash command line, through the same parser as typing.
     Command { line: String },
-    /// Stops a run: an id, a unique prefix of one, an agent name or `lead`.
-    Cancel { run: String },
+    /// Stops a shift: an id, a unique prefix of one, a driver name or `lead`.
+    Cancel { shift: String },
     /// Answers an open permission prompt: `allow`, `allow_session` or `deny`. Refused unless the
     /// session was started with `--control-permission`.
     Permission { id: String, decision: String },
-    /// A run's transcript (the lead's without `run`) and the session log rows.
+    /// A shift's transcript (the lead's without `run`) and the session log rows.
     Transcript {
-        run: Option<String>,
+        shift: Option<String>,
         /// The last rows of the session log to return (100 without it).
         limit: Option<usize>,
         /// Only the log rows at or after this time, in ms since the epoch.
         since: Option<i64>,
     },
-    /// An agent session asks to attach (#322). The keyboard accepts it with the code it is given.
+    /// A driver session asks to attach (#322). The keyboard accepts it with the code it is given.
     Attach {
         label: Option<String>,
         lineage: Vec<String>,
@@ -48,32 +48,32 @@ pub enum Ask {
     /// A client that was accepted before shows the token it was handed (#474).
     Resume { token: String },
     /// The attached session pulls the next step busfactory queued for it.
-    NextStep,
+    NextStop,
     /// The attached session's answer to a step: `done`, `declined` or `failed`.
-    StepResult {
+    StopResult {
         token: String,
         status: String,
         summary: String,
         usage: crate::attach::Reported,
     },
     /// The attached session says it began the step it pulled (#346).
-    StepAck {
+    StopAck {
         token: String,
         usage: crate::attach::Reported,
     },
     /// The attached session reports one tool call (by name) it made for its step (#346).
-    StepToolCall { token: String, name: String },
-    /// The attached session starts a workflow whose steps all run on it (#531). The run host is the
+    StopToolCall { token: String, name: String },
+    /// The attached session starts a route whose steps all shift on it (#531). The shift host is the
     /// session's (#530); this only carries the request.
-    AttachedRun { name: String, input: String },
-    /// The attached session asks where its attached runs stand: one run, or all of them (#531).
-    AttachedRunStatus { run: Option<String> },
-    /// The attached session cancels an attached run (#531).
-    AttachedRunCancel { run: String },
-    /// The attached session carries on an attached run from its journal (#531).
-    /// `run_id` is the scheduler's journal id of the run (`journal` in the status answer). `reconcile`
+    AttachedRouteRun { name: String, input: String },
+    /// The attached session asks where its attached shifts stand: one run, or all of them (#531).
+    AttachedJourneyStatus { shift: Option<String> },
+    /// The attached session cancels an attached shift (#531).
+    AttachedJourneyCancel { shift: String },
+    /// The attached session carries on an attached shift from its journal (#531).
+    /// `shift_id` is the route scheduler's journal id of the shift (`journal` in the status answer). `reconcile`
     /// says, for each step key that was in flight when the session went down, whether it happened.
-    AttachedRunResume { run_id: String, reconcile: Vec<(String, bool)> },
+    AttachedJourneyResume { shift_id: String, reconcile: Vec<(String, bool)> },
     /// A client asks for a capability for itself, or gives one back (#476). The token is the one the
     /// keyboard handed it when it accepted it: without it the session does not know the client.
     Capability {
@@ -94,8 +94,8 @@ pub enum Ask {
     /// registry of the process answers. Allowing one is the keyboard's (`/tool allow`).
     Tool { request: serde_json::Value },
     DepotRegister {
-        job: String,
-        attempt: String,
+        ticket: String,
+        trip: String,
         submitter: String,
         profile: String,
         argv: Vec<String>,
@@ -107,7 +107,7 @@ pub enum Ask {
         message: String,
         columns: Vec<String>,
         rows: Vec<Vec<String>>,
-        /// A workflow to draw as a diagram beside the panel (`distribution::flow`, #518).
+        /// A route to draw as a diagram beside the panel (`distribution::flow`, #518).
         flow: Option<Value>,
         /// As for `Attach`: the claim of the request this client left (#492).
         claim: Option<String>,

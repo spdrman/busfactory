@@ -19,7 +19,7 @@ pub fn write(dir: &Path, spooled: &Spooled) -> std::io::Result<PathBuf> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let name = format!("{}.json", spooled.report.attempt_id);
+    let name = format!("{}.json", spooled.report.trip_id);
     let temporary = dir.join(format!("{name}.tmp"));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -44,7 +44,7 @@ pub fn pending(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = entries
         .iter()
         .filter(|path| path.is_dir())
-        .flat_map(|job| std::fs::read_dir(job).into_iter().flatten().flatten())
+        .flat_map(|passenger| std::fs::read_dir(passenger).into_iter().flatten().flatten())
         .map(|entry| entry.path())
         .chain(entries.iter().filter(|path| path.is_file()).cloned())
         .filter(|path| path.extension().is_some_and(|e| e == "json"))
@@ -76,7 +76,7 @@ pub fn expire(dir: &Path, now: SystemTime, keep: Duration) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use busfactory_depot_core::report::Termination;
-    use busfactory_depot_core::{AttemptId, JobId};
+    use busfactory_depot_core::{TicketId, TripId};
     use std::os::unix::fs::PermissionsExt;
 
     fn spooled() -> Spooled {
@@ -85,8 +85,8 @@ mod tests {
             token: "secret-token".into(),
             ca_pem: Some("PEM".into()),
             report: FinalReport {
-                job_id: JobId::new(),
-                attempt_id: AttemptId::new(),
+                ticket_id: TicketId::new(),
+                trip_id: TripId::new(),
                 termination: Termination::Exited,
                 command_exit_code: Some(0),
                 signal: None,
@@ -94,8 +94,8 @@ mod tests {
                 finished_at_ms: 2,
                 last_log_seq: 3,
                 logs_truncated: false,
-                artifacts: Vec::new(),
-                missing_artifacts: Vec::new(),
+                parcels: Vec::new(),
+                missing_parcels: Vec::new(),
                 oom_killed: false,
                 peak_memory_bytes: None,
                 peak_anon_bytes: None,
@@ -118,7 +118,7 @@ mod tests {
         let path = write(&spool, &s).unwrap();
         assert_eq!(
             path.file_name().unwrap().to_str().unwrap(),
-            format!("{}.json", s.report.attempt_id)
+            format!("{}.json", s.report.trip_id)
         );
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -144,10 +144,10 @@ mod tests {
     }
 
     #[test]
-    fn reports_in_a_per_job_subdirectory_are_found_and_expired() {
+    fn reports_in_a_per_passenger_subdirectory_are_found_and_expired() {
         let dir = tempfile::tempdir().unwrap();
-        let job = dir.path().join("attempt-1");
-        let path = write(&job, &spooled()).unwrap();
+        let passenger = dir.path().join("trip-1");
+        let path = write(&passenger, &spooled()).unwrap();
         assert_eq!(pending(dir.path()), std::slice::from_ref(&path));
         let later = SystemTime::now() + Duration::from_secs(7200);
         assert_eq!(expire(dir.path(), later, Duration::from_secs(3600)), [path]);

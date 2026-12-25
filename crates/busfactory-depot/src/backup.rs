@@ -12,14 +12,14 @@ use crate::store;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     pub created_ms: u64,
-    pub pool: String,
-    pub job_count: u64,
+    pub fleet: String,
+    pub passenger_count: u64,
     pub files: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrillReport {
-    pub job_count: u64,
+    pub passenger_count: u64,
     pub files_checked: usize,
 }
 
@@ -69,7 +69,7 @@ pub fn take(
     state_dir: &Path,
     blob_dir: &Path,
     target: &Path,
-    pool: &str,
+    fleet: &str,
     now_ms: u64,
 ) -> Result<Manifest, DepotError> {
     std::fs::create_dir_all(target).map_err(|e| io("backup directory", e))?;
@@ -85,8 +85,8 @@ pub fn take(
     source
         .execute("VACUUM INTO ?1", [journal.to_string_lossy().as_ref()])
         .map_err(|e| io("journal copy", e))?;
-    let job_count: i64 = source
-        .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+    let passenger_count: i64 = source
+        .query_row("SELECT COUNT(*) FROM passengers", [], |r| r.get(0))
         .map_err(|e| io("journal", e))?;
 
     let mut files = BTreeMap::new();
@@ -94,7 +94,7 @@ pub fn take(
     copy_in(state_dir, target, "runner.key", &mut files)?;
     copy_in(state_dir, target, "tokens.json", &mut files)?;
     let mut digests = source
-        .prepare("SELECT digest FROM snapshots")
+        .prepare("SELECT digest FROM luggage")
         .map_err(|e| io("journal", e))?;
     for digest in digests
         .query_map([], |r| r.get::<_, String>(0))
@@ -104,51 +104,46 @@ pub fn take(
         copy_in(
             blob_dir,
             target,
-            &format!("snapshots/{digest}.json"),
+            &format!("luggage/{digest}.json"),
             &mut files,
         )?;
         copy_in(
             blob_dir,
             target,
-            &format!("snapshots/{digest}.tar.zst"),
+            &format!("luggage/{digest}.tar.zst"),
             &mut files,
         )?;
     }
-    let mut attempts = source
-        .prepare("SELECT id FROM attempts")
+    let mut trips = source
+        .prepare("SELECT id FROM trips")
         .map_err(|e| io("journal", e))?;
-    for attempt in attempts
+    for trip in trips
         .query_map([], |r| r.get::<_, String>(0))
         .map_err(|e| io("journal", e))?
     {
-        let attempt = attempt.map_err(|e| io("journal", e))?;
-        copy_in(
-            blob_dir,
-            target,
-            &format!("logs/{attempt}.jsonl"),
-            &mut files,
-        )?;
+        let trip = trip.map_err(|e| io("journal", e))?;
+        copy_in(blob_dir, target, &format!("logs/{trip}.jsonl"), &mut files)?;
     }
-    let mut artifacts = source
-        .prepare("SELECT attempt_id, sha256 FROM artifacts")
+    let mut parcels = source
+        .prepare("SELECT trip_id, sha256 FROM parcels")
         .map_err(|e| io("journal", e))?;
-    for row in artifacts
+    for row in parcels
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .map_err(|e| io("journal", e))?
     {
-        let (attempt, digest) = row.map_err(|e| io("journal", e))?;
+        let (trip, digest) = row.map_err(|e| io("journal", e))?;
         copy_in(
             blob_dir,
             target,
-            &format!("artifacts/{attempt}/{digest}"),
+            &format!("parcels/{trip}/{digest}"),
             &mut files,
         )?;
     }
 
     let manifest = Manifest {
         created_ms: now_ms,
-        pool: pool.to_string(),
-        job_count: job_count as u64,
+        fleet: fleet.to_string(),
+        passenger_count: passenger_count as u64,
         files,
     };
     let json = serde_json::to_vec_pretty(&manifest).map_err(|e| io("manifest", e))?;
@@ -172,7 +167,7 @@ pub fn drill(backup: &Path, scratch: &Path) -> Result<DrillReport, DepotError> {
     std::fs::create_dir_all(scratch).map_err(|e| io("scratch directory", e))?;
     let restored = scratch.join("journal.sqlite");
     std::fs::copy(backup.join("journal.sqlite"), &restored).map_err(|e| io("journal", e))?;
-    let db = store::open(&restored, &manifest.pool)?;
+    let db = store::open(&restored, &manifest.fleet)?;
     let verdict: String = db
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
         .map_err(|e| io("integrity check", e))?;
@@ -182,20 +177,20 @@ pub fn drill(backup: &Path, scratch: &Path) -> Result<DrillReport, DepotError> {
             format!("integrity check: {verdict}"),
         ));
     }
-    let jobs: i64 = db
-        .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+    let passengers: i64 = db
+        .query_row("SELECT COUNT(*) FROM passengers", [], |r| r.get(0))
         .map_err(|e| io("journal", e))?;
-    if jobs as u64 != manifest.job_count {
+    if passengers as u64 != manifest.passenger_count {
         return Err(DepotError::new(
             ErrorCode::Internal,
             format!(
-                "the manifest says {} jobs, the restored journal has {jobs}",
-                manifest.job_count
+                "the manifest says {} passengers, the restored journal has {passengers}",
+                manifest.passenger_count
             ),
         ));
     }
     Ok(DrillReport {
-        job_count: jobs as u64,
+        passenger_count: passengers as u64,
         files_checked: manifest.files.len(),
     })
 }
@@ -326,12 +321,12 @@ pub fn restore(backup: &Path, state_dir: &Path) -> Result<DrillReport, DepotErro
         }
         std::fs::copy(backup.join(name), &to).map_err(|e| io(name, e))?;
     }
-    let db = store::open(&state_dir.join("journal.sqlite"), &manifest.pool)?;
-    let jobs: i64 = db
-        .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+    let db = store::open(&state_dir.join("journal.sqlite"), &manifest.fleet)?;
+    let passengers: i64 = db
+        .query_row("SELECT COUNT(*) FROM passengers", [], |r| r.get(0))
         .map_err(|e| io("journal", e))?;
     Ok(DrillReport {
-        job_count: jobs as u64,
+        passenger_count: passengers as u64,
         files_checked: manifest.files.len(),
     })
 }
@@ -377,7 +372,10 @@ pub fn record_drill(
         at_ms,
         ok: result.is_ok(),
         detail: match result {
-            Ok(report) => format!("{} jobs, {} files", report.job_count, report.files_checked),
+            Ok(report) => format!(
+                "{} passengers, {} files",
+                report.passenger_count, report.files_checked
+            ),
             Err(e) => e.message.clone(),
         },
         last_passing_ms: if result.is_ok() { Some(at_ms) } else { before },
@@ -430,14 +428,14 @@ pub fn cycle(
     state_dir: &Path,
     blob_dir: &Path,
     settings: &Backup,
-    pool: &str,
+    fleet: &str,
     now_ms: u64,
     docker: &dyn Fn(&[String]) -> Result<String, String>,
 ) -> Result<CycleReport, DepotError> {
     std::fs::create_dir_all(&settings.to).map_err(|e| io("backup directory", e))?;
     let name = dir_name(now_ms);
     let backup = settings.to.join(&name);
-    take(state_dir, blob_dir, &backup, pool, now_ms)?;
+    take(state_dir, blob_dir, &backup, fleet, now_ms)?;
     let pruned = prune(&settings.to, settings.keep)?;
     let due = status(&settings.to)
         .last_drill_ms
@@ -452,7 +450,7 @@ pub fn cycle(
                     let manifest: Manifest =
                         serde_json::from_slice(&raw).map_err(|e| io("manifest", e))?;
                     Ok(DrillReport {
-                        job_count: manifest.job_count,
+                        passenger_count: manifest.passenger_count,
                         files_checked: manifest.files.len(),
                     })
                 }),
@@ -588,7 +586,7 @@ mod tests {
     use super::*;
     use rusqlite::params;
 
-    const POOL: &str = "lab";
+    const FLEET: &str = "lab";
 
     fn sha(bytes: &[u8]) -> String {
         Sha256::digest(bytes)
@@ -598,34 +596,34 @@ mod tests {
     }
 
     fn state(dir: &Path) -> rusqlite::Connection {
-        for sub in ["snapshots", "artifacts/att-1"] {
+        for sub in ["luggage", "parcels/att-1"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        let db = store::open(&dir.join("journal.sqlite"), POOL).unwrap();
+        let db = store::open(&dir.join("journal.sqlite"), FLEET).unwrap();
         for n in 1..=3 {
             db.execute(
-                "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms) VALUES (?1, 'ci', ?1, '{}', ?2, 1)",
-                params![format!("job-{n}"), format!("att-{n}")],
+                "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES (?1, 'ci', ?1, '{}', ?2, 1)",
+                params![format!("passenger-{n}"), format!("att-{n}")],
             )
             .unwrap();
             db.execute(
-                "INSERT INTO attempts (id, job_id, number, state, created_ms, updated_ms) VALUES (?1, ?2, 1, 'queued', 1, 1)",
-                params![format!("att-{n}"), format!("job-{n}")],
+                "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms) VALUES (?1, ?2, 1, 'queued', 1, 1)",
+                params![format!("att-{n}"), format!("passenger-{n}")],
             )
             .unwrap();
         }
-        let artifact = b"artifact bytes";
-        let artifact_sha = sha(artifact);
-        std::fs::write(dir.join("artifacts/att-1").join(&artifact_sha), artifact).unwrap();
+        let parcel = b"parcel bytes";
+        let parcel_sha = sha(parcel);
+        std::fs::write(dir.join("parcels/att-1").join(&parcel_sha), parcel).unwrap();
         db.execute(
-            "INSERT INTO artifacts (attempt_id, id, name, size, sha256) VALUES ('att-1', 'a1', 'out.txt', 14, ?1)",
-            [&artifact_sha],
+            "INSERT INTO parcels (trip_id, id, name, size, sha256) VALUES ('att-1', 'a1', 'out.txt', 14, ?1)",
+            [&parcel_sha],
         )
         .unwrap();
-        std::fs::write(dir.join("snapshots/abc.json"), b"{}").unwrap();
-        std::fs::write(dir.join("snapshots/abc.tar.zst"), b"snapshot").unwrap();
+        std::fs::write(dir.join("luggage/abc.json"), b"{}").unwrap();
+        std::fs::write(dir.join("luggage/abc.tar.zst"), b"luggage").unwrap();
         db.execute(
-            "INSERT INTO snapshots (digest, bytes, created_ms) VALUES ('abc', 8, 1)",
+            "INSERT INTO luggage (digest, bytes, created_ms) VALUES ('abc', 8, 1)",
             [],
         )
         .unwrap();
@@ -640,18 +638,18 @@ mod tests {
         let live = root.path().join("state");
         let db = state(&live);
         let target = root.path().join("copies").join(dir_name(5_000));
-        let manifest = take(&live, &live, &target, POOL, 5_000).unwrap();
+        let manifest = take(&live, &live, &target, FLEET, 5_000).unwrap();
         drop(db);
-        assert_eq!(manifest.job_count, 3);
-        assert_eq!(manifest.pool, POOL);
+        assert_eq!(manifest.passenger_count, 3);
+        assert_eq!(manifest.fleet, FLEET);
         assert_eq!(manifest.created_ms, 5_000);
         let names: Vec<&str> = manifest.files.keys().map(String::as_str).collect();
         assert!(names.contains(&"journal.sqlite"));
         assert!(names.contains(&"runner.key"));
         assert!(names.contains(&"tokens.json"));
-        assert!(names.contains(&"snapshots/abc.json"));
-        assert!(names.contains(&"snapshots/abc.tar.zst"));
-        assert!(names.iter().any(|n| n.starts_with("artifacts/att-1/")));
+        assert!(names.contains(&"luggage/abc.json"));
+        assert!(names.contains(&"luggage/abc.tar.zst"));
+        assert!(names.iter().any(|n| n.starts_with("parcels/att-1/")));
         assert_eq!(manifest.files["runner.key"], sha(b"secret key"));
         let on_disk: Manifest =
             serde_json::from_slice(&std::fs::read(target.join("manifest.json")).unwrap()).unwrap();
@@ -659,15 +657,15 @@ mod tests {
     }
 
     #[test]
-    fn the_drill_restores_a_backup_in_a_scratch_directory_and_counts_the_jobs() {
+    fn the_drill_restores_a_backup_in_a_scratch_directory_and_counts_the_passengers() {
         let root = tempfile::tempdir().unwrap();
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(7_000));
-        let manifest = take(&live, &live, &target, POOL, 7_000).unwrap();
+        let manifest = take(&live, &live, &target, FLEET, 7_000).unwrap();
         let scratch = root.path().join("scratch");
         let report = drill(&target, &scratch).unwrap();
-        assert_eq!(report.job_count, 3);
+        assert_eq!(report.passenger_count, 3);
         assert_eq!(report.files_checked, manifest.files.len());
         assert!(live.join("journal.sqlite").exists());
     }
@@ -678,7 +676,7 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(9_000));
-        take(&live, &live, &target, POOL, 9_000).unwrap();
+        take(&live, &live, &target, FLEET, 9_000).unwrap();
         std::fs::write(target.join("runner.key"), b"secret kez").unwrap();
         let err = drill(&target, &root.path().join("scratch")).unwrap_err();
         assert!(err.message.contains("runner.key"), "{}", err.message);
@@ -690,13 +688,13 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(11_000));
-        take(&live, &live, &target, POOL, 11_000).unwrap();
+        take(&live, &live, &target, FLEET, 11_000).unwrap();
         std::fs::remove_file(target.join("tokens.json")).unwrap();
         let err = drill(&target, &root.path().join("scratch-a")).unwrap_err();
         assert!(err.message.contains("tokens.json"), "{}", err.message);
 
         let other = root.path().join("copies").join(dir_name(12_000));
-        take(&live, &live, &other, POOL, 12_000).unwrap();
+        take(&live, &live, &other, FLEET, 12_000).unwrap();
         let journal = other.join("journal.sqlite");
         let mut bytes = std::fs::read(&journal).unwrap();
         bytes.truncate(bytes.len() / 2);
@@ -705,13 +703,13 @@ mod tests {
     }
 
     #[test]
-    fn the_drill_refuses_a_job_count_that_does_not_match_the_manifest() {
+    fn the_drill_refuses_a_passenger_count_that_does_not_match_the_manifest() {
         let root = tempfile::tempdir().unwrap();
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(13_000));
-        let mut manifest = take(&live, &live, &target, POOL, 13_000).unwrap();
-        manifest.job_count = 99;
+        let mut manifest = take(&live, &live, &target, FLEET, 13_000).unwrap();
+        manifest.passenger_count = 99;
         std::fs::write(
             target.join("manifest.json"),
             serde_json::to_vec(&manifest).unwrap(),
@@ -771,13 +769,13 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_of_a_coordinator_with_a_blob_dir_restores_its_job_output_671() {
+    fn a_backup_of_a_coordinator_with_a_blob_dir_restores_its_passenger_output_671() {
         let root = tempfile::tempdir().unwrap();
         let live = root.path().join("state");
         let blobs = root.path().join("blobs");
         let db = state(&live);
         std::fs::create_dir_all(&blobs).unwrap();
-        for sub in ["snapshots", "artifacts"] {
+        for sub in ["luggage", "parcels"] {
             std::fs::rename(live.join(sub), blobs.join(sub)).unwrap();
         }
         let chunk = busfactory_depot_core::report::LogChunk {
@@ -788,19 +786,19 @@ mod tests {
         };
         store::add_log(&db, &blobs, "att-1", &chunk).unwrap();
         let target = root.path().join("copies").join(dir_name(30_000));
-        let manifest = take(&live, &blobs, &target, POOL, 30_000).unwrap();
+        let manifest = take(&live, &blobs, &target, FLEET, 30_000).unwrap();
         assert!(manifest.files.contains_key("logs/att-1.jsonl"));
-        assert!(manifest.files.contains_key("snapshots/abc.tar.zst"));
+        assert!(manifest.files.contains_key("luggage/abc.tar.zst"));
         assert!(!live.join("logs").exists());
 
         let fresh = root.path().join("fresh");
         restore(&target, &fresh).unwrap();
-        let restored = store::open(&fresh.join("journal.sqlite"), POOL).unwrap();
+        let restored = store::open(&fresh.join("journal.sqlite"), FLEET).unwrap();
         let (chunks, _, _) = store::logs(&restored, &fresh, "att-1", 0, usize::MAX).unwrap();
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].data, "kept\n");
-        assert!(fresh.join("snapshots/abc.tar.zst").is_file());
-        assert!(fresh.join("artifacts/att-1").is_dir());
+        assert!(fresh.join("luggage/abc.tar.zst").is_file());
+        assert!(fresh.join("parcels/att-1").is_dir());
     }
 
     fn quiet(_: &[String]) -> Result<String, String> {
@@ -813,17 +811,17 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(20_000));
-        take(&live, &live, &target, POOL, 20_000).unwrap();
+        take(&live, &live, &target, FLEET, 20_000).unwrap();
 
         let fresh = root.path().join("fresh");
         let report = restore(&target, &fresh).unwrap();
-        assert_eq!(report.job_count, 3);
+        assert_eq!(report.passenger_count, 3);
         assert!(fresh.join("runner.key").exists());
-        let db = store::open(&fresh.join("journal.sqlite"), POOL).unwrap();
-        let jobs: i64 = db
-            .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+        let db = store::open(&fresh.join("journal.sqlite"), FLEET).unwrap();
+        let passengers: i64 = db
+            .query_row("SELECT COUNT(*) FROM passengers", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(jobs, 3);
+        assert_eq!(passengers, 3);
         drop(db);
 
         restore(&target, &fresh).unwrap();
@@ -837,7 +835,7 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(21_000));
-        take(&live, &live, &target, POOL, 21_000).unwrap();
+        take(&live, &live, &target, FLEET, 21_000).unwrap();
         std::fs::write(target.join("runner.key"), b"tampered").unwrap();
         let fresh = root.path().join("fresh");
         std::fs::create_dir_all(&fresh).unwrap();
@@ -861,7 +859,7 @@ mod tests {
         );
 
         let ok = Ok(DrillReport {
-            job_count: 1,
+            passenger_count: 1,
             files_checked: 1,
         });
         record_drill(root.path(), 6_000, &ok).unwrap();
@@ -912,17 +910,17 @@ mod tests {
         let _db = state(&live);
         let to = root.path().join("copies");
         let s = settings(&to);
-        let first = cycle(&live, &live, &s, POOL, 1_000, &quiet).unwrap();
+        let first = cycle(&live, &live, &s, FLEET, 1_000, &quiet).unwrap();
         assert_eq!(first.backup, dir_name(1_000));
         assert_eq!(first.drilled, Some(true));
-        cycle(&live, &live, &s, POOL, 1_000 + 900_000, &quiet).unwrap();
-        let third = cycle(&live, &live, &s, POOL, 1_000 + 1_800_000, &quiet).unwrap();
+        cycle(&live, &live, &s, FLEET, 1_000 + 900_000, &quiet).unwrap();
+        let third = cycle(&live, &live, &s, FLEET, 1_000 + 1_800_000, &quiet).unwrap();
         assert_eq!(third.pruned, [dir_name(1_000)]);
         assert_eq!(third.drilled, None);
         let st = status(&to);
         assert_eq!(st.last_backup_ms, Some(1_000 + 1_800_000));
         assert_eq!(st.last_passing_drill_ms, Some(1_000));
-        let daily = cycle(&live, &live, &s, POOL, 1_000 + 86_400_000 + 1, &quiet).unwrap();
+        let daily = cycle(&live, &live, &s, FLEET, 1_000 + 86_400_000 + 1, &quiet).unwrap();
         assert_eq!(daily.drilled, Some(true));
     }
 
@@ -937,7 +935,7 @@ mod tests {
             assert!(args.contains(&"busfactory-depot:1".to_string()));
             Err("the drill said no".into())
         };
-        let report = cycle(&live, &live, &s, POOL, 2_000, &failing).unwrap();
+        let report = cycle(&live, &live, &s, FLEET, 2_000, &failing).unwrap();
         assert_eq!(report.drilled, Some(false));
         let st = status(&s.to);
         assert_eq!(st.last_drill_ok, Some(false));
@@ -1110,7 +1108,7 @@ mod tests {
         assert_eq!(health(&s, 1_000_000).len(), 2);
         std::fs::create_dir_all(root.path().join(dir_name(900_000))).unwrap();
         let ok = Ok(DrillReport {
-            job_count: 1,
+            passenger_count: 1,
             files_checked: 1,
         });
         record_drill(root.path(), 950_000, &ok).unwrap();

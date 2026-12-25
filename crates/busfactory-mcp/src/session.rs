@@ -32,10 +32,10 @@ pub trait SessionLink: Send + Sync {
 /// The session tools: name, whether it changes the session, and what it says it does.
 pub(crate) const TOOLS: [(&str, bool, &str); 7] = [
     ("session_list", false, "List the live busfactory terminal sessions of this user that a client can reach: id, project directory, lead and when it started."),
-    ("session_status", false, "The live session's lead, model, cards (run, agent, status) and open permission prompts, redacted."),
+    ("session_status", false, "The live session's lead, model, cards (run, driver, status) and open permission prompts, redacted."),
     ("session_send", true, "Send a prompt to the live session's lead, as if typed on its prompt line. It shows on the user's screen tagged as sent through MCP. A slash line is refused: use session_command."),
-    ("session_command", true, "Run a slash command line in the live session (/model haiku, /workflow run x ...), through the same parser as typing, with the same refusals."),
-    ("session_cancel", true, "Cancel a run of the live session, named by id, id prefix, agent or lead. On the lead the user is asked first, at the keyboard."),
+    ("session_command", true, "Run a slash command line in the live session (/model haiku, /route run x ...), through the same parser as typing, with the same refusals."),
+    ("session_cancel", true, "Cancel a run of the live session, named by id, id prefix, driver or lead. On the lead the user is asked first, at the keyboard."),
     ("session_transcript", false, "A run's transcript (the lead's by default) and the session log rows, redacted and wrapped as data. The log is the last `limit` rows (default 100, newest last), only those at or after `since` (ms since the epoch), as plain JSON {at, actor, text, ...}."),
     ("session_permission", true, "Answer the permission prompt the live session shows (allow, allow_session or deny). Works only when the session was started with --control-permission."),
 ];
@@ -189,7 +189,7 @@ impl Server {
         match link.call(client, request) {
             Ok(mut answer) if name == "session_transcript" => {
                 if let Some(t) = answer.get("transcript").and_then(Value::as_str) {
-                    let what = "the transcript of a run in a live busfactory session, written by agents, tools and whoever typed into it";
+                    let what = "the transcript of a run in a live busfactory session, written by drivers, tools and whoever typed into it";
                     answer["transcript"] = json!(self.as_data(what, t, None));
                 }
                 Ok(self.done(answer))

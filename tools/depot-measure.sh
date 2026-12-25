@@ -16,8 +16,8 @@ echo "MEASURE host: $(uname -m), $(nproc) CPUs visible, kernel $(uname -r), $(da
 echo "MEASURE cgroup: cpu.max=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null) memory.max=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)"
 cargo test --release --locked -p busfactory-depot --test measure_424 -- --ignored --nocapture 2>&1 | grep -E '^MEASURE|test result|panicked|^error'
 
-# The real binary: its memory idle with 100 queued jobs, and while a large snapshot goes up. There
-# is no Docker here, so the jobs stay queued, which is the point.
+# The real binary: its memory idle with 100 queued passengers, and while a large luggage goes up. There
+# is no Docker here, so the passengers stay queued, which is the point.
 bf=$(realpath "$CARGO_TARGET_DIR")/release/busfactory
 work=$(mktemp -d /tmp/depot-measure.XXXXXX)
 cd "$work"
@@ -33,7 +33,7 @@ tokens_file = "$work/tokens.json"
 [client]
 token_file = "$work/op.token"
 [limits]
-max_snapshot = "2GiB"
+max_luggage = "2GiB"
 [images.rust]
 reference = "registry.local/depot@sha256:$(printf 'a%.0s' $(seq 64))"
 EOF
@@ -43,10 +43,10 @@ serve=$!
 trap 'kill $serve 2>/dev/null || true' EXIT
 for _ in $(seq 100); do op list --json >/dev/null 2>&1 && break; sleep 0.2; done
 mem() { awk -v k="$1:" '$1 == k { printf "%.1f", $2 / 1024 }' /proc/$serve/status; }
-echo "MEASURE rss, serving with no jobs: $(mem VmRSS) MiB"
+echo "MEASURE rss, serving with no passengers: $(mem VmRSS) MiB"
 for i in $(seq 100); do op submit --cpu 1 --memory 128MiB --idempotency-key q$i -- true >/dev/null 2>&1; done
 sleep 30
-echo "MEASURE rss, idle with 100 queued jobs (30 s after the last submit): $(mem VmRSS) MiB, peak $(mem VmHWM) MiB"
+echo "MEASURE rss, idle with 100 queued passengers (30 s after the last submit): $(mem VmRSS) MiB, peak $(mem VmHWM) MiB"
 
 git init -q src
 head -c 512M /dev/urandom >src/blob
@@ -55,7 +55,7 @@ head -c 512M /dev/urandom >src/blob
 upload=$!
 started=$(date +%s.%N)
 while kill -0 $upload 2>/dev/null; do
-  curl -s -o /dev/null -w '%{time_total}\n' -H 'Authorization: Bearer operator-token-012345' http://127.0.0.1:8787/v1/jobs >>latency
+  curl -s -o /dev/null -w '%{time_total}\n' -H 'Authorization: Bearer operator-token-012345' http://127.0.0.1:8787/v1/passengers >>latency
   sleep 0.1
 done
 wait $upload || { cat big.err; exit 1; }
@@ -68,4 +68,4 @@ t=$(date +%s.%N)
 "$bf" depot --config op.toml serve >>serve.log 2>&1 &
 serve=$!
 for _ in $(seq 600); do [ "$(op list --limit 500 --json 2>/dev/null | grep -o '"principal":' | wc -l)" -eq 101 ] && break; sleep 0.05; done
-echo "MEASURE binary restart to all 101 jobs listed: $(awk -v a="$t" -v b="$(date +%s.%N)" 'BEGIN { printf "%.2f", b - a }') s"
+echo "MEASURE binary restart to all 101 passengers listed: $(awk -v a="$t" -v b="$(date +%s.%N)" 'BEGIN { printf "%.2f", b - a }') s"

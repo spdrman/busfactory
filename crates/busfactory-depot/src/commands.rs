@@ -5,30 +5,30 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use busfactory_depot_core::api::{
-    ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, BusesResponse,
     MAX_LOG_PAGE_BYTES,
     MAX_WAIT_MS,
 };
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{
-    discover, parse_duration_seconds, unknown_image_alias, DepotConfig, JobSpec,
+    discover, parse_duration_seconds, unknown_image_alias, DepotConfig, PassengerSpec,
 };
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
-use busfactory_depot_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
+use busfactory_depot_core::request::{is_env_name, MAX_EXTRA_LUGGAGE};
 use busfactory_depot_core::resources::{format_bytes, format_memory, parse_bytes};
-use busfactory_depot_core::snapshot::{pack, PackOptions, SnapshotLimits};
+use busfactory_depot_core::luggage::{pack, PackOptions, LuggageLimits};
 use busfactory_depot_core::io_attribution::IoTop;
-use busfactory_depot_core::worker::{DiskInfo, LoadReport, NodeLoad};
+use busfactory_depot_core::bus::{DiskInfo, LoadReport, BusLoad};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
-    Arch, ArtifactPattern, Blocker, DepotError, ErrorCode, JobId, JobState, JobStatus, Placement,
+    Arch, ParcelPattern, Blocker, DepotError, ErrorCode, TicketId, PassengerState, PassengerStatus, Placement,
     Platform, ResourceRequest,
 };
 use serde::Serialize;
 
-use crate::cli::{Action, ArtifactsAction, JobArgs, PlatformChoice};
-use crate::client::{download_artifact, HttpClient};
+use crate::cli::{Action, ParcelsAction, PassengerArgs, PlatformChoice};
+use crate::client::{download_parcel, HttpClient};
 use crate::register;
 
 const RECONNECT: Duration = Duration::from_secs(60);
@@ -131,7 +131,7 @@ fn show_audit(since: &str, config_path: Option<&Path>, coordinator: Option<&str>
     }
 }
 
-fn change_node(name: &str, standing: crate::roster::Standing, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
+fn change_bus(name: &str, standing: crate::roster::Standing, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
     use crate::roster::Standing;
     let path = discover(config_path);
     let done = DepotConfig::load(path.as_deref()).and_then(|config| {
@@ -139,27 +139,27 @@ fn change_node(name: &str, standing: crate::roster::Standing, why: &str, config_
             .enable_all()
             .build()
             .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?;
-        let change = crate::roster::NodeChange { standing, why: why.to_owned() };
-        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_node(name, &change).await })?;
+        let change = crate::roster::BusChange { standing, why: why.to_owned() };
+        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_bus(name, &change).await })?;
         match (&path, standing) {
-            (Some(file), Standing::Out) => crate::nodes::remove_from_config(file, name),
+            (Some(file), Standing::Out) => crate::buses::remove_from_config(file, name),
             _ => Ok(false),
         }
     });
     match done {
         Ok(listed) => {
             let said = match standing {
-                Standing::In => format!("{name} is in the pool: its label is on and the roster says in"),
+                Standing::In => format!("{name} is in the fleet: its label is on and the roster says in"),
                 Standing::Maintenance => format!(
-                    "{name} is in maintenance: its label is off and the roster keeps it; busfactory depot node add {name} brings it back"
+                    "{name} is in maintenance: its label is off and the roster keeps it; busfactory depot bus add {name} brings it back"
                 ),
                 Standing::Out => format!(
-                    "{name} is out of the pool: its label is gone{}",
-                    if listed { " and it is no longer in pool.expected_workers" } else { "" }
+                    "{name} is out of the fleet: its label is gone{}",
+                    if listed { " and it is no longer in fleet.expected_buses" } else { "" }
                 ),
             };
             if json {
-                say_json(&serde_json::json!({ "node": name, "standing": standing, "why": why, "dropped_from_expected": listed }));
+                say_json(&serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed }));
             } else {
                 say(&said);
             }
@@ -169,7 +169,7 @@ fn change_node(name: &str, standing: crate::roster::Standing, why: &str, config_
     }
 }
 
-fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+fn guard_update(bus: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
     let path = discover(config_path);
     let done = DepotConfig::load(path.as_deref()).and_then(|config| {
         let invalid = |message: String| DepotError::new(ErrorCode::InvalidArgument, message);
@@ -186,14 +186,14 @@ fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config
             Some(name) => config.select(name)?,
             None => config,
         };
-        let workers = match flag {
+        let buses = match flag {
             Some(_) => Vec::new(),
             None => {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?;
-                runtime.block_on(async { Ok::<_, DepotError>(HttpClient::connect_following(&config).await?.workers().await?.workers) })?
+                runtime.block_on(async { Ok::<_, DepotError>(HttpClient::connect_following(&config).await?.buses().await?.buses) })?
             }
         };
         let listed: Vec<String> = std::process::Command::new("docker")
@@ -201,12 +201,12 @@ fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config
             .output()
             .map(|out| String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect())
             .unwrap_or_default();
-        let (guard_node, arch) = crate::guard::target(node, &workers, &listed);
+        let (guard_bus, arch) = crate::guard::target(bus, &buses, &listed);
         let empty = BTreeMap::new();
         let (images, single) = settings.as_ref().map_or((&empty, None), |s| (&s.guard_images, s.guard_image.as_deref()));
         let image = crate::guard::choose_image(flag, images, single, arch).map_err(invalid)?;
-        let command = crate::guard::update_node(&guard_node, &image, gpu).map_err(invalid)?;
-        let wanted = format!("depot-guard-{guard_node}");
+        let command = crate::guard::update_bus(&guard_bus, &image, gpu).map_err(invalid)?;
+        let wanted = format!("depot-guard-{guard_bus}");
         let service = listed.iter().find(|name| name.eq_ignore_ascii_case(&wanted)).cloned();
         let status = std::process::Command::new("sh")
             .args(["-c", &command])
@@ -216,15 +216,15 @@ fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config
             (true, Some(service)) => Ok((image, service)),
             (true, None) => Ok((image, wanted)),
             (false, Some(service)) => Err(DepotError::new(ErrorCode::Internal, format!("docker service update {service} exited with {status}; run this on the manager"))),
-            (false, None) => Err(DepotError::new(ErrorCode::Internal, format!("the swarm has no guard service for {node} ({wanted} in any letter case); run this on the manager, and use join once if the guard does not exist yet"))),
+            (false, None) => Err(DepotError::new(ErrorCode::Internal, format!("the swarm has no guard service for {bus} ({wanted} in any letter case); run this on the manager, and use join once if the guard does not exist yet"))),
         }
     });
     match done {
         Ok((image, service)) => {
             if json {
-                say_json(&serde_json::json!({ "node": node, "service": service, "image": image }));
+                say_json(&serde_json::json!({ "bus": bus, "service": service, "image": image }));
             } else {
-                say(&format!("{service} now runs {image}; busfactory depot workers shows its load column once it reports"));
+                say(&format!("{service} now runs {image}; busfactory depot buses shows its load column once it reports"));
             }
             0
         }
@@ -251,12 +251,12 @@ fn change_role(name: &str, role: busfactory_depot_core::config::Role, why: &str,
     match done {
         Ok(()) => {
             if json {
-                say_json(&serde_json::json!({ "node": name, "role": role, "why": why }));
+                say_json(&serde_json::json!({ "bus": name, "role": role, "why": why }));
             } else {
                 let role_name = serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
                 match lease {
-                    Some(lease) => say(&format!("{name} is a {role_name} node for {lease}, then it goes back to the role it had")),
-                    None => say(&format!("{name} is now a {role_name} node in the roster")),
+                    Some(lease) => say(&format!("{name} is a {role_name} bus for {lease}, then it goes back to the role it had")),
+                    None => say(&format!("{name} is now a {role_name} bus in the roster")),
                 }
             }
             0
@@ -266,19 +266,19 @@ fn change_role(name: &str, role: busfactory_depot_core::config::Role, why: &str,
 }
 
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
-    if let Action::Guard(crate::cli::GuardAction::Update { node, image, gpu_image, gpu_expect }) = &action {
-        return guard_update(node, image.as_deref(), gpu_image.as_deref().map(|g| (g, *gpu_expect)), config, coordinator, json);
+    if let Action::Guard(crate::cli::GuardAction::Update { bus, image, gpu_image, gpu_expect }) = &action {
+        return guard_update(bus, image.as_deref(), gpu_image.as_deref().map(|g| (g, *gpu_expect)), config, coordinator, json);
     }
-    if let Action::Node(node) = &action {
-        use crate::cli::NodeAction;
+    if let Action::Bus(bus) = &action {
+        use crate::cli::BusAction;
         use crate::roster::Standing;
-        let (name, standing, why) = match node {
-            NodeAction::Role { name, role, why, lease } => return change_role(name, *role, why, lease.as_deref(), config, json),
-            NodeAction::Add { name, why } => (name, Standing::In, why),
-            NodeAction::Maintain { name, why } => (name, Standing::Maintenance, why),
-            NodeAction::Remove { name, why } => (name, Standing::Out, why),
+        let (name, standing, why) = match bus {
+            BusAction::Role { name, role, why, lease } => return change_role(name, *role, why, lease.as_deref(), config, json),
+            BusAction::Add { name, why } => (name, Standing::In, why),
+            BusAction::Maintain { name, why } => (name, Standing::Maintenance, why),
+            BusAction::Remove { name, why } => (name, Standing::Out, why),
         };
-        return change_node(name, standing, why, config, json);
+        return change_bus(name, standing, why, config, json);
     }
     if let Action::Audit { since } = &action {
         return show_audit(since, config, coordinator, json);
@@ -296,7 +296,7 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
             runtime.block_on(async {
                 let client = HttpClient::connect_following(&config).await?;
                 if let Action::Probe {
-                    node,
+                    bus,
                     interval,
                     once,
                     gpu_image,
@@ -311,7 +311,7 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
                     let gpu = cards
                         .as_ref()
                         .map(|c| (c as &dyn crate::gpu_probe::CardQuery, *gpu_expect));
-                    return probe(&client, node, Path::new("/proc"), *interval, *once, gpu).await;
+                    return probe(&client, bus, Path::new("/proc"), *interval, *once, gpu).await;
                 }
                 if let Action::Restart { reason } = &action {
                     return crate::restart::restart(&client, reason).await;
@@ -339,22 +339,22 @@ async fn act(
     match action {
         Action::Reload | Action::Restart { .. } => unreachable!("handled before a client is built"),
         Action::Run {
-            job,
+            passenger,
             cancel_on_interrupt,
-        } => return run_job(job, cancel_on_interrupt, config, client, json, sessions).await,
-        Action::Submit(job) => {
-            let pending = match register::before(&job, sessions) {
+        } => return run_passenger(passenger, cancel_on_interrupt, config, client, json, sessions).await,
+        Action::Submit(passenger) => {
+            let pending = match register::before(&passenger, sessions) {
                 Ok(pending) => pending,
                 Err(code) => return Ok(code),
             };
-            let (reply, workspace) = send(job, config, client).await?;
+            let (reply, workspace) = send(passenger, config, client).await?;
             let registered = match pending.after(&reply, &workspace) {
                 Ok(registered) => registered,
                 Err(code) => {
                     if json {
                         say_json(&register::with_registered(&reply, false));
                     } else {
-                        say(&reply.job_id.to_string());
+                        say(&reply.ticket_id.to_string());
                     }
                     return Ok(code);
                 }
@@ -362,11 +362,11 @@ async fn act(
             if json {
                 say_json(&register::with_registered(&reply, registered));
             } else {
-                say(&reply.job_id.to_string());
+                say(&reply.ticket_id.to_string());
             }
         }
         Action::Logs {
-            job,
+            passenger,
             follow: forever,
             cursor,
         } => {
@@ -374,10 +374,10 @@ async fn act(
             return tokio::select! {
                 biased;
                 _ = tokio::signal::ctrl_c() => {
-                    eprintln!("depot: detached; job {job} goes on");
+                    eprintln!("depot: detached; passenger {passenger} goes on");
                     Ok(INTERRUPTED)
                 }
-                read = follow(client, job, cursor, forever, to) => read.map(|(next, eof)| {
+                read = follow(client, passenger, cursor, forever, to) => read.map(|(next, eof)| {
                     if !eof && !json {
                         eprintln!("depot: more may follow: --cursor {next}");
                     }
@@ -385,8 +385,8 @@ async fn act(
                 }),
             };
         }
-        Action::Artifacts(ArtifactsAction::List { job }) => {
-            let list = client.artifacts(job).await?;
+        Action::Parcels(ParcelsAction::List { passenger }) => {
+            let list = client.parcels(passenger).await?;
             if json {
                 say_json(&list);
             } else {
@@ -394,7 +394,7 @@ async fn act(
                     "{:<12}  {:>12}  {:<64}  NAME",
                     "ID", "BYTES", "SHA256"
                 ));
-                for a in &list.artifacts {
+                for a in &list.parcels {
                     say(&format!(
                         "{:<12}  {:>12}  {:<64}  {}",
                         plain(&a.id),
@@ -405,71 +405,71 @@ async fn act(
                 }
             }
         }
-        Action::Artifacts(ArtifactsAction::Fetch {
-            job,
+        Action::Parcels(ParcelsAction::Fetch {
+            passenger,
             output,
-            artifacts: wanted,
+            parcels: wanted,
         }) => {
-            let all = client.artifacts(job).await?.artifacts;
+            let all = client.parcels(passenger).await?.parcels;
             if let Some(id) = wanted.iter().find(|id| all.iter().all(|a| &a.id != *id)) {
                 return Err(DepotError::new(
                     ErrorCode::NotFound,
-                    format!("job {job} has no artifact {id:?}"),
+                    format!("passenger {passenger} has no parcel {id:?}"),
                 ));
             }
             let mut fetched = Vec::new();
-            for artifact in all
+            for parcel in all
                 .iter()
                 .filter(|a| wanted.is_empty() || wanted.contains(&a.id))
             {
-                let path = download_artifact(client, job, artifact, &output).await?;
+                let path = download_parcel(client, passenger, parcel, &output).await?;
                 if !json {
                     say(&plain(&path.display().to_string()));
                 }
                 fetched.push(serde_json::json!({
-                    "id": artifact.id,
-                    "name": artifact.name,
-                    "size": artifact.size,
-                    "sha256": artifact.sha256,
+                    "id": parcel.id,
+                    "name": parcel.name,
+                    "size": parcel.size,
+                    "sha256": parcel.sha256,
                     "path": path,
                 }));
             }
             if json {
                 say_json(&serde_json::json!({ "fetched": fetched }));
             } else if fetched.is_empty() {
-                eprintln!("depot: job {job} saved no artifacts");
+                eprintln!("depot: passenger {passenger} saved no parcels");
             }
         }
         Action::Retry {
-            job,
+            passenger,
             acknowledge_unknown,
         } => {
             let reply = client
-                .retry(job, acknowledge_unknown)
+                .retry(passenger, acknowledge_unknown)
                 .await
                 .inspect_err(|e| {
                     if e.code == ErrorCode::RetryNeedsAcknowledge {
                         eprintln!(
-                            "depot: check what the earlier attempt did, then add --acknowledge-unknown"
+                            "depot: check what the earlier trip did, then add --acknowledge-unknown"
                         );
                     }
                 })?;
             if reply.previous_outcome_unknown {
-                eprintln!("depot: warning: nobody knows how the earlier attempt ended, so its effects may now happen twice");
+                eprintln!("depot: warning: nobody knows how the earlier trip ended, so its effects may now happen twice");
             }
             if json {
                 say_json(&reply);
             } else {
                 say(&format!(
-                    "{}  attempt {}",
-                    reply.job_id, reply.attempt_number
+                    "{}  trip {}",
+                    reply.ticket_id, reply.trip_number
                 ));
             }
         }
         Action::List {
             state,
             project,
-            agent,
+            driver,
             limit,
             cursor,
         } => {
@@ -477,7 +477,7 @@ async fn act(
                 .list(&ListQuery {
                     state,
                     project,
-                    agent,
+                    driver,
                     cursor,
                     limit,
                 })
@@ -489,12 +489,12 @@ async fn act(
                     say(&line);
                 }
                 if let Some(next) = page.next_cursor {
-                    eprintln!("depot: more jobs: --cursor {next}");
+                    eprintln!("depot: more passengers: --cursor {next}");
                 }
             }
         }
-        Action::Tune { days, reservations: true } => {
-            let report = client.reservations(days).await?;
+        Action::Tune { days, seat_reservations: true } => {
+            let report = client.seat_reservations(days).await?;
             if json {
                 say_json(&report);
             } else {
@@ -503,71 +503,71 @@ async fn act(
                 }
             }
         }
-        Action::Status { job: None } => {
-            let pool = client.pool_status().await?;
+        Action::Status { passenger: None } => {
+            let fleet = client.fleet_status().await?;
             if json {
-                say_json(&pool);
+                say_json(&fleet);
             } else {
-                say(&plain(&pool.render()));
+                say(&plain(&fleet.render()));
             }
         }
-        Action::Status { job: Some(job) } => {
-            let status = client.status(job).await?;
+        Action::Status { passenger: Some(passenger) } => {
+            let status = client.status(passenger).await?;
             if json {
                 say_json(&status);
             } else {
                 describe(&status);
             }
         }
-        Action::Wait { jobs, any, timeout, .. } => {
+        Action::Wait { passengers, any, timeout, .. } => {
             let limit = timeout
                 .as_deref()
                 .map(parse_duration_seconds)
                 .transpose()?
                 .map(Duration::from_secs);
-            if let [job] = jobs[..] {
+            if let [passenger] = passengers[..] {
                 let waited_out = |waited: WaitResponse| {
                     if json {
                         say_json(&waited);
                     } else {
-                        describe(&waited.job);
+                        describe(&waited.passenger);
                     }
                     if !waited.terminal {
-                        eprintln!("depot: gave up waiting; job {} goes on", waited.job.id);
+                        eprintln!("depot: gave up waiting; passenger {} goes on", waited.passenger.id);
                         return exit::WAIT_EXPIRED;
                     }
-                    let outcome = waited.job.attempt.outcome.as_ref();
+                    let outcome = waited.passenger.trip.outcome.as_ref();
                     outcome.map_or(exit::UNKNOWN, |o| o.exit_code())
                 };
                 return tokio::select! {
                     biased;
                     _ = tokio::signal::ctrl_c() => {
-                        eprintln!("depot: detached; job {job} goes on. Come back with: busfactory depot wait {job}");
+                        eprintln!("depot: detached; passenger {passenger} goes on. Come back with: busfactory depot wait {passenger}");
                         Ok(INTERRUPTED)
                     }
-                    waited = wait(client, job, limit) => waited.map(waited_out),
+                    waited = wait(client, passenger, limit) => waited.map(waited_out),
                 };
             }
             let waited_out = |waited: WaitManyResponse| {
                 if json {
                     say_json(&waited);
                 } else {
-                    for each in &waited.jobs {
-                        describe(&each.job);
+                    for each in &waited.passengers {
+                        describe(&each.passenger);
                     }
                 }
                 if !waited.done {
-                    eprintln!("depot: gave up waiting; the jobs go on");
+                    eprintln!("depot: gave up waiting; the passengers go on");
                     return exit::WAIT_EXPIRED;
                 }
                 let code = |each: &WaitResponse| {
-                    each.job
-                        .attempt
+                    each.passenger
+                        .trip
                         .outcome
                         .as_ref()
                         .map_or(exit::UNKNOWN, |o| o.exit_code())
                 };
-                let mut settled = waited.jobs.iter().filter(|each| each.terminal);
+                let mut settled = waited.passengers.iter().filter(|each| each.terminal);
                 if any {
                     return settled.next().map_or(exit::UNKNOWN, code);
                 }
@@ -576,29 +576,29 @@ async fn act(
             return tokio::select! {
                 biased;
                 _ = tokio::signal::ctrl_c() => {
-                    eprintln!("depot: detached; the jobs go on");
+                    eprintln!("depot: detached; the passengers go on");
                     Ok(INTERRUPTED)
                 }
-                waited = wait_many(client, &jobs, !any, limit) => waited.map(waited_out),
+                waited = wait_many(client, &passengers, !any, limit) => waited.map(waited_out),
             };
         }
-        Action::Cancel { job, force } => {
+        Action::Cancel { passenger, force } => {
             let reply = if force {
-                client.force_cancel(job).await?
+                client.force_cancel(passenger).await?
             } else {
-                client.cancel(job).await?
+                client.cancel(passenger).await?
             };
             if json {
                 say_json(&reply);
             } else {
-                say(&format!("{}  {}", reply.job_id, reply.state.as_str()));
+                say(&format!("{}  {}", reply.ticket_id, reply.state.as_str()));
             }
         }
         Action::Audit { .. } => {
             return Err(DepotError::new(ErrorCode::NotImplemented, "audit reads the journal on the coordinator's host"))
         }
-        Action::Node(_) | Action::Guard(_) => {
-            return Err(DepotError::new(ErrorCode::NotImplemented, "node commands run on the manager"))
+        Action::Bus(_) | Action::Guard(_) => {
+            return Err(DepotError::new(ErrorCode::NotImplemented, "bus commands run on the manager"))
         }
         Action::Cache(action) => {
             use crate::cli::CacheAction;
@@ -619,13 +619,13 @@ async fn act(
                         }
                     }
                 }
-                CacheAction::Drop { key, pr, repo, reason, forget_node } => {
+                CacheAction::Drop { key, pr, repo, reason, forget_bus } => {
                     let drop = busfactory_depot_core::api::CacheDrop {
                         key: key.clone(),
                         pr: *pr,
                         repo: repo.clone(),
                         reason: Some(reason.clone()),
-                        forget_node: forget_node.clone(),
+                        forget_bus: forget_bus.clone(),
                     };
                     let done = client.cache_drop(&drop).await?;
                     if json {
@@ -636,8 +636,8 @@ async fn act(
                 }
             }
         }
-        Action::Workers => {
-            let reply = client.workers().await?;
+        Action::Buses => {
+            let reply = client.buses().await?;
             if !reply.backend_healthy {
                 eprintln!(
                     "depot: the manager cannot be asked, so this list may be stale or empty: {}",
@@ -647,21 +647,21 @@ async fn act(
             if json {
                 say_json(&reply);
             } else {
-                for line in worker_lines(&reply) {
+                for line in bus_lines(&reply) {
                     say(&line);
                 }
                 for gone in &reply.gone {
                     say(&plain(&gone.describe()));
                 }
                 say(&format!(
-                    "pool now {}, most in the last 24h {}",
-                    size(&reply.pool_now),
-                    size(&reply.pool_peak_24h)
+                    "fleet now {}, most in the last 24h {}",
+                    size(&reply.fleet_now),
+                    size(&reply.fleet_peak_24h)
                 ));
             }
         }
         Action::Report => {
-            let report = crate::pool_report::collect(client).await?;
+            let report = crate::fleet_report::collect(client).await?;
             if json {
                 say_json(&report);
             } else {
@@ -676,7 +676,7 @@ async fn act(
                 say_json(&reply);
             } else {
                 say(&format!(
-                    "{} queued, {} running or starting (the pool accepts {} unfinished jobs, {} per project)",
+                    "{} queued, {} running or starting (the fleet accepts {} unfinished passengers, {} per project)",
                     reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
                 ));
                 for p in &reply.profiles {
@@ -689,7 +689,7 @@ async fn act(
                 }
                 if let Some(head) = &reply.head {
                     say("head of the queue:");
-                    for line in node_lines(head) {
+                    for line in bus_lines(head) {
                         say(&line);
                     }
                 }
@@ -701,7 +701,7 @@ async fn act(
         Action::Serve
         | Action::State(_)
         | Action::Config(_)
-        | Action::Tune { reservations: false, .. }
+        | Action::Tune { seat_reservations: false, .. }
         | Action::LabHost { .. }
         | Action::DiskProbe { .. }
         | Action::BackupDrill { .. }
@@ -720,12 +720,12 @@ async fn act(
     Ok(0)
 }
 
-pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
+pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
     let mut lines = vec![format!(
         "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  RESERVED",
         "NAME", "HOSTNAME", "ARCH", "STATE", "ELIGIBLE", "CAPACITY", "DISK"
     )];
-    for w in &reply.workers {
+    for w in &reply.buses {
         let reason = w
             .availability_reason
             .as_deref()
@@ -745,7 +745,7 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
         let tags = if w.exclusive.is_empty() {
             tags
         } else {
-            format!("{tags} only {} jobs", plain(&w.exclusive.join(",")))
+            format!("{tags} only {} passengers", plain(&w.exclusive.join(",")))
         };
         let gpus = if w.gpus.is_none() {
             String::new()
@@ -802,9 +802,9 @@ fn disk_cell(disk: Option<&DiskInfo>) -> String {
     }
 }
 
-pub fn read_load(proc_root: &Path) -> Option<NodeLoad> {
+pub fn read_load(proc_root: &Path) -> Option<BusLoad> {
     let read = |name: &str| std::fs::read_to_string(proc_root.join(name)).ok();
-    NodeLoad::from_proc(
+    BusLoad::from_proc(
         &read("pressure/cpu")?,
         &read("pressure/io")?,
         &read("pressure/memory")?,
@@ -819,7 +819,7 @@ fn read_mem_available(proc_root: &Path) -> Option<u64> {
 
 pub async fn probe(
     client: &HttpClient,
-    node: &str,
+    bus: &str,
     proc_root: &Path,
     interval: u64,
     once: bool,
@@ -837,7 +837,7 @@ pub async fn probe(
         answer.as_ref().ok().map(|text| {
             busfactory_depot_core::hardware::gpu_names(text)
                 .into_iter()
-                .map(|model| busfactory_depot_core::worker::GpuCard { model: Some(model), vram_bytes: None })
+                .map(|model| busfactory_depot_core::bus::GpuCard { model: Some(model), vram_bytes: None })
                 .collect::<Vec<_>>()
         })
     };
@@ -859,11 +859,11 @@ pub async fn probe(
             continue;
         };
         let stat = read_stat();
-        let load = NodeLoad {
+        let load = BusLoad {
             cpu_busy_pct: previous_stat
                 .as_deref()
                 .zip(stat.as_deref())
-                .and_then(|(before, after)| NodeLoad::busy_between(before, after)),
+                .and_then(|(before, after)| BusLoad::busy_between(before, after)),
             ..load
         };
         previous_stat = stat;
@@ -883,7 +883,7 @@ pub async fn probe(
                 None => None,
             };
             let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu, hardware: Some(hardware), io_top: None };
-            return client.send_report(node, &report).await.map(|_| 0);
+            return client.send_report(bus, &report).await.map(|_| 0);
         }
         let io_top = if sample_io {
             let after = busfactory_depot_core::io_attribution::read_snapshot(
@@ -900,7 +900,7 @@ pub async fn probe(
             None
         };
         let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: None, hardware: Some(hardware.clone()), io_top };
-        sample_io = match client.send_report(node, &report).await {
+        sample_io = match client.send_report(bus, &report).await {
             Ok(asked) => asked,
             Err(e) => {
                 eprintln!("depot probe: {}", plain(&e.message));
@@ -922,9 +922,9 @@ pub async fn probe(
                     }
                     let gpu = GpuProbe::from_query(answer, expected);
                     if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
-                        let load = NodeLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
+                        let load = BusLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
                         let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
-                        if let Err(e) = client.send_report(node, &report).await {
+                        if let Err(e) = client.send_report(bus, &report).await {
                             eprintln!("depot probe: {}", plain(&e.message));
                         }
                     }
@@ -952,7 +952,7 @@ pub fn dropped_line(done: &busfactory_depot_core::api::CacheDropped) -> String {
         );
     }
     format!(
-        "destroying {}: {} volumes ({}) not removed yet because a node has not answered; it keeps trying, and busfactory depot cache list shows the key until they are gone",
+        "destroying {}: {} volumes ({}) not removed yet because a bus has not answered; it keeps trying, and busfactory depot cache list shows the key until they are gone",
         done.destroying.join(", "),
         done.volumes,
         format_bytes(done.bytes)
@@ -967,36 +967,36 @@ pub fn cache_lines(status: &busfactory_depot_core::api::CacheStatus) -> Vec<Stri
         lines.push(format!("{}{pr}  {}  generation {}{busy}", plain(&key.key), key.state, key.generation));
         for copy in &key.copies {
             let doomed = if copy.doomed { "  going" } else { "" };
-            lines.push(format!("    {}  {}  {}{doomed}", plain(&copy.node), plain(&copy.volume), format_bytes(copy.bytes)));
+            lines.push(format!("    {}  {}  {}{doomed}", plain(&copy.bus), plain(&copy.volume), format_bytes(copy.bytes)));
         }
     }
     if status.keys.is_empty() {
         lines.push("no cache keys".to_string());
     }
     for left in &status.leftovers {
-        lines.push(format!("leftover: {} on {} has no key", plain(&left.volume), plain(&left.node)));
+        lines.push(format!("leftover: {} on {} has no key", plain(&left.volume), plain(&left.bus)));
     }
     for over in &status.over_budget {
-        lines.push(format!("over budget: {} holds {} of {}", plain(&over.node), format_bytes(over.bytes), format_bytes(over.max_bytes)));
+        lines.push(format!("over budget: {} holds {} of {}", plain(&over.bus), format_bytes(over.bytes), format_bytes(over.max_bytes)));
     }
     lines
 }
 
-fn node_lines(placement: &Placement) -> Vec<String> {
+fn bus_lines(placement: &Placement) -> Vec<String> {
     placement
-        .nodes
+        .buses
         .iter()
-        .map(|node| {
-        let why = if node.blockers.is_empty() {
+        .map(|bus| {
+        let why = if bus.blockers.is_empty() {
             "has room now".to_string()
         } else {
-            node.blockers
+            bus.blockers
                 .iter()
                 .map(blocker)
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let scored = node.score.map_or_else(String::new, |s| {
+        let scored = bus.score.map_or_else(String::new, |s| {
             let mut parts = vec![format!("room {}", s.room_permille)];
             parts.extend(s.io_pct.map(|p| format!("io {p}%")));
             parts.extend(match (s.cpu_busy_pct, s.cpu_pct) {
@@ -1006,7 +1006,7 @@ fn node_lines(placement: &Placement) -> Vec<String> {
             });
             format!(" (score {}: {})", s.total_permille, parts.join(", "))
         });
-        format!("node     {}: {why}{scored}", plain(&node.worker))
+        format!("bus     {}: {why}{scored}", plain(&bus.bus))
         })
         .collect()
 }
@@ -1039,10 +1039,10 @@ fn blocker(b: &Blocker) -> String {
             format_bytes(*wanted_bytes),
             format_bytes(*free_bytes)
         ),
-        Blocker::Platform { wanted, node } => {
-            format!("platform ({:?} wanted, node is {:?})", wanted.arch, node.arch)
+        Blocker::Platform { wanted, bus } => {
+            format!("platform ({:?} wanted, bus is {:?})", wanted.arch, bus.arch)
         }
-        Blocker::NotEligible => "not in this pool".to_string(),
+        Blocker::NotEligible => "not in this fleet".to_string(),
         Blocker::NotReady { availability } => {
             format!("not ready ({})", format!("{availability:?}").to_lowercase())
         }
@@ -1052,30 +1052,30 @@ fn blocker(b: &Blocker) -> String {
 pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
     let mut lines = vec![format!(
         "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  COMMAND",
-        "JOB", "STATE", "BY", "OUTCOME", "PEAK", "CACHE"
+        "PASSENGER", "STATE", "BY", "OUTCOME", "PEAK", "CACHE"
     )];
-    for job in &page.jobs {
+    for passenger in &page.passengers {
         lines.push(format!(
             "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {}",
-            job.id.to_string(),
-            job.state.as_str(),
-            plain(&job.principal),
+            passenger.id.to_string(),
+            passenger.state.as_str(),
+            plain(&passenger.principal),
             plain(
-                &job.attempt
+                &passenger.trip
                     .outcome
                     .as_ref()
                     .map_or_else(String::new, |o| o.summary())
             ),
-            job.attempt
+            passenger.trip
                 .peak_memory_bytes
                 .map_or_else(|| "-".into(), format_bytes),
-            job.attempt.cache_start.map_or("-", |s| s.as_str()),
-            plain(&job.request.argv.join(" "))
+            passenger.trip.cache_start.map_or("-", |s| s.as_str()),
+            plain(&passenger.request.argv.join(" "))
         ));
     }
-    for w in &page.workers {
+    for w in &page.buses {
         lines.push(format!(
-            "worker {}: reserved {} of {}",
+            "bus {}: reserved {} of {}",
             plain(&w.hostname),
             w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
             size(&w.total)
@@ -1084,50 +1084,50 @@ pub fn list_lines(page: &busfactory_depot_core::api::ListPage) -> Vec<String> {
     lines
 }
 
-fn describe(job: &JobStatus) {
-    for line in describe_lines(job) {
+fn describe(passenger: &PassengerStatus) {
+    for line in describe_lines(passenger) {
         say(&line);
     }
 }
 
-pub fn describe_lines(job: &JobStatus) -> Vec<String> {
+pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
     let mut lines = Vec::new();
     let mut say = |line: &str| lines.push(line.to_string());
-    say(&format!("job      {}", job.id));
-    say(&format!("state    {}", job.state.as_str()));
-    if let Some(reason) = &job.reason {
+    say(&format!("passenger      {}", passenger.id));
+    say(&format!("state    {}", passenger.state.as_str()));
+    if let Some(reason) = &passenger.reason {
         say(&format!("reason   {}", plain(reason)));
     }
-    say(&format!("command  {}", plain(&job.request.argv.join(" "))));
-    say(&format!("wants    {}", size(&job.request.resources)));
-    say(&format!("attempt  {}", job.attempt.number));
-    if let Some(peak) = job.attempt.peak_memory_bytes {
+    say(&format!("command  {}", plain(&passenger.request.argv.join(" "))));
+    say(&format!("wants    {}", size(&passenger.request.resources)));
+    say(&format!("trip  {}", passenger.trip.number));
+    if let Some(peak) = passenger.trip.peak_memory_bytes {
         say(&format!("peak     {}", format_bytes(peak)));
     }
-    if let Some(anon) = job.attempt.peak_anon_bytes {
+    if let Some(anon) = passenger.trip.peak_anon_bytes {
         say(&format!("anon     {}", format_bytes(anon)));
     }
-    if let Some(usec) = job.attempt.cpu_usec {
+    if let Some(usec) = passenger.trip.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
     }
-    if let Some(start) = job.attempt.cache_start {
+    if let Some(start) = passenger.trip.cache_start {
         say(&format!("cache    {}", start.as_str()));
     }
-    if let Some(hint) = &job.hint {
+    if let Some(hint) = &passenger.hint {
         say(&format!("hint     {}", plain(hint)));
     }
-    if let Some(placement) = &job.placement {
+    if let Some(placement) = &passenger.placement {
         if let Some(position) = placement.queue_position {
             say(&format!("queue    number {position}"));
         }
-        for line in node_lines(placement) {
+        for line in bus_lines(placement) {
             say(&line);
         }
     }
-    if let Some(worker) = &job.attempt.worker_id {
-        say(&format!("worker   {}", plain(worker)));
+    if let Some(bus) = &passenger.trip.bus_id {
+        say(&format!("bus   {}", plain(bus)));
     }
-    if let Some(outcome) = &job.attempt.outcome {
+    if let Some(outcome) = &passenger.trip.outcome {
         if let Some(code) = outcome.command_exit_code {
             say(&format!("exit     {code}"));
         }
@@ -1197,12 +1197,12 @@ pub async fn stage_workspace(
 ) -> Result<String, DepotError> {
     let internal = |e: String| DepotError::new(ErrorCode::Internal, format!("packing: {e}"));
     let exclude = config.client.exclude.clone();
-    let limits = SnapshotLimits {
-        max_bytes: parse_bytes(&config.limits.max_snapshot)?,
-        ..SnapshotLimits::default()
+    let limits = LuggageLimits {
+        max_bytes: parse_bytes(&config.limits.max_luggage)?,
+        ..LuggageLimits::default()
     };
     let mut scratch = tempfile::Builder::new();
-    scratch.prefix("depot-snapshot-");
+    scratch.prefix("depot-luggage-");
     #[cfg(unix)]
     scratch.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     let scratch = scratch.tempdir().map_err(|e| internal(e.to_string()))?;
@@ -1218,7 +1218,7 @@ pub async fn stage_workspace(
     .await
     .map_err(|e| internal(e.to_string()))??;
     eprintln!(
-        "depot: packed {} files, {} bytes (limits.max_snapshot is {} bytes)",
+        "depot: packed {} files, {} bytes (limits.max_luggage is {} bytes)",
         packed.manifest.file_count(),
         packed.manifest.total_bytes(),
         limits.max_bytes
@@ -1253,7 +1253,7 @@ pub async fn stage_workspace(
         }
     };
     eprintln!(
-        "depot: source: {} files, snapshot {}{}",
+        "depot: source: {} files, luggage {}{}",
         packed.manifest.entries.len(),
         staged.digest,
         if staged.already_present {
@@ -1266,13 +1266,13 @@ pub async fn stage_workspace(
 }
 
 async fn send(
-    job: JobArgs,
+    passenger: PassengerArgs,
     config: &DepotConfig,
     client: &dyn DepotClient,
 ) -> Result<(SubmitResponse, String), DepotError> {
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
-    for pair in &job.env {
+    for pair in &passenger.env {
         let (key, value) = pair.split_once('=').ok_or_else(|| {
             DepotError::new(ErrorCode::InvalidArgument, "--env takes KEY=VALUE")
         })?;
@@ -1286,15 +1286,15 @@ async fn send(
                 format!("current directory: {e}"),
             )
         })?;
-    let root = workspace(config, &here, job.workspace.as_deref())?;
-    if job.extra_workspaces.len() > MAX_EXTRA_SNAPSHOTS {
+    let root = workspace(config, &here, passenger.workspace.as_deref())?;
+    if passenger.extra_workspaces.len() > MAX_EXTRA_LUGGAGE {
         return Err(DepotError::new(
             ErrorCode::InvalidArgument,
-            format!("at most {MAX_EXTRA_SNAPSHOTS} --extra-workspace"),
+            format!("at most {MAX_EXTRA_LUGGAGE} --extra-workspace"),
         ));
     }
     let mut extras: Vec<(String, PathBuf)> = Vec::new();
-    for pair in &job.extra_workspaces {
+    for pair in &passenger.extra_workspaces {
         let (name, dir) = pair
             .split_once('=')
             .filter(|(name, dir)| is_env_name(name) && !dir.is_empty())
@@ -1320,9 +1320,9 @@ async fn send(
         .filter(|under| !under.as_os_str().is_empty())
         .and_then(Path::to_str)
         .map(str::to_string);
-    let pattern = |required| move |glob| ArtifactPattern { glob, required };
-    let any = job.platform == Some(PlatformChoice::Any);
-    let platform = match job.platform {
+    let pattern = |required| move |glob| ParcelPattern { glob, required };
+    let any = passenger.platform == Some(PlatformChoice::Any);
+    let platform = match passenger.platform {
         Some(PlatformChoice::Amd64) => Some(Platform { arch: Arch::Amd64 }),
         Some(PlatformChoice::Arm64) => Some(Platform { arch: Arch::Arm64 }),
         _ => None,
@@ -1330,7 +1330,7 @@ async fn send(
     let branch = root
         .as_deref()
         .filter(|_| {
-            job.profile
+            passenger.profile
                 .as_deref()
                 .and_then(|name| config.profile(name).ok())
                 .is_some_and(|p| p.cache_key.as_deref() == Some("branch"))
@@ -1354,52 +1354,52 @@ async fn send(
             });
             Some(busfactory_depot_core::request::branch_key(&repo_id, &branch))
         });
-    let spec = JobSpec {
-        argv: job.argv,
-        profile: job.profile,
-        cpu: job.cpu,
-        memory: job.memory,
-        disk: job.disk,
-        image: job.image,
+    let spec = PassengerSpec {
+        argv: passenger.argv,
+        profile: passenger.profile,
+        cpu: passenger.cpu,
+        memory: passenger.memory,
+        disk: passenger.disk,
+        image: passenger.image,
         platform,
-        cwd: job.cwd.or(under),
-        execution_timeout_seconds: seconds(job.timeout)?,
-        queue_timeout_seconds: seconds(job.queue_timeout)?,
-        priority: job.priority,
-        requires: job.requires,
-        gpus: job.gpus,
-        retries: job.retries,
-        retry_on_timeout: job.retry_on.is_some(),
+        cwd: passenger.cwd.or(under),
+        execution_timeout_seconds: seconds(passenger.timeout)?,
+        queue_timeout_seconds: seconds(passenger.queue_timeout)?,
+        priority: passenger.priority,
+        requires: passenger.requires,
+        gpus: passenger.gpus,
+        retries: passenger.retries,
+        retry_on_timeout: passenger.retry_on.is_some(),
         env,
-        artifacts: job
-            .artifacts
+        parcels: passenger
+            .parcels
             .into_iter()
             .map(pattern(false))
-            .chain(job.required_artifacts.into_iter().map(pattern(true)))
+            .chain(passenger.required_parcels.into_iter().map(pattern(true)))
             .collect(),
-        idempotency_key: job.idempotency_key,
-        cache_key: job.cache_key,
-        pr: job.pr,
-        repo: job.repo,
-        cache_reset: job.cache_reset,
-        class: job.class,
+        idempotency_key: passenger.idempotency_key,
+        cache_key: passenger.cache_key,
+        pr: passenger.pr,
+        repo: passenger.repo,
+        cache_reset: passenger.cache_reset,
+        class: passenger.class,
         branch,
-        project: job.project,
-        agent: job.agent,
-        ..JobSpec::default()
+        project: passenger.project,
+        driver: passenger.driver,
+        ..PassengerSpec::default()
     };
-    let known = config.with_pool_images(spec.profile.as_deref(), any, client).await;
+    let known = config.with_fleet_images(spec.profile.as_deref(), any, client).await;
     let mut request = if any {
         known.any_arch(spec)?
     } else {
         known.request(spec)?
     };
-    if let Ok(pool) = client.images().await {
+    if let Ok(fleet) = client.images().await {
         let wanted = std::iter::once(&request.image)
             .chain(request.alternatives.iter().map(|a| &a.image));
         for image in wanted {
-            if !pool.images.contains_key(image) {
-                return Err(unknown_image_alias(image, &pool.images));
+            if !fleet.images.contains_key(image) {
+                return Err(unknown_image_alias(image, &fleet.images));
             }
         }
     }
@@ -1412,7 +1412,7 @@ async fn send(
     match root {
         Some(root) => {
             let digest = stage_workspace(client, config, root).await?;
-            request.snapshot = Some(digest);
+            request.luggage = Some(digest);
         }
         None => eprintln!(
             "depot: not in a git worktree, so no source is sent; the command runs on the image alone"
@@ -1420,12 +1420,12 @@ async fn send(
     }
     for (name, tree) in extras {
         let digest = stage_workspace(client, config, tree).await?;
-        request.extra_snapshots.insert(name, digest);
+        request.extra_luggage.insert(name, digest);
     }
     let reply = client.submit(&request).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
             eprintln!(
-                "depot: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
+                "depot: the passenger may have been accepted; to try again without making a second one, add --idempotency-key {}",
                 request.idempotency_key
             );
         }
@@ -1467,17 +1467,17 @@ fn print(page: &LogPage, to: To) {
 
 async fn follow(
     client: &dyn DepotClient,
-    job: JobId,
+    passenger: TicketId,
     mut cursor: u64,
     forever: bool,
     to: To,
 ) -> Result<(u64, bool), DepotError> {
     let mut lost: Option<tokio::time::Instant> = None;
     let mut reached = false;
-    let mut state: Option<JobState> = None;
+    let mut state: Option<PassengerState> = None;
     let mut cut = false;
     loop {
-        let page = match client.logs(job, cursor, MAX_LOG_PAGE_BYTES).await {
+        let page = match client.logs(passenger, cursor, MAX_LOG_PAGE_BYTES).await {
             Ok(page) => page,
             Err(e) if forever && reached && e.code == ErrorCode::CoordinatorUnavailable => {
                 let since = *lost.get_or_insert_with(|| {
@@ -1500,7 +1500,7 @@ async fn follow(
         }
         if page.truncated && !cut {
             cut = true;
-            eprintln!("depot: some output was dropped to stay inside the pool's log limit");
+            eprintln!("depot: some output was dropped to stay inside the fleet's log limit");
         }
         cursor = page.next_cursor;
         if page.eof || (quiet && !forever) {
@@ -1508,12 +1508,12 @@ async fn follow(
         }
         if quiet {
             let asked = tokio::time::Instant::now();
-            match client.wait_change(job, MAX_WAIT_MS).await {
+            match client.wait_change(passenger, MAX_WAIT_MS).await {
                 Ok(now) => {
-                    if to == To::Streams && state != Some(now.job.state) {
-                        state = Some(now.job.state);
-                        if let Some(reason) = &now.job.reason {
-                            eprintln!("depot: {}: {}", now.job.state.as_str(), plain(reason));
+                    if to == To::Streams && state != Some(now.passenger.state) {
+                        state = Some(now.passenger.state);
+                        if let Some(reason) = &now.passenger.reason {
+                            eprintln!("depot: {}: {}", now.passenger.state.as_str(), plain(reason));
                         }
                     }
                 }
@@ -1527,24 +1527,24 @@ async fn follow(
     }
 }
 
-async fn run_job(
-    job: JobArgs,
+async fn run_passenger(
+    passenger: PassengerArgs,
     cancel_on_interrupt: bool,
     config: &DepotConfig,
     client: &dyn DepotClient,
     json: bool,
     sessions: &Path,
 ) -> Result<u8, DepotError> {
-    let pending = match register::before(&job, sessions) {
+    let pending = match register::before(&passenger, sessions) {
         Ok(pending) => pending,
         Err(code) => return Ok(code),
     };
-    let (reply, workspace) = send(job, config, client).await?;
-    let id = reply.job_id;
+    let (reply, workspace) = send(passenger, config, client).await?;
+    let id = reply.ticket_id;
     let registered = match pending.after(&reply, &workspace) {
         Ok(registered) => registered,
         Err(code) => {
-            eprintln!("depot: job {id}");
+            eprintln!("depot: passenger {id}");
             if json {
                 say_json(&register::with_registered(&reply, false));
             }
@@ -1553,7 +1553,7 @@ async fn run_job(
     };
     let to = if json { To::Stderr } else { To::Streams };
     let followed = async {
-        eprintln!("depot: job {id}");
+        eprintln!("depot: passenger {id}");
         follow(client, id, 0, true, to).await?;
         wait(client, id, None).await
     };
@@ -1561,13 +1561,13 @@ async fn run_job(
         if json {
             say_json(&register::with_registered(waited, registered));
         }
-        let outcome = waited.job.attempt.outcome.as_ref();
+        let outcome = waited.passenger.trip.outcome.as_ref();
         let code = outcome.map_or(exit::UNKNOWN, |o| o.exit_code());
         if code != 0 {
             let why = outcome.and_then(|o| o.message.as_deref()).unwrap_or("");
             eprintln!(
-                "depot: job {id} ended {} {}",
-                waited.job.state.as_str(),
+                "depot: passenger {id} ended {} {}",
+                waited.passenger.state.as_str(),
                 plain(why)
             );
         }
@@ -1579,10 +1579,10 @@ async fn run_job(
         waited = followed => return waited.map(|w| finished(&w)),
     }
     if !cancel_on_interrupt {
-        eprintln!("depot: detached; job {id} goes on. Come back with: busfactory depot logs {id} --follow");
+        eprintln!("depot: detached; passenger {id} goes on. Come back with: busfactory depot logs {id} --follow");
         return Ok(INTERRUPTED);
     }
-    eprintln!("depot: cancelling job {id}; interrupt again to stop waiting for it");
+    eprintln!("depot: cancelling passenger {id}; interrupt again to stop waiting for it");
     client.cancel(id).await?;
     tokio::select! {
         biased;
@@ -1602,11 +1602,11 @@ async fn run_job(
 
 async fn wait(
     client: &dyn DepotClient,
-    job: JobId,
+    passenger: TicketId,
     limit: Option<Duration>,
 ) -> Result<WaitResponse, DepotError> {
     let started = tokio::time::Instant::now();
-    client.status(job).await?;
+    client.status(passenger).await?;
     let mut lost: Option<tokio::time::Instant> = None;
     loop {
         let left = limit.map(|l| l.saturating_sub(started.elapsed()));
@@ -1614,7 +1614,7 @@ async fn wait(
             u64::try_from(l.as_millis()).map_or(MAX_WAIT_MS, |ms| ms.min(MAX_WAIT_MS))
         });
         let asked = tokio::time::Instant::now();
-        match client.wait(job, slice).await {
+        match client.wait(passenger, slice).await {
             Ok(reply) if reply.terminal => return Ok(reply),
             Ok(reply) => {
                 lost = None;
@@ -1642,7 +1642,7 @@ async fn wait(
 
 async fn wait_many(
     client: &dyn DepotClient,
-    jobs: &[JobId],
+    passengers: &[TicketId],
     all: bool,
     limit: Option<Duration>,
 ) -> Result<WaitManyResponse, DepotError> {
@@ -1654,7 +1654,7 @@ async fn wait_many(
             u64::try_from(l.as_millis()).map_or(MAX_WAIT_MS, |ms| ms.min(MAX_WAIT_MS))
         });
         let asked = tokio::time::Instant::now();
-        match client.wait_many(jobs, all, slice).await {
+        match client.wait_many(passengers, all, slice).await {
             Ok(reply) if reply.done => return Ok(reply),
             Ok(reply) => {
                 lost = None;

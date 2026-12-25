@@ -1,4 +1,4 @@
-//! C1.4 from the command line: the ledger, handoff and memory commands, and the continuity loop
+//! C1.4 from the command line: the logbook, transfer and memory commands, and the continuity loop
 //! of a session end to end on the scripted fake (the M5 exit).
 
 mod common;
@@ -30,8 +30,8 @@ fn proj(home: &Path) -> PathBuf {
     home.join("proj")
 }
 
-fn handoffs(home: &Path, topic: &str) -> Vec<PathBuf> {
-    let dir = proj(home).join("thoughts/shared/handoffs").join(topic);
+fn transfers(home: &Path, topic: &str) -> Vec<PathBuf> {
+    let dir = proj(home).join("thoughts/shared/transfers").join(topic);
     let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -42,22 +42,22 @@ fn handoffs(home: &Path, topic: &str) -> Vec<PathBuf> {
     files
 }
 
-// ---- ledger ---------------------------------------------------------------------------------
+// ---- logbook ---------------------------------------------------------------------------------
 
 #[test]
-fn a_ledger_is_started_changed_and_shown() {
+fn a_logbook_is_started_changed_and_shown() {
     let home = xdg_temp();
     let h = home.path();
-    let out = busfactory(h, &["ledger", "show"]);
+    let out = busfactory(h, &["logbook", "show"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        stderr(&out).contains("ledger new general"),
+        stderr(&out).contains("logbook new general"),
         "{}",
         stderr(&out)
     );
 
-    let made = stdout(&ok(h, &["ledger", "new", "auth"]));
-    let file = proj(h).join("thoughts/ledgers/CONTINUITY_auth.md");
+    let made = stdout(&ok(h, &["logbook", "new", "auth"]));
+    let file = proj(h).join("thoughts/logbooks/CONTINUITY_auth.md");
     assert_eq!(made.trim(), file.to_string_lossy());
     let text = fs::read_to_string(&file).unwrap();
     for s in [
@@ -71,21 +71,23 @@ fn a_ledger_is_started_changed_and_shown() {
         assert!(text.contains(s), "{s}: {text}");
     }
     assert_eq!(
-        busfactory(h, &["ledger", "new", "auth"]).status.code(),
+        busfactory(h, &["logbook", "new", "auth"]).status.code(),
         Some(2),
         "not overwritten"
     );
     // A topic is one path segment: nothing that climbs or hides.
     assert_eq!(
-        busfactory(h, &["ledger", "new", "../escape"]).status.code(),
+        busfactory(h, &["logbook", "new", "../escape"])
+            .status
+            .code(),
         Some(2)
     );
     assert_eq!(
-        busfactory(h, &["ledger", "new", ".hidden"]).status.code(),
+        busfactory(h, &["logbook", "new", ".hidden"]).status.code(),
         Some(2)
     );
     assert_eq!(
-        fs::read_dir(proj(h).join("thoughts/ledgers"))
+        fs::read_dir(proj(h).join("thoughts/logbooks"))
             .unwrap()
             .count(),
         1
@@ -96,7 +98,7 @@ fn a_ledger_is_started_changed_and_shown() {
         &[
             "--topic",
             "auth",
-            "ledger",
+            "logbook",
             "update",
             "goal",
             "Move auth to middleware",
@@ -107,7 +109,7 @@ fn a_ledger_is_started_changed_and_shown() {
         &[
             "--topic",
             "auth",
-            "ledger",
+            "logbook",
             "update",
             "in_progress",
             "write the test",
@@ -118,28 +120,28 @@ fn a_ledger_is_started_changed_and_shown() {
         &[
             "--topic",
             "auth",
-            "ledger",
+            "logbook",
             "update",
             "In Progress",
             "run the migration",
             "--append",
         ],
     );
-    let shown = json_out(&ok(h, &["--topic", "auth", "ledger", "show", "--json"]));
+    let shown = json_out(&ok(h, &["--topic", "auth", "logbook", "show", "--json"]));
     assert_eq!(shown["topic"], "auth");
     assert_eq!(shown["sections"]["Goal"], "Move auth to middleware");
     assert_eq!(
         shown["sections"]["In Progress"],
         "- write the test\n- run the migration"
     );
-    assert!(stdout(&ok(h, &["--topic", "auth", "ledger", "show"]))
+    assert!(stdout(&ok(h, &["--topic", "auth", "logbook", "show"]))
         .contains("## In Progress\n- write the test\n"));
 
-    let bad = busfactory(h, &["--topic", "auth", "ledger", "update", "notes", "x"]);
+    let bad = busfactory(h, &["--topic", "auth", "logbook", "update", "notes", "x"]);
     assert_eq!(bad.status.code(), Some(2));
     assert!(stderr(&bad).contains("Goal, Completed"), "{}", stderr(&bad));
     assert_eq!(
-        busfactory(h, &["--topic", "a b", "ledger", "show"])
+        busfactory(h, &["--topic", "a b", "logbook", "show"])
             .status
             .code(),
         Some(2)
@@ -147,25 +149,25 @@ fn a_ledger_is_started_changed_and_shown() {
 }
 
 #[test]
-fn the_most_recently_modified_ledger_is_the_topic_unless_one_is_given() {
+fn the_most_recently_modified_logbook_is_the_topic_unless_one_is_given() {
     let home = xdg_temp();
     let h = home.path();
-    ok(h, &["ledger", "new", "first"]);
-    ok(h, &["ledger", "new", "second"]);
+    ok(h, &["logbook", "new", "first"]);
+    ok(h, &["logbook", "new", "second"]);
     assert_eq!(
-        json_out(&ok(h, &["ledger", "show", "--json"]))["topic"],
+        json_out(&ok(h, &["logbook", "show", "--json"]))["topic"],
         "second"
     );
     ok(
         h,
-        &["--topic", "first", "ledger", "update", "goal", "touch it"],
+        &["--topic", "first", "logbook", "update", "goal", "touch it"],
     );
     assert_eq!(
-        json_out(&ok(h, &["ledger", "show", "--json"]))["topic"],
+        json_out(&ok(h, &["logbook", "show", "--json"]))["topic"],
         "first"
     );
     assert_eq!(
-        json_out(&ok(h, &["--topic", "second", "ledger", "show", "--json"]))["topic"],
+        json_out(&ok(h, &["--topic", "second", "logbook", "show", "--json"]))["topic"],
         "second"
     );
 
@@ -189,31 +191,31 @@ fn the_most_recently_modified_ledger_is_the_topic_unless_one_is_given() {
     };
     git(&["init", "-q", "-b", "feature/login"]);
     git(&["commit", "-q", "--allow-empty", "-m", "first"]);
-    ok(h, &["ledger", "update", "goal", "on a branch"]);
+    ok(h, &["logbook", "update", "goal", "on a branch"]);
     assert!(proj(h)
-        .join("thoughts/ledgers/CONTINUITY_feature-login.md")
+        .join("thoughts/logbooks/CONTINUITY_feature-login.md")
         .exists());
 }
 
-// ---- handoff --------------------------------------------------------------------------------
+// ---- transfer --------------------------------------------------------------------------------
 
 #[test]
-fn handoffs_are_created_listed_and_shown() {
+fn transfers_are_created_listed_and_shown() {
     let home = xdg_temp();
     let h = home.path();
-    let none = busfactory(h, &["handoff", "show"]);
+    let none = busfactory(h, &["transfer", "show"]);
     assert_eq!(none.status.code(), Some(2), "{}", stderr(&none));
-    let no_goal = busfactory(h, &["--topic", "auth", "handoff", "create"]);
+    let no_goal = busfactory(h, &["--topic", "auth", "transfer", "create"]);
     assert_eq!(no_goal.status.code(), Some(2));
     assert!(stderr(&no_goal).contains("no goal"), "{}", stderr(&no_goal));
-    assert!(handoffs(h, "auth").is_empty());
+    assert!(transfers(h, "auth").is_empty());
 
     ok(
         h,
         &[
             "--topic",
             "auth",
-            "ledger",
+            "logbook",
             "update",
             "goal",
             "Move auth to middleware",
@@ -224,7 +226,7 @@ fn handoffs_are_created_listed_and_shown() {
         &[
             "--topic",
             "auth",
-            "ledger",
+            "logbook",
             "update",
             "in progress",
             "run the migration\nadd a test",
@@ -235,7 +237,7 @@ fn handoffs_are_created_listed_and_shown() {
         &[
             "--topic",
             "auth",
-            "handoff",
+            "transfer",
             "create",
             "--outcome",
             "partial-plus",
@@ -244,7 +246,7 @@ fn handoffs_are_created_listed_and_shown() {
     let path = PathBuf::from(made.trim());
     assert_eq!(
         path.parent().unwrap(),
-        proj(h).join("thoughts/shared/handoffs/auth")
+        proj(h).join("thoughts/shared/transfers/auth")
     );
     assert!(path
         .file_name()
@@ -260,13 +262,13 @@ fn handoffs_are_created_listed_and_shown() {
         "{text}"
     );
 
-    // `BUSFACTORY_OUTCOME` answers when there is no flag; `--goal` and `--now` replace the ledger's.
+    // `BUSFACTORY_OUTCOME` answers when there is no flag; `--goal` and `--now` replace the logbook's.
     let second = command(h)
         .env("BUSFACTORY_OUTCOME", "succeeded")
         .args([
             "--topic",
             "other",
-            "handoff",
+            "transfer",
             "create",
             "--goal",
             "Another goal",
@@ -286,17 +288,24 @@ fn handoffs_are_created_listed_and_shown() {
     assert_eq!(
         busfactory(
             h,
-            &["--topic", "auth", "handoff", "create", "--outcome", "great"]
+            &[
+                "--topic",
+                "auth",
+                "transfer",
+                "create",
+                "--outcome",
+                "great"
+            ]
         )
         .status
         .code(),
         Some(2)
     );
 
-    // Every topic, newest first, as an object (`handoff` schema); one topic with --topic.
-    let all = json_out(&ok(h, &["handoff", "list", "--json"]));
-    assert_valid("handoff", &all);
-    let listed = all["handoffs"].as_array().unwrap();
+    // Every topic, newest first, as an object (`transfer` schema); one topic with --topic.
+    let all = json_out(&ok(h, &["transfer", "list", "--json"]));
+    assert_valid("transfer", &all);
+    let listed = all["transfers"].as_array().unwrap();
     assert_eq!(listed.len(), 2);
     assert!(listed.iter().any(|e| e["topic"] == "auth"
         && e["outcome"] == "PARTIAL_PLUS"
@@ -304,27 +313,27 @@ fn handoffs_are_created_listed_and_shown() {
     assert!(listed
         .iter()
         .any(|e| e["topic"] == "other" && e["status"] == "complete"));
-    let one = json_out(&ok(h, &["--topic", "auth", "handoff", "list", "--json"]));
-    assert_eq!(one["handoffs"].as_array().unwrap().len(), 1);
-    assert!(stdout(&ok(h, &["handoff", "list"])).lines().count() == 2);
+    let one = json_out(&ok(h, &["--topic", "auth", "transfer", "list", "--json"]));
+    assert_eq!(one["transfers"].as_array().unwrap().len(), 1);
+    assert!(stdout(&ok(h, &["transfer", "list"])).lines().count() == 2);
 
     // `show` takes a path, or the newest.
     let shown = json_out(&ok(
         h,
-        &["handoff", "show", path.to_str().unwrap(), "--json"],
+        &["transfer", "show", path.to_str().unwrap(), "--json"],
     ));
-    assert_valid("handoff", &shown);
+    assert_valid("transfer", &shown);
     assert_eq!(shown["goal"], "Move auth to middleware");
     assert_eq!(shown["next"], json!(["add a test"]));
     assert_eq!(
-        stdout(&ok(h, &["handoff", "show", path.to_str().unwrap()])),
+        stdout(&ok(h, &["transfer", "show", path.to_str().unwrap()])),
         text
     );
     assert_eq!(
-        json_out(&ok(h, &["--topic", "auth", "handoff", "show", "--json"]))["session"],
+        json_out(&ok(h, &["--topic", "auth", "transfer", "show", "--json"]))["session"],
         "auth"
     );
-    let missing = busfactory(h, &["handoff", "show", "nowhere.yaml"]);
+    let missing = busfactory(h, &["transfer", "show", "nowhere.yaml"]);
     assert_eq!(missing.status.code(), Some(2));
 }
 
@@ -334,7 +343,7 @@ fn handoffs_are_created_listed_and_shown() {
 fn memory_is_added_indexed_and_recalled() {
     let home = xdg_temp();
     let h = home.path();
-    let user = h.join(".local/share/busfactory/agent-memory/lead/LEARNINGS.md");
+    let user = h.join(".local/share/busfactory/driver-memory/lead/LEARNINGS.md");
     ok(
         h,
         &[
@@ -363,7 +372,7 @@ fn memory_is_added_indexed_and_recalled() {
         ],
     );
     assert!(proj(h)
-        .join(".busfactory/agent-memory/lead/LEARNINGS.md")
+        .join(".busfactory/driver-memory/lead/LEARNINGS.md")
         .exists());
     assert_eq!(
         busfactory(h, &["memory", "add", "x", "--type", "gossip"])
@@ -422,17 +431,17 @@ fn the_local_scope_is_gitignored_when_it_is_first_written() {
     let h = home.path();
     ok(h, &["memory", "add", "private note", "--scope", "local"]);
     assert!(proj(h)
-        .join(".busfactory/agent-memory-local/lead/LEARNINGS.md")
+        .join(".busfactory/driver-memory-local/lead/LEARNINGS.md")
         .exists());
     assert_eq!(
         fs::read_to_string(proj(h).join(".gitignore")).unwrap(),
-        ".busfactory/agent-memory-local/\n"
+        ".busfactory/driver-memory-local/\n"
     );
     ok(h, &["memory", "add", "another", "--scope", "local"]);
     assert_eq!(
         fs::read_to_string(proj(h).join(".gitignore"))
             .unwrap()
-            .matches("agent-memory-local")
+            .matches("driver-memory-local")
             .count(),
         1
     );
@@ -462,10 +471,10 @@ fn run_json(home: &Path, script: &Path, extra: &[&str], prompt: &str) -> Output 
 
 fn first_session(home: &Path) -> Output {
     let s = format!(
-        r#"[ToolCall(name: "ledger_update", input: {{"section": "Goal", "text": "Move auth to middleware"}}),
-            ToolCall(name: "ledger_update", input: {{"section": "In Progress", "text": "run the migration\nadd a test"}}),
+        r#"[ToolCall(name: "logbook_update", input: {{"section": "Goal", "text": "Move auth to middleware"}}),
+            ToolCall(name: "logbook_update", input: {{"section": "In Progress", "text": "run the migration\nadd a test"}}),
             Stop(ToolUse),
-            Text("The ledger is up to date."), Stop(EndTurn),
+            Text("The logbook is up to date."), Stop(EndTurn),
             Text({LEARNINGS_REPLY:?})]"#
     );
     let file = script(home, "one.ron", &s);
@@ -478,27 +487,27 @@ fn first_session(home: &Path) -> Output {
 }
 
 #[test]
-fn a_session_ends_with_a_handoff_a_learning_and_the_next_one_sees_both() {
+fn a_session_ends_with_a_transfer_a_learning_and_the_next_one_sees_both() {
     let home = xdg_temp();
     let h = home.path();
     let out = first_session(h);
     assert!(out.status.success(), "{}", stderr(&out));
     let lines = ndjson(&out);
 
-    // The status bar's data: `model:ledger` holds the goal and the first open item.
+    // The status bar's data: `model:logbook` holds the goal and the first open item.
     let end = lines.last().unwrap();
     assert_eq!(end["type"], "SessionEnd");
     let session = end["session"].as_str().unwrap().to_owned();
     let shown = json_out(&ok(h, &["session", "show", &session, "--json"]));
-    assert_eq!(shown["ledger"]["goal"], "Move auth to middleware");
-    assert_eq!(shown["ledger"]["in_progress"], "run the migration");
+    assert_eq!(shown["logbook"]["goal"], "Move auth to middleware");
+    assert_eq!(shown["logbook"]["in_progress"], "run the migration");
 
-    // The handoff: the Continuous-Claude schema, the outcome in the front matter, and named in
+    // The transfer: the Continuous-Claude schema, the outcome in the front matter, and named in
     // `SessionEnd` relative to the project.
-    let files = handoffs(h, "auth");
+    let files = transfers(h, "auth");
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(
-        end["handoff"],
+        end["transfer"],
         files[0]
             .strip_prefix(proj(h))
             .unwrap()
@@ -515,18 +524,18 @@ fn a_session_ends_with_a_handoff_a_learning_and_the_next_one_sees_both() {
     ] {
         assert!(text.contains(want), "{want}: {text}");
     }
-    let parsed = json_out(&ok(h, &["--topic", "auth", "handoff", "show", "--json"]));
+    let parsed = json_out(&ok(h, &["--topic", "auth", "transfer", "show", "--json"]));
     assert_eq!(parsed["next"], json!(["add a test"]));
     assert_eq!(parsed["decisions"], json!([]));
 
-    // `HandoffWritten` went through the graph, and the run event list is still valid.
+    // `TransferWritten` went through the graph, and the run event list is still valid.
     for l in &lines {
         assert_valid("run-event", l);
     }
 
     // The learnings: two valid entries, the invalid one dropped, appended and indexed.
     let learnings =
-        fs::read_to_string(h.join(".local/share/busfactory/agent-memory/lead/LEARNINGS.md"))
+        fs::read_to_string(h.join(".local/share/busfactory/driver-memory/lead/LEARNINGS.md"))
             .unwrap();
     assert!(
         learnings.contains(&format!("session {session}")),
@@ -546,7 +555,7 @@ fn a_session_ends_with_a_handoff_a_learning_and_the_next_one_sees_both() {
         found[0]["path"]
             .as_str()
             .unwrap()
-            .ends_with("agent-memory/lead/LEARNINGS.md"),
+            .ends_with("driver-memory/lead/LEARNINGS.md"),
         "{found}"
     );
     assert!(
@@ -554,13 +563,13 @@ fn a_session_ends_with_a_handoff_a_learning_and_the_next_one_sees_both() {
         "{found}"
     );
 
-    // The next session's lead sees the handoff line, the whole file and the ledger.
+    // The next session's lead sees the transfer line, the whole file and the logbook.
     let two = script(
         h,
         "two.ron",
-        r#"[MatchPrompt(contains: "[handoff] goal: Move auth to middleware now: run the migration", then: [
+        r#"[MatchPrompt(contains: "[transfer] goal: Move auth to middleware now: run the migration", then: [
                 MatchPrompt(contains: "outcome: PARTIAL_PLUS", then: [
-                    MatchPrompt(contains: "[ledger] auth", then: [Text("saw all three"), Stop(EndTurn)])])]),
+                    MatchPrompt(contains: "[logbook] auth", then: [Text("saw all three"), Stop(EndTurn)])])]),
             Text("[]")]"#,
     );
     let next = run_json(h, &two, &["--topic", "auth"], "carry on");
@@ -568,62 +577,62 @@ fn a_session_ends_with_a_handoff_a_learning_and_the_next_one_sees_both() {
     let finished = ndjson(&next);
     let summary = finished
         .iter()
-        .find(|l| l["type"] == "RunFinished")
+        .find(|l| l["type"] == "ShiftFinished")
         .unwrap()["summary"]
         .as_str()
         .unwrap()
         .to_owned();
     assert_eq!(summary, "saw all three");
-    // Nothing changed in the ledger, so there is no second handoff.
-    assert_eq!(handoffs(h, "auth").len(), 1);
-    assert_eq!(finished.last().unwrap()["handoff"], Value::Null);
+    // Nothing changed in the logbook, so there is no second transfer.
+    assert_eq!(transfers(h, "auth").len(), 1);
+    assert_eq!(finished.last().unwrap()["transfer"], Value::Null);
 }
 
 #[test]
-fn another_topic_does_not_see_the_handoff_and_a_worker_never_sees_the_ledger() {
+fn another_topic_does_not_see_the_transfer_and_a_worker_never_sees_the_logbook() {
     let home = xdg_temp();
     let h = home.path();
     assert!(first_session(h).status.success());
 
-    // A different topic: no handoff of its own, so nothing is shown.
+    // A different topic: no transfer of its own, so nothing is shown.
     let quiet = script(
         h,
         "quiet.ron",
-        r#"[MatchPrompt(contains: "[handoff]", then: [Text("leaked"), Stop(EndTurn)]), Text("clean"), Stop(EndTurn), Text("[]")]"#,
+        r#"[MatchPrompt(contains: "[transfer]", then: [Text("leaked"), Stop(EndTurn)]), Text("clean"), Stop(EndTurn), Text("[]")]"#,
     );
     let out = run_json(h, &quiet, &["--topic", "billing"], "other work");
     let done = ndjson(&out);
     assert_eq!(
-        done.iter().find(|l| l["type"] == "RunFinished").unwrap()["summary"],
+        done.iter().find(|l| l["type"] == "ShiftFinished").unwrap()["summary"],
         "clean"
     );
 
-    // The delegated worker's first request is the first one the script sees.
-    let worker = script(
+    // The assigned driver's first request is the first one the script sees.
+    let driver = script(
         h,
-        "worker.ron",
-        r#"[MatchPrompt(contains: "[ledger]", then: [Text("LEAK"), Stop(EndTurn)]),
-            MatchPrompt(contains: "[handoff]", then: [Text("LEAK"), Stop(EndTurn)]),
-            Text("worker result"), Stop(EndTurn), Text("lead done"), Stop(EndTurn), Text("[]")]"#,
+        "driver.ron",
+        r#"[MatchPrompt(contains: "[logbook]", then: [Text("LEAK"), Stop(EndTurn)]),
+            MatchPrompt(contains: "[transfer]", then: [Text("LEAK"), Stop(EndTurn)]),
+            Text("driver result"), Stop(EndTurn), Text("lead done"), Stop(EndTurn), Text("[]")]"#,
     );
     let out = run_json(
         h,
-        &worker,
+        &driver,
         &["--topic", "auth"],
-        "@agent-explore look around",
+        "@driver-explore look around",
     );
     assert!(out.status.success(), "{}", stderr(&out));
     let summaries: Vec<String> = ndjson(&out)
         .iter()
-        .filter(|l| l["type"] == "RunFinished")
+        .filter(|l| l["type"] == "ShiftFinished")
         .map(|l| l["summary"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(summaries, ["worker result", "lead done"]);
+    assert_eq!(summaries, ["driver result", "lead done"]);
 }
 
 #[test]
 fn the_end_of_a_session_respects_its_switches() {
-    // No ledger change: no handoff. `extract_on_end = false`: no learnings.
+    // No logbook change: no transfer. `extract_on_end = false`: no learnings.
     let home = xdg_temp();
     let h = home.path();
     fs::create_dir_all(proj(h).join(".busfactory")).unwrap();
@@ -639,13 +648,13 @@ fn the_end_of_a_session_respects_its_switches() {
     );
     let out = run_json(h, &s, &["--topic", "auth"], "just talk");
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(ndjson(&out).last().unwrap()["handoff"], Value::Null);
-    assert!(handoffs(h, "auth").is_empty());
+    assert_eq!(ndjson(&out).last().unwrap()["transfer"], Value::Null);
+    assert!(transfers(h, "auth").is_empty());
     assert!(!h
-        .join(".local/share/busfactory/agent-memory/lead/LEARNINGS.md")
+        .join(".local/share/busfactory/driver-memory/lead/LEARNINGS.md")
         .exists());
 
-    // `handoff_on_end = false` keeps the handoff away even though the ledger changed.
+    // `transfer_on_end = false` keeps the transfer away even though the logbook changed.
     fs::write(
         proj(h).join(".busfactory/settings.toml"),
         "[continuity]\nhandoff_on_end = false\n[memory]\nextract_on_end = false\n",
@@ -654,12 +663,14 @@ fn the_end_of_a_session_respects_its_switches() {
     let s = script(
         h,
         "t.ron",
-        r#"[ToolCall(name: "ledger_update", input: {"section": "Goal", "text": "G"}), Stop(ToolUse), Text("done"), Stop(EndTurn)]"#,
+        r#"[ToolCall(name: "logbook_update", input: {"section": "Goal", "text": "G"}), Stop(ToolUse), Text("done"), Stop(EndTurn)]"#,
     );
-    let out = run_json(h, &s, &["--topic", "auth"], "update the ledger");
+    let out = run_json(h, &s, &["--topic", "auth"], "update the logbook");
     assert!(out.status.success(), "{}", stderr(&out));
-    assert!(handoffs(h, "auth").is_empty());
-    assert!(proj(h).join("thoughts/ledgers/CONTINUITY_auth.md").exists());
+    assert!(transfers(h, "auth").is_empty());
+    assert!(proj(h)
+        .join("thoughts/logbooks/CONTINUITY_auth.md")
+        .exists());
 }
 
 #[test]
@@ -675,6 +686,6 @@ fn a_run_that_did_not_complete_extracts_nothing() {
     let out = run_json(h, &s, &[], "this fails");
     assert!(!out.status.success());
     assert!(!h
-        .join(".local/share/busfactory/agent-memory/lead/LEARNINGS.md")
+        .join(".local/share/busfactory/driver-memory/lead/LEARNINGS.md")
         .exists());
 }

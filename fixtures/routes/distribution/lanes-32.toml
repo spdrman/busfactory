@@ -1,0 +1,372 @@
+name = "lanes-32"
+revision = "1"
+description = "Plan, run thirteen lanes of two stops each, then join and review"
+
+[[stop]]
+id = "start"
+driver = "plan"
+prompt = "Plan the change: {{input}}"
+
+[[stop]]
+id = "lane01h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 01, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane01s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 01, find the tests: {{stops.lane01h.summary}}"
+
+[[stop]]
+id = "lane02h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 02, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane02s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 02, find the tests: {{stops.lane02h.summary}}"
+
+[[stop]]
+id = "lane03h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 03, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane03s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 03, find the tests: {{stops.lane03h.summary}}"
+
+[[stop]]
+id = "lane04h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 04, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane04s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 04, find the tests: {{stops.lane04h.summary}}"
+
+[[stop]]
+id = "lane05h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 05, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane05s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 05, find the tests: {{stops.lane05h.summary}}"
+
+[[stop]]
+id = "lane06h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 06, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane06s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 06, find the tests: {{stops.lane06h.summary}}"
+
+[[stop]]
+id = "lane07h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 07, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane07s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 07, find the tests: {{stops.lane07h.summary}}"
+
+[[stop]]
+id = "lane08h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 08, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane08s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 08, find the tests: {{stops.lane08h.summary}}"
+
+[[stop]]
+id = "lane09h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 09, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane09s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 09, find the tests: {{stops.lane09h.summary}}"
+
+[[stop]]
+id = "lane10h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 10, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane10s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 10, find the tests: {{stops.lane10h.summary}}"
+
+[[stop]]
+id = "lane11h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 11, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane11s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 11, find the tests: {{stops.lane11h.summary}}"
+
+[[stop]]
+id = "lane12h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 12, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane12s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 12, find the tests: {{stops.lane12h.summary}}"
+
+[[stop]]
+id = "lane13h"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Lane 13, find the code: {{stops.start.summary}}"
+
+[[stop]]
+id = "lane13s"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Lane 13, find the tests: {{stops.lane13h.summary}}"
+
+[[stop]]
+id = "join"
+driver = "general"
+requires = ["repo_read"]
+prompt = "Join the lanes: {{stops.lane01s.summary}} and {{stops.lane13s.summary}}"
+
+[[stop]]
+id = "review"
+driver = "plan"
+prompt = "Review: {{stops.join.summary}}"
+
+[[stop]]
+id = "notes"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Write notes on the joined lanes: {{stops.join.summary}}"
+
+[[stop]]
+id = "report"
+driver = "general"
+requires = ["repo_read"]
+prompt = "Report: {{stops.review.summary}} {{stops.notes.summary}}"
+
+[[stop]]
+id = "sign-off"
+driver = "plan"
+prompt = "Sign off: {{stops.report.summary}}"
+
+[[connection]]
+from = "start"
+to = "lane01h"
+
+[[connection]]
+from = "lane01h"
+to = "lane01s"
+
+[[connection]]
+from = "lane01s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane02h"
+
+[[connection]]
+from = "lane02h"
+to = "lane02s"
+
+[[connection]]
+from = "lane02s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane03h"
+
+[[connection]]
+from = "lane03h"
+to = "lane03s"
+
+[[connection]]
+from = "lane03s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane04h"
+
+[[connection]]
+from = "lane04h"
+to = "lane04s"
+
+[[connection]]
+from = "lane04s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane05h"
+
+[[connection]]
+from = "lane05h"
+to = "lane05s"
+
+[[connection]]
+from = "lane05s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane06h"
+
+[[connection]]
+from = "lane06h"
+to = "lane06s"
+
+[[connection]]
+from = "lane06s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane07h"
+
+[[connection]]
+from = "lane07h"
+to = "lane07s"
+
+[[connection]]
+from = "lane07s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane08h"
+
+[[connection]]
+from = "lane08h"
+to = "lane08s"
+
+[[connection]]
+from = "lane08s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane09h"
+
+[[connection]]
+from = "lane09h"
+to = "lane09s"
+
+[[connection]]
+from = "lane09s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane10h"
+
+[[connection]]
+from = "lane10h"
+to = "lane10s"
+
+[[connection]]
+from = "lane10s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane11h"
+
+[[connection]]
+from = "lane11h"
+to = "lane11s"
+
+[[connection]]
+from = "lane11s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane12h"
+
+[[connection]]
+from = "lane12h"
+to = "lane12s"
+
+[[connection]]
+from = "lane12s"
+to = "join"
+
+[[connection]]
+from = "start"
+to = "lane13h"
+
+[[connection]]
+from = "lane13h"
+to = "lane13s"
+
+[[connection]]
+from = "lane13s"
+to = "join"
+
+[[connection]]
+from = "join"
+to = "notes"
+
+[[connection]]
+from = "join"
+to = "review"
+
+[[connection]]
+from = "review"
+to = "report"
+
+[[connection]]
+from = "notes"
+to = "report"
+
+[[connection]]
+from = "report"
+to = "sign-off"
+
+[limits]
+max_driver_shifts = 40
+max_parallel = 6

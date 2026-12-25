@@ -1,4 +1,4 @@
-use busfactory_core::workflow::timeline::{Kind, Row, Segment, Timeline, Totals};
+use busfactory_core::route::timeline::{Kind, Row, Segment, Timeline, Totals};
 use busfactory_tui::timeline::{bar, draw};
 use busfactory_tui::Theme;
 use ratatui::buffer::Buffer;
@@ -19,7 +19,7 @@ fn finished() -> Timeline {
     Timeline {
         rows: vec![
             Row {
-                step: "a".into(),
+                stop: "a".into(),
                 critical: true,
                 segments: vec![
                     seg(Kind::Gate, 1, 0, 2000, false),
@@ -30,7 +30,7 @@ fn finished() -> Timeline {
                 telemetry: None,
             },
             Row {
-                step: "b".into(),
+                stop: "b".into(),
                 critical: false,
                 segments: vec![
                     seg(Kind::Gate, 1, 5000, 6000, false),
@@ -44,7 +44,7 @@ fn finished() -> Timeline {
         ],
         totals: Totals {
             wall_ms: 15000,
-            step_ms: 10500,
+            stop_ms: 10500,
             parallel: 1,
             widest: 1,
         },
@@ -82,7 +82,7 @@ fn a_finished_run_draws_gates_queue_retries_and_the_totals() {
     draw(&mut roomy, wide, &finished(), &th);
     let totals = line(&roomy, 5, 0, 60);
     assert!(totals.contains("wall 15.0s"), "{totals}");
-    assert!(totals.contains("steps 10.5s"), "{totals}");
+    assert!(totals.contains("stops 10.5s"), "{totals}");
     assert!(totals.contains("parallel 1 of 1"), "{totals}");
 }
 

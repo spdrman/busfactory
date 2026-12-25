@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use busfactory_core::state::value::as_str;
 use busfactory_core::state::ANIMATING;
 use busfactory_core::{
-    App, Command, Isolation, KeyCode, KeyEvent, Msg, Progress, RunId, ToolCallId,
+    App, Command, Isolation, KeyCode, KeyEvent, Msg, Progress, ShiftId, ToolCallId,
 };
 use busfactory_graph::mini::MiniGraph;
 use busfactory_graph::{Graph, Value};
@@ -60,18 +60,18 @@ enum Step {
 
 fn gap(msg: &Msg) -> u64 {
     match msg {
-        Msg::RunStarted { .. } => 200,
+        Msg::ShiftStarted { .. } => 200,
         Msg::ToolCallRequested { .. } => 120,
         Msg::ToolCallFinished { .. } => 160,
-        Msg::RunFinished { .. } => 200,
-        Msg::AdvisorSpoke { .. } => 400,
-        Msg::RouterAnswered { .. } => 150,
+        Msg::ShiftFinished { .. } => 200,
+        Msg::InstructorSpoke { .. } => 400,
+        Msg::NavigatorAnswered { .. } => 150,
         _ => 40,
     }
 }
 
-/// The schedule: every step with the virtual time it happens at, in order.
-fn schedule(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
+/// The timetable: every step with the virtual time it happens at, in order.
+fn timetable(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
     let mut msgs = Vec::new();
     for (n, line) in jsonl.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
         let v: serde_json::Value =
@@ -95,12 +95,12 @@ fn schedule(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
     let mut at = 0;
 
     let lead = msgs.iter().find_map(|m| match m {
-        Msg::RunStarted {
+        Msg::ShiftStarted {
             run, parent: None, ..
         } => Some(*run),
         _ => None,
     });
-    let mut progress: Vec<(RunId, ToolCallId, f32)> = Vec::new();
+    let mut progress: Vec<(ShiftId, ToolCallId, f32)> = Vec::new();
     for (i, m) in msgs.iter().enumerate() {
         match m {
             Msg::Stream { run, chunks } => {
@@ -130,11 +130,11 @@ fn schedule(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
                 }
                 continue;
             }
-            // The recording keeps what a `delegate` call asked for but not the command the tool
-            // issued, so it is issued here: the worker's card gets its task.
-            Msg::ToolCallRequested { call, .. } if call.name == "delegate" => {
+            // The recording keeps what a `assign_driver` call asked for but not the command the tool
+            // issued, so it is issued here: the driver's card gets its task.
+            Msg::ToolCallRequested { call, .. } if call.name == "assign_driver" => {
                 let child = msgs[i..].iter().find_map(|n| match n {
-                    Msg::RunStarted {
+                    Msg::ShiftStarted {
                         run,
                         parent: Some(_),
                         ..
@@ -148,11 +148,11 @@ fn schedule(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
                         .unwrap_or_default()
                         .to_owned()
                 };
-                if let (Ok(agent), Some(run)) = (s("agent").parse(), child) {
+                if let (Ok(driver), Some(run)) = (s("driver").parse(), child) {
                     body.push((
                         at,
-                        Step::Msg(Box::new(Msg::Command(Command::Delegate {
-                            agent,
+                        Step::Msg(Box::new(Msg::Command(Command::AssignDriver {
+                            driver,
                             prompt: s("prompt"),
                             background: false,
                             isolation: Isolation::None,
@@ -171,13 +171,13 @@ fn schedule(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
             }
             // The last checkpoint of the recording has nothing to say; an empty line in the rail
             // would only look like a bug.
-            Msg::AdvisorSpoke { advice, .. } if advice.is_empty() => continue,
+            Msg::InstructorSpoke { advice, .. } if advice.is_empty() => continue,
             _ => {}
         }
         let mut m = m.clone();
         // The recording keeps only the length of a tool's output; the card's percentage is the
         // one thing in it the dashboard shows, so it is put back.
-        // Call ids restart every turn, so the newest request of that run with the id is the one.
+        // Call ids restart every turn, so the newest request of that shift with the id is the one.
         if let Msg::ToolCallFinished {
             run,
             call_id,
@@ -223,7 +223,7 @@ pub fn play<B: Backend>(
     jsonl: &str,
     mut frame: impl FnMut(u64, &mut Terminal<B>),
 ) -> Result<(), String> {
-    let steps = schedule(jsonl)?;
+    let steps = timetable(jsonl)?;
     let clock = Arc::new(AtomicU64::new(EPOCH_MS));
     let now = clock.clone();
     let mut app = App::new(MiniGraph::new(), move || now.load(Ordering::Relaxed));
@@ -293,8 +293,8 @@ pub fn play<B: Backend>(
                         // The prompt starts the lead the way the launcher would: as the run the
                         // recording names, so the recorded messages find it.
                         Msg::SubmitPrompt { text } => {
-                            app.step(Msg::Command(Command::Delegate {
-                                agent: "lead".parse().map_err(|e| format!("{e}"))?,
+                            app.step(Msg::Command(Command::AssignDriver {
+                                driver: "lead".parse().map_err(|e| format!("{e}"))?,
                                 prompt: text,
                                 background: false,
                                 isolation: Isolation::None,
@@ -339,10 +339,10 @@ pub fn play<B: Backend>(
 }
 
 /// The id of the lead run in the recording.
-fn lead_of(jsonl: &str) -> Option<RunId> {
+fn lead_of(jsonl: &str) -> Option<ShiftId> {
     jsonl.lines().find_map(|l| {
         let v: serde_json::Value = serde_json::from_str(l).ok()?;
-        (v["msg"] == "RunStarted" && v["parent"].is_null())
+        (v["msg"] == "ShiftStarted" && v["parent"].is_null())
             .then(|| v["run"].as_str()?.parse().ok())?
     })
 }
@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn the_demo_shows_a_lead_delegating_and_ends_on_a_menu() {
+    fn the_demo_shows_a_lead_assigning_and_ends_on_a_menu() {
         let f = frames();
         let all: String = f.iter().map(|(_, t)| t.as_str()).collect();
         for want in [PROMPT, "search", "grep", "audit", "fake-small"] {
@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn the_session_finishes_before_the_pointer_starts() {
-        let steps = schedule(MSGS).unwrap();
+        let steps = timetable(MSGS).unwrap();
         let last_msg = steps
             .iter()
             .filter(|(_, s)| matches!(s, Step::Msg(_)))

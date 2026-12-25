@@ -9,9 +9,9 @@ use busfactory_core::persist::session::SessionWriter;
 use busfactory_core::remote::Remote;
 use busfactory_core::state::store::Store;
 use busfactory_core::state::value::{as_str, get};
-use busfactory_core::state::{run_key, ANIMATING, MODAL};
+use busfactory_core::state::{shift_key, ANIMATING, MODAL};
 use busfactory_core::{
-    App, BusfactoryError, ClientEvent, Command, KeyCode, KeyEvent, Msg, RunId, Screen, Ticker,
+    App, BusfactoryError, ClientEvent, Command, KeyCode, KeyEvent, Msg, ShiftId, Screen, Ticker,
     UiIntent, MSG_CAPACITY,
 };
 use busfactory_graph::{Graph, Value};
@@ -55,7 +55,7 @@ pub struct Options {
     pub log_rows: u16,
     /// Messages from runs started outside the loop (the orchestrator's channel).
     pub msgs: Option<mpsc::Receiver<Msg>>,
-    /// Sees every message before the loop steps it, for what must follow `AgentsReloaded` and
+    /// Sees every message before the loop steps it, for what must follow `DriversReloaded` and
     /// the like outside the graph.
     #[allow(clippy::type_complexity)]
     pub watch: Option<Box<dyn FnMut(&Msg)>>,
@@ -70,17 +70,17 @@ pub struct Options {
     pub writer: Option<SessionWriter>,
     /// `<session>/runs`, where a finished run's transcript is read back from.
     pub runs_dir: Option<PathBuf>,
-    /// Where a new agent definition is written (`n` on the agents screen).
-    pub agents_dir: Option<PathBuf>,
-    /// The agents screen's `v`: validates the definition and says what it found.
+    /// Where a new driver definition is written (`n` on the drivers screen).
+    pub drivers_dir: Option<PathBuf>,
+    /// The drivers screen's `v`: validates the definition and says what it found.
     pub validate: Option<Validator>,
     /// The accounts screen's `t`, `a` and `d`: what was done, in a line.
     pub account: Option<AccountHook>,
     /// The providers whose definition carries a browser login (`/login` shows its modal for them).
     pub oauth_providers: Vec<String>,
-    /// Where `/workflow list`, `show` and `save` find the files. Without it they do nothing.
-    pub workflows: Option<crate::workflows::WorkflowFiles>,
-    /// `<state>/workflow-runs`, where the diagram reads a run's state (#518).
+    /// Where `/route list`, `show` and `save` find the files. Without it they do nothing.
+    pub routes: Option<crate::routes::RouteFiles>,
+    /// `<state>/route-runs`, where the diagram reads a run's state (#518).
     pub journals: Option<PathBuf>,
     /// The project directory, whose runs the diagram follows.
     pub project: Option<PathBuf>,
@@ -88,33 +88,33 @@ pub struct Options {
     pub recorded: Option<PathBuf>,
     /// Where `/sessions` and `/tap` look (#355). Without it they do nothing.
     pub sessions: Option<crate::sessions::Setup>,
-    /// The workflow tool and the token that ends the runs it starts without a lead (#531): the
-    /// attached agent's start, status, cancel and resume go through it.
-    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunWorkflow>, tokio_util::sync::CancellationToken)>,
-    /// The pool behind the depot screen (#421). Without it the screen says it has no pool.
+    /// The route tool and the token that ends the runs it starts without a lead (#531): the
+    /// attached driver's start, status, cancel and resume go through it.
+    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunRoute>, tokio_util::sync::CancellationToken)>,
+    /// The fleet behind the depot screen (#421). Without it the screen says it has no fleet.
     pub depot: Option<crate::depot::Setup>,
     /// What a client of `busfactory mcp` sends through the session's control socket (#274). Its
     /// messages take the same `step` as the keyboard's.
     pub remote: Option<mpsc::Receiver<Remote>>,
     /// `--control-permission`: a client may answer a permission prompt. Off, only the keyboard can.
     pub remote_permission: bool,
-    /// `--control-attach` and `--control-present` (#322): an agent session may attach, and may
+    /// `--control-attach` and `--control-present` (#322): a driver session may attach, and may
     /// put a panel on the screen. Off, only the keyboard decides what is on it.
     pub remote_attach: (bool, bool),
     /// The user config file, which `/attach control save` and `/mcp save` write (#516).
     pub config_file: Option<PathBuf>,
     /// Its `[control]` table as read at start: what it switched on is said in the log.
     pub control: busfactory_core::config::Control,
-    /// What a workflow run asks of the attachment: a check, or a step with `runtime = "attached"`
-    /// (#353). The run's `workflow` tool holds the other end.
-    pub steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
+    /// What a route run asks of the attachment: a check, or a stop with `runtime = "attached"`
+    /// (#353). The run's `route` tool holds the other end.
+    pub stops: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
     /// Closes a client's connection at the control socket: what `/attach revoke` sends (#474).
     pub remote_kick: Option<tokio::sync::broadcast::Sender<String>>,
-    /// The pool of attached sessions the `workflow` tool queues its attached steps in (#479).
+    /// The pool of attached sessions the `route` tool queues its attached steps in (#479).
     pub attach_pool: Option<std::sync::Arc<busfactory_core::attach_pool::Shared>>,
 }
 
-/// Validates the agent definition `name` (at `path`, if it has a file) and says what it found.
+/// Validates the driver definition `name` (at `path`, if it has a file) and says what it found.
 pub type Validator = Box<dyn FnMut(&str, Option<&Path>) -> String>;
 /// Starts an account operation and returns at once with the line to show while it runs. The work
 /// (a provider verify can take seconds) happens on a thread of the hook's own, which reports with
@@ -128,7 +128,7 @@ pub type StepFn<'a, G> = dyn FnMut(&mut App<G>, Msg) -> Result<(), BusfactoryErr
 pub struct Handled {
     /// A border drag ended: the sizes are final and worth saving.
     pub layout_done: bool,
-    /// Messages for `workflows::follow`.
+    /// Messages for `routes::follow`.
     pub follow: Vec<Msg>,
     /// Text a menu pick or a selection wants on the clipboard.
     pub copies: Vec<Clip>,
@@ -337,13 +337,13 @@ pub fn terminal_events<G: Graph>(
                     }
                     continue;
                 }
-                // The workflow diagram (#518): Esc leaves it (with the panel that came with it,
+                // The route diagram (#518): Esc leaves it (with the panel that came with it,
                 // never another client's),
                 // Ctrl+O opens the lanes, PgUp and PgDn scroll. Only over the dashboard itself.
                 let dashboard =
                     matches!(cx.keys(), Ctx::Prompt | Ctx::Cards | Ctx::Log | Ctx::Rail)
                         && ui.prompt.popup.is_none();
-                // A pinned pane (#528) is left by /workflow unpin only: Esc is the menus' and the
+                // A pinned pane (#528) is left by /route unpin only: Esc is the menus' and the
                 // prompt's, F6 gives the pane PgUp, PgDn and Ctrl+O, F7 folds it to one line.
                 // A diagram shown over a pinned pane goes first (#539).
                 if dashboard && key.code == KeyCode::Esc {
@@ -443,8 +443,8 @@ pub fn terminal_events<G: Graph>(
                     }
                     let cleared = ui.depot.take_cleared();
                     if !cleared.is_empty() {
-                        ui.depot_jobs.retain(|job, _| {
-                            !job.parse::<busfactory_depot_core::JobId>()
+                        ui.depot_passengers.retain(|passenger, _| {
+                            !passenger.parse::<busfactory_depot_core::TicketId>()
                                 .is_ok_and(|id| cleared.contains(&id))
                         });
                     }
@@ -461,10 +461,10 @@ pub fn terminal_events<G: Graph>(
             _ => continue,
         };
         for msg in out.msgs {
-            // What the workflow diagram answers to, once the message is stepped (#518).
+            // What the route diagram answers to, once the message is stepped (#518).
             if matches!(
                 msg.inner(),
-                Msg::Command(Command::WorkflowFile(_) | Command::Workflow { .. })
+                Msg::Command(Command::RouteFile(_) | Command::Route { .. })
                     | Msg::SubmitPrompt { .. }
             ) {
                 done.follow.push(msg.clone());
@@ -489,10 +489,10 @@ pub fn sync(ui: &mut Ui, input: &Input) {
     ui.note.clone_from(&input.note);
 }
 
-/// The agent file a new definition starts from.
-pub fn agent_template(name: &str) -> String {
+/// The driver file a new definition starts from.
+pub fn driver_template(name: &str) -> String {
     format!(
-        "---\nname: {name}\ndescription: What {name} is for, in one line.\nrole: worker\nmodel: inherit\ntools: [read, grep, glob]\n---\n\nYou are {name}. Say what you do and how you report back.\n"
+        "---\nname: {name}\ndescription: What {name} is for, in one line.\nrole: driver\nmodel: inherit\ntools: [read, grep, glob]\n---\n\nYou are {name}. Say what you do and how you report back.\n"
     )
 }
 
@@ -510,7 +510,7 @@ pub fn editor(visual: Option<&str>, editor: Option<&str>) -> String {
 /// terminal for it (the loop does that, since it has to leave the alternate screen).
 pub fn run_job(
     job: Job,
-    agents_dir: Option<&Path>,
+    drivers_dir: Option<&Path>,
     validate: &mut Option<Validator>,
     account: &mut Option<AccountHook>,
     note: &mut String,
@@ -518,9 +518,9 @@ pub fn run_job(
 ) -> Option<PathBuf> {
     match job {
         Job::EditFile(path) => Some(path),
-        Job::NewAgent(name) => {
-            let Some(dir) = agents_dir else {
-                *note = "no agents directory is set up".into();
+        Job::NewDriver(name) => {
+            let Some(dir) = drivers_dir else {
+                *note = "no drivers directory is set up".into();
                 return None;
             };
             let valid = !name.is_empty()
@@ -537,7 +537,7 @@ pub fn run_job(
                 return Some(path);
             }
             match std::fs::create_dir_all(dir)
-                .and_then(|()| std::fs::write(&path, agent_template(&name)))
+                .and_then(|()| std::fs::write(&path, driver_template(&name)))
             {
                 Ok(()) => Some(path),
                 Err(e) => {
@@ -563,15 +563,15 @@ pub fn run_job(
     }
 }
 
-/// The finished run whose transcript is open but not in memory: its run and store entry.
-pub fn evicted_open<G: Graph>(g: &G, store: &Store) -> Option<(RunId, u64)> {
+/// The finished shift whose transcript is open but not in memory: its shift and store entry.
+pub fn evicted_open<G: Graph>(g: &G, store: &Store) -> Option<(ShiftId, u64)> {
     let run = g
         .read_key(MODAL)
         .and_then(as_str)?
         .strip_prefix("transcript:")?
-        .parse::<RunId>()
+        .parse::<ShiftId>()
         .ok()?;
-    let Some(Value::Handle(h)) = g.read_key(&run_key(run, "blocks")) else {
+    let Some(Value::Handle(h)) = g.read_key(&shift_key(run, "blocks")) else {
         return None;
     };
     store.is_evicted(h.id).then_some((run, h.id))
@@ -602,13 +602,13 @@ pub fn system_clipboard(text: &str) -> bool {
         .is_ok()
 }
 
-/// What a menu pick wants copied, as text. A run's result is the last block of its transcript
+/// What a menu pick wants copied, as text. A shift's result is the last block of its transcript
 /// (or what is still being written), which is what the run produced.
 fn clip_text<G: Graph>(app: &App<G>, clip: &Clip) -> Option<String> {
     match clip {
         Clip::Text(t) => Some(t.clone()),
         Clip::Result(run) => {
-            let Some(Value::Handle(h)) = app.graph.read_key(&run_key(run, "blocks")) else {
+            let Some(Value::Handle(h)) = app.graph.read_key(&shift_key(run, "blocks")) else {
                 return None;
             };
             let tail = app.store.tail(h.id);
@@ -665,7 +665,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let mut user = opts.user.take().unwrap_or_else(|| Box::new(|_| {}));
     let mut writer = opts.writer.take();
     let (mut validate, mut account) = (opts.validate.take(), opts.account.take());
-    let workflows = opts.workflows.take();
+    let routes = opts.routes.take();
     let recorded = opts.recorded.take();
     let sessions = opts.sessions.take().map(|s| (s, tx.clone()));
     let mut input = Input::default();
@@ -690,23 +690,23 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
         Some(setup) => {
             match setup.client {
                 Ok(client) => depot = Some(crate::depot::spawn(client, crate::depot::REFRESH)),
-                Err(why) => ui.depot.apply(crate::depot::Update::Pool(Err(why))),
+                Err(why) => ui.depot.apply(crate::depot::Update::Fleet(Err(why))),
             }
             depot_open = setup.open;
         }
         None => {
             let why = busfactory_depot_core::DepotError::new(
                 busfactory_depot_core::ErrorCode::CoordinatorUnavailable,
-                "this session has no depot pool set up",
+                "this session has no depot fleet set up",
             );
-            ui.depot.apply(crate::depot::Update::Pool(Err(why)));
+            ui.depot.apply(crate::depot::Update::Fleet(Err(why)));
         }
     }
     // Ages and staleness on the depot screen move with the clock, not with the graph.
     let mut depot_clock = tokio::time::interval(Duration::from_secs(1));
     let mut remote = opts.remote.take();
     let mut steps = opts.steps.take();
-    // A step nobody answers ends at its deadline, so the workflow waiting on it is told.
+    // A step nobody answers ends at its deadline, so the route waiting on it is told.
     let mut attach_clock = tokio::time::interval(Duration::from_secs(1));
     let mut watch = opts.watch.take();
     let mut mem = tokio::time::interval(Duration::from_secs(busfactory_core::mem::SAMPLE_SECS));
@@ -776,7 +776,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 None => std::future::pending().await,
             }
         };
-        let next_run = async {
+        let next_shift = async {
             match runs.as_mut() {
                 Some(r) => r.recv().await,
                 None => std::future::pending().await,
@@ -794,7 +794,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 None => std::future::pending().await,
             }
         };
-        let next_step = async {
+        let next_stop = async {
             match steps.as_mut() {
                 Some(r) => r.recv().await,
                 None => std::future::pending().await,
@@ -847,14 +847,14 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 input.observe(&m);
                 step_written(&mut app, &mut writer, m)?;
             }
-            Some(m) = next_run => {
+            Some(m) = next_shift => {
                 if let Some(f) = watch.as_mut() {
                     f(&m);
                 }
                 step_written(&mut app, &mut writer, m)?;
             }
             Some(r) = next_remote => {
-                let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
+                let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, routes.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 crate::remote::handle(&mut app, &mut ui, r, opts.remote_permission, &mut step)?;
                 for entry in ui.take_depot_registered() {
                     match &depot {
@@ -863,12 +863,12 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                     }
                 }
             }
-            Some(ask) = next_step => {
-                let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
-                crate::remote::workflow_step(&mut app, &mut ui, ask, &mut step)?;
+            Some(ask) = next_stop => {
+                let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, routes.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
+                crate::remote::route_stop(&mut app, &mut ui, ask, &mut step)?;
             }
             () = attach_tick => {
-                let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
+                let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, routes.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 crate::remote::settle(&mut app, &mut ui, &mut step)?;
             }
             Some(first) = ev_rx.recv() => {
@@ -878,7 +878,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                     let Ok(e) = ev_rx.try_recv() else { break };
                     batch.push(e);
                 }
-                let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
+                let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, routes.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 done = terminal_events(
                     batch, &mut app, &mut ui, &mut input, &mut ctrl_c, opts.mouse, Instant::now(), &mut step,
                 )?;
@@ -892,7 +892,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             else => break,
         }
         for m in done.follow.drain(..) {
-            crate::workflows::follow(&m, &mut ui, &app, workflows.as_ref());
+            crate::routes::follow(&m, &mut ui, &app, routes.as_ref());
         }
         // A tooltip comes up once the pointer has rested long enough.
         input.settle(Instant::now());
@@ -908,7 +908,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
         for job in done.jobs.drain(..) {
             let file = run_job(
                 job,
-                opts.agents_dir.as_deref(),
+                opts.drivers_dir.as_deref(),
                 &mut validate,
                 &mut account,
                 &mut input.note,
@@ -1000,22 +1000,22 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
 }
 
 /// Steps what a key or a client of the control socket sent: the run's mailbox hears it (through
-/// `user`), a workflow file command is answered with what the files say, a `/runs` command with
+/// `user`), a route file command is answered with what the files say, a `/runs` command with
 /// what the recorded runs say, and the writer records it. A client's message arrives in `Msg::Via`
 /// and is handled as the message it carries.
 fn step_user<G: Graph>(
     app: &mut App<G>,
     m: Msg,
     user: &mut dyn FnMut(&Msg),
-    workflows: Option<&crate::workflows::WorkflowFiles>,
+    routes: Option<&crate::routes::RouteFiles>,
     recorded: Option<&std::path::Path>,
     sessions: Option<&(crate::sessions::Setup, mpsc::Sender<Msg>)>,
     writer: &mut Option<SessionWriter>,
 ) -> Result<(), BusfactoryError> {
     user(m.inner());
-    let answer = match (m.inner(), workflows, recorded) {
-        (Msg::Command(Command::WorkflowFile(op)), Some(files), _) => {
-            crate::workflows::apply(op, app, files, std::time::SystemTime::now())
+    let answer = match (m.inner(), routes, recorded) {
+        (Msg::Command(Command::RouteFile(op)), Some(files), _) => {
+            crate::routes::apply(op, app, files, std::time::SystemTime::now())
         }
         (Msg::Command(Command::Runs(q)), _, Some(root)) => crate::runs::apply(q, root),
         // The CLI call runs on a thread of its own; its text comes back as messages.
@@ -1059,11 +1059,11 @@ fn step_written<G: Graph>(
     let at = std::time::SystemTime::now();
     w.msg(&m, at)?;
     // The first message of a run is its task.
-    if let Msg::RunStarted { run, .. } = &m {
+    if let Msg::ShiftStarted { run, .. } = &m {
         app.step(m.clone())?;
         let prompt = app
             .graph
-            .read_key(&run_key(run, "meta"))
+            .read_key(&shift_key(run, "meta"))
             .and_then(|meta| get(meta, "prompt"))
             .cloned();
         let text = match prompt {
@@ -1074,7 +1074,7 @@ fn step_written<G: Graph>(
         // A run a client of `busfactory mcp` started says so in its transcript too.
         let client = app
             .graph
-            .read_key(&run_key(run, "meta"))
+            .read_key(&shift_key(run, "meta"))
             .and_then(|meta| get(meta, "client"))
             .and_then(as_str)
             .map(str::to_owned);

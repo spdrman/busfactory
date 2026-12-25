@@ -1,6 +1,6 @@
-use busfactory_core::agent::def::{parse, DefError};
-use busfactory_core::agent::validate::{is_claude_code_tool, tool_is_known, CLAUDE_CODE_TOOLS};
 use busfactory_core::config::Config;
+use busfactory_core::driver::def::{parse, DefError};
+use busfactory_core::driver::validate::{is_claude_code_tool, tool_is_known, CLAUDE_CODE_TOOLS};
 use busfactory_core::mcp::asks_every_time;
 use busfactory_core::mcp_caps::ALL;
 use busfactory_core::mcp_tools::{
@@ -9,16 +9,16 @@ use busfactory_core::mcp_tools::{
 use busfactory_core::{DefSource, Scope};
 
 const RETYPE_WORKFLOW: [&str; 6] = [
-    "workflow_create",
-    "workflow_update",
-    "workflow_run",
-    "workflow_resume",
-    "attached_workflow_run",
-    "agent_run",
+    "route_create",
+    "route_update",
+    "route_run",
+    "journey_resume",
+    "attached_route_run",
+    "driver_run",
 ];
 const RETYPE_SESSION: [&str; 6] = [
-    "attached_workflow_resume",
-    "attached_workflow_cancel",
+    "attached_journey_resume",
+    "attached_journey_cancel",
     "session_send",
     "session_command",
     "session_cancel",
@@ -30,43 +30,43 @@ const RETYPE_COMMAND: [&str; 16] = [
     "workflow_manifest",
     "workflow_export",
     "agent_new",
-    "agent_import",
+    "driver_import",
     "config_init",
     "project_init",
     "handoff_create",
     "ledger_new",
-    "ledger_update",
+    "logbook_update",
     "memory_add",
     "memory_index",
     "skill_import",
     "session_prune",
     "extensions_test",
 ];
-const EVERY_TIME: [&str; 2] = ["workflow_create", "workflow_update"];
-const COST_CAPPED: [&str; 3] = ["workflow_run", "workflow_resume", "agent_run"];
+const EVERY_TIME: [&str; 2] = ["route_create", "route_update"];
+const COST_CAPPED: [&str; 3] = ["route_run", "journey_resume", "driver_run"];
 const LOOP_GUARDED: [&str; 8] = [
-    "workflow_run",
-    "workflow_resume",
-    "attached_workflow_run",
-    "attached_workflow_resume",
-    "agent_run",
+    "route_run",
+    "journey_resume",
+    "attached_route_run",
+    "attached_journey_resume",
+    "driver_run",
     "session_send",
     "session_command",
-    "next_step",
+    "next_stop",
 ];
 
 fn needs_today(name: &str) -> Needs {
     let cap = |c: &'static str, names: &[&str]| names.contains(&name).then_some(c);
-    if let Some(c) = cap("write", &["workflow_create", "workflow_update"])
+    if let Some(c) = cap("write", &["route_create", "route_update"])
         .or_else(|| {
             cap(
                 "run",
                 &[
-                    "workflow_run",
-                    "agent_run",
-                    "run_status",
-                    "run_cancel",
-                    "workflow_resume",
+                    "route_run",
+                    "driver_run",
+                    "shift_status",
+                    "execution_cancel",
+                    "journey_resume",
                 ],
             )
         })
@@ -100,10 +100,10 @@ fn needs_today(name: &str) -> Needs {
                 "attach",
                 &[
                     "busfactory_attach",
-                    "next_step",
-                    "step_result",
-                    "step_ack",
-                    "step_tool_call",
+                    "next_stop",
+                    "stop_result",
+                    "stop_ack",
+                    "stop_tool_call",
                 ],
             )
         })
@@ -111,14 +111,14 @@ fn needs_today(name: &str) -> Needs {
             cap(
                 "attach-run",
                 &[
-                    "attached_workflow_run",
-                    "attached_workflow_status",
-                    "attached_workflow_cancel",
-                    "attached_workflow_resume",
+                    "attached_route_run",
+                    "attached_journey_status",
+                    "attached_journey_cancel",
+                    "attached_journey_resume",
                 ],
             )
         })
-        .or_else(|| cap("present", &["session_present", "workflow_show_in_session"]))
+        .or_else(|| cap("present", &["session_present", "route_show_in_session"]))
     {
         return Needs::Session(c);
     }
@@ -138,18 +138,18 @@ fn needs_today(name: &str) -> Needs {
         return Needs::Depot;
     }
     let command_caps = [
-        ("workflow_pack", "workflow-pack"),
-        ("workflow_install", "workflow-install"),
-        ("workflow_diff", "workflow-diff"),
-        ("workflow_manifest", "workflow-manifest"),
-        ("workflow_export", "workflow-export"),
-        ("agent_new", "agent-new"),
-        ("agent_import", "agent-import"),
+        ("workflow_pack", "route-pack"),
+        ("workflow_install", "route-install"),
+        ("workflow_diff", "route-diff"),
+        ("workflow_manifest", "route-manifest"),
+        ("workflow_export", "route-export"),
+        ("agent_new", "driver-new"),
+        ("driver_import", "driver-import"),
         ("config_init", "config-init"),
         ("project_init", "project-init"),
-        ("handoff_create", "handoff-create"),
-        ("ledger_new", "ledger-new"),
-        ("ledger_update", "ledger-update"),
+        ("handoff_create", "transfer-create"),
+        ("ledger_new", "logbook-new"),
+        ("logbook_update", "logbook-update"),
         ("memory_add", "memory-add"),
         ("memory_index", "memory-index"),
         ("skill_import", "skill-import"),
@@ -242,7 +242,7 @@ fn only_the_two_workflow_writes_ask_every_time_and_only_through_the_write_server
         assert!(!asks_every_time(&format!("mcp__busfactory__{}", row.name)));
         assert!(!asks_every_time(row.name));
     }
-    assert!(asks_every_time("mcp:busfactory-write:workflow_create"));
+    assert!(asks_every_time("mcp:busfactory-write:route_create"));
 }
 
 fn tools_of(text: &str) -> Result<Vec<String>, DefError> {
@@ -261,14 +261,14 @@ fn tools_of(text: &str) -> Result<Vec<String>, DefError> {
         .collect())
 }
 
-fn agent(field: &str, list: &str) -> String {
+fn driver(field: &str, list: &str) -> String {
     format!("---\nname: a\ndescription: d\n{field}: [{list}]\n---\nBody")
 }
 
 #[test]
 fn a_plain_name_nobody_provides_is_an_error_that_names_it() {
     for field in ["tools", "disallowed_tools"] {
-        let err = tools_of(&agent(field, "read, teleport")).unwrap_err();
+        let err = tools_of(&driver(field, "read, teleport")).unwrap_err();
         assert!(err.to_string().contains("teleport"), "{err}");
         assert!(err.to_string().contains(field), "{err}");
     }
@@ -277,7 +277,7 @@ fn a_plain_name_nobody_provides_is_an_error_that_names_it() {
 #[test]
 fn a_claude_code_name_loads_with_a_warning_in_both_lists_and_a_typo_does_not() {
     for field in ["tools", "disallowed_tools"] {
-        let text = agent(field, "TodoWrite, NotebookEdit, WebSearch");
+        let text = driver(field, "TodoWrite, NotebookEdit, WebSearch");
         let source = DefSource {
             path: None,
             scope: Scope::Project,
@@ -288,7 +288,7 @@ fn a_claude_code_name_loads_with_a_warning_in_both_lists_and_a_typo_does_not() {
     }
     for name in CLAUDE_CODE_TOOLS {
         assert!(tool_is_known(name) && is_claude_code_tool(name), "{name}");
-        assert!(tools_of(&agent("tools", name)).is_ok(), "{name}");
+        assert!(tools_of(&driver("tools", name)).is_ok(), "{name}");
     }
     assert!(is_claude_code_tool("TodoWrite"));
     assert!(!is_claude_code_tool("teleport"));
@@ -304,7 +304,7 @@ fn a_busfactory_mcp_pattern_for_a_tool_it_never_has_is_an_error_that_names_it() 
         "mcp:busfactory:zz*",
         "mcp__busfactory__nothing",
     ] {
-        let err = tools_of(&agent("tools", &format!("'{bad}'"))).unwrap_err();
+        let err = tools_of(&driver("tools", &format!("'{bad}'"))).unwrap_err();
         assert!(
             err.to_string().contains("nothing")
                 || err.to_string().contains("runn")
@@ -313,8 +313,8 @@ fn a_busfactory_mcp_pattern_for_a_tool_it_never_has_is_an_error_that_names_it() 
         );
     }
     for good in [
-        "mcp:busfactory:workflow_run",
-        "mcp:busfactory-write:workflow_create",
+        "mcp:busfactory:route_run",
+        "mcp:busfactory-write:route_create",
         "mcp:busfactory:*",
         "mcp:busfactory:workflow_*",
         "mcp:github:anything_at_all",
@@ -323,7 +323,7 @@ fn a_busfactory_mcp_pattern_for_a_tool_it_never_has_is_an_error_that_names_it() 
         "mcp__busfactory",
     ] {
         assert!(
-            tools_of(&agent("tools", &format!("'{good}'"))).is_ok(),
+            tools_of(&driver("tools", &format!("'{good}'"))).is_ok(),
             "{good}"
         );
     }
@@ -331,7 +331,7 @@ fn a_busfactory_mcp_pattern_for_a_tool_it_never_has_is_an_error_that_names_it() 
 
 #[test]
 fn provides_reads_the_table() {
-    assert!(provides("workflow_run"));
+    assert!(provides("route_run"));
     assert!(provides("depot_*"));
     assert!(!provides("depot_nothing"));
     assert!(!provides("nothing_*"));
@@ -344,7 +344,7 @@ fn config_allow_lists_name_a_tool_nobody_provides() {
         "bash(git *)".into(),
         "read".into(),
         "mcp:other:thing".into(),
-        "mcp:busfactory:workflow_run".into(),
+        "mcp:busfactory:route_run".into(),
         "teleport".into(),
         "TodoWrite".into(),
         "mcp:busfactory:nope".into(),

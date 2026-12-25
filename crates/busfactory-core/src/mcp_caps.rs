@@ -27,18 +27,18 @@ pub const ALL: [&str; 33] = [
     "depot-setup",
     "attach-run",
     // The commands that change things (#473): the keyboard's, never a client's (client_can).
-    "workflow-pack",
-    "workflow-install",
-    "workflow-diff",
-    "workflow-manifest",
-    "workflow-export",
-    "agent-new",
-    "agent-import",
+    "route-pack",
+    "route-install",
+    "route-diff",
+    "route-manifest",
+    "route-export",
+    "driver-new",
+    "driver-import",
     "config-init",
     "project-init",
-    "handoff-create",
-    "ledger-new",
-    "ledger-update",
+    "transfer-create",
+    "logbook-new",
+    "logbook-update",
     "memory-add",
     "memory-index",
     "skill-import",
@@ -83,8 +83,8 @@ mod tests {
             "depot-control",
             "depot-setup",
             "tools",
-            "workflow-pack",
-            "ledger-update",
+            "route-pack",
+            "logbook-update",
             "",
             "runs",
             "sessions-list",
@@ -103,25 +103,25 @@ mod tests {
 
     #[test]
     fn j531_attach_run_is_a_known_cap_and_stays_the_keyboards() {
-        assert!(ALL.contains(&"attach-run"), "attach-run is not in ALL");
+        assert!(ALL.contains(&"attach-shift"), "attach-shift is not in ALL");
         assert!(!client_can("attach-run"), "a client cannot switch attach-run on for itself");
     }
 
     #[test]
     fn j476_every_command_cap_is_known_and_keyboard_only() {
         for cap in [
-            "workflow-pack",
-            "workflow-install",
-            "workflow-diff",
-            "workflow-manifest",
-            "workflow-export",
-            "agent-new",
-            "agent-import",
+            "route-pack",
+            "route-install",
+            "route-diff",
+            "route-manifest",
+            "route-export",
+            "driver-new",
+            "driver-import",
             "config-init",
             "project-init",
-            "handoff-create",
-            "ledger-new",
-            "ledger-update",
+            "transfer-create",
+            "logbook-new",
+            "logbook-update",
             "memory-add",
             "memory-index",
             "skill-import",
@@ -241,7 +241,7 @@ impl Policy {
         }
         if allow {
             if cap == "gates" && !self.on("write") {
-                return Err("gates needs write: run /mcp allow write first".into());
+                return Err("gates needs write: shift /mcp allow write first".into());
             }
             if cap == "depot-control" && self.depot == Some(false) {
                 return Err("depot-control needs a depot pool, and this server has none: start it with --depot and a config whose client.token_file names the token file (the config or the token file is what is missing)".into());

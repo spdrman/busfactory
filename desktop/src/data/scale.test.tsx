@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { visibleGraph, FULL_VIEW, MAX_VISIBLE } from "../workspaces/run/graph/model";
 import { layout } from "../workspaces/run/graph/layout";
-import { agent } from "../workspaces/run/testNodes";
+import { driver } from "../workspaces/run/testNodes";
 import { keyOf } from "./graph";
 import { useLatest } from "./useLatest";
 import { MAX_PAGES, PAGE, useWindow } from "./useWindow";
@@ -83,9 +83,9 @@ describe("a long run in the window", () => {
     expect(requests.out()).toBe(0);
   });
 
-  it("draws a bounded graph of a run with thousands of agents", () => {
+  it("draws a bounded graph of a run with thousands of drivers", () => {
     const nodes = new Map(
-      Array.from({ length: 2_000 }, (_, i) => agent(`a${i}`, i === 0 ? null : `a${Math.floor((i - 1) / 4)}`)).map((n) => [keyOf(n.attempt_id, n.agent_id), n]),
+      Array.from({ length: 2_000 }, (_, i) => driver(`a${i}`, i === 0 ? null : `a${Math.floor((i - 1) / 4)}`)).map((n) => [keyOf(n.attempt_id, n.driver_id), n]),
     );
     const visible = visibleGraph(nodes, FULL_VIEW);
     expect(visible.shown.length).toBe(MAX_VISIBLE);

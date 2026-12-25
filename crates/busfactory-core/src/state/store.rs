@@ -19,7 +19,7 @@ use super::value::json_to_value;
 pub const TAIL_MAX: usize = 64 * 1024;
 pub const SEAL_BYTES: usize = 32 * 1024;
 pub const LOG_RING: usize = 2_000;
-/// A finished run keeps this much of its start for the card and `session show`.
+/// A finished shift keeps this much of its start for the card and `session show`.
 pub const SUMMARY_HEAD: usize = 2 * 1024;
 /// Tool inputs and prompts over this go behind a handle (Q13).
 pub const INLINE_MAX: usize = 4 * 1024;
@@ -40,10 +40,10 @@ pub struct Block {
     pub text: Arc<str>,
 }
 
-/// What a run did besides talk: the transcript view draws these between the text (05 section 3).
+/// What a shift did besides talk: the transcript view draws these between the text (05 section 3).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
-    /// A message from the user: the prompt that started the run, or one sent to it.
+    /// A message from the user: the prompt that started the shift, or one sent to it.
     User(String),
     Tool(Tool),
     /// The conversation was compacted away at this many tokens.
@@ -76,7 +76,7 @@ pub struct Done {
 }
 
 enum Chunk {
-    /// A sealed run of text; `start` is the number of text bytes before it.
+    /// A sealed shift of text; `start` is the number of text bytes before it.
     Text {
         block: Arc<Block>,
         start: usize,
@@ -92,7 +92,7 @@ enum Chunk {
 pub enum Row {
     Text(String),
     User(String),
-    /// A tool call; `ordinal` counts the calls of the run from 0.
+    /// A tool call; `ordinal` counts the calls of the shift from 0.
     Tool {
         ordinal: usize,
         tool: Tool,
@@ -128,7 +128,7 @@ struct Transcript {
     head: String,
     /// `(tail_version, text bytes so far)` after each change, so a past version can be cut out.
     marks: Vec<(u32, usize)>,
-    /// The content was dropped when the run finished.
+    /// The content was dropped when the shift finished.
     evicted: bool,
 }
 
@@ -440,7 +440,7 @@ impl Store {
             .map_or_else(String::new, |t| t.head.clone())
     }
 
-    /// A finished run keeps only its `SUMMARY_HEAD`. Both handles move.
+    /// A finished shift keeps only its `SUMMARY_HEAD`. Both handles move.
     pub fn evict_finished(&self, id: u64) {
         let mut g = self.lock();
         let Some(t) = g.transcripts.get_mut(&id) else {
@@ -465,7 +465,7 @@ impl Store {
         }
     }
 
-    /// Whether the content was dropped when the run finished and has not been brought back.
+    /// Whether the content was dropped when the shift finished and has not been brought back.
     pub fn is_evicted(&self, id: u64) -> bool {
         self.lock().transcripts.get(&id).is_some_and(|t| t.evicted)
     }
@@ -483,7 +483,7 @@ impl Store {
         }
     }
 
-    /// Immutable text behind a handle (prompts, large tool inputs, agent bodies).
+    /// Immutable text behind a handle (prompts, large tool inputs, driver bodies).
     pub fn put_text(&self, text: &str) -> StoreHandle {
         let mut g = self.lock();
         g.next_id += 1;

@@ -1,7 +1,7 @@
-//! Account fallback (F9, 04 section 4.3): where a run, an advisor or a router goes when its
+//! Account fallback (F9, 04 section 4.3): where a shift, an instructor or a navigator goes when its
 //! account fails before the first token of a turn.
 //!
-//! The chain is built when the run launches: each account of the fallback list, with the model
+//! The chain is built when the shift launches: each account of the fallback list, with the model
 //! resolved on it, its provider and its credential. A switch is a decision about one error, so
 //! `next` takes the error and answers with the account to try, or `None` to end as before.
 

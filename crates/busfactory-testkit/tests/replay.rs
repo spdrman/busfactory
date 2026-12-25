@@ -73,18 +73,18 @@ fn the_fixtures_cover_the_milestone_exits() {
         }
     }
     for want in [
-        "RunStarted",
+        "ShiftStarted",
         "Stream",
         "ToolCallRequested",
         "ToolCallFinished",
-        "RunFinished",
-        "RunFailed",
+        "ShiftFinished",
+        "ShiftFailed",
         "PermissionNeeded",
         "PermissionDecided",
         "UsageUpdate",
         "HookFired",
-        "RouterAnswered",
-        "AdvisorSpoke",
+        "NavigatorAnswered",
+        "InstructorSpoke",
         "CheckpointHit",
         "Compacted",
     ] {

@@ -15,7 +15,7 @@ use busfactory_depot::reload::ReloadingClient;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{self as depot_config, DepotConfig};
 use busfactory_depot_core::DepotError;
-use busfactory_mcp::{Caps, ConfirmConfig, Depot, RunConfig, Server};
+use busfactory_mcp::{Caps, ConfirmConfig, Depot, ShiftConfig, Server};
 use busfactory_provider::Secret;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::Layer;
@@ -42,17 +42,17 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         caps.allow(cap).map_err(BusfactoryError::Usage)?;
     }
     caps.no_provenance = args.no_provenance;
-    if args.max_workflow_steps.is_some() && !caps.write {
+    if args.max_route_stops.is_some() && !caps.write {
         return Err(BusfactoryError::Usage(
-            "--max-workflow-steps needs --allow write".into(),
+            "--max-route-stops needs --allow write".into(),
         ));
     }
-    if args.max_workflow_steps == Some(0) {
+    if args.max_route_stops == Some(0) {
         return Err(BusfactoryError::Usage(
-            "--max-workflow-steps is at least 1".into(),
+            "--max-route-stops is at least 1".into(),
         ));
     }
-    caps.max_workflow_steps = args.max_workflow_steps;
+    caps.max_route_stops = args.max_route_stops;
     let want_setup = caps.depot_setup;
     if args.session.is_some() && !caps.session() {
         return Err(BusfactoryError::Usage(
@@ -69,15 +69,15 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             "--allow depot-setup needs --depot: it adds to the depot tools".into(),
         ));
     }
-    let capped = args.max_runs.is_some()
-        || args.max_concurrent_runs.is_some()
+    let capped = args.max_shifts.is_some()
+        || args.max_concurrent_shifts.is_some()
         || args.max_cost_usd.is_some();
     if capped && !caps.run {
         return Err(BusfactoryError::Usage(
             "--max-runs, --max-concurrent-runs and --max-cost-usd need --allow run".into(),
         ));
     }
-    if args.max_runs == Some(0) || args.max_concurrent_runs == Some(0) {
+    if args.max_shifts == Some(0) || args.max_concurrent_shifts == Some(0) {
         return Err(BusfactoryError::Usage(
             "--max-runs and --max-concurrent-runs are at least 1".into(),
         ));
@@ -107,8 +107,8 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
                 .map_err(|e| BusfactoryError::Usage(e.message))?,
             None => config,
         };
-        match depot_pool(config, g.config.as_deref(), args.coordinator.as_deref()) {
-            Ok(pool) => Some(pool),
+        match depot_fleet(config, g.config.as_deref(), args.coordinator.as_deref()) {
+            Ok(fleet) => Some(fleet),
             Err(e) if !std::io::stdout().is_terminal() => {
                 depot_off = Some(format!(
                     "the depot tools are off: {} (depot config: {})",
@@ -167,13 +167,13 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             &paths.config_file(),
             Some(&project_dir(&project).join("settings.toml")),
         )?;
-        let mut runs = RunConfig::new(
+        let mut runs = ShiftConfig::new(
             std::env::current_exe()?,
             args.max_cost_usd
                 .unwrap_or(loaded.config.limits.max_cost_usd),
         );
-        runs.max_runs = args.max_runs.unwrap_or(runs.max_runs);
-        runs.max_concurrent = args.max_concurrent_runs.unwrap_or(runs.max_concurrent);
+        runs.max_shifts = args.max_shifts.unwrap_or(runs.max_shifts);
+        runs.max_concurrent = args.max_concurrent_shifts.unwrap_or(runs.max_concurrent);
         Some(runs)
     } else {
         None
@@ -247,9 +247,9 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     Ok(0)
 }
 
-/// The pool behind `--depot`: the coordinator over HTTP, and the same snapshot packer
+/// The fleet behind `--depot`: the coordinator over HTTP, and the same luggage packer
 /// `busfactory depot submit` uses. The MCP tools check the workspace roots before they call it.
-fn depot_pool(
+fn depot_fleet(
     config: DepotConfig,
     flag: Option<&Path>,
     coordinator: Option<&str>,

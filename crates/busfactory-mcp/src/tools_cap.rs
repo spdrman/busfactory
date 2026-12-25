@@ -22,8 +22,8 @@ use crate::{arguments, schema, text, Server, DRAFT_2020_12};
 
 /// name, whether it changes anything, what it says it does.
 const TOOLS: [(&str, bool, &str); 8] = [
-    ("tool_add", true, "Add a CLI tool such as tea (the pattern bash(tea *)) to the live session, for named agents or all of them, for this session or saved. It starts at ask: the next run can use it only after the person allows it at the keyboard (/tool allow)."),
-    ("tool_list", false, "The tools added to the live session: pattern, agents, whether the keyboard allowed it, who added it."),
+    ("tool_add", true, "Add a CLI tool such as tea (the pattern bash(tea *)) to the live session, for named drivers or all of them, for this session or saved. It starts at ask: the next run can use it only after the person allows it at the keyboard (/tool allow)."),
+    ("tool_list", false, "The tools added to the live session: pattern, drivers, whether the keyboard allowed it, who added it."),
     ("tool_remove", true, "Remove a tool added to the live session (and from the saved config when it was saved)."),
     ("extension_search", false, "Search the extension registry by id."),
     ("extension_install", true, "Install an extension from the registry (id or id@x.y.z). It is verified, then left disabled: the person enables it with busfactory extensions enable. No secret goes in the arguments."),
@@ -43,7 +43,7 @@ pub(crate) fn tools() -> Vec<Tool> {
     let maybe = json!({ "type": ["string", "null"] });
     let row = json!({
         "type": "object",
-        "properties": { "pattern": string, "description": string, "agents": list, "grants": list, "saved": boolean, "via": maybe, "approved": boolean },
+        "properties": { "pattern": string, "description": string, "drivers": list, "grants": list, "saved": boolean, "via": maybe, "approved": boolean },
         "additionalProperties": false,
     });
     TOOLS
@@ -51,7 +51,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         .map(|(name, change, about)| {
             let (props, required): (Value, Vec<&str>) = match *name {
                 "tool_add" => (
-                    json!({ "pattern": string, "description": string, "agents": list, "grants": list, "save": { "type": "boolean" } }),
+                    json!({ "pattern": string, "description": string, "drivers": list, "grants": list, "save": { "type": "boolean" } }),
                     vec!["pattern"],
                 ),
                 "tool_remove" => (json!({ "pattern": string }), vec!["pattern"]),
@@ -134,14 +134,14 @@ impl Server {
                     name,
                     args,
                     &["pattern"],
-                    &["description", "agents", "grants", "save"],
+                    &["description", "drivers", "grants", "save"],
                 )?;
                 let mut r =
                     json!({ "op": "tool", "action": "add", "pattern": text(name, m, "pattern")? });
                 if m.contains_key("description") {
                     r["description"] = json!(text(name, m, "description")?);
                 }
-                for k in ["agents", "grants"] {
+                for k in ["drivers", "grants"] {
                     if let Some(v) = m.get(k) {
                         let ok = v.as_array().is_some_and(|a| a.iter().all(Value::is_string));
                         if !ok {

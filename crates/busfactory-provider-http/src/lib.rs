@@ -353,7 +353,7 @@ pub async fn emit(
     tokio::select! {
         biased;
         () = cancel.cancelled() => Err(cancelled()),
-        // A closed channel means the run is gone; there is nobody to tell.
+        // A closed channel means the shift is gone; there is nobody to tell.
         _ = out.send(chunk) => Ok(()),
     }
 }

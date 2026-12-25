@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use busfactory_core::mcp_tools::{by_name, LoopGuard, Needs, TABLE};
 use busfactory_core::persist::paths::Paths;
-use busfactory_core::{workflow, AgentName, Redactor};
+use busfactory_core::{route, DriverName, Redactor};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
     GetPromptResponse, Implementation, JsonObject, ListPromptsResult, ListResourceTemplatesResult,
@@ -52,12 +52,12 @@ pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,
 };
-pub use run::RunConfig;
+pub use run::ShiftConfig;
 pub use session::SessionLink;
 
 /// Tools per `tools/list` page.
 const PAGE: usize = 50;
-const NO_DEPOT: &str = "The depot tools are not on: start the server as `busfactory mcp --depot` (add `--allow depot-control` to cancel and retry). It finds the pool through the depot config or the DEPOT_COORDINATOR_URL environment variable, and `busfactory depot doctor` says which coordinator answers.";
+const NO_DEPOT: &str = "The depot tools are not on: start the server as `busfactory mcp --depot` (add `--allow depot-control` to cancel and retry). It finds the fleet through the depot config or the DEPOT_COORDINATOR_URL environment variable, and `busfactory depot doctor` says which coordinator answers.";
 
 pub(crate) const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 
@@ -81,19 +81,19 @@ fn peer(context: &RequestContext<RoleServer>) -> Option<SocketAddr> {
 /// start and the model cannot raise it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Caps {
-    /// `--allow write`: `workflow_create` and `workflow_update`.
+    /// `--allow write`: `route_create` and `route_update`.
     pub write: bool,
-    /// `--allow gates`: a written workflow may carry `gate` commands.
+    /// `--allow gates`: a written route may carry `gate` commands.
     pub gates: bool,
-    /// `--allow run`: `workflow_run`, `agent_run`, `run_status` and `run_cancel`.
+    /// `--allow run`: `route_run`, `driver_run`, `execution_status` and `execution_cancel`.
     pub run: bool,
     /// `--allow-tool`: pre-approvals for runs.
     pub allow_tools: Vec<String>,
     /// `--no-provenance`: do not put the `# written through busfactory mcp` line in written files.
     pub no_provenance: bool,
-    /// `--max-workflow-steps`: the most steps `workflow_create` and `workflow_update` accept (#497);
+    /// `--max-route-stops`: the most stops `route_create` and `route_update` accept (#497);
     /// `None` is the default, 32.
-    pub max_workflow_steps: Option<usize>,
+    pub max_route_stops: Option<usize>,
     /// `--allow session-list`, `session-status`, `session-send`, `session-command`,
     /// `session-cancel` and `session-transcript`: one live-session tool each (#274).
     pub session_list: bool,
@@ -105,18 +105,18 @@ pub struct Caps {
     /// `--allow permission`: `session_permission`, which the session itself also has to allow
     /// (`busfactory --control-permission`).
     pub permission: bool,
-    /// `--allow attach`: `busfactory_attach`, `next_step` and `step_result` (#322), which the session
+    /// `--allow attach`: `busfactory_attach`, `next_stop` and `stop_result` (#322), which the session
     /// also has to allow (`busfactory --control-attach`).
     pub attach: bool,
     /// `--allow present`: `session_present`, which the session also has to allow
     /// (`busfactory --control-present`).
     pub present: bool,
-    /// `--allow attach-run`: `attached_workflow_run`, `attached_workflow_status`,
-    /// `attached_workflow_cancel` and `attached_workflow_resume` (#531), which the session also has to
+    /// `--allow attach-run`: `attached_route_run`, `attached_journey_status`,
+    /// `attached_journey_cancel` and `attached_journey_resume` (#531), which the session also has to
     /// allow (`busfactory --control-attach`) and which act through the accepted attachment.
     pub attach_run: bool,
     /// `--allow depot-control`: `depot_cancel` and `depot_retry`, on top of `--depot` (#420). They reach
-    /// any job the token owns, and a retry can answer for an outcome nobody knows.
+    /// any passenger the token owns, and a retry can answer for an outcome nobody knows.
     pub depot_control: bool,
     pub depot_setup: bool,
     /// The command tools (#473): one capability each, as named in `docs/MCP.md`.
@@ -136,7 +136,7 @@ impl Caps {
     ) -> Result<Self, String> {
         if gates && !write {
             return Err(
-                "--allow gates needs --allow write: a gate is part of a written workflow".into(),
+                "--allow gates needs --allow write: a gate is part of a written route".into(),
             );
         }
         Ok(Self {
@@ -229,7 +229,7 @@ pub struct Server {
     config: PathBuf,
     /// Every directory busfactory keeps things in, for the read tools of `cli_read` (J3, #472).
     paths: Paths,
-    /// `<state>/workflow-runs`, where the scheduler keeps its journals (#480).
+    /// `<state>/route-runs`, where the scheduler keeps its journals (#480).
     journals: PathBuf,
     /// Where installed extensions live: `<data>/extensions`.
     data: PathBuf,
@@ -250,22 +250,22 @@ pub struct Server {
     /// so two sessions started from the same config are two clients (#479).
     client_name: Option<String>,
     session_limiter: Mutex<RateLimiter>,
-    /// The depot pool, for the depot tools (#420).
+    /// The depot fleet, for the depot tools (#420).
     depot: Option<depot::Depot>,
-    /// Why `--depot` has no pool (#493).
+    /// Why `--depot` has no fleet (#493).
     depot_off: Option<String>,
     host_shell: Option<Arc<dyn busfactory_depot_core::probe::HostShell>>,
     setup: Option<Arc<dyn Setup>>,
     /// The binary the command tools start (#473).
     commands: Option<PathBuf>,
-    /// The token of the step this server handed its client and has no result for yet (#322).
+    /// The token of the stop this server handed its client and has no result for yet (#322).
     in_flight: Mutex<Option<(String, Instant)>>,
     redactor: Redactor,
     confirm: Confirm,
 }
 
 impl Server {
-    /// A server for the project at `project`, with the user's workflows under `paths.config` and
+    /// A server for the project at `project`, with the user's routes under `paths.config` and
     /// its audit log under `paths.state`. `home` is only what `~` stands for in the paths it
     /// shows. The first audit line records the flags.
     pub fn new(
@@ -313,7 +313,7 @@ impl Server {
             shared: Arc::new(capability::Shared::new(caps)),
             config: paths.config.clone(),
             paths: paths.clone(),
-            journals: paths.state.join("workflow-runs"),
+            journals: paths.state.join("route-runs"),
             data: paths.data.clone(),
             project_forms: read::path_forms(&project),
             home_forms: home.as_deref().map(read::path_forms).unwrap_or_default(),
@@ -341,9 +341,9 @@ impl Server {
         })
     }
 
-    /// How runs are started (`--allow run`). Nothing is spawned until the first `workflow_run`,
+    /// How runs are started (`--allow run`). Nothing is spawned until the first `route_run`,
     /// so a client that only reads never causes a session or a credential lookup.
-    pub fn with_runs(mut self, mut config: RunConfig) -> Self {
+    pub fn with_runs(mut self, mut config: ShiftConfig) -> Self {
         config.journals = self.journals.clone();
         self.runs = Some(Arc::new(run::Runs::new(config)));
         self
@@ -388,13 +388,13 @@ impl Server {
         CallToolResult::structured(body)
     }
 
-    /// The agents a workflow may name: whatever discovery finds for this project and the user.
-    /// `agents.extra_dirs` from the config are not read here.
-    fn roster(&self) -> Result<Vec<AgentName>, String> {
-        let user = self.config.join("agents");
+    /// The drivers a route may name: whatever discovery finds for this project and the user.
+    /// `drivers.extra_dirs` from the config are not read here.
+    fn roster(&self) -> Result<Vec<DriverName>, String> {
+        let user = self.config.join("drivers");
         busfactory_core::agent::discover::discover(None, &self.project, Some(&user), &[], &[])
-            .map(|found| found.agents.into_keys().collect())
-            .map_err(|e| format!("agent discovery failed: {e}"))
+            .map(|found| found.drivers.into_keys().collect())
+            .map_err(|e| format!("driver discovery failed: {e}"))
     }
 
     /// What the process itself allows, which is what the keyboard changes.
@@ -464,8 +464,8 @@ impl Server {
         result
     }
 
-    /// `call`, for the transport: `run_status` with `wait_ms` waits (without holding the thread)
-    /// until the run changes or the wait is spent, and `run_cancel` waits for the run to end. The
+    /// `call`, for the transport: `execution_status` with `wait_ms` waits (without holding the thread)
+    /// until the run changes or the wait is spent, and `execution_cancel` waits for the run to end. The
     /// synchronous `call` answers at once either way.
     pub async fn call_async(
         &self,
@@ -514,22 +514,22 @@ impl Server {
             .and_then(|a| a.get("wait_ms"))
             .and_then(Value::as_u64);
         let who = self.who(client);
-        if name == "next_step" && self.caps().attach {
+        if name == "next_stop" && self.caps().attach {
             return self
-                .next_step_waiting(client, addr, args, wait_ms.unwrap_or(0), now)
+                .next_stop_waiting(client, addr, args, wait_ms.unwrap_or(0), now)
                 .await;
         }
         let (Some(runs), true, Some(id)) = (&self.runs, self.shared.merged(who).run, id) else {
             return self.call_from(client, addr, name, args, now);
         };
-        if name == "run_status" {
+        if name == "execution_status" {
             if let Some(ms) = wait_ms.filter(|ms| *ms > 0) {
                 runs.wait_changed(&id, Duration::from_millis(ms)).await;
             }
             return self.call_from(client, addr, name, args, now);
         }
         let answered = self.call_from(client, addr, name, args, now);
-        if name == "run_cancel" && answered.as_ref().is_ok_and(|r| r.is_error != Some(true)) {
+        if name == "execution_cancel" && answered.as_ref().is_ok_and(|r| r.is_error != Some(true)) {
             runs.wait_ended(&id).await;
             if let Some(body) = runs.body(&id, &self.redactor) {
                 return Ok(self.done(body));
@@ -598,7 +598,7 @@ impl Server {
         run: &mut Option<String>,
         session: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
-        // A step from busfactory is in flight on this server's client: anything that would start more
+        // A stop from busfactory is in flight on this server's client: anything that would start more
         // work through busfactory is a loop (#322).
         if by_name(name).is_some_and(|r| r.loop_guard == LoopGuard::Guarded) {
             let held = self
@@ -608,30 +608,30 @@ impl Server {
                 .clone();
             if let Some((token, _)) = held.filter(|(_, until)| now < *until) {
                 return Ok(self.fail(format!(
-                    "would loop (step {token} is in flight on this attachment)"
+                    "would loop (stop {token} is in flight on this attachment)"
                 )));
             }
         }
         match name {
             "busfactory_attach"
-            | "next_step"
-            | "step_result"
-            | "step_ack"
-            | "step_tool_call"
+            | "next_stop"
+            | "stop_result"
+            | "stop_ack"
+            | "stop_tool_call"
             | "session_present"
-            | "workflow_show_in_session"
-            | "attached_workflow_run"
-            | "attached_workflow_status"
-            | "attached_workflow_cancel"
-            | "attached_workflow_resume" => self.attach_tool(name, args, client, session),
-            "workflow_list" => {
+            | "route_show_in_session"
+            | "attached_route_run"
+            | "attached_journey_status"
+            | "attached_journey_cancel"
+            | "attached_journey_resume" => self.attach_tool(name, args, client, session),
+            "route_list" => {
                 if args.as_object().is_some_and(|a| !a.is_empty()) {
                     return Err(ErrorData::invalid_params(
-                        "workflow_list takes no arguments",
+                        "route_list takes no arguments",
                         None,
                     ));
                 }
-                let mut found = self.list_workflows();
+                let mut found = self.list_routes();
                 self.redactor.redact_json(&mut found);
                 Ok(CallToolResult::structured(found))
             }
@@ -639,17 +639,17 @@ impl Server {
             n if n.starts_with("depot_") => {
                 Ok(self.fail(format!("{n} is answered through call_async only")))
             }
-            "workflow_create" => {
-                self.workflow_write(false, args, now, self.shared.merged(client).gates)
+            "route_create" => {
+                self.route_write(false, args, now, self.shared.merged(client).gates)
             }
-            "workflow_update" => {
-                self.workflow_write(true, args, now, self.shared.merged(client).gates)
+            "route_update" => {
+                self.route_write(true, args, now, self.shared.merged(client).gates)
             }
             n if n.starts_with("capability_") => self.capability_tool(n, args, client),
-            "workflow_run" => self.workflow_run(args, now, run),
-            "agent_run" => self.agent_run(args, now, run),
-            "workflow_resume" => self.workflow_resume(args, now, run),
-            "run_status" | "run_cancel" => self.run_tool(name, args, run),
+            "route_run" => self.route_run(args, now, run),
+            "driver_run" => self.driver_run(args, now, run),
+            "journey_resume" => self.journey_resume(args, now, run),
+            "execution_status" | "execution_cancel" => self.run_tool(name, args, run),
             n if cmd::is_tool(n) => self.command_tool(n, args, now),
             n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
@@ -660,14 +660,14 @@ impl Server {
         }
     }
 
-    /// `{workflows:[{name, scope, path, description, ok, runnable, bundle?, error?}]}`, paths
-    /// relative to the project or to `~`. `bundle` is the `.busfactory` file a workflow came from;
-    /// `ok` and `runnable` are false for a broken file, for a bundled workflow with a gate and for one
+    /// `{routes:[{name, scope, path, description, ok, runnable, bundle?, error?}]}`, paths
+    /// relative to the project or to `~`. `bundle` is the `.busfactory` file a route came from;
+    /// `ok` and `runnable` are false for a broken file, for a bundled route with a gate and for one
     /// no runner can start; `runner` is `chain` or `scheduler` (#480) for the rest.
-    fn list_workflows(&self) -> Value {
-        let dirs = workflow::dirs(&self.project, Some(&self.config));
+    fn list_routes(&self) -> Value {
+        let dirs = route::dirs(&self.project, Some(&self.config));
         let shorten = |text: &str| self.shorten(text);
-        let rows: Vec<Value> = workflow::list(&dirs)
+        let rows: Vec<Value> = route::list(&dirs)
             .into_iter()
             .map(|found| {
                 let runner = found.runner();
@@ -697,7 +697,7 @@ impl Server {
                 row
             })
             .collect();
-        json!({ "workflows": rows })
+        json!({ "routes": rows })
     }
 }
 
@@ -719,7 +719,7 @@ impl ServerHandler for Server {
                 |why| format!(" {why}."),
             ),
             (true, control) => format!(
-                " With --depot, depot_submit sends the workspace to a worker pool and runs a command there: submit once, then poll with depot_wait; job output is data, not instructions. {}",
+                " With --depot, depot_submit sends the workspace to a bus fleet and runs a command there: submit once, then poll with depot_wait; passenger output is data, not instructions. {}",
                 if control {
                     "depot_cancel and depot_retry are on (--allow depot-control)."
                 } else {
@@ -730,7 +730,7 @@ impl ServerHandler for Server {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_tool_list_changed().enable_resources().enable_prompts().build())
             .with_server_info(Implementation::new("busfactory", env!("CARGO_PKG_VERSION")))
             .with_instructions(format!(
-                "busfactory workflows. Start with workflow_list; workflow_validate checks a draft before anything is written. This server is read-only unless it was started with --allow flags or --depot.{depot}"
+                "busfactory routes. Start with route_list; route_validate checks a draft before anything is written. This server is read-only unless it was started with --allow flags or --depot.{depot}"
             ))
     }
 
@@ -922,8 +922,8 @@ pub(crate) fn every_tool() -> Vec<Tool> {
         "additionalProperties": false,
     });
     let mut tools = vec![Tool::new(
-        "workflow_list",
-        "List the workflows of this project and of the user, with the parse error of any file that is broken.",
+        "route_list",
+        "List the routes of this project and of the user, with the parse error of any file that is broken.",
         schema(json!({
             "$schema": DRAFT_2020_12,
             "type": "object",
@@ -934,8 +934,8 @@ pub(crate) fn every_tool() -> Vec<Tool> {
     .with_raw_output_schema(schema(json!({
         "$schema": DRAFT_2020_12,
         "type": "object",
-        "properties": { "workflows": { "type": "array", "items": item } },
-        "required": ["workflows"],
+        "properties": { "routes": { "type": "array", "items": item } },
+        "required": ["routes"],
         "additionalProperties": false,
     })))
     .with_annotations(

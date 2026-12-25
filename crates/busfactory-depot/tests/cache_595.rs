@@ -12,8 +12,8 @@ use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image, Profile};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{AttemptId, JobId, JobRequest, ResourceRequest};
-use docker_api::{node, Api, Shared};
+use busfactory_depot_core::{TripId, TicketId, PassengerRequest, ResourceRequest};
+use docker_api::{bus, Api, Shared};
 use serde_json::json;
 
 const GIB: u64 = 1 << 30;
@@ -25,17 +25,17 @@ fn principal(name: &str) -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(worker_url: Option<&str>) -> Pool {
+fn fleet(bus_url: Option<&str>) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 16_000_000_000,
@@ -44,7 +44,7 @@ fn pool(worker_url: Option<&str>) -> Pool {
     );
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
-    config.server.worker_url = worker_url.map(str::to_string);
+    config.server.bus_url = bus_url.map(str::to_string);
     config.images.insert(
         "rust".into(),
         Image {
@@ -72,14 +72,14 @@ fn pool(worker_url: Option<&str>) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         backend,
         coordinator,
     }
 }
 
-fn request(key: &str, profile: Option<&str>) -> JobRequest {
+fn request(key: &str, profile: Option<&str>) -> PassengerRequest {
     let mut wanted = json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -93,25 +93,25 @@ fn request(key: &str, profile: Option<&str>) -> JobRequest {
     serde_json::from_value(wanted).unwrap()
 }
 
-impl Pool {
+impl Fleet {
     async fn handed_over(&self, who: &str, key: &str, profile: Option<&str>) -> ServiceSpec {
-        let job = self
+        let passenger = self
             .coordinator
             .submit(&principal(who), &request(key, profile))
             .unwrap()
-            .job_id;
+            .ticket_id;
         self.coordinator.reconcile().await.unwrap();
         self.coordinator.reconcile().await.unwrap();
         self.backend
-            .spec(&service_name("local", job, 1))
-            .expect("the job was handed over")
+            .spec(&service_name("local", passenger, 1))
+            .expect("the passenger was handed over")
     }
 }
 
 #[tokio::test]
-async fn a_job_on_a_caching_profile_gets_its_principals_volumes() {
-    let pool = pool(None);
-    let spec = pool.handed_over("alice", "a", Some("cached")).await;
+async fn a_passenger_on_a_caching_profile_gets_its_principals_volumes() {
+    let fleet = fleet(None);
+    let spec = fleet.handed_over("alice", "a", Some("cached")).await;
     assert_eq!(spec.caches.len(), 3, "{:?}", spec.caches);
     let targets: Vec<&str> = spec.caches.iter().map(|m| m.target.as_str()).collect();
     assert!(targets.contains(&"/home/depot/.cargo/registry"));
@@ -122,9 +122,9 @@ async fn a_job_on_a_caching_profile_gets_its_principals_volumes() {
 
 #[tokio::test]
 async fn two_principals_on_the_same_profile_never_share_a_volume() {
-    let pool = pool(None);
-    let alice = pool.handed_over("alice", "a", Some("cached")).await;
-    let bob = pool.handed_over("bob", "b", Some("cached")).await;
+    let fleet = fleet(None);
+    let alice = fleet.handed_over("alice", "a", Some("cached")).await;
+    let bob = fleet.handed_over("bob", "b", Some("cached")).await;
     for mount in &alice.caches {
         assert!(!bob
             .caches
@@ -135,26 +135,26 @@ async fn two_principals_on_the_same_profile_never_share_a_volume() {
 }
 
 #[tokio::test]
-async fn a_job_without_a_caching_profile_mounts_nothing() {
-    let pool = pool(None);
-    let plain = pool.handed_over("alice", "p", None).await;
+async fn a_passenger_without_a_caching_profile_mounts_nothing() {
+    let fleet = fleet(None);
+    let plain = fleet.handed_over("alice", "p", None).await;
     assert!(plain.caches.is_empty());
     assert!(!plain.env.contains_key("SCCACHE_DIR"));
-    let starter = pool.handed_over("alice", "s", Some("unit-test")).await;
+    let starter = fleet.handed_over("alice", "s", Some("unit-test")).await;
     assert!(starter.caches.is_empty());
 }
 
 #[tokio::test]
 async fn the_runner_hands_the_cache_environment_to_the_command() {
-    let pool = pool(Some("http://127.0.0.1:1"));
-    pool.handed_over("alice", "r", Some("cached")).await;
-    let id = pool
+    let fleet = fleet(Some("http://127.0.0.1:1"));
+    fleet.handed_over("alice", "r", Some("cached")).await;
+    let id = fleet
         .coordinator
         .submit(&principal("alice"), &request("r", Some("cached")))
         .unwrap()
-        .job_id;
-    let status = pool.coordinator.status(&principal("alice"), id).unwrap();
-    let manifest = pool.coordinator.runner_manifest(&status).unwrap();
+        .ticket_id;
+    let status = fleet.coordinator.status(&principal("alice"), id).unwrap();
+    let manifest = fleet.coordinator.runner_manifest(&status).unwrap();
     assert_eq!(manifest.env["SCCACHE_DIR"], "/home/depot/.sccache");
     assert_eq!(manifest.env["RUSTC_WRAPPER"], "sccache");
 }
@@ -163,16 +163,16 @@ async fn the_runner_hands_the_cache_environment_to_the_command() {
 async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
     let spec = ServiceSpec {
-        pool: "local".into(),
-        job_id: JobId::new(),
-        attempt_id: AttemptId::new(),
-        attempt_number: 1,
+        fleet: "local".into(),
+        ticket_id: TicketId::new(),
+        trip_id: TripId::new(),
+        trip_number: 1,
         image: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
         command: vec!["cargo".into(), "test".into()],
         env: Default::default(),
@@ -202,5 +202,5 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
     assert_eq!(mounts[0]["Target"], "/home/depot/.sccache");
     assert_eq!(mounts[0]["ReadOnly"], false);
     assert_eq!(mounts[0]["VolumeOptions"]["Labels"]["depot.managed"], "true");
-    assert_eq!(mounts[0]["VolumeOptions"]["Labels"]["depot.pool"], "local");
+    assert_eq!(mounts[0]["VolumeOptions"]["Labels"]["depot.fleet"], "local");
 }

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use busfactory_bridge::controls::{ControlsDto, Dirs};
-use busfactory_core::workflow::durable::{Input, Run};
-use busfactory_core::workflow::sched::Outcome;
+use busfactory_core::route::durable::{Input, Run};
+use busfactory_core::route::sched::Outcome;
 use busfactory_desktop_lib::controls::{find_cli, Answer, Controls, MAX_TASK_BYTES};
 use serde_json::{json, Value};
 
@@ -21,17 +21,17 @@ fn dirs(root: &Path) -> Dirs {
         policy: root.join("config/extension-policy.toml"),
         config: root.join("config"),
         project: root.join("project"),
-        runs: root.join("state/workflow-runs"),
+        runs: root.join("state/route-runs"),
         worktrees: root.join("cache/worktrees"),
     };
-    let flows = d.project.join(".busfactory/workflows");
+    let flows = d.project.join(".busfactory/routes");
     fs::create_dir_all(&flows).unwrap();
     fs::write(flows.join("hand.toml"), SOURCE).unwrap();
     d
 }
 
-const SOURCE: &str = "name = \"hand\"\n[[step]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\
-                      [[step]]\nagent = \"search\"\nprompt = \"{{prev.summary}}\"\n";
+const SOURCE: &str = "name = \"hand\"\n[[stop]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\
+                      [[stop]]\nagent = \"search\"\nprompt = \"{{prev.summary}}\"\n";
 
 fn script(path: &Path, body: &str) {
     fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -69,25 +69,25 @@ fn finished(c: &Controls) -> ControlsDto {
     })
 }
 
-/// A run of `hand` held for the handoff between its two steps, with no process on it.
+/// A run of `hand` held for the driver_handoff between its two stops, with no process on it.
 fn held(d: &Dirs) -> (String, String, Vec<String>) {
-    let wf = busfactory_core::workflow::Workflow::parse("hand", SOURCE).unwrap();
+    let wf = busfactory_core::route::Route::parse("hand", SOURCE).unwrap();
     let empty = tempfile::tempdir().unwrap();
-    let agents = busfactory_core::agent::discover::discover(None, empty.path(), None, &[], &[])
+    let drivers = busfactory_core::driver::discover::discover(None, empty.path(), None, &[], &[])
         .unwrap()
-        .agents;
-    let plan = busfactory_core::workflow::compile::compile(
+        .drivers;
+    let plan = busfactory_core::route::compile::compile(
         &wf,
         SOURCE,
-        &agents,
+        &drivers,
         &busfactory_core::Redactor::new(),
     )
     .unwrap();
     let mut run = Run::create(&d.runs, &plan).unwrap();
-    let keys: Vec<String> = run.scheduler().steps().map(|(k, _)| k.to_owned()).collect();
+    let keys: Vec<String> = run.scheduler().stops().map(|(k, _)| k.to_owned()).collect();
     for (key, provider) in keys.iter().zip(["anthropic", "openai"]) {
         run.apply(Input::SetAccount {
-            step: key.clone(),
+            stop: key.clone(),
             provider: provider.into(),
             account: "main".into(),
         })
@@ -95,7 +95,7 @@ fn held(d: &Dirs) -> (String, String, Vec<String>) {
     }
     run.apply(Input::Advance).unwrap();
     run.apply(Input::Report {
-        step: keys[0].clone(),
+        stop: keys[0].clone(),
         outcome: Outcome::Completed {
             artifact_valid: true,
         },
@@ -118,8 +118,8 @@ fn the_webview_gets_the_control_commands_by_name_and_no_plugin_312() {
         "allow-provider-probe",
         "allow-run-cancel",
         "allow-run-overview",
-        "allow-workflow-resume",
-        "allow-workflow-start",
+        "allow-route-resume",
+        "allow-route-start",
     ] {
         assert!(granted.contains(&json!(name)), "{name}");
     }
@@ -146,7 +146,7 @@ fn a_start_runs_the_command_with_its_arguments_built_here_312() {
         [
             "--cwd",
             &project,
-            "workflow",
+            "route",
             "run",
             "--",
             "hand",
@@ -178,41 +178,41 @@ fn a_start_refuses_what_is_not_on_the_list_or_is_out_of_bounds_312() {
     );
     assert_eq!(none.start("hand", "t").unwrap_err(), "no command");
     assert_eq!(
-        none.overview().workflows[0].start_blocked.as_deref(),
+        none.overview().routes[0].start_blocked.as_deref(),
         Some("no command")
     );
 }
 
 #[test]
-fn an_approval_has_to_name_what_the_step_is_held_for_right_now_312() {
+fn an_approval_has_to_name_what_the_stop_is_held_for_right_now_312() {
     let tmp = tempfile::tempdir().unwrap();
     let (c, argv) = host(tmp.path(), "exit 0");
-    let (id, step, holds) = held(&c.dirs);
-    let approve = |step: &str, holds: &[String]| {
+    let (id, stop, holds) = held(&c.dirs);
+    let approve = |stop: &str, holds: &[String]| {
         Some(Answer::Approve {
-            step: step.to_owned(),
+            stop: stop.to_owned(),
             holds: holds.to_vec(),
         })
     };
-    assert!(c.resume(&id, None).unwrap_err().contains("held step"));
-    assert!(c.resume(&id, approve(&step, &[])).is_err());
+    assert!(c.resume(&id, None).unwrap_err().contains("held stop"));
+    assert!(c.resume(&id, approve(&stop, &[])).is_err());
     assert!(c.resume(&id, approve("other", &holds)).is_err());
     assert!(c
         .resume(
             &id,
             Some(Answer::Reconcile {
-                step: step.clone(),
+                stop: stop.clone(),
                 applied: true
             })
         )
         .is_err());
     assert!(c.resume("not-a-run", None).is_err());
     assert!(!argv.exists());
-    c.resume(&id, approve(&step, &holds)).unwrap();
+    c.resume(&id, approve(&stop, &holds)).unwrap();
     finished(&c);
     let args = fs::read_to_string(&argv).unwrap();
     assert!(
-        args.ends_with(&format!("workflow\nresume\n{id}\n--approve={step}\n")),
+        args.ends_with(&format!("route\nresume\n{id}\n--approve={stop}\n")),
         "{args}"
     );
 }
@@ -221,9 +221,9 @@ fn an_approval_has_to_name_what_the_step_is_held_for_right_now_312() {
 fn only_a_run_this_app_is_on_can_be_cancelled_and_cancel_stops_it_312() {
     let tmp = tempfile::tempdir().unwrap();
     let (c, _) = host(tmp.path(), "exec sleep 30");
-    let (id, step, holds) = held(&c.dirs);
+    let (id, stop, holds) = held(&c.dirs);
     assert!(c.cancel(&id).unwrap_err().contains("not running"));
-    c.resume(&id, Some(Answer::Approve { step, holds }))
+    c.resume(&id, Some(Answer::Approve { stop, holds }))
         .unwrap();
     assert!(c.resume(&id, None).is_err());
     assert_eq!(c.overview().launches[0].run.as_deref(), Some(id.as_str()));
@@ -235,7 +235,7 @@ fn only_a_run_this_app_is_on_can_be_cancelled_and_cancel_stops_it_312() {
 #[test]
 fn a_new_run_is_matched_to_its_process_by_the_pid_it_wrote_312() {
     let tmp = tempfile::tempdir().unwrap();
-    let runs = tmp.path().join("state/workflow-runs");
+    let runs = tmp.path().join("state/route-runs");
     let id = "01890000-0000-7000-8000-000000000000";
     // As the scheduled path does: its pid goes into the run's directory.
     let (c, _) = host(

@@ -8,7 +8,7 @@ desktop/src            React + TypeScript. Presents, never reads a file or start
 desktop/src-tauri      thin host: commands/<area>.rs, one file per area
 crates/busfactory-bridge    typed Request/Reply, cursors, bounds, text cleaning
 crates/busfactory-trace     the event store and the projections the TUI also renders
-crates/busfactory-core      workflows, scheduler, journal, extensions host
+crates/busfactory-core      routes, scheduler, journal, extensions host
 ```
 
 One Rust core, two frontends. A number or a label that the TUI and the desktop both show is computed

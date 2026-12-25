@@ -2,7 +2,7 @@
 //! on the in-memory side store (sealing a block, pushing a log row), which is the spec's own
 //! design: `reduce` is what bumps handle versions.
 //!
-//! Writes are keyed by `NodeKey`, not `Node`, because a message that creates a run writes
+//! Writes are keyed by `NodeKey`, not `Node`, because a message that creates a shift writes
 //! nodes that do not exist yet; `step` registers them just before the commit.
 
 use busfactory_graph::{Graph, NodeKey, Value};
@@ -13,16 +13,16 @@ use ulid::Ulid;
 use super::store::{Done, Ev, Store, Tool, OUTPUT_KEEP};
 use super::value::{as_i64, as_list, as_str, get, list, map, map_of, n, pushed, s, with};
 use super::*;
-use crate::agent::{AgentDef, Isolation, ModelRef, Role, Scope};
+use crate::driver::{DriverDef, Isolation, ModelRef, Role, Scope};
 use crate::error::{BusfactoryError, CredentialError};
-use crate::ids::{AgentName, PermissionId, RunId};
+use crate::ids::{DriverName, PermissionId, ShiftId};
 use crate::msg::{
     AccountView, ClientEvent, Command, Decision, ModelTarget, Msg, Pane, Screen, Selection, TrOp,
     UiIntent,
 };
 use crate::orchestrator::parse_mentions;
-use crate::run::{Progress, RunStatus, Usage};
-use crate::workflow::{self, WorkflowRow};
+use crate::route::{self, RouteRow};
+use crate::run::{Progress, ShiftStatus, Usage};
 
 /// What `reduce` may not read from the world itself.
 #[derive(Clone, Copy, Debug, Default)]
@@ -36,38 +36,38 @@ pub type Writes = Vec<(NodeKey, Value)>;
 static NULL: Value = Value::Null;
 const ADVICE_KEEP: usize = 8;
 
-/// A run to put in the queue. Four callers fill different subsets (the lead's first prompt,
-/// `Delegate`, `Fork` and an `@agent-` mention), so the fields travel together.
+/// A shift to put in the queue. Four callers fill different subsets (the lead's first prompt,
+/// `AssignDriver`, `Fork` and a `@driver-` mention), so the fields travel together.
 struct Queue<'a> {
-    agent: &'a str,
+    driver: &'a str,
     role: Option<Role>,
     prompt: &'a str,
     background: bool,
     isolation: Isolation,
-    parent: Option<RunId>,
-    run: Option<RunId>,
+    parent: Option<ShiftId>,
+    shift: Option<ShiftId>,
     model: Option<&'a str>,
     account: Option<&'a str>,
-    /// Starts from the conversation of `parent`, whose agent it runs.
+    /// Starts from the conversation of `parent`, whose driver it shifts.
     fork: bool,
 }
 
 impl<'a> Queue<'a> {
     fn new(
-        agent: &'a str,
+        driver: &'a str,
         prompt: &'a str,
         background: bool,
         isolation: Isolation,
-        parent: Option<RunId>,
+        parent: Option<ShiftId>,
     ) -> Self {
         Self {
-            agent,
+            driver,
             role: None,
             prompt,
             background,
             isolation,
             parent,
-            run: None,
+            shift: None,
             model: None,
             account: None,
             fork: false,
@@ -80,7 +80,7 @@ struct R<'a> {
     store: &'a Store,
     env: Env,
     out: IndexMap<NodeKey, Value>,
-    /// The client a `Msg::Via` or `Msg::Client` came from: every log row and every run this
+    /// The client a `Msg::Via` or `Msg::Client` came from: every log row and every shift this
     /// message writes carries `via: "mcp"` and its name.
     via: Option<String>,
 }
@@ -107,12 +107,12 @@ impl R<'_> {
     }
 
     /// A log row with the columns the session log draws: who said it, which run it belongs to
-    /// (a double click opens that run's transcript) and, for a router answer, `p` and the verdict.
+    /// (a double click opens that run's transcript) and, for a navigator answer, `p` and the verdict.
     fn log_row(
         &mut self,
         level: &str,
         actor: &str,
-        run: Option<String>,
+        shift: Option<String>,
         text: &str,
         extra: Vec<(&str, Value)>,
     ) {
@@ -120,7 +120,7 @@ impl R<'_> {
             ("at", n(self.env.now_ms)),
             ("level", s(level)),
             ("actor", s(actor)),
-            ("run", run.map_or(Value::Null, |r| s(&r))),
+            ("shift", shift.map_or(Value::Null, |r| s(&r))),
             ("text", s(text)),
         ];
         fields.extend(extra);
@@ -140,78 +140,78 @@ impl R<'_> {
         }
     }
 
-    fn status(&self, run: &str) -> Option<RunStatus> {
-        as_str(self.cur(&run_key(run, "status"))).and_then(RunStatus::parse)
+    fn status(&self, shift: &str) -> Option<ShiftStatus> {
+        as_str(self.cur(&shift_key(shift, "status"))).and_then(ShiftStatus::parse)
     }
 
-    fn set_status(&mut self, run: impl std::fmt::Display, st: RunStatus) {
-        self.put(run_key(run, "status"), s(&st.as_value()));
+    fn set_status(&mut self, shift: impl std::fmt::Display, st: ShiftStatus) {
+        self.put(shift_key(shift, "status"), s(&st.as_value()));
     }
 
-    fn run_exists(&self, run: &str) -> bool {
-        as_list(self.cur(RUNS_ORDER))
+    fn shift_exists(&self, shift: &str) -> bool {
+        as_list(self.cur(SHIFTS_ORDER))
             .iter()
-            .any(|v| as_str(v) == Some(run))
+            .any(|v| as_str(v) == Some(shift))
     }
 
-    fn def(&self, agent: &str) -> Option<Value> {
-        as_list(self.cur(AGENTS_DEFS))
+    fn def(&self, driver: &str) -> Option<Value> {
+        as_list(self.cur(DRIVERS_DEFS))
             .iter()
-            .find(|d| get(d, "name").and_then(as_str) == Some(agent))
+            .find(|d| get(d, "name").and_then(as_str) == Some(driver))
             .cloned()
     }
 
-    /// Creates the nodes of a run and appends it to the order. Returns the transcript entry.
-    fn new_run(&mut self, id: &str, meta: Value, status: RunStatus) {
+    /// Creates the nodes of a shift and appends it to the order. Returns the transcript entry.
+    fn new_shift(&mut self, id: &str, meta: Value, status: ShiftStatus) {
         let entry = self.store.new_transcript();
         let (blocks, tail) = self.store.handles(entry);
-        let order = pushed(&self.now(RUNS_ORDER), s(id));
-        self.put(RUNS_ORDER, order);
-        self.put(run_key(id, "meta"), meta);
-        self.put(run_key(id, "status"), s(&status.as_value()));
-        self.put(run_key(id, "turns"), n(0));
-        self.put(run_key(id, "usage"), zero_usage());
-        self.put(run_key(id, "progress"), Value::Null);
-        self.put(run_key(id, "blocks"), Value::Handle(blocks));
-        self.put(run_key(id, "tail"), Value::Handle(tail));
-        self.put(run_key(id, "error"), Value::Null);
-        self.put(run_key(id, "cancel_requested"), Value::Bool(false));
+        let order = pushed(&self.now(SHIFTS_ORDER), s(id));
+        self.put(SHIFTS_ORDER, order);
+        self.put(shift_key(id, "meta"), meta);
+        self.put(shift_key(id, "status"), s(&status.as_value()));
+        self.put(shift_key(id, "turns"), n(0));
+        self.put(shift_key(id, "usage"), zero_usage());
+        self.put(shift_key(id, "progress"), Value::Null);
+        self.put(shift_key(id, "blocks"), Value::Handle(blocks));
+        self.put(shift_key(id, "tail"), Value::Handle(tail));
+        self.put(shift_key(id, "error"), Value::Null);
+        self.put(shift_key(id, "cancel_requested"), Value::Bool(false));
     }
 
     /// A deterministic id: the clock for the time part, the session and a counter for the rest.
-    fn next_run_id(&mut self) -> RunId {
-        // The pending value: two runs queued in one step (two `@agent-` mentions) get two ids.
-        let seq = as_i64(&self.now(RUN_SEQ)).unwrap_or(0) + 1;
-        self.put(RUN_SEQ, n(seq));
+    fn next_shift_id(&mut self) -> ShiftId {
+        // The pending value: two shifts queued in one step (two `@driver-` mentions) get two ids.
+        let seq = as_i64(&self.now(SHIFT_SEQ)).unwrap_or(0) + 1;
+        self.put(SHIFT_SEQ, n(seq));
         let session = as_str(self.cur(SESSION_ID))
             .and_then(|t| Ulid::from_string(t).ok())
             .map_or(0, |u| u.random());
         let random = ((session & 0xFFFF_FFFF_FFFF) << 16) | (seq as u128 & 0xFFFF);
-        RunId(Ulid::from_parts(self.env.now_ms, random))
+        ShiftId(Ulid::from_parts(self.env.now_ms, random))
     }
 
-    fn depth_of(&self, parent: Option<RunId>) -> i64 {
+    fn depth_of(&self, parent: Option<ShiftId>) -> i64 {
         parent.map_or(0, |p| {
-            get(self.cur(&run_key(p, "meta")), "depth")
+            get(self.cur(&shift_key(p, "meta")), "depth")
                 .and_then(as_i64)
                 .map_or(0, |d| d + 1)
         })
     }
 
-    fn queue_run(&mut self, q: Queue) {
-        let max = get(self.cur(LIMITS), "max_runs_per_session")
+    fn queue_shift(&mut self, q: Queue) {
+        let max = get(self.cur(LIMITS), "max_shifts_per_session")
             .and_then(as_i64)
             .unwrap_or(500);
-        if as_list(&self.now(RUNS_ORDER)).len() as i64 >= max {
-            self.log("warn", "run limit reached, nothing queued");
+        if as_list(&self.now(SHIFTS_ORDER)).len() as i64 >= max {
+            self.log("warn", "shift limit reached, nothing queued");
             return;
         }
-        // A command that arrives twice queues one run.
-        if q.run.is_some_and(|id| self.run_exists(&id.to_string())) {
+        // A command that arrives twice queues one shift.
+        if q.shift.is_some_and(|id| self.shift_exists(&id.to_string())) {
             return;
         }
-        let id = q.run.unwrap_or_else(|| self.next_run_id());
-        let def = self.def(q.agent);
+        let id = q.shift.unwrap_or_else(|| self.next_shift_id());
+        let def = self.def(q.driver);
         let role = q
             .role
             .or_else(|| {
@@ -220,7 +220,7 @@ impl R<'_> {
                     .and_then(as_str)
                     .and_then(Role::parse)
             })
-            .unwrap_or(Role::Worker);
+            .unwrap_or(Role::Driver);
         // A definition with `background: true` forces background (01 section 4.3).
         let background = q.background
             || def
@@ -245,14 +245,14 @@ impl R<'_> {
             .take(48)
             .collect();
         let meta = map([
-            ("agent", s(q.agent)),
+            ("driver", s(q.driver)),
             ("role", s(role.as_str())),
             (
                 "parent",
                 q.parent.map_or(Value::Null, |p| s(&p.to_string())),
             ),
             ("depth", n(self.depth_of(q.parent))),
-            // What the caller asked for; `RunStarted` replaces it with what the run got.
+            // What the caller asked for; `ShiftStarted` replaces it with what the shift got.
             ("model", s(q.model.unwrap_or(""))),
             ("account", s(&account)),
             ("label", s(&label)),
@@ -266,69 +266,69 @@ impl R<'_> {
         } else {
             meta
         };
-        // A run a client of the control socket started says so on its card and in its meta.
+        // A shift a client of the control socket started says so on its card and in its meta.
         let meta = match &self.via {
             Some(client) => with(&with(&meta, "via", s("mcp")), "client", s(client)),
             None => meta,
         };
-        // A parent that already ended can no longer take the result: the run is never started.
+        // A parent that already ended can no longer take the result: the shift is never started.
         let orphan = q.parent.is_some_and(|p| {
             self.status(&p.to_string())
-                .is_some_and(RunStatus::is_terminal)
+                .is_some_and(ShiftStatus::is_terminal)
         });
         let status = if orphan {
-            RunStatus::Cancelled
+            ShiftStatus::Cancelled
         } else {
-            RunStatus::Queued
+            ShiftStatus::Queued
         };
-        self.new_run(&id.to_string(), meta, status);
-        self.log("info", &format!("queued {}", q.agent));
+        self.new_shift(&id.to_string(), meta, status);
+        self.log("info", &format!("queued {}", q.driver));
     }
 
-    /// Queued runs below `parent` can no longer start (their parent ended): cancels them, and
-    /// the queued runs below those.
+    /// Queued shifts below `parent` can no longer start (their parent ended): cancels them, and
+    /// the queued shifts below those.
     fn cancel_queued_below(&mut self, parent: &str) {
-        let order = as_list(self.cur(RUNS_ORDER)).to_vec();
+        let order = as_list(self.cur(SHIFTS_ORDER)).to_vec();
         let mut dead = vec![parent.to_owned()];
         // Children come after their parents in the order, so one pass reaches them all.
         for id in order.iter().filter_map(as_str) {
-            let of_dead = get(self.cur(&run_key(id, "meta")), "parent")
+            let of_dead = get(self.cur(&shift_key(id, "meta")), "parent")
                 .and_then(as_str)
                 .is_some_and(|p| dead.iter().any(|d| d == p));
-            if of_dead && self.status(id) == Some(RunStatus::Queued) {
-                self.set_status(id, RunStatus::Cancelled);
+            if of_dead && self.status(id) == Some(ShiftStatus::Queued) {
+                self.set_status(id, ShiftStatus::Cancelled);
                 dead.push(id.to_owned());
             }
         }
     }
 
-    /// The agent name of a run, for the log's actor column.
-    fn agent_of(&self, run: &str) -> String {
-        get(self.cur(&run_key(run, "meta")), "agent")
+    /// The driver name of a shift, for the log's actor column.
+    fn driver_of(&self, shift: &str) -> String {
+        get(self.cur(&shift_key(shift, "meta")), "driver")
             .and_then(as_str)
             .unwrap_or("")
             .to_owned()
     }
 
-    fn transcript_id(&self, run: &str) -> Option<u64> {
-        match self.now(&run_key(run, "blocks")) {
+    fn transcript_id(&self, shift: &str) -> Option<u64> {
+        match self.now(&shift_key(shift, "blocks")) {
             Value::Handle(h) if h.id != 0 => Some(h.id),
             _ => None,
         }
     }
 
-    /// Writes both handles of the run's transcript, after the store changed.
-    fn bump(&mut self, run: &str, entry: u64) {
+    /// Writes both handles of the shift's transcript, after the store changed.
+    fn bump(&mut self, shift: &str, entry: u64) {
         let (blocks, tail) = self.store.handles(entry);
-        self.put(run_key(run, "blocks"), Value::Handle(blocks));
-        self.put(run_key(run, "tail"), Value::Handle(tail));
+        self.put(shift_key(shift, "blocks"), Value::Handle(blocks));
+        self.put(shift_key(shift, "tail"), Value::Handle(tail));
     }
 
-    /// Puts an event into the run's transcript.
-    fn event(&mut self, run: &str, ev: Ev) {
-        if let Some(entry) = self.transcript_id(run) {
+    /// Puts an event into the shift's transcript.
+    fn event(&mut self, shift: &str, ev: Ev) {
+        if let Some(entry) = self.transcript_id(shift) {
             self.store.push_event(entry, ev);
-            self.bump(run, entry);
+            self.bump(shift, entry);
         }
     }
 
@@ -340,11 +340,11 @@ impl R<'_> {
         {
             self.put(MODAL_UNDER, cur);
         }
-        if let Some(run) = name.strip_prefix("transcript:") {
+        if let Some(shift) = name.strip_prefix("transcript:") {
             self.put(
                 TRANSCRIPT_UI,
                 map([
-                    ("run", s(run)),
+                    ("shift", s(shift)),
                     ("follow", Value::Bool(true)),
                     ("top", n(0)),
                     ("sel", Value::Null),
@@ -357,7 +357,7 @@ impl R<'_> {
         }
         if matches!(
             name,
-            "palette" | "agents" | "accounts" | "providers" | "workflows" | "runs"
+            "palette" | "drivers" | "accounts" | "providers" | "routes" | "runs"
         ) || name.starts_with("models:")
         {
             self.put(SCREEN_SEL, n(0));
@@ -366,15 +366,15 @@ impl R<'_> {
         self.put(MODAL, s(name));
     }
 
-    /// Closes the modal. A finished run's transcript goes back out of memory; a prompt that was
+    /// Closes the modal. A finished shift's transcript goes back out of memory; a prompt that was
     /// covering another modal gives it back.
     fn close_modal(&mut self) {
         let cur = self.now(MODAL);
-        if let Some(run) = as_str(&cur).and_then(|m| m.strip_prefix("transcript:")) {
-            if self.status(run).is_some_and(RunStatus::is_terminal) {
-                if let Some(entry) = self.transcript_id(run) {
+        if let Some(shift) = as_str(&cur).and_then(|m| m.strip_prefix("transcript:")) {
+            if self.status(shift).is_some_and(ShiftStatus::is_terminal) {
+                if let Some(entry) = self.transcript_id(shift) {
                     self.store.evict_finished(entry);
-                    self.bump(run, entry);
+                    self.bump(shift, entry);
                 }
             }
             self.put(TRANSCRIPT_UI, Value::Null);
@@ -393,10 +393,10 @@ impl R<'_> {
     /// A key or click in the open transcript.
     fn transcript_op(&mut self, op: TrOp) {
         let st = self.now(TRANSCRIPT_UI);
-        let Some(run) = get(&st, "run").and_then(as_str).map(str::to_owned) else {
+        let Some(shift) = get(&st, "shift").and_then(as_str).map(str::to_owned) else {
             return;
         };
-        let Some(entry) = self.transcript_id(&run) else {
+        let Some(entry) = self.transcript_id(&shift) else {
             return;
         };
         let size = self.now(SIZE);
@@ -486,21 +486,21 @@ impl R<'_> {
                     st = with(&st, "expanded", list(now.iter().map(|c| s(c)).collect()));
                 }
             }
-            TrOp::Back | TrOp::Forward | TrOp::Live => st = self.travel(st, &run, op),
+            TrOp::Back | TrOp::Forward | TrOp::Live => st = self.travel(st, &shift, op),
         }
         self.put(TRANSCRIPT_UI, st);
     }
 
     /// Steps the transcript view through graph time (03 section 6): to the previous or the next
-    /// commit that changed the run's transcript, or back to now. Past the retained window the
+    /// commit that changed the shift's transcript, or back to now. Past the retained window the
     /// view says so and stays where it was.
-    fn travel(&self, st: Value, run: &str, op: TrOp) -> Value {
+    fn travel(&self, st: Value, shift: &str, op: TrOp) -> Value {
         let live = with(
             &with(&with(&st, "at", Value::Null), "ver", Value::Null),
             "evicted",
             Value::Null,
         );
-        let Some(node) = self.g.node(&run_key(run, "tail")) else {
+        let Some(node) = self.g.node(&shift_key(shift, "tail")) else {
             return st;
         };
         if op == TrOp::Live {
@@ -581,9 +581,9 @@ impl R<'_> {
             self.close_modal();
         }
         self.put(PERMISSIONS_OPEN, list(rest));
-        let run = get(&req, "run").and_then(as_str).unwrap_or("").to_owned();
-        if self.status(&run) == Some(RunStatus::WaitingPermission(id)) {
-            self.set_status(&run, RunStatus::Running);
+        let shift = get(&req, "shift").and_then(as_str).unwrap_or("").to_owned();
+        if self.status(&shift) == Some(ShiftStatus::WaitingPermission(id)) {
+            self.set_status(&shift, ShiftStatus::Running);
         }
         let call = get(&req, "call").and_then(as_str).unwrap_or("").to_owned();
         let pending = as_list(&self.now(TOOLS_PENDING)).to_vec();
@@ -615,7 +615,7 @@ impl R<'_> {
         }
         // When there are more cards than the three in the window, the row pans between the first
         // card and the one that puts the last card at the window's edge, and no further.
-        let cards = self.visible_workers().len();
+        let cards = self.visible_drivers().len();
         if pane == Pane::Cards && sideways && cards > 3 {
             next = next.min((cards - 3) as i64);
         }
@@ -648,38 +648,38 @@ impl R<'_> {
         self.put(key, v);
     }
 
-    /// The workers that have a card, in the order the cards view lists them (05 section 2.6): not
-    /// one dismissed with `x`, and not a finished one that a later run of the same agent replaced.
+    /// The drivers that have a card, in the order the cards view lists them (05 section 2.6): not
+    /// one dismissed with `x`, and not a finished one that a later shift of the same driver replaced.
     /// `busfactory-tui`'s `view:cards` applies the same two rules.
-    fn visible_workers(&self) -> Vec<String> {
-        let all: Vec<&str> = as_list(self.cur(RUNS_ORDER))
+    fn visible_drivers(&self) -> Vec<String> {
+        let all: Vec<&str> = as_list(self.cur(SHIFTS_ORDER))
             .iter()
             .filter_map(as_str)
             .filter(|id| {
-                get(self.cur(&run_key(id, "meta")), "role").and_then(as_str) == Some("worker")
+                get(self.cur(&shift_key(id, "meta")), "role").and_then(as_str) == Some("driver")
             })
             .collect();
-        let agent = |id: &str| get(self.cur(&run_key(id, "meta")), "agent").and_then(as_str);
+        let driver = |id: &str| get(self.cur(&shift_key(id, "meta")), "driver").and_then(as_str);
         all.iter()
             .enumerate()
             .filter(|(i, id)| {
-                let meta = self.cur(&run_key(id, "meta"));
+                let meta = self.cur(&shift_key(id, "meta"));
                 let dismissed = matches!(get(meta, "dismissed"), Some(Value::Bool(true)));
-                let finished = self.status(id).is_some_and(RunStatus::is_terminal);
-                let replaced = all[i + 1..].iter().any(|later| agent(later) == agent(id));
+                let finished = self.status(id).is_some_and(ShiftStatus::is_terminal);
+                let replaced = all[i + 1..].iter().any(|later| driver(later) == driver(id));
                 !(dismissed || (finished && replaced))
             })
             .map(|(_, id)| (*id).to_owned())
             .collect()
     }
 
-    /// The run id of the `index`th card.
-    fn card_run(&self, index: usize) -> Option<String> {
-        self.visible_workers().into_iter().nth(index)
+    /// The shift id of the `index`th card.
+    fn card_shift(&self, index: usize) -> Option<String> {
+        self.visible_drivers().into_iter().nth(index)
     }
 
     fn ui(&mut self, i: UiIntent) {
-        const ORDER: [Pane; 4] = [Pane::Input, Pane::Cards, Pane::Log, Pane::Advisor];
+        const ORDER: [Pane; 4] = [Pane::Input, Pane::Cards, Pane::Log, Pane::Instructor];
         match i {
             UiIntent::Focus(p) => self.put(FOCUS, s(p.as_str())),
             UiIntent::FocusNext | UiIntent::FocusPrev => {
@@ -712,10 +712,10 @@ impl R<'_> {
                     self.put(scroll_key("log"), n(0));
                 }
             }
-            UiIntent::OpenMenu { run, col, row } => self.put(
+            UiIntent::OpenMenu { shift, col, row } => self.put(
                 MENU,
                 map([
-                    ("run", s(&run.to_string())),
+                    ("shift", s(&shift.to_string())),
                     ("col", n(col)),
                     ("row", n(row)),
                     ("selected", n(0)),
@@ -731,14 +731,14 @@ impl R<'_> {
             UiIntent::Mem(mib) => self.put(MEM, n(mib)),
             UiIntent::Open(Pane::Cards) => {
                 let index = as_i64(self.cur(SELECTED_CARD)).unwrap_or(0).max(0) as usize;
-                if let Some(id) = self.card_run(index) {
+                if let Some(id) = self.card_shift(index) {
                     self.open_modal(&format!("transcript:{id}"));
                 }
             }
-            UiIntent::Open(Pane::Advisor) => self.open_modal("advice"),
+            UiIntent::Open(Pane::Instructor) => self.open_modal("advice"),
             UiIntent::Transcript(op) => self.transcript_op(op),
-            UiIntent::Loaded(run) => {
-                let id = run.to_string();
+            UiIntent::Loaded(shift) => {
+                let id = shift.to_string();
                 if let Some(entry) = self.transcript_id(&id) {
                     self.bump(&id, entry);
                 }
@@ -776,24 +776,24 @@ impl R<'_> {
 
     fn command(&mut self, c: &Command) {
         match c {
-            Command::Delegate {
-                agent,
+            Command::AssignDriver {
+                driver,
                 prompt,
                 background,
                 isolation,
                 parent,
-                run,
+                shift,
                 model,
                 account,
-            } => self.queue_run(Queue {
-                run: *run,
+            } => self.queue_shift(Queue {
+                shift: *shift,
                 model: model.as_deref(),
                 account: account.as_ref().map(|a| a.0.as_str()),
-                ..Queue::new(agent.as_str(), prompt, *background, *isolation, *parent)
+                ..Queue::new(driver.as_str(), prompt, *background, *isolation, *parent)
             }),
-            Command::Background { run } => {
-                let key = run_key(run, "meta");
-                if self.run_exists(&run.to_string()) {
+            Command::Background { shift } => {
+                let key = shift_key(shift, "meta");
+                if self.shift_exists(&shift.to_string()) {
                     let meta = with(self.cur(&key), "background", Value::Bool(true));
                     self.put(key, meta);
                     self.log("info", "moved to the background");
@@ -802,66 +802,69 @@ impl R<'_> {
             Command::Fork {
                 prompt,
                 parent,
-                run,
+                shift,
             } => {
                 // The user's `/fork` has no parent of its own: it forks the lead.
                 let parent = parent.or_else(|| {
-                    as_list(self.cur(RUNS_ORDER))
+                    as_list(self.cur(SHIFTS_ORDER))
                         .first()
                         .and_then(as_str)
                         .and_then(|id| id.parse().ok())
                 });
-                let meta = parent.map(|p| self.cur(&run_key(p, "meta")).clone());
-                let agent = meta.as_ref().and_then(|m| get(m, "agent")).and_then(as_str);
-                match (parent, agent) {
-                    (Some(parent), Some(agent)) => {
+                let meta = parent.map(|p| self.cur(&shift_key(p, "meta")).clone());
+                let driver = meta
+                    .as_ref()
+                    .and_then(|m| get(m, "driver"))
+                    .and_then(as_str);
+                match (parent, driver) {
+                    (Some(parent), Some(driver)) => {
                         let role = get(meta.as_ref().unwrap_or(&NULL), "role")
                             .and_then(as_str)
                             .and_then(Role::parse);
-                        let agent = agent.to_owned();
-                        self.queue_run(Queue {
+                        let driver = driver.to_owned();
+                        self.queue_shift(Queue {
                             role,
-                            run: *run,
+                            shift: *shift,
                             fork: true,
-                            ..Queue::new(&agent, prompt, true, Isolation::None, Some(parent))
+                            ..Queue::new(&driver, prompt, true, Isolation::None, Some(parent))
                         })
                     }
                     _ => self.log("warn", "nothing to fork"),
                 }
             }
-            Command::Cancel { run }
+            Command::Cancel { shift }
                 if self
-                    .status(&run.to_string())
-                    .is_some_and(RunStatus::is_terminal) =>
+                    .status(&shift.to_string())
+                    .is_some_and(ShiftStatus::is_terminal) =>
             {
-                // `x` on a finished run dismisses its card; the selection stays on a card.
-                let key = run_key(run, "meta");
+                // `x` on a finished shift dismisses its card; the selection stays on a card.
+                let key = shift_key(shift, "meta");
                 self.put(
                     key.clone(),
                     with(self.cur(&key), "dismissed", Value::Bool(true)),
                 );
-                let left = self.visible_workers().len().saturating_sub(1);
+                let left = self.visible_drivers().len().saturating_sub(1);
                 let sel = as_i64(self.cur(SELECTED_CARD)).unwrap_or(0).max(0);
                 self.put(SELECTED_CARD, n(sel.min(left.saturating_sub(1) as i64)));
             }
-            Command::Cancel { run } => {
-                self.put(run_key(run, "cancel_requested"), Value::Bool(true));
-                if self.status(&run.to_string()) == Some(RunStatus::Queued) {
-                    self.set_status(run, RunStatus::Cancelled);
-                    self.cancel_queued_below(&run.to_string());
+            Command::Cancel { shift } => {
+                self.put(shift_key(shift, "cancel_requested"), Value::Bool(true));
+                if self.status(&shift.to_string()) == Some(ShiftStatus::Queued) {
+                    self.set_status(shift, ShiftStatus::Cancelled);
+                    self.cancel_queued_below(&shift.to_string());
                 }
             }
             Command::Resume {
-                run,
+                shift,
                 message,
                 parent,
             } => {
-                let id = run.to_string();
-                if !self.status(&id).is_some_and(RunStatus::is_terminal) {
-                    self.log("warn", "only a finished run can be resumed");
+                let id = shift.to_string();
+                if !self.status(&id).is_some_and(ShiftStatus::is_terminal) {
+                    self.log("warn", "only a finished shift can be resumed");
                     return;
                 }
-                let key = run_key(run, "meta");
+                let key = shift_key(shift, "meta");
                 let meta = with(
                     self.cur(&key),
                     "parent",
@@ -869,27 +872,27 @@ impl R<'_> {
                 );
                 let meta = with(&meta, "prompt", self.store.inline_or_handle(message));
                 self.put(key, with(&meta, "resume", Value::Bool(true)));
-                self.set_status(run, RunStatus::Queued);
-                self.put(run_key(run, "error"), Value::Null);
-                self.put(run_key(run, "cancel_requested"), Value::Bool(false));
+                self.set_status(shift, ShiftStatus::Queued);
+                self.put(shift_key(shift, "error"), Value::Null);
+                self.put(shift_key(shift, "cancel_requested"), Value::Bool(false));
             }
-            Command::Retry { run } => {
-                self.set_status(run, RunStatus::Queued);
-                self.put(run_key(run, "error"), Value::Null);
-                self.put(run_key(run, "cancel_requested"), Value::Bool(false));
+            Command::Retry { shift } => {
+                self.set_status(shift, ShiftStatus::Queued);
+                self.put(shift_key(shift, "error"), Value::Null);
+                self.put(shift_key(shift, "cancel_requested"), Value::Bool(false));
             }
             Command::Permission { id, decision } => self.decide(*id, *decision),
             Command::Focus(p) => self.put(FOCUS, s(p.as_str())),
             Command::Scroll(p, d) => self.scroll(*p, *d, false),
             Command::Select(pane, sel) => self.select(*pane, *sel),
-            Command::OpenTranscript(run) => self.open_modal(&format!("transcript:{run}")),
+            Command::OpenTranscript(shift) => self.open_modal(&format!("transcript:{shift}")),
             Command::CloseModal => self.close_modal(),
             Command::OpenPalette => self.open_modal("palette"),
             Command::PaletteText(text) => {
                 self.put(PALETTE_TEXT, s(text));
                 self.put(SCREEN_SEL, n(0));
             }
-            Command::OpenScreen(Screen::Agents) => self.open_modal("agents"),
+            Command::OpenScreen(Screen::Drivers) => self.open_modal("drivers"),
             Command::OpenScreen(Screen::Accounts) => self.open_modal("accounts"),
             Command::OpenScreen(Screen::Providers) => self.open_modal("providers"),
             Command::OpenScreen(Screen::ConfirmLogout(account)) => {
@@ -899,31 +902,31 @@ impl R<'_> {
                 self.open_modal(&format!("models:{}", target.label()))
             }
             Command::OpenScreen(Screen::ConfirmClear) => self.open_modal("confirm:clear"),
-            Command::OpenScreen(Screen::ConfirmCancel(run)) => {
-                self.open_modal(&format!("confirm:cancel:{run}"))
+            Command::OpenScreen(Screen::ConfirmCancel(shift)) => {
+                self.open_modal(&format!("confirm:cancel:{shift}"))
             }
-            Command::OpenScreen(Screen::RunStatus(run)) => {
-                self.open_modal(&format!("status:{run}"))
+            Command::OpenScreen(Screen::ShiftStatus(shift)) => {
+                self.open_modal(&format!("status:{shift}"))
             }
-            Command::OpenScreen(Screen::AdvisorStatus) => self.open_modal("status:advisor"),
-            Command::OpenScreen(Screen::RouterStatus) => self.open_modal("status:router"),
+            Command::OpenScreen(Screen::InstructorStatus) => self.open_modal("status:instructor"),
+            Command::OpenScreen(Screen::NavigatorStatus) => self.open_modal("status:navigator"),
             Command::OpenScreen(Screen::Cost) => self.open_modal("cost"),
-            Command::OpenScreen(Screen::Workflows) => self.open_modal("workflows"),
-            Command::OpenScreen(Screen::WorkflowShow) => self.open_modal("workflow_show"),
+            Command::OpenScreen(Screen::Routes) => self.open_modal("routes"),
+            Command::OpenScreen(Screen::RouteShow) => self.open_modal("route_show"),
             Command::OpenScreen(Screen::Runs) => self.open_modal("runs"),
             Command::OpenScreen(Screen::Depot) => self.open_modal("depot"),
             Command::OpenScreen(Screen::Telemetry) => self.open_modal("telemetry"),
             Command::OpenHelp => self.open_modal("help"),
-            Command::LedgerUpdate { section, text } => {
+            Command::LogbookUpdate { section, text } => {
                 if ["goal", "now", "in_progress"].contains(&section.as_str()) {
                     let v = self.store.inline_or_handle(text);
-                    let l = with(self.cur(LEDGER), section, v);
-                    self.put(LEDGER, l);
+                    let l = with(self.cur(SHIFT_LOG), section, v);
+                    self.put(SHIFT_LOG, l);
                 } else {
-                    self.log("warn", "unknown ledger section");
+                    self.log("warn", "unknown logbook section");
                 }
             }
-            Command::Compact { run } => self.set_status(run, RunStatus::Compacting),
+            Command::Compact { shift } => self.set_status(shift, ShiftStatus::Compacting),
             Command::SetModel { target, model } => {
                 let model = model.trim();
                 if model.is_empty() {
@@ -962,10 +965,10 @@ impl R<'_> {
             Command::Quit { force } => {
                 // A session that got something done asks how it went first (Q11); the answer
                 // comes back as a second quit with the modal already open.
-                let worked = as_list(self.cur(RUNS_ORDER))
+                let worked = as_list(self.cur(SHIFTS_ORDER))
                     .iter()
                     .filter_map(as_str)
-                    .any(|id| self.status(id) == Some(RunStatus::Completed));
+                    .any(|id| self.status(id) == Some(ShiftStatus::Completed));
                 if !*force && worked && as_str(&self.now(MODAL)) != Some("outcome") {
                     self.open_modal("outcome");
                 } else {
@@ -973,18 +976,18 @@ impl R<'_> {
                     self.put(SHUTDOWN, s(why));
                 }
             }
-            // Delivery to a run's mailbox, workflows and handoffs are effects that land with
+            // Delivery to a shift's mailbox, routes and transfers are effects that land with
             // the orchestrator; the model only records that they were asked for.
-            Command::SendMessage { run, text } => {
-                self.event(&run.to_string(), Ev::User(text.clone()));
+            Command::SendMessage { shift, text } => {
+                self.event(&shift.to_string(), Ev::User(text.clone()));
                 self.log("info", "queued request");
             }
-            Command::Workflow { .. } | Command::CreateHandoff { .. } => {
+            Command::Route { .. } | Command::CreateTransfer { .. } => {
                 self.log("info", "queued request");
             }
-            // The loop reads the files and answers with `Msg::WorkflowsLoaded`.
-            Command::WorkflowFile(_)
-            | Command::WorkflowAuthor { .. }
+            // The loop reads the files and answers with `Msg::RoutesLoaded`.
+            Command::RouteFile(_)
+            | Command::RouteAuthor { .. }
             | Command::Runs(_)
             | Command::Sessions(_) => {}
         }
@@ -1007,7 +1010,7 @@ pub fn tool_summary(name: &str, input: &serde_json::Value) -> String {
             "url",
             "command",
             "prompt",
-            "agent",
+            "driver",
         ]),
     }
     .map_or_else(|| input.to_string(), str::to_owned);
@@ -1019,15 +1022,15 @@ pub fn tool_summary(name: &str, input: &serde_json::Value) -> String {
         .collect()
 }
 
-/// `/model <ref>`, `/advisor <ref>` and `/router <ref>` as text: a line that reaches the reducer
+/// `/model <ref>`, `/instructor <ref>` and `/navigator <ref>` as text: a line that reaches the reducer
 /// as a prompt (a headless caller, an old recording) still switches the model and never goes to
 /// the lead as words.
 fn slash_model(text: &str) -> Option<Command> {
     let (word, rest) = text.trim().split_once(char::is_whitespace)?;
     let target = match word {
         "/model" => ModelTarget::Lead,
-        "/advisor" => ModelTarget::Advisor,
-        "/router" => ModelTarget::Router,
+        "/instructor" => ModelTarget::Instructor,
+        "/navigator" => ModelTarget::Navigator,
         _ => return None,
     };
     let model = rest.trim();
@@ -1039,17 +1042,17 @@ fn slash_model(text: &str) -> Option<Command> {
 
 /// `/compact` and `/fork <task>` typed while a lead runs: the command, aimed at the lead.
 fn slash(text: &str, lead: Option<&str>) -> Option<Command> {
-    let lead: RunId = lead?.parse().ok()?;
+    let lead: ShiftId = lead?.parse().ok()?;
     let (word, rest) = text
         .trim()
         .split_once(char::is_whitespace)
         .unwrap_or((text.trim(), ""));
     match word {
-        "/compact" => Some(Command::Compact { run: lead }),
+        "/compact" => Some(Command::Compact { shift: lead }),
         "/fork" if !rest.trim().is_empty() => Some(Command::Fork {
             prompt: rest.trim().to_owned(),
             parent: Some(lead),
-            run: None,
+            shift: None,
         }),
         _ => None,
     }
@@ -1075,7 +1078,7 @@ fn usage_abs(u: &Usage) -> Value {
     )
 }
 
-fn def_summary(store: &Store, d: &AgentDef) -> Value {
+fn def_summary(store: &Store, d: &DriverDef) -> Value {
     map([
         ("name", s(d.name.as_str())),
         ("description", s(&d.description)),
@@ -1087,7 +1090,7 @@ fn def_summary(store: &Store, d: &AgentDef) -> Value {
         ("background", Value::Bool(d.background)),
         ("isolation", s(d.isolation.as_str())),
         ("max_turns", d.max_turns.map_or(Value::Null, n)),
-        // What the agents screen lists: where the definition lives, its model and its tools.
+        // What the drivers screen lists: where the definition lives, its model and its tools.
         (
             "scope",
             s(match &d.source.scope {
@@ -1218,24 +1221,25 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
         Msg::SubmitPrompt { text } => {
             if let Some(c) = slash_model(text) {
                 r.command(&c);
-            } else if as_list(r.cur(RUNS_ORDER)).is_empty() {
-                r.queue_run(Queue {
+            } else if as_list(r.cur(SHIFTS_ORDER)).is_empty() {
+                r.queue_shift(Queue {
                     role: Some(Role::Lead),
                     ..Queue::new("lead", text, false, Isolation::None, None)
                 });
-            } else if let Some(c) = slash(text, as_list(r.cur(RUNS_ORDER)).first().and_then(as_str))
+            } else if let Some(c) =
+                slash(text, as_list(r.cur(SHIFTS_ORDER)).first().and_then(as_str))
             {
                 r.command(&c);
             } else if !parse_mentions(text).is_empty() {
-                // `@agent-<name> <rest>` is a forced delegate, one for each agent the prompt
+                // `@driver-<name> <rest>` is a forced delegate, one for each driver the prompt
                 // mentions; the lead still gets the results.
-                let lead = as_list(r.cur(RUNS_ORDER))
+                let lead = as_list(r.cur(SHIFTS_ORDER))
                     .first()
                     .and_then(as_str)
                     .and_then(|id| id.parse().ok());
-                for (agent, rest) in parse_mentions(text) {
-                    r.queue_run(Queue::new(
-                        agent.as_str(),
+                for (driver, rest) in parse_mentions(text) {
+                    r.queue_shift(Queue::new(
+                        driver.as_str(),
                         rest,
                         true,
                         Isolation::None,
@@ -1247,7 +1251,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 // A client's message shows in the lead's transcript with its badge (#274).
                 if let (Some(client), Some(lead)) = (
                     r.via.clone(),
-                    as_list(r.cur(RUNS_ORDER))
+                    as_list(r.cur(SHIFTS_ORDER))
                         .first()
                         .and_then(as_str)
                         .map(str::to_owned),
@@ -1264,7 +1268,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 Msg::Command(Command::Permission { .. }) => {
                     "answered a permission prompt".to_owned()
                 }
-                Msg::Command(Command::Cancel { .. }) => "cancelled a run".to_owned(),
+                Msg::Command(Command::Cancel { .. }) => "cancelled a shift".to_owned(),
                 Msg::Command(c) => format!("ran {}", crate::msg::command_name(c)),
                 other => format!("sent {}", other.name()),
             };
@@ -1281,20 +1285,20 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             };
             r.log_row(level, "mcp", None, &text, Vec::new());
         }
-        Msg::RunStarted {
-            run,
-            agent,
+        Msg::ShiftStarted {
+            shift,
+            driver,
             role,
             parent,
             model,
             account,
         } => {
-            let id = run.to_string();
-            let old = r.cur(&run_key(&id, "meta")).clone();
-            let had = r.run_exists(&id);
+            let id = shift.to_string();
+            let old = r.cur(&shift_key(&id, "meta")).clone();
+            let had = r.shift_exists(&id);
             let base = |k: &str, d: Value| get(&old, k).cloned().unwrap_or(d);
             let meta = map([
-                ("agent", s(agent.as_str())),
+                ("driver", s(driver.as_str())),
                 ("role", s(role.as_str())),
                 ("parent", parent.map_or(Value::Null, |p| s(&p.to_string()))),
                 (
@@ -1307,18 +1311,18 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 ),
                 ("model", s(&model.0)),
                 ("account", s(&account.0)),
-                ("label", base("label", s(agent.as_str()))),
+                ("label", base("label", s(driver.as_str()))),
                 ("started_at", n(r.env.now_ms)),
                 ("background", base("background", Value::Bool(false))),
                 ("isolation", base("isolation", s("none"))),
                 ("prompt", base("prompt", s(""))),
             ]);
-            // Only a fork carries the mark, and a resume's is spent once the run starts.
+            // Only a fork carries the mark, and a resume's is spent once the shift starts.
             let meta = match get(&old, "fork") {
                 Some(f) => with(&meta, "fork", f.clone()),
                 None => meta,
             };
-            // A run a client started keeps saying so.
+            // A shift a client started keeps saying so.
             let meta = match (get(&old, "via"), get(&old, "client")) {
                 (Some(via), Some(client)) => {
                     with(&with(&meta, "via", via.clone()), "client", client.clone())
@@ -1326,19 +1330,19 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 _ => meta,
             };
             if had {
-                r.put(run_key(&id, "meta"), meta);
-                r.set_status(&id, RunStatus::Starting);
+                r.put(shift_key(&id, "meta"), meta);
+                r.set_status(&id, ShiftStatus::Starting);
             } else {
-                r.new_run(&id, meta, RunStatus::Starting);
+                r.new_shift(&id, meta, ShiftStatus::Starting);
             }
             r.log_row(
                 "info",
-                agent.as_str(),
+                driver.as_str(),
                 Some(id.clone()),
                 "started",
                 Vec::new(),
             );
-            let prompt = match get(r.cur(&run_key(&id, "meta")), "prompt")
+            let prompt = match get(r.cur(&shift_key(&id, "meta")), "prompt")
                 .cloned()
                 .or_else(|| get(&old, "prompt").cloned())
             {
@@ -1357,8 +1361,8 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 r.event(&id, Ev::User(prompt));
             }
         }
-        Msg::Stream { run, chunks } => {
-            let id = run.to_string();
+        Msg::Stream { shift, chunks } => {
+            let id = shift.to_string();
             let Some(entry) = r.transcript_id(&id) else {
                 return Ok(());
             };
@@ -1372,7 +1376,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                     StreamChunk::Usage(u) => {
                         let base = usage
                             .clone()
-                            .unwrap_or_else(|| r.cur(&run_key(&id, "usage")).clone());
+                            .unwrap_or_else(|| r.cur(&shift_key(&id, "usage")).clone());
                         usage = Some(r.add_usage(&base, u));
                     }
                     _ => {}
@@ -1381,29 +1385,29 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             if !text.is_empty() {
                 let sealed = r.store.append(entry, &text);
                 let (blocks, tail) = r.store.handles(entry);
-                r.put(run_key(&id, "tail"), Value::Handle(tail));
+                r.put(shift_key(&id, "tail"), Value::Handle(tail));
                 if sealed {
-                    r.put(run_key(&id, "blocks"), Value::Handle(blocks));
+                    r.put(shift_key(&id, "blocks"), Value::Handle(blocks));
                 }
             }
             if let Some(u) = usage {
-                r.put(run_key(&id, "usage"), u);
+                r.put(shift_key(&id, "usage"), u);
             }
             // The card shows `waiting for <account> slot` while the rate limit holds it back.
             if let Some(w) = waiting {
                 let note = if w.is_empty() { Value::Null } else { s(w) };
-                let meta = with(r.cur(&run_key(&id, "meta")), "waiting", note);
-                r.put(run_key(&id, "meta"), meta);
+                let meta = with(r.cur(&shift_key(&id, "meta")), "waiting", note);
+                r.put(shift_key(&id, "meta"), meta);
             }
             let started = chunks.iter().any(|c| !matches!(c, StreamChunk::Waiting(_)));
-            if started && r.status(&id) == Some(RunStatus::Starting) {
-                r.set_status(&id, RunStatus::Running);
+            if started && r.status(&id) == Some(ShiftStatus::Starting) {
+                r.set_status(&id, ShiftStatus::Running);
             }
         }
-        Msg::ToolCallRequested { run, call } => {
+        Msg::ToolCallRequested { shift, call } => {
             let entry = map([
                 ("id", s(&call.id.0.to_string())),
-                ("run", s(&run.to_string())),
+                ("shift", s(&shift.to_string())),
                 ("name", s(&call.name)),
                 ("input", r.store.tool_input(&call.input)),
                 ("approved", Value::Bool(!call.needs_permission)),
@@ -1412,7 +1416,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             r.log("info", &format!("tool {} requested", call.name));
             let input = serde_json::to_string_pretty(&call.input).unwrap_or_default();
             r.event(
-                &run.to_string(),
+                &shift.to_string(),
                 Ev::Tool(Tool {
                     call: call.id.0.to_string(),
                     name: call.name.to_string(),
@@ -1421,26 +1425,26 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                     done: None,
                 }),
             );
-            // `ask_user` parks the run until the user answers.
-            let id = run.to_string();
+            // `ask_user` parks the shift until the user answers.
+            let id = shift.to_string();
             if call.name == "ask_user"
                 && matches!(
                     r.status(&id),
-                    Some(RunStatus::Running | RunStatus::Starting)
+                    Some(ShiftStatus::Running | ShiftStatus::Starting)
                 )
             {
-                r.set_status(&id, RunStatus::WaitingUser);
+                r.set_status(&id, ShiftStatus::WaitingUser);
             }
         }
         Msg::ToolCallFinished {
-            run,
+            shift,
             call_id,
             result,
             duration,
         } => {
             let key = call_id.0.to_string();
             let pending = as_list(r.cur(TOOLS_PENDING)).to_vec();
-            // The workflow a write tool named, for the line logged below.
+            // The route a write tool named, for the line logged below.
             let written = pending
                 .iter()
                 .find(|p| get(p, "id").and_then(as_str) == Some(&key))
@@ -1460,7 +1464,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 .filter(|p| get(p, "id").and_then(as_str) != Some(&key))
                 .collect();
             r.put(TOOLS_PENDING, list(rest));
-            if let Some(entry) = r.transcript_id(&run.to_string()) {
+            if let Some(entry) = r.transcript_id(&shift.to_string()) {
                 let output: String = result.content.chars().take(OUTPUT_KEEP).collect();
                 let done = Done {
                     ok: !result.is_error,
@@ -1469,11 +1473,11 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                     output,
                 };
                 r.store.finish_tool(entry, &key, done);
-                r.bump(&run.to_string(), entry);
+                r.bump(&shift.to_string(), entry);
             }
             let ok = if result.is_error { "failed" } else { "ok" };
             r.log("info", &format!("{name} {ok} {} ms", duration.as_millis()));
-            let id = run.to_string();
+            let id = shift.to_string();
             // A write the owner allowed and the server accepted (a refusal says `· error` in the
             // wrapper's header).
             if let (true, Some(wf), false) = (
@@ -1481,16 +1485,17 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 written,
                 result.is_error || result.content.contains("· error]"),
             ) {
-                let who = r.agent_of(&id);
-                r.log("info", &format!("workflow {wf} written by {who}"));
+                let who = r.driver_of(&id);
+                r.log("info", &format!("route {wf} written by {who}"));
             }
-            if name == "ask_user" && r.status(&id) == Some(RunStatus::WaitingUser) {
-                r.set_status(&id, RunStatus::Running);
+            if name == "ask_user" && r.status(&id) == Some(ShiftStatus::WaitingUser) {
+                r.set_status(&id, ShiftStatus::Running);
             }
             if !result.artifacts.is_empty() {
-                let mut found =
-                    as_list(get(r.cur(&run_key(&id, "meta")), "artifacts").unwrap_or(&Value::Null))
-                        .to_vec();
+                let mut found = as_list(
+                    get(r.cur(&shift_key(&id, "meta")), "artifacts").unwrap_or(&Value::Null),
+                )
+                .to_vec();
                 for a in &result.artifacts {
                     found.push(map([
                         ("name", s(&a.name)),
@@ -1498,30 +1503,30 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                         ("path", s(&a.path.to_string_lossy())),
                     ]));
                 }
-                let meta = with(r.cur(&run_key(&id, "meta")), "artifacts", list(found));
-                r.put(run_key(&id, "meta"), meta);
+                let meta = with(r.cur(&shift_key(&id, "meta")), "artifacts", list(found));
+                r.put(shift_key(&id, "meta"), meta);
             }
             match result.progress {
                 Some(Progress::Fraction(f)) => {
-                    r.put(run_key(&id, "progress"), Value::F64(f64::from(f)))
+                    r.put(shift_key(&id, "progress"), Value::F64(f64::from(f)))
                 }
-                Some(Progress::Done) => r.put(run_key(&id, "progress"), Value::F64(1.0)),
-                Some(Progress::Indeterminate) => r.put(run_key(&id, "progress"), Value::Null),
+                Some(Progress::Done) => r.put(shift_key(&id, "progress"), Value::F64(1.0)),
+                Some(Progress::Indeterminate) => r.put(shift_key(&id, "progress"), Value::Null),
                 None => {}
             }
         }
         Msg::PermissionNeeded { request } => {
             let entry = map([
                 ("id", s(&request.id.to_string())),
-                ("agent", s(request.agent.as_str())),
-                ("run", s(&request.run.to_string())),
+                ("driver", s(request.driver.as_str())),
+                ("shift", s(&request.shift.to_string())),
                 ("call", s(&request.call.0.to_string())),
                 ("tool", s(&request.tool)),
                 ("summary", r.store.inline_or_handle(&request.summary)),
             ]);
             r.put(PERMISSIONS_OPEN, pushed(r.cur(PERMISSIONS_OPEN), entry));
             r.open_modal("permission");
-            r.set_status(request.run, RunStatus::WaitingPermission(request.id));
+            r.set_status(request.shift, ShiftStatus::WaitingPermission(request.id));
             let call = request.call.0.to_string();
             let pending: Vec<Value> = as_list(r.cur(TOOLS_PENDING))
                 .iter()
@@ -1536,23 +1541,23 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             r.put(TOOLS_PENDING, list(pending));
         }
         Msg::PermissionDecided { id, decision, .. } => r.decide(*id, *decision),
-        Msg::RunFinished { run, result } => {
-            let id = run.to_string();
+        Msg::ShiftFinished { shift, result } => {
+            let id = shift.to_string();
             r.set_status(&id, result.status);
-            r.put(run_key(&id, "turns"), n(result.turns));
-            r.put(run_key(&id, "usage"), usage_abs(&result.usage));
-            if result.status == RunStatus::Completed {
-                r.put(run_key(&id, "progress"), Value::F64(1.0));
+            r.put(shift_key(&id, "turns"), n(result.turns));
+            r.put(shift_key(&id, "usage"), usage_abs(&result.usage));
+            if result.status == ShiftStatus::Completed {
+                r.put(shift_key(&id, "progress"), Value::F64(1.0));
             }
-            let meta = with(r.cur(&run_key(&id, "meta")), "ended_at", n(r.env.now_ms));
-            r.put(run_key(&id, "meta"), meta);
+            let meta = with(r.cur(&shift_key(&id, "meta")), "ended_at", n(r.env.now_ms));
+            r.put(shift_key(&id, "meta"), meta);
             if let Some(entry) = r.transcript_id(&id) {
                 r.store.evict_finished(entry);
                 let (blocks, tail) = r.store.handles(entry);
-                r.put(run_key(&id, "blocks"), Value::Handle(blocks));
-                r.put(run_key(&id, "tail"), Value::Handle(tail));
+                r.put(shift_key(&id, "blocks"), Value::Handle(blocks));
+                r.put(shift_key(&id, "tail"), Value::Handle(tail));
             }
-            let who = r.agent_of(&id);
+            let who = r.driver_of(&id);
             r.log_row(
                 "info",
                 &who,
@@ -1560,27 +1565,27 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 &format!("finished {}", result.status.as_value()),
                 Vec::new(),
             );
-            // The workflow author ends with its TOML in a fenced block; the last one is the
-            // draft `/workflow save` writes, if it validates against the roster we have.
+            // The route author ends with its TOML in a fenced block; the last one is the
+            // draft `/route save` writes, if it validates against the roster we have.
             let fenced = result
                 .summary
                 .rsplit_once("```toml")
                 .and_then(|(_, after)| after.split_once("```"));
             if let (true, true, Some((body, _))) = (
-                result.agent.as_str() == "workflow-author",
-                result.status == RunStatus::Completed,
+                result.driver.as_str() == "route-author",
+                result.status == ShiftStatus::Completed,
                 fenced,
             ) {
                 let toml = body.trim_start_matches('\n');
-                let roster: Vec<AgentName> = as_list(r.cur(AGENTS_DEFS))
+                let roster: Vec<DriverName> = as_list(r.cur(DRIVERS_DEFS))
                     .iter()
                     .filter_map(|d| get(d, "name").and_then(as_str))
-                    .filter_map(|name| AgentName::new(name).ok())
+                    .filter_map(|name| DriverName::new(name).ok())
                     .collect();
-                let (ok, line) = workflow::summarise(toml, "draft", &roster);
+                let (ok, line) = route::summarise(toml, "draft", &roster);
                 if ok {
                     r.put(
-                        WORKFLOW_DRAFT,
+                        ROUTE_DRAFT,
                         map([
                             ("toml", r.store.inline_or_handle(toml)),
                             ("summary", s(&line)),
@@ -1589,16 +1594,16 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 }
                 r.log(
                     if ok { "info" } else { "warn" },
-                    &format!("workflow draft: {line}"),
+                    &format!("route draft: {line}"),
                 );
             }
             r.cancel_queued_below(&id);
         }
-        Msg::RunFailed { run, error } => {
-            let id = run.to_string();
-            r.set_status(&id, RunStatus::Failed);
+        Msg::ShiftFailed { shift, error } => {
+            let id = shift.to_string();
+            r.set_status(&id, ShiftStatus::Failed);
             r.put(
-                run_key(&id, "error"),
+                shift_key(&id, "error"),
                 map([
                     ("kind", s(error.kind.as_str())),
                     ("message", s(&error.message)),
@@ -1612,7 +1617,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                     text: format!("failed: {}: {}", error.kind.as_str(), error.message),
                 },
             );
-            let who = r.agent_of(&id);
+            let who = r.driver_of(&id);
             r.log_row(
                 "error",
                 &who,
@@ -1622,19 +1627,19 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             );
             r.cancel_queued_below(&id);
         }
-        Msg::UsageUpdate { run, usage } => r.put(run_key(run, "usage"), usage_abs(usage)),
+        Msg::UsageUpdate { shift, usage } => r.put(shift_key(shift, "usage"), usage_abs(usage)),
         Msg::HookFired {
-            run,
+            shift,
             event,
             outcome,
         } => {
-            let run_s = run.map(|x| x.to_string());
+            let shift_s = shift.map(|x| x.to_string());
             let mut removed = false;
             let due: Vec<Value> = as_list(r.cur(HOOKS_DUE))
                 .iter()
                 .filter(|h| {
                     let same = get(h, "event").and_then(as_str) == Some(event.as_str())
-                        && get(h, "run").and_then(as_str) == run_s.as_deref();
+                        && get(h, "shift").and_then(as_str) == shift_s.as_deref();
                     let drop = same && !removed;
                     removed |= drop;
                     !drop
@@ -1647,7 +1652,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             match &outcome.message {
                 Some(m) if m.starts_with("hook error: ") => r.log("warn", m),
                 _ if *event == crate::msg::HookEvent::Checkpoint && outcome.exit_code == 2 => {
-                    r.log("info", "advisor skipped: the checkpoint hook exited 2")
+                    r.log("info", "instructor skipped: the checkpoint hook exited 2")
                 }
                 _ => r.log(
                     "info",
@@ -1655,15 +1660,17 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 ),
             }
         }
-        Msg::RouterAnswered {
+        Msg::NavigatorAnswered {
             fork,
             question,
             answer,
         } => {
-            let forks = as_i64(r.cur(ROUTER_FORKS)).unwrap_or(0).max(fork.0 as i64);
-            r.put(ROUTER_FORKS, n(forks));
+            let junctions = as_i64(r.cur(NAVIGATOR_JUNCTIONS))
+                .unwrap_or(0)
+                .max(junction.0 as i64);
+            r.put(NAVIGATOR_JUNCTIONS, n(forks));
             r.put(
-                router_last(question.kind.as_str()),
+                navigator_last(question.kind.as_str()),
                 map([
                     ("choice", s(&answer.choice)),
                     // Four decimals: an `f32` widened to `f64` would carry noise (0.94 would be
@@ -1675,15 +1682,15 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                     ("at", n(r.env.now_ms)),
                 ]),
             );
-            let queue: Vec<Value> = as_list(r.cur(ROUTER_QUEUE))
+            let queue: Vec<Value> = as_list(r.cur(NAVIGATOR_QUEUE))
                 .iter()
                 .filter(|q| get(q, "fork").and_then(as_i64) != Some(fork.0 as i64))
                 .cloned()
                 .collect();
-            r.put(ROUTER_QUEUE, list(queue));
+            r.put(NAVIGATOR_QUEUE, list(queue));
             r.log_row(
                 "info",
-                "router",
+                "navigator",
                 None,
                 &format!(
                     "{} → {}",
@@ -1698,79 +1705,82 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
         }
         Msg::CheckpointHit { checkpoint, .. } => {
             let a = with(
-                r.cur(ADVISOR_STATE),
+                r.cur(INSTRUCTOR_STATE),
                 "active_checkpoint",
                 s(checkpoint.name()),
             );
-            r.put(ADVISOR_STATE, with(&a, "status", s("reading")));
+            r.put(INSTRUCTOR_STATE, with(&a, "status", s("reading")));
             let what = checkpoint.name().replace('_', " ");
             r.log_row(
                 "info",
-                "advisor",
+                "instructor",
                 None,
                 &format!("{what} · reading full session"),
                 Vec::new(),
             );
         }
-        Msg::AdvisorSpoke {
+        Msg::InstructorSpoke {
             checkpoint,
             advice,
             tokens_read,
         } => {
-            let st = r.cur(ADVISOR_STATE).clone();
+            let st = r.cur(INSTRUCTOR_STATE).clone();
             let calls = get(&st, "calls").and_then(as_i64).unwrap_or(0) + 1;
             let read = get(&st, "tokens_read").and_then(as_i64).unwrap_or(0) + *tokens_read as i64;
             let st = with(&st, "calls", n(calls));
             let st = with(&st, "tokens_read", n(read));
             let st = with(&st, "status", s("on_call"));
             let st = with(&st, "advice_tick", n(as_i64(r.cur(TICK)).unwrap_or(0)));
-            r.put(ADVISOR_STATE, with(&st, "active_checkpoint", Value::Null));
-            let mut all = as_list(r.cur(ADVISOR_ADVICE)).to_vec();
+            r.put(
+                INSTRUCTOR_STATE,
+                with(&st, "active_checkpoint", Value::Null),
+            );
+            let mut all = as_list(r.cur(INSTRUCTOR_ADVICE)).to_vec();
             all.push(r.store.inline_or_handle(advice));
             let skip = all.len().saturating_sub(ADVICE_KEEP);
-            r.put(ADVISOR_ADVICE, list(all.split_off(skip)));
+            r.put(INSTRUCTOR_ADVICE, list(all.split_off(skip)));
             let what = checkpoint.name().replace('_', " ");
             r.log_row(
                 "info",
-                "advisor",
+                "instructor",
                 None,
                 &format!("{what} · advice sent"),
                 Vec::new(),
             );
         }
-        Msg::Compacted { run, pre_tokens } => {
+        Msg::Compacted { shift, pre_tokens } => {
             r.event(
-                &run.to_string(),
+                &shift.to_string(),
                 Ev::Compact {
                     pre_tokens: *pre_tokens,
                 },
             );
-            if r.status(&run.to_string()) == Some(RunStatus::Compacting) {
-                r.set_status(run, RunStatus::Running);
+            if r.status(&shift.to_string()) == Some(ShiftStatus::Compacting) {
+                r.set_status(shift, ShiftStatus::Running);
             }
             r.log("info", "compacted");
         }
-        Msg::HandoffWritten { path } => {
+        Msg::TransferWritten { path } => {
             let p = path.to_string_lossy();
             r.put(
-                HANDOFF_LATEST,
+                TRANSFER_LATEST,
                 map([
                     ("path", r.store.inline_or_handle(&p)),
                     ("at", n(r.env.now_ms)),
                 ]),
             );
-            r.log("info", "handoff written");
+            r.log("info", "transfer written");
         }
-        Msg::AgentsReloaded { defs, warnings } => {
+        Msg::DriversReloaded { defs, warnings } => {
             r.put(
-                AGENTS_DEFS,
+                DRIVERS_DEFS,
                 list(defs.iter().map(|d| def_summary(r.store, d)).collect()),
             );
             r.put(
-                AGENTS_WARNINGS,
+                DRIVERS_WARNINGS,
                 list(warnings.iter().map(|w| s(w)).collect()),
             );
-            r.log("info", &format!("{} agents loaded", defs.len()));
+            r.log("info", &format!("{} drivers loaded", defs.len()));
         }
         Msg::Said { text } => r.log("info", text),
         Msg::RunsLoaded { title, text } => {
@@ -1782,23 +1792,23 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 ]),
             );
         }
-        Msg::WorkflowsLoaded { rows, shown, said } => {
-            let row = |w: &WorkflowRow| {
+        Msg::RoutesLoaded { rows, shown, said } => {
+            let row = |w: &RouteRow| {
                 map([
                     ("name", s(&w.name)),
                     ("scope", s(&w.scope)),
                     ("description", s(&w.description)),
-                    ("agents", list(w.agents.iter().map(|a| s(a)).collect())),
+                    ("drivers", list(w.drivers.iter().map(|a| s(a)).collect())),
                     ("error", w.error.as_deref().map_or(Value::Null, s)),
                     ("runner", w.runner.as_deref().map_or(Value::Null, s)),
                     ("bundle", w.bundle.as_deref().map_or(Value::Null, s)),
                     ("all_attached", Value::Bool(w.all_attached)),
                 ])
             };
-            r.put(WORKFLOWS, list(rows.iter().map(row).collect()));
+            r.put(ROUTES, list(rows.iter().map(row).collect()));
             if let Some(w) = shown {
                 r.put(
-                    WORKFLOW_SHOWN,
+                    ROUTE_SHOWN,
                     map([
                         ("name", s(&w.name)),
                         ("text", r.store.inline_or_handle(&w.text)),
@@ -1834,28 +1844,28 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
         // Shown by the modal that asked for it, which reads the message itself.
         Msg::AccountPrompt { .. } => {}
         Msg::IoError { context, .. } => {
-            // A compaction that failed leaves the run running again (`Compact` set `compacting`).
-            if let Some(run) = context.strip_prefix("compacting ") {
-                if r.status(run) == Some(RunStatus::Compacting) {
-                    r.set_status(run, RunStatus::Running);
+            // A compaction that failed leaves the shift running again (`Compact` set `compacting`).
+            if let Some(shift) = context.strip_prefix("compacting ") {
+                if r.status(shift) == Some(ShiftStatus::Compacting) {
+                    r.set_status(shift, ShiftStatus::Running);
                 }
             }
             r.log("error", &format!("io error in {context}"))
         }
         Msg::Shutdown { reason } => r.put(SHUTDOWN, s(reason.as_str())),
-        Msg::RunSwitched {
-            run,
+        Msg::ShiftSwitched {
+            shift,
             from,
             to,
             model,
         } => {
-            let id = run.to_string();
-            if r.run_exists(&id) {
-                let meta = r.cur(&run_key(&id, "meta")).clone();
+            let id = shift.to_string();
+            if r.shift_exists(&id) {
+                let meta = r.cur(&shift_key(&id, "meta")).clone();
                 let meta = with(&with(&meta, "model", s(&model.0)), "account", s(&to.0));
                 // The card reads this to show `↷ <account>` for the turn.
                 r.put(
-                    run_key(&id, "meta"),
+                    shift_key(&id, "meta"),
                     with(&meta, "fallback_from", s(&from.0)),
                 );
                 r.log(
@@ -1877,16 +1887,16 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                 Ok(chosen) => {
                     let who = target.label();
                     match (target, chosen) {
-                        (ModelTarget::Advisor | ModelTarget::Router, chosen) => {
-                            let key = if *target == ModelTarget::Advisor {
-                                "advisor"
+                        (ModelTarget::Instructor | ModelTarget::Navigator, chosen) => {
+                            let key = if *target == ModelTarget::Instructor {
+                                "instructor"
                             } else {
-                                "router"
+                                "navigator"
                             };
                             let seat = get(&assist, key).cloned().unwrap_or(Value::Null);
                             let mut seat = with(&seat, "enabled", Value::Bool(chosen.is_some()));
-                            // The advisor's label is its model; the router's is a name from config.
-                            if let (ModelTarget::Advisor, Some((m, _))) = (target, chosen) {
+                            // The instructor's label is its model; the navigator's is a name from config.
+                            if let (ModelTarget::Instructor, Some((m, _))) = (target, chosen) {
                                 seat = with(&seat, "label", s(&m.0));
                             }
                             assist = with(&assist, key, seat);
@@ -1895,26 +1905,26 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                         (_, Some(_)) => {}
                     }
                     if let Some((m, account)) = chosen {
-                        let run = match target {
-                            ModelTarget::Run(run) => Some(run.to_string()),
-                            ModelTarget::Lead => as_list(r.cur(RUNS_ORDER))
+                        let shift = match target {
+                            ModelTarget::Run(shift) => Some(shift.to_string()),
+                            ModelTarget::Lead => as_list(r.cur(SHIFTS_ORDER))
                                 .iter()
                                 .filter_map(as_str)
                                 .find(|id| {
-                                    get(r.cur(&run_key(id, "meta")), "role").and_then(as_str)
+                                    get(r.cur(&shift_key(id, "meta")), "role").and_then(as_str)
                                         == Some("lead")
                                 })
                                 .map(str::to_owned),
                             _ => None,
                         };
-                        if let Some(run) = run {
-                            let meta = r.cur(&run_key(&run, "meta")).clone();
+                        if let Some(shift) = shift {
+                            let meta = r.cur(&shift_key(&shift, "meta")).clone();
                             let meta =
                                 with(&with(&meta, "model", s(&m.0)), "account", s(&account.0));
-                            r.put(run_key(&run, "meta"), meta);
+                            r.put(shift_key(&shift, "meta"), meta);
                         }
                         r.log("info", &format!("model: {who} -> {} ({})", m.0, account.0));
-                    } else if matches!(target, ModelTarget::Advisor | ModelTarget::Router) {
+                    } else if matches!(target, ModelTarget::Instructor | ModelTarget::Navigator) {
                         r.log("info", &format!("model: {who} -> off"));
                     }
                 }

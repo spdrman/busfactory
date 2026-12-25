@@ -2,18 +2,18 @@ use std::path::{Path, PathBuf};
 
 use busfactory_depot_core::config::{discover, DepotConfig};
 use busfactory_depot_core::outcome::exit;
-use busfactory_depot_core::{DepotError, ErrorCode, JobState};
+use busfactory_depot_core::{DepotError, ErrorCode, PassengerState};
 use rusqlite::Connection;
 
 use crate::store;
 
-const BLOB_DIRS: [&str; 4] = ["snapshots", "artifacts", "staging", "logs"];
+const BLOB_DIRS: [&str; 4] = ["luggage", "parcels", "staging", "logs"];
 const JOURNAL_FILES: [&str; 3] = ["journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm"];
 
 #[derive(Debug)]
 pub struct Moved {
-    pub jobs: u64,
-    pub attempts: u64,
+    pub passengers: u64,
+    pub trips: u64,
 }
 
 fn fail(message: impl Into<String>) -> DepotError {
@@ -171,31 +171,31 @@ fn move_state_with(
     let source = Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| io(&journal.display().to_string(), e))?;
     source.busy_timeout(std::time::Duration::from_secs(30)).map_err(|e| io("journal", e))?;
-    let live: Vec<String> = JobState::ALL
+    let live: Vec<String> = PassengerState::ALL
         .iter()
         .filter(|state| !state.is_terminal())
         .map(|state| format!("'{}'", state.as_str()))
         .collect();
     let running: i64 = source
         .query_row(
-            &format!("SELECT COUNT(*) FROM attempts WHERE gone = 0 AND state IN ({})", live.join(",")),
+            &format!("SELECT COUNT(*) FROM trips WHERE gone = 0 AND state IN ({})", live.join(",")),
             [],
             |r| r.get(0),
         )
         .map_err(|e| io("journal", e))?;
     if running > 0 {
         return Err(fail(format!(
-            "{running} attempt(s) are still running or waiting, wait for them to finish and stop the coordinator first"
+            "{running} trip(s) are still running or waiting, wait for them to finish and stop the coordinator first"
         )));
     }
     require_empty(&to)?;
     if moves_blobs && blob_target != to && !blob_target.starts_with(&to) {
         require_empty(&blob_target)?;
     }
-    let pool: String = source
-        .query_row("SELECT value FROM meta WHERE key = 'pool'", [], |r| r.get(0))
+    let fleet: String = source
+        .query_row("SELECT value FROM meta WHERE key = 'fleet'", [], |r| r.get(0))
         .map_err(|e| io("journal", e))?;
-    let (jobs, attempts) = (count(&source, "jobs")?, count(&source, "attempts")?);
+    let (passengers, trips) = (count(&source, "passengers")?, count(&source, "trips")?);
 
     let targets: Vec<(PathBuf, bool)> = [Some(&to), (moves_blobs && !blob_target.starts_with(&to)).then_some(&blob_target)]
         .into_iter()
@@ -234,11 +234,11 @@ fn move_state_with(
         if !blob_target.starts_with(&to) && moves_blobs {
             sync_tree(&blob_target)?;
         }
-        let db = store::open(&to.join("journal.sqlite"), &pool)?;
-        let (copied_jobs, copied_attempts) = (count(&db, "jobs")?, count(&db, "attempts")?);
-        if (copied_jobs, copied_attempts) != (jobs, attempts) {
+        let db = store::open(&to.join("journal.sqlite"), &fleet)?;
+        let (copied_passengers, copied_trips) = (count(&db, "passengers")?, count(&db, "trips")?);
+        if (copied_passengers, copied_trips) != (passengers, trips) {
             return Err(fail(format!(
-                "the copy holds {copied_jobs} jobs and {copied_attempts} attempts, the journal had {jobs} and {attempts}"
+                "the copy holds {copied_passengers} passengers and {copied_trips} trips, the journal had {passengers} and {trips}"
             )));
         }
         crate::audit::record(
@@ -251,8 +251,8 @@ fn move_state_with(
                 "from": old_state.display().to_string(),
                 "to": to.display().to_string(),
                 "blobs": moves_blobs.then(|| blob_target.display().to_string()),
-                "jobs": jobs,
-                "attempts": attempts,
+                "passengers": passengers,
+                "trips": trips,
             }),
         )?;
         db.pragma_update(None, "wal_checkpoint", "TRUNCATE").map_err(|e| io("journal", e))?;
@@ -284,7 +284,7 @@ fn move_state_with(
     }
     crate::backup::set_aside(&old_state)?;
     synced.map_err(|e| io("the config is switched and the move is done, but its folder could not be synced", e))?;
-    Ok(Moved { jobs, attempts })
+    Ok(Moved { passengers, trips })
 }
 
 pub fn run(config: Option<&Path>, to: &Path, blobs: Option<&Path>, json: bool) -> u8 {
@@ -297,14 +297,14 @@ pub fn run(config: Option<&Path>, to: &Path, blobs: Option<&Path>, json: bool) -
         .map_or(0, |d| d.as_millis() as u64);
     match move_state(&path, to, blobs, now, &crate::audit::current_actor()) {
         Ok(moved) if json => {
-            println!("{}", serde_json::json!({"jobs": moved.jobs, "attempts": moved.attempts}));
+            println!("{}", serde_json::json!({"passengers": moved.passengers, "trips": moved.trips}));
             0
         }
         Ok(moved) => {
             println!(
-                "moved {} jobs and {} attempts to {}; the old directory is kept as .superseded, start the coordinator again",
-                moved.jobs,
-                moved.attempts,
+                "moved {} passengers and {} trips to {}; the old directory is kept as .superseded, start the coordinator again",
+                moved.passengers,
+                moved.trips,
                 to.display()
             );
             0
@@ -321,29 +321,29 @@ mod tests {
     use super::*;
     use rusqlite::params;
 
-    const POOL: &str = "lab";
+    const FLEET: &str = "lab";
 
     fn seed(dir: &Path, running: bool) {
-        for sub in ["snapshots", "artifacts/att-1", "staging", "logs"] {
+        for sub in ["luggage", "parcels/att-1", "staging", "logs"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        let db = store::open(&dir.join("journal.sqlite"), POOL).unwrap();
+        let db = store::open(&dir.join("journal.sqlite"), FLEET).unwrap();
         for n in 1..=3 {
             let state = if running && n == 2 { "running" } else { "succeeded" };
             db.execute(
-                "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms) VALUES (?1, 'ci', ?1, '{}', ?2, 1)",
-                params![format!("job-{n}"), format!("att-{n}")],
+                "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES (?1, 'ci', ?1, '{}', ?2, 1)",
+                params![format!("passenger-{n}"), format!("att-{n}")],
             )
             .unwrap();
             db.execute(
-                "INSERT INTO attempts (id, job_id, number, state, created_ms, updated_ms) VALUES (?1, ?2, 1, ?3, 1, 1)",
-                params![format!("att-{n}"), format!("job-{n}"), state],
+                "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms) VALUES (?1, ?2, 1, ?3, 1, 1)",
+                params![format!("att-{n}"), format!("passenger-{n}"), state],
             )
             .unwrap();
         }
         std::fs::write(dir.join("runner.key"), b"secret key").unwrap();
         std::fs::write(dir.join("tokens.json"), b"{\"tokens\":[]}").unwrap();
-        std::fs::write(dir.join("snapshots/abc.json"), b"{}").unwrap();
+        std::fs::write(dir.join("luggage/abc.json"), b"{}").unwrap();
         std::fs::write(dir.join("logs/att-1.jsonl"), b"{\"seq\":1}\n").unwrap();
     }
 
@@ -354,9 +354,9 @@ mod tests {
     }
 
     fn counts(dir: &Path) -> (i64, i64) {
-        let db = store::open(&dir.join("journal.sqlite"), POOL).unwrap();
+        let db = store::open(&dir.join("journal.sqlite"), FLEET).unwrap();
         let one = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
-        (one("SELECT COUNT(*) FROM jobs"), one("SELECT COUNT(*) FROM attempts"))
+        (one("SELECT COUNT(*) FROM passengers"), one("SELECT COUNT(*) FROM trips"))
     }
 
     #[test]
@@ -367,22 +367,22 @@ mod tests {
         let config = config_file(root.path(), &old, "");
         let to = root.path().join("fast").join("state");
         let moved = move_state(&config, &to, None, 5_000, "rom").unwrap();
-        assert_eq!((moved.jobs, moved.attempts), (3, 3));
+        assert_eq!((moved.passengers, moved.trips), (3, 3));
         assert_eq!(counts(&to), (3, 3));
         assert_eq!(std::fs::read(to.join("runner.key")).unwrap(), b"secret key");
-        assert!(to.join("snapshots/abc.json").is_file());
+        assert!(to.join("luggage/abc.json").is_file());
         assert!(to.join("logs/att-1.jsonl").is_file());
         assert!(!old.exists());
         assert!(root.path().join("state.superseded/journal.sqlite").is_file());
         let loaded = DepotConfig::load(Some(&config)).unwrap();
         assert_eq!(loaded.server.state_dir, to);
         assert_eq!(loaded.server.blob_dir(), to);
-        let db = store::open(&to.join("journal.sqlite"), POOL).unwrap();
+        let db = store::open(&to.join("journal.sqlite"), FLEET).unwrap();
         let entries = crate::audit::since(&db, 0).unwrap();
         let entry = entries.iter().find(|e| e.kind == "state-move").expect("an audit event");
         assert_eq!(entry.actor, "rom");
         assert_eq!(entry.at_ms, 5_000);
-        assert_eq!(entry.detail["jobs"], 3);
+        assert_eq!(entry.detail["passengers"], 3);
     }
 
     #[test]
@@ -396,10 +396,10 @@ mod tests {
         move_state(&config, &to, Some(&blobs), 5_000, "rom").unwrap();
         assert!(to.join("journal.sqlite").is_file());
         assert!(to.join("runner.key").is_file());
-        for sub in ["snapshots", "logs", "artifacts", "staging"] {
+        for sub in ["luggage", "logs", "parcels", "staging"] {
             assert!(!to.join(sub).exists(), "{sub} stayed with the journal");
         }
-        assert!(blobs.join("snapshots/abc.json").is_file());
+        assert!(blobs.join("luggage/abc.json").is_file());
         assert!(blobs.join("logs/att-1.jsonl").is_file());
         let loaded = DepotConfig::load(Some(&config)).unwrap();
         assert_eq!(loaded.server.state_dir, to);
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn a_running_job_stops_the_move_and_nothing_changes_671() {
+    fn a_running_passenger_stops_the_move_and_nothing_changes_671() {
         let root = tempfile::tempdir().unwrap();
         let old = root.path().join("state");
         seed(&old, true);

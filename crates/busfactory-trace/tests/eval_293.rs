@@ -79,7 +79,7 @@ impl Builder {
             ids: EventIds::default(),
             ms: 0,
             attempt: AttemptRef {
-                workflow_run_id: Uuid::from_u128(seed),
+                journey_id: Uuid::from_u128(seed),
                 attempt_id: Uuid::from_u128(seed + 1),
                 parent_attempt_id: None,
                 provider_extension: "org.busfactory.test".into(),
@@ -90,7 +90,7 @@ impl Builder {
     fn add(
         &mut self,
         kind: EventKind,
-        agent: Option<&str>,
+        driver: Option<&str>,
         tool_use: Option<&str>,
         data: Value,
     ) -> Uuid {
@@ -113,30 +113,30 @@ impl Builder {
             at,
             "test/1",
         );
-        e.agent_id = agent.map(str::to_owned);
+        e.driver_id = driver.map(str::to_owned);
         e.native.tool_use_id = tool_use.map(str::to_owned);
         e.data = data;
         self.evs.push(e);
         id
     }
 
-    fn tool(&mut self, agent: &str, name: &str, id: &str, fail: Option<&str>) {
+    fn tool(&mut self, driver: &str, name: &str, id: &str, fail: Option<&str>) {
         self.add(
             EventKind::ToolStarted,
-            Some(agent),
+            Some(driver),
             Some(id),
             json!({ "tool": name }),
         );
         match fail {
             None => self.add(
                 EventKind::ToolCompleted,
-                Some(agent),
+                Some(driver),
                 Some(id),
                 json!({ "tool": name }),
             ),
             Some(r) => self.add(
                 EventKind::ToolFailed,
-                Some(agent),
+                Some(driver),
                 Some(id),
                 json!({ "tool": name, "reason": r }),
             ),
@@ -152,19 +152,19 @@ impl Builder {
             json!({ "subagent_type": "reader" }),
         );
         let id = self.add(
-            EventKind::AgentStarted,
+            EventKind::DriverStarted,
             Some(&kid),
             Some(&tu),
             json!({ "subagent_type": "reader" }),
         );
         let e = self.evs.iter_mut().find(|e| e.event_id == id).unwrap();
-        e.parent_agent_id = Some("lead".into());
+        e.parent_driver_id = Some("lead".into());
         e.parent_tool_use_id = Some(tu.clone());
         if with_tool {
             self.tool(&kid, "Read", &format!("tool-kid{n}"), None);
         }
         self.add(
-            EventKind::AgentStopped,
+            EventKind::DriverStopped,
             Some(&kid),
             None,
             json!({ "status": "stopped" }),
@@ -176,7 +176,7 @@ fn trace(seed: u128, s: &Shape) -> Vec<TraceEvent> {
     let mut b = Builder::new(seed);
     b.add(EventKind::AttemptStarted, None, None, json!({}));
     b.add(
-        EventKind::AgentStarted,
+        EventKind::DriverStarted,
         Some("lead"),
         None,
         json!({ "role": "lead" }),
@@ -301,8 +301,8 @@ fn variants() -> Vec<Variant> {
         .into_iter()
         .map(|id| Variant {
             id: id.into(),
-            description: format!("{id} workflow"),
-            pins: [("workflow".to_owned(), format!("{id}.toml"))].into(),
+            description: format!("{id} route"),
+            pins: [("route".to_owned(), format!("{id}.toml"))].into(),
         })
         .collect()
 }
@@ -346,13 +346,13 @@ fn lean(case: usize) -> Shape {
 // ---- the suite ----
 
 #[test]
-fn the_fixture_suite_has_ten_valid_cases_and_one_per_agent_case() {
+fn the_fixture_suite_has_ten_valid_cases_and_one_per_driver_case() {
     let s = suite();
     assert_eq!(s.cases.len(), 10);
     assert!(s.cases.len() >= busfactory_trace::eval::MIN_BENCHMARK_CASES);
-    // #392's per-agent evals fit the same schema: the case names its agent, the rest is unchanged.
-    assert_eq!(s.cases[9].agent.as_deref(), Some("reviewer"));
-    assert!(s.cases[0].agent.is_none());
+    // #392's per-driver evals fit the same schema: the case names its driver, the rest is unchanged.
+    assert_eq!(s.cases[9].driver.as_deref(), Some("reviewer"));
+    assert!(s.cases[0].driver.is_none());
     let json = serde_json::to_string(&s).unwrap();
     assert_eq!(EvalSuite::parse(&json).unwrap(), s);
     assert!(!serde_json::to_string(&s.cases[0])
@@ -923,7 +923,7 @@ fn parallel_children_are_not_called_serializable() {
     let mut b = Builder::new(50);
     b.add(EventKind::AttemptStarted, None, None, json!({}));
     b.add(
-        EventKind::AgentStarted,
+        EventKind::DriverStarted,
         Some("lead"),
         None,
         json!({ "role": "lead" }),
@@ -933,19 +933,19 @@ fn parallel_children_are_not_called_serializable() {
         let tu = format!("tu{n}");
         b.add(EventKind::TaskDelegated, Some("lead"), Some(&tu), json!({}));
         let id = b.add(
-            EventKind::AgentStarted,
+            EventKind::DriverStarted,
             Some(&format!("kid{n}")),
             Some(&tu),
             json!({ "subagent_type": "reader" }),
         );
         let e = b.evs.iter_mut().find(|e| e.event_id == id).unwrap();
-        e.parent_agent_id = Some("lead".into());
+        e.parent_driver_id = Some("lead".into());
         e.parent_tool_use_id = Some(tu.clone());
         b.tool(&format!("kid{n}"), "Read", &format!("t{n}"), None);
     }
     for n in 0..2 {
         b.add(
-            EventKind::AgentStopped,
+            EventKind::DriverStopped,
             Some(&format!("kid{n}")),
             None,
             json!({ "status": "stopped" }),

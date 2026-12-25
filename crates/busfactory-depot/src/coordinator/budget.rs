@@ -11,7 +11,7 @@ pub(super) enum Phase {
     Watch,
     Lock,
     Health,
-    Snapshot,
+    Observation,
 }
 
 impl Phase {

@@ -69,7 +69,7 @@ fn an_image_that_lists_no_toolchains_is_not_second_guessed() {
 }
 
 #[test]
-fn an_alias_the_pool_does_not_know_is_left_to_admission() {
+fn an_alias_the_fleet_does_not_know_is_left_to_admission() {
     let dir = tree("rust-toolchain.toml", "[toolchain]\nchannel = \"1.99\"\n");
     assert_eq!(warning(&config(&["1.89"]), "other", dir.path()), None);
 }

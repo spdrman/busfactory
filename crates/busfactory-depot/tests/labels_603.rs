@@ -4,9 +4,9 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::config::{DepotConfig, Image, Node};
+use busfactory_depot_core::config::{Bus, DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, PassengerState, ResourceRequest, TicketId};
 
 const GIB: u64 = 1 << 30;
 
@@ -24,24 +24,24 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(workers: &[(&str, &[&str])]) -> Pool {
+fn fleet(buses: &[(&str, &[&str])]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     let mut config = DepotConfig::default();
-    for (id, labels) in workers {
-        backend.add_worker(id, size(4, 8));
-        config.nodes.insert(
+    for (id, labels) in buses {
+        backend.add_bus(id, size(4, 8));
+        config.buses.insert(
             (*id).into(),
-            Node {
+            Bus {
                 labels: labels.iter().map(|l| (*l).into()).collect(),
-                ..Node::default()
+                ..Bus::default()
             },
         );
     }
@@ -55,14 +55,14 @@ fn pool(workers: &[(&str, &[&str])]) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         backend,
         coordinator,
     }
 }
 
-fn request(key: &str, cpus: u64, requires: &[&str]) -> JobRequest {
+fn request(key: &str, cpus: u64, requires: &[&str]) -> PassengerRequest {
     let mut wanted = serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -76,21 +76,21 @@ fn request(key: &str, cpus: u64, requires: &[&str]) -> JobRequest {
     serde_json::from_value(wanted).unwrap()
 }
 
-impl Pool {
-    fn submit(&self, key: &str, cpus: u64, requires: &[&str]) -> JobId {
+impl Fleet {
+    fn submit(&self, key: &str, cpus: u64, requires: &[&str]) -> TicketId {
         self.coordinator
             .submit(&alice(), &request(key, cpus, requires))
             .unwrap()
-            .job_id
+            .ticket_id
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
-    fn reason(&self, job: JobId) -> String {
+    fn reason(&self, passenger: TicketId) -> String {
         self.coordinator
-            .status(&alice(), job)
+            .status(&alice(), passenger)
             .unwrap()
             .reason
             .unwrap_or_default()
@@ -101,18 +101,18 @@ impl Pool {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    fn placed_on(&self, job: JobId) -> Option<ServiceSpec> {
-        self.backend.spec(&service_name("local", job, 1))
+    fn placed_on(&self, passenger: TicketId) -> Option<ServiceSpec> {
+        self.backend.spec(&service_name("local", passenger, 1))
     }
 }
 
 #[tokio::test]
-async fn a_job_that_requires_a_label_lands_on_a_worker_that_has_it() {
-    let pool = pool(&[("plain", &[]), ("fast", &["fast-disk"])]);
-    let job = pool.submit("a", 1, &["fast-disk"]);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
-    let spec = pool.placed_on(job).unwrap();
+async fn a_passenger_that_requires_a_label_lands_on_a_bus_that_has_it() {
+    let fleet = fleet(&[("plain", &[]), ("fast", &["fast-disk"])]);
+    let passenger = fleet.submit("a", 1, &["fast-disk"]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
+    let spec = fleet.placed_on(passenger).unwrap();
     assert!(
         spec.constraints.iter().any(|c| c == "node.id==fast"),
         "{:?}",
@@ -121,65 +121,65 @@ async fn a_job_that_requires_a_label_lands_on_a_worker_that_has_it() {
 }
 
 #[tokio::test]
-async fn a_job_with_no_requirement_may_use_any_worker() {
-    let pool = pool(&[("fast", &["fast-disk"])]);
-    let job = pool.submit("a", 1, &[]);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
+async fn a_passenger_with_no_requirement_may_use_any_bus() {
+    let fleet = fleet(&[("fast", &["fast-disk"])]);
+    let passenger = fleet.submit("a", 1, &[]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
 }
 
 #[tokio::test]
-async fn a_job_needs_every_label_it_requires() {
-    let pool = pool(&[("one", &["gpu"]), ("both", &["gpu", "fast-disk"])]);
-    let job = pool.submit("a", 1, &["gpu", "fast-disk"]);
-    pool.tick().await;
-    let spec = pool.placed_on(job).unwrap();
+async fn a_passenger_needs_every_label_it_requires() {
+    let fleet = fleet(&[("one", &["gpu"]), ("both", &["gpu", "fast-disk"])]);
+    let passenger = fleet.submit("a", 1, &["gpu", "fast-disk"]);
+    fleet.tick().await;
+    let spec = fleet.placed_on(passenger).unwrap();
     assert!(spec.constraints.iter().any(|c| c == "node.id==both"));
 }
 
 #[tokio::test]
-async fn a_label_no_worker_carries_makes_the_job_unschedulable_with_the_reason() {
-    let pool = pool(&[("plain", &[]), ("fast", &["fast-disk"])]);
-    let job = pool.submit("a", 1, &["display"]);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Unschedulable);
-    let reason = pool.reason(job);
+async fn a_label_no_bus_carries_makes_the_passenger_unschedulable_with_the_reason() {
+    let fleet = fleet(&[("plain", &[]), ("fast", &["fast-disk"])]);
+    let passenger = fleet.submit("a", 1, &["display"]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);
+    let reason = fleet.reason(passenger);
     assert!(reason.contains("display"), "{reason}");
-    assert!(pool.placed_on(job).is_none());
+    assert!(fleet.placed_on(passenger).is_none());
 }
 
 #[tokio::test]
-async fn a_job_waits_for_the_labelled_worker_instead_of_taking_a_free_one_without_it() {
-    let pool = pool(&[("plain", &[]), ("fast", &["fast-disk"])]);
-    let first = pool.submit("first", 4, &["fast-disk"]);
-    pool.tick().await;
-    assert_eq!(pool.state(first), JobState::Running);
-    let second = pool.submit("second", 1, &["fast-disk"]);
-    pool.tick().await;
-    assert_eq!(pool.state(second), JobState::Queued);
-    assert!(pool.placed_on(second).is_none());
+async fn a_passenger_waits_for_the_labelled_bus_instead_of_taking_a_free_one_without_it() {
+    let fleet = fleet(&[("plain", &[]), ("fast", &["fast-disk"])]);
+    let first = fleet.submit("first", 4, &["fast-disk"]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(first), PassengerState::Running);
+    let second = fleet.submit("second", 1, &["fast-disk"]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(second), PassengerState::Queued);
+    assert!(fleet.placed_on(second).is_none());
 }
 
 #[tokio::test]
-async fn status_names_the_missing_label_per_worker() {
-    let pool = pool(&[("plain", &[]), ("fast", &["fast-disk"])]);
-    let first = pool.submit("first", 4, &["fast-disk"]);
-    pool.tick().await;
-    assert_eq!(pool.state(first), JobState::Running);
-    let second = pool.submit("second", 1, &["fast-disk"]);
-    pool.tick().await;
-    let reason = pool.reason(second);
+async fn status_names_the_missing_label_per_bus() {
+    let fleet = fleet(&[("plain", &[]), ("fast", &["fast-disk"])]);
+    let first = fleet.submit("first", 4, &["fast-disk"]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(first), PassengerState::Running);
+    let second = fleet.submit("second", 1, &["fast-disk"]);
+    fleet.tick().await;
+    let reason = fleet.reason(second);
     assert!(reason.contains("plain lacks fast-disk"), "{reason}");
     assert!(!reason.contains("fast lacks"), "{reason}");
 }
 
 #[tokio::test]
-async fn the_worker_snapshot_carries_the_configured_labels() {
-    let pool = pool(&[("plain", &[]), ("fast", &["fast-disk", "gpu"])]);
-    let reply = pool.coordinator.workers().await;
+async fn the_bus_observation_carries_the_configured_labels() {
+    let fleet = fleet(&[("plain", &[]), ("fast", &["fast-disk", "gpu"])]);
+    let reply = fleet.coordinator.buses().await;
     let labels = |id: &str| {
         reply
-            .workers
+            .buses
             .iter()
             .find(|w| w.id == id)
             .map(|w| w.labels.clone())

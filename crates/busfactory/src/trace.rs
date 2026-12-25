@@ -32,7 +32,7 @@ const TRACKS: [&str; 6] = [
     "provider_call",
     "tool_call",
     "hook",
-    "router",
+    "navigator",
 ];
 
 struct Out {

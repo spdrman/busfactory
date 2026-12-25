@@ -11,7 +11,7 @@ fn slow() -> SlowPass {
         slowest_phase_ms: Some(5_300),
         lock_ms: 3,
         health_ms: 5_300,
-        snapshot_ms: 34,
+        observation_ms: 34,
         slowest_call: Some("docker info".into()),
         slowest_call_ms: Some(5_290),
         io_pressure_hundredths: Some(1_750),
@@ -32,7 +32,7 @@ fn the_line_names_the_phase_the_split_the_call_and_the_io_pressure_734() {
     assert!(line.contains("slowest phase was health (5300 ms)"), "{line}");
     assert!(line.contains("tick lock 3 ms"), "{line}");
     assert!(line.contains("health 5300 ms"), "{line}");
-    assert!(line.contains("snapshot 34 ms"), "{line}");
+    assert!(line.contains("luggage 34 ms"), "{line}");
     assert!(line.contains("slowest call docker info (5290 ms)"), "{line}");
     assert!(line.contains("io pressure 17.5%"), "{line}");
 }

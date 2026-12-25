@@ -1,12 +1,12 @@
-// The graph as the webview holds it: deltas applied by (attempt, agent). A node that did not change
+// The graph as the webview holds it: deltas applied by (attempt, driver). A node that did not change
 // keeps its object, so React redraws only what moved.
 import type { GraphDelta } from "../../../crates/busfactory-bridge/bindings/GraphDelta";
 import type { GraphNodeDto } from "../../../crates/busfactory-bridge/bindings/GraphNodeDto";
 
-export const keyOf = (attempt: string, agent: string) => `${attempt}/${agent}`;
+export const keyOf = (attempt: string, driver: string) => `${attempt}/${driver}`;
 
 export interface Graph extends Omit<GraphDelta, "nodes" | "after" | "more"> {
-  /** Keyed by `keyOf`, in the order agents first appeared. */
+  /** Keyed by `keyOf`, in the order drivers first appeared. */
   nodes: ReadonlyMap<string, GraphNodeDto>;
 }
 
@@ -27,7 +27,7 @@ export function applyDelta(held: Graph | null, delta: GraphDelta): Graph {
   let nodes = held?.nodes ?? new Map<string, GraphNodeDto>();
   if (changed.length) {
     const copy = new Map(nodes);
-    for (const n of changed) copy.set(keyOf(n.attempt_id, n.agent_id), n);
+    for (const n of changed) copy.set(keyOf(n.attempt_id, n.driver_id), n);
     nodes = copy;
   }
   return { ...head, nodes };

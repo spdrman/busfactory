@@ -91,7 +91,7 @@ fn random_value(r: &mut Rng, depth: u32) -> Value {
                 "id",
                 "name",
                 "tool_use_id",
-                "agent_id",
+                "driver_id",
                 "content",
                 "input",
                 "status",
@@ -118,7 +118,7 @@ fn shaped(r: &mut Rng) -> Vec<u8> {
         "type": r.pick(&TYPES),
         "subtype": r.pick(&SUBTYPES),
         "session_id": r.pick(&ids),
-        "agent_id": r.pick(&ids),
+        "driver_id": r.pick(&ids),
         "parent_tool_use_id": r.pick(&ids),
         "tool_use_id": r.pick(&ids),
         "task_id": r.pick(&ids),
@@ -273,7 +273,7 @@ fn a_flood_of_unique_ids_hits_the_cap_once_and_memory_stays_flat() {
     let mut peak = 0;
     for i in 0..100_000u32 {
         let line = format!(
-            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"toolu_{i}","name":"Read","input":{{}}}}]}},"session_id":"s","agent_id":"agent_{i}","parent_tool_use_id":"toolu_p{i}"}}"#
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"toolu_{i}","name":"Read","input":{{}}}}]}},"session_id":"s","driver_id":"agent_{i}","parent_tool_use_id":"toolu_p{i}"}}"#
         );
         let b = n.stream_line(line.as_bytes(), at);
         gaps += b

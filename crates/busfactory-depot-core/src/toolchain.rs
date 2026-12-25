@@ -35,7 +35,7 @@ pub fn warning(config: &DepotConfig, image: &str, root: &Path) -> Option<String>
         return None;
     }
     Some(format!(
-        "the source pins toolchain {wanted}, and image {image:?} only has {}; the job will download it first, or fail",
+        "the source pins toolchain {wanted}, and image {image:?} only has {}; the passenger will download it first, or fail",
         baked.join(", ")
     ))
 }

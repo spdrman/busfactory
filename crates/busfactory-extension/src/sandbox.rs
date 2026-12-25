@@ -26,9 +26,9 @@ use crate::negotiate::{check_host, negotiate, Incompatible, Negotiated};
 /// file (`extra_official_clis`); a manifest never can.
 pub const OFFICIAL_CLIS: [&str; 4] = ["claude", "codex", "gemini", "kimi"];
 
-/// One agent the host defines for a run (`--agents`): the name, what it is for and its prompt.
+/// One driver the host defines for a run (`--agents`): the name, what it is for and its prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Agent {
+pub struct Driver {
     pub name: String,
     pub description: String,
     pub prompt: String,
@@ -39,7 +39,7 @@ pub struct Agent {
 pub enum TypedValue {
     /// A model id (`gpt-5`, `claude-sonnet-4`).
     Model(String),
-    Agents(Vec<Agent>),
+    Drivers(Vec<Driver>),
     /// A path relative to the working directory.
     Path(String),
 }
@@ -222,14 +222,14 @@ pub fn typed_args(
         };
         let text = match (t.kind, v) {
             (ValueKind::ModelId, TypedValue::Model(id)) => id.clone(),
-            (ValueKind::AgentList, TypedValue::Agents(list)) => {
+            (ValueKind::DriverList, TypedValue::Drivers(list)) => {
                 let mut object = serde_json::Map::new();
                 for a in list {
                     let one =
                         serde_json::json!({ "description": a.description, "prompt": a.prompt });
                     if object.insert(a.name.clone(), one).is_some() {
                         return Err(refused(format!(
-                            "{}: the agent {:?} is listed twice",
+                            "{}: the driver {:?} is listed twice",
                             t.flag, a.name
                         )));
                     }
@@ -276,11 +276,11 @@ fn check_typed(kind: ValueKind, value: &str, workdir: &Path) -> Result<(), Strin
                 return Err(format!("{value:?} is not a model id"));
             }
         }
-        ValueKind::AgentList => {
+        ValueKind::DriverList => {
             let v: serde_json::Value =
-                serde_json::from_str(value).map_err(|_| "the agents are not JSON".to_owned())?;
+                serde_json::from_str(value).map_err(|_| "the drivers are not JSON".to_owned())?;
             let list = v.as_object().filter(|o| (1..=16).contains(&o.len()));
-            let list = list.ok_or("the agents are not an object of one to 16 agents")?;
+            let list = list.ok_or("the drivers are not an object of one to 16 drivers")?;
             for (name, def) in list {
                 let fields = def.as_object().filter(|d| d.len() == 2);
                 let text = |k: &str, max: usize| {
@@ -293,7 +293,7 @@ fn check_typed(kind: ValueKind, value: &str, workdir: &Path) -> Result<(), Strin
                     || text("description", 200).is_none()
                     || text("prompt", 8000).is_none()
                 {
-                    return Err(format!("the agent {name:?} is not a name, a description and a prompt within the limits"));
+                    return Err(format!("the driver {name:?} is not a name, a description and a prompt within the limits"));
                 }
             }
         }

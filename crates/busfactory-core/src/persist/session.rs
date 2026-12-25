@@ -1,5 +1,5 @@
 //! A session on disk (07 section 1): `session.json`, the snapshot, the commit log, `msgs.jsonl.zst`
-//! and the runs. `SessionWriter` is what a live session writes through; `load` is what
+//! and the shifts. `SessionWriter` is what a live session writes through; `load` is what
 //! `session resume` reads back.
 
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ use super::transcript::{run_of, RunMeta, Transcript};
 use crate::app::App;
 use crate::config::Persist;
 use crate::error::BusfactoryError;
-use crate::ids::{RunId, SessionId};
+use crate::ids::{SessionId, ShiftId};
 use crate::msg::Msg;
 use crate::redact::Redactor;
 use crate::replay::msg_to_json;
@@ -41,9 +41,9 @@ pub struct SessionMeta {
     pub lead: String,
     pub outcome: Option<String>,
     pub ended: Option<String>,
-    /// The outcome given for the handoff (`--outcome`, `BUSFACTORY_OUTCOME`), canonical.
+    /// The outcome given for the transfer (`--outcome`, `BUSFACTORY_OUTCOME`), canonical.
     #[serde(default)]
-    pub handoff_outcome: Option<String>,
+    pub transfer_outcome: Option<String>,
     /// A pinned session is never pruned.
     #[serde(default)]
     pub pinned: bool,
@@ -66,7 +66,7 @@ impl SessionMeta {
             lead: lead.into(),
             outcome: None,
             ended: None,
-            handoff_outcome: None,
+            transfer_outcome: None,
             pinned: false,
         }
     }
@@ -82,17 +82,17 @@ impl SessionMeta {
     }
 }
 
-/// The `meta.json` of every run under `dir/runs`, by run id.
+/// The `meta.json` of every shift under `dir/runs`, by run id.
 pub fn read_runs(dir: &Path) -> Vec<RunMeta> {
-    let mut runs: Vec<RunMeta> = fs::read_dir(dir.join("runs"))
+    let mut shifts: Vec<RunMeta> = fs::read_dir(dir.join("runs"))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| fs::read_to_string(e.path().join("meta.json")).ok())
         .filter_map(|t| serde_json::from_str(&t).ok())
         .collect();
-    runs.sort_by(|a, b| a.id.cmp(&b.id));
-    runs
+    shifts.sort_by(|a, b| a.id.cmp(&b.id));
+    shifts
 }
 
 pub fn write_snapshot(dir: &Path, snap: &Snapshot) -> io::Result<()> {
@@ -127,12 +127,12 @@ pub struct SessionWriter {
     redactor: Redactor,
     msgs: FrameWriter,
     commits: CommitLog,
-    runs: HashMap<RunId, Transcript>,
+    shifts: HashMap<ShiftId, Transcript>,
     store_thinking: bool,
     result_max: usize,
     /// The lead while it runs: a prompt typed (or sent by a client) then is a message to it, and
     /// its transcript records it.
-    lead: Option<RunId>,
+    lead: Option<ShiftId>,
 }
 
 impl SessionWriter {
@@ -151,30 +151,30 @@ impl SessionWriter {
             redactor,
             msgs: FrameWriter::open(&dir.join(MSGS), now)?,
             commits: CommitLog::open(dir, commits::ROTATE_AT, now)?,
-            runs: HashMap::new(),
+            shifts: HashMap::new(),
             store_thinking: persist.store_thinking,
             result_max,
             lead: None,
         })
     }
 
-    /// The message a run was started with (the lead's prompt, or a worker's task). `via` is the
-    /// client that sent it, from the run's meta (#274).
+    /// The message a shift was started with (the lead's prompt, or a driver's task). `via` is the
+    /// client that sent it, from the shift's meta (#274).
     pub fn prompt(
         &mut self,
-        run: RunId,
+        shift: ShiftId,
         at: SystemTime,
         text: &str,
         via: Option<&str>,
     ) -> io::Result<()> {
-        match self.runs.get_mut(&run) {
+        match self.shifts.get_mut(&shift) {
             Some(t) => t.user(at, text, via),
             None => Ok(()),
         }
     }
 
     /// `value` with every string run through the redactor, as the messages and transcripts are.
-    /// The graph holds what the user typed (a run's prompt, a workflow's input), so the snapshot
+    /// The graph holds what the user typed (a shift's prompt, a route's input), so the snapshot
     /// and the commit log need it too: a key pasted into a prompt is not a registered credential,
     /// only the patterns catch it.
     fn redacted<T: Serialize + serde::de::DeserializeOwned>(&self, value: &T) -> io::Result<T> {
@@ -183,11 +183,11 @@ impl SessionWriter {
         serde_json::from_value(json).map_err(io::Error::other)
     }
 
-    /// Records `msg` in `msgs.jsonl.zst` (redacted) and in its run's transcript.
+    /// Records `msg` in `msgs.jsonl.zst` (redacted) and in its shift's transcript.
     pub fn msg(&mut self, msg: &Msg, at: SystemTime) -> io::Result<()> {
-        // A prompt while the lead runs is mailed to it, from the keyboard or from a client: its
+        // A prompt while the lead shifts is mailed to it, from the keyboard or from a client: its
         // transcript gets the line, with the client's tag when there is one. A slash line and an
-        // `@agent-` mention are commands, not messages.
+        // `@driver-` mention are commands, not messages.
         if let Msg::SubmitPrompt { text } = msg.inner() {
             let via = match msg {
                 Msg::Via { client, .. } => Some(client.as_str()),
@@ -195,18 +195,18 @@ impl SessionWriter {
             };
             let message =
                 !text.starts_with('/') && crate::orchestrator::parse_mentions(text).is_empty();
-            if let (true, Some(t)) = (message, self.lead.and_then(|l| self.runs.get_mut(&l))) {
+            if let (true, Some(t)) = (message, self.lead.and_then(|l| self.shifts.get_mut(&l))) {
                 t.user(at, text, via)?;
             }
         }
         match msg {
-            Msg::RunStarted {
-                run,
+            Msg::ShiftStarted {
+                shift,
                 role: crate::Role::Lead,
                 ..
-            } => self.lead = Some(*run),
-            Msg::RunFinished { run, .. } | Msg::RunFailed { run, .. }
-                if self.lead == Some(*run) =>
+            } => self.lead = Some(*shift),
+            Msg::ShiftFinished { shift, .. } | Msg::ShiftFailed { shift, .. }
+                if self.lead == Some(*shift) =>
             {
                 self.lead = None
             }
@@ -216,9 +216,9 @@ impl SessionWriter {
             self.redactor.redact_json(&mut line);
             self.msgs.append(&line.to_string(), Instant::now())?;
         }
-        if let Msg::RunStarted {
-            run,
-            agent,
+        if let Msg::ShiftStarted {
+            shift,
+            driver,
             role,
             parent,
             model,
@@ -226,9 +226,9 @@ impl SessionWriter {
         } = msg
         {
             let meta = RunMeta {
-                id: run.to_string(),
+                id: shift.to_string(),
                 parent_id: parent.map(|p| p.to_string()),
-                agent: agent.to_string(),
+                driver: driver.to_string(),
                 role: role.as_str().into(),
                 model: model.0.to_string(),
                 account: account.0.to_string(),
@@ -243,9 +243,9 @@ impl SessionWriter {
                 self.store_thinking,
                 self.result_max,
             )?;
-            self.runs.insert(*run, t);
+            self.shifts.insert(*shift, t);
         }
-        match run_of(msg).and_then(|r| self.runs.get_mut(&r)) {
+        match run_of(msg).and_then(|r| self.shifts.get_mut(&r)) {
             Some(t) => t.record(msg, at),
             None => Ok(()),
         }

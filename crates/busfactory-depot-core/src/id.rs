@@ -1,4 +1,4 @@
-//! Job and attempt ids. UUID v7, so sorting by id is sorting by creation time.
+//! Passenger and trip ids. UUID v7, so sorting by id is sorting by creation time.
 
 use std::fmt;
 use std::str::FromStr;
@@ -56,5 +56,5 @@ macro_rules! id {
     };
 }
 
-id!(JobId, "job");
-id!(AttemptId, "attempt");
+id!(TicketId, "passenger");
+id!(TripId, "trip");

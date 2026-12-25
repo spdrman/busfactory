@@ -252,11 +252,11 @@ fn j476_mcp_status_matches_tools_list() {
         &mut r,
         &["write"],
         &[
-            "workflow_list",
+            "route_list",
             "capability_list",
             "capability_allow",
             "capability_deny",
-            "workflow_create",
+            "route_create",
         ],
     );
     let state = type_line(&mut r, "/mcp allow run").unwrap();
@@ -264,12 +264,7 @@ fn j476_mcp_status_matches_tools_list() {
     let seen = report(
         &mut r,
         &["write"],
-        &[
-            "workflow_list",
-            "capability_list",
-            "workflow_create",
-            "workflow_run",
-        ],
+        &["route_list", "capability_list", "route_create", "route_run"],
     );
     assert_eq!(seen["allowed"], json!(["run"]), "{seen}");
     let status = type_line(&mut r, "/mcp status").unwrap();
@@ -294,12 +289,7 @@ fn j476_mcp_status_matches_tools_list() {
         status.contains("write: on") && status.contains("run: on") && status.contains("gates: off"),
         "{status}"
     );
-    for tool in [
-        "workflow_list",
-        "capability_list",
-        "workflow_create",
-        "workflow_run",
-    ] {
+    for tool in ["route_list", "capability_list", "route_create", "route_run"] {
         assert!(
             status.contains(tool),
             "{tool} is in tools/list, so status says so: {status}"

@@ -1,4 +1,4 @@
-//! G5 (#124): the per-agent commands on the real screen. Each one is typed into the prompt of a
+//! G5 (#124): the per-driver commands on the real screen. Each one is typed into the prompt of a
 //! `Rig`, so the registry, the event layer, the reducer and the views are all in the loop.
 
 mod common;
@@ -6,16 +6,16 @@ mod common;
 use busfactory_core::state::value::{get, map, n, s};
 use busfactory_core::state::MODAL;
 use busfactory_graph::{Graph, Value};
-use busfactory_testkit::tui::{poke, run_id};
+use busfactory_testkit::tui::{poke, shift_id};
 use busfactory_tui::hit::HitId;
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{KeyCode as K, MouseEventKind as Mk};
 
-/// A lead (run 1) and a running `grep` worker (run 2).
+/// A lead (shift 1) and a running `grep` driver (run 2).
 fn rig() -> Rig {
     let mut app = session();
-    worker(&mut app, 2, "grep", "find the parser", Some(0.4), "running");
+    driver(&mut app, 2, "grep", "find the parser", Some(0.4), "running");
     Rig::new(app, (98, 46), Theme::recording())
 }
 
@@ -40,13 +40,13 @@ fn usage(r: &mut Rig, seq: u128, input: i64, cost: f64) {
         ("cache_write", n(10)),
         ("cost_usd", Value::F64(cost)),
     ]);
-    poke(&mut r.app, &format!("model:run:{}:usage", run_id(seq)), u);
+    poke(&mut r.app, &format!("model:run:{}:usage", shift_id(seq)), u);
 }
 
 fn set_status(r: &mut Rig, seq: u128, status: &str) {
     poke(
         &mut r.app,
-        &format!("model:run:{}:status", run_id(seq)),
+        &format!("model:run:{}:status", shift_id(seq)),
         Value::Str(status.into()),
     );
 }
@@ -59,11 +59,11 @@ fn cancel_lead_asks_and_cancel_worker_does_not() {
         !sent.iter().any(|m| m.contains("Cancel {")),
         "the lead is not cancelled yet: {sent:?}"
     );
-    assert_eq!(modal(&r), Some(format!("confirm:cancel:{}", run_id(1))));
-    assert!(r.text().contains("Cancel the lead run?"), "{}", r.text());
+    assert_eq!(modal(&r), Some(format!("confirm:cancel:{}", shift_id(1))));
+    assert!(r.text().contains("Cancel the lead shift?"), "{}", r.text());
     let by_key = names(&r.press('y'));
     assert!(
-        by_key.contains(&format!("Command(Cancel {{ run: {:?} }})", run_id(1))),
+        by_key.contains(&format!("Command(Cancel {{ shift: {:?} }})", shift_id(1))),
         "{by_key:?}"
     );
     assert_eq!(modal(&r), None);
@@ -71,12 +71,12 @@ fn cancel_lead_asks_and_cancel_worker_does_not() {
     type_line(&mut r, "/cancel @lead");
     let by_mouse = names(&r.click(HitId::Button("cancel_yes")));
     assert_eq!(by_key, by_mouse, "keyboard parity");
-    // A worker goes at once.
+    // A driver goes at once.
     let mut r = rig();
     let sent = type_line(&mut r, "/cancel @grep");
     assert_eq!(
         sent,
-        [format!("Command(Cancel {{ run: {:?} }})", run_id(2))]
+        [format!("Command(Cancel {{ shift: {:?} }})", shift_id(2))]
     );
     assert_eq!(modal(&r), None);
 }
@@ -94,7 +94,7 @@ fn retry_is_only_offered_on_failed_or_partial() {
         let sent = type_line(&mut r, "/retry @grep");
         assert_eq!(
             sent,
-            [format!("Command(Retry {{ run: {:?} }})", run_id(2))],
+            [format!("Command(Retry {{ run: {:?} }})", shift_id(2))],
             "{status}"
         );
         set_status(&mut r, 2, status);
@@ -112,7 +112,7 @@ fn status_modal_matches_the_graph() {
     let mut r = rig();
     usage(&mut r, 2, 1200, 0.042);
     type_line(&mut r, "/status @grep");
-    assert_eq!(modal(&r), Some(format!("status:{}", run_id(2))));
+    assert_eq!(modal(&r), Some(format!("status:{}", shift_id(2))));
     let view = r.app.graph.read_key("view:run_status").unwrap().clone();
     let row = |k: &str| {
         let rows = busfactory_core::state::value::as_list(get(&view, "rows").unwrap()).to_vec();
@@ -126,8 +126,8 @@ fn status_modal_matches_the_graph() {
             .unwrap()
             .to_owned()
     };
-    assert_eq!(row("agent"), "grep");
-    assert_eq!(row("role"), "worker");
+    assert_eq!(row("driver"), "grep");
+    assert_eq!(row("role"), "driver");
     assert_eq!(row("status"), "running");
     assert_eq!(row("input tokens"), "1200");
     assert_eq!(row("output tokens"), "300");
@@ -135,14 +135,14 @@ fn status_modal_matches_the_graph() {
     assert_eq!(row("cache write"), "10");
     assert_eq!(row("cost"), "$0.0420");
     let text = r.text();
-    for want in ["agent", "grep", "1200", "$0.0420", "elapsed"] {
+    for want in ["driver", "grep", "1200", "$0.0420", "elapsed"] {
         assert!(text.contains(want), "{want}: {text}");
     }
     r.key(K::Esc);
     assert_eq!(modal(&r), None);
     // The seats have a modal of their own.
-    type_line(&mut r, "/status @advisor");
-    assert_eq!(modal(&r).as_deref(), Some("status:advisor"));
+    type_line(&mut r, "/status @instructor");
+    assert_eq!(modal(&r).as_deref(), Some("status:instructor"));
     assert!(r.text().contains("checkpoints"), "{}", r.text());
 }
 
@@ -163,7 +163,7 @@ fn cost_table_total_equals_the_status_bar() {
     assert_eq!(get(&table, "total"), Some(&s("$0.0520")));
     let rows = busfactory_core::state::value::as_list(get(&table, "rows").unwrap()).to_vec();
     assert_eq!(
-        get(&rows[0], "agent"),
+        get(&rows[0], "driver"),
         Some(&s("grep")),
         "dearest run first"
     );
@@ -232,7 +232,7 @@ fn menu_has_status_and_cost_and_the_old_items_are_unchanged() {
     let sent = names(&r.click(HitId::MenuItem(6)));
     assert!(
         sent.iter()
-            .any(|m| m.starts_with("Command(OpenScreen(RunStatus(")),
+            .any(|m| m.starts_with("Command(OpenScreen(ShiftStatus(")),
         "{sent:?}"
     );
 }

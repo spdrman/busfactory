@@ -1,14 +1,14 @@
-use busfactory_depot_core::config::{DepotConfig, JobSpec};
+use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::report::FinalReport;
-use busfactory_depot_core::{ErrorCode, JobRequest};
+use busfactory_depot_core::{ErrorCode, PassengerRequest};
 use serde_json::json;
 
-fn request(argv: &[&str], memory: &str, extra: impl FnOnce(&mut JobSpec)) -> JobRequest {
-    let mut spec = JobSpec {
+fn request(argv: &[&str], memory: &str, extra: impl FnOnce(&mut PassengerSpec)) -> PassengerRequest {
+    let mut spec = PassengerSpec {
         argv: argv.iter().map(|a| a.to_string()).collect(),
         cpu: Some("1".into()),
         memory: Some(memory.into()),
-        ..JobSpec::default()
+        ..PassengerSpec::default()
     };
     extra(&mut spec);
     DepotConfig::default().request(spec).unwrap()
@@ -30,12 +30,12 @@ fn a_request_without_a_class_does_not_carry_the_field_738() {
 
 #[test]
 fn a_class_that_is_not_a_plain_name_is_refused_738() {
-    let spec = JobSpec {
+    let spec = PassengerSpec {
         argv: vec!["bash".into(), "-c".into(), "x".into()],
         cpu: Some("1".into()),
         memory: Some("1GiB".into()),
         class: Some("Not A Name".into()),
-        ..JobSpec::default()
+        ..PassengerSpec::default()
     };
     let error = DepotConfig::default().request(spec).unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidArgument);
@@ -68,7 +68,7 @@ fn scripts_run_by_the_same_shell_look_alike_without_a_class_738() {
 }
 
 #[test]
-fn jobs_without_a_profile_or_class_differ_by_the_resources_they_ask_738() {
+fn passengers_without_a_profile_or_class_differ_by_the_resources_they_ask_738() {
     let a = request(&["bash", "-c", "x"], "1GiB", |_| {});
     let b = request(&["bash", "-c", "x"], "2GiB", |_| {});
     let c = request(&["bash", "-c", "x"], "1GiB", |s| s.cpu = Some("2".into()));
@@ -103,7 +103,7 @@ fn a_class_does_not_merge_two_profiles_738() {
 }
 
 #[test]
-fn a_profile_job_without_a_class_keeps_its_first_two_words_738() {
+fn a_profile_passenger_without_a_class_keeps_its_first_two_words_738() {
     let test = request(&["cargo", "test", "-p", "a"], "1GiB", |s| {
         s.profile = Some("unit-test".into())
     });

@@ -1,18 +1,18 @@
 use std::sync::Arc;
 
 use busfactory_depot::auth::Principal;
-use busfactory_depot::commands::worker_lines;
+use busfactory_depot::commands::bus_lines;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::backend::{ServiceSpec, service_name};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
-const BENCH_NODE: &str = r#"
-[nodes.bench]
+const BENCH_BUS: &str = r#"
+[buses.bench]
 labels = ["bench"]
 exclusive = ["bench"]
 "#;
@@ -24,18 +24,18 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(toml: &str, workers: &[&str]) -> Pool {
+fn fleet(toml: &str, buses: &[&str]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    for id in workers {
-        backend.add_worker(
+    for id in buses {
+        backend.add_bus(
             id,
             ResourceRequest {
                 nano_cpus: 4_000_000_000,
@@ -54,14 +54,14 @@ fn pool(toml: &str, workers: &[&str]) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         backend,
         coordinator,
     }
 }
 
-fn request(key: &str, cpus: u64, requires: &[&str]) -> JobRequest {
+fn request(key: &str, cpus: u64, requires: &[&str]) -> PassengerRequest {
     let mut wanted = serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -75,21 +75,21 @@ fn request(key: &str, cpus: u64, requires: &[&str]) -> JobRequest {
     serde_json::from_value(wanted).unwrap()
 }
 
-impl Pool {
-    fn submit(&self, key: &str, cpus: u64, requires: &[&str]) -> JobId {
+impl Fleet {
+    fn submit(&self, key: &str, cpus: u64, requires: &[&str]) -> TicketId {
         self.coordinator
             .submit(&alice(), &request(key, cpus, requires))
             .unwrap()
-            .job_id
+            .ticket_id
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
-    fn reason(&self, job: JobId) -> String {
+    fn reason(&self, passenger: TicketId) -> String {
         self.coordinator
-            .status(&alice(), job)
+            .status(&alice(), passenger)
             .unwrap()
             .reason
             .unwrap_or_default()
@@ -100,18 +100,18 @@ impl Pool {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    fn placed_on(&self, job: JobId) -> Option<ServiceSpec> {
-        self.backend.spec(&service_name("local", job, 1))
+    fn placed_on(&self, passenger: TicketId) -> Option<ServiceSpec> {
+        self.backend.spec(&service_name("local", passenger, 1))
     }
 }
 
 #[tokio::test]
-async fn issue_720_an_exclusive_node_takes_a_job_that_requires_its_labels() {
-    let pool = pool(BENCH_NODE, &["open", "bench"]);
-    let job = pool.submit("bench-720", 1, &["bench"]);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
-    let spec = pool.placed_on(job).unwrap();
+async fn issue_720_an_exclusive_bus_takes_a_passenger_that_requires_its_labels() {
+    let fleet = fleet(BENCH_BUS, &["open", "bench"]);
+    let passenger = fleet.submit("bench-720", 1, &["bench"]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
+    let spec = fleet.placed_on(passenger).unwrap();
     assert!(
         spec.constraints.iter().any(|c| c == "node.id==bench"),
         "{:?}",
@@ -120,26 +120,26 @@ async fn issue_720_an_exclusive_node_takes_a_job_that_requires_its_labels() {
 }
 
 #[tokio::test]
-async fn issue_720_a_job_with_no_requirement_never_lands_on_an_exclusive_node() {
-    let pool = pool(BENCH_NODE, &["bench"]);
-    let job = pool.submit("plain-720", 1, &[]);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Unschedulable);
-    let reason = pool.reason(job);
+async fn issue_720_a_passenger_with_no_requirement_never_lands_on_an_exclusive_bus() {
+    let fleet = fleet(BENCH_BUS, &["bench"]);
+    let passenger = fleet.submit("plain-720", 1, &[]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);
+    let reason = fleet.reason(passenger);
     assert!(
-        reason.contains("bench takes only jobs that require bench"),
+        reason.contains("bench takes only passengers that require bench"),
         "{reason}"
     );
-    assert!(pool.placed_on(job).is_none());
+    assert!(fleet.placed_on(passenger).is_none());
 }
 
 #[tokio::test]
-async fn issue_720_a_job_with_no_requirement_goes_to_the_open_worker_instead() {
-    let pool = pool(BENCH_NODE, &["bench", "open"]);
-    let job = pool.submit("plain-720", 1, &[]);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
-    let spec = pool.placed_on(job).unwrap();
+async fn issue_720_a_passenger_with_no_requirement_goes_to_the_open_bus_instead() {
+    let fleet = fleet(BENCH_BUS, &["bench", "open"]);
+    let passenger = fleet.submit("plain-720", 1, &[]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
+    let spec = fleet.placed_on(passenger).unwrap();
     assert!(
         spec.constraints.iter().any(|c| c == "node.id==open"),
         "{:?}",
@@ -148,42 +148,42 @@ async fn issue_720_a_job_with_no_requirement_goes_to_the_open_worker_instead() {
 }
 
 #[tokio::test]
-async fn issue_720_a_busy_open_worker_does_not_push_jobs_onto_the_exclusive_one() {
-    let pool = pool(BENCH_NODE, &["open", "bench"]);
-    let first = pool.submit("first-720", 4, &[]);
-    pool.tick().await;
-    assert_eq!(pool.state(first), JobState::Running);
-    let second = pool.submit("second-720", 1, &[]);
-    pool.tick().await;
-    assert_eq!(pool.state(second), JobState::Queued);
-    assert!(pool.placed_on(second).is_none());
+async fn issue_720_a_busy_open_bus_does_not_push_passengers_onto_the_exclusive_one() {
+    let fleet = fleet(BENCH_BUS, &["open", "bench"]);
+    let first = fleet.submit("first-720", 4, &[]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(first), PassengerState::Running);
+    let second = fleet.submit("second-720", 1, &[]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(second), PassengerState::Queued);
+    assert!(fleet.placed_on(second).is_none());
 }
 
 #[tokio::test]
-async fn issue_720_a_job_must_require_every_exclusive_label_to_use_the_node() {
-    let pool = pool(
+async fn issue_720_a_passenger_must_require_every_exclusive_label_to_use_the_bus() {
+    let fleet = fleet(
         r#"
-[nodes.both]
+[buses.both]
 labels = ["gpu", "bench"]
 exclusive = ["gpu", "bench"]
 "#,
         &["both"],
     );
-    let job = pool.submit("half-720", 1, &["gpu"]);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Unschedulable);
-    let reason = pool.reason(job);
+    let passenger = fleet.submit("half-720", 1, &["gpu"]);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);
+    let reason = fleet.reason(passenger);
     assert!(
-        reason.contains("both takes only jobs that require gpu, bench"),
+        reason.contains("both takes only passengers that require gpu, bench"),
         "{reason}"
     );
 }
 
 #[test]
-fn issue_720_exclusive_must_name_labels_the_node_has() {
+fn issue_720_exclusive_must_name_labels_the_bus_has() {
     let refused = DepotConfig::parse(
         r#"
-[nodes.bench]
+[buses.bench]
 labels = ["fast-disk"]
 exclusive = ["bench"]
 "#,
@@ -191,18 +191,18 @@ exclusive = ["bench"]
     .unwrap_err()
     .to_string();
     assert!(
-        refused.contains("nodes.bench: exclusive label \"bench\" is not one of its labels"),
+        refused.contains("buses.bench: exclusive label \"bench\" is not one of its labels"),
         "{refused}"
     );
 }
 
 #[tokio::test]
-async fn issue_720_workers_say_a_node_takes_only_its_label_and_which() {
-    let pool = pool(BENCH_NODE, &["open", "bench"]);
-    let reply = pool.coordinator.workers().await;
-    let lines = worker_lines(&reply);
+async fn issue_720_buses_say_a_bus_takes_only_its_label_and_which() {
+    let fleet = fleet(BENCH_BUS, &["open", "bench"]);
+    let reply = fleet.coordinator.buses().await;
+    let lines = bus_lines(&reply);
     let bench = lines.iter().find(|l| l.starts_with("bench")).unwrap();
-    assert!(bench.contains("[bench] only bench jobs"), "{bench}");
+    assert!(bench.contains("[bench] only bench passengers"), "{bench}");
     let open = lines.iter().find(|l| l.starts_with("open")).unwrap();
     assert!(!open.contains("only"), "{open}");
 }

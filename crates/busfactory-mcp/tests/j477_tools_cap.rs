@@ -166,12 +166,12 @@ fn j477_a_client_can_add_list_and_remove_a_tool() {
     ok(
         &s,
         "tool_add",
-        json!({"pattern": "tea", "description": "gitea cli", "agents": ["explore"]}),
+        json!({"pattern": "tea", "description": "gitea cli", "drivers": ["explore"]}),
     );
     let t = &sess.live.list()[0];
     assert_eq!(t.pattern.to_string(), "bash(tea *)");
     assert_eq!(
-        (t.description.as_str(), t.agents.clone()),
+        (t.description.as_str(), t.drivers.clone()),
         ("gitea cli", vec!["explore".to_owned()])
     );
     // Tagged with the client that did it.

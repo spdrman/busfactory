@@ -9,22 +9,22 @@ use busfactory_depot_core::backend::Backend;
 use serde_json::json;
 
 #[tokio::test]
-async fn a_replaced_node_gets_the_label_and_not_the_dead_one_with_its_hostname_743() {
-    let node = |id: &str, state: &str, created: &str| {
-        let mut node = docker_api::node(id, 4, 8);
-        node["Description"]["Hostname"] = json!("MARS");
-        node["Status"]["State"] = json!(state);
-        node["CreatedAt"] = json!(created);
-        node["Version"] = json!({"Index": 7});
-        node
+async fn a_replaced_bus_gets_the_label_and_not_the_dead_one_with_its_hostname_743() {
+    let bus = |id: &str, state: &str, created: &str| {
+        let mut bus = docker_api::bus(id, 4, 8);
+        bus["Description"]["Hostname"] = json!("MARS");
+        bus["Status"]["State"] = json!(state);
+        bus["CreatedAt"] = json!(created);
+        bus["Version"] = json!({"Index": 7});
+        bus
     };
     let api: docker_api::Shared = Arc::new(Mutex::new(docker_api::Api {
         swarm_active: true,
-        nodes: vec![
-            node("dead", "down", "2026-12-20T10:00:00Z"),
-            node("older", "ready", "2026-12-21T10:00:00Z"),
-            node("newest", "ready", "2026-12-23T10:00:00Z"),
-            node("gone", "down", "2026-12-24T10:00:00Z"),
+        buses: vec![
+            bus("dead", "down", "2026-12-20T10:00:00Z"),
+            bus("older", "ready", "2026-12-21T10:00:00Z"),
+            bus("newest", "ready", "2026-12-23T10:00:00Z"),
+            bus("gone", "down", "2026-12-24T10:00:00Z"),
         ],
         ..docker_api::Api::default()
     }));
@@ -36,8 +36,8 @@ async fn a_replaced_node_gets_the_label_and_not_the_dead_one_with_its_hostname_7
         .unwrap()
         .calls
         .iter()
-        .filter(|call| call.starts_with("POST /nodes/"))
+        .filter(|call| call.starts_with("POST /buses/"))
         .cloned()
         .collect();
-    assert_eq!(updates, ["POST /nodes/newest/update"]);
+    assert_eq!(updates, ["POST /buses/newest/update"]);
 }

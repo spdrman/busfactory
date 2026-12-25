@@ -580,7 +580,7 @@ fn the_login_pages_escape_the_provider_and_carry_their_titles() {
             "{page}"
         );
         assert!(
-            !page.contains("<Router>") && !page.contains("&\"Co"),
+            !page.contains("<Navigator>") && !page.contains("&\"Co"),
             "{page}"
         );
         let title = if connected {
@@ -670,7 +670,7 @@ async fn the_listener_answers_a_refusal_with_the_refused_page_and_never_echoes_t
                 "{reply}"
             );
             assert!(
-                reply.contains("Open&lt;Router&gt;&amp;Co did not give busfactory access"),
+                reply.contains("Open&lt;Navigator&gt;&amp;Co did not give busfactory access"),
                 "{reply}"
             );
             assert!(

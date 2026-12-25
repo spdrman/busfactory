@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use busfactory_depot_core::api::{
-    DiscoveryResponse, ImagesResponse, JobEvent, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES,
+    DiscoveryResponse, ImagesResponse, PassengerEvent, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES,
     MAX_WAIT_MS,
 };
 use busfactory_depot_core::config::DepotConfig;
@@ -15,9 +15,9 @@ use busfactory_depot_core::report::{
     FinalReport, LogChunk, PROTOCOL_HEADER, PROTOCOL_VERSION, RUNNER_API,
 };
 use busfactory_depot_core::resources::parse_bytes;
-use busfactory_depot_core::snapshot::{is_digest, LuggageManifest};
+use busfactory_depot_core::luggage::{is_digest, LuggageManifest};
 use busfactory_depot_core::{
-    AttemptId, DepotError, ErrorCode, JobId, JobRequest, JobStatus, LoadReport,
+    TripId, DepotError, ErrorCode, TicketId, PassengerRequest, PassengerStatus, LoadReport,
 };
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -52,7 +52,7 @@ struct Api {
     tokens: Tokens,
     staging: Semaphore,
     uploads: Semaphore,
-    uploading: Mutex<HashSet<AttemptId>>,
+    uploading: Mutex<HashSet<TripId>>,
     stopping: AtomicBool,
 }
 
@@ -239,7 +239,7 @@ fn status_of(code: ErrorCode) -> StatusCode {
         E::IdempotencyConflict
         | E::InvalidState
         | E::RetryNeedsAcknowledge
-        | E::SnapshotExpired => StatusCode::CONFLICT,
+        | E::LuggageExpired => StatusCode::CONFLICT,
         E::QuotaExceeded => StatusCode::TOO_MANY_REQUESTS,
         E::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         E::CoordinatorUnavailable | E::ManagerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -289,7 +289,7 @@ impl Api {
         let mut reply = match routed {
             Ok(reply) => reply,
             Err(mut error) => {
-                let correlation = AttemptId::new().to_string();
+                let correlation = TripId::new().to_string();
                 let reason = error.message.replace(['\n', '\r'], " ");
                 tracing::info!(%method, %path, code = %error.code.as_str(), %reason, %correlation, "request refused");
                 error.correlation_id = Some(correlation);
@@ -314,22 +314,22 @@ impl Api {
         reply
     }
 
-    async fn take_load(&self, node: &str, request: Request<Incoming>) -> Result<Reply, DepotError> {
+    async fn take_load(&self, bus: &str, request: Request<Incoming>) -> Result<Reply, DepotError> {
         let report: LoadReport = read_json(request.into_body(), MAX_JSON_BYTES).await?;
-        self.coordinator.report_load(node, report.load);
+        self.coordinator.report_load(bus, report.load);
         if let Some(bytes) = report.mem_available_bytes {
-            self.coordinator.report_memory_available(node, bytes);
+            self.coordinator.report_memory_available(bus, bytes);
         }
         if let Some(probe) = report.gpu {
-            self.coordinator.report_gpu(node, probe);
+            self.coordinator.report_gpu(bus, probe);
         }
         if let Some(hardware) = report.hardware {
-            self.coordinator.report_hardware(node, hardware);
+            self.coordinator.report_hardware(bus, hardware);
         }
         if let Some(top) = report.io_top {
-            self.coordinator.report_io_top(node, top);
+            self.coordinator.report_io_top(bus, top);
         }
-        ok(&serde_json::json!({ "sample_io": self.coordinator.sampling_io(node) }))
+        ok(&serde_json::json!({ "sample_io": self.coordinator.sampling_io(bus) }))
     }
 
     async fn route(&self, request: Request<Incoming>) -> Result<Reply, DepotError> {
@@ -345,7 +345,7 @@ impl Api {
         if request.method() == Method::GET && request.uri().path() == "/.well-known/depot" {
             let config = self.coordinator.config();
             return ok(&DiscoveryResponse {
-                pool: config.pool.name.clone(),
+                fleet: config.fleet.name.clone(),
                 url: config.server.public_url.clone(),
             });
         }
@@ -353,10 +353,10 @@ impl Api {
             let path = request.uri().path().to_string();
             let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
             return match segments.as_slice() {
-                ["v1", "workers", node, "load"] => self.take_load(node, request).await,
+                ["v1", "buses", bus, "load"] => self.take_load(bus, request).await,
                 _ => Err(DepotError::new(
                     ErrorCode::PermissionDenied,
-                    "this token only reports a node's load",
+                    "this token only reports a bus's load",
                 )),
             };
         }
@@ -382,23 +382,23 @@ impl Api {
                 .transpose()
         };
         let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-        let job = |id: &str| id.parse::<JobId>();
+        let passenger = |id: &str| id.parse::<TicketId>();
         let c = &self.coordinator;
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
-            (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::GET, ["v1", "buses"]) => ok(&c.buses().await),
             (&Method::GET, ["v1", "images"]) => ok(&ImagesResponse {
                 images: c.config().images.clone(),
             }),
             (&Method::GET, ["v1", "queue"]) => ok(&c.queue().await?),
-            (&Method::POST, ["v1", "workers", node, "load"]) => {
+            (&Method::POST, ["v1", "buses", bus, "load"]) => {
                 if !who.operator {
                     return Err(DepotError::new(
                         ErrorCode::PermissionDenied,
-                        "only an operator token reports a node's load",
+                        "only an operator token reports a bus's load",
                     ));
                 }
-                self.take_load(node, request).await
+                self.take_load(bus, request).await
             }
             (&Method::GET, ["v1", "cache"]) => ok(&c.cache_status(&who).await?),
             (&Method::POST, ["v1", "cache", "drop"]) => {
@@ -406,17 +406,17 @@ impl Api {
                 ok(&c.cache_drop(&who, &drop).await?)
             }
             (&Method::GET, ["v1", "roster"]) => ok(&c.roster()?),
-            (&Method::POST, ["v1", "nodes", name]) => {
-                let change: crate::roster::NodeChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                c.set_node(&who, name, &change).await?;
+            (&Method::POST, ["v1", "buses", name]) => {
+                let change: crate::roster::BusChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.set_bus(&who, name, &change).await?;
                 Ok(bytes(Bytes::new()))
             }
-            (&Method::POST, ["v1", "nodes", name, "role"]) => {
+            (&Method::POST, ["v1", "buses", name, "role"]) => {
                 let change: crate::roster::RoleChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.set_role(&who, name, &change).await?;
                 Ok(bytes(Bytes::new()))
             }
-            (&Method::POST, ["v1", "nodes", name, "role-lease"]) => {
+            (&Method::POST, ["v1", "buses", name, "role-lease"]) => {
                 let lease: crate::role_lease::RoleLeaseChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.lease_role(&who, name, &lease).await?;
                 Ok(bytes(Bytes::new()))
@@ -439,25 +439,25 @@ impl Api {
                 c.post_audit(&who, &posted)?;
                 Ok(bytes(Bytes::new()))
             }
-            (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DepotError::new(
+            (&Method::GET, ["v1", "fleet"] | ["metrics"]) if !who.operator => Err(DepotError::new(
                 ErrorCode::PermissionDenied,
-                "the pool status and metrics are for operators",
+                "the fleet status and metrics are for operators",
             )),
-            (&Method::GET, ["v1", "pool"]) => ok(&c.pool_status().await),
-            (&Method::GET, ["v1", "reservations"]) => {
-                let days = number("days")?.map_or(busfactory_depot_core::reservations::DEFAULT_DAYS, |n| u32::try_from(n).unwrap_or(u32::MAX));
-                ok(&c.reservations(&who, days)?)
+            (&Method::GET, ["v1", "fleet"]) => ok(&c.fleet_status().await),
+            (&Method::GET, ["v1", "seat_reservations"]) => {
+                let days = number("days")?.map_or(busfactory_depot_core::seat_reservations::DEFAULT_DAYS, |n| u32::try_from(n).unwrap_or(u32::MAX));
+                ok(&c.seat_reservations(&who, days)?)
             }
             (&Method::GET, ["metrics"]) => {
-                let mut reply = bytes(c.pool_status().await.prometheus());
+                let mut reply = bytes(c.fleet_status().await.prometheus());
                 reply.headers_mut().insert(
                     header::CONTENT_TYPE,
                     header::HeaderValue::from_static("text/plain; version=0.0.4"),
                 );
                 Ok(reply)
             }
-            (&Method::HEAD, ["v1", "snapshots", digest]) => {
-                let found = is_digest(digest) && c.has_snapshot(digest)?;
+            (&Method::HEAD, ["v1", "luggage", digest]) => {
+                let found = is_digest(digest) && c.has_luggage(digest)?;
                 let mut reply = bytes(Bytes::new());
                 *reply.status_mut() = if found {
                     StatusCode::OK
@@ -466,71 +466,71 @@ impl Api {
                 };
                 Ok(reply)
             }
-            (&Method::PUT, ["v1", "snapshots", digest]) => {
+            (&Method::PUT, ["v1", "luggage", digest]) => {
                 self.upload(digest, request.into_body()).await
             }
-            (&Method::POST, ["v1", "jobs"]) => {
-                let body: JobRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+            (&Method::POST, ["v1", "passengers"]) => {
+                let body: PassengerRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 let coordinator = c.clone();
                 ok(&blocking(move || coordinator.submit(&who, &body)).await?)
             }
-            (&Method::GET, ["v1", "jobs"]) => {
+            (&Method::GET, ["v1", "passengers"]) => {
                 let list = ListQuery {
                     state: query("state").map(|s| s.parse()).transpose()?,
                     project: query("project"),
-                    agent: query("agent"),
+                    driver: query("driver"),
                     cursor: query("cursor").map(|s| s.parse()).transpose()?,
                     limit: number("limit")?.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
                 };
                 ok(&c.list(&who, &list)?)
             }
             (&Method::GET, ["v1", "events"]) => {
-                let jobs = query("jobs")
+                let passengers = query("passengers")
                     .unwrap_or_default()
                     .split(',')
-                    .map(&job)
+                    .map(&passenger)
                     .collect::<Result<Vec<_>, _>>()?;
-                self.events(who, jobs, number("since")?.unwrap_or(0)).await
+                self.events(who, passengers, number("since")?.unwrap_or(0)).await
             }
-            (&Method::GET, ["v1", "jobs", "wait"]) => {
+            (&Method::GET, ["v1", "passengers", "wait"]) => {
                 let timeout = number("timeout_ms")?.unwrap_or(MAX_WAIT_MS);
-                let jobs = query("jobs")
+                let passengers = query("passengers")
                     .unwrap_or_default()
                     .split(',')
-                    .map(&job)
+                    .map(&passenger)
                     .collect::<Result<Vec<_>, _>>()?;
                 let all = match query("mode").as_deref() {
                     Some("all") => true,
                     Some("any") | None => false,
                     Some(_) => return Err(bad("mode is any or all")),
                 };
-                ok(&c.wait_many(&who, &jobs, all, timeout).await?)
+                ok(&c.wait_many(&who, &passengers, all, timeout).await?)
             }
-            (&Method::GET, ["v1", "jobs", id]) => ok(&c.status(&who, job(id)?)?),
-            (&Method::GET, ["v1", "jobs", id, "wait"]) => {
+            (&Method::GET, ["v1", "passengers", id]) => ok(&c.status(&who, passenger(id)?)?),
+            (&Method::GET, ["v1", "passengers", id, "wait"]) => {
                 let timeout = number("timeout_ms")?.unwrap_or(MAX_WAIT_MS);
                 match query("until").as_deref() {
-                    Some("change") => ok(&c.wait_change(&who, job(id)?, timeout).await?),
-                    None | Some("settled") => ok(&c.wait(&who, job(id)?, timeout).await?),
+                    Some("change") => ok(&c.wait_change(&who, passenger(id)?, timeout).await?),
+                    None | Some("settled") => ok(&c.wait(&who, passenger(id)?, timeout).await?),
                     Some(_) => Err(bad("until is settled or change")),
                 }
             }
-            (&Method::GET, ["v1", "jobs", id, "logs"]) => {
+            (&Method::GET, ["v1", "passengers", id, "logs"]) => {
                 let cursor = number("cursor")?.unwrap_or(0);
                 let max = number("max_bytes")?
                     .map_or(MAX_LOG_PAGE_BYTES, |n| u32::try_from(n).unwrap_or(u32::MAX));
-                ok(&c.logs(&who, job(id)?, cursor, max).await?)
+                ok(&c.logs(&who, passenger(id)?, cursor, max).await?)
             }
-            (&Method::POST, ["v1", "jobs", id, "cancel"]) => {
-                let (coordinator, id) = (c.clone(), job(id)?);
+            (&Method::POST, ["v1", "passengers", id, "cancel"]) => {
+                let (coordinator, id) = (c.clone(), passenger(id)?);
                 if query("force").as_deref() == Some("true") {
                     ok(&c.cancel_force(&who, id).await?)
                 } else {
                     ok(&blocking(move || coordinator.cancel(&who, id)).await?)
                 }
             }
-            (&Method::POST, ["v1", "jobs", id, "retry"]) => {
-                let id = job(id)?;
+            (&Method::POST, ["v1", "passengers", id, "retry"]) => {
+                let id = passenger(id)?;
                 let body: RetryRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.release_cancel(&who, id).await?;
                 let coordinator = c.clone();
@@ -539,9 +539,9 @@ impl Api {
                         .await?,
                 )
             }
-            (&Method::GET, ["v1", "jobs", id, "artifacts"]) => ok(&c.artifacts(&who, job(id)?)?),
-            (&Method::GET, ["v1", "jobs", id, "artifacts", artifact]) => {
-                let (_, path) = c.artifact(&who, job(id)?, artifact)?;
+            (&Method::GET, ["v1", "passengers", id, "parcels"]) => ok(&c.parcels(&who, passenger(id)?)?),
+            (&Method::GET, ["v1", "passengers", id, "parcels", parcel]) => {
+                let (_, path) = c.parcel(&who, passenger(id)?, parcel)?;
                 stream(&path).await
             }
             _ => Err(DepotError::new(
@@ -559,86 +559,86 @@ impl Api {
     ) -> Result<Reply, DepotError> {
         let method = request.method().clone();
         let segments: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
-        let [attempt, tail @ ..] = segments.as_slice() else {
+        let [trip, tail @ ..] = segments.as_slice() else {
             return Err(DepotError::new(ErrorCode::NotFound, "no such endpoint"));
         };
         let c = &self.coordinator;
-        let job = c.runner(attempt, authorization)?;
+        let passenger = c.runner(trip, authorization)?;
         match (&method, tail) {
-            (&Method::GET, ["manifest"]) => ok(&c.runner_manifest(&job)?),
-            (&Method::GET, ["snapshot", "manifest"]) => {
-                stream(&c.runner_snapshot(&job, "json")?).await
+            (&Method::GET, ["manifest"]) => ok(&c.runner_manifest(&passenger)?),
+            (&Method::GET, ["luggage", "manifest"]) => {
+                stream(&c.runner_luggage(&passenger, "json")?).await
             }
-            (&Method::GET, ["snapshot", "archive"]) => {
-                stream(&c.runner_snapshot(&job, "tar.zst")?).await
+            (&Method::GET, ["luggage", "archive"]) => {
+                stream(&c.runner_luggage(&passenger, "tar.zst")?).await
             }
-            (&Method::GET, ["snapshot", "extra", name, "manifest"]) => {
-                stream(&c.runner_extra_snapshot(&job, name, "json")?).await
+            (&Method::GET, ["luggage", "extra", name, "manifest"]) => {
+                stream(&c.runner_extra_luggage(&passenger, name, "json")?).await
             }
-            (&Method::GET, ["snapshot", "extra", name, "archive"]) => {
-                stream(&c.runner_extra_snapshot(&job, name, "tar.zst")?).await
+            (&Method::GET, ["luggage", "extra", name, "archive"]) => {
+                stream(&c.runner_extra_luggage(&passenger, name, "tar.zst")?).await
             }
             (&Method::POST, ["logs"]) => {
                 let chunks: Vec<LogChunk> =
                     read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
                 let coordinator = c.clone();
-                let ack = blocking(move || coordinator.runner_logs(&job, &chunks)).await?;
+                let ack = blocking(move || coordinator.runner_logs(&passenger, &chunks)).await?;
                 ok(&ack)
             }
             (&Method::POST, ["report"]) => {
                 let report: FinalReport =
                     read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
                 let coordinator = c.clone();
-                blocking(move || coordinator.runner_report(&job, &report)).await?;
+                blocking(move || coordinator.runner_report(&passenger, &report)).await?;
                 Ok(bytes(Bytes::new()))
             }
-            (&Method::PUT, ["artifacts", digest]) => {
-                self.artifact(&job, digest, request.into_body()).await?;
+            (&Method::PUT, ["parcels", digest]) => {
+                self.parcel(&passenger, digest, request.into_body()).await?;
                 Ok(bytes(Bytes::new()))
             }
             _ => Err(DepotError::new(ErrorCode::NotFound, "no such endpoint")),
         }
     }
 
-    async fn artifact(
+    async fn parcel(
         &self,
-        job: &JobStatus,
+        passenger: &PassengerStatus,
         digest: &str,
         mut body: Incoming,
     ) -> Result<(), DepotError> {
         if !is_digest(digest) {
             return Err(bad("the path must name a sha256 digest"));
         }
-        struct One<'a>(&'a Mutex<HashSet<AttemptId>>, AttemptId);
+        struct One<'a>(&'a Mutex<HashSet<TripId>>, TripId);
         impl Drop for One<'_> {
             fn drop(&mut self) {
                 let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
                 held.remove(&self.1);
             }
         }
-        let attempt = job.attempt.id;
+        let trip = passenger.trip.id;
         if !self
             .uploading
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(attempt)
+            .insert(trip)
         {
             return Err(DepotError::new(
                 ErrorCode::QuotaExceeded,
-                "this attempt is already uploading an artifact",
+                "this trip is already uploading a parcel",
             ));
         }
-        let _one = One(&self.uploading, attempt);
+        let _one = One(&self.uploading, trip);
         let _slot = self
             .uploads
             .acquire()
             .await
             .map_err(|e| bad(e.to_string()))?;
-        let room = self.coordinator.artifact_room(job)?;
+        let room = self.coordinator.parcel_room(passenger)?;
         let temp = TempFile(
             self.coordinator
                 .staging_dir()
-                .join(AttemptId::new().to_string()),
+                .join(TripId::new().to_string()),
         );
         let io = |e: std::io::Error| {
             DepotError::new(ErrorCode::Internal, format!("storing the upload: {e}"))
@@ -649,7 +649,7 @@ impl Api {
             .coordinator
             .config()
             .limits
-            .artifact_upload_timeout_seconds;
+            .parcel_upload_timeout_seconds;
         let receive = async {
             loop {
                 let frame = tokio::time::timeout(IDLE, body.frame())
@@ -666,7 +666,7 @@ impl Api {
                 if size > room {
                     return Err(DepotError::new(
                         ErrorCode::PayloadTooLarge,
-                        "over limits.max_artifacts_per_job",
+                        "over limits.max_parcels_per_passenger",
                     ));
                 }
                 hash.update(&data);
@@ -677,20 +677,20 @@ impl Api {
         tokio::time::timeout(Duration::from_secs(seconds), receive)
             .await
             .map_err(|_| {
-                bad("the upload took longer than limits.artifact_upload_timeout_seconds")
+                bad("the upload took longer than limits.parcel_upload_timeout_seconds")
             })??;
         let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if got != digest {
             return Err(bad("the bytes do not have that digest"));
         }
         file.sync_all().await.map_err(io)?;
-        self.coordinator.runner_artifact(job, digest, &temp.0, size)
+        self.coordinator.runner_parcel(passenger, digest, &temp.0, size)
     }
 
     async fn events(
         &self,
         who: Principal,
-        jobs: Vec<JobId>,
+        passengers: Vec<TicketId>,
         since: u64,
     ) -> Result<Reply, DepotError> {
         let coordinator = self.coordinator.clone();
@@ -700,16 +700,16 @@ impl Api {
                 cursor: since,
                 ended: false
             };
-            jobs.len()
+            passengers.len()
         ];
-        let first = coordinator.events(&who, &jobs, &mut seen, 0).await?;
+        let first = coordinator.events(&who, &passengers, &mut seen, 0).await?;
         let started = tokio::time::Instant::now();
         let stream = futures_util::stream::unfold(
             (Some(first), seen, false),
             move |(batch, mut seen, over)| {
                 let coordinator = coordinator.clone();
                 let who = who.clone();
-                let jobs = jobs.clone();
+                let passengers = passengers.clone();
                 async move {
                     if over {
                         return None;
@@ -718,7 +718,7 @@ impl Api {
                         Some((events, finished)) => (events, finished, None),
                         None if started.elapsed() >= EVENTS_MAX => return None,
                         None => match coordinator
-                            .events(&who, &jobs, &mut seen, MAX_WAIT_MS)
+                            .events(&who, &passengers, &mut seen, MAX_WAIT_MS)
                             .await
                         {
                             Ok((events, finished)) => (events, finished, None),
@@ -728,9 +728,9 @@ impl Api {
                     let mut text = String::new();
                     for event in &events {
                         let name = match event {
-                            JobEvent::State { .. } => "state",
-                            JobEvent::Log { .. } => "log",
-                            JobEvent::End { .. } => "end",
+                            PassengerEvent::State { .. } => "state",
+                            PassengerEvent::Log { .. } => "log",
+                            PassengerEvent::End { .. } => "end",
                         };
                         let data = serde_json::to_string(event).unwrap_or_default();
                         text.push_str(&format!("event: {name}\ndata: {data}\n\n"));
@@ -763,7 +763,7 @@ impl Api {
     async fn upload(&self, digest: &str, mut body: Incoming) -> Result<Reply, DepotError> {
         if !is_digest(digest) {
             return Err(DepotError::new(
-                ErrorCode::SnapshotInvalid,
+                ErrorCode::LuggageInvalid,
                 "the path must name a sha256 digest",
             ));
         }
@@ -776,11 +776,11 @@ impl Api {
                 ),
             )
         })?;
-        let limit = parse_bytes(&self.coordinator.config().limits.max_snapshot)?;
+        let limit = parse_bytes(&self.coordinator.config().limits.max_luggage)?;
         let temp = TempFile(
             self.coordinator
                 .staging_dir()
-                .join(AttemptId::new().to_string()),
+                .join(TripId::new().to_string()),
         );
         let io = |e: std::io::Error| {
             DepotError::new(ErrorCode::Internal, format!("storing the upload: {e}"))
@@ -816,7 +816,7 @@ impl Api {
                     continue;
                 };
                 manifest = Some(serde_json::from_slice(json).map_err(|e| {
-                    DepotError::new(ErrorCode::SnapshotInvalid, format!("manifest: {e}"))
+                    DepotError::new(ErrorCode::LuggageInvalid, format!("manifest: {e}"))
                 })?);
                 data = Bytes::from(head.split_off(8 + length));
             }
@@ -825,7 +825,7 @@ impl Api {
                 return Err(DepotError::new(
                     ErrorCode::PayloadTooLarge,
                     format!(
-                        "the snapshot ({} bytes in {} files) is over limits.max_snapshot ({limit} bytes)",
+                        "the luggage ({} bytes in {} files) is over limits.max_luggage ({limit} bytes)",
                         manifest.as_ref().map_or(0, LuggageManifest::total_bytes),
                         manifest.as_ref().map_or(0, LuggageManifest::file_count),
                     ),
@@ -835,7 +835,7 @@ impl Api {
         }
         let manifest = manifest.ok_or_else(|| {
             DepotError::new(
-                ErrorCode::SnapshotInvalid,
+                ErrorCode::LuggageInvalid,
                 "the upload ended inside the manifest",
             )
         })?;

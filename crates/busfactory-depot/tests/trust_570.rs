@@ -2,15 +2,15 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use busfactory_depot::bootstrap::{apply, Step};
-use busfactory_depot::trust::{plan, Node, Trust};
+use busfactory_depot::trust::{plan, Bus, Trust};
 use busfactory_depot_core::probe::{Daemon, HostShell, HostSpec, Runtime};
 
 const REGISTRY: &str = "higara:5000";
 const DIGEST: &str = "higara:5000/depot-rust@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const CA: &str = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n";
 
-fn node(daemon: Daemon, runtime: Runtime) -> Node {
-    Node {
+fn bus(daemon: Daemon, runtime: Runtime) -> Bus {
+    Bus {
         host: HostSpec { name: "mars".into(), ssh: Some("rom@mars".into()), address: None },
         daemon,
         runtime,
@@ -22,7 +22,7 @@ fn trust() -> Trust {
 }
 
 fn steps(daemon: Daemon, runtime: Runtime) -> Vec<Step> {
-    plan(&trust(), &node(daemon, runtime)).unwrap()
+    plan(&trust(), &bus(daemon, runtime)).unwrap()
 }
 
 fn by_name<'a>(steps: &'a [Step], name: &str) -> &'a Step {
@@ -89,10 +89,10 @@ fn a_tag_or_a_foreign_registry_cannot_be_the_verification() {
         "higara:5000/depot-rust@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef; rm -rf x",
     ] {
         let t = Trust { verify_ref: bad.into(), ..trust() };
-        assert!(plan(&t, &node(Daemon::Rootful, Runtime::Native)).is_err(), "{bad}");
+        assert!(plan(&t, &bus(Daemon::Rootful, Runtime::Native)).is_err(), "{bad}");
     }
     let t = Trust { registry: "higara:5000; x".into(), ..trust() };
-    assert!(plan(&t, &node(Daemon::Rootful, Runtime::Native)).is_err());
+    assert!(plan(&t, &bus(Daemon::Rootful, Runtime::Native)).is_err());
 }
 
 #[test]
@@ -130,11 +130,11 @@ impl HostShell for Daemons {
 async fn a_socket_that_belongs_to_the_other_daemon_stops_before_any_file_is_written() {
     let s = steps(Daemon::Rootful, Runtime::Native);
     let shell = Daemons { answer: "rootless\n", runs: Mutex::default() };
-    let failure = apply(&shell, &node(Daemon::Rootful, Runtime::Native).host, &s).await.unwrap_err();
+    let failure = apply(&shell, &bus(Daemon::Rootful, Runtime::Native).host, &s).await.unwrap_err();
     assert_eq!(failure.step, "daemon");
     assert_eq!(shell.runs.lock().unwrap().len(), 1);
 
     let right = Daemons { answer: "", runs: Mutex::default() };
-    let done = apply(&right, &node(Daemon::Rootful, Runtime::Native).host, &s).await.unwrap();
+    let done = apply(&right, &bus(Daemon::Rootful, Runtime::Native).host, &s).await.unwrap();
     assert_eq!(done, ["daemon", "ca.crt", "pull"]);
 }

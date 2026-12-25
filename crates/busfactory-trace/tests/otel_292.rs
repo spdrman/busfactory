@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 fn attempt() -> AttemptRef {
     AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -38,33 +38,33 @@ fn trace(with_usage: bool, finish_tool: bool) -> Vec<TraceEvent> {
         v.push(e);
     };
     add(AttemptStarted, &|_| {});
-    add(AgentStarted, &|e| {
-        e.agent_id = Some("lead".into());
+    add(DriverStarted, &|e| {
+        e.driver_id = Some("lead".into());
         e.data = json!({ "role": "lead" });
     });
     add(TaskDelegated, &|e| {
-        e.agent_id = Some("lead".into());
+        e.driver_id = Some("lead".into());
         e.native.tool_use_id = Some("toolu_A".into());
         e.data = json!({ "subagent_type": "reader" });
     });
-    add(AgentStarted, &|e| {
-        e.agent_id = Some("child".into());
-        e.parent_agent_id = Some("lead".into());
+    add(DriverStarted, &|e| {
+        e.driver_id = Some("child".into());
+        e.parent_driver_id = Some("lead".into());
         e.parent_tool_use_id = Some("toolu_A".into());
     });
     add(ToolStarted, &|e| {
-        e.agent_id = Some("child".into());
+        e.driver_id = Some("child".into());
         e.native.tool_use_id = Some("toolu_R".into());
         e.data = json!({ "tool": "Read /home/me/sk-secret-123" });
     });
     if finish_tool {
         add(ToolCompleted, &|e| {
-            e.agent_id = Some("child".into());
+            e.driver_id = Some("child".into());
             e.native.tool_use_id = Some("toolu_R".into());
         });
     }
-    add(AgentStopped, &|e| {
-        e.agent_id = Some("child".into());
+    add(DriverStopped, &|e| {
+        e.driver_id = Some("child".into());
         e.data = json!({ "status": "completed" });
     });
     if with_usage {
@@ -112,20 +112,20 @@ fn attr<'a>(s: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 #[test]
-fn hierarchy_follows_run_attempt_agent_delegation_tool() {
+fn hierarchy_follows_run_attempt_driver_delegation_tool() {
     let (body, c) = to_otlp(&trace(true, true), &Revisions::default(), &Redactor::new());
     let s = spans(&body);
-    let run = find(&s, "busfactory.workflow.run", None);
+    let run = find(&s, "busfactory.route.run", None);
     let att = find(&s, "busfactory.attempt", None);
     let lead = find(
         &s,
-        "busfactory.agent",
-        Some(("busfactory.agent.id", "lead")),
+        "busfactory.driver",
+        Some(("busfactory.driver.id", "lead")),
     );
     let child = find(
         &s,
-        "busfactory.agent",
-        Some(("busfactory.agent.id", "child")),
+        "busfactory.driver",
+        Some(("busfactory.driver.id", "child")),
     );
     let deleg = find(&s, "busfactory.delegation", None);
     let tool = find(&s, "busfactory.tool", None);
@@ -194,12 +194,12 @@ fn secrets_are_redacted_before_export_and_names_stay_low_cardinality() {
 fn revisions_ride_on_the_resource_without_prompt_text() {
     let rev = Revisions {
         prompt: Some("prompt@3".into()),
-        workflow: Some("wf@9".into()),
+        route: Some("wf@9".into()),
     };
     let (body, _) = to_otlp(&trace(true, true), &rev, &Redactor::new());
     let res = &body["resourceSpans"][0]["resource"];
     assert!(attr(res, "busfactory.prompt_revision").is_some_and(|v| v["stringValue"] == "prompt@3"));
-    assert!(attr(res, "busfactory.workflow_revision").is_some_and(|v| v["stringValue"] == "wf@9"));
+    assert!(attr(res, "busfactory.route_revision").is_some_and(|v| v["stringValue"] == "wf@9"));
     assert!(attr(res, "service.name").is_some());
 }
 
@@ -211,7 +211,7 @@ fn a_thin_trace_reports_what_is_missing() {
         &Redactor::new(),
     );
     assert_eq!(c.attempts_without_usage, 1);
-    // The tool never completed, and the fixture never stops the lead agent either.
+    // The tool never completed, and the fixture never stops the lead driver either.
     assert_eq!(c.unfinished, 2);
     let s = spans(&body);
     let tool = find(&s, "busfactory.tool", None);
@@ -240,7 +240,7 @@ fn ev(n: u64, kind: EventKind, f: &dyn Fn(&mut TraceEvent)) -> TraceEvent {
 fn a_repeated_delegation_is_one_span_and_the_child_still_parents_under_it() {
     let mut t = trace(true, true);
     t.push(ev(50, EventKind::TaskDelegated, &|e| {
-        e.agent_id = Some("lead".into());
+        e.driver_id = Some("lead".into());
         e.native.tool_use_id = Some("toolu_A".into());
     }));
     let (body, c) = to_otlp(&t, &Revisions::default(), &Redactor::new());
@@ -256,27 +256,27 @@ fn a_repeated_delegation_is_one_span_and_the_child_still_parents_under_it() {
     );
     let child = find(
         &s,
-        "busfactory.agent",
-        Some(("busfactory.agent.id", "child")),
+        "busfactory.driver",
+        Some(("busfactory.driver.id", "child")),
     );
     assert_eq!(child["parentSpanId"], deleg[0]["spanId"]);
     assert_eq!(c.unresolved_parents, 0);
 }
 
 #[test]
-fn an_agent_naming_itself_as_parent_hangs_under_the_attempt_and_is_counted() {
+fn a_driver_naming_itself_as_parent_hangs_under_the_attempt_and_is_counted() {
     let mut t = trace(true, true);
-    t.push(ev(50, EventKind::AgentStarted, &|e| {
-        e.agent_id = Some("solo".into());
-        e.parent_agent_id = Some("solo".into());
+    t.push(ev(50, EventKind::DriverStarted, &|e| {
+        e.driver_id = Some("solo".into());
+        e.parent_driver_id = Some("solo".into());
     }));
     let (body, c) = to_otlp(&t, &Revisions::default(), &Redactor::new());
     let s = spans(&body);
     let att = find(&s, "busfactory.attempt", None);
     let solo = find(
         &s,
-        "busfactory.agent",
-        Some(("busfactory.agent.id", "solo")),
+        "busfactory.driver",
+        Some(("busfactory.driver.id", "solo")),
     );
     assert_eq!(solo["parentSpanId"], att["spanId"]);
     assert_ne!(solo["parentSpanId"], solo["spanId"]);
@@ -284,22 +284,22 @@ fn an_agent_naming_itself_as_parent_hangs_under_the_attempt_and_is_counted() {
 }
 
 #[test]
-fn a_repeated_agent_started_does_not_repeat_the_parent_attributes() {
+fn a_repeated_driver_started_does_not_repeat_the_parent_attributes() {
     let mut t = trace(true, true);
-    t.push(ev(50, EventKind::AgentStarted, &|e| {
-        e.agent_id = Some("child".into());
-        e.parent_agent_id = Some("lead".into());
+    t.push(ev(50, EventKind::DriverStarted, &|e| {
+        e.driver_id = Some("child".into());
+        e.parent_driver_id = Some("lead".into());
         e.parent_tool_use_id = Some("toolu_A".into());
     }));
     let (body, _) = to_otlp(&t, &Revisions::default(), &Redactor::new());
     let s = spans(&body);
     let child = find(
         &s,
-        "busfactory.agent",
-        Some(("busfactory.agent.id", "child")),
+        "busfactory.driver",
+        Some(("busfactory.driver.id", "child")),
     );
     for key in [
-        "busfactory.parent_agent_id",
+        "busfactory.parent_driver_id",
         "busfactory.parent_tool_use_id",
     ] {
         let n = child["attributes"]

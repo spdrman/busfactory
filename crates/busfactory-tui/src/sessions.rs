@@ -1,6 +1,6 @@
 //! The file side of `/sessions` and `/tap` (#355), the way `runs` is for `/runs`. The reducer
 //! cannot read files or start `claude agents --json`, so a `Command::Sessions` reaches the
-//! terminal loop, which calls `apply` and steps what comes back: the text (`Msg::RunsLoaded`,
+//! terminal loop, which calls `apply` and steps what comes back: the text (`Msg::RecordedRunsLoaded`,
 //! the same screen `/runs` uses) and the screen to open. The text is `busfactory_tap::show`'s, the
 //! same `busfactory sessions` prints, cleaned of anything a terminal would act on. Read-only: nothing
 //! here sends to a session.
@@ -50,7 +50,7 @@ pub fn apply(
     };
     match shown {
         Ok((title, text)) => vec![
-            Msg::RunsLoaded { title, text },
+            Msg::RecordedRunsLoaded { title, text },
             Msg::Command(Command::OpenScreen(Screen::Runs)),
         ],
         Err(why) => vec![Msg::IoError {

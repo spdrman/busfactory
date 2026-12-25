@@ -15,7 +15,7 @@ use common::mcp_client::{mcp_command, McpClient, Protocol};
 use serde_json::{json, Value};
 
 fn examples(home: &Path) -> bool {
-    std::fs::read_dir(home.join("proj/.busfactory/workflows"))
+    std::fs::read_dir(home.join("proj/.busfactory/routes"))
         .map(|d| {
             d.flatten()
                 .any(|e| e.path().extension().is_some_and(|x| x == "toml"))
@@ -71,13 +71,13 @@ fn j473_an_unknown_capability_is_a_usage_error_and_help_lists_the_new_ones() {
     let help =
         String::from_utf8(common::busfactory(home.path(), &["mcp", "--help"]).stdout).unwrap();
     for cap in [
-        "workflow-pack",
-        "workflow-install",
-        "agent-new",
+        "route-pack",
+        "route-install",
+        "driver-new",
         "config-init",
         "project-init",
-        "handoff-create",
-        "ledger-update",
+        "transfer-create",
+        "logbook-update",
         "memory-add",
         "memory-index",
         "skill-import",

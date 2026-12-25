@@ -1,4 +1,4 @@
-//! A coordinator with runners over a fake pool, serving on loopback, and the calls a runner makes.
+//! A coordinator with runners over a fake fleet, serving on loopback, and the calls a runner makes.
 #![allow(dead_code)]
 
 use std::path::Path;
@@ -8,16 +8,16 @@ use busfactory_depot::auth::{Principal, Tokens};
 use busfactory_depot::client::HttpClient;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
-use busfactory_depot_core::api::ArtifactInfo;
+use busfactory_depot_core::api::ParcelInfo;
 use busfactory_depot_core::backend::{ServiceSpec, service_name};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::report::{
-    ATTEMPT_ENV, FinalReport, LogChunk, LogStream, RUNNER_API, Termination,
+    TRIP_ENV, FinalReport, LogChunk, LogStream, RUNNER_API, Termination,
 };
 use busfactory_depot_core::{
-    ArtifactPattern, JobId, JobRequest, JobState, JobStatus, ResourceRequest,
+    ParcelPattern, TicketId, PassengerRequest, PassengerState, PassengerStatus, ResourceRequest,
 };
 use reqwest::{Method, StatusCode};
 use sha2::{Digest, Sha256};
@@ -34,9 +34,9 @@ pub struct Rig {
     pub stop: Arc<tokio::sync::Notify>,
 }
 
-/// One attempt as its runner knows it.
-pub struct Attempt {
-    pub job: JobId,
+/// One trip as its runner knows it.
+pub struct Trip {
+    pub passenger: TicketId,
     pub name: String,
     pub spec: ServiceSpec,
     pub base: String,
@@ -54,7 +54,7 @@ pub async fn rig_with(change: impl FnOnce(&mut DepotConfig, &Path)) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(100 * 86_400_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 8_000_000_000,
@@ -65,7 +65,7 @@ pub async fn rig_with(change: impl FnOnce(&mut DepotConfig, &Path)) -> Rig {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
-    config.server.worker_url = Some(url.clone());
+    config.server.bus_url = Some(url.clone());
     config.images.insert(
         "rust".into(),
         Image {
@@ -100,8 +100,8 @@ pub async fn rig() -> Rig {
     rig_with(|_, _| {}).await
 }
 
-pub fn request(key: &str, artifacts: &[(&str, bool)]) -> JobRequest {
-    let mut request: JobRequest = serde_json::from_value(serde_json::json!({
+pub fn request(key: &str, parcels: &[(&str, bool)]) -> PassengerRequest {
+    let mut request: PassengerRequest = serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
         "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
@@ -110,9 +110,9 @@ pub fn request(key: &str, artifacts: &[(&str, bool)]) -> JobRequest {
         "env": {"RUST_BACKTRACE": "1"},
     }))
     .unwrap();
-    request.artifacts = artifacts
+    request.parcels = parcels
         .iter()
-        .map(|&(glob, required)| ArtifactPattern {
+        .map(|&(glob, required)| ParcelPattern {
             glob: glob.into(),
             required,
         })
@@ -127,8 +127,8 @@ pub fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub fn info(id: &str, name: &str, bytes: &[u8]) -> ArtifactInfo {
-    ArtifactInfo {
+pub fn info(id: &str, name: &str, bytes: &[u8]) -> ParcelInfo {
+    ParcelInfo {
         id: id.into(),
         name: name.into(),
         size: bytes.len() as u64,
@@ -151,34 +151,34 @@ impl Rig {
         self.coordinator.cache_upkeep().await.unwrap();
     }
 
-    pub fn status(&self, job: JobId) -> JobStatus {
-        self.coordinator.status(&operator(), job).unwrap()
+    pub fn status(&self, passenger: TicketId) -> PassengerStatus {
+        self.coordinator.status(&operator(), passenger).unwrap()
     }
 
-    pub fn state(&self, job: JobId) -> JobState {
-        self.status(job).state
+    pub fn state(&self, passenger: TicketId) -> PassengerState {
+        self.status(passenger).state
     }
 
     /// Submits and reconciles until the task is running.
-    pub async fn start(&self, request: JobRequest) -> Attempt {
-        let job = self
+    pub async fn start(&self, request: PassengerRequest) -> Trip {
+        let passenger = self
             .coordinator
             .submit(&operator(), &request)
             .unwrap()
-            .job_id;
+            .ticket_id;
         self.tick().await;
         self.tick().await;
-        self.attempt(job)
+        self.trip(passenger)
     }
 
-    pub fn attempt(&self, job: JobId) -> Attempt {
-        let status = self.status(job);
-        let name = service_name("local", job, status.attempt.number);
+    pub fn trip(&self, passenger: TicketId) -> Trip {
+        let status = self.status(passenger);
+        let name = service_name("local", passenger, status.trip.number);
         let spec = self.backend.spec(&name).expect("a service");
-        let id = spec.env[ATTEMPT_ENV].clone();
+        let id = spec.env[TRIP_ENV].clone();
         let token = spec.secrets[0].data.clone().unwrap();
-        Attempt {
-            job,
+        Trip {
+            passenger,
             name,
             base: format!("{}{RUNNER_API}/{id}", self.url),
             token,
@@ -203,18 +203,18 @@ impl Rig {
             .status()
     }
 
-    pub async fn logs(&self, a: &Attempt, chunks: &[LogChunk]) -> StatusCode {
+    pub async fn logs(&self, a: &Trip, chunks: &[LogChunk]) -> StatusCode {
         let body = serde_json::to_vec(chunks).unwrap();
         self.send(Method::POST, format!("{}/logs", a.base), &a.token, body)
             .await
     }
 
-    pub async fn upload(&self, a: &Attempt, path_digest: &str, bytes: &[u8]) -> StatusCode {
-        let url = format!("{}/artifacts/{path_digest}", a.base);
+    pub async fn upload(&self, a: &Trip, path_digest: &str, bytes: &[u8]) -> StatusCode {
+        let url = format!("{}/parcels/{path_digest}", a.base);
         self.send(Method::PUT, url, &a.token, bytes.to_vec()).await
     }
 
-    pub async fn report(&self, a: &Attempt, report: &FinalReport) -> StatusCode {
+    pub async fn report(&self, a: &Trip, report: &FinalReport) -> StatusCode {
         let body = serde_json::to_vec(report).unwrap();
         self.send(Method::POST, format!("{}/report", a.base), &a.token, body)
             .await
@@ -235,20 +235,20 @@ impl Rig {
     }
 
     /// The task ends as the engine sees it, then two passes.
-    pub async fn finish(&self, a: &Attempt, exit_code: i32) {
+    pub async fn finish(&self, a: &Trip, exit_code: i32) {
         self.backend.finish(&a.name, exit_code);
         self.tick().await;
         self.tick().await;
     }
 }
 
-impl Attempt {
+impl Trip {
     /// A report of a command that exited with `code`.
     pub fn exited(&self, rig: &Rig, code: i32) -> FinalReport {
-        let status = rig.status(self.job);
+        let status = rig.status(self.passenger);
         FinalReport {
-            job_id: self.job,
-            attempt_id: status.attempt.id,
+            ticket_id: self.passenger,
+            trip_id: status.trip.id,
             termination: Termination::Exited,
             command_exit_code: Some(code),
             signal: None,
@@ -256,8 +256,8 @@ impl Attempt {
             finished_at_ms: 2,
             last_log_seq: 0,
             logs_truncated: false,
-            artifacts: Vec::new(),
-            missing_artifacts: Vec::new(),
+            parcels: Vec::new(),
+            missing_parcels: Vec::new(),
             oom_killed: false,
             peak_memory_bytes: None,
             peak_anon_bytes: None,

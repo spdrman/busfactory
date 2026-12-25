@@ -85,8 +85,8 @@ async fn a_hook_and_a_bash_call_both_start_from_the_scrubbed_environment() {
     let input = HookInput {
         event: HookEvent::PreToolUse,
         matcher: Some("bash"),
-        run: Some(RunId::new()),
-        agent: "lead",
+        shift: Some(ShiftId::new()),
+        driver: "lead",
         role: Role::Lead,
         cwd: dir.path(),
         transcript_path: None,
@@ -109,7 +109,7 @@ async fn a_hook_and_a_bash_call_both_start_from_the_scrubbed_environment() {
         "01SESSION".into(),
     );
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: dir.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -125,7 +125,7 @@ async fn without_pass_env_the_listed_name_is_scrubbed_too() {
     let dir = xdg_temp();
     let bash = Bash::new(20, vec![], host(), dir.path().to_path_buf(), "s".into());
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: dir.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),

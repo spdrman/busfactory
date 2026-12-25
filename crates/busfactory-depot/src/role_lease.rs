@@ -79,7 +79,7 @@ pub fn grant(
         .optional()
         .map_err(internal)?
         .flatten()
-        .filter(|_| change.role == Role::Worker);
+        .filter(|_| change.role == Role::Bus);
     db.execute("DELETE FROM role_lease WHERE hostname = ?1", [hostname])
         .map_err(internal)?;
     db.execute(
@@ -136,7 +136,7 @@ pub fn label_set(db: &Connection, hostname: &str) -> Result<(), DepotError> {
     .map_err(internal)
 }
 
-pub fn node_changed_by_hand(db: &Connection, hostname: &str) -> Result<(), DepotError> {
+pub fn bus_changed_by_hand(db: &Connection, hostname: &str) -> Result<(), DepotError> {
     db.execute(
         "DELETE FROM role_lease WHERE hostname = ?1 AND ended = 1",
         [hostname],
@@ -183,7 +183,7 @@ pub fn lapse(db: &Connection, now_ms: u64) -> Result<Vec<(String, Option<Role>)>
         match end(db, now_ms, &hostname) {
             Ok(role) => ended.push((hostname, role)),
             Err(e) => {
-                tracing::warn!(error = %e, node = %hostname, "could not end a role lease, trying again on the next pass");
+                tracing::warn!(error = %e, bus = %hostname, "could not end a role lease, trying again on the next pass");
             }
         }
     }

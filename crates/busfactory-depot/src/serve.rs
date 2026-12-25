@@ -20,19 +20,19 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
         .enable_all()
         .build()
         .map_err(failed)?;
-    let pool_locks = std::env::var_os("XDG_RUNTIME_DIR")
+    let fleet_locks = std::env::var_os("XDG_RUNTIME_DIR")
         .or_else(|| std::env::var_os("HOME"))
         .map(|dir| PathBuf::from(dir).join(".depot-locks"));
     runtime.block_on(async move {
         let listen = config.server.listen.clone();
-        let backend = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
+        let backend = SwarmBackend::new(None, &config.fleet.name, &config.fleet.node_label)
             .with_reserve(config.server_reserve()?.unwrap_or_default())
-            .with_manager_takes_jobs(config.pool.manager_takes_jobs)
-            .with_node_roles(config.node_roles())
-            .with_node_engines(config.pool.node_engines.clone());
+            .with_manager_takes_passengers(config.fleet.manager_takes_passengers)
+            .with_bus_roles(config.bus_roles())
+            .with_bus_engines(config.fleet.bus_engines.clone());
         let coordinator = Coordinator::open(
             config,
-            pool_locks.as_deref(),
+            fleet_locks.as_deref(),
             Arc::new(backend),
             Arc::new(SystemClock),
         )?;

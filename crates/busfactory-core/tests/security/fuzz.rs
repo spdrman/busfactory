@@ -1,6 +1,6 @@
 //! 10 section 1 (Fuzz): the four targets' checks run against every committed corpus file and
 //! every crash fixture, on every push. A crash a nightly run finds is saved under
-//! `fixtures/fuzz/<target>/` and the next run of this test reproduces it.
+//! `fixtures/fuzz/<target>/` and the next shift of this test reproduces it.
 
 use std::path::{Path, PathBuf};
 
@@ -48,17 +48,17 @@ fn replay(target: &str, check: fn(&[u8])) -> usize {
 }
 
 #[test]
-fn agent_def_corpus_and_crashes_hold() {
+fn driver_def_corpus_and_crashes_hold() {
     assert!(
-        replay("agent_def", checks::agent_def) > 0,
-        "no corpus for agent_def"
+        replay("driver_def", checks::driver_def) > 0,
+        "no corpus for driver_def"
     );
 }
 
 #[test]
-fn handoff_corpus_and_crashes_hold() {
+fn transfer_corpus_and_crashes_hold() {
     assert!(
-        replay("handoff", checks::handoff) > 0,
+        replay("transfer", checks::transfer) > 0,
         "no corpus for handoff"
     );
 }
@@ -83,13 +83,13 @@ fn tool_pattern_corpus_and_crashes_hold() {
 /// shows up here even before a fuzz run.
 #[test]
 fn the_repository_fixtures_pass_the_checks() {
-    for f in files(&root().join("fixtures/agents/valid"))
+    for f in files(&root().join("fixtures/drivers/valid"))
         .into_iter()
-        .chain(files(&root().join("fixtures/agents/invalid")))
+        .chain(files(&root().join("fixtures/drivers/invalid")))
     {
-        checks::agent_def(&std::fs::read(f).unwrap());
+        checks::driver_def(&std::fs::read(f).unwrap());
     }
-    for f in files(&root().join("fixtures/handoffs")) {
-        checks::handoff(&std::fs::read(f).unwrap());
+    for f in files(&root().join("fixtures/transfers")) {
+        checks::transfer(&std::fs::read(f).unwrap());
     }
 }

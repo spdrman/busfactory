@@ -3,8 +3,8 @@
 The desktop app is an unsigned preview for macOS and Linux. Nothing is signed or notarised and there
 is no updater, so you check what you downloaded yourself, and you upgrade by installing the next one.
 It follows the runs busfactory recorded on your machine (it opens on a labelled replay of a recorded
-Claude Code run), lists your installed extensions and workflows, can start, resume, approve and
-cancel runs, edits and saves workflow files, and reveals or opens the files a run produced. It asks
+Claude Code run), lists your installed extensions and routes, can start, resume, approve and
+cancel runs, edits and saves route files, and reveals or opens the files a run produced. It asks
 for no login.
 
 **Install the `busfactory` command too.** The packages don't contain it. The app starts runs with the

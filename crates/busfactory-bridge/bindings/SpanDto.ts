@@ -4,7 +4,7 @@ import type { SpanKind } from "./SpanKind";
 /**
  * One bar of the waterfall. Times are milliseconds on busfactory's clock after the run's first event.
  */
-export type SpanDto = { kind: SpanKind, attempt_id: string, agent_id: string | null, tool_use_id: string | null, 
+export type SpanDto = { kind: SpanKind, attempt_id: string, driver_id: string | null, tool_use_id: string | null, 
 /**
  * The first event behind this bar.
  */

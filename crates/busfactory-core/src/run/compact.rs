@@ -1,4 +1,4 @@
-//! Compaction (01 section 5.5, Q9): the run's own model summarises its conversation, and the
+//! Compaction (01 section 5.5, Q9): the shift's own model summarises its conversation, and the
 //! summary stands in for everything before it.
 //!
 //! The conversation is sent as one block of text rather than as the original messages. That way
@@ -19,8 +19,8 @@ use std::time::SystemTime;
 
 use super::loop_::{Compactor, STREAM_CAPACITY};
 use super::{ContentBlock, Conversation, Message, MessageRole, ModelId, Usage};
-use crate::continuity::handoff::{self, Front, Handoff};
-use crate::continuity::{ledger, Layout};
+use crate::continuity::transfer::{self, Front, Transfer};
+use crate::continuity::{logbook, Layout};
 use crate::credentials::CredentialSource;
 use crate::persist::time::date;
 use crate::redact::Redactor;
@@ -34,19 +34,19 @@ const INSTRUCTION: &str = "Summarise the conversation below so that the work can
 Keep the user's goal and instructions, the decisions made, the files looked at or changed, what was found, \
 the errors met, and what is still to do. Write plain text, no preamble.";
 
-/// Summarises with `model` on `provider`, the same ones the run talks to.
+/// Summarises with `model` on `provider`, the same ones the shift talks to.
 pub struct ModelCompactor {
     pub provider: Arc<dyn Provider>,
     pub creds: Arc<dyn CredentialSource>,
     pub model: ModelId,
-    /// The lead's compactor writes an auto-handoff before it summarises (01 section 5.5); a
-    /// worker's has none.
-    pub handoff: Option<AutoHandoff>,
+    /// The lead's compactor writes an auto-transfer before it summarises (01 section 5.5); a
+    /// driver's has none.
+    pub transfer: Option<AutoTransfer>,
 }
 
-/// Where an auto-handoff goes, and the redactor its text passes through, since it quotes the
+/// Where an auto-transfer goes, and the redactor its text passes through, since it quotes the
 /// conversation.
-pub struct AutoHandoff {
+pub struct AutoTransfer {
     pub layout: Layout,
     pub redactor: Redactor,
 }
@@ -214,15 +214,15 @@ impl Compactor for ModelCompactor {
         Ok(())
     }
 
-    /// The ledger's goal and first open item, or the conversation's first and last words when
-    /// there is no ledger, as `auto-handoff-<ts>.yaml` (01 section 8.2). Nothing is asked of the
+    /// The logbook's goal and first open item, or the conversation's first and last words when
+    /// there is no logbook, as `auto-transfer-<ts>.yaml` (01 section 8.2). Nothing is asked of the
     /// model: this runs right before a compaction, when the context is already full.
-    async fn handoff(&self, conv: &Conversation) -> Result<Option<PathBuf>, String> {
-        let Some(auto) = &self.handoff else {
+    async fn transfer(&self, conv: &Conversation) -> Result<Option<PathBuf>, String> {
+        let Some(auto) = &self.transfer else {
             return Ok(None);
         };
-        let ledger = ledger::read(&auto.layout).map_err(|e| e.to_string())?;
-        let mut body = serde_json::Value::Object(handoff::summarise(ledger.as_ref(), Some(conv)));
+        let logbook = logbook::read(&auto.layout).map_err(|e| e.to_string())?;
+        let mut body = serde_json::Value::Object(transfer::summarise(logbook.as_ref(), Some(conv)));
         auto.redactor.redact_json(&mut body);
         let now = SystemTime::now();
         let front = Front {
@@ -231,8 +231,8 @@ impl Compactor for ModelCompactor {
             status: "partial",
             outcome: None,
         };
-        let h = Handoff::build(&front, body.as_object().ok_or("no handoff body")?)?;
-        handoff::write(&auto.layout, &h, true, now)
+        let h = Transfer::build(&front, body.as_object().ok_or("no transfer body")?)?;
+        transfer::write(&auto.layout, &h, true, now)
             .map(Some)
             .map_err(|e| e.to_string())
     }

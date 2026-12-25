@@ -26,9 +26,9 @@ impl Standing {
 
     fn audit_kind(self) -> &'static str {
         match self {
-            Self::In => "node_add",
-            Self::Out => "node_remove",
-            Self::Maintenance => "node_maintain",
+            Self::In => "bus_add",
+            Self::Out => "bus_remove",
+            Self::Maintenance => "bus_maintain",
         }
     }
 }
@@ -44,7 +44,7 @@ pub struct Member {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct NodeChange {
+pub struct BusChange {
     pub standing: Standing,
     pub why: String,
 }
@@ -73,7 +73,7 @@ pub fn all(db: &Connection) -> Result<Vec<Member>, DepotError> {
                 at_ms: u64::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
                 role: match r.get::<_, Option<String>>(5)?.as_deref() {
                     Some("control") => Some(Role::Control),
-                    Some("worker") => Some(Role::Worker),
+                    Some("bus") => Some(Role::Bus),
                     _ => None,
                 },
             })
@@ -101,7 +101,7 @@ pub fn seed(db: &Connection, now_ms: u64, expected: &[String], removed: &[String
         return Ok(false);
     }
     for name in expected {
-        upsert(db, now_ms, name, Standing::In, "seeded from pool.expected_workers", "coordinator")?;
+        upsert(db, now_ms, name, Standing::In, "seeded from fleet.expected_buses", "coordinator")?;
     }
     for name in removed {
         upsert(db, now_ms, name, Standing::Out, "taken out before the roster existed", "coordinator")?;
@@ -131,7 +131,7 @@ pub fn set(
 pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChange, actor: &str) -> Result<(), DepotError> {
     let role = match change.role {
         Role::Control => "control",
-        Role::Worker => "worker",
+        Role::Bus => "bus",
     };
     let own = if db.is_autocommit() {
         Some(db.unchecked_transaction().map_err(internal)?)
@@ -147,9 +147,9 @@ pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChang
         params![hostname, change.why, actor, int(now_ms), role],
     )
     .map_err(internal)?;
-    audit::record(db, now_ms, actor, "node_role", hostname, serde_json::json!({ "role": role, "why": change.why }))?;
+    audit::record(db, now_ms, actor, "bus_role", hostname, serde_json::json!({ "role": role, "why": change.why }))?;
     if change.role == Role::Control && was_in {
-        set(db, now_ms, hostname, Standing::Out, &format!("became a control node: {}", change.why), actor)?;
+        set(db, now_ms, hostname, Standing::Out, &format!("became a control bus: {}", change.why), actor)?;
     }
     own.map_or(Ok(()), |tx| tx.commit().map_err(internal))
 }
@@ -165,17 +165,17 @@ impl std::fmt::Display for Difference<'_> {
         match self {
             Self::Unknown(name) => write!(
                 f,
-                "pool.expected_workers lists {name} but the roster does not know it; the roster wins, add it with node add {name}"
+                "fleet.expected_buses lists {name} but the roster does not know it; the roster wins, add it with bus add {name}"
             ),
             Self::NotIn(name, m) => write!(
                 f,
-                "pool.expected_workers lists {name} but the roster has it {} ({}); the roster wins, change it with node add",
+                "fleet.expected_buses lists {name} but the roster has it {} ({}); the roster wins, change it with bus add",
                 m.standing.as_str(),
                 m.why
             ),
             Self::Unlisted(m) => write!(
                 f,
-                "the roster has {} in but pool.expected_workers does not list it; the roster wins",
+                "the roster has {} in but fleet.expected_buses does not list it; the roster wins",
                 m.hostname
             ),
         }
@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn nodes_taken_out_before_the_roster_existed_are_seeded_as_out() {
+    fn buses_taken_out_before_the_roster_existed_are_seeded_as_out() {
         let (_dir, db) = journal();
         seed(&db, 1_000, &strings(&["MARS"]), &strings(&["HIGARA"])).unwrap();
         let members = all(&db).unwrap();
@@ -253,9 +253,9 @@ mod tests {
         assert_eq!(
             trail,
             [
-                ("node_maintain".to_owned(), "higara".to_owned(), "rom".to_owned()),
-                ("node_remove".to_owned(), "MARS".to_owned(), "rom".to_owned()),
-                ("node_add".to_owned(), "HIGARA".to_owned(), "rom".to_owned()),
+                ("bus_maintain".to_owned(), "higara".to_owned(), "rom".to_owned()),
+                ("bus_remove".to_owned(), "MARS".to_owned(), "rom".to_owned()),
+                ("bus_add".to_owned(), "HIGARA".to_owned(), "rom".to_owned()),
             ]
         );
         let first = &audit::since(&db, 0).unwrap()[0];

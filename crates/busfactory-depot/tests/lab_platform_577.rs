@@ -19,13 +19,13 @@ fn lab_vars(env: &[(&str, &str)], print: &str) -> String {
 }
 
 #[test]
-fn both_nodes_default_to_the_one_lab_platform() {
+fn both_buses_default_to_the_one_lab_platform() {
     let got = lab_vars(&[("DEPOT_LAB_PLATFORM", "linux/arm64")], "echo $PLATFORM_A $PLATFORM_B");
     assert_eq!(got, "linux/arm64 linux/arm64");
 }
 
 #[test]
-fn each_node_can_take_its_own_platform() {
+fn each_bus_can_take_its_own_platform() {
     let env = [("DEPOT_LAB_PLATFORM_A", "linux/arm64"), ("DEPOT_LAB_PLATFORM_B", "linux/amd64")];
     assert_eq!(lab_vars(&env, "echo $PLATFORM_A $PLATFORM_B"), "linux/arm64 linux/amd64");
 }

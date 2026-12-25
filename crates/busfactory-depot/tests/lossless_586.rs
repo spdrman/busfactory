@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use busfactory_depot_core::backend::TaskState;
 use busfactory_depot_core::report::{FinalReport, LogChunk};
-use busfactory_depot_core::{ErrorCode, JobState, OutcomeKind};
+use busfactory_depot_core::{ErrorCode, OutcomeKind, PassengerState};
 use hmac::{Hmac, Mac};
 use reqwest::{Method, StatusCode};
-use rig::{chunk, operator, request, rig, Attempt, Rig};
+use rig::{chunk, operator, request, rig, Rig, Trip};
 use sha2::Sha256;
 
 const SIX_HOURS_MS: u64 = 6 * 3_600_000;
@@ -28,11 +28,7 @@ fn signed(token: &str, report: &FinalReport) -> String {
     format!("depot-report {sig} {json}\n")
 }
 
-async fn logs_reply(
-    rig: &Rig,
-    a: &Attempt,
-    chunks: &[LogChunk],
-) -> (StatusCode, serde_json::Value) {
+async fn logs_reply(rig: &Rig, a: &Trip, chunks: &[LogChunk]) -> (StatusCode, serde_json::Value) {
     let response = rig
         .http
         .post(format!("{}/logs", a.base))
@@ -48,10 +44,10 @@ async fn logs_reply(
     (status, serde_json::from_slice(&body).unwrap_or_default())
 }
 
-async fn stored(rig: &Rig, a: &Attempt) -> String {
+async fn stored(rig: &Rig, a: &Trip) -> String {
     let page = rig
         .coordinator
-        .logs(&operator(), a.job, 0, 65536)
+        .logs(&operator(), a.passenger, 0, 65536)
         .await
         .unwrap();
     page.chunks.iter().map(|c| c.data.as_str()).collect()
@@ -104,7 +100,7 @@ async fn five_minutes_without_a_coordinator_mid_run_lose_no_output() {
     .await;
     rig.clock.advance(5 * 60_000);
     rig.tick().await;
-    assert_eq!(rig.state(a.job), JobState::Running);
+    assert_eq!(rig.state(a.passenger), PassengerState::Running);
     let (_, body) = logs_reply(
         &rig,
         &a,
@@ -122,7 +118,7 @@ async fn five_minutes_without_a_coordinator_mid_run_lose_no_output() {
     report.last_log_seq = 5;
     assert_eq!(rig.report(&a, &report).await, StatusCode::OK);
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
     assert_eq!(stored(&rig, &a).await, "a\nb\nc\nd\ne\n");
 }
 
@@ -131,15 +127,15 @@ async fn a_container_that_ends_without_a_report_is_never_infrastructure_failed()
     let rig = rig().await;
     let a = rig.start(request("a", &[])).await;
     rig.finish(&a, 0).await;
-    let status = rig.status(a.job);
-    assert_eq!(status.state, JobState::OutcomeUnknown);
-    let outcome = status.attempt.outcome.unwrap();
+    let status = rig.status(a.passenger);
+    assert_eq!(status.state, PassengerState::OutcomeUnknown);
+    let outcome = status.trip.outcome.unwrap();
     assert_eq!(outcome.outcome, OutcomeKind::Unknown);
     assert_eq!(outcome.error_code, Some(ErrorCode::RunnerReportMissing));
 }
 
 #[tokio::test]
-async fn a_signed_report_line_in_the_engine_logs_settles_the_job() {
+async fn a_signed_report_line_in_the_engine_logs_settles_the_passenger() {
     let rig = rig().await;
     let a = rig.start(request("a", &[])).await;
     rig.backend.push_log(&a.name, "building\n");
@@ -147,16 +143,16 @@ async fn a_signed_report_line_in_the_engine_logs_settles_the_job() {
     report.last_log_seq = 1;
     rig.backend.push_log(&a.name, &signed(&a.token, &report));
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
 
     let b = rig.start(request("b", &[])).await;
     let mut report = b.exited(&rig, 3);
     report.last_log_seq = 0;
     rig.backend.push_log(&b.name, &signed(&b.token, &report));
     rig.finish(&b, 3).await;
-    let status = rig.status(b.job);
-    assert_eq!(status.state, JobState::Failed);
-    assert_eq!(status.attempt.outcome.unwrap().command_exit_code, Some(3));
+    let status = rig.status(b.passenger);
+    assert_eq!(status.state, PassengerState::Failed);
+    assert_eq!(status.trip.outcome.unwrap().command_exit_code, Some(3));
 }
 
 #[tokio::test]
@@ -165,9 +161,9 @@ async fn a_line_signed_with_another_key_is_ignored() {
     let a = rig.start(request("a", &[])).await;
     let report = a.exited(&rig, 0);
     rig.backend
-        .push_log(&a.name, &signed("not-this-attempts-token", &report));
+        .push_log(&a.name, &signed("not-this-trips-token", &report));
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::OutcomeUnknown);
+    assert_eq!(rig.state(a.passenger), PassengerState::OutcomeUnknown);
 }
 
 #[tokio::test]
@@ -182,10 +178,10 @@ async fn the_engine_logs_fill_the_gap_the_runner_left() {
     report.last_log_seq = 4;
     rig.backend.push_log(&a.name, &signed(&a.token, &report));
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
     let page = rig
         .coordinator
-        .logs(&operator(), a.job, 0, 65536)
+        .logs(&operator(), a.passenger, 0, 65536)
         .await
         .unwrap();
     let text: String = page.chunks.iter().map(|c| c.data.as_str()).collect();
@@ -198,22 +194,22 @@ async fn a_late_report_is_taken_within_the_grace_and_refused_after() {
     let rig = rig().await;
     let a = rig.start(request("a", &[])).await;
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::OutcomeUnknown);
+    assert_eq!(rig.state(a.passenger), PassengerState::OutcomeUnknown);
     assert_eq!(rig.report(&a, &a.exited(&rig, 0)).await, StatusCode::OK);
     rig.tick().await;
     rig.tick().await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
 
     let b = rig.start(request("b", &[])).await;
     rig.finish(&b, 0).await;
-    assert_eq!(rig.state(b.job), JobState::OutcomeUnknown);
+    assert_eq!(rig.state(b.passenger), PassengerState::OutcomeUnknown);
     rig.clock.advance(SIX_HOURS_MS + 60_000);
     rig.tick().await;
     assert_eq!(
         rig.report(&b, &b.exited(&rig, 0)).await,
         StatusCode::CONFLICT
     );
-    assert_eq!(rig.state(b.job), JobState::OutcomeUnknown);
+    assert_eq!(rig.state(b.passenger), PassengerState::OutcomeUnknown);
 }
 
 #[tokio::test]
@@ -262,7 +258,7 @@ async fn an_old_runner_without_the_header_or_the_ack_still_works() {
     report.last_log_seq = 2;
     assert_eq!(rig.report(&a, &report).await, StatusCode::OK);
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
     assert_eq!(stored(&rig, &a).await, "a\nb\n");
 }
 
@@ -296,7 +292,7 @@ async fn a_task_lost_with_no_report_is_unknown_not_failed() {
     rig.backend.set_task(&a.name, TaskState::Orphaned, None);
     rig.tick().await;
     rig.tick().await;
-    assert_eq!(rig.state(a.job), JobState::OutcomeUnknown);
+    assert_eq!(rig.state(a.passenger), PassengerState::OutcomeUnknown);
 }
 
 #[tokio::test]
@@ -308,7 +304,7 @@ async fn a_recovered_success_line_survives_the_runner_leaving_with_205() {
     report.last_log_seq = 1;
     rig.backend.push_log(&a.name, &signed(&a.token, &report));
     rig.finish(&a, 205).await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
 }
 
 #[tokio::test]
@@ -320,11 +316,11 @@ async fn a_report_line_the_engine_cut_into_chunks_still_verifies() {
     rig.backend.push_log(&a.name, head);
     rig.backend.push_log(&a.name, tail);
     rig.finish(&a, 0).await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
 }
 
 #[tokio::test]
-async fn a_running_attempt_past_its_timeout_is_settled_from_its_signed_line() {
+async fn a_running_trip_past_its_timeout_is_settled_from_its_signed_line() {
     let rig = rig().await;
     let a = rig.start(request("a", &[])).await;
     rig.backend
@@ -332,5 +328,5 @@ async fn a_running_attempt_past_its_timeout_is_settled_from_its_signed_line() {
     rig.clock.advance(2 * 3_600_000);
     rig.tick().await;
     rig.tick().await;
-    assert_eq!(rig.state(a.job), JobState::Succeeded);
+    assert_eq!(rig.state(a.passenger), PassengerState::Succeeded);
 }

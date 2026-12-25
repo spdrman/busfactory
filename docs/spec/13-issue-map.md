@@ -18,7 +18,7 @@ The constraint the whole plan fits inside: at most three EPICs, at most two phas
 
 The panel (agentic AI, API design, Rust, architecture, performance, CLI, UI, security) proposed, attacked and settled these. Each is short on purpose; the reasoning that matters is in the task bodies.
 
-1. **Three EPICs, not thirteen.** The first cut had one EPIC per concern (foundations, graph, agents, runtime, advisor and router, providers, TUI, CLI, persistence, continuity, security, testing, release) and 76 tasks of one to three days. The owner's ceiling of three EPICs by two phases by five tasks collapsed that into 30 work packages of roughly one to two weeks each. The fine-grained bodies were merged into the acceptance lists of the packages that absorbed them, so nothing in the spec lost its checklist line... the granularity changed, the coverage did not. The fine-grained set is kept outside the repo as working material.
+1. **Three EPICs, not thirteen.** The first cut had one EPIC per concern (foundations, graph, drivers, runtime, instructor and navigator, providers, TUI, CLI, persistence, continuity, security, testing, release) and 76 tasks of one to three days. The owner's ceiling of three EPICs by two phases by five tasks collapsed that into 30 work packages of roughly one to two weeks each. The fine-grained bodies were merged into the acceptance lists of the packages that absorbed them, so nothing in the spec lost its checklist line... the granularity changed, the coverage did not. The fine-grained set is kept outside the repo as working material.
 2. **EPIC A is a spike.** Its job is to prove the four risky claims before anyone builds on them: the §12 contract fits in under 1,500 lines (A1.2), one commit per message with a side store stays under 4 ms p99 (A1.3), a run flows from a definition through the tool boundary into NDJSON and a rendered frame on the fake provider (A2.1 to A2.5), and `causl-engine-core` can be obtained and hosted (A1.5). Spike tasks are measured and documented under `docs/spikes/`, not hardened. The code stays and becomes the skeleton of EPIC B.
 3. **Milestones map across EPICs, not one to one.** M0 to M6 are cumulative and cross-cut the crates; one EPIC per milestone would have put the TUI shell in M3 and its widgets in M4 and its tests in M6. Instead each task names its milestone, and section 4 below gives the mapping. M0 is EPIC A; M1 and M2 are EPIC B; M3 to M6 are EPIC C with their engine halves in B.
 4. **The causl backend is two tasks and neither blocks `mini`.** A1.5 answers "can we get the crate and host it" during the spike; C2.4 finishes the backend, runs the differential gate and records the D-02 default decision. Both carry the dependency on the private Gitea or the public mirror (`sheetbaseproject/causl-engine-core`, empty until the owner publishes) in their `Blocked by` line. The default feature set never compiles the host layer, so an unobtainable crate costs two open issues and nothing else.
@@ -39,28 +39,28 @@ The panel (agentic AI, API design, Rust, architecture, performance, CLI, UI, sec
 | A1.3 | #5 | Core types, graph layout, side store and the Elm loop | M0 | A1.1, A1.2 |
 | A1.4 | #6 | Provider trait, fake provider and FakeClock | M0 | A1.1 |
 | A1.5 | #7 | causl-engine-core feasibility | M2 (early) | A1.2, the crate |
-| A2.1 | #8 | Agent definitions, minimal | M0 | A1.3 |
+| A2.1 | #8 | Driver definitions, minimal | M0 | A1.3 |
 | A2.2 | #9 | Tool executor, policy boundary and the read-only tools | M1 | A1.3 |
 | A2.3 | #10 | Run loop on the fake provider | M1 | A1.3, A1.4, A2.1, A2.2 |
 | A2.4 | #11 | Config, paths, redactor and headless busfactory run | M0, M1 | A1.3, A2.3 |
 | A2.5 | #12 | Dashboard frame from view nodes | M3 (early) | A1.3 |
 | **EPIC B** | #34 | Build the engine, providers and runtime | M1, M2, M4 engine, M3 persistence | EPIC A |
-| B1.1 | #13 | Agent definitions, discovery, built-ins and busfactory agent | M0 | A2.1 |
+| B1.1 | #13 | Driver definitions, discovery, built-ins and busfactory driver | M0 | A2.1 |
 | B1.2 | #14 | Tools, policy, permission modes and bash | M1 | A2.2 |
 | B1.3 | #15 | Run loop, command hooks, results, retries and budgets | M1 | A2.3, B1.2 |
 | B1.4 | #16 | Accounts, selection chain, credentials and busfactory account | M0 | A1.4, A2.4 |
 | B1.5 | #17 | Anthropic, OpenAI, Kimi and compatible providers | M1, M2 | A1.4, B1.4 |
 | B2.1 | #18 | Delegation, orchestrator limits, background and foreground | M2 | B1.1, B1.3 |
 | B2.2 | #19 | Fork, resume, send_message, compaction and worktrees | M2, M4 | B2.1 |
-| B2.3 | #20 | Advisor checkpoints and the router | M4 | B2.1, B1.5 |
+| B2.3 | #20 | Instructor checkpoints and the navigator | M4 | B2.1, B1.5 |
 | B2.4 | #21 | Persistence: session dir, snapshots, transcripts, replay, index, resume, retention | M1, M3, M6 | A2.4, B1.3 |
 | B2.5 | #22 | CLI: headless run, exit codes, --json, completions, doctor, logging, trace | M1 | A2.4, B1.3, B1.4 |
 | **EPIC C** | #35 | Surface, continuity, hardening and release | M3, M4 UI, M5, M6 | EPIC B phase B2 |
 | C1.1 | #23 | TUI shell, theme and key map | M3 | A2.5, B2.5 |
 | C1.2 | #24 | Dashboard widgets | M3, M4 | C1.1, B2.1, B2.3 |
 | C1.3 | #25 | Transcript, modals, screens and the frame snapshot suite | M3 | C1.2, B2.2, B2.4 |
-| C1.4 | #26 | Ledger, handoffs, memory, recall and learning extraction | M5 | B2.2, B2.4 |
-| C1.5 | #27 | Workflows, trigger hints, agent import and the M5 tool extensions | M5 | B2.1, C1.4 |
+| C1.4 | #26 | Logbook, transfers, memory, recall and learning extraction | M5 | B2.2, B2.4 |
+| C1.5 | #27 | Routes, trigger hints, driver import and the M5 tool extensions | M5 | B2.1, C1.4 |
 | C2.1 | #28 | Security hardening: boundaries, fuzz, redaction corpus, optional sandbox | M6 | B1.2, B1.3, B1.4, C1.4, C1.5 |
 | C2.2 | #29 | Test infrastructure: testkit, engine integration suite, replay fixtures | M3, M6 | B2.3, B2.4, B2.5, C1.3 |
 | C2.3 | #30 | Performance gates: benches, baselines, memory budget | M3, M6 | B2.4, C1.2 |
@@ -73,16 +73,16 @@ In-app commands, cut after v1. Two phases of five tasks, plus G4b which G4 left 
 
 | Id | Issue | Title |
 |---|---|---|
-| **EPIC G** | #119 | In-app commands: /login and /model on connected accounts, per-agent commands, and a workflow author on the busfactory MCP server |
+| **EPIC G** | #119 | In-app commands: /login and /model on connected accounts, per-driver commands, and a route author on the busfactory MCP server |
 | G1 | #120 | Command registry: one table for slash, palette, card menu, completion and help, with @target parsing |
-| G2 | #121 | `/model` and `/advisor` do nothing: `Command::SetModel` for the lead, the seats and one run |
+| G2 | #121 | `/model` and `/instructor` do nothing: `Command::SetModel` for the lead, the seats and one run |
 | G3 | #122 | `/model` picker: models of the connected accounts with prices and capabilities, session and per-run choice |
 | G4 | #123 | `/login`, `/logout`, `/accounts`: provider picker, key as `Secret`, verify off the UI thread, reload without restart |
 | G4b | #161 | OAuth modal and swappable session defaults for `/login` |
-| G5 | #124 | Per-agent commands: `/status`, `/cost`, `/log`, `/cancel`, `/retry`, `/message`, `/resume`, `/background`, and the card menu |
-| G6 | #125 | Built-in `workflow-author` agent on the busfactory MCP server over stdio, and `/workflow new <goal>` |
-| G7 | #126 | `/workflow list`, `show`, `save` and `run`: owner-side save with validation and provenance, load by running |
-| G8 | #127 | Agent-driven save and edit behind `--write`: `workflow_create` and `workflow_update` through the permission modal |
+| G5 | #124 | Per-driver commands: `/status`, `/cost`, `/log`, `/cancel`, `/retry`, `/message`, `/resume`, `/background`, and the card menu |
+| G6 | #125 | Built-in `route-author` driver on the busfactory MCP server over stdio, and `/route new <goal>` |
+| G7 | #126 | `/route list`, `show`, `save` and `run`: owner-side save with validation and provenance, load by running |
+| G8 | #127 | Driver-driven save and edit behind `--write`: `route_create` and `route_update` through the permission modal |
 | G9 | #128 | Security tests for commands: dispatch only from input, no secret in any artefact, child flags, parser fuzz |
 | G10 | #129 | Docs and README generated from the registry, spec updates, SECURITY rows, CHANGELOG |
 
@@ -93,11 +93,11 @@ The decisions of each task are in `DECISIONS.md` under its id (G2, G3, G4, G4b, 
 | Milestone | Exit criterion from 11 | Tasks |
 |---|---|---|
 | M0 skeleton and contracts | workspace, graph and conformance, provider trait and fake, definitions and config and redactor, the first subcommands, no secret in temp dirs | A1.1, A1.2, A1.3, A1.4, A2.1, A2.4, B1.1, B1.4 |
-| M1 one run, headless | `busfactory run --agent explore` on a real account and on the fake, replay fixture green | A2.2, A2.3, A2.4, B1.2, B1.3, B1.5, B2.4, B2.5 |
-| M2 sub-agents | lead on Anthropic, three Kimi workers, one in a worktree, both graph backends replay identically | B2.1, B2.2, B1.5, A1.5, C2.4 |
+| M1 one run, headless | `busfactory run --driver explore` on a real account and on the fake, replay fixture green | A2.2, A2.3, A2.4, B1.2, B1.3, B1.5, B2.4, B2.5 |
+| M2 sub-drivers | lead on Anthropic, three Kimi drivers, one in a worktree, both graph backends replay identically | B2.1, B2.2, B1.5, A1.5, C2.4 |
 | M3 the dashboard | f01 to f21 snapshots, 100k-line replay under budget, resume mid-session | A2.5, C1.1, C1.2, C1.3, B2.4, C2.3, C2.2 |
-| M4 advisor and router | rail highlight and purple card in the snapshot, split row, both events in `--json` | B2.3, C1.2 |
-| M5 continuity | handoff parses with the Continuous-Claude schema, next lead sees it, recall finds it, `/fix` runs with gates | C1.4, C1.5 |
+| M4 instructor and navigator | rail highlight and purple card in the snapshot, split row, both events in `--json` | B2.3, C1.2 |
+| M5 continuity | transfer parses with the Continuous-Claude schema, next lead sees it, recall finds it, `/fix` runs with gates | C1.4, C1.5 |
 | M6 hardening and release | sandbox optional, OAuth, Bedrock/Vertex, 12-hour memory test, fuzz nightly, signed binaries, the D-02 gate | C2.1, C2.3, C2.4, C2.5, B2.4 (prune) |
 
 ## 5. Coverage
@@ -109,7 +109,7 @@ Every numbered section of every spec file, every ADR and every milestone deliver
 | 00 | What busfactory is, Vocabulary, Design stance | A1.3 (types and vocabulary), A2.4 and B2.5 (engine without the terminal), C1.4 (compound, don't compact), A1.3 (everything bounded) |
 | 01 | 1, 1.1, 1.2, 1.3 | A2.1, B1.1 |
 | 01 | 1.4, 1.5 | B1.1 |
-| 01 | 2 Roles | B2.1 (lead, worker), B2.3 (advisor, router) |
+| 01 | 2 Roles | B2.1 (lead, driver), B2.3 (instructor, navigator) |
 | 01 | 3 Model selection | B1.4 |
 | 01 | 4, 4.1, 4.2, 4.3, 4.4 | B2.1 |
 | 01 | 5.1 | A2.3 |
@@ -219,8 +219,8 @@ Every numbered section of every spec file, every ADR and every milestone deliver
 
 The out-of-scope list in 11 section 2 stays out; no task touches it. Beyond that, three items the spec itself parks are not in any task's acceptance list and get an issue only if someone asks:
 
-- **Advisor delta mode** (Q5): the spec says "a config option in M4 if cost bites". B2.3 records the packet size per call so the cost can be measured; nobody builds the option until a session shows it is needed.
-- **Per-session "trust this agent for `bash(cargo *)`" suggestion** (Q17): the spec calls it an M3 UX review item. C1.3 ships the queue and the `a` key; the suggestion waits for a real session's noise.
+- **Instructor delta mode** (Q5): the spec says "a config option in M4 if cost bites". B2.3 records the packet size per call so the cost can be measured; nobody builds the option until a session shows it is needed.
+- **Per-session "trust this driver for `bash(cargo *)`" suggestion** (Q17): the spec calls it an M3 UX review item. C1.3 ships the queue and the `a` key; the suggestion waits for a real session's noise.
 - **A launcher screen** on `busfactory` with no arguments (Q19): the spec picks "start immediately" and calls the launcher a later UX item. C1.1 implements the pick.
 
 Nothing else is deferred. If a reader finds a spec sentence with no task behind it, that is a bug in this map, and the fix is a line in the right task's acceptance list.

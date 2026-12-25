@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The #414 demo on a real Swarm: two clients queue jobs on the two node lab, they run as capacity
-# frees, a wait is interrupted, a job is cancelled and the coordinator is restarted in the middle.
+# The #414 demo on a real Swarm: two clients queue passengers on the two bus lab, they run as capacity
+# frees, a wait is interrupted, a passenger is cancelled and the coordinator is restarted in the middle.
 # Builds busfactory first (not privileged); the lab itself is privileged, so it needs
 # DEPOT_LAB_PRIVILEGED_OK=1. Env: see lib.sh.
 set -euo pipefail
@@ -30,11 +30,11 @@ main() {
 
   [ "${DEPOT_LAB_KEEP:-}" = 1 ] || trap cleanup EXIT
   ./up.sh
-  local image; image=$(cat "$JOB_IMAGE_FILE")
+  local image; image=$(cat "$PASSENGER_IMAGE_FILE")
   # coordinator and both clients in one unprivileged container next to the manager
-  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$NODE_A" \
+  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$BUS_A" \
       --memory 1g --memory-swap 1g --cpus 1 -v "$BIN_VOLUME:/out:ro" \
-      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e JOB_IMAGE="$image" \
+      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e PASSENGER_IMAGE="$image" \
       "$RUST_IMAGE" timeout 900 bash -c "$(cat ./demo-414-inside.sh)" </dev/null
 }
 main 2>&1 | tee "$log"
