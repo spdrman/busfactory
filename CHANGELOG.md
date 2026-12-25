@@ -7,7 +7,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ### Fixed (depot)
 
-* The reason of a queued passenger says what it really waits for (#775). A bus that lacks a required label, or takes only other passengers, now gets that one remark and none of the disk, load or overcommit waits, and a bus that could take the passenger says what is short on it in the form `big: cpu (wants 3, free 0)`, memory and disk included. An operator will see the longer, more exact reason in `status` and `queue`.
+* The reason of a queued passenger says what it really waits for (#775). A bus that lacks a required label, or takes only other passengers, now gets that one remark and none of the disk, load or overcommit waits, and a bus that could take the passenger says what is short on it in the form `big: cpu (wants 3, free 0)`, memory and disk included. The per-bus lines under `status` and `queue` check the same things: a bus that lacks a required label, is kept for other passengers or is a control bus says so (a new optional `remarks` list on each bus of the placement, no score) instead of "has room now". An operator will see the longer, more exact reason in `status` and `queue`.
 
 ## [0.4.1] - 2026-12-25
 

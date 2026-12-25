@@ -1525,7 +1525,7 @@ impl Coordinator {
             .iter()
             .map(|w| {
                 let arm = arms.iter().find(|a| a.platform == w.platform);
-                bus_fit(&self.config().fleet, w, arm.unwrap_or(&arms[0]))
+                bus_fit(&self.config(), w, arm.unwrap_or(&arms[0]))
             })
             .collect();
         Placement {
@@ -4993,7 +4993,7 @@ fn placement_score(
     }
 }
 
-fn bus_fit(fleet: &Fleet, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
+fn bus_fit(config: &DepotConfig, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
     let mut blockers = Vec::new();
     if !bus.eligible {
         blockers.push(Blocker::NotEligible);
@@ -5036,16 +5036,41 @@ fn bus_fit(fleet: &Fleet, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
             });
         }
     }
-    let score = blockers.is_empty().then(|| {
+    let mut remarks = Vec::new();
+    let missing: Vec<&str> = bus.missing(&request.requires).map(String::as_str).collect();
+    if !missing.is_empty() {
+        remarks.push(format!("{} lacks {}", bus.hostname, missing.join(", ")));
+    }
+    let kept_for: Vec<&str> = bus
+        .exclusive
+        .iter()
+        .filter(|e| !request.requires.contains(e))
+        .map(String::as_str)
+        .collect();
+    if !kept_for.is_empty() {
+        remarks.push(format!(
+            "{} takes only passengers that require {}",
+            bus.hostname,
+            kept_for.join(", ")
+        ));
+    }
+    if config.is_control(bus) {
+        remarks.push(format!(
+            "{} is a control bus and takes no passengers",
+            bus.hostname
+        ));
+    }
+    let score = (blockers.is_empty() && remarks.is_empty()).then(|| {
         let left = ResourceRequest {
             nano_cpus: free_cpus.saturating_sub(request.resources.nano_cpus),
             memory_bytes: free_bytes.saturating_sub(request.resources.memory_bytes),
         };
-        placement_score(fleet, bus.total, left, bus.load)
+        placement_score(&config.fleet, bus.total, left, bus.load)
     });
     BusFit {
         bus: bus.id.clone(),
         blockers,
+        remarks,
         score,
     }
 }
