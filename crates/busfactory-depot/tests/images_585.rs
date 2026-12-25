@@ -60,6 +60,7 @@ async fn the_coordinator_lists_the_images_it_approves() {
         .http
         .get(format!("{}/v1/images", rig.url))
         .bearer_auth(token(&rig))
+        .header("depot-protocol", "3")
         .send()
         .await
         .unwrap();
@@ -79,6 +80,7 @@ async fn the_image_list_needs_a_token() {
     let reply = rig
         .http
         .get(format!("{}/v1/images", rig.url))
+        .header("depot-protocol", "3")
         .send()
         .await
         .unwrap();

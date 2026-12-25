@@ -202,7 +202,6 @@ pub enum Command {
     /// Serve workflows to an MCP client over stdio or loopback HTTP
     Mcp(McpArgs),
     /// The build and test queue on your own Docker Swarm: run, submit, wait, list, nodes (busfactory depot --help)
-    #[command(disable_help_flag = true)]
     Depot(DepotArgs),
     /// Put the example workflows in .busfactory/workflows
     Init,
@@ -994,6 +993,7 @@ mod tests {
     /// Every path in 06 section 1, one per line.
     const COMMANDS: &[&str] = &[
         "run",
+        "depot",
         "agent list",
         "agent show",
         "agent new",

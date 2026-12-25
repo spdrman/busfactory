@@ -1,5 +1,5 @@
                                       BUSFACTORY   ·   SONNET 5.5 LEADS
-──┌ depot ──────────────────────────────────────────────────────────────────────────────────────────────────┐──
+──┌ depot ─────────────────────────────────────────────────────────────────────────────────────────────────┐──
   │ connecting: nothing is known about the pool yet                                                        │
  ┌│   shell jobs  3 registered, 1 ended (c clears the ended)                                               │
  ││ job      state             for   origin         profile        command                                 │

@@ -195,7 +195,7 @@ impl Rig {
     ) -> StatusCode {
         self.http
             .request(method, url)
-            .bearer_auth(token)
+            .bearer_auth(token).header("depot-protocol", "3")
             .body(body)
             .send()
             .await

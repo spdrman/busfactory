@@ -35,7 +35,7 @@ async fn staged(rig: &Rig, name: &str, content: &str) -> (String, PathBuf) {
 }
 
 async fn get(rig: &Rig, url: &str, token: &str) -> (StatusCode, Vec<u8>) {
-    let response = rig.http.get(url).bearer_auth(token).send().await.unwrap();
+    let response = rig.http.get(url).bearer_auth(token).header("depot-protocol", "3").send().await.unwrap();
     (response.status(), response.bytes().await.unwrap().to_vec())
 }
 

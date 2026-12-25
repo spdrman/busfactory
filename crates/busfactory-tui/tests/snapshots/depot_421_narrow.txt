@@ -1,5 +1,5 @@
 
-  ┌ depot ──────────────────────────────────────┐
+  ┌ depot ─────────────────────────────────────┐
   │ connected, updated 0s ago                  │
   │ eligible 16 cpu 32GiB on 2 of 3 workers    │
   │ reserved on them: 6 cpu 8GiB (+ 1 unknown) │

@@ -42,7 +42,7 @@ pub const MAX_ARTIFACT_FILES: usize = 1000;
 /// Where the runner binary sits in a worker image.
 pub const RUNNER_PATH: &str = "/usr/local/bin/depot-runner";
 pub const PROTOCOL_HEADER: &str = "depot-protocol";
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const REPORT_LINE_PREFIX: &str = "depot-report ";
 pub const DEFAULT_REPORT_RETRY_SECONDS: u64 = 1800;
 

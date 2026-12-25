@@ -198,20 +198,21 @@ fn json(status: StatusCode, body: &impl Serialize) -> Reply {
 
 fn check_protocol(request: &Request<Incoming>) -> Result<(), DepotError> {
     let Some(value) = request.headers().get(PROTOCOL_HEADER) else {
-        return Ok(());
+        return Err(DepotError::new(
+            ErrorCode::UnsupportedProtocol,
+            format!("every request needs a {PROTOCOL_HEADER}: {PROTOCOL_VERSION} header, and this one has none"),
+        ));
     };
     let version: u32 = value
         .to_str()
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .ok_or_else(|| bad(format!("{PROTOCOL_HEADER} must be a number")))?;
-    if version > PROTOCOL_VERSION || version + 1 < PROTOCOL_VERSION {
+    if version != PROTOCOL_VERSION {
+        let side = if version < PROTOCOL_VERSION { "older" } else { "newer" };
         return Err(DepotError::new(
             ErrorCode::UnsupportedProtocol,
-            format!(
-                "this coordinator speaks protocol {} and {PROTOCOL_VERSION}, not {version}",
-                PROTOCOL_VERSION - 1
-            ),
+            format!("this coordinator speaks protocol {PROTOCOL_VERSION}, and the caller speaks {version}, which is {side}: update the caller"),
         ));
     }
     Ok(())

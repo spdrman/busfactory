@@ -37,7 +37,8 @@ async fn logs_reply(
         .http
         .post(format!("{}/logs", a.base))
         .bearer_auth(&a.token)
-        .header("depot-protocol", "2")
+        .header("depot-protocol", "3")
+        .header("depot-protocol", "3")
         .body(serde_json::to_vec(chunks).unwrap())
         .send()
         .await
@@ -216,7 +217,7 @@ async fn a_late_report_is_taken_within_the_grace_and_refused_after() {
 }
 
 #[tokio::test]
-async fn the_protocol_header_is_served_for_n_and_n_minus_one_and_echoed() {
+async fn only_the_current_protocol_header_is_served_and_it_is_echoed() {
     let rig = rig().await;
     let a = rig.start(request("a", &[])).await;
     let get = |version: Option<&'static str>| {
@@ -229,14 +230,18 @@ async fn the_protocol_header_is_served_for_n_and_n_minus_one_and_echoed() {
         }
         call.send()
     };
-    for version in [None, Some("1"), Some("2")] {
-        let response = get(version).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK, "{version:?}");
-        assert_eq!(response.headers()["depot-protocol"], "2");
-    }
     let response = get(Some("3")).await.unwrap();
-    assert_eq!(response.status(), StatusCode::UPGRADE_REQUIRED);
-    assert_eq!(response.headers()["depot-protocol"], "2");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["depot-protocol"], "3");
+    for version in [None, Some("1"), Some("2"), Some("4")] {
+        let response = get(version).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UPGRADE_REQUIRED,
+            "{version:?}"
+        );
+        assert_eq!(response.headers()["depot-protocol"], "3");
+    }
     let response = get(Some("zero")).await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
@@ -271,6 +276,7 @@ async fn a_stopping_coordinator_answers_503_with_retry_after() {
         .http
         .get(format!("{}/manifest", a.base))
         .bearer_auth(&a.token)
+        .header("depot-protocol", "3")
         .send()
         .await
         .expect("the listener answers while it drains");

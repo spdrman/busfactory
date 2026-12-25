@@ -23,7 +23,7 @@ async fn raw(
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
     let auth = bearer.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
     let head = format!(
-        "{method} {target} HTTP/1.1\r\nHost: depot\r\nConnection: close\r\n{auth}Content-Length: {}\r\n\r\n",
+        "{method} {target} HTTP/1.1\r\nHost: depot\r\nConnection: close\r\ndepot-protocol: 3\r\n{auth}Content-Length: {}\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes()).await.unwrap();

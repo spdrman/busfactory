@@ -34,7 +34,7 @@ fn every_check_has_a_stable_id_and_a_fix_674() {
         assert!(c["fix"].as_str().is_some_and(|fix| !fix.is_empty()), "{c}");
     }
     let coordinator = checks.iter().find(|c| c["id"] == "coordinator").unwrap();
-    assert!(coordinator["fix"].as_str().unwrap().contains("--depot"), "{coordinator}");
+    assert!(coordinator["fix"].as_str().unwrap().contains("busfactory depot"), "{coordinator}");
 }
 
 #[test]

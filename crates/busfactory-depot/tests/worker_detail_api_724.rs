@@ -51,6 +51,7 @@ async fn workers_json(rig: &Rig, token: &str) -> (reqwest::StatusCode, Value) {
         .http
         .get(format!("{}/v1/workers", rig.url))
         .bearer_auth(token)
+        .header("depot-protocol", "3")
         .send()
         .await
         .unwrap();

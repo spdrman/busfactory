@@ -1711,8 +1711,8 @@ mod tests {
     #[test]
     fn the_control_node_fix_names_node_role_and_is_not_the_manager_fix_674() {
         let fix = fix_text("control-eligible");
-        assert!(fix.contains("--depot node role <node> control"), "{fix}");
-        assert!(fix.contains("--depot node role <node> worker"), "{fix}");
+        assert!(fix.contains("depot node role <node> control"), "{fix}");
+        assert!(fix.contains("depot node role <node> worker"), "{fix}");
         assert_ne!(fix, fix_text("manager"));
     }
 

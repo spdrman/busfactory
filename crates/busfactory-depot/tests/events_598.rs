@@ -27,6 +27,7 @@ async fn open(rig: &Rig, query: &str) -> reqwest::Response {
     rig.http
         .get(format!("{}/v1/events?{query}", rig.url))
         .bearer_auth(token(rig))
+        .header("depot-protocol", "3")
         .send()
         .await
         .unwrap()
@@ -53,6 +54,7 @@ async fn j598_the_event_stream_needs_a_token_and_jobs_that_are_yours() {
     let without = rig
         .http
         .get(format!("{}/v1/events?jobs={}", rig.url, a.job))
+        .header("depot-protocol", "3")
         .send()
         .await
         .unwrap();

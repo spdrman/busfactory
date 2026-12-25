@@ -10,8 +10,9 @@ use busfactory_depot_core::{
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-/// Applied in order; `user_version` is how many have run. Add, never edit.
-const MIGRATIONS: &[&str] = &["
+const BASELINE_VERSION: u32 = 100;
+
+const BASELINE: &[&str] = &["
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE jobs (
         id TEXT PRIMARY KEY,
@@ -161,6 +162,8 @@ const MIGRATIONS: &[&str] = &["
     );
 "];
 
+const MIGRATIONS: &[&str] = &[];
+
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
 const SELECT_JOB: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.worker_id, a.created_ms, a.updated_ms,
@@ -258,16 +261,36 @@ pub fn open(path: &Path, pool: &str) -> Result<Connection, DepotError> {
         .map_err(internal)?;
     db.pragma_update(None, "foreign_keys", true)
         .map_err(internal)?;
-    let done: u32 = db
+    let mut done: u32 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(internal)?;
-    if done as usize > MIGRATIONS.len() {
+    if (1..BASELINE_VERSION).contains(&done) {
+        return Err(DepotError::new(
+            ErrorCode::InvalidConfig,
+            format!(
+                "{} was written by an older release and has to be converted first",
+                path.display()
+            ),
+        ));
+    }
+    if done == 0 {
+        let tx = db.transaction().map_err(internal)?;
+        for sql in BASELINE {
+            tx.execute_batch(sql).map_err(internal)?;
+        }
+        tx.pragma_update(None, "user_version", BASELINE_VERSION)
+            .map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        done = BASELINE_VERSION;
+    }
+    let applied = (done - BASELINE_VERSION) as usize;
+    if applied > MIGRATIONS.len() {
         return Err(DepotError::new(
             ErrorCode::InvalidConfig,
             format!("{} was written by a newer depot", path.display()),
         ));
     }
-    for (run, sql) in (1u32..).zip(MIGRATIONS).skip(done as usize) {
+    for (run, sql) in (BASELINE_VERSION + 1..).zip(MIGRATIONS).skip(applied) {
         let tx = db.transaction().map_err(internal)?;
         tx.execute_batch(sql).map_err(internal)?;
         tx.pragma_update(None, "user_version", run)

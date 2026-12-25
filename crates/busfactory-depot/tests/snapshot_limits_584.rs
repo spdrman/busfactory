@@ -55,6 +55,7 @@ async fn a_full_staging_queue_names_the_limit_and_its_value() {
         rig.http
             .put(format!("{}/v1/snapshots/{}", rig.url, "b".repeat(64)))
             .bearer_auth(token)
+            .header("depot-protocol", "3")
             .body(reqwest::Body::wrap_stream(hold))
             .send(),
     );

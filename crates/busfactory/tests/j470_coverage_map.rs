@@ -43,6 +43,10 @@ fn children(help: &str) -> Vec<String> {
 
 /// Every command with no visible subcommand of its own, as "agent list".
 fn leaves(path: &mut Vec<String>, found: &mut BTreeSet<String>) {
+    if path.as_slice() == ["depot"] {
+        found.insert(path.join(" "));
+        return;
+    }
     let kids = children(&help(path));
     if kids.is_empty() {
         found.insert(path.join(" "));

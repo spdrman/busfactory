@@ -24,6 +24,7 @@ async fn pointer(rig: &Rig) -> (u16, String) {
     let reply = rig
         .http
         .get(format!("{}/.well-known/depot", rig.url))
+        .header("depot-protocol", "3")
         .send()
         .await
         .unwrap();

@@ -308,6 +308,7 @@ async fn the_http_refusal_carries_retry_after() {
     let send = |key: &str| {
         http.post(format!("http://{address}/v1/jobs"))
             .bearer_auth(TOKEN)
+            .header("depot-protocol", "3")
             .body(serde_json::to_vec(&request(key, None, None)).unwrap())
             .send()
     };
@@ -327,6 +328,7 @@ async fn the_http_refusal_carries_retry_after() {
     let queue = http
         .get(format!("http://{address}/v1/queue"))
         .bearer_auth(TOKEN)
+        .header("depot-protocol", "3")
         .send()
         .await
         .unwrap();

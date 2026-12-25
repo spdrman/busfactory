@@ -230,7 +230,7 @@ impl HttpClient {
         if let Ok(mut path) = url.path_segments_mut() {
             path.pop_if_empty().extend([".well-known", "depot"]);
         }
-        Self::json(self.http.get(url)).await
+        Self::json(self.http.get(url).header(PROTOCOL_HEADER, PROTOCOL_VERSION)).await
     }
 
     pub async fn report_load(

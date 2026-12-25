@@ -42,6 +42,7 @@ async fn a_pool_with_runners_starts_the_runner_and_keeps_the_token_out_of_sight(
         .http
         .get(format!("{}/manifest", a.base))
         .bearer_auth(&a.token)
+        .header("depot-protocol", "3")
         .send()
         .await
         .unwrap()

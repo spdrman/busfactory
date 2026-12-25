@@ -223,13 +223,8 @@ fn a_status_shows_the_key_the_job_was_submitted_with_697() {
 }
 
 #[test]
-fn a_journal_from_before_keys_still_opens_and_reads_its_jobs_697() {
+fn a_journal_from_an_older_release_is_refused_and_left_alone_697() {
     let pool = pool();
-    let old = pool
-        .coordinator
-        .submit(&alice(), &request("old", json!({})))
-        .unwrap()
-        .job_id;
     let Pool {
         config,
         dir,
@@ -238,22 +233,55 @@ fn a_journal_from_before_keys_still_opens_and_reads_its_jobs_697() {
         coordinator,
     } = pool;
     drop(coordinator);
-    let db = Connection::open(dir.path().join("state").join("journal.sqlite")).unwrap();
-    db.execute_batch(
-        "DROP TABLE IF EXISTS cache_forgotten_nodes; DROP TABLE IF EXISTS cache_destroyed; DROP TABLE IF EXISTS cache_key_nodes; DROP TABLE IF EXISTS cache_keys;
-         ALTER TABLE jobs DROP COLUMN cache_key;
-         PRAGMA user_version = 12;",
-    )
-    .unwrap();
-    drop(db);
-    let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
-    let status = coordinator.status(&alice(), old).unwrap();
-    assert!(serde_json::to_value(&status.request)
-        .unwrap()
-        .get("cache_key")
-        .is_none());
-    let keyed = coordinator
-        .submit(&alice(), &request("new", json!({"cache_key": "feature-x"})))
+    let path = dir.path().join("state").join("journal.sqlite");
+    for version in [1, 12, 17, 99] {
+        let db = Connection::open(&path).unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+        drop(db);
+        let refused = Coordinator::open(config.clone(), None, backend.clone(), clock.clone())
+            .err()
+            .unwrap();
+        assert_eq!(refused.code, ErrorCode::InvalidConfig);
+        assert!(
+            refused
+                .message
+                .contains("was written by an older release and has to be converted first"),
+            "{version}: {}",
+            refused.message
+        );
+        let db = Connection::open(&path).unwrap();
+        let kept: u32 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, version);
+    }
+}
+
+#[test]
+fn a_fresh_journal_starts_at_the_baseline_and_a_newer_one_is_refused_697() {
+    let pool = pool();
+    let Pool {
+        config,
+        dir,
+        clock,
+        backend,
+        coordinator,
+    } = pool;
+    drop(coordinator);
+    let path = dir.path().join("state").join("journal.sqlite");
+    let db = Connection::open(&path).unwrap();
+    let version: u32 = db
+        .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert!(!keyed.deduplicated);
+    assert_eq!(version, 100);
+    db.pragma_update(None, "user_version", 101).unwrap();
+    drop(db);
+    let refused = Coordinator::open(config, None, backend, clock)
+        .err()
+        .unwrap();
+    assert!(
+        refused.message.contains("newer depot"),
+        "{}",
+        refused.message
+    );
 }

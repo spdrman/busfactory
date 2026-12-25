@@ -24,6 +24,7 @@ fn drip(rig: &Rig, a: &Attempt) -> JoinHandle<Option<StatusCode>> {
         .http
         .put(format!("{}/artifacts/{}", a.base, digest(b"never")))
         .bearer_auth(&a.token)
+        .header("depot-protocol", "3")
         .body(reqwest::Body::wrap_stream(bytes));
     tokio::spawn(async move { request.send().await.ok().map(|r| r.status()) })
 }
@@ -140,6 +141,7 @@ async fn a_source_upload_waits_for_a_free_staging_slot() {
         .http
         .put(format!("{}/v1/snapshots/{}", rig.url, digest(b"slow")))
         .bearer_auth(token.trim())
+        .header("depot-protocol", "3")
         .body(reqwest::Body::wrap_stream(bytes));
     let held = tokio::spawn(async move { slow.send().await.map(|r| r.status()) });
     tokio::time::sleep(Duration::from_millis(500)).await;
