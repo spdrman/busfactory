@@ -11,6 +11,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 * `limits.disk_floor_bytes` has no fixed default any more (#771). Unless set, the byte floor is the smaller of 20GiB and a quarter of the bus's disk, so a bus whose whole disk is about 20GB is held under 5GiB free and no longer drained for good as soon as figures exist. Buses of 80GiB or more keep the 20GiB floor, and a value you set is used as written. An operator will notice that a small bus now shows its real free space and can be held, which it never was before.
 * A disk budget under `[buses.<name>]` is found when another table of the same bus has only a role (#770). The budget is looked up under the hostname, then the id, then the display name, skipping tables without `disk`, `buses` shows it right after a reload, and `bus role` given a display name changes the table of the hostname.
 * The reason of a queued passenger says what it really waits for (#775). A bus that lacks a required label, or takes only other passengers, now gets that one remark and none of the disk, load or overcommit waits, and a bus that could take the passenger says what is short on it in the form `big: cpu (wants 3, free 0)`, memory and disk included. The per-bus lines under `status` and `queue` check the same things: a bus that lacks a required label, is kept for other passengers or is a control bus says so (a new optional `remarks` list on each bus of the placement, no score) instead of "has room now". An operator will see the longer, more exact reason in `status` and `queue`.
+* A passenger is unschedulable only when no bus on the roster, in any standing but out, could ever hold it (#766). A bus in maintenance (`yard maintain`, also while it still drains with its label on) used to drop out of that count the moment its label went, so every new passenger that only fitted there ended at once as unschedulable, and so did the ones already queued. They now wait as queued with `waits for <bus> (in maintenance)` and start when the bus is checked in again. A bus the roster has out (`bus check-out`) still does not count. An operator will see queued passengers where they used to see unschedulable ones while a bus is in the yard.
 
 ### Added (depot)
 
@@ -29,10 +30,6 @@ uses as the release notes, so every release needs its entry before it is merged 
 ### Added
 
 * `busfactory doctor` has a `signature` check on macOS that fails and names the running program when its code signature does not verify, with the `codesign` line that fixes it (#769). A program killed at start cannot print anything, so this is only for one that still starts. `codesign --verify <path>` answers for one that does not.
-
-### Fixed (depot)
-
-* A passenger is unschedulable only when no bus on the roster, in any standing but out, could ever hold it (#766). A bus in maintenance (`yard maintain`, also while it still drains with its label on) used to drop out of that count the moment its label went, so every new passenger that only fitted there ended at once as unschedulable, and so did the ones already queued. They now wait as queued with `waits for <bus> (in maintenance)` and start when the bus is checked in again. A bus the roster has out (`bus check-out`) still does not count. An operator will see queued passengers where they used to see unschedulable ones while a bus is in the yard.
 
 ## [0.4.1] - 2026-12-25
 
