@@ -132,7 +132,7 @@ pub(super) fn take_n(
             }
         }
     }
-    let mut map = take(&rest, tool, strings)?;
+    let mut map = take(&rest, tool, &[strings, numbers].concat())?;
     map.extend(found);
     Ok(map)
 }

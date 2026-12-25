@@ -325,7 +325,7 @@ fn reported(v: &Value) -> busfactory_core::attach::Reported {
 
 /// The keys each op reads besides `op` and `id`; a request that carries another one is refused, so
 /// a client that still names a field by an old word gets an error and not another answer.
-fn keys_of(op: &str) -> Option<&'static [&'static str]> {
+pub(crate) fn op_keys(op: &str) -> Option<&'static [&'static str]> {
     Some(match op {
         "status" | "next_stop" => &[],
         "transcript" => &["shift", "limit", "since"],
@@ -383,7 +383,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             .ok_or_else(|| format!("missing string field {k:?}"))
     };
     let op = field("op")?;
-    if let (Some(keys), Some(sent)) = (keys_of(&op), v.as_object()) {
+    if let (Some(keys), Some(sent)) = (op_keys(&op), v.as_object()) {
         if let Some(key) = sent
             .keys()
             .find(|k| !["op", "id"].contains(&k.as_str()) && !keys.contains(&k.as_str()))

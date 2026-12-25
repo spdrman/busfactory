@@ -1000,8 +1000,14 @@ pub(crate) fn arguments<'a>(
         .keys()
         .find(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str()))
     {
+        let takes = [required, optional].concat().join(", ");
+        let takes = if takes.is_empty() {
+            "no arguments".to_owned()
+        } else {
+            takes
+        };
         return Err(ErrorData::invalid_params(
-            format!("{tool} has no argument {k:.40}"),
+            format!("{tool} has no argument {k:.40}; it takes {takes}"),
             None,
         ));
     }

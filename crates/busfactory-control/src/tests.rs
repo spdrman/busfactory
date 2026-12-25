@@ -1076,3 +1076,153 @@ fn issue_320_the_threshold_is_exactly_where_the_socket_stops_fitting() {
         assert_eq!(dir.starts_with(&tmp), kept, "{}", dir.display());
     }
 }
+
+struct Recorder(Mutex<Vec<Value>>);
+
+impl SessionLink for Recorder {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!({ "sessions": [] }))
+    }
+
+    fn target(&self) -> Result<String, String> {
+        Ok("01JCABCDEF0123456789XYZABC".into())
+    }
+
+    fn call(&self, _: &str, request: Value) -> Result<Value, String> {
+        self.0.lock().unwrap().push(request);
+        Ok(json!({ "accepted": true }))
+    }
+}
+
+#[test]
+fn every_request_a_tool_sends_carries_only_keys_its_op_reads() {
+    let home = busfactory_testkit::xdg_temp();
+    let project = home.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut caps = busfactory_mcp::Caps::default();
+    for cap in busfactory_core::mcp_caps::ALL {
+        caps.allow(cap).unwrap();
+    }
+    let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+    let server = busfactory_mcp::Server::new(
+        caps,
+        project,
+        &home.paths,
+        Some(home.path().join("home")),
+        Redactor::new(),
+    )
+    .unwrap()
+    .with_session(recorder.clone());
+    let mut at = std::time::Instant::now();
+    for tool in server.tools() {
+        let properties = tool
+            .input_schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let required: Vec<String> = tool
+            .input_schema
+            .get("required")
+            .and_then(|r| r.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        for keys in [required.clone(), properties.keys().cloned().collect()] {
+            let args: serde_json::Map<String, Value> = keys
+                .iter()
+                .map(|k| {
+                    let value = match properties[k]["type"].as_str() {
+                        Some("array") => json!([]),
+                        Some("integer" | "number") => json!(1),
+                        Some("boolean") => json!(true),
+                        Some("object") => json!({}),
+                        _ if k == "journey_id" => json!("0194a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"),
+                        _ => json!("x"),
+                    };
+                    (k.clone(), value)
+                })
+                .collect();
+            at += Duration::from_secs(120);
+            let _ = server.call(None, &tool.name, Some(args), at);
+        }
+    }
+    let sent = recorder.0.lock().unwrap().clone();
+    let mut ops = std::collections::BTreeSet::new();
+    let mut wrong = Vec::new();
+    for request in &sent {
+        let op = request["op"].as_str().unwrap_or_default();
+        ops.insert(op.to_owned());
+        let Some(reads) = endpoint::op_keys(op) else {
+            wrong.push(format!("{op}: the endpoint has no such op"));
+            continue;
+        };
+        for key in request.as_object().unwrap().keys() {
+            if key != "op" && !reads.contains(&key.as_str()) {
+                wrong.push(format!(
+                    "{op}: a tool sends {key}, the endpoint reads {reads:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(ops.len() >= 10, "only these ops were sent: {ops:?}");
+    let never: Vec<String> = [
+        "status",
+        "send",
+        "command",
+        "cancel",
+        "transcript",
+        "permission",
+    ]
+    .into_iter()
+    .filter(|op| !ops.contains(*op))
+    .map(str::to_owned)
+    .collect();
+    assert!(never.is_empty(), "no tool sent {never:?}");
+    let table = [
+        "status",
+        "next_stop",
+        "transcript",
+        "send",
+        "command",
+        "cancel",
+        "permission",
+        "attach",
+        "resume",
+        "stop_result",
+        "stop_ack",
+        "stop_tool_call",
+        "attached_route_run",
+        "attached_journey_status",
+        "attached_journey_cancel",
+        "attached_journey_resume",
+        "capability",
+        "capabilities",
+        "tool",
+        "present",
+    ];
+    let unsent: Vec<String> = table
+        .into_iter()
+        .flat_map(|op| endpoint::op_keys(op).unwrap().iter().map(move |k| (op, *k)))
+        .filter(|(op, key)| !sent.iter().any(|r| r["op"] == *op && r.get(*key).is_some()))
+        .map(|(op, key)| format!("{op}.{key}"))
+        .collect();
+    let needs_an_accepted_attachment_or_an_earlier_answer = [
+        "attach.claim",
+        "resume.client_token",
+        "stop_result.token",
+        "stop_result.status",
+        "stop_result.summary",
+        "stop_result.input_tokens",
+        "stop_result.output_tokens",
+        "stop_result.model",
+        "capability.client_token",
+        "capability.capability",
+        "capability.on",
+        "present.claim",
+        "present.flow",
+    ];
+    assert_eq!(unsent, needs_an_accepted_attachment_or_an_earlier_answer);
+}
