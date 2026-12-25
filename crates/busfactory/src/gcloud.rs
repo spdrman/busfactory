@@ -230,7 +230,7 @@ mod tests {
     /// Writes an executable fake in a directory of its own and returns once the kernel will run it.
     /// Closing our handle is not enough: a thread forking elsewhere in this process can hand a
     /// child a copy of the write handle until that child execs, and exec then fails with ETXTBSY
-    /// (#232). New junctions cannot copy a handle that is already closed, so once one start of the file
+    /// (#232). New forks cannot copy a handle that is already closed, so once one start of the file
     /// succeeds, none can fail that way. That start is a probe: `--busfactory-fake-probe` is its only
     /// argument (a real run starts with `auth`, and an environment variable would be inherited by
     /// real runs), and the first line of the script exits 0 when it sees it, so the body never runs, no
@@ -306,8 +306,8 @@ mod tests {
     }
 
     /// #232: a script this process just wrote must be runnable at once, even while other threads
-    /// junction (a child that forked a moment earlier can still hold the write handle, and exec then
-    /// fails with ETXTBSY). Writer threads write and run fakes while spawner threads junction in a loop.
+    /// fork (a child that forked a moment earlier can still hold the write handle, and exec then
+    /// fails with ETXTBSY). Writer threads write and run fakes while spawner threads fork in a loop.
     #[cfg(unix)]
     #[test]
     fn a_script_written_a_moment_ago_runs_while_other_threads_fork() {

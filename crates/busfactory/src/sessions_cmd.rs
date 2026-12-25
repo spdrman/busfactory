@@ -18,7 +18,7 @@ use busfactory_supervisor::{supervise, Normalizer};
 use busfactory_tap::client::{Claude, Client};
 use busfactory_tap::codex::Codex;
 use busfactory_tap::others::{Kind, Other};
-use busfactory_tap::{drivers, hooks, junction, show, tap, transcript, Env};
+use busfactory_tap::{agents, fork, hooks, show, tap, transcript, Env};
 use busfactory_trace::{AttemptStatus, PayloadPolicy, StoreLimits, TraceStore};
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
@@ -203,7 +203,7 @@ pub fn sessions(
             let s = agents::resolve(&list, session).map_err(usage)?;
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return Err(usage(
-                    "forking needs a terminal for both input and output to confirm at: there is no --yes, and no tty means no junction",
+                    "forking needs a terminal for both input and output to confirm at: there is no --yes, and no tty means no fork",
                 ));
             }
             let set: Vec<(&str, &str)> = config_dir
@@ -246,7 +246,7 @@ pub fn sessions(
                 std::io::stdin().lock().read_line(&mut line).is_ok()
                     && matches!(line.trim(), "y" | "Y" | "yes")
             };
-            let (mut launch, attempt) = junction::launch(
+            let (mut launch, attempt) = fork::launch(
                 &e,
                 s,
                 text,

@@ -66,7 +66,7 @@ fn j479_plan_reports_needed_and_available_sessions() {
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::{Shared, State};
 use busfactory_core::config::Hooks;

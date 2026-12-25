@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use busfactory_core::agent::discover::{discover, scope_dirs, Discovered};
+use busfactory_core::driver::discover::{discover, scope_dirs, Discovered};
 use busfactory_core::assist::Seat;
 use busfactory_core::config::{self, Loaded};
 use busfactory_core::continuity::{transfer, Layout};
@@ -26,7 +26,7 @@ use busfactory_core::route::host::{Grants, Timetable};
 use busfactory_core::{
     expand, parse_mentions, AccountName, AccountRegistry, AccountView, App, AssignDriver,
     AutoTransfer, Bash, Budgets, BusfactoryError, Compactor, CreateTransfer, CredentialStore,
-    DriverName, Effects, Gate, HookEvent, HookInput, HookRunner, Junction, Limits, LogbookUpdate,
+    DriverName, Effects, Gate, HookEvent, HookInput, HookRunner, Fork, Limits, LogbookUpdate,
     MemoryAppend, MemoryRead, MemoryWrite, ModelCompactor, ModelDefaults, ModelId, Msg,
     Orchestrator, PermissionMode, Recall, Redactor, ResumeShift, Roster, RunRoute, Sandbox,
     SelectHints, SendMessage, SessionId, ShiftConfig, ShiftDeps, ShiftHandle, ShiftResult, Start,
@@ -844,11 +844,11 @@ impl Step for EnterLoop {
             match Index::open(&index_file) {
                 Ok(idx) => {
                     roster.text =
-                        busfactory_core::agent::roster::text_with(drivers.drivers.values(), |n| {
+                        busfactory_core::driver::roster::text_with(drivers.drivers.values(), |n| {
                             let s = idx
                                 .driver_stats(
                                     n.as_str(),
-                                    busfactory_core::agent::roster::RECENT_SHIFTS,
+                                    busfactory_core::driver::roster::RECENT_SHIFTS,
                                 )
                                 .ok()?;
                             Some((s.runs, s.completed))
@@ -1036,7 +1036,7 @@ impl Step for EnterLoop {
             let tool = busfactory_core::tools::SkillTool::new(Arc::new(skills));
             registry.register(Arc::new(tool));
         }
-        registry.register(Arc::new(Junction::new(orch.clone())));
+        registry.register(Arc::new(Fork::new(orch.clone())));
         registry.register(Arc::new(ResumeShift::new(orch.clone())));
         registry.register(Arc::new(SendMessage::new(orch.clone())));
         // The logbook, the transfers and the memory (01 section 8). The allow-list decides who
@@ -1317,7 +1317,7 @@ impl Step for EnterLoop {
                     let mut known = known
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let changed = busfactory_core::agent::reload_summary(&known, &defs);
+                    let changed = busfactory_core::driver::reload_summary(&known, &defs);
                     known.clone_from(&defs);
                     changed
                 };

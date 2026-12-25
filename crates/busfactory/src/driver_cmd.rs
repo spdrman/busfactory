@@ -5,9 +5,9 @@ use std::fs;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
-use busfactory_core::agent::def::{model_str, to_json, to_markdown};
-use busfactory_core::agent::discover::{discover, project_root, scope_dirs, Discovered};
-use busfactory_core::agent::validate::{validate_path, Report, ValidateCx};
+use busfactory_core::driver::def::{model_str, to_json, to_markdown};
+use busfactory_core::driver::discover::{discover, project_root, scope_dirs, Discovered};
+use busfactory_core::driver::validate::{validate_path, Report, ValidateCx};
 use busfactory_core::config::{self, Config};
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::skill::{self, SkillSet};
@@ -119,7 +119,7 @@ pub fn driver(cmd: &DriverCmd, g: &Global) -> Result<u8, BusfactoryError> {
 /// `driver import <dir>`: copies the definitions into `.busfactory/drivers/` with their hooks turned off
 /// and prints every hook with its command text (09 section 6).
 fn import(env: &Env, g: &Global, dir: &Path) -> Result<u8, BusfactoryError> {
-    use busfactory_core::agent::import::{import, Outcome};
+    use busfactory_core::driver::import::{import, Outcome};
     let from = env.cwd.join(dir);
     let to = project_dir(&env.cwd).join("drivers");
     let done = import(&from, &to).map_err(BusfactoryError::Usage)?;

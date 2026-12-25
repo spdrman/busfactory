@@ -918,7 +918,7 @@ pub enum RouteCmd {
         #[arg(long, value_name = "RUN")]
         rerun_of: Option<String>,
     },
-    /// Show, then write with --apply, the route's native drivers as Claude Code driver files
+    /// Show, then write with --apply, the route's native drivers as Claude Code agent files
     Export {
         target: String,
         /// Where the files go, relative to the project (default .claude/agents)

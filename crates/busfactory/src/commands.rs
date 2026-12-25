@@ -481,7 +481,7 @@ pub fn route_pack(
     force: bool,
     redactor: &Redactor,
 ) -> Result<u8, BusfactoryError> {
-    use busfactory_core::agent::Scope;
+    use busfactory_core::driver::Scope;
     use busfactory_core::route::{self, bundle};
     let usage = |m: String| BusfactoryError::Usage(format!("route pack: {m}"));
     let stem = output
@@ -633,7 +633,7 @@ pub fn route_install(
         allow_gates,
     };
     let wrote = bundle::install(&bytes, &to, redactor).map_err(|e| usage(e.to_string()))?;
-    let builtins = busfactory_core::agent::builtin::names();
+    let builtins = busfactory_core::driver::builtin::names();
     for p in wrote.iter().filter(|p| p.starts_with(&to.drivers_dir)) {
         let name = p
             .file_stem()

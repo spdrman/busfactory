@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use busfactory_core::agent::import::Outcome;
+use busfactory_core::driver::import::Outcome;
 use busfactory_core::persist::paths::project_dir;
 use busfactory_core::skill::{self, SkillSet};
 use busfactory_core::BusfactoryError;
