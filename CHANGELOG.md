@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Changed (depot)
+
+* The commands that take a bus find it without regard to letter case now (#768): `bus check-in`, `bus check-out`, `yard maintain`, `bus role`, `bus role --for` and `cache drop --forget-bus`. The name is looked up among the buses of the Swarm, the roster, `fleet.expected_buses` and the `[buses.<name>]` tables, and the spelling that is stored and audited is the bus's own, so "mars" and "MARS" are one roster row. A name that none of those knows is answered with `not_found` and the names that do exist (`no bus named venus; the buses are HIGARA, MARS`) and nothing is written, where it used to say `manager_unavailable` after it had already written a roster row. `bus role` and `bus role --for` still accept a name nobody knows yet, because a role can be set before the bus joins. The code is `not_found` and not a new one so that an older client can still read the error.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).
