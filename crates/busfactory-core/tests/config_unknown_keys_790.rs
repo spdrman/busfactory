@@ -30,7 +30,8 @@ fn every_unknown_key_of_the_file_is_listed_in_one_refusal_790() {
 
 #[test]
 fn each_key_names_the_closest_known_key_of_its_own_table_790() {
-    let said = refused("[tools]\nbash_timeout_sec = 5\nread_max_line = 9\n[control]\npresnt = true\n");
+    let said =
+        refused("[tools]\nbash_timeout_sec = 5\nread_max_line = 9\n[control]\npresnt = true\n");
     for (key, near) in [
         ("tools.bash_timeout_sec", "tools.bash_timeout_secs"),
         ("tools.read_max_line", "tools.read_max_lines"),
@@ -74,8 +75,11 @@ fn the_migration_page_is_named_only_when_there_is_more_than_one_key_790() {
 
 #[test]
 fn a_single_unknown_key_keeps_its_line_and_stays_one_line_790() {
-    let e = parse_file(Path::new("config.toml"), "[ui]\nmouse = true\n[tools]\nzzzzqqqq = 1\n")
-        .unwrap_err();
+    let e = parse_file(
+        Path::new("config.toml"),
+        "[ui]\nmouse = true\n[tools]\nzzzzqqqq = 1\n",
+    )
+    .unwrap_err();
     assert_eq!(e.line, Some(4));
     assert_eq!(e.message, "unknown key tools.zzzzqqqq");
 }

@@ -26,11 +26,26 @@ fn a_start_with_unknown_keys_is_refused_and_lists_all_of_them_with_no_value_790(
     let said = stderr(&out);
     assert_eq!(out.status.code(), Some(3), "{said}");
     assert!(out.stdout.is_empty());
-    assert!(said.contains("c.toml:2: unknown key tools.bash_timeout_sec"), "{said}");
-    assert!(said.contains("did you mean tools.bash_timeout_secs?"), "{said}");
-    assert!(said.contains("c.toml:3: unknown key tools.read_max_line"), "{said}");
-    assert!(said.contains("did you mean tools.read_max_lines?"), "{said}");
-    assert!(said.contains("c.toml:6: unknown key control.presnt"), "{said}");
+    assert!(
+        said.contains("c.toml:2: unknown key tools.bash_timeout_sec"),
+        "{said}"
+    );
+    assert!(
+        said.contains("did you mean tools.bash_timeout_secs?"),
+        "{said}"
+    );
+    assert!(
+        said.contains("c.toml:3: unknown key tools.read_max_line"),
+        "{said}"
+    );
+    assert!(
+        said.contains("did you mean tools.read_max_lines?"),
+        "{said}"
+    );
+    assert!(
+        said.contains("c.toml:6: unknown key control.presnt"),
+        "{said}"
+    );
     assert!(said.contains("did you mean control.present?"), "{said}");
     assert!(said.contains("docs/MIGRATION.md"), "{said}");
     assert!(!said.contains(SECRET), "{said}");
@@ -54,7 +69,10 @@ fn doctor_names_the_folders_of_the_config_directory_that_are_not_read_790() {
         .lines()
         .find(|l| l.contains("config folders"))
         .unwrap_or_else(|| panic!("{text}"));
-    assert!(row.contains("stale-folder") && row.contains("old-notes"), "{row}");
+    assert!(
+        row.contains("stale-folder") && row.contains("old-notes"),
+        "{row}"
+    );
     for read in ["drivers", "skills", "routes", "providers", "a-plain-file"] {
         assert!(!row.contains(read), "{row}");
     }
