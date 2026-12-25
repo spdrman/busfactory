@@ -169,11 +169,11 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     let seat_reservation = format!("--reserve-cpu {cpus} --reserve-memory {memory}");
     let guard_command = match &spec.guard_image {
         Some(image) => format!(
-            "{} || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} --env BUS_ID={{{{.Node.ID}}}} --env DEPOT_CONFIG=/etc/depot/config.toml --secret source=depot-guard-token,target=depot-guard-token --config source=depot-guard-config,target=/etc/depot/config.toml --config source=depot-ca,target=/etc/depot/ca.pem {image} sh -c 'busfactory depot probe --bus \"$BUS_ID\"'",
+            "{} || docker service create --detach --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} --env BUS_ID={{{{.Node.ID}}}} --env DEPOT_CONFIG=/etc/depot/config.toml --secret source=depot-guard-token,target=depot-guard-token --config source=depot-guard-config,target=/etc/depot/config.toml --config source=depot-ca,target=/etc/depot/ca.pem {image} sh -c 'busfactory depot probe --bus \"$BUS_ID\"'",
             crate::guard::update_command(&guard, &seat_reservation, image, true, None)
         ),
         None => format!(
-            "docker service update {seat_reservation} {guard} >/dev/null 2>&1 || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} {} sleep infinity",
+            "docker service update {seat_reservation} {guard} >/dev/null 2>&1 || docker service create --detach --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} {} sleep infinity",
             spec.helper_image
         ),
     };
@@ -198,9 +198,20 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
         tokio::time::sleep(delay).await;
     }
     if !running {
+        let errors = shell
+            .run(
+                manager,
+                &format!("docker service ps {guard} --no-trunc --format '{{{{.CurrentState}}}} {{{{.Error}}}}' | head -n 3"),
+            )
+            .await
+            .unwrap_or_default();
         return Err(run.fail(
             "guard running",
-            format!("{guard} is not running after {} tries", spec.wait_tries),
+            format!(
+                "{guard} is not running after {} tries: {}",
+                spec.wait_tries,
+                errors.trim()
+            ),
         ));
     }
     run.passed("guard running");
