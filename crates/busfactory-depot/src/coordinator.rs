@@ -3685,7 +3685,7 @@ impl Coordinator {
                     Some(deadline())
                 }
                 Some("stop:unschedulable") => Some(unschedulable(
-                    &never_fits(buses, &self.expected(), &passenger.request)
+                    &never_fits(buses, &self.holding_later(), &passenger.request)
                         .unwrap_or_else(|| "no bus can ever fit this passenger".to_string()),
                 )),
                 Some("stop:infrastructure_failed") => Some(refused(
@@ -3822,7 +3822,8 @@ impl Coordinator {
                 }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                if let Some(message) = never_fits(buses, &self.expected(), &passenger.request) {
+                if let Some(message) = never_fits(buses, &self.holding_later(), &passenger.request)
+                {
                     stops.push(unschedulable(&message));
                     return Ok(());
                 }
@@ -4345,7 +4346,7 @@ impl Coordinator {
                 }
                 continue;
             }
-            if let Some(message) = never_fits(buses, &self.expected(), &passenger.request) {
+            if let Some(message) = never_fits(buses, &self.holding_later(), &passenger.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
                     Some(ErrorCode::Unschedulable),
@@ -4616,8 +4617,10 @@ impl Coordinator {
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
                 }
-                for (name, why) in out_buses_holding(buses, &self.expected(), &passenger.request) {
-                    reason.push_str(&format!("; waits for {name} (out: {why})"));
+                for (name, why) in
+                    out_buses_holding(buses, &self.holding_later(), &passenger.request)
+                {
+                    reason.push_str(&format!("; waits for {name} ({why})"));
                 }
                 if steady_reason(passenger.reason.as_deref().unwrap_or_default())
                     != steady_reason(&reason)
@@ -5232,23 +5235,26 @@ fn bus_fit(config: &DepotConfig, bus: &BusInfo, request: &PassengerRequest) -> B
 
 fn on_roster<'a>(
     buses: &'a [BusInfo],
-    expected: &'a [String],
+    holding_later: &'a [(String, roster::Standing)],
 ) -> impl Iterator<Item = &'a BusInfo> {
-    buses
-        .iter()
-        .filter(move |w| w.eligible || expected.iter().any(|n| n.eq_ignore_ascii_case(&w.hostname)))
+    buses.iter().filter(move |w| {
+        w.eligible
+            || holding_later
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(&w.hostname))
+    })
 }
 
 fn out_buses_holding(
     buses: &[BusInfo],
-    expected: &[String],
+    holding_later: &[(String, roster::Standing)],
     request: &PassengerRequest,
 ) -> Vec<(String, String)> {
     if !request.alternatives.is_empty() {
         return request
             .arms()
             .iter()
-            .flat_map(|arm| out_buses_holding(buses, expected, arm))
+            .flat_map(|arm| out_buses_holding(buses, holding_later, arm))
             .collect();
     }
     if buses.iter().any(|w| {
@@ -5261,7 +5267,7 @@ fn out_buses_holding(
     }) {
         return Vec::new();
     }
-    on_roster(buses, expected)
+    on_roster(buses, holding_later)
         .filter(|w| !w.eligible)
         .filter(|w| {
             w.could_hold(
@@ -5271,7 +5277,17 @@ fn out_buses_holding(
                 request.gpus,
             )
         })
-        .map(|w| (w.hostname.clone(), w.ineligible_reasons.join(", ")))
+        .map(|w| {
+            let in_maintenance = holding_later.iter().any(|(name, standing)| {
+                *standing == roster::Standing::Maintenance && name.eq_ignore_ascii_case(&w.hostname)
+            });
+            let why = if in_maintenance {
+                "in maintenance".to_string()
+            } else {
+                format!("out: {}", w.ineligible_reasons.join(", "))
+            };
+            (w.hostname.clone(), why)
+        })
         .collect()
 }
 
@@ -5283,21 +5299,21 @@ fn budget_of(config: &DepotConfig, bus: &BusInfo) -> Option<u64> {
 
 fn never_fits(
     buses: &[BusInfo],
-    expected: &[String],
+    holding_later: &[(String, roster::Standing)],
     request: &PassengerRequest,
 ) -> Option<String> {
     if !request.alternatives.is_empty() {
         let reasons: Vec<Option<String>> = request
             .arms()
             .iter()
-            .map(|arm| never_fits(buses, expected, arm))
+            .map(|arm| never_fits(buses, holding_later, arm))
             .collect();
         return reasons
             .iter()
             .all(Option::is_some)
             .then(|| reasons.into_iter().flatten().collect::<Vec<_>>().join("; "));
     }
-    let mut eligible = on_roster(buses, expected).peekable();
+    let mut eligible = on_roster(buses, holding_later).peekable();
     eligible.peek()?;
     let eligible: Vec<&BusInfo> = eligible.collect();
     let holds = |w: &&BusInfo, requires: &[String], gpus: u32| {

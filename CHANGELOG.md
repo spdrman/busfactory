@@ -30,6 +30,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 * `busfactory doctor` has a `signature` check on macOS that fails and names the running program when its code signature does not verify, with the `codesign` line that fixes it (#769). A program killed at start cannot print anything, so this is only for one that still starts. `codesign --verify <path>` answers for one that does not.
 
+### Fixed (depot)
+
+* A passenger is unschedulable only when no bus on the roster, in any standing but out, could ever hold it (#766). A bus in maintenance (`yard maintain`, also while it still drains with its label on) used to drop out of that count the moment its label went, so every new passenger that only fitted there ended at once as unschedulable, and so did the ones already queued. They now wait as queued with `waits for <bus> (in maintenance)` and start when the bus is checked in again. A bus the roster has out (`bus check-out`) still does not count. An operator will see queued passengers where they used to see unschedulable ones while a bus is in the yard.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).
