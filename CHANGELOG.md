@@ -25,7 +25,11 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 * `busfactory depot yard maintain <bus>` drains the bus: it takes no new passengers, the ones riding there finish, and the label comes off when the last one is done. `--now` keeps the old immediate behaviour (#765).
 * The commands that take a bus name ignore letter case, and a name nothing knows is answered with `not_found` and the names that exist, without writing anything (#768).
-* Every Docker call of a reconcile pass has a time limit (`limits.docker_call_timeout_ms`, 5000), so one slow call no longer holds the whole pass, and `status` shows `stale reads` when an old answer was used (#776).
+* Every Docker call of a reconcile pass has a time limit (`limits.docker_call_timeout_ms`, 5000), so one slow call no longer holds the whole pass, and `status` shows `stale reads` when an old answer was used (#776). A read of the manager that runs past the limit is not cancelled: it finishes in the background and its answer is used when it lands, so a manager whose calls take a minute still places passengers, only slower.
+* Nothing is placed on an answer that did not land for the pass, whatever its age, and a queued passenger's reason says `waits for an answer from the manager` (#776). `limits.manager_stale_seconds` is 150 now (it was 30), and the fleet turns unhealthy in `health` and `buses` when no usable answer is left or a read fails.
+* `yard maintain` waits at most ten pass budgets for a running pass and then answers `coordinator_unavailable` without changing anything; `--now` does not wait (#765).
+* The janitor runs in its own loop and never touches a container of a passenger that is outstanding, so a slow removal no longer holds a pass (#776). The lists that ask Docker for sizes keep their 120 s limit.
+* `remove` and `inspect` always ask for a fresh task list, and `reload` says that `limits.docker_call_timeout_ms` and `limits.manager_stale_seconds` need a restart (#776, #772).
 
 ### Fixed
 

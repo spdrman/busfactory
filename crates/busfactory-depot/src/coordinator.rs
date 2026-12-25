@@ -74,7 +74,8 @@ const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const STALLED_PASSES: usize = 3;
 const PASS_WINDOW: usize = 200;
-const PLACEMENT_READ_MAX_MS: u64 = 10_000;
+const MAINTAIN_WAIT_PASS_BUDGETS: u32 = 10;
+const WAITS_FOR_ANSWER: &str = "waits for an answer from the manager";
 
 type OverBudget = Option<(u64, busfactory_depot_core::slow_pass::SlowPass)>;
 const AUTO_RETRY_BASE_MS: i64 = 30_000;
@@ -842,7 +843,20 @@ impl Coordinator {
         }
         let draining = change.standing == roster::Standing::Maintenance && !change.now;
         let _pass = match draining {
-            true => Some(self.tick.lock().await),
+            true => {
+                let patience = Duration::from_millis(self.config().limits.pass_budget_ms)
+                    * MAINTAIN_WAIT_PASS_BUDGETS;
+                let held = tokio::time::timeout(patience, self.tick.lock()).await;
+                Some(held.map_err(|_| {
+                    DepotError::new(
+                        ErrorCode::CoordinatorUnavailable,
+                        format!(
+                            "a reconcile pass is still running after {} s, so {name} was not changed; try again in a minute, or use --now to skip the wait",
+                            patience.as_secs()
+                        ),
+                    )
+                })?)
+            }
             false => None,
         };
         let _labels = self.label_changes.lock().await;
@@ -2876,6 +2890,31 @@ impl Coordinator {
         result
     }
 
+    fn wait_for_answer(&self) -> Result<(), DepotError> {
+        let queued = store::in_states(&*self.readers.get()?, &[PassengerState::Queued])?;
+        let changing: Vec<TripId> = queued
+            .iter()
+            .filter(|r| {
+                steady_reason(r.passenger.reason.as_deref().unwrap_or_default()) != WAITS_FOR_ANSWER
+            })
+            .map(|r| r.passenger.trip.id)
+            .collect();
+        if changing.is_empty() {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        let _held = TouchHold::hold(self);
+        for trip in changing {
+            let change = Change {
+                reason: Some(WAITS_FOR_ANSWER),
+                ..Change::default()
+            };
+            self.advance(&tx, trip, PassengerState::Queued, change)?;
+        }
+        tx.commit().map_err(internal)
+    }
+
     fn set_backend_error(&self, now: Option<String>) {
         let mut error = lock(&self.backend_error);
         if *error != now {
@@ -2983,16 +3022,12 @@ impl Coordinator {
         self.record_observed()?;
         timings.push((Phase::Follow, elapsed_ms(followed)));
         let dispatched = std::time::Instant::now();
-        let oldest_read_ms = stale.iter().map(|(_, age_ms)| *age_ms).max().unwrap_or(0);
-        let placed = if oldest_read_ms > PLACEMENT_READ_MAX_MS {
-            let held = format!(
-                "nothing is placed: the manager's answer is {} s old",
-                oldest_read_ms / 1000
-            );
-            if self.news("placement-stale", &held) {
-                tracing::warn!(oldest_read_ms, "{held}");
+        let placed = if !stale.is_empty() {
+            let held = "nothing is placed: waiting for an answer from the manager";
+            if self.news("placement-stale", held) {
+                tracing::warn!("{held}");
             }
-            Ok(())
+            self.wait_for_answer()
         } else {
             self.settled("placement-stale");
             self.dispatch(&buses).await

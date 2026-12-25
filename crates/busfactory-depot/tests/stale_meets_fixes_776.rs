@@ -57,6 +57,7 @@ async fn a_bus_below_the_disk_floor_stays_held_on_a_stale_read_and_is_used_when_
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Queued);
     assert_eq!(fleet.backend.creates(), 0);
+    fleet.backend.set_stale_reads(&[]);
     fleet.clock.advance(5_000);
     fleet.coordinator.report_disk("w1", 50 * GIB, 100 * GIB);
     fleet.tick().await;

@@ -76,23 +76,28 @@ fn alice() -> Principal {
     }
 }
 
-fn submit(coordinator: &Coordinator) -> TicketId {
+fn submit(coordinator: &Coordinator, key: &str) -> TicketId {
     let request: PassengerRequest = serde_json::from_value(json!({
         "argv": ["cargo", "test"],
         "image": "rust",
         "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
         "execution_timeout_seconds": 600,
-        "idempotency_key": "k",
+        "idempotency_key": key,
     }))
     .unwrap();
     coordinator.submit(&alice(), &request).unwrap().ticket_id
 }
 
-async fn places_within(coordinator: &Coordinator, api: &Shared, seconds: u64) -> bool {
+async fn places_within(
+    coordinator: &Coordinator,
+    api: &Shared,
+    count: usize,
+    seconds: u64,
+) -> bool {
     let until = std::time::Instant::now() + Duration::from_secs(seconds);
     while std::time::Instant::now() < until {
         let _ = coordinator.reconcile().await;
-        if !api.lock().unwrap().services.is_empty() {
+        if api.lock().unwrap().services.len() >= count {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -106,8 +111,8 @@ async fn a_manager_that_is_steadily_slower_than_the_call_limit_still_places_776(
     coordinator.reconcile().await.unwrap();
     slow(&api, "GET /tasks", Duration::from_millis(250));
     tokio::time::sleep(Duration::from_millis(700)).await;
-    submit(&coordinator);
-    assert!(places_within(&coordinator, &api, 5).await);
+    submit(&coordinator, "k");
+    assert!(places_within(&coordinator, &api, 1, 5).await);
     assert_eq!(api.lock().unwrap().services.len(), 1);
 }
 
@@ -156,9 +161,9 @@ async fn the_age_of_an_answer_counts_from_when_its_read_started_776() {
 async fn an_answer_that_took_over_ten_seconds_places_when_it_lands_776() {
     let (_dir, coordinator, api) = rig(100, 60_000).await;
     slow(&api, "GET /tasks", Duration::from_millis(10_500));
-    submit(&coordinator);
+    submit(&coordinator, "k");
     let began = std::time::Instant::now();
-    assert!(places_within(&coordinator, &api, 20).await);
+    assert!(places_within(&coordinator, &api, 1, 20).await);
     assert!(
         began.elapsed() >= Duration::from_secs(10),
         "{:?}",
@@ -383,4 +388,26 @@ async fn the_clean_up_loop_removes_without_the_pass_793() {
         bus.asked.lock().unwrap()
     );
     handle.abort();
+}
+
+#[tokio::test]
+async fn nothing_is_placed_on_a_fallback_list_that_predates_the_last_placement_793() {
+    let (_dir, coordinator, api) = rig(150, 5_000).await;
+    coordinator.reconcile().await.unwrap();
+    submit(&coordinator, "a");
+    coordinator.reconcile().await.unwrap();
+    assert_eq!(api.lock().unwrap().services.len(), 1);
+    slow(&api, "GET /services", Duration::from_millis(600));
+    let second = submit(&coordinator, "b");
+    coordinator.reconcile().await.unwrap();
+    coordinator.reconcile().await.unwrap();
+    assert_eq!(api.lock().unwrap().services.len(), 1);
+    let reason = coordinator
+        .status(&alice(), second)
+        .unwrap()
+        .reason
+        .unwrap();
+    assert!(reason.contains("an answer from the manager"), "{reason}");
+    api.lock().unwrap().delays.clear();
+    assert!(places_within(&coordinator, &api, 2, 5).await);
 }

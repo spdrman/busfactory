@@ -119,7 +119,7 @@ fn the_manager_stale_limit_defaults_to_two_and_a_half_minutes_and_cannot_be_zero
 }
 
 #[tokio::test]
-async fn nothing_is_placed_on_an_answer_older_than_ten_seconds_776() {
+async fn nothing_is_placed_on_a_fallback_answer_whatever_its_age_776() {
     let fleet = fleet_rig::fleet(&[("w1", fleet_rig::size(4, 8))]);
     let passenger = fleet.submit("a", 1);
     fleet.backend.set_stale_reads(&[("list buses", 12_000)]);
@@ -128,6 +128,10 @@ async fn nothing_is_placed_on_an_answer_older_than_ten_seconds_776() {
     assert_ne!(fleet.state(passenger), PassengerState::Running);
     assert_eq!(fleet.backend.creates(), 0);
     fleet.backend.set_stale_reads(&[("list buses", 4_000)]);
+    fleet.tick().await;
+    fleet.tick().await;
+    assert_eq!(fleet.backend.creates(), 0);
+    fleet.backend.set_stale_reads(&[]);
     fleet.tick().await;
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Running);
@@ -178,8 +182,9 @@ async fn a_create_whose_answer_was_lost_never_starts_the_passenger_twice_with_st
     let fleet = fleet_rig::fleet(&[("w1", fleet_rig::size(4, 8))]);
     let passenger = fleet.submit("a", 1);
     fleet.backend.fail_next_create(BackendErrorKind::Ambiguous);
+    fleet.tick().await;
     fleet.backend.set_stale_reads(&[("list services", 2_000)]);
-    for _ in 0..4 {
+    for _ in 0..3 {
         fleet.tick().await;
     }
     assert_eq!(fleet.backend.creates(), 1);
