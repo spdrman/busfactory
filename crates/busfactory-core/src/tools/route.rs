@@ -63,7 +63,7 @@ impl RunRoute {
         }
     }
 
-    /// `/route journey` with no lead running (#530). The route's stops all journey on the attached
+    /// `/route run` with no lead running (#530). The route's stops all run on the attached
     /// session, so the journey hangs under a synthetic root id (no model, no account) instead of a
     /// lead's run. A route with a stop that runs on busfactory still needs a lead and is refused
     /// before anything starts. It returns at once with the journey's handle (for `cancel_journey` and
@@ -184,7 +184,7 @@ impl RunRoute {
     /// Carries on a journey whose session went down from the route scheduler's journal `journal` (the id in
     /// `LeadlessJourney::journal`), as a new journey with its own handle. Stops the journal records as done
     /// are not run again. A stop that was in flight when the session went down may have happened, so
-    /// `reconcile` says for each such stop key whether it did (`true`) or not (`false`, it journeys
+    /// `reconcile` says for each such stop key whether it did (`true`) or not (`false`, it runs
     /// again); a journey that is not answered for stops there and says which. Refused when there is no
     /// route scheduler, no such journal, the plan changed since, or the journey ended for good (completed,
     /// failed or cancelled, which the route scheduler does not carry on).

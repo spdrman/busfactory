@@ -415,7 +415,7 @@ impl Launcher for ChildLauncher {
         let reference = self.registry().model_ref(model);
         let def = match target {
             ModelTarget::Run(run) => {
-                recall(&self.defs, *run).ok_or_else(|| format!("run {run} is not known"))?
+                recall(&self.defs, *run).ok_or_else(|| format!("shift {run} is not known"))?
             }
             ModelTarget::Instructor | ModelTarget::Navigator => {
                 seat_assist()?;

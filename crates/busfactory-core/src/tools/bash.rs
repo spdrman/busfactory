@@ -592,7 +592,7 @@ impl Tool for Bash {
             End::Timeout if routed.is_some() => {
                 return Err(ToolError::Io(std::io::Error::other(format!(
                     "stopped waiting for depot after {secs} s. The passenger may still be running: check \
-                     `busfactory depot list` before submitting it again"
+                     `busfactory depot passengers` before submitting it again"
                 ))));
             }
             End::Timeout => return Err(ToolError::Timeout),

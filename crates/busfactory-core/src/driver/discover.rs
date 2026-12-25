@@ -14,7 +14,7 @@ use crate::ids::DriverName;
 
 #[derive(Debug, Default)]
 pub struct Discovered {
-    /// In precedence order: `--agents`, project, user, extra dirs, built-ins.
+    /// In precedence order: `--drivers`, project, user, extra dirs, built-ins.
     pub drivers: IndexMap<DriverName, DriverDef>,
     pub warnings: Vec<String>,
     /// The roster text (01 section 1.5), for the `assign_driver` description.
@@ -24,7 +24,7 @@ pub struct Discovered {
 /// Most `*.md` files read from one scope directory (08 section 8).
 pub const MAX_FILES_PER_SCOPE: usize = 1_000;
 
-/// Walk the scopes. A file that fails to parse is skipped with a warning; a bad `--agents`
+/// Walk the scopes. A file that fails to parse is skipped with a warning; a bad `--drivers`
 /// value is an error, since the user typed it for this shift.
 ///
 /// `user_dir` is the already resolved `$XDG_CONFIG_HOME/busfactory/drivers`. Definitions from an
@@ -63,7 +63,7 @@ pub fn discover(
             };
             let (def, w) = from_fields(fields, &prompt, source)
                 .map_err(|e| DefError::Cli(format!("{name}: {e}")))?;
-            warnings.extend(w.into_iter().map(|w| format!("--agents {name}: {w}")));
+            warnings.extend(w.into_iter().map(|w| format!("--drivers {name}: {w}")));
             found.push(def);
         }
     }

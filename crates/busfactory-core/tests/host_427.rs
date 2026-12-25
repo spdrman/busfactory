@@ -1,4 +1,4 @@
-//! #427: `route journey`'s host. The route scheduler decides, the journal records, the host journeys what it is
+//! #427: `route run`'s host. The route scheduler decides, the journal records, the host carries out what it is
 //! told and stops where a person is needed. Stops and the vendor CLI are stand-ins here.
 
 use std::path::Path;
@@ -425,7 +425,7 @@ async fn a_journey_nobody_named_on_the_command_line_gets_no_approval_and_no_vend
     s.grants = Mutex::new(None);
     let done = drive(text, &s, &world).await.unwrap();
     assert!(
-        stopped(&done).contains("busfactory route journey"),
+        stopped(&done).contains("busfactory route run"),
         "{}",
         stopped(&done)
     );
