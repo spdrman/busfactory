@@ -161,6 +161,10 @@ impl Server {
                 "Driver name",
                 "Type the name of the driver again to confirm.",
             ),
+            false if tool.starts_with("extension_") => (
+                "Extension id",
+                "Type the id of the extension shown above again to confirm.",
+            ),
             false => ("Route name", "Type the name of the route again to confirm."),
         };
         let mut properties = json!({
@@ -216,6 +220,7 @@ impl Server {
             "journey_resume" => format!("Confirm: carry on a journey of the route {name}."),
             "driver_run" => format!("Confirm: start a shift of the driver {name}."),
             t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
+            t if t.starts_with("extension_") => self.extension_confirmation(t, args),
             "route_update" => format!("Confirm: overwrite the route {name}."),
             _ => format!("Confirm: create the route {name}."),
         };
@@ -248,6 +253,9 @@ impl Server {
                 .as_str()
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned);
+        }
+        if let Some(id) = crate::extension_tools::target(tool, args) {
+            return Some(id);
         }
         // A command tool without a name of its own (init, config init) retypes the tool's name.
         let own = args
@@ -283,6 +291,7 @@ impl Server {
                 true => "the id typed in the confirmation is not the session's, so nothing was sent".into(),
                 false if crate::cmd::changes(tool) => "the name typed in the confirmation is not the one asked for, so nothing was started".into(),
                 false if tool == "driver_run" => "the name typed in the confirmation is not the driver's name, so nothing was started".into(),
+                false if tool.starts_with("extension_") => "the id typed in the confirmation is not the extension's, so nothing was changed".into(),
                 false => "the name typed in the confirmation is not the route's name, so nothing was written or started".into(),
             });
         }

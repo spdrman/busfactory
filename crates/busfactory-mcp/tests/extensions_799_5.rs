@@ -50,7 +50,12 @@ fn call(
     args: Value,
 ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     let client = Implementation::new("claude-code", "1");
-    s.call(Some(&client), name, args.as_object().cloned(), Instant::now())
+    s.call(
+        Some(&client),
+        name,
+        args.as_object().cloned(),
+        Instant::now(),
+    )
 }
 
 fn ok(s: &busfactory_mcp::Server, name: &str, args: Value) -> Value {
@@ -90,7 +95,11 @@ fn package(home: &busfactory_testkit::Xdg, version: &str) -> std::path::PathBuf 
     let body = std::fs::read_to_string(&m)
         .unwrap()
         .replace("org.example.busfactory.examplecli", ID)
-        .replacen("version = \"0.1.0\"", &format!("version = \"{version}\""), 1);
+        .replacen(
+            "version = \"0.1.0\"",
+            &format!("version = \"{version}\""),
+            1,
+        );
     std::fs::write(&m, body).unwrap();
     dir
 }
@@ -100,7 +109,9 @@ fn registry_dir(home: &busfactory_testkit::Xdg) -> std::path::PathBuf {
 }
 
 fn publish(home: &busfactory_testkit::Xdg, version: &str) -> String {
-    Registry::publish(&registry_dir(home), &package(home, version)).unwrap().hash
+    Registry::publish(&registry_dir(home), &package(home, version))
+        .unwrap()
+        .hash
 }
 
 fn store(home: &busfactory_testkit::Xdg) -> Store {
@@ -121,7 +132,11 @@ fn names(s: &busfactory_mcp::Server) -> Vec<String> {
 
 fn installed(home: &busfactory_testkit::Xdg, s: &busfactory_mcp::Server, version: &str) -> String {
     let hash = publish(home, version);
-    ok(s, "extension_install", json!({"spec": format!("{ID}@{version}")}));
+    ok(
+        s,
+        "extension_install",
+        json!({"spec": format!("{ID}@{version}")}),
+    );
     hash
 }
 
@@ -130,8 +145,14 @@ fn j799_5_every_extension_tool_is_hidden_without_tools_and_listed_with_it() {
     let (off, _a) = server(false);
     let (on, _b) = server(true);
     for t in ALL_EXTENSION_TOOLS {
-        assert!(!names(&off).contains(&t.to_owned()), "{t} listed with tools off");
-        assert!(names(&on).contains(&t.to_owned()), "{t} missing with tools on");
+        assert!(
+            !names(&off).contains(&t.to_owned()),
+            "{t} listed with tools off"
+        );
+        assert!(
+            names(&on).contains(&t.to_owned()),
+            "{t} missing with tools on"
+        );
         let e = call(&off, t, json!({})).expect_err(t);
         assert_eq!(e.code.0, -32602, "{t}");
         assert!(e.message.contains("/mcp allow tools"), "{t}: {}", e.message);
@@ -146,7 +167,10 @@ fn j799_5_every_extension_tool_names_a_capability_the_keyboard_can_switch_on() {
             panic!("{t} needs {:?}", row.needs)
         };
         assert!(ALL.contains(&cap), "{t} needs {cap}, which is not in ALL");
-        assert!(!client_can(cap), "{t}: a client must not switch {cap} on for itself");
+        assert!(
+            !client_can(cap),
+            "{t}: a client must not switch {cap} on for itself"
+        );
     }
 }
 
@@ -171,21 +195,37 @@ fn j799_5_the_form_names_the_source_the_digest_and_what_the_package_lets_the_hos
         ("extension_enable", json!({"id": ID, "digest": hash})),
         ("extension_remove", json!({"id": ID})),
     ] {
-        let form = s.confirmation_form(tool, &args).unwrap_or_else(|| panic!("{tool}: no form"));
+        let form = s
+            .confirmation_form(tool, &args)
+            .unwrap_or_else(|| panic!("{tool}: no form"));
         let said = serde_json::to_string(&form).unwrap();
         assert!(said.contains(ID), "{tool}: {said}");
         assert!(said.contains("digest"), "{tool}: {said}");
         if tool != "extension_remove" {
-            assert!(said.contains(&source), "{tool} does not say where it comes from: {said}");
-            assert!(said.contains("argv"), "{tool} does not say what it lets the host run: {said}");
+            assert!(
+                said.contains(&source),
+                "{tool} does not say where it comes from: {said}"
+            );
+            assert!(
+                said.contains("argv"),
+                "{tool} does not say what it lets the host run: {said}"
+            );
         }
     }
-    let form = s.confirmation_form("extension_enable", &json!({"id": ID, "digest": hash})).unwrap();
-    assert!(serde_json::to_string(&form).unwrap().contains(&hash), "the digest the enable would match");
+    let form = s
+        .confirmation_form("extension_enable", &json!({"id": ID, "digest": hash}))
+        .unwrap();
+    assert!(
+        serde_json::to_string(&form).unwrap().contains(&hash),
+        "the digest the enable would match"
+    );
     let decline = ElicitResult::new(ElicitationAction::Decline);
     for tool in ASKS_FIRST {
         let args = json!({"id": ID, "spec": ID, "digest": hash});
-        assert!(s.confirmation_check(tool, &args, &decline).is_err(), "{tool}");
+        assert!(
+            s.confirmation_check(tool, &args, &decline).is_err(),
+            "{tool}"
+        );
     }
 }
 
@@ -208,9 +248,12 @@ fn j799_5_search_returns_the_registry_entries_the_cli_lists() {
     let rows: Vec<Value> = want
         .search("mycli")
         .iter()
-        .map(|e| json!({"id": e.id, "version": e.version, "hash": e.hash}))
+        .map(|e| serde_json::to_value(e).unwrap())
         .collect();
-    assert_eq!(ok(&s, "extension_search", json!({"query": "mycli"}))["extensions"], json!(rows));
+    assert_eq!(
+        ok(&s, "extension_search", json!({"query": "mycli"}))["extensions"],
+        json!(rows)
+    );
     assert_eq!(rows[0]["version"], "0.2.0");
 }
 
@@ -222,12 +265,29 @@ fn j799_5_enable_needs_the_digest_the_package_has_and_refusals_change_nothing() 
 
     let e = call(&s, "extension_enable", json!({"id": ID})).expect_err("no digest");
     assert_eq!(e.code.0, -32602);
-    assert!(refused(&s, "extension_enable", json!({"id": ID, "digest": "sha256:0000"})).contains(&hash));
-    assert!(refused(&s, "extension_enable", json!({"id": "org.nobody.nothing", "digest": hash})).contains("not installed"));
+    assert!(refused(
+        &s,
+        "extension_enable",
+        json!({"id": ID, "digest": "sha256:0000"})
+    )
+    .contains(&hash));
+    assert!(refused(
+        &s,
+        "extension_enable",
+        json!({"id": "org.nobody.nothing", "digest": hash})
+    )
+    .contains("not installed"));
     assert_eq!(state(&home), before);
 
     let on = ok(&s, "extension_enable", json!({"id": ID, "digest": hash}));
-    assert_eq!((on["id"].as_str(), on["enabled"].clone(), on["hash"].as_str()), (Some(ID), json!(true), Some(hash.as_str())));
+    assert_eq!(
+        (
+            on["id"].as_str(),
+            on["enabled"].clone(),
+            on["hash"].as_str()
+        ),
+        (Some(ID), json!(true), Some(hash.as_str()))
+    );
     assert_eq!(state(&home)["extensions"][ID]["disabled"], false);
 }
 
@@ -243,7 +303,10 @@ fn j799_5_a_revoked_extension_is_not_enabled() {
     let before = state(&home);
     let said = refused(&s, "extension_enable", json!({"id": ID, "digest": hash}));
     assert!(said.contains("withdrawn"), "{said}");
-    assert_eq!(state(&home)["extensions"][ID]["disabled"], before["extensions"][ID]["disabled"]);
+    assert_eq!(
+        state(&home)["extensions"][ID]["disabled"],
+        before["extensions"][ID]["disabled"]
+    );
     assert_eq!(state(&home)["extensions"][ID]["disabled"], true);
 }
 
@@ -293,17 +356,40 @@ fn j799_5_rollback_goes_back_one_version_and_with_nothing_before_it_changes_noth
 fn j799_5_publish_adds_a_package_to_the_registry_and_a_bad_directory_changes_nothing() {
     let (s, home) = server(true);
     let dir = package(&home, "0.1.0");
-    let done = ok(&s, "extension_publish", json!({"dir": dir.display().to_string()}));
-    assert_eq!((done["id"].as_str(), done["version"].as_str()), (Some(ID), Some("0.1.0")));
-    let entry = Registry::open(&registry_dir(&home)).unwrap().find(ID, None).unwrap().clone();
+    let done = ok(
+        &s,
+        "extension_publish",
+        json!({"dir": dir.display().to_string()}),
+    );
+    assert_eq!(
+        (done["id"].as_str(), done["version"].as_str()),
+        (Some(ID), Some("0.1.0"))
+    );
+    let entry = Registry::open(&registry_dir(&home))
+        .unwrap()
+        .find(ID, None)
+        .unwrap()
+        .clone();
     assert_eq!(done["hash"], entry.hash);
 
     let before = index(&home);
-    refused(&s, "extension_publish", json!({"dir": dir.display().to_string()}));
+    refused(
+        &s,
+        "extension_publish",
+        json!({"dir": dir.display().to_string()}),
+    );
     let empty = home.path().join("empty");
     std::fs::create_dir_all(&empty).unwrap();
-    refused(&s, "extension_publish", json!({"dir": empty.display().to_string()}));
-    refused(&s, "extension_publish", json!({"dir": home.path().join("missing").display().to_string()}));
+    refused(
+        &s,
+        "extension_publish",
+        json!({"dir": empty.display().to_string()}),
+    );
+    refused(
+        &s,
+        "extension_publish",
+        json!({"dir": home.path().join("missing").display().to_string()}),
+    );
     assert_eq!(index(&home), before);
 }
 
@@ -323,15 +409,36 @@ fn j799_5_no_extension_tool_takes_a_secret_or_a_way_around_the_digest() {
     let (s, home) = server(true);
     let hash = installed(&home, &s, "0.1.0");
     for t in ALL_EXTENSION_TOOLS {
-        for extra in ["token", "key", "password", "secret", "accept", "force", "approved"] {
-            let e = call(&s, t, json!({"id": ID, "spec": ID, "query": ID, "dir": "/", "digest": hash, extra: "sk-test-0123456789abcdef"}));
+        let (s, _fresh) = server(true);
+        for extra in [
+            "token", "key", "password", "secret", "accept", "force", "approved",
+        ] {
+            let e = call(
+                &s,
+                t,
+                json!({"id": ID, "spec": ID, "query": ID, "dir": "/", "digest": hash, extra: "sk-test-0123456789abcdef"}),
+            );
             assert!(e.is_err(), "{t} took {extra}");
         }
     }
-    let said = refused(&s, "extension_install", json!({"spec": "sk-ant-api03-0123456789abcdefghijklmnopqrstuvwxyz"}));
-    assert!(!said.contains("0123456789abcdefghijklmnopqrstuvwxyz"), "{said}");
-    let audit = std::fs::read_dir(home.paths.state.join("logs/mcp")).unwrap().flatten().map(|f| std::fs::read_to_string(f.path()).unwrap()).collect::<String>();
-    assert!(!audit.contains("0123456789abcdefghijklmnopqrstuvwxyz"), "{audit}");
+    let said = refused(
+        &s,
+        "extension_install",
+        json!({"spec": "sk-ant-api03-0123456789abcdefghijklmnopqrstuvwxyz"}),
+    );
+    assert!(
+        !said.contains("0123456789abcdefghijklmnopqrstuvwxyz"),
+        "{said}"
+    );
+    let audit = std::fs::read_dir(home.paths.state.join("logs/mcp"))
+        .unwrap()
+        .flatten()
+        .map(|f| std::fs::read_to_string(f.path()).unwrap())
+        .collect::<String>();
+    assert!(
+        !audit.contains("0123456789abcdefghijklmnopqrstuvwxyz"),
+        "{audit}"
+    );
 }
 
 #[test]
@@ -339,7 +446,10 @@ fn j799_5_the_installed_extension_checks_still_run_before_enable() {
     let (s, home) = server(true);
     let hash = installed(&home, &s, "0.1.0");
     let files = home.paths.data.join("extensions");
-    let tampered = walk(&files).into_iter().find(|p| p.ends_with("busfactory-extension.toml")).expect("an installed manifest");
+    let tampered = walk(&files)
+        .into_iter()
+        .find(|p| p.ends_with("busfactory-extension.toml"))
+        .expect("an installed manifest");
     let body = std::fs::read_to_string(&tampered).unwrap();
     std::fs::write(&tampered, format!("{body}\n# edited\n")).unwrap();
     let said = refused(&s, "extension_enable", json!({"id": ID, "digest": hash}));
@@ -367,12 +477,30 @@ fn j799_5_no_tool_that_changes_an_account_is_ever_listed() {
         caps.allow(cap).unwrap();
     }
     let (s, _home) = common::server(caps, Redactor::new());
-    let listed: Vec<String> = names(&s).into_iter().filter(|n| n.contains("account") || n.contains("credential")).collect();
+    let listed: Vec<String> = names(&s)
+        .into_iter()
+        .filter(|n| n.contains("account") || n.contains("credential"))
+        .collect();
     assert_eq!(listed, ["account_list"]);
-    let rows: Vec<&str> = TABLE.iter().map(|r| r.name).filter(|n| n.contains("account") || n.contains("credential") || n.contains("login") || n.contains("revoke")).collect();
+    let rows: Vec<&str> = TABLE
+        .iter()
+        .map(|r| r.name)
+        .filter(|n| {
+            n.contains("account")
+                || n.contains("credential")
+                || n.contains("login")
+                || n.contains("revoke")
+        })
+        .collect();
     assert_eq!(rows, ["account_list"]);
     for t in s.tools() {
         let schema = serde_json::to_string(&t.input_schema).unwrap();
-        assert!(!schema.contains("api_key") && !schema.contains("\"secret\"") && !schema.contains("password"), "{} takes a credential: {schema}", t.name);
+        assert!(
+            !schema.contains("api_key")
+                && !schema.contains("\"secret\"")
+                && !schema.contains("password"),
+            "{} takes a credential: {schema}",
+            t.name
+        );
     }
 }

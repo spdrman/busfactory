@@ -66,7 +66,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "tool_remove" => json!({ "removed": string }),
                 "extension_search" => json!({ "extensions": { "type": "array", "items": {
                     "type": "object",
-                    "properties": { "id": string, "version": string, "hash": string },
+                    "properties": { "id": string, "version": string, "hash": string, "path": string, "signature": { "type": "object" } },
                     "additionalProperties": false,
                 } } }),
                 "extension_install" => json!({ "id": string, "version": maybe, "hash": string, "verified": boolean, "enabled": boolean, "enable_with": string }),
@@ -212,7 +212,7 @@ impl Server {
                     let rows: Vec<Value> = registry()?
                         .search(given)
                         .into_iter()
-                        .map(|e| json!({ "id": e.id, "version": e.version, "hash": e.hash }))
+                        .filter_map(|e| serde_json::to_value(e).ok())
                         .collect();
                     Ok(json!({ "extensions": rows }))
                 }
