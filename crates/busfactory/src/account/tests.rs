@@ -58,9 +58,9 @@ const TOKEN: &str = "oauth-access-1-abcdef";
 const OR_KEY: &str = "sk-or-v1-0123456789abcdef0123456789abcdef";
 
 /// OpenRouter's account: the key its login hands back is the one the fake provider accepts.
-struct Router;
+struct Navigator;
 
-impl ProviderFactory for Router {
+impl ProviderFactory for Navigator {
     fn id(&self) -> ProviderId {
         ProviderId("openrouter")
     }
@@ -151,7 +151,7 @@ impl Rig {
             .unwrap(),
             keychain: self.keychain.clone(),
             factories: match (self.openrouter, self.offers_oauth, self.priced) {
-                (true, _, _) => vec![Box::new(Router)],
+                (true, _, _) => vec![Box::new(Navigator)],
                 (_, true, _) => vec![Box::new(Oauthy)],
                 (_, _, true) => vec![Box::new(Priced)],
                 _ => vec![Box::new(Strict)],
@@ -905,7 +905,7 @@ fn issue_359_revoke_forgets_the_openrouter_key_disables_the_account_and_names_wh
         cfg.contains("name = \"work\""),
         "the account stays, so a new login can reuse it"
     );
-    // busfactory can forget the key; revoking it at OpenRouter is the user's step, and the output says so.
+    // busfactory can forget the key; revoking it at OpenRouter is the user's stop, and the output says so.
     assert!(
         ran.out.contains("https://openrouter.ai/settings/keys"),
         "{}",

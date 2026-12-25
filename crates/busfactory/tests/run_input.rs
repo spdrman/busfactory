@@ -1,6 +1,6 @@
-//! `busfactory run --workflow` takes its input from the argument (what a person types) or from stdin
+//! `busfactory run --route` takes its input from the argument (what a person types) or from stdin
 //! (`-`, what `busfactory mcp` uses so the input is not on a command line, #246). Both reach the
-//! workflow as the same text, and a large input only works on stdin: one argument is capped.
+//! route as the same text, and a large input only works on stdin: one argument is capped.
 
 mod common;
 
@@ -22,7 +22,7 @@ const CHAIN: &str = r#"[
     Text("spare"), Stop(EndTurn), Text("spare"), Stop(EndTurn), Text("spare"), Stop(EndTurn),
 ]"#;
 
-/// `busfactory run --json --workflow fix`, the input as `arg` or, when `stdin` is given, on stdin
+/// `busfactory run --json --route fix`, the input as `arg` or, when `stdin` is given, on stdin
 /// after `-`.
 fn run_fix(arg: Option<&str>, stdin: Option<&[u8]>) -> Output {
     let home = xdg_temp();
@@ -31,7 +31,7 @@ fn run_fix(arg: Option<&str>, stdin: Option<&[u8]>) -> Output {
     assert!(init.status.success(), "{}", stderr(&init));
     fs::write(h.join("s.ron"), CHAIN).unwrap();
     let mut cmd = command(h);
-    cmd.args(["run", "--json", "--workflow", "fix", "--script"])
+    cmd.args(["run", "--json", "--route", "fix", "--script"])
         .arg(h.join("s.ron"));
     cmd.arg(arg.unwrap_or("-"));
     let Some(bytes) = stdin else {
@@ -51,23 +51,23 @@ fn run_fix(arg: Option<&str>, stdin: Option<&[u8]>) -> Output {
     out
 }
 
-/// The lead's call of the `workflow` tool.
-fn workflow_call(out: &Output) -> Value {
+/// The lead's call of the `route` tool.
+fn route_call(out: &Output) -> Value {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(out));
     let lines = ndjson(out);
     let call = lines
         .iter()
         .find(|l| l["type"] == "ToolCallRequested")
         .unwrap();
-    assert_eq!(call["call"]["name"], "workflow");
+    assert_eq!(call["call"]["name"], "route");
     call["call"].clone()
 }
 
 #[test]
-fn the_workflow_input_is_the_same_from_the_argument_and_from_stdin() {
-    let arg = workflow_call(&run_fix(Some("login fails silently"), None))["input"]["input"].clone();
+fn the_route_input_is_the_same_from_the_argument_and_from_stdin() {
+    let arg = route_call(&run_fix(Some("login fails silently"), None))["input"]["input"].clone();
     let piped =
-        workflow_call(&run_fix(None, Some(b"login fails silently\n")))["input"]["input"].clone();
+        route_call(&run_fix(None, Some(b"login fails silently\n")))["input"]["input"].clone();
     assert_eq!(arg, json!("login fails silently"));
     assert_eq!(piped, arg);
 }
@@ -76,9 +76,9 @@ fn the_workflow_input_is_the_same_from_the_argument_and_from_stdin() {
 fn a_one_megabyte_input_works_on_stdin() {
     let big = "0123456789abcdef".repeat(65_536);
     assert_eq!(big.len(), 1 << 20);
-    let call = workflow_call(&run_fix(None, Some(big.as_bytes())));
+    let call = route_call(&run_fix(None, Some(big.as_bytes())));
     // The event reports the size of a call this big instead of the call: all of the input, none
-    // of it cut or changed, is what the `workflow` tool's input weighs.
+    // of it cut or changed, is what the `route` tool's input weighs.
     let whole = json!({ "name": "fix", "input": big }).to_string().len();
     assert_eq!(call["input"], json!({ "bytes": whole, "truncated": true }));
 }

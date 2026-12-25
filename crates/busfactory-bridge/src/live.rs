@@ -29,9 +29,9 @@ pub const MAX_ROWS: u32 = 500;
 const MAX_CACHED_RUNS: usize = 4;
 pub const MAX_CACHED_EVENTS: usize = 200_000;
 
-/// The tool calls of one agent, kept up to date as events arrive.
+/// The tool calls of one driver, kept up to date as events arrive.
 #[derive(Default)]
-struct AgentTools {
+struct DriverTools {
     /// Indexes into the projection's tools, in the order they were first seen.
     calls: Vec<usize>,
     failed: u32,
@@ -56,13 +56,13 @@ struct Run {
     unsupported_schema: u64,
     events: Vec<TraceEvent>,
     projector: Projector,
-    /// Per agent, the index in `events` of the last event that changed its node.
+    /// Per driver, the index in `events` of the last event that changed its node.
     changed: Vec<usize>,
-    tools: HashMap<(Uuid, String), AgentTools>,
-    /// Per tool, the agent and outcome it is counted under.
+    tools: HashMap<(Uuid, String), DriverTools>,
+    /// Per tool, the driver and outcome it is counted under.
     counted: Vec<Option<(String, busfactory_trace::ToolOutcome)>>,
-    /// Per agent, the indexes of its events in `events`.
-    by_agent: HashMap<(Uuid, String), Vec<u32>>,
+    /// Per driver, the indexes of its events in `events`.
+    by_driver: HashMap<(Uuid, String), Vec<u32>>,
     attempts: HashMap<Uuid, Totals>,
     /// Per tool, whether its attempt's totals count it as failed.
     failed_tools: Vec<bool>,
@@ -90,7 +90,7 @@ impl Run {
             changed: Vec::new(),
             tools: HashMap::new(),
             counted: Vec::new(),
-            by_agent: HashMap::new(),
+            by_driver: HashMap::new(),
             attempts: HashMap::new(),
             failed_tools: Vec::new(),
             scanned: 0,
@@ -106,9 +106,9 @@ impl Run {
         e.position = at as u64 + 1;
         let touched = self.projector.push(&e);
         let p = self.projector.so_far();
-        if let Some(agent) = &e.agent_id {
-            let key = (e.attempt_id, agent.clone());
-            self.by_agent.entry(key).or_default().push(at as u32);
+        if let Some(driver) = &e.driver_id {
+            let key = (e.attempt_id, driver.clone());
+            self.by_driver.entry(key).or_default().push(at as u32);
         }
         let totals = self.attempts.entry(e.attempt_id).or_default();
         if let Some(ms) = millis(&e.observed_at) {
@@ -129,30 +129,33 @@ impl Run {
                 totals.failed += 1;
             }
         }
-        self.changed.resize(p.agents.len(), at);
-        for i in touched.agents {
+        self.changed.resize(p.drivers.len(), at);
+        for i in touched.drivers {
             self.changed[i] = at;
         }
         if let Some(i) = touched.tool {
             use busfactory_trace::ToolOutcome::{Failed, Unknown};
             let t = &p.tools[i];
             self.counted.resize(p.tools.len(), None);
-            let now = t.agent_id.clone().map(|a| (a, t.outcome));
+            let now = t.driver_id.clone().map(|a| (a, t.outcome));
             if self.counted[i] != now {
-                if let Some((agent, outcome)) = self.counted[i].take() {
-                    let c = self.tools.entry((t.attempt_id, agent)).or_default();
+                if let Some((driver, outcome)) = self.counted[i].take() {
+                    let c = self.tools.entry((t.attempt_id, driver)).or_default();
                     c.failed -= u32::from(outcome == Failed);
                     c.open -= u32::from(outcome == Unknown);
                     c.calls.retain(|x| *x != i);
                 }
-                if let Some((agent, outcome)) = &now {
-                    let c = self.tools.entry((t.attempt_id, agent.clone())).or_default();
+                if let Some((driver, outcome)) = &now {
+                    let c = self
+                        .tools
+                        .entry((t.attempt_id, driver.clone()))
+                        .or_default();
                     c.failed += u32::from(*outcome == Failed);
                     c.open += u32::from(*outcome == Unknown);
                     // Indexes only grow with time, so this keeps the order they were first seen.
                     let slot = c.calls.partition_point(|x| *x < i);
                     c.calls.insert(slot, i);
-                    if let Some(a) = self.projector.agent_index(t.attempt_id, agent) {
+                    if let Some(a) = self.projector.driver_index(t.attempt_id, driver) {
                         self.changed[a] = at;
                     }
                 }
@@ -162,9 +165,9 @@ impl Run {
         self.events.push(e);
     }
 
-    /// Agent `i` of `projector`, with its tool calls as (all, failed, never ended).
+    /// Driver `i` of `projector`, with its tool calls as (all, failed, never ended).
     fn node(&self, projector: &Projector, i: usize, tools: (u32, u32, u32)) -> GraphNodeDto {
-        let a = &projector.so_far().agents[i];
+        let a = &projector.so_far().drivers[i];
         let edge = projector.edge(i);
         let event = |position: u64| &self.events[position as usize - 1];
         let first = a.evidence.first().map(|ev| event(ev.position));
@@ -172,10 +175,10 @@ impl Run {
             .evidence
             .iter()
             .map(|ev| event(ev.position))
-            .find(|e| e.kind == EventKind::AgentStopped);
+            .find(|e| e.kind == EventKind::DriverStopped);
         GraphNodeDto {
             attempt_id: a.attempt_id.to_string(),
-            agent_id: clean(&a.agent_id, TEXT),
+            driver_id: clean(&a.driver_id, TEXT),
             provider: first
                 .map(|e| clean(&e.provider_extension, TEXT))
                 .filter(|p| !p.is_empty()),
@@ -234,9 +237,9 @@ impl Run {
             after: after.map(str::to_owned),
             next: next.map(|e| e.event_id.to_string()),
             more,
-            workflow_run_id: self.events.first().map(|e| e.workflow_run_id.to_string()),
+            journey_id: self.events.first().map(|e| e.journey_id.to_string()),
             events: self.events.len() as u32,
-            agents: p.agents.len() as u32,
+            drivers: p.drivers.len() as u32,
             tools: p.tools.len() as u32,
             gaps: p.gaps.len() as u32,
             attempts: p
@@ -251,8 +254,8 @@ impl Run {
             nodes: changed[..end]
                 .iter()
                 .map(|(_, i)| {
-                    let a = &p.agents[*i];
-                    let t = self.tools.get(&(a.attempt_id, a.agent_id.clone()));
+                    let a = &p.drivers[*i];
+                    let t = self.tools.get(&(a.attempt_id, a.driver_id.clone()));
                     let counts = t.map_or((0, 0, 0), |t| (t.calls.len() as u32, t.failed, t.open));
                     self.node(&self.projector, *i, counts)
                 })
@@ -262,7 +265,7 @@ impl Run {
         })
     }
 
-    fn agent(&self, run: &str, attempt_id: &str, agent_id: &str) -> Result<usize, BridgeError> {
+    fn driver(&self, run: &str, attempt_id: &str, driver_id: &str) -> Result<usize, BridgeError> {
         attempt_id
             .parse()
             .ok()
@@ -270,18 +273,18 @@ impl Run {
                 // The webview sends back the cleaned id it was given. `clean` cuts at TEXT characters,
                 // so two raw ids with the same first TEXT characters read as one and the first one
                 // wins. Only the person's own traces can do that.
-                self.projector.agent_index(a, agent_id).or_else(|| {
+                self.projector.driver_index(a, driver_id).or_else(|| {
                     self.projector
                         .so_far()
-                        .agents
+                        .drivers
                         .iter()
-                        .position(|x| x.attempt_id == a && clean(&x.agent_id, TEXT) == agent_id)
+                        .position(|x| x.attempt_id == a && clean(&x.driver_id, TEXT) == driver_id)
                 })
             })
             .ok_or_else(|| {
                 err(
                     ErrorCode::BadRequest,
-                    format!("{run} has no such agent: reload the graph"),
+                    format!("{run} has no such driver: reload the graph"),
                 )
             })
     }
@@ -436,24 +439,24 @@ impl Bridge {
                     delta: r.graph(run, after.as_deref(), *limit)?,
                 })
             }
-            Command::AgentTools {
+            Command::DriverTools {
                 run,
                 attempt_id,
-                agent_id,
+                driver_id,
                 offset,
                 limit,
             } => {
                 let r = self.follow(run)?;
-                let i = r.agent(run, attempt_id, agent_id)?;
-                let a = &r.projector.so_far().agents[i];
+                let i = r.driver(run, attempt_id, driver_id)?;
+                let a = &r.projector.so_far().drivers[i];
                 let calls = r
                     .tools
-                    .get(&(a.attempt_id, a.agent_id.clone()))
+                    .get(&(a.attempt_id, a.driver_id.clone()))
                     .map_or(&[][..], |t| &t.calls);
                 let n = limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE) as usize;
                 let all = &r.projector.so_far().tools;
-                Ok(Reply::AgentTools {
-                    agent_id: agent_id.clone(),
+                Ok(Reply::DriverTools {
+                    driver_id: driver_id.clone(),
                     offset: *offset,
                     total: calls.len() as u32,
                     tools: calls
@@ -470,7 +473,7 @@ impl Bridge {
                 child,
             } => {
                 let r = self.follow(run)?;
-                let i = r.agent(run, attempt_id, child)?;
+                let i = r.driver(run, attempt_id, child)?;
                 let e = r
                     .projector
                     .edge(i)
@@ -501,10 +504,10 @@ impl Bridge {
             Command::Metrics {
                 run,
                 attempt_id,
-                agent_id,
+                driver_id,
             } => {
                 let r = self.follow(run)?;
-                r.metrics(run, attempt_id, agent_id.as_deref())
+                r.metrics(run, attempt_id, driver_id.as_deref())
             }
             Command::Transcript {
                 run,

@@ -15,7 +15,7 @@
 # carried over (the row names the tree that really ran it) and a unit whose inputs did change runs whole.
 # A failed unit that nothing touched runs again, for cargo only the failed tests; if it passes it is
 # recorded as flaky. Anything that needed a retry is flaky, never pass. Retries: E2E_RETRIES, default 2.
-# The lab shard starts privileged containers, so it only runs with DEVQ_LAB_PRIVILEGED_OK=1.
+# The lab shard starts privileged containers, so it only runs with DEPOT_LAB_PRIVILEGED_OK=1.
 #
 # E2E_RUNNER=<cmd> replaces the container (tests only): <cmd> <shard> <image ref> <tree dir> <script>.
 # Exit: 0 every unit passed or was flaky, 3 something failed or has not run, 2 refused.
@@ -180,8 +180,8 @@ while IFS="$tab" read -r shard image kind id h cmd; do
       fi
     fi
   fi
-  if [ $kind = lab ] && [ "${DEVQ_LAB_PRIVILEGED_OK:-}" != 1 ]; then
-    echo "not run $shard $id: needs DEVQ_LAB_PRIVILEGED_OK=1"
+  if [ $kind = lab ] && [ "${DEPOT_LAB_PRIVILEGED_OK:-}" != 1 ]; then
+    echo "not run $shard $id: needs DEPOT_LAB_PRIVILEGED_OK=1"
     continue
   fi
   [ $verb = plan ] && { echo "run $shard $id ($why)"; continue; }
@@ -223,8 +223,8 @@ run_group() { # shard image
     if [ -n "${E2E_RUNNER:-}" ]; then "$E2E_RUNNER" "$shard" "$ref" "$work/tree" "$script"
     elif [ "$image" = host ]; then
       # the lab scripts drive docker themselves, from the exported tree
-      DEVQ_LAB_ID=${DEVQ_LAB_ID:-rel} DEVQ_LAB_SUBNET=${DEVQ_LAB_SUBNET:-10.231.55} DEVQ_LAB_TARGET_VOLUME=${DEVQ_LAB_TARGET_VOLUME:-$PREFIX-lab-target} \
-        DEVQ_LAB_DOCKER="${DEVQ_LAB_DOCKER:-$DH d $sel}" "$SLOT" "$sel" "$TIMEOUT" -- sh -c 'echo "=== HOST $SLOT_HOST"; cd "$1" && sh "$2"' lab "$work/tree" "$script"
+      DEPOT_LAB_ID=${DEPOT_LAB_ID:-rel} DEPOT_LAB_SUBNET=${DEPOT_LAB_SUBNET:-10.231.55} DEPOT_LAB_TARGET_VOLUME=${DEPOT_LAB_TARGET_VOLUME:-$PREFIX-lab-target} \
+        DEPOT_LAB_DOCKER="${DEPOT_LAB_DOCKER:-$DH d $sel}" "$SLOT" "$sel" "$TIMEOUT" -- sh -c 'echo "=== HOST $SLOT_HOST"; cd "$1" && sh "$2"' lab "$work/tree" "$script"
     else
       # shellcheck disable=SC2086
       "$SLOT" "$sel" "$TIMEOUT" -- bash tools/release-gate/e2e-shards.sh __container "$ref" "e2e-$shard-$nonce" "$work/tree" "$script" $volumes

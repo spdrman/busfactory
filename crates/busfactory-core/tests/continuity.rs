@@ -1,12 +1,12 @@
-//! C1.4: the continuity tools (ledger, handoff, recall, memory) called the way a run calls them,
-//! and the handoff samples in `fixtures/handoffs/`.
+//! C1.4: the continuity tools (logbook, transfer, recall, memory) called the way a shift calls them,
+//! and the transfer samples in `fixtures/transfers/`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use busfactory_core::config::Config;
-use busfactory_core::continuity::handoff::Handoff;
-use busfactory_core::continuity::{ledger, Layout};
+use busfactory_core::continuity::transfer::Transfer;
+use busfactory_core::continuity::{logbook, Layout};
 use busfactory_core::*;
 use busfactory_testkit::{xdg_temp, Xdg};
 use serde_json::{json, Value};
@@ -34,7 +34,7 @@ fn rig() -> Rig {
     .unwrap();
     let (tx, rx) = mpsc::channel(32);
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: project,
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -55,12 +55,12 @@ impl Rig {
         std::iter::from_fn(|| self.rx.try_recv().ok()).collect()
     }
 
-    fn memory(&mut self, agent: &str) -> PathBuf {
+    fn memory(&mut self, driver: &str) -> PathBuf {
         let dir = self
             .layout
             .project
-            .join(".busfactory/agent-memory-local")
-            .join(agent);
+            .join(".busfactory/driver-memory-local")
+            .join(driver);
         self.cx.memory = Some(dir.clone());
         dir
     }
@@ -73,7 +73,7 @@ fn out(r: Result<ToolOutput, ToolError>) -> Value {
 // ---- fixtures -------------------------------------------------------------------------------
 
 fn fixtures() -> Vec<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/handoffs");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/transfers");
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
         .unwrap()
         .flatten()
@@ -90,13 +90,13 @@ fn the_continuous_claude_samples_parse_unchanged_and_round_trip() {
     assert!(samples.len() >= 4, "{samples:?}");
     for path in samples {
         let text = fs::read_to_string(&path).unwrap();
-        let h = Handoff::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let h = Transfer::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert!(
             !h.goal().is_empty() && !h.now().is_empty(),
             "{}",
             path.display()
         );
-        let again = Handoff::parse(&h.to_yaml()).unwrap();
+        let again = Transfer::parse(&h.to_yaml()).unwrap();
         assert_eq!(again, h, "{}", path.display());
         assert_eq!(again.to_json(), h.to_json(), "{}", path.display());
     }
@@ -105,10 +105,10 @@ fn the_continuous_claude_samples_parse_unchanged_and_round_trip() {
 #[test]
 fn the_spec_example_keeps_every_field() {
     let text = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/handoffs/auth-refactor.yaml"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/transfers/auth-refactor.yaml"),
     )
     .unwrap();
-    let j = Handoff::parse(&text).unwrap().to_json();
+    let j = Transfer::parse(&text).unwrap().to_json();
     assert_eq!(j["session"], "auth-refactor");
     assert_eq!(j["date"], "2026-11-07");
     assert_eq!(j["status"], "partial");
@@ -131,7 +131,7 @@ fn the_spec_example_keeps_every_field() {
 
 // ---- who gets which tool --------------------------------------------------------------------
 
-fn names(def: &AgentDef, role: Role) -> Vec<String> {
+fn names(def: &DriverDef, role: Role) -> Vec<String> {
     effective_tools(def, role, 0, false, 3)
         .allow
         .into_iter()
@@ -143,19 +143,19 @@ fn names(def: &AgentDef, role: Role) -> Vec<String> {
 fn the_continuity_tools_are_the_leads_and_memory_follows_the_definition() {
     let def = default_def();
     let lead = names(&def, Role::Lead);
-    for t in ["ledger_update", "create_handoff", "recall"] {
+    for t in ["logbook_update", "create_transfer", "recall"] {
         assert!(lead.iter().any(|n| n == t), "lead lacks {t}");
         assert!(
-            !names(&def, Role::Worker).iter().any(|n| n == t),
-            "a worker has {t}"
+            !names(&def, Role::Driver).iter().any(|n| n == t),
+            "a driver has {t}"
         );
     }
     assert!(!lead.iter().any(|n| n.starts_with("memory_")));
-    let with_memory = AgentDef {
+    let with_memory = DriverDef {
         memory: Some(MemoryScope::Project),
         ..def
     };
-    for role in [Role::Lead, Role::Worker] {
+    for role in [Role::Lead, Role::Driver] {
         let n = names(&with_memory, role);
         assert!(
             ["memory_read", "memory_write", "memory_append"]
@@ -164,29 +164,34 @@ fn the_continuity_tools_are_the_leads_and_memory_follows_the_definition() {
             "{role:?}"
         );
     }
-    assert!(!names(&with_memory, Role::Advisor)
+    assert!(!names(&with_memory, Role::Instructor)
         .iter()
         .any(|n| n.starts_with("memory_")));
 }
 
-fn default_def() -> AgentDef {
-    let found =
-        busfactory_core::agent::discover::discover(None, Path::new("/nonexistent"), None, &[], &[])
-            .unwrap();
+fn default_def() -> DriverDef {
+    let found = busfactory_core::driver::discover::discover(
+        None,
+        Path::new("/nonexistent"),
+        None,
+        &[],
+        &[],
+    )
+    .unwrap();
     found
-        .agents
+        .drivers
         .values()
         .find(|d| d.role == Role::Lead)
         .expect("a built-in lead")
         .clone()
 }
 
-// ---- ledger_update --------------------------------------------------------------------------
+// ---- logbook_update --------------------------------------------------------------------------
 
 #[tokio::test]
-async fn ledger_update_changes_the_file_and_tells_the_status_bar() {
+async fn logbook_update_changes_the_file_and_tells_the_status_bar() {
     let mut r = rig();
-    let tool = LedgerUpdate::new(r.layout.clone(), r.redactor.clone());
+    let tool = LogbookUpdate::new(r.layout.clone(), r.redactor.clone());
     let got = out(tool
         .call(
             &r.cx,
@@ -207,24 +212,24 @@ async fn ledger_update_changes_the_file_and_tells_the_status_bar() {
         )
         .await);
 
-    let l = ledger::read(&r.layout).unwrap().unwrap();
+    let l = logbook::read(&r.layout).unwrap().unwrap();
     assert_eq!(l.goal(), "Move auth to middleware");
     assert_eq!(
         l.items("In Progress"),
         ["write the test", "run the migration", "ship"]
     );
-    let file = fs::read_to_string(r.layout.ledger()).unwrap();
+    let file = fs::read_to_string(r.layout.logbook()).unwrap();
     assert!(
         file.contains("## In Progress\n- write the test\n"),
         "{file}"
     );
 
-    // The last two messages carry the goal and the first open item, which `model:ledger` holds.
+    // The last two messages carry the goal and the first open item, which `model:logbook` holds.
     let sent: Vec<(String, String)> = r
         .msgs()
         .into_iter()
         .filter_map(|m| match m {
-            Msg::Command(Command::LedgerUpdate { section, text }) => Some((section, text)),
+            Msg::Command(Command::LogbookUpdate { section, text }) => Some((section, text)),
             _ => None,
         })
         .collect();
@@ -234,11 +239,11 @@ async fn ledger_update_changes_the_file_and_tells_the_status_bar() {
 }
 
 #[tokio::test]
-async fn ledger_update_refuses_an_unknown_section_and_scrubs_secrets() {
+async fn logbook_update_refuses_an_unknown_section_and_scrubs_secrets() {
     let r = rig();
     r.redactor
         .register(&AccountName("work".into()), "sk-very-secret-key");
-    let tool = LedgerUpdate::new(r.layout.clone(), r.redactor.clone());
+    let tool = LogbookUpdate::new(r.layout.clone(), r.redactor.clone());
     let err = tool
         .call(&r.cx, json!({"section": "Notes", "text": "x"}))
         .await
@@ -257,19 +262,19 @@ async fn ledger_update_refuses_an_unknown_section_and_scrubs_secrets() {
             json!({"section": "Decisions", "text": "use sk-very-secret-key for the test"}),
         )
         .await);
-    let file = fs::read_to_string(r.layout.ledger()).unwrap();
+    let file = fs::read_to_string(r.layout.logbook()).unwrap();
     assert!(
         !file.contains("sk-very-secret-key") && file.contains("[redacted:work]"),
         "{file}"
     );
 }
 
-// ---- create_handoff -------------------------------------------------------------------------
+// ---- create_transfer -------------------------------------------------------------------------
 
 #[tokio::test]
-async fn create_handoff_writes_the_schema_and_announces_the_file() {
+async fn create_transfer_writes_the_schema_and_announces_the_file() {
     let mut r = rig();
-    let tool = CreateHandoff::new(
+    let tool = CreateTransfer::new(
         r.layout.clone(),
         r.redactor.clone(),
         Some("PARTIAL_PLUS".into()),
@@ -283,8 +288,8 @@ async fn create_handoff_writes_the_schema_and_announces_the_file() {
         .await,
     );
     let path = PathBuf::from(got["path"].as_str().unwrap());
-    assert_eq!(path.parent().unwrap(), r.layout.handoff_dir());
-    let h = Handoff::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(path.parent().unwrap(), r.layout.transfer_dir());
+    let h = Transfer::parse(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(h.text("outcome").as_deref(), Some("PARTIAL_PLUS"));
     assert_eq!(h.text("session").as_deref(), Some("auth"));
     assert_eq!(
@@ -294,7 +299,7 @@ async fn create_handoff_writes_the_schema_and_announces_the_file() {
     assert!(r
         .msgs()
         .iter()
-        .any(|m| matches!(m, Msg::HandoffWritten { path: p } if *p == path)));
+        .any(|m| matches!(m, Msg::TransferWritten { path: p } if *p == path)));
 
     // The model's own outcome beats the session's.
     let got = out(tool
@@ -303,14 +308,14 @@ async fn create_handoff_writes_the_schema_and_announces_the_file() {
             json!({"goal": "g", "now": "n", "outcome": "FAILED", "status": "blocked"}),
         )
         .await);
-    let h = Handoff::parse(&fs::read_to_string(got["path"].as_str().unwrap()).unwrap()).unwrap();
+    let h = Transfer::parse(&fs::read_to_string(got["path"].as_str().unwrap()).unwrap()).unwrap();
     assert_eq!(h.text("outcome").as_deref(), Some("FAILED"));
 }
 
 #[tokio::test]
-async fn create_handoff_needs_goal_and_now() {
+async fn create_transfer_needs_goal_and_now() {
     let r = rig();
-    let tool = CreateHandoff::new(r.layout.clone(), r.redactor.clone(), None);
+    let tool = CreateTransfer::new(r.layout.clone(), r.redactor.clone(), None);
     for bad in [
         json!({"goal": "g"}),
         json!({"now": "n"}),
@@ -326,22 +331,22 @@ async fn create_handoff_needs_goal_and_now() {
             .expect_err(&bad.to_string());
         assert!(matches!(err, ToolError::Invalid(_)), "{bad}: {err}");
     }
-    assert!(!r.layout.handoffs().exists(), "nothing was written");
+    assert!(!r.layout.transfers().exists(), "nothing was written");
 }
 
 // ---- recall ---------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn recall_finds_memory_ledgers_and_handoffs_with_snippets() {
+async fn recall_finds_memory_logbooks_and_transfers_with_snippets() {
     let r = rig();
-    let user = r.layout.data.join("agent-memory/lead");
+    let user = r.layout.data.join("driver-memory/lead");
     fs::create_dir_all(&user).unwrap();
     fs::write(
         user.join("LEARNINGS.md"),
         "- [fact, high] the migration needs the staging flag\n",
     )
     .unwrap();
-    ledger::update(
+    logbook::update(
         &r.layout,
         "goal",
         "finish the migration of auth",
@@ -430,7 +435,7 @@ async fn memory_tools_read_write_and_append_inside_the_directory() {
     // The local scope is kept out of version control the first time it is written.
     assert_eq!(
         fs::read_to_string(r.layout.project.join(".gitignore")).unwrap(),
-        ".busfactory/agent-memory-local/\n"
+        ".busfactory/driver-memory-local/\n"
     );
 }
 

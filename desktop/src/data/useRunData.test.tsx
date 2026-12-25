@@ -3,13 +3,13 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Invoke } from "../../../crates/busfactory-bridge/ts/bridge";
-import { agent } from "../workspaces/run/testNodes";
+import { driver } from "../workspaces/run/testNodes";
 import { useRunData } from "./useRunData";
 
 const ok = (reply: unknown) => JSON.stringify({ status: "ok", reply });
 const delta = (after: string | null, next: string, nodes: unknown[]) => ({
   kind: "graph",
-  delta: { schema_version: 1, run: "r", after, next, more: false, workflow_run_id: "wf", events: 1, agents: 1, tools: 0, gaps: 0, attempts: [{ attempt_id: "att", status: null, requires_reconciliation: false }], nodes, levels: "", parent_unavailable: "" },
+  delta: { schema_version: 1, run: "r", after, next, more: false, journey_id: "wf", events: 1, drivers: 1, tools: 0, gaps: 0, attempts: [{ attempt_id: "att", status: null, requires_reconciliation: false }], nodes, levels: "", parent_unavailable: "" },
 });
 
 describe("useRunData", () => {
@@ -24,7 +24,7 @@ describe("useRunData", () => {
         replaced = true;
         return JSON.stringify({ status: "error", error: { code: "cursor_unknown", message: "reload" } });
       }
-      return ok(delta(command.after, replaced ? "e2" : "e1", command.after === null ? [agent(replaced ? "new" : "old", null)] : []));
+      return ok(delta(command.after, replaced ? "e2" : "e1", command.after === null ? [driver(replaced ? "new" : "old", null)] : []));
     };
     const { result, unmount } = renderHook(() => useRunData(invoke, "r"));
     await waitFor(() => expect([...(result.current.graph?.nodes.keys() ?? [])]).toEqual(["att/new"]));

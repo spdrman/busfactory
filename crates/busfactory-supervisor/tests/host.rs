@@ -137,7 +137,7 @@ async fn a_stand_in_replaying_the_foreground_run_ends_completed_with_the_full_gr
     assert_eq!(events.first().unwrap().kind, EventKind::AttemptStarted);
     assert_eq!(last(&events).kind, EventKind::AttemptCompleted);
     let p = project(&events);
-    assert_eq!((p.agents.len(), p.edges.len(), p.tools.len()), (3, 2, 2));
+    assert_eq!((p.drivers.len(), p.edges.len(), p.tools.len()), (3, 2, 2));
 }
 
 #[tokio::test]

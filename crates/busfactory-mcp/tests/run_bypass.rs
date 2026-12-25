@@ -7,7 +7,7 @@ use std::fs;
 use std::time::Instant;
 
 use busfactory_core::Redactor;
-use busfactory_mcp::{Caps, RunConfig};
+use busfactory_mcp::{Caps, ShiftConfig};
 use serde_json::json;
 
 #[test]
@@ -17,16 +17,16 @@ fn bypass_is_unreachable_through_mcp_even_with_busfactory_i_know() {
         Caps::new(false, false, true, vec![]).unwrap(),
         Redactor::new(),
     );
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("ship.toml"),
-        "[[step]]\nagent = \"plan\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\ndriver = \"plan\"\nprompt = \"{{input}}\"\n",
     )
     .unwrap();
     let fake_dir = home.path().join("fake");
     fs::create_dir_all(&fake_dir).unwrap();
-    let server = server.with_runs(RunConfig::new(common::fake_busfactory(&fake_dir), 20.0));
+    let server = server.with_runs(ShiftConfig::new(common::fake_busfactory(&fake_dir), 20.0));
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -36,16 +36,18 @@ fn bypass_is_unreachable_through_mcp_even_with_busfactory_i_know() {
         .as_object()
         .cloned();
     let started = rt
-        .block_on(server.call_async(None, None, "workflow_run", args, Instant::now()))
+        .block_on(server.call_async(None, None, "route_run", args, Instant::now()))
         .unwrap();
-    let run = serde_json::to_value(started).unwrap()["structuredContent"]["run"]
+    let run = serde_json::to_value(started).unwrap()["structuredContent"]["execution"]
         .as_str()
         .unwrap()
         .to_owned();
     for _ in 0..50 {
-        let args = json!({ "run": run, "wait_ms": 1000 }).as_object().cloned();
+        let args = json!({ "execution": run, "wait_ms": 1000 })
+            .as_object()
+            .cloned();
         let body = rt
-            .block_on(server.call_async(None, None, "run_status", args, Instant::now()))
+            .block_on(server.call_async(None, None, "execution_status", args, Instant::now()))
             .unwrap();
         if !serde_json::to_value(body).unwrap()["structuredContent"]["exit_code"].is_null() {
             break;

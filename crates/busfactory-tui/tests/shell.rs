@@ -66,28 +66,28 @@ fn below_80x24_the_frame_is_a_message() {
 #[test]
 fn the_rail_is_a_strip_under_98_columns_and_a_opens_it() {
     assert_eq!(rig((97, 46)).ui.drawn.areas.rail.width, 3);
-    assert_eq!(rig((98, 46)).ui.drawn.areas.rail.width, 22);
+    assert_eq!(rig((98, 46)).ui.drawn.areas.rail.width, 25);
     let mut r = rig((80, 24));
     assert!(!r.text().contains("OPUS 5.5 ─"));
     focus_cards(&mut r);
     assert_eq!(
         names(&r.press('a')),
-        ["Ui(Focus(Advisor))", "Ui(ToggleRail)"]
+        ["Ui(Focus(Instructor))", "Ui(ToggleRail)"]
     );
     assert!(r.text().contains("OPUS 5.5 ─"), "{}", r.text());
     assert_frame!(r.frame(), "shell_rail_open_80x24");
     // On the open rail `a` only keeps the focus there; the strip toggles back.
-    assert_eq!(names(&r.press('a')), ["Ui(Focus(Advisor))"]);
+    assert_eq!(names(&r.press('a')), ["Ui(Focus(Instructor))"]);
     r.app.step(Msg::Ui(UiIntent::ToggleRail)).unwrap();
     r.settle();
     assert!(!r.text().contains("OPUS 5.5 ─"));
 }
 
 #[test]
-fn the_ledger_segment_needs_100_columns() {
-    for (cols, shown) in [(99, false), (100, true), (120, true)] {
+fn the_logbook_segment_needs_108_columns() {
+    for (cols, shown) in [(107, false), (108, true), (120, true)] {
         let mut app = replay_app();
-        app.step(Msg::Command(Command::LedgerUpdate {
+        app.step(Msg::Command(Command::LogbookUpdate {
             section: "goal".into(),
             text: "ship it".into(),
         }))
@@ -95,7 +95,7 @@ fn the_ledger_segment_needs_100_columns() {
         let r = Rig::new(app, (cols, 40), Theme::recording());
         let status = last_line(&r.text()).to_owned();
         assert_eq!(
-            status.contains("ledger: ship it"),
+            status.contains("logbook: ship it"),
             shown,
             "{cols}: {status}"
         );
@@ -125,9 +125,9 @@ fn tab_cycles_prompt_cards_log_rail_prompt_and_shift_tab_goes_back() {
         r.key(K::Tab);
         seen.push(focus(&r));
     }
-    assert_eq!(seen, ["input", "cards", "log", "advisor", "input"]);
+    assert_eq!(seen, ["input", "cards", "log", "instructor", "input"]);
     r.key_with(K::BackTab, KeyModifiers::SHIFT);
-    assert_eq!(focus(&r), "advisor");
+    assert_eq!(focus(&r), "instructor");
     // The focused pane shows it: the log border takes the focus colour.
     r.key(K::Tab);
     r.key(K::Tab);

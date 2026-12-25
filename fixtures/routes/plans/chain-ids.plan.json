@@ -1,0 +1,231 @@
+{
+  "approvals": {
+    "required_for": [],
+    "stops": {}
+  },
+  "compiler": "busfactory-route-compiler/2",
+  "connections": [
+    {
+      "from": "draft",
+      "kind": "sequence",
+      "to": "check"
+    },
+    {
+      "from": "check",
+      "kind": "retry",
+      "max_iterations": 1,
+      "to": "draft"
+    },
+    {
+      "from": "input",
+      "kind": "data",
+      "to": "draft",
+      "via": "input"
+    },
+    {
+      "from": "draft",
+      "kind": "data",
+      "to": "check",
+      "via": "stops.draft.summary"
+    },
+    {
+      "from": "input",
+      "kind": "data",
+      "to": "check",
+      "via": "input"
+    }
+  ],
+  "drivers": {
+    "general": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
+      "tools": [
+        "read",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "ls",
+        "bash",
+        "report_artifact",
+        "web_fetch",
+        "skill",
+        "assign_driver",
+        "mcp:*"
+      ]
+    }
+  },
+  "entry": "draft",
+  "envelope": {
+    "max_driver_shifts": null,
+    "max_parallel": null,
+    "max_wall_seconds": null,
+    "worst_case_driver_shifts": 4
+  },
+  "fan_out": [],
+  "jev": {
+    "decisions": [
+      {
+        "decision": {
+          "decision_source": "jev_deterministic",
+          "execution_mode": "busfactory_managed",
+          "policy_evidence": [
+            "risk:side_effects",
+            "status:busfactory=available",
+            "mode:as_requested"
+          ],
+          "reason_code": "pinned_runtime",
+          "selected_runtime": "busfactory"
+        },
+        "request": {
+          "budget_class": "unbounded",
+          "candidates": [
+            "busfactory"
+          ],
+          "parent_runtime": null,
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
+          "requested_mode": "busfactory_managed",
+          "requires": [
+            "headless",
+            "one_shot"
+          ],
+          "risk_class": "side_effects",
+          "task_id": "draft"
+        },
+        "stop": "draft"
+      },
+      {
+        "decision": {
+          "decision_source": "jev_deterministic",
+          "execution_mode": "busfactory_managed",
+          "policy_evidence": [
+            "risk:side_effects",
+            "status:busfactory=available",
+            "mode:as_requested"
+          ],
+          "reason_code": "pinned_runtime",
+          "selected_runtime": "busfactory"
+        },
+        "request": {
+          "budget_class": "unbounded",
+          "candidates": [
+            "busfactory"
+          ],
+          "parent_runtime": null,
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
+          "requested_mode": "busfactory_managed",
+          "requires": [
+            "headless",
+            "one_shot"
+          ],
+          "risk_class": "side_effects",
+          "task_id": "check"
+        },
+        "stop": "check"
+      }
+    ],
+    "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b"
+  },
+  "kind": "busfactory.route.plan",
+  "manifest_version": 2,
+  "notes": [],
+  "plan_hash": "sha256:360700f2e20710bb8e804f8b9991ed833d0cbe2a4cfcfb3ca648cf9df2b2dd77",
+  "plan_only_because": null,
+  "prompts": {
+    "sha256:1df96bee67e80df75cc3a55dbdee0dcd01fb22f7a8eb72b3630b9c67d1e0e546": "Draft a fix for: {{input}}",
+    "sha256:d424d9ac9f117bfe658a57de26d38e4c8c696b9e82eb27d72fdc0f6c7515b292": "Check the draft against the task. Draft: {{stops.draft.summary}} Task: {{input}}"
+  },
+  "route": {
+    "description": "A plain chain that runs today: the same driver twice, told apart by id",
+    "name": "chain-ids",
+    "revision": "1.1",
+    "source_sha256": "sha256:c52aeda2d2b2d701daf0cde7c9f8c683ad23673c7d13ac9ed534e49a562001e6"
+  },
+  "runnable_now": true,
+  "runtimes": {
+    "busfactory": {
+      "capabilities": [
+        "cancel",
+        "headless",
+        "interactive_approval",
+        "one_shot",
+        "session_resume",
+        "structured_events",
+        "tool_events",
+        "usage_report",
+        "workspace_control"
+      ],
+      "status": "available"
+    }
+  },
+  "stops": [
+    {
+      "driver": "general",
+      "driver_sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
+      "gate": null,
+      "invocation": {
+        "driver": "general",
+        "foreground": true,
+        "isolation": "none",
+        "kind": "busfactory_shift",
+        "parent": null
+      },
+      "isolation": "none",
+      "key": "draft",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
+      "n": 1,
+      "output": "summary",
+      "parent": null,
+      "prompt": {
+        "reads": [
+          "input"
+        ],
+        "sha256": "sha256:1df96bee67e80df75cc3a55dbdee0dcd01fb22f7a8eb72b3630b9c67d1e0e546",
+        "stable_prefix_bytes": 17,
+        "volatile_at_end": true
+      },
+      "requires": [
+        "repo_read"
+      ],
+      "retries": 0,
+      "runtime": "busfactory"
+    },
+    {
+      "driver": "general",
+      "driver_sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
+      "gate": null,
+      "invocation": {
+        "driver": "general",
+        "foreground": true,
+        "isolation": "none",
+        "kind": "busfactory_shift",
+        "parent": null
+      },
+      "isolation": "none",
+      "key": "check",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
+      "n": 2,
+      "output": "summary",
+      "parent": null,
+      "prompt": {
+        "reads": [
+          "stops.draft.summary",
+          "input"
+        ],
+        "sha256": "sha256:d424d9ac9f117bfe658a57de26d38e4c8c696b9e82eb27d72fdc0f6c7515b292",
+        "stable_prefix_bytes": 41,
+        "volatile_at_end": true
+      },
+      "requires": [
+        "repo_read"
+      ],
+      "retries": 1,
+      "runtime": "busfactory"
+    }
+  ]
+}

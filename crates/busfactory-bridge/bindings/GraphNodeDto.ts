@@ -2,11 +2,11 @@
 import type { Visibility } from "./Visibility";
 
 /**
- * One agent of the graph with the delegation edge into it and its tool calls counted, not listed.
+ * One driver of the graph with the delegation edge into it and its tool calls counted, not listed.
  */
-export type GraphNodeDto = { attempt_id: string, agent_id: string, provider: string | null, role: string | null, status: string | null, 
+export type GraphNodeDto = { attempt_id: string, driver_id: string, provider: string | null, role: string | null, status: string | null, 
 /**
- * busfactory's clock at the agent's first event, and at its stop when one was recorded.
+ * busfactory's clock at the driver's first event, and at its stop when one was recorded.
  */
 started_at: string | null, ended_at: string | null, parent: string | null, via_tool_use_id: string | null, 
 /**

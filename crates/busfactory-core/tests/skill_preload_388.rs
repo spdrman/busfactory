@@ -1,12 +1,12 @@
-//! The user and extra scopes reach a run's preload through `set_session_dirs`. It sets a
+//! The user and extra scopes reach a shift's preload through `set_session_dirs`. It sets a
 //! process-wide value, so it lives in its own test binary with a single test.
 
 use std::fs;
 
-use busfactory_core::agent::discover::discover as discover_agents;
 use busfactory_core::context::{build, ContextInput};
+use busfactory_core::driver::discover::discover as discover_drivers;
 use busfactory_core::skill;
-use busfactory_core::AgentName;
+use busfactory_core::DriverName;
 use busfactory_testkit::xdg_temp;
 
 #[test]
@@ -24,10 +24,10 @@ fn preload_reads_the_user_and_extra_scopes_set_at_startup() {
         .unwrap();
     }
     skill::set_session_dirs(Some(user), vec![extra]);
-    let name: AgentName = "general".parse().unwrap();
-    let mut def = discover_agents(None, d.path(), None, &[], &[])
+    let name: DriverName = "general".parse().unwrap();
+    let mut def = discover_drivers(None, d.path(), None, &[], &[])
         .unwrap()
-        .agents[&name]
+        .drivers[&name]
         .clone();
     def.skills = vec!["from-user".into(), "from-extra".into()];
     let conv = build(&ContextInput {

@@ -1,0 +1,13 @@
+{"account":"fake","driver":"lead","model":"fake-small","msg":"ShiftStarted","parent":null,"role":"lead","shift":"01M769A6N7GFRZGWKJ91HBYX9R"}
+{"chunks":[{"k":"text","v":"Now I will list the files."},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A6N7GFRZGWKJ91HBYX9R"}
+{"msg":"UsageUpdate","shift":"01M769A6N7GFRZGWKJ91HBYX9R","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"choice":"ls","choices":["ask_user","bash","create_transfer","assign_driver","edit","enter_plan_mode","exit_plan_mode","fork","glob","grep","logbook_update","ls","plan","read","recall","report_artifact","resume_shift","send_message","route","write"],"context":"The lead said, and then called no tool:\nNow I will list the files.","junction":1,"kind":"which_tool","latency_ms":0,"msg":"NavigatorAnswered","p":0.949999988079071,"source":"Logprob","verdict":"Sharp"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"ls"}],"msg":"Stream","shift":"01M769A6N7GFRZGWKJ91HBYX9R"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\".\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A6N7GFRZGWKJ91HBYX9R"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A6N7GFRZGWKJ91HBYX9R"}
+{"msg":"UsageUpdate","shift":"01M769A6N7GFRZGWKJ91HBYX9R","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"call":"00000000000000000000000001","input":{"path":"."},"msg":"ToolCallRequested","name":"ls","needs_permission":false,"shift":"01M769A6N7GFRZGWKJ91HBYX9R"}
+{"call":"00000000000000000000000001","content_len":14,"is_error":false,"ms":5,"msg":"ToolCallFinished","shift":"01M769A6N7GFRZGWKJ91HBYX9R"}
+{"chunks":[{"k":"text","v":"done"},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A6N7GFRZGWKJ91HBYX9R"}
+{"msg":"UsageUpdate","shift":"01M769A6N7GFRZGWKJ91HBYX9R","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"msg":"ShiftFinished","result":{"driver":"lead","duration":{"nanos":30617150,"secs":0},"error":null,"shift_id":"01M769A6N7GFRZGWKJ91HBYX9R","status":"Completed","summary":"","summary_file":null,"summary_len":4,"turns":3,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"shift":"01M769A6N7GFRZGWKJ91HBYX9R"}

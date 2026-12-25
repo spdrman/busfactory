@@ -26,17 +26,17 @@ actions! {
     MoveDown "move_down" "down / scroll";
     CardPrev "card_prev" "previous card";
     CardNext "card_next" "next card";
-    StopRun "stop_run" "stop or dismiss run";
-    RetryRun "retry_run" "retry failed run";
-    MessageRun "message_run" "message the run";
+    StopRun "stop_shift" "stop or dismiss shift";
+    RetryRun "retry_shift" "retry failed shift";
+    MessageRun "message_shift" "message the shift";
     OpenMenu "open_menu" "context menu";
     ShowTooltip "show_tooltip" "show tooltip";
     PickMenuItem "pick_menu_item" "pick menu item";
-    ResumeRun "resume_run" "resume partial run";
+    ResumeShift "resume_shift" "resume partial run";
     ToggleBackground "toggle_background" "background / foreground";
     BackgroundWait "background_wait" "wait in background";
     OpenLeadTranscript "open_lead_transcript" "lead transcript";
-    FocusRail "focus_rail" "advisor rail";
+    FocusRail "focus_rail" "instructor rail";
     ShowAdvice "show_advice" "show last advice";
     JumpPermission "jump_permission" "oldest permission";
     Allow "allow" "allow this call";
@@ -48,19 +48,19 @@ actions! {
     ToggleFollow "toggle_follow" "follow newest";
     TimeBack "time_back" "step time back";
     TimeForward "time_forward" "step time forward";
-    OpenAgents "open_agents" "agents screen";
+    OpenDrivers "open_drivers" "drivers screen";
     OpenAccounts "open_accounts" "accounts screen";
-    OpenRunStatus "open_run_status" "run status";
+    OpenRunStatus "open_shift_status" "shift status";
     OpenCost "open_cost" "session cost";
     OpenTelemetry "open_telemetry" "net-new telemetry";
     OpenHelp "open_help" "this help";
-    CancelRun "cancel_run" "cancel run, twice quits";
+    CancelRun "cancel_journey" "cancel run, twice quits";
     Quit "quit" "quit";
     CloseModal "close_modal" "close";
     ClearPrompt "clear_prompt" "clear the prompt";
     NextTool "next_tool" "next tool call";
     PrevTool "prev_tool" "previous tool call";
-    CompactRun "compact_run" "compact the run";
+    CompactRun "compact_shift" "compact the shift";
 }
 
 impl Action {
@@ -102,16 +102,16 @@ pub enum Ctx {
     Menu,
     /// The screens with their own keys (letters named on their buttons).
     Palette,
-    Agents,
+    Drivers,
     Accounts,
     Models,
     Providers,
-    /// `/workflow list`.
-    Workflows,
+    /// `/route list`.
+    Routes,
     /// `/runs` (#284): a recorded run as text to scroll.
     Runs,
-    /// The devq screen (#421). It reads its own keys, see `devq::Devq::key`.
-    Devq,
+    /// The depot screen (#421). It reads its own keys, see `depot::Depot::key`.
+    Depot,
     Telemetry,
     Outcome,
     Confirm,
@@ -216,7 +216,7 @@ const DEFAULTS: &[(Action, &str, &[Scope])] = &[
     (OpenMenu, "m", &[Cards, Log]),
     (ShowTooltip, "space", &[Dashboard]),
     (PickMenuItem, "enter", &[Menu]),
-    (ResumeRun, "R", &[Cards, Transcript]),
+    (ResumeShift, "R", &[Cards, Transcript]),
     (ToggleBackground, "b", &[Cards]),
     (BackgroundWait, "ctrl+b", &[Global]),
     (OpenLeadTranscript, "t", &[Global, Transcript]),
@@ -232,7 +232,7 @@ const DEFAULTS: &[(Action, &str, &[Scope])] = &[
     (ToggleFollow, "f", &[Log, Transcript]),
     (TimeBack, "[", &[Transcript, Dashboard]),
     (TimeForward, "]", &[Transcript, Dashboard]),
-    (OpenAgents, "A", &[Global]),
+    (OpenDrivers, "A", &[Global]),
     (OpenAccounts, "K", &[Global]),
     (OpenRunStatus, "i", &[Cards, Transcript]),
     (OpenCost, "$", &[Dashboard, Transcript]),
@@ -554,13 +554,13 @@ fn ctx_name(c: Ctx) -> &'static str {
         Ctx::Modal => "modal",
         Ctx::Menu => "menu",
         Ctx::Palette => "palette",
-        Ctx::Agents => "agents",
+        Ctx::Drivers => "drivers",
         Ctx::Accounts => "accounts",
         Ctx::Models => "models",
         Ctx::Providers => "providers",
-        Ctx::Workflows => "workflows",
+        Ctx::Routes => "routes",
         Ctx::Runs => "runs",
-        Ctx::Devq => "devq",
+        Ctx::Depot => "depot",
         Ctx::Telemetry => "telemetry",
         Ctx::Outcome => "outcome",
         Ctx::Confirm => "confirm",
@@ -639,7 +639,7 @@ mod tests {
             None,
             "the menu key does nothing inside the menu"
         );
-        assert_eq!(at("R", Ctx::Cards), Some(ResumeRun));
+        assert_eq!(at("R", Ctx::Cards), Some(ResumeShift));
         assert_eq!(at("b", Ctx::Cards), Some(ToggleBackground));
         assert_eq!(at("ctrl+b", Ctx::Log), Some(BackgroundWait));
         assert_eq!(at("t", Ctx::Log), Some(OpenLeadTranscript));
@@ -667,7 +667,7 @@ mod tests {
             None,
             "a dollar sign in the prompt is typing"
         );
-        assert_eq!(at("A", Ctx::Cards), Some(OpenAgents));
+        assert_eq!(at("A", Ctx::Cards), Some(OpenDrivers));
         assert_eq!(at("K", Ctx::Cards), Some(OpenAccounts));
         assert_eq!(at("?", Ctx::Cards), Some(OpenHelp));
         assert_eq!(at("ctrl+c", Ctx::Prompt), Some(CancelRun));
@@ -712,8 +712,8 @@ mod tests {
             alt: false,
             shift: true,
         };
-        assert_eq!(m.lookup(upper, Ctx::Cards), Some(ResumeRun));
-        assert_eq!(m.lookup(lower, Ctx::Cards), Some(ResumeRun));
+        assert_eq!(m.lookup(upper, Ctx::Cards), Some(ResumeShift));
+        assert_eq!(m.lookup(lower, Ctx::Cards), Some(ResumeShift));
         assert_eq!(m.lookup(press("r"), Ctx::Cards), Some(RetryRun));
     }
 
@@ -746,7 +746,7 @@ mod tests {
     #[test]
     fn the_spec_examples_rebind() {
         let cfg = BTreeMap::from([
-            ("stop_run".to_owned(), "X".to_owned()),
+            ("stop_shift".to_owned(), "X".to_owned()),
             ("open_palette".to_owned(), "ctrl+p".to_owned()),
         ]);
         let (m, w) = Keymap::load(&cfg, None);
@@ -789,7 +789,7 @@ mod tests {
         );
         assert!(
             w.iter()
-                .any(|s| s.contains("`x` is bound to both open_help and stop_run")),
+                .any(|s| s.contains("`x` is bound to both open_help and stop_shift")),
             "{w:?}"
         );
         assert_eq!(m.lookup(press("x"), Ctx::Cards), Some(OpenHelp));

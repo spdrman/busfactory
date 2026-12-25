@@ -116,7 +116,7 @@ fn launcher(
     let first = ModelRef::Full(ModelId("fake-small".into()));
     let redactor = busfactory_core::Redactor::new();
     ChildLauncher {
-        agents: Default::default(),
+        drivers: Default::default(),
         live: std::sync::RwLock::new(Live {
             registry,
             builtin,
@@ -146,7 +146,7 @@ fn launcher(
         defs: Default::default(),
         worktrees: std::env::temp_dir(),
         assist: Default::default(),
-        workflow_dirs: Vec::new(),
+        route_dirs: Vec::new(),
         author_server: false,
         author_write: Default::default(),
     }

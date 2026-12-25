@@ -10,11 +10,11 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use busfactory_core::Redactor;
-use busfactory_mcp::{Caps, RunConfig, Server};
+use busfactory_mcp::{Caps, Server, ShiftConfig};
 use busfactory_testkit::Xdg;
 use serde_json::{json, Value};
 
-const FLOW: &str = "[[step]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
+const FLOW: &str = "[[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
 
 struct Rig {
     server: Server,
@@ -29,7 +29,7 @@ fn rig() -> Rig {
         Caps::new(false, false, true, vec![]).unwrap(),
         Redactor::new(),
     );
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("ship.toml"), FLOW).unwrap();
     let fake_dir = home.path().join("fake");
@@ -40,7 +40,7 @@ fn rig() -> Rig {
         .build()
         .unwrap();
     Rig {
-        server: server.with_runs(RunConfig::new(fake, 20.0)),
+        server: server.with_runs(ShiftConfig::new(fake, 20.0)),
         _home: home,
         fake_dir,
         rt,
@@ -62,16 +62,19 @@ impl Rig {
     /// Starts `ship` with `input` and polls until the child has exited; the last status body.
     fn finished(&self, input: &str) -> Value {
         let started = self.call(
-            "workflow_run",
+            "route_run",
             json!({ "name": "ship", "scope": "project", "input": input }),
         );
         assert_ne!(started["isError"], true, "{started}");
-        let run = started["structuredContent"]["run"]
+        let run = started["structuredContent"]["execution"]
             .as_str()
             .unwrap()
             .to_owned();
         for _ in 0..100 {
-            let r = self.call("run_status", json!({ "run": run, "wait_ms": 2000 }));
+            let r = self.call(
+                "execution_status",
+                json!({ "execution": run, "wait_ms": 2000 }),
+            );
             if !r["structuredContent"]["exit_code"].is_null() {
                 return r["structuredContent"].clone();
             }
@@ -94,7 +97,7 @@ fn the_input_reaches_the_child_on_stdin_and_never_on_its_command_line() {
     // The chain ran from what the child read on stdin, so the input did arrive.
     assert_eq!(done["status"], "completed", "{done}");
     assert!(
-        done["tail"].as_str().unwrap().contains("the step saw"),
+        done["tail"].as_str().unwrap().contains("the stop saw"),
         "{done}"
     );
     assert_eq!(rig.file("input-via.txt").trim(), "stdin");
@@ -150,5 +153,5 @@ fn a_child_that_exits_without_reading_its_input_is_an_ordinary_failed_run() {
     );
     assert_eq!(rig.file("input-via.txt").trim(), "stdin");
     // The server is still answering.
-    assert_ne!(rig.call("workflow_list", json!({}))["isError"], true);
+    assert_ne!(rig.call("route_list", json!({}))["isError"], true);
 }

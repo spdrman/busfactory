@@ -3,7 +3,7 @@
 /**
  * A process this app started, until the app closes.
  */
-export type LaunchDto = { workflow: string, run: string | null, running: boolean, exit_code: number | null, 
+export type LaunchDto = { route: string, run: string | null, running: boolean, exit_code: number | null, 
 /**
  * The last line it wrote about a failure.
  */

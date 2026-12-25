@@ -29,7 +29,7 @@ fn explore_prints_the_msg_sequence_and_records_a_replayable_fixture() {
         &[
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "--record",
             rec.to_str().unwrap(),
@@ -44,14 +44,14 @@ fn explore_prints_the_msg_sequence_and_records_a_replayable_fixture() {
     assert_eq!(
         names,
         [
-            "RunStarted",
+            "ShiftStarted",
             "Stream",
             "UsageUpdate",
             "ToolCallRequested",
             "ToolCallFinished",
             "Stream",
             "UsageUpdate",
-            "RunFinished",
+            "ShiftFinished",
             "SessionEnd"
         ]
     );
@@ -64,10 +64,31 @@ fn explore_prints_the_msg_sequence_and_records_a_replayable_fixture() {
 
     // Field names from 06 section 2.
     let started = &lines[0];
-    assert_eq!(started["agent"], "explore");
+    assert_eq!(started["driver"], "explore");
     assert_eq!(started["model"], "fake-small");
     assert_eq!(started["account"], "fake");
-    assert!(started["run"].as_str().unwrap().len() >= 26);
+    assert!(started["shift"].as_str().unwrap().len() >= 26);
+    for line in &lines {
+        assert!(line.get("run").is_none(), "{line}");
+    }
+    let own: Vec<&serde_json::Value> = lines
+        .iter()
+        .filter(|l| {
+            [
+                "Stream",
+                "ToolCallRequested",
+                "ToolCallFinished",
+                "UsageUpdate",
+                "ShiftFinished",
+            ]
+            .contains(&l["type"].as_str().unwrap())
+        })
+        .collect();
+    assert!(!own.is_empty());
+    assert!(
+        own.iter().all(|l| l["shift"] == started["shift"]),
+        "{own:?}"
+    );
     assert!(started["t"].as_str().unwrap().ends_with('Z'));
     let req = lines
         .iter()
@@ -86,7 +107,7 @@ fn explore_prints_the_msg_sequence_and_records_a_replayable_fixture() {
     assert!(lines
         .iter()
         .any(|l| l["type"] == "Stream" && l["text"].as_str().unwrap().contains("Rust workspace")));
-    let done = lines.iter().find(|l| l["type"] == "RunFinished").unwrap();
+    let done = lines.iter().find(|l| l["type"] == "ShiftFinished").unwrap();
     assert_eq!(done["status"], "completed");
     assert_eq!(done["turns"], 2);
     assert_eq!(done["usage"]["input_tokens"], 400);
@@ -112,13 +133,13 @@ fn bad_usage_exits_2() {
     let h = home.path();
     assert_eq!(busfactory(h, &["run"]).status.code(), Some(2));
     assert_eq!(
-        busfactory(h, &["run", "--json", "--agent", "nope", "hi"])
+        busfactory(h, &["run", "--json", "--driver", "nope", "hi"])
             .status
             .code(),
         Some(3),
-        "an unknown agent is a config error"
+        "an unknown driver is a config error"
     );
-    // A model no account serves is exit 4 (04 section 4.1, step 7), not a usage error.
+    // A model no account serves is exit 4 (04 section 4.1, stop 7), not a usage error.
     let nobody = busfactory(h, &["run", "--json", "--model", "gpt-9", "hi"]);
     assert_eq!(nobody.status.code(), Some(4));
     assert!(
@@ -151,7 +172,7 @@ fn a_failing_provider_exits_5_and_says_so_on_the_last_line() {
         &[
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "--script",
             script.to_str().unwrap(),
@@ -160,7 +181,7 @@ fn a_failing_provider_exits_5_and_says_so_on_the_last_line() {
     );
     assert_eq!(out.status.code(), Some(5));
     let lines = ndjson(&out);
-    let done = lines.iter().find(|l| l["type"] == "RunFinished").unwrap();
+    let done = lines.iter().find(|l| l["type"] == "ShiftFinished").unwrap();
     assert_eq!(done["status"], "failed");
     assert_eq!(lines.last().unwrap()["exit_code"], 5);
 }
@@ -184,7 +205,7 @@ session_end = [{ command = "touch ../ended" }]
     );
     let out = busfactory(
         home.path(),
-        &["run", "--json", "--agent", "explore", "map this repo"],
+        &["run", "--json", "--driver", "explore", "map this repo"],
     );
     assert!(out.status.success(), "{}", stderr(&out));
 
@@ -225,7 +246,7 @@ fn no_hooks_warns_and_nothing_runs() {
     );
     let out = busfactory(
         home.path(),
-        &["run", "--json", "--no-hooks", "--agent", "explore", "hi"],
+        &["run", "--json", "--no-hooks", "--driver", "explore", "hi"],
     );
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(
@@ -235,7 +256,7 @@ fn no_hooks_warns_and_nothing_runs() {
     );
     assert!(!home.path().join("hooked").exists());
 
-    let out = busfactory(home.path(), &["run", "--json", "--agent", "explore", "hi"]);
+    let out = busfactory(home.path(), &["run", "--json", "--driver", "explore", "hi"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(home.path().join("hooked").exists());
 }
@@ -257,7 +278,7 @@ fn pass_env_keeps_a_secret_looking_variable_in_bash_and_without_it_the_variable_
             .args([
                 "run",
                 "--json",
-                "--agent",
+                "--driver",
                 "general",
                 "--permission-mode",
                 "bypass",
@@ -278,8 +299,8 @@ fn pass_env_keeps_a_secret_looking_variable_in_bash_and_without_it_the_variable_
 #[test]
 fn the_prompt_can_come_from_stdin() {
     for args in [
-        vec!["run", "--json", "--agent", "explore"],
-        vec!["run", "--json", "--agent", "explore", "-"],
+        vec!["run", "--json", "--driver", "explore"],
+        vec!["run", "--json", "--driver", "explore", "-"],
     ] {
         let home = xdg_temp();
         let mut child = command(home.path())
@@ -304,7 +325,7 @@ fn the_prompt_can_come_from_stdin() {
 #[test]
 fn sessions_land_under_the_xdg_state_dir_with_private_modes() {
     let home = xdg_temp();
-    let out = busfactory(home.path(), &["run", "--json", "--agent", "explore", "hi"]);
+    let out = busfactory(home.path(), &["run", "--json", "--driver", "explore", "hi"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let id = ndjson(&out).last().unwrap()["session"]
         .as_str()
@@ -323,7 +344,7 @@ fn sessions_land_under_the_xdg_state_dir_with_private_modes() {
     assert_eq!(json["id"], id.as_str());
     assert_eq!(json["lead"], "explore");
     assert_eq!(json["outcome"], "completed");
-    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["schema_version"], 2);
     // The state dir itself and its parents we created are private too.
     assert_eq!(mode(&home.path().join(".local/state/busfactory")), 0o700);
 }
@@ -337,7 +358,7 @@ fn every_xdg_variable_moves_its_directory() {
         .env("XDG_CONFIG_HOME", x("config"))
         .env("XDG_DATA_HOME", x("data"))
         .env("XDG_CACHE_HOME", x("cache"))
-        .args(["-vv", "run", "--json", "--agent", "explore", "hi"])
+        .args(["-vv", "run", "--json", "--driver", "explore", "hi"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
@@ -356,7 +377,7 @@ fn the_log_file_is_private_and_holds_no_credential() {
     let home = xdg_temp();
     let out = busfactory(
         home.path(),
-        &["-vv", "run", "--json", "--agent", "explore", "hi"],
+        &["-vv", "run", "--json", "--driver", "explore", "hi"],
     );
     assert!(out.status.success(), "{}", stderr(&out));
     let log = home
@@ -376,15 +397,15 @@ fn user_scope_memory_comes_from_the_xdg_data_dir() {
     let home = xdg_temp();
     let data = home.path().join("d");
     let config = home.path().join("c");
-    fs::create_dir_all(config.join("busfactory/agents")).unwrap();
+    fs::create_dir_all(config.join("busfactory/drivers")).unwrap();
     fs::write(
-        config.join("busfactory/agents/mem.md"),
+        config.join("busfactory/drivers/mem.md"),
         "---\nname: mem\ndescription: Reads its memory.\nmemory: user\n---\nAnswer briefly.\n",
     )
     .unwrap();
-    fs::create_dir_all(data.join("busfactory/agent-memory/mem")).unwrap();
+    fs::create_dir_all(data.join("busfactory/driver-memory/mem")).unwrap();
     fs::write(
-        data.join("busfactory/agent-memory/mem/MEMORY.md"),
+        data.join("busfactory/driver-memory/mem/MEMORY.md"),
         "remember-marker-42",
     )
     .unwrap();
@@ -400,7 +421,7 @@ fn user_scope_memory_comes_from_the_xdg_data_dir() {
         .args([
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "mem",
             "--script",
             script.to_str().unwrap(),
@@ -411,7 +432,7 @@ fn user_scope_memory_comes_from_the_xdg_data_dir() {
     assert!(out.status.success(), "{}", stderr(&out));
     let done = ndjson(&out)
         .into_iter()
-        .find(|l| l["type"] == "RunFinished")
+        .find(|l| l["type"] == "ShiftFinished")
         .unwrap();
     assert_eq!(done["summary"], "found it");
 }
@@ -427,7 +448,7 @@ fn config_aliases_pick_the_model_and_busfactory_config_points_at_the_file() {
     .unwrap();
     let out = command(home.path())
         .env("BUSFACTORY_CONFIG", &cfg)
-        .args(["run", "--json", "--agent", "explore", "hi"])
+        .args(["run", "--json", "--driver", "explore", "hi"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
@@ -443,7 +464,7 @@ fn config_aliases_pick_the_model_and_busfactory_config_points_at_the_file() {
             other.to_str().unwrap(),
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "hi",
         ])
@@ -469,7 +490,7 @@ fn a_bad_config_exits_3_with_the_line_and_unknown_keys_only_warn() {
     fs::write(&cfg, "[limits]\nmax_turn = 5\n").unwrap();
     let out = command(home.path())
         .env("BUSFACTORY_CONFIG", &cfg)
-        .args(["run", "--json", "--agent", "explore", "hi"])
+        .args(["run", "--json", "--driver", "explore", "hi"])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -488,7 +509,7 @@ fn hanging_run(home: &Path) -> (std::process::Child, BufReader<std::process::Chi
         .args([
             "run",
             "--json",
-            "--agent",
+            "--driver",
             "explore",
             "--script",
             script.to_str().unwrap(),
@@ -501,7 +522,7 @@ fn hanging_run(home: &Path) -> (std::process::Child, BufReader<std::process::Chi
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut first = String::new();
     out.read_line(&mut first).unwrap();
-    assert!(first.contains("RunStarted"), "{first}");
+    assert!(first.contains("ShiftStarted"), "{first}");
     (child, out)
 }
 
@@ -527,13 +548,13 @@ fn sigint_cancels_the_run_and_exits_7() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert!(lines.len() >= 2, "no RunFinished before the end: {rest}");
+    assert!(lines.len() >= 2, "no ShiftFinished before the end: {rest}");
     let last = &lines[lines.len() - 1];
     assert_eq!(last["type"], "SessionEnd");
     assert_eq!(last["exit_code"], 7);
-    // The grace path aborts the run, so it can never produce a cancelled `RunFinished`.
+    // The grace path aborts the run, so it can never produce a cancelled `ShiftFinished`.
     let done = &lines[lines.len() - 2];
-    assert_eq!(done["type"], "RunFinished", "{rest}");
+    assert_eq!(done["type"], "ShiftFinished", "{rest}");
     assert_eq!(done["status"], "cancelled", "{rest}");
 }
 

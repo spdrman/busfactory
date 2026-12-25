@@ -147,7 +147,7 @@ fn a_local_collector_accepts_the_export() {
     let ep = std::env::var("BUSFACTORY_OTLP_TEST_ENDPOINT").expect("BUSFACTORY_OTLP_TEST_ENDPOINT");
     use busfactory_trace::{AttemptRef, EventIds, EventKind, Origin, TraceEvent, Visibility};
     let a = AttemptRef {
-        workflow_run_id: uuid::Uuid::from_u128(0xa1b2),
+        journey_id: uuid::Uuid::from_u128(0xa1b2),
         attempt_id: uuid::Uuid::from_u128(0xc3d4),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -159,7 +159,7 @@ fn a_local_collector_accepts_the_export() {
             &a,
             ids.next(at, &[&[k as u8]]),
             k,
-            Origin::BusfactoryScheduler,
+            Origin::BusfactoryRouteScheduler,
             Visibility::Observed,
             at,
             "t/1",
@@ -169,7 +169,7 @@ fn a_local_collector_accepts_the_export() {
     });
     let rev = Revisions {
         prompt: Some("prompt@1".into()),
-        workflow: Some("wf@1".into()),
+        route: Some("wf@1".into()),
     };
     let (body, c) = to_otlp(&ev, &rev, &Redactor::new());
     assert_eq!(c.spans, 2);

@@ -381,7 +381,7 @@ fn the_docs_hedge_the_resolved_name_check_and_name_the_open_issue() {
     let spec = fs::read_to_string(repo().join("docs/spec/16-extensions.md")).unwrap();
     let dec = fs::read_to_string(repo().join("docs/DECISIONS.md")).unwrap();
     let sec = fs::read_to_string(repo().join("docs/SECURITY.md")).unwrap();
-    // D-286 only: devq has a coordinator of its own further down the same file.
+    // D-286 only: depot has a coordinator of its own further down the same file.
     let dec = dec.split("\n## D-286").nth(1).unwrap();
     let dec = dec.split("\n## ").next().unwrap();
     for (name, doc) in [("spec 16", spec.as_str()), ("D-286", dec)] {
@@ -411,7 +411,7 @@ fn issue_334_install_shows_the_typed_flags_the_host_will_fill() {
         "{out}"
     );
     assert!(
-        out.contains("typed --agents: agent_list, filled by the host"),
+        out.contains("typed --agents: driver_list, filled by the host"),
         "{out}"
     );
 }

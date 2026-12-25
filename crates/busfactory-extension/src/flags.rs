@@ -110,7 +110,7 @@ fn list(cli: &str) -> Option<Allowed> {
 pub fn typed(cli: &str, flag: &str) -> Option<ValueKind> {
     match (cli, flag) {
         ("claude" | "codex" | "gemini" | "kimi", "--model") => Some(ValueKind::ModelId),
-        ("claude", "--agents") => Some(ValueKind::AgentList),
+        ("claude", "--agents") => Some(ValueKind::DriverList),
         ("codex", "--output-last-message") => Some(ValueKind::WorkdirPath),
         _ => None,
     }

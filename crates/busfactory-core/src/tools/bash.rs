@@ -1,4 +1,4 @@
-//! The `bash` tool (09 section 3): `sh -c` on the blocking pool, in its own process group so a
+//! The `bash` tool (09 section 3): `sh -c` on the blocking fleet, in its own process group so a
 //! cancel reaches grandchildren, with a timeout, a tail-kept output cap and a scrubbed
 //! environment. Which commands may start is decided before this runs (`ToolExecutor`); this
 //! file only runs what it is given.
@@ -20,8 +20,8 @@ use super::lock;
 use super::policy::spec_matches;
 use super::sandbox::Sandbox;
 use super::shell;
-use crate::agent::PermissionMode;
-use crate::config::{DevqRoute, SandboxKind, Tools};
+use crate::config::{DepotSwitchboard, SandboxKind, Tools};
+use crate::driver::PermissionMode;
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 
 /// How often a running command is checked for exit, timeout and cancel.
@@ -59,7 +59,7 @@ pub(crate) fn scrubbed_env(
         project_dir.to_string_lossy().into_owned(),
     ));
     out.push(("BUSFACTORY_SESSION_ID".into(), session.to_owned()));
-    out.push(("BUSFACTORY_RUN_ID".into(), run.to_owned()));
+    out.push(("BUSFACTORY_SHIFT_ID".into(), run.to_owned()));
     out
 }
 
@@ -257,14 +257,14 @@ pub struct Bash {
     project_dir: PathBuf,
     session: String,
     sandbox: Option<Sandbox>,
-    devq: Option<Devq>,
+    depot: Option<Depot>,
     jobs: Mutex<(u32, HashMap<String, Job>)>,
 }
 
-/// `[tools] devq_*` and the busfactory binary routed commands are handed to.
-struct Devq {
+/// `[tools] depot_*` and the busfactory binary routed commands are handed to.
+struct Depot {
     program: PathBuf,
-    routes: Vec<DevqRoute>,
+    switchboard_rules: Vec<DepotSwitchboard>,
     local: Vec<String>,
     timeout_secs: u32,
 }
@@ -287,7 +287,7 @@ impl Bash {
             project_dir,
             session,
             sandbox: None,
-            devq: None,
+            depot: None,
             jobs: Mutex::new((0, HashMap::new())),
         }
     }
@@ -299,44 +299,44 @@ impl Bash {
         self
     }
 
-    /// Sends the commands `[[tools.devq_route]]` names to the devq pool through
-    /// `program --devq run`. With no route configured nothing changes.
-    pub fn with_devq(mut self, program: PathBuf, tools: &Tools) -> Self {
-        self.devq = (!tools.devq_route.is_empty()).then(|| Devq {
+    /// Sends the commands `[[tools.depot_switchboard]]` names to the depot fleet through
+    /// `program depot run`. With no switchboard_rule configured nothing changes.
+    pub fn with_depot(mut self, program: PathBuf, tools: &Tools) -> Self {
+        self.depot = (!tools.depot_switchboard.is_empty()).then(|| Depot {
             program,
-            routes: tools.devq_route.clone(),
-            local: tools.devq_local.clone(),
-            timeout_secs: tools.devq_timeout_secs,
+            switchboard_rules: tools.depot_switchboard.clone(),
+            local: tools.depot_local.clone(),
+            timeout_secs: tools.depot_timeout_secs,
         });
         self
     }
 
-    /// The script and profile for a command that has to go to devq, `None` for one that runs
+    /// The script and profile for a command that has to go to depot, `None` for one that runs
     /// here. Only a command on its own, or one behind `cd DIR &&`, can be rewritten; a routed
     /// command anywhere else is refused, because running the line as written would run it here.
     /// Its redirections stay with the local shell.
-    fn route(&self, command: &str) -> Result<Option<(String, &str)>, ToolError> {
-        let Some(devq) = &self.devq else {
+    fn switchboard_rule(&self, command: &str) -> Result<Option<(String, &str)>, ToolError> {
+        let Some(depot) = &self.depot else {
             return Ok(None);
         };
         let refuse = |why: String| ToolError::Denied {
-            reason: format!("devq routing: {why}. Nothing was run"),
+            reason: format!("depot switchboard: {why}. Nothing was run"),
         };
         let parts =
             shell::split(command).map_err(|why| refuse(format!("ambiguous command: {why}")))?;
-        let routed: Vec<(usize, &DevqRoute)> = parts
+        let routed: Vec<(usize, &DepotSwitchboard)> = parts
             .iter()
             .enumerate()
-            .filter(|(_, part)| !devq.local.iter().any(|spec| spec_matches(spec, part)))
+            .filter(|(_, part)| !depot.local.iter().any(|spec| spec_matches(spec, part)))
             .filter_map(|(i, part)| {
-                let route = devq
-                    .routes
+                let switchboard_rule = depot
+                    .switchboard_rules
                     .iter()
                     .find(|r| spec_matches(&r.pattern, part))?;
-                Some((i, route))
+                Some((i, switchboard_rule))
             })
             .collect();
-        let Some(&(at, route)) = routed.first() else {
+        let Some(&(at, switchboard_rule)) = routed.first() else {
             return Ok(None);
         };
         // Parts are the commands with assignments dropped, so a text that equals its part
@@ -352,7 +352,7 @@ impl Bash {
         };
         let Some((cd, run)) = split else {
             return Err(refuse(format!(
-                "`{}` goes to the devq pool, so run it on its own or as `cd DIR && ...`, with no \
+                "`{}` goes to the depot fleet, so run it on its own or as `cd DIR && ...`, with no \
                  pipes, other commands or leading variable assignments (redirections are fine, and \
                  long output is already cut to its tail)",
                 parts[at]
@@ -363,19 +363,19 @@ impl Bash {
         } else {
             format!("{}&& ", cd.trim_start())
         };
-        let program = devq.program.to_string_lossy().replace('\'', r"'\''");
-        let platform = route
+        let program = depot.program.to_string_lossy().replace('\'', r"'\''");
+        let platform = switchboard_rule
             .platform
             .as_deref()
             .map(|p| format!(" --platform {p}"))
             .unwrap_or_default();
         Ok(Some((
             format!(
-                "{cd}'{program}' --devq run --profile {}{platform} -- {}",
-                route.profile,
+                "{cd}'{program}' depot run --profile {}{platform} -- {}",
+                switchboard_rule.profile,
                 run.trim()
             ),
-            &route.profile,
+            &switchboard_rule.profile,
         )))
     }
 
@@ -463,15 +463,15 @@ impl Tool for Bash {
              last 256 KiB. `timeout` is in seconds. With `background` the command keeps running \
              and a handle comes back.",
         );
-        if let Some(devq) = &self.devq {
-            let patterns: Vec<String> = devq
-                .routes
+        if let Some(depot) = &self.depot {
+            let patterns: Vec<String> = depot
+                .switchboard_rules
                 .iter()
                 .map(|r| format!("`{}`", r.pattern))
                 .collect();
             description.push_str(&format!(
-                " Commands matching {} run on the devq pool, not on this machine: give each one \
-                 on its own or as `cd DIR && ...`. If devq fails, report that; do not try to run \
+                " Commands matching {} run on the depot fleet, not on this machine: give each one \
+                 on its own or as `cd DIR && ...`. If depot fails, report that; do not try to run \
                  the command locally another way.",
                 patterns.join(", ")
             ));
@@ -510,9 +510,9 @@ impl Tool for Bash {
             &self.pass_env,
             &self.project_dir,
             &self.session,
-            &cx.run.to_string(),
+            &cx.shift.to_string(),
         );
-        let routed = self.route(&i.command)?;
+        let routed = self.switchboard_rule(&i.command)?;
         let script = routed
             .as_ref()
             .map_or(i.command.as_str(), |(script, _)| script);
@@ -520,11 +520,11 @@ impl Tool for Bash {
         let cap = cx.limits.bash_max_output_bytes;
         let out = Arc::new(Mutex::new(Tail::new(cap)));
         if let Some((_, profile)) = &routed {
-            lock(&out).push(format!("[devq: profile {profile}]\n").as_bytes());
+            lock(&out).push(format!("[depot: profile {profile}]\n").as_bytes());
         }
         // A routed call also waits in the queue, so it has its own default.
-        let default_secs = match (&routed, &self.devq) {
-            (Some(_), Some(devq)) => devq.timeout_secs,
+        let default_secs = match (&routed, &self.depot) {
+            (Some(_), Some(depot)) => depot.timeout_secs,
             _ => self.timeout_secs,
         };
         let stop = Arc::new(AtomicBool::new(false));
@@ -588,11 +588,11 @@ impl Tool for Bash {
         let (mut content, truncated) = lock(&out).text();
         match end {
             End::Stopped => return Err(ToolError::Cancelled),
-            // Killing the client only detaches it: the job carries on.
+            // Killing the client only detaches it: the passenger carries on.
             End::Timeout if routed.is_some() => {
                 return Err(ToolError::Io(std::io::Error::other(format!(
-                    "stopped waiting for devq after {secs} s. The job may still be running: check \
-                     `busfactory --devq list` before submitting it again"
+                    "stopped waiting for depot after {secs} s. The passenger may still be running: check \
+                     `busfactory depot passengers` before submitting it again"
                 ))));
             }
             End::Timeout => return Err(ToolError::Timeout),
@@ -600,7 +600,7 @@ impl Tool for Bash {
             End::Exited(Some(code)) => content.push_str(&format!("\n[exit status {code}]")),
             End::Exited(None) => content.push_str("\n[killed by a signal]"),
         }
-        // 126 and 127: the client never started. 201 to 209: devq's own codes, which a command
+        // 126 and 127: the client never started. 201 to 209: depot's own codes, which a command
         // can also exit with.
         if routed.is_some()
             && matches!(
@@ -609,7 +609,7 @@ impl Tool for Bash {
             )
         {
             content.push_str(
-                "\n[devq could not give a result (see `busfactory doctor --devq`). The command was \
+                "\n[depot could not give a result (see `busfactory doctor --depot`). The command was \
                  not run on this machine; report the failure]",
             );
         }

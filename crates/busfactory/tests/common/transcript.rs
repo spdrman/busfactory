@@ -10,6 +10,7 @@
 //!   other protocol, and a golden file is the same for both.
 //! * `resultType`, `ttlMs` and `cacheScope` on a result: protocol framing the SDK fills in by
 //!   protocol version. The tests that care about them look at them directly.
+//! * `since_ms`, the wall clock time a stop entered its state (`<ms>`).
 //! * UUIDs of scheduler runs (`<uuid>`), ULIDs, RFC 3339 timestamps (`<ulid>`, `<time>`) and the temp home (`<home>`), wherever they
 //!   appear inside a string. The home is replaced in its raw and in its canonical spelling,
 //!   since the temp directory is a symlink on macOS.
@@ -102,7 +103,12 @@ impl Transcript {
                 *s = ulid.replace_all(&out, "<ulid>").into_owned();
             }
             Value::Array(items) => items.iter_mut().for_each(|i| self.normalise(i)),
-            Value::Object(map) => map.values_mut().for_each(|i| self.normalise(i)),
+            Value::Object(map) => {
+                if let Some(at) = map.get_mut("since_ms").filter(|at| at.is_number()) {
+                    *at = json!("<ms>");
+                }
+                map.values_mut().for_each(|i| self.normalise(i));
+            }
             _ => {}
         }
     }

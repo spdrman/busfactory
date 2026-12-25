@@ -1,13 +1,13 @@
 replay of 12-teams-probe: 6 recorded events, offline (no provider, no process; the recorded run, not a new one)
-#1 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
-#2 observed cli_stream: agent 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 started as lead
-#3 observed cli_stream: agent 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 message chunk
+#1 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
+#2 observed cli_stream: driver 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 started as lead
+#3 observed cli_stream: driver 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 message chunk
 #4 observed cli_stream: usage reported (attempt)
-#5 observed busfactory_scheduler: agent 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 stopped: process_exited
-#6 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended completed
+#5 observed busfactory_route_scheduler: driver 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 stopped: process_exited
+#6 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended completed
 final state
 run 12-teams-probe
-  workflow run 00000000-0000-0000-0000-000002820001
+  route run 00000000-0000-0000-0000-000002820001
   provider org.devshell.busfactory.reference-cli
   recorded 6 events, observed 2026-11-14T21:20:06.445Z to 2026-11-14T21:20:07.880Z (busfactory clock)
   data quality: every line read
@@ -25,6 +25,6 @@ attempt 00000000-0000-0000-0000-000002820002 completed  [observed 2]
   usage cost_usd 0.00145127 usd (estimated, result.total_cost_usd (client-side list-price estimate))
   usage billed_cost_usd unknown usd (unknown, not reported by the CLI)
   lineage: provider-native, as the CLI's stream and hooks show it
-  agent 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 lead, process_exited  messages 1 observed  [observed 2]
+  driver 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 lead, process_exited  messages 1 observed  [observed 2]
 gaps (what the trace does not show)
   none recorded

@@ -32,7 +32,7 @@ pub enum Step {
         then: Vec<Step>,
     },
     /// Streams `{"choice":..,"p":..}`, plus a logprob chunk when the request asked for them.
-    RouterAnswer {
+    NavigatorAnswer {
         choice: String,
         p: f32,
     },

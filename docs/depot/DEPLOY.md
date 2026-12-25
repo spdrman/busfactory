@@ -1,0 +1,312 @@
+# From two clean hosts to a working fleet (#423)
+
+This is the long form of [INSTALL.md](INSTALL.md): two Linux machines and the machine you submit from, with TLS, firewall rules, headroom and a service file.
+
+I've run depot on a two bus lab (Docker-in-Docker on one x86_64 box) and not on two physical hosts, so treat this walkthrough as unverified on real hardware.
+
+| Name here | Role |
+|---|---|
+| `manager` | Swarm manager, coordinator and registry (a control bus: it takes no passengers unless you set `server.reserve` and make it a bus) |
+| `bus` | Swarm worker, a bus of the fleet |
+| client | wherever you or your drivers run `busfactory depot` |
+
+## Before you start
+
+* x86_64 Linux for the manager. arm64 buses run too, see [arm64 buses](#arm64-buses-and-a-bus-only-benchmarks-use).
+* **Docker Engine 29 on every bus.** depot turns a passenger's swap off, which older engines can't do, so it places nothing on them. The only version I've qualified is 29.10.1.
+* Names or fixed addresses both hosts and the client can resolve. Below they're `manager.lan` and `bus.lan`.
+* Clocks in sync, or certificates and timestamps get odd.
+
+## Firewall
+
+| Port | From | To | For |
+|---|---|---|---|
+| 2377/tcp | bus | manager | Swarm membership |
+| 7946/tcp and udp | each node | each node | Swarm node gossip |
+| 4789/udp | each node | each node | Swarm overlay traffic |
+| 8787/tcp | client, bus | manager | depot coordinator (TLS) |
+| 5000/tcp | each node, whoever pushes images | manager | registry (TLS) |
+
+Open them to those machines only. Never expose the Docker API over TCP.
+
+The tunnel to a bus's Docker API needs the manager to open new outbound connections. On the UGREEN NAS the firewall blocks that for bridge containers, so the tunnel service runs on the host network; section 8 has the details.
+
+## 1. The Swarm
+
+```sh
+docker swarm init --advertise-addr <manager-ip>          # manager
+docker swarm join --token <token> <manager-ip>:2377      # worker, with the token init printed
+docker node update --label-add depot.enabled=true <node>  # manager, once per node that takes passengers
+```
+
+The label is the opt-in. A bus without it never gets a passenger (change the key and value with `fleet.node_label`).
+
+## 2. Headroom
+
+Swarm places passengers by what they reserve, not by how busy the machine is. Anything else on a bus is invisible to it, so hold capacity back with a guard service per bus:
+
+```sh
+docker service create --name depot-guard-bus --label depot.guard=true \
+  --constraint node.hostname==<bus-hostname> --reserve-cpu 1 --reserve-memory 4g \
+  alpine:3.20 sleep infinity
+```
+
+The manager runs the coordinator and the registry as well, so give its guard more. Check the guards are running before you label a bus. A passenger that only fits without the guard is `unschedulable`. Dedicated buses (or dedicated VMs) are the way to get predictable results; a guard doesn't stop other processes using the machine.
+
+## 3. Certificates
+
+One private CA and one server certificate for the manager's name, which the coordinator and the registry can share:
+
+```sh
+openssl req -x509 -newkey rsa:4096 -sha256 -days 825 -nodes -keyout ca.key -out ca.crt \
+  -subj "/CN=depot fleet CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign"
+openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=manager.lan"
+printf 'subjectAltName=DNS:manager.lan\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' > server.ext
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 397 -sha256 \
+  -extfile server.ext -out server.crt
+```
+
+Keep `ca.key` off the fleet. `server.key` is mode 600 and owned by whoever reads it. Copy `ca.crt` to every bus and client.
+
+## 4. Registry and runner image
+
+depot only runs images pinned by digest, from a registry every bus can pull from. On the manager, with `server.crt` and `server.key` in `/etc/depot/tls`:
+
+```sh
+docker run -d --restart unless-stopped --name registry -p 5000:5000 \
+  -v depot-registry:/var/lib/registry -v /etc/depot/tls:/certs:ro \
+  -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/server.crt -e REGISTRY_HTTP_TLS_KEY=/certs/server.key \
+  registry:2
+```
+
+On every bus, so the daemon trusts it:
+
+```sh
+sudo install -D -m 644 ca.crt /etc/docker/certs.d/manager.lan:5000/ca.crt
+```
+
+That registry takes pushes from anyone who can reach it, so the firewall rule matters. Then build the Rust runner image from this repository, push it and take its digest:
+
+```sh
+docker build -f docker/depot-rust/Dockerfile -t manager.lan:5000/depot-rust:1 .
+docker push manager.lan:5000/depot-rust:1
+docker image inspect --format '{{index .RepoDigests 0}}' manager.lan:5000/depot-rust:1
+```
+
+For other toolchains, build an image that has `depot-runner` at `/usr/local/bin/depot-runner` and runs as uid 10001 (see [RUNNER.md](RUNNER.md)).
+
+## 5. Coordinator
+
+Build the binary (Docker is all it needs) and install it on the manager:
+
+```sh
+tools/depot-build.sh ./dist
+sudo install -m 755 dist/busfactory /usr/local/bin/busfactory
+sudo useradd --system --create-home --home-dir /var/lib/depot --groups docker depot
+sudo chmod 700 /var/lib/depot
+```
+
+Membership of the `docker` group is as good as root on that host, so use the account for nothing else.
+
+`/etc/depot/config.toml`:
+
+```toml
+[fleet]
+name = "local"
+
+[server]
+listen = "0.0.0.0:8787"
+state_dir = "/var/lib/depot/state"
+tls_cert = "/etc/depot/tls/server.crt"
+tls_key = "/etc/depot/tls/server.key"
+tokens_file = "/etc/depot/tokens.json"
+bus_url = "https://manager.lan:8787"
+bus_ca = "/etc/depot/tls/ca.crt"
+
+# For the commands you run on the manager itself.
+[client]
+url = "https://manager.lan:8787"
+token_file = "/etc/depot/ops.token"
+ca_file = "/etc/depot/tls/ca.crt"
+
+[images.rust]
+reference = "manager.lan:5000/depot-rust@sha256:<digest>"
+
+[images.gpu-amd64]
+reference = "manager.lan:5000/depot-gpu@sha256:<digest>"
+platform = { arch = "amd64" }
+```
+
+`gpu-amd64` is the image for passengers that ask for `--gpus`, and the one to hand to `probe --gpu-image`. How to build it and what it needs on the bus is in docs/depot/GPU.md.
+
+`bus_url` is what makes buses fetch your source and report results. Leave it out and a passenger runs its command on the bare image.
+
+`/etc/depot/tokens.json`, mode 600, owned by `depot`, one token per client and at least 16 random characters each (`openssl rand -hex 32`):
+
+```json
+{"tokens": [
+  {"principal": "alice", "token": "<random>"},
+  {"principal": "ops", "token": "<another>", "operator": true}
+]}
+```
+
+A principal sees and cancels its own passengers; an operator sees all of them. Put the operator token on its own in `/etc/depot/ops.token` (mode 600, owned by `depot`) for commands on the manager.
+
+The coordinator reads `server.key`, so it has to be readable by `depot` (the registry container reads it too).
+
+`/etc/systemd/system/depot.service` (an example, I haven't run it under systemd):
+
+```ini
+[Unit]
+Description=depot coordinator
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+User=depot
+SupplementaryGroups=docker
+Environment=HOME=/var/lib/depot
+Environment=DEPOT_CONFIG=/etc/depot/config.toml
+ExecStart=/usr/local/bin/busfactory depot serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/depot
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`HOME` matters: it's where the one-coordinator-per-fleet lock lives when `XDG_RUNTIME_DIR` isn't set.
+
+```sh
+sudo systemctl daemon-reload && sudo systemctl enable --now depot
+```
+
+## 6. The client
+
+Put the binary on the client, plus `ca.crt` and your token in a mode 600 file. `~/.config/depot/config.toml` (or point `DEPOT_CONFIG` at it):
+
+```toml
+[client]
+url = "https://manager.lan:8787"
+token_file = "/home/me/.config/depot/token"
+ca_file = "/home/me/.config/depot/ca.crt"
+```
+
+Image aliases are approved on the coordinator only; the client just names one.
+
+The open depot screen and `busfactory mcp --depot` read this file again whenever it, the token file or the CA file changes, so a fixed config or a rotated token needs no restart. When a key is missing the error names the file it looked in. A team with more than one fleet adds `[coordinators.lab]` tables (same keys as `[client]`) and picks one with `--coordinator lab` (also on `busfactory doctor --depot` and `busfactory mcp --depot`).
+
+Label a bus `depot.host=mercury` and the buses list shows that name beside the Swarm hostname (a Colima VM is `colima`, Docker Desktop `docker-desktop`), with the CPU architecture in its own column. A drained or paused bus says so, with the text of a `depot.reason` label when it has one.
+
+`tools/depot-build.sh` makes a Linux binary. For another system build from source; I haven't qualified a non-Linux client.
+
+## 7. Check it
+
+```sh
+# on the manager
+sudo -u depot DEPOT_CONFIG=/etc/depot/config.toml busfactory doctor --depot
+# from the client
+busfactory depot buses                                 # both buses, minus the guards
+cd some/rust/worktree
+busfactory depot run --profile unit-test -- cargo test
+```
+
+The bus reasons and the registry check in `doctor` only work on the manager. Once `run` works, [ROUTING.md](ROUTING.md) makes drivers use it.
+
+## 8. A bus's Docker API over ssh (the engine tunnel)
+
+Saved build caches and the work volume sweep talk to each bus's own engine, through `fleet.bus_engines`. The Docker API has no password, so I never open a TCP port for it. On the live fleet the coordinator reaches MARS through an ssh-forwarded unix socket, run by a small service next to it on the manager. This is how I set it up on 2026-12-23, without the key or any token in it.
+
+1. Build an image with nothing but the ssh client in it and push it (`FROM alpine:3.20`, `RUN apk add --no-cache openssh-client`, `ENTRYPOINT ["ssh"]`). On the live fleet that's `192.168.0.10:5000/depot-engine-tunnel:1`.
+2. Make a key for the tunnel alone, in a throw-away container that writes it into a mode 700 directory: `ssh-keygen -q -t ed25519 -N "" -C depot-engine-tunnel@<manager> -f <dir>/engine_key`. Take the bus's host key with `ssh-keyscan -t ed25519 <bus>` and check its fingerprint against one you already trust.
+3. Put the private key in the swarm and the host key in a config, piping the key so it never sits in a file the host account can read: `docker run --rm -v <dir>:/k:ro alpine cat /k/engine_key | docker secret create depot-engine-key -` and `docker config create depot-engine-known-hosts <known_hosts file>`. Then remove the key file.
+4. On the bus, back up `~/.ssh/authorized_keys` of an account in the `docker` group and add the public key with these options:
+
+   ```
+   from="<manager address>",restrict,port-forwarding,permitlisten="127.0.0.1:9",command="/bin/false" ssh-ed25519 AAAA... depot-engine-tunnel@<manager>
+   ```
+
+   `restrict` turns everything off, `port-forwarding` turns forwarding back on, `command="/bin/false"` means a login gets no shell, and `from=` means the key only works from the manager. I tried `permitopen` to shut TCP forwarding as well, and it can't be done: OpenSSH checks `permitopen` for unix socket forwards too, and there's no way to name a socket path in it, so with it set the socket forward fails with `open failed: connect failed`. So the key can also forward TCP from the bus. It's root on the bus anyway through the Docker socket, so that adds little, but it's why `from=` is there.
+5. Check it from a throw-away container on the manager: `ssh -i <key> devshell@<bus> id` exits 1 with no output, `-L 127.0.0.1:2222:127.0.0.1:22` is refused (`administratively prohibited`) only while `permitopen` is set, and `-N -L /tmp/w.sock:/var/run/docker.sock` gives a socket that `curl --unix-socket /tmp/w.sock http://d/version` answers.
+6. Make a named volume and the service, on the manager:
+
+   ```sh
+   docker volume create depot-engines
+   docker service create --detach --name depot-engine-tunnel --network host --constraint node.hostname==<manager> \
+     --restart-condition any --restart-delay 10s \
+     --secret source=depot-engine-key,target=depot-engine-key,mode=0400 \
+     --config source=depot-engine-known-hosts,target=/etc/depot-engine/known_hosts,mode=0444 \
+     --mount type=volume,src=depot-engines,dst=/run/depot-engines \
+     <registry>/depot-engine-tunnel@sha256:<digest> -N -i /run/secrets/depot-engine-key -o IdentitiesOnly=yes \
+     -o UserKnownHostsFile=/etc/depot-engine/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes \
+     -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StreamLocalBindUnlink=yes \
+     -L /run/depot-engines/<bus>.sock:/var/run/docker.sock devshell@<bus>
+   ```
+
+   A secret only reaches a service, which is why this is a service and not a plain container. `ExitOnForwardFailure` plus the restart condition means a dropped link comes back by itself, and `StreamLocalBindUnlink` clears the old socket first.
+
+   Keep `--network host`. On the UGREEN NAS (HIGARA) the firewall's `UG_FORWARD` chain sits first in `DOCKER-USER` and drops new outbound connections from bridge containers, so a container on a bridge can reach the NAS itself but not MARS. Connections that were already open keep working, which hides it until the tunnel restarts: on 2026-12-24 a scale to 0 and back on the bridge network gave `ssh: connect to host 192.168.0.100 port 22: Operation timed out` on every retry, and after the move to the host network each scale 0 and 1 brought a new task up with the socket answering `/version`. I left the firewall alone. The host network opens no port: `ssh -L` with a socket path binds only that unix socket, made mode 0600 and owned by root, so only root on the manager and the containers that mount the `depot-engines` volume (the tunnel and the coordinator) can reach the bus's Docker API through it.
+7. Mount the same volume in the coordinator (`-v depot-engines:/run/depot-engines`, which needs the container made again, see below) and name the socket in the config, then restart, since `bus_engines` is one of the keys a reload doesn't take:
+
+   ```toml
+   [fleet.bus_engines]
+   MARS = "unix:///run/depot-engines/mars.sock"
+   ```
+
+   The key is the hostname as Swarm shows it.
+
+## Deploying a new build
+
+What I did on 2026-12-23 to move the live fleet to a new build, in this order:
+
+1. Build the binary and the images while the fleet keeps running. On the NAS, `docker build -f docker/depot-guard/Dockerfile --target build - < src.tar` builds `busfactory` with `cargo build --release --locked -p busfactory` (a `git archive` tarball as the context, so nothing is unpacked on the host), `docker create` plus `docker cp` take the binary out, and the full guard build reuses that stage. Then `depot-rust`, push, `depot-gpu` on the pushed rust tag, and `depot-pw`. For `depot-pw` I passed the previous `depot-pw` tag as `BASE`, since its Dockerfile only adds `/work` and the runner on top, and that saved pulling the Playwright image again.
+2. Wait for the fleet to go quiet: `busfactory depot queue` shows `0 queued, 0 running or starting`.
+3. Stop the coordinator (`docker stop -t 30 depot-coordinator`) and copy `journal.sqlite` with its `-wal` and `-shm`, `runner.key`, `tokens.json`, `config.toml` and the old binary into one backup directory. Migrations only go forward, so that copy is the rollback.
+4. Rename the old container (`docker rename depot-coordinator depot-coordinator-<old build>`) instead of removing it, put the new binary in place, and `docker run` the coordinator again with the same flags plus any new mount. `docker inspect` of the old one has them all.
+5. `busfactory depot restart --reason "deploy <build>: <what changed>"`, so the start that runs the new build carries a reason. It needs the docker CLI and an operator token, so I run it from a throw-away container on the manager with the host's `docker` binary and socket mounted. `busfactory depot audit` then shows the `restart_intent` and a `start` whose `intent` has the reason.
+6. Approve the new image digests and make other reloadable changes with a reload (`busfactory depot reload` or `docker kill --signal=HUP depot-coordinator`). Each shows as its own `config_reload` entry.
+
+Rolling back is the same in reverse: stop the new container and rename it, put the journal files, config, tokens and old binary back from the backup, rename the old container back and start it.
+
+### Before the first portable passenger
+
+A passenger with `--platform any`, with `--class`, or on a profile with `platform = "any"`, needs every part of the fleet on a build that knows it, so the order matters:
+
+1. The coordinator. An older one refuses such a passenger, and the client says so.
+2. Every client: the binary on each machine, plus a restart of each `busfactory mcp --depot` and open depot screen, since those keep running the old build. An older client can't read a `status` or `list` that holds one passenger with a second platform or a class, so one such passenger breaks those commands for everybody who still has the old build.
+3. Only then `--platform any`, `--class`, or `platform = "any"` in a profile. An older build, coordinator or client, refuses to load a config file with that key.
+
+## arm64 buses and a bus only benchmarks use
+
+On 2026-12-24 the live fleet got two arm64 buses: the MacBook's Docker Desktop VM (`docker-desktop`, labelled `depot.host=macbook`) and Mercury's Colima VM (`colima`, `depot.host=mercury`). This is what I did and what to watch for.
+
+* Build arm64 images on an arm64 machine. I built `depot-rust-arm64` and `depot-pw-arm64` from the usual Dockerfiles with `--platform linux/arm64` and a `BASE` (and `RUST`) that was already on the machine, and the guard with `tools/depot-guard-image.sh --push arm64 <registry>` on Mercury. Approve each one by digest with `platform = { arch = "arm64" }`. A passenger gets there with `--platform arm64` or an arm64 image alias, never by default, unless it is portable (`--platform any` or a profile with `platform = "any"`): then the coordinator picks the arch, and `fleet.arch_share = { arm64 = 0.25 }` steers about that share of such passengers to arm64 (see RUNBOOK.md, "How the queue behaves").
+* Mercury is for benchmarks only. `[buses.colima] labels = ["bench"]` says it carries the label and `exclusive = ["bench"]` says it takes only passengers that require it, so a passenger without `--require bench` never lands there, whatever its platform. An exclusive label has to be one of the bus's `labels`. A coordinator older than this refuses the key, so deploy the build first and add the key after. `buses` then shows `[bench] only bench passengers`.
+* The bus stays paused outside a benchmark turn. The benchmark queue (`bench-queue.sh` here) pauses it for the length of every turn, and `bench-queue.sh depot <passenger> -- <run args>` sets it active for its own turn, runs `busfactory depot run --require bench` and pauses it again. Its CPU and memory default to the whole VM (`BENCH_DEPOT_CPU`, `BENCH_DEPOT_MEMORY`).
+* Colima's guard is `depot-guard-mercury` with no seat reservation: the queue ignores containers with that name, and a seat reservation would keep an 8 CPU benchmark from fitting. Created while the bus is paused, its task waits as Pending until the next turn, and `busfactory depot guard update mercury` returns at once instead of waiting for it. The MacBook's guard is `depot-guard-macbook` and holds back 2 CPUs and 8 GiB for the other docker work on that machine.
+* When I did this the MacBook's VM had 28 GiB of a 32 GiB machine, and it restarted under an image build with swap nearly full. Keep heavy builds off that bus, or give the VM less memory.
+
+## Resource profiles
+
+| Profile | CPUs | Memory | Execution timeout |
+|---|---:|---:|---|
+| `lint` | 1 | 2 GiB | 10 min |
+| `unit-test` | 2 | 4 GiB | 30 min |
+| `build` | 4 | 8 GiB | 45 min |
+| `integration` | 4 | 8 GiB | 45 min |
+| `e2e` | 4 | 16 GiB | 60 min |
+| `release-build` | 8 | 16 GiB | 90 min |
+
+A passenger has to fit on one bus after the guard. Add or replace profiles in the config:
+
+```toml
+[profiles.small-test]
+cpu = 1
+memory = "2GiB"
+execution_timeout_seconds = 900
+image = "rust"
+```

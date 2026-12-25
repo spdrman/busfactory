@@ -1,0 +1,63 @@
+name = "fan"
+description = "one planner, three lanes, a join"
+
+[[stop]]
+id = "start"
+driver = "plan"
+prompt = "Plan: {{input}}"
+
+[[stop]]
+id = "l1"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "One: {{stops.start.summary}}"
+
+[[stop]]
+id = "l2"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Two: {{stops.start.summary}}"
+
+[[stop]]
+id = "l3"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Three: {{stops.start.summary}}"
+
+[[stop]]
+id = "join"
+driver = "plan"
+prompt = "Join: {{stops.l1.summary}} {{stops.l2.summary}} {{stops.l3.summary}}"
+
+[limits]
+max_parallel = 4
+
+[[connection]]
+from = "start"
+to = "l1"
+
+[[connection]]
+from = "start"
+to = "l2"
+
+[[connection]]
+from = "start"
+to = "l3"
+
+[[connection]]
+from = "l1"
+to = "join"
+
+[[connection]]
+from = "l2"
+to = "join"
+
+[[connection]]
+from = "l3"
+to = "join"
+
+[[connection]]
+from = "l2"
+to = "l2"
+when = "l2.failed"
+max_iterations = 1

@@ -1,9 +1,9 @@
 //! Tools added to a running session (#477): a CLI allow pattern such as `bash(tea *)`, granted to
-//! named agents or all of them, for this session or saved to the config. The registry is read when
-//! a run starts, so the next run sees a change with no restart.
+//! named drivers or all of them, for this session or saved to the config. The registry is read when
+//! a shift starts, so the next shift sees a change with no restart.
 //!
 //! One registry per process (`LiveTools::session`) is shared by the `/tool` slash command, the
-//! control socket's `tool` request (what the MCP tools send) and the run loop. A tool a client
+//! control socket's `tool` request (what the MCP tools send) and the shift loop. A tool a client
 //! added is not approved: every call that only it covers asks, in every mode but the ones that
 //! refuse a prompt, until the keyboard allows it.
 
@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::{json, Value};
 
-use crate::agent::ToolPattern;
+use crate::driver::ToolPattern;
+use crate::route::Capability;
 use crate::tools::spec_matches;
-use crate::workflow::Capability;
 
 /// Programs that run whatever they are handed, so a pattern on them is a pattern on everything.
 const RUNNERS: [&str; 12] = [
@@ -25,9 +25,9 @@ const RUNNERS: [&str; 12] = [
 pub struct LiveTool {
     pub pattern: ToolPattern,
     pub description: String,
-    /// Empty means every agent.
-    pub agents: Vec<String>,
-    /// Capabilities a workflow step may `require` that this tool grants, besides what `bash` grants.
+    /// Empty means every driver.
+    pub drivers: Vec<String>,
+    /// Capabilities a route stop may `require` that this tool grants, besides what `bash` grants.
     pub grants: Vec<Capability>,
     pub saved: bool,
     /// The MCP client that added it; `None` for the keyboard.
@@ -41,7 +41,7 @@ impl LiveTool {
         json!({
             "pattern": self.pattern.to_string(),
             "description": self.description,
-            "agents": self.agents,
+            "drivers": self.drivers,
             "grants": self.grants.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
             "saved": self.saved,
             "via": self.via,
@@ -97,7 +97,7 @@ fn pattern_of(text: &str) -> Result<ToolPattern, String> {
     }
     if RUNNERS.contains(&first.rsplit('/').next().unwrap_or(first)) {
         return Err(format!(
-            "{p}: {first} runs whatever it is given, so a pattern on it allows everything"
+            "{p}: {first} shifts whatever it is given, so a pattern on it allows everything"
         ));
     }
     Ok(p)
@@ -144,7 +144,7 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 }
 
 impl LiveTools {
-    /// The registry of this process, which the slash command, the control socket and the run loop share.
+    /// The registry of this process, which the slash command, the control socket and the shift loop share.
     pub fn session() -> &'static Arc<LiveTools> {
         static SESSION: OnceLock<Arc<LiveTools>> = OnceLock::new();
         SESSION.get_or_init(Arc::default)
@@ -185,7 +185,7 @@ impl LiveTools {
                         pattern: pattern_of(&get("pattern").unwrap_or_default())
                             .map_err(|e| format!("{}: {e}", file.display()))?,
                         description: get("description").unwrap_or_default(),
-                        agents: list("agents"),
+                        drivers: list("drivers"),
                         grants: list("grants")
                             .iter()
                             .filter_map(|g| serde_json::from_value(json!(g)).ok())
@@ -229,7 +229,7 @@ impl LiveTools {
                 let mut row = toml::Table::new();
                 row.insert("pattern".into(), t.pattern.to_string().into());
                 row.insert("description".into(), t.description.clone().into());
-                row.insert("agents".into(), t.agents.clone().into());
+                row.insert("drivers".into(), t.drivers.clone().into());
                 row.insert(
                     "grants".into(),
                     t.grants
@@ -279,12 +279,12 @@ impl LiveTools {
                         "{pattern} is already added: remove it first to change it"
                     ));
                 }
-                let agents = strings(request.get("agents"));
-                if agents
+                let drivers = strings(request.get("drivers"));
+                if drivers
                     .iter()
                     .any(|a| a.is_empty() || a.contains(char::is_whitespace))
                 {
-                    return Err("an agent name is one word".into());
+                    return Err("a driver name is one word".into());
                 }
                 let mut grants = Vec::new();
                 for g in strings(request.get("grants")) {
@@ -301,7 +301,7 @@ impl LiveTools {
                 let tool = LiveTool {
                     pattern,
                     description,
-                    agents,
+                    drivers,
                     grants,
                     saved: request
                         .get("save")
@@ -361,7 +361,7 @@ impl LiveTools {
     /// The text after `/tool`: `add tea`, `list`, `remove tea`, `allow tea`.
     pub fn run_line(&self, args: &str, via: Option<&str>) -> Result<String, String> {
         let mut w = words(args)?.into_iter();
-        let usage = "/tool add <tool> [--desc text] [--agents a,b] [--grants cap,..] [--save] | list | remove <tool> | allow <tool>";
+        let usage = "/tool add <tool> [--desc text] [--drivers a,b] [--grants cap,..] [--save] | list | remove <tool> | allow <tool>";
         let action = w.next().ok_or(usage)?;
         let mut request = json!({ "action": action });
         let mut positional = None;
@@ -369,8 +369,8 @@ impl LiveTools {
             let mut value = |what: &str| w.next().ok_or(format!("{word} needs {what}"));
             match word.as_str() {
                 "--desc" => request["description"] = json!(value("a text")?),
-                "--agents" => {
-                    request["agents"] = json!(value("names")?
+                "--drivers" => {
+                    request["drivers"] = json!(value("names")?
                         .split(',')
                         .map(str::trim)
                         .collect::<Vec<_>>())
@@ -401,10 +401,10 @@ impl LiveTools {
                 } else {
                     rows.iter()
                         .map(|r| {
-                            let scope = if r["agents"].as_array().is_some_and(|a| !a.is_empty()) {
-                                r["agents"].to_string()
+                            let scope = if r["drivers"].as_array().is_some_and(|a| !a.is_empty()) {
+                                r["drivers"].to_string()
                             } else {
-                                "all agents".into()
+                                "all drivers".into()
                             };
                             let state = if r["approved"] == true {
                                 "allowed"
@@ -433,10 +433,10 @@ impl LiveTools {
         self.lock().tools.clone()
     }
 
-    /// Every pattern `agent` gets from the live tools, approved or not.
-    pub fn allow_for(&self, agent: &str) -> Vec<ToolPattern> {
+    /// Every pattern `driver` gets from the live tools, approved or not.
+    pub fn allow_for(&self, driver: &str) -> Vec<ToolPattern> {
         let inner = self.lock();
-        let of = |t: &&LiveTool| t.agents.is_empty() || t.agents.iter().any(|a| a == agent);
+        let of = |t: &&LiveTool| t.drivers.is_empty() || t.drivers.iter().any(|a| a == driver);
         inner
             .tools
             .iter()
@@ -455,13 +455,13 @@ impl LiveTools {
             .collect()
     }
 
-    /// What `agent`'s live tools name as granted, on top of what the tool itself grants.
-    pub fn grants_for(&self, agent: &str) -> Vec<Capability> {
+    /// What `driver`'s live tools name as granted, on top of what the tool itself grants.
+    pub fn grants_for(&self, driver: &str) -> Vec<Capability> {
         let inner = self.lock();
         inner
             .tools
             .iter()
-            .filter(|t| t.agents.is_empty() || t.agents.iter().any(|a| a == agent))
+            .filter(|t| t.drivers.is_empty() || t.drivers.iter().any(|a| a == driver))
             .flat_map(|t| t.grants.iter().copied())
             .collect()
     }

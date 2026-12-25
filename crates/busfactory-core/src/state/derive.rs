@@ -5,10 +5,10 @@ use busfactory_graph::{Compute, Graph, NodeKey, Tracker, Value};
 use super::store::Store;
 use super::value::{as_i64, as_list, as_str, get, list, map, n, s, with};
 use super::*;
-use crate::run::RunStatus;
+use crate::run::ShiftStatus;
 
-fn status_of(t: &mut Tracker, id: &str) -> Option<RunStatus> {
-    as_str(t.get_key(&run_key(id, "status"))?).and_then(RunStatus::parse)
+fn status_of(t: &mut Tracker, id: &str) -> Option<ShiftStatus> {
+    as_str(t.get_key(&shift_key(id, "status"))?).and_then(ShiftStatus::parse)
 }
 
 fn limit(t: &mut Tracker, name: &str, default: i64) -> i64 {
@@ -28,26 +28,26 @@ fn account_limit(t: &mut Tracker, account: &str, default: i64) -> i64 {
 }
 
 /// Queued runs that may start now (01 section 4.4): the parent is alive, the depth is within
-/// `max_spawn_depth`, fewer than `max_concurrent_runs` are active, the account has a free slot
-/// and the session has not used up `max_runs_per_session`.
+/// `max_spawn_depth`, fewer than `max_concurrent_shifts` are active, the account has a free slot
+/// and the session has not used up `max_shifts_per_session`.
 fn runnable(t: &mut Tracker) -> Value {
     let order: Vec<Value> = t
-        .get_key(RUNS_ORDER)
+        .get_key(SHIFTS_ORDER)
         .map(|v| as_list(v).to_vec())
         .unwrap_or_default();
     let max_depth = limit(t, "max_spawn_depth", 3);
-    let max_conc = limit(t, "max_concurrent_runs", 8);
+    let max_conc = limit(t, "max_concurrent_shifts", 8);
     let max_acct = limit(t, "max_per_account", 4);
-    let max_total = limit(t, "max_runs_per_session", 500);
+    let max_total = limit(t, "max_shifts_per_session", 500);
 
     let mut statuses = Vec::with_capacity(order.len());
     let mut active = 0i64;
     let mut per_account: std::collections::HashMap<String, i64> = Default::default();
     for id in order.iter().filter_map(as_str) {
         let st = status_of(t, id);
-        if st.is_some_and(RunStatus::is_active) {
+        if st.is_some_and(ShiftStatus::is_active) {
             active += 1;
-            let meta = t.get_key(&run_key(id, "meta"));
+            let meta = t.get_key(&shift_key(id, "meta"));
             if let Some(a) = meta.and_then(|m| get(m, "account")).and_then(as_str) {
                 if !a.is_empty() {
                     *per_account.entry(a.to_owned()).or_default() += 1;
@@ -60,14 +60,14 @@ fn runnable(t: &mut Tracker) -> Value {
     // Runs that left the queue (started, or ended without starting) count against the total.
     let mut used = statuses
         .iter()
-        .filter(|(_, st)| *st != Some(RunStatus::Queued))
+        .filter(|(_, st)| *st != Some(ShiftStatus::Queued))
         .count() as i64;
     let mut out = Vec::new();
     for (id, st) in &statuses {
-        if *st != Some(RunStatus::Queued) || active >= max_conc || used >= max_total {
+        if *st != Some(ShiftStatus::Queued) || active >= max_conc || used >= max_total {
             continue;
         }
-        let Some(meta) = t.get_key(&run_key(id, "meta")).cloned() else {
+        let Some(meta) = t.get_key(&shift_key(id, "meta")).cloned() else {
             continue;
         };
         let meta = &meta;
@@ -79,7 +79,7 @@ fn runnable(t: &mut Tracker) -> Value {
         if let Some(p) = parent {
             let alive = statuses
                 .iter()
-                .any(|(pid, pst)| *pid == p && pst.is_some_and(RunStatus::is_active));
+                .any(|(pid, pst)| *pid == p && pst.is_some_and(ShiftStatus::is_active));
             if !alive {
                 continue;
             }
@@ -92,8 +92,8 @@ fn runnable(t: &mut Tracker) -> Value {
         }
         let field = |k: &str| get(meta, k).cloned().unwrap_or(Value::Null);
         let mut item = map([
-            ("run", s(id)),
-            ("agent", field("agent")),
+            ("shift", s(id)),
+            ("driver", field("driver")),
             ("parent", field("parent")),
             ("depth", field("depth")),
             ("background", field("background")),
@@ -102,7 +102,7 @@ fn runnable(t: &mut Tracker) -> Value {
             ("model", field("model")),
             ("account", field("account")),
         ]);
-        // Only a fork or a resume says so, so an ordinary run's entry is what it always was.
+        // Only a fork or a resume says so, so an ordinary shift's entry is what it always was.
         for flag in ["fork", "resume"] {
             if field(flag) == Value::Bool(true) {
                 item = with(&item, flag, Value::Bool(true));
@@ -121,15 +121,15 @@ fn runnable(t: &mut Tracker) -> Value {
 /// `done` is Completed or Partial; `failed` is Failed, Cancelled or Denied.
 fn counts(t: &mut Tracker) -> Value {
     let order: Vec<Value> = t
-        .get_key(RUNS_ORDER)
+        .get_key(SHIFTS_ORDER)
         .map(|v| as_list(v).to_vec())
         .unwrap_or_default();
     let (mut running, mut queued, mut done, mut failed) = (0, 0, 0, 0);
     for id in order.iter().filter_map(as_str) {
         match status_of(t, id) {
-            Some(RunStatus::Queued) => queued += 1,
-            Some(RunStatus::Completed | RunStatus::Partial) => done += 1,
-            Some(RunStatus::Failed | RunStatus::Cancelled | RunStatus::Denied) => failed += 1,
+            Some(ShiftStatus::Queued) => queued += 1,
+            Some(ShiftStatus::Completed | ShiftStatus::Partial) => done += 1,
+            Some(ShiftStatus::Failed | ShiftStatus::Cancelled | ShiftStatus::Denied) => failed += 1,
             Some(_) => running += 1,
             None => {}
         }
@@ -143,7 +143,7 @@ fn counts(t: &mut Tracker) -> Value {
 }
 
 fn checkpoint_pending(t: &mut Tracker) -> Value {
-    t.get_key(ADVISOR_STATE)
+    t.get_key(INSTRUCTOR_STATE)
         .and_then(|a| get(a, "active_checkpoint"))
         .cloned()
         .unwrap_or(Value::Null)
@@ -162,18 +162,18 @@ fn persist_due(t: &mut Tracker) -> Value {
     Value::Bool(since >= PERSIST_EVERY_MSGS || (since > 0 && clock - snap_ms >= PERSIST_EVERY_MS))
 }
 
-/// True while a run is starting, running or compacting. Ticks are sent only while it is.
+/// True while a shift is starting, running or compacting. Ticks are sent only while it is.
 /// `busfactory-tui` extends this with its own animations by registering its own node (a key can
 /// only be registered once, so it cannot replace this one).
 fn animating(t: &mut Tracker) -> Value {
     let order: Vec<Value> = t
-        .get_key(RUNS_ORDER)
+        .get_key(SHIFTS_ORDER)
         .map(|v| as_list(v).to_vec())
         .unwrap_or_default();
     let any = order.iter().filter_map(as_str).any(|id| {
         matches!(
             status_of(t, id),
-            Some(RunStatus::Starting | RunStatus::Running | RunStatus::Compacting)
+            Some(ShiftStatus::Starting | ShiftStatus::Running | ShiftStatus::Compacting)
         )
     });
     Value::Bool(any)
@@ -199,10 +199,10 @@ pub fn register<G: Graph>(g: &mut G) -> Vec<NodeKey> {
 /// A transcript's row counts at `width` as a derived: the wrapped-line cache lives in the store
 /// and only the tail is walked. Reads both handles through the tracker so a seal or an append
 /// is the change signal. `busfactory-tui` builds `view:transcript:<run>:lines` on the same shape.
-pub fn transcript_rows(store: Store, run: String, width: usize) -> Compute {
+pub fn transcript_rows(store: Store, shift: String, width: usize) -> Compute {
     Box::new(move |t| {
-        let blocks = t.get_key(&run_key(&run, "blocks"));
-        let tail = t.get_key(&run_key(&run, "tail"));
+        let blocks = t.get_key(&shift_key(&shift, "blocks"));
+        let tail = t.get_key(&shift_key(&shift, "tail"));
         let id = match (blocks, tail) {
             (Some(Value::Handle(h)), Some(Value::Handle(_))) => h.id,
             _ => return Value::Null,

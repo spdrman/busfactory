@@ -12,11 +12,11 @@ mod compact;
 pub mod done;
 
 pub use budget::Budgets;
-pub use compact::{AutoHandoff, ModelCompactor};
+pub use compact::{AutoTransfer, ModelCompactor};
 pub use fallback::Fallback;
 pub use loop_::{
-    spawn, Compactor, ModelSwitch, RunConfig, RunDeps, RunHandle, RunMail, Start, MAILBOX_CAPACITY,
-    STREAM_CAPACITY,
+    spawn, Compactor, ModelSwitch, ShiftConfig, ShiftDeps, ShiftHandle, ShiftMail, Start,
+    MAILBOX_CAPACITY, STREAM_CAPACITY,
 };
 pub use model::{expand, resolve_model, ModelDefaults};
 
@@ -29,12 +29,12 @@ use smol_str::SmolStr;
 
 pub use busfactory_provider::{ContentBlock, Message, MessageRole, Usage};
 
-use crate::agent::{Isolation, Role};
-use crate::ids::{AccountName, AgentName, ModelId, PermissionId, RunId, SessionId};
+use crate::driver::{Isolation, Role};
+use crate::ids::{AccountName, DriverName, ModelId, PermissionId, SessionId, ShiftId};
 use crate::worktree::WorktreeInfo;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum RunStatus {
+pub enum ShiftStatus {
     Queued,
     Starting,
     Running,
@@ -48,46 +48,46 @@ pub enum RunStatus {
     Denied,
 }
 
-impl RunStatus {
-    /// The string stored in `model:run:<id>:status`.
+impl ShiftStatus {
+    /// The string stored in `model:shift:<id>:status`.
     pub fn as_value(self) -> String {
         match self {
-            RunStatus::WaitingPermission(id) => format!("waiting_permission:{id}"),
+            ShiftStatus::WaitingPermission(id) => format!("waiting_permission:{id}"),
             other => other.name().to_owned(),
         }
     }
 
     fn name(self) -> &'static str {
         match self {
-            RunStatus::Queued => "queued",
-            RunStatus::Starting => "starting",
-            RunStatus::Running => "running",
-            RunStatus::WaitingPermission(_) => "waiting_permission",
-            RunStatus::WaitingUser => "waiting_user",
-            RunStatus::Compacting => "compacting",
-            RunStatus::Completed => "completed",
-            RunStatus::Partial => "partial",
-            RunStatus::Failed => "failed",
-            RunStatus::Cancelled => "cancelled",
-            RunStatus::Denied => "denied",
+            ShiftStatus::Queued => "queued",
+            ShiftStatus::Starting => "starting",
+            ShiftStatus::Running => "running",
+            ShiftStatus::WaitingPermission(_) => "waiting_permission",
+            ShiftStatus::WaitingUser => "waiting_user",
+            ShiftStatus::Compacting => "compacting",
+            ShiftStatus::Completed => "completed",
+            ShiftStatus::Partial => "partial",
+            ShiftStatus::Failed => "failed",
+            ShiftStatus::Cancelled => "cancelled",
+            ShiftStatus::Denied => "denied",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         if let Some(id) = s.strip_prefix("waiting_permission:") {
-            return id.parse().ok().map(RunStatus::WaitingPermission);
+            return id.parse().ok().map(ShiftStatus::WaitingPermission);
         }
         Some(match s {
-            "queued" => RunStatus::Queued,
-            "starting" => RunStatus::Starting,
-            "running" => RunStatus::Running,
-            "waiting_user" => RunStatus::WaitingUser,
-            "compacting" => RunStatus::Compacting,
-            "completed" => RunStatus::Completed,
-            "partial" => RunStatus::Partial,
-            "failed" => RunStatus::Failed,
-            "cancelled" => RunStatus::Cancelled,
-            "denied" => RunStatus::Denied,
+            "queued" => ShiftStatus::Queued,
+            "starting" => ShiftStatus::Starting,
+            "running" => ShiftStatus::Running,
+            "waiting_user" => ShiftStatus::WaitingUser,
+            "compacting" => ShiftStatus::Compacting,
+            "completed" => ShiftStatus::Completed,
+            "partial" => ShiftStatus::Partial,
+            "failed" => ShiftStatus::Failed,
+            "cancelled" => ShiftStatus::Cancelled,
+            "denied" => ShiftStatus::Denied,
             _ => return None,
         })
     }
@@ -96,22 +96,22 @@ impl RunStatus {
     pub fn is_active(self) -> bool {
         matches!(
             self,
-            RunStatus::Starting
-                | RunStatus::Running
-                | RunStatus::WaitingPermission(_)
-                | RunStatus::WaitingUser
-                | RunStatus::Compacting
+            ShiftStatus::Starting
+                | ShiftStatus::Running
+                | ShiftStatus::WaitingPermission(_)
+                | ShiftStatus::WaitingUser
+                | ShiftStatus::Compacting
         )
     }
 
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            RunStatus::Completed
-                | RunStatus::Partial
-                | RunStatus::Failed
-                | RunStatus::Cancelled
-                | RunStatus::Denied
+            ShiftStatus::Completed
+                | ShiftStatus::Partial
+                | ShiftStatus::Failed
+                | ShiftStatus::Cancelled
+                | ShiftStatus::Denied
         )
     }
 }
@@ -126,15 +126,15 @@ pub enum Progress {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Run {
-    pub id: RunId,
+    pub id: ShiftId,
     pub session: SessionId,
-    pub parent: Option<RunId>,
+    pub parent: Option<ShiftId>,
     pub depth: u8,
-    pub agent: AgentName,
+    pub driver: DriverName,
     pub role: Role,
     pub model: ModelId,
     pub account: AccountName,
-    pub status: RunStatus,
+    pub status: ShiftStatus,
     pub background: bool,
     pub isolation: Isolation,
     pub started_at: Option<SystemTime>,
@@ -148,13 +148,13 @@ pub struct Run {
     pub transcript: StoreHandle,
 }
 
-/// What a finished run hands back (01 section 5.3). Artifacts and the worktree join it with the
+/// What a finished shift hands back (01 section 5.3). Artifacts and the worktree join it with the
 /// tools and isolation that produce them.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct RunResult {
-    pub run_id: RunId,
-    pub agent: AgentName,
-    pub status: RunStatus,
+pub struct ShiftResult {
+    pub shift_id: ShiftId,
+    pub driver: DriverName,
+    pub status: ShiftStatus,
     pub turns: u32,
     pub usage: Usage,
     /// The final assistant text, capped at `ToolLimits::result_max_bytes`.
@@ -162,19 +162,19 @@ pub struct RunResult {
     /// The full text when `summary` was capped.
     pub summary_file: Option<PathBuf>,
     pub duration: Duration,
-    pub error: Option<RunError>,
-    /// The run's worktree when it was dirty and so was kept (09 section 7); a clean one is
-    /// removed at the end of the run and not reported.
+    pub error: Option<ShiftError>,
+    /// The shift's worktree when it was dirty and so was kept (09 section 7); a clean one is
+    /// removed at the end of the shift and not reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<WorktreeInfo>,
-    /// True when the agent's `done_when` or `output_schema` was checked and passed at the end of
-    /// the run; false when neither is set or the run did not get there (01 section 5.3).
+    /// True when the driver's `done_when` or `output_schema` was checked and passed at the end of
+    /// the shift; false when neither is set or the shift did not get there (01 section 5.3).
     #[serde(default)]
     pub verified: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum RunErrorKind {
+pub enum ShiftErrorKind {
     Provider,
     /// The credential was rejected (06 section 3, exit 4). Never retried.
     Auth,
@@ -189,31 +189,31 @@ pub enum RunErrorKind {
     Internal,
 }
 
-impl RunErrorKind {
+impl ShiftErrorKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            RunErrorKind::Provider => "provider",
-            RunErrorKind::Auth => "auth",
-            RunErrorKind::Quota => "quota",
-            RunErrorKind::ContentFilter => "content_filter",
-            RunErrorKind::Tool => "tool",
-            RunErrorKind::Budget => "budget",
-            RunErrorKind::Denied => "denied",
-            RunErrorKind::Internal => "internal",
+            ShiftErrorKind::Provider => "provider",
+            ShiftErrorKind::Auth => "auth",
+            ShiftErrorKind::Quota => "quota",
+            ShiftErrorKind::ContentFilter => "content_filter",
+            ShiftErrorKind::Tool => "tool",
+            ShiftErrorKind::Budget => "budget",
+            ShiftErrorKind::Denied => "denied",
+            ShiftErrorKind::Internal => "internal",
         }
     }
 }
 
-/// Why a run ended `Failed`. The message is already redacted.
+/// Why a shift ended `Failed`. The message is already redacted.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, thiserror::Error)]
 #[error("{}: {message}", kind.as_str())]
-pub struct RunError {
-    pub kind: RunErrorKind,
+pub struct ShiftError {
+    pub kind: ShiftErrorKind,
     pub message: String,
     pub retryable: bool,
 }
 
-/// The conversation a run task owns. The graph holds only a handle to its transcript.
+/// The conversation a shift task owns. The graph holds only a handle to its transcript.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Conversation {
     pub system: String,
@@ -226,7 +226,7 @@ pub struct Conversation {
 impl Conversation {
     /// Adds a user turn: every `tool_use` still waiting for its result gets an error one, and
     /// when the last message is already a user turn the text joins it as a block (two user
-    /// turns in a row are not valid for every provider). A fork's task and a resumed run's
+    /// turns in a row are not valid for every provider). A fork's task and a resumed shift's
     /// message both go in this way.
     pub fn push_user_text(&mut self, text: String) {
         let waiting: Vec<_> = match self.messages.last() {
@@ -244,7 +244,7 @@ impl Conversation {
             .into_iter()
             .map(|id| ContentBlock::ToolResult {
                 id,
-                content: "not run: the run stopped before this call".into(),
+                content: "not run: the shift stopped before this call".into(),
                 is_error: true,
             })
             .collect();

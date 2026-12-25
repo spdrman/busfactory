@@ -1,6 +1,3 @@
-//! Showing or opening an artifact (#311). The webview names an event of a run, never a file; Rust
-//! finds the file inside that run's directory and decides what may be done with it.
-
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
@@ -11,14 +8,10 @@ use serde::Deserialize;
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
-    /// Show it in the file manager.
     Reveal,
-    /// Hand it to the system's app: text, images and PDF only, after the user's yes.
     Open,
 }
 
-/// The file an `artifact_created` event means: a file of that name in the run's directory, or the
-/// payload the run kept for it. Canonical, and inside the canonical run directory.
 fn file(dir: &Path, name: Option<&str>, kept: Option<&str>) -> Result<PathBuf, String> {
     let root = fs::canonicalize(dir).map_err(|e| format!("the run directory is gone: {e}"))?;
     let mut candidates = Vec::new();
@@ -43,7 +36,6 @@ fn file(dir: &Path, name: Option<&str>, kept: Option<&str>) -> Result<PathBuf, S
         let Ok(found) = fs::canonicalize(&candidate) else {
             continue;
         };
-        // After resolving links, so a link out of the run is refused.
         if !found.starts_with(&root) {
             return Err("the artifact points outside the run".into());
         }
@@ -55,7 +47,6 @@ fn file(dir: &Path, name: Option<&str>, kept: Option<&str>) -> Result<PathBuf, S
     Err("the run kept no file for this artifact".into())
 }
 
-/// Text, images and PDF, judged by the name the system picks an app by and by the first bytes.
 fn openable(path: &Path) -> Result<(), String> {
     const REFUSED: &str =
         "only text, images and PDF are opened; reveal it and decide in the file manager";
@@ -83,7 +74,6 @@ fn openable(path: &Path) -> Result<(), String> {
         "txt" | "log" | "md" | "json" | "csv" | "diff" | "patch" => {
             !head.starts_with(b"#!")
                 && !head.contains(&0)
-                // A character cut in two by the 8 KiB window is not an error.
                 && std::str::from_utf8(&head).map_or_else(|e| e.error_len().is_none(), |_| true)
         }
         "png" => head.starts_with(b"\x89PNG\r\n"),
@@ -96,8 +86,6 @@ fn openable(path: &Path) -> Result<(), String> {
     fits.then_some(()).ok_or_else(|| REFUSED.into())
 }
 
-/// The program and arguments that carry out `action`, or why it will not be done. The path is
-/// absolute, so no program can read it as an option.
 pub fn plan(
     dir: &Path,
     name: Option<&str>,
@@ -117,7 +105,6 @@ pub fn plan(
     let args = match action {
         Action::Open => vec![found.into_os_string()],
         Action::Reveal if mac => vec!["-R".into(), found.into_os_string()],
-        // No portable "select this file" on Linux: show the directory it is in.
         Action::Reveal => vec![found.parent().unwrap_or(dir).as_os_str().to_owned()],
     };
     Ok((program, args))

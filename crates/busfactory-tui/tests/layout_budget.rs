@@ -9,7 +9,7 @@ fn row_budget_at_98x46() {
     assert_eq!(a.centre.height, 30);
     assert_eq!(a.log.height, 6);
     assert_eq!((a.prompt.height, a.status.height), (1, 1));
-    assert_eq!(a.rail.width, 22);
+    assert_eq!(a.rail.width, 25);
     // In order, and the bottom row is the status bar.
     assert_eq!(a.status.bottom(), 46);
     assert!(a.header.bottom() <= a.legend.y);

@@ -21,11 +21,11 @@ impl Run {
         let cursor = at.map_or(total, |c| (c as usize).min(total));
         let projector = self.replay.at(&self.events, cursor);
         let p = projector.so_far();
-        // Per agent: tool calls, failed, never ended.
+        // Per driver: tool calls, failed, never ended.
         let mut tools: HashMap<_, (u32, u32, u32)> = HashMap::new();
         for t in &p.tools {
-            if let Some(agent) = &t.agent_id {
-                let c = tools.entry((t.attempt_id, agent.as_str())).or_default();
+            if let Some(driver) = &t.driver_id {
+                let c = tools.entry((t.attempt_id, driver.as_str())).or_default();
                 c.0 += 1;
                 c.1 += u32::from(t.outcome == ToolOutcome::Failed);
                 c.2 += u32::from(t.outcome == ToolOutcome::Unknown);
@@ -55,9 +55,9 @@ impl Run {
                     after: None,
                     next: shown.last().map(|e| e.event_id.to_string()),
                     more: false,
-                    workflow_run_id: shown.first().map(|e| e.workflow_run_id.to_string()),
+                    journey_id: shown.first().map(|e| e.journey_id.to_string()),
                     events: cursor as u32,
-                    agents: p.agents.len() as u32,
+                    drivers: p.drivers.len() as u32,
                     tools: p.tools.len() as u32,
                     gaps: p.gaps.len() as u32,
                     attempts: p
@@ -70,12 +70,12 @@ impl Run {
                         })
                         .collect(),
                     nodes: p
-                        .agents
+                        .drivers
                         .iter()
                         .enumerate()
                         .take(MAX_GRAPH_NODES as usize)
                         .map(|(i, a)| {
-                            let counts = tools.get(&(a.attempt_id, a.agent_id.as_str()));
+                            let counts = tools.get(&(a.attempt_id, a.driver_id.as_str()));
                             self.node(&projector, i, counts.copied().unwrap_or_default())
                         })
                         .collect(),

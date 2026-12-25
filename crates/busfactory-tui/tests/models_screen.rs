@@ -8,7 +8,7 @@ use busfactory_core::state::value::{as_list, as_str, get};
 use busfactory_core::*;
 use busfactory_graph::{Graph, Value};
 use busfactory_testkit::assert_frame;
-use busfactory_testkit::tui::run_id;
+use busfactory_testkit::tui::shift_id;
 use busfactory_tui::hit::HitId;
 use busfactory_tui::input::DOUBLE_CLICK;
 use busfactory_tui::Theme;
@@ -45,7 +45,7 @@ fn account(name: &str, provider: &str, models: Vec<ModelView>) -> AccountView {
 /// price for one model and no tool calling for another.
 fn app() -> App<busfactory_graph::mini::MiniGraph> {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "grep",
@@ -117,7 +117,7 @@ fn set_models(msgs: &[Msg]) -> Vec<(ModelTarget, String)> {
 #[test]
 fn models_rows_join_accounts_models_prices_and_aliases() {
     let mut r = rig();
-    open(&mut r, ModelTarget::Advisor);
+    open(&mut r, ModelTarget::Instructor);
     let all = rows(&r);
     assert_eq!(
         refs(&r),
@@ -177,19 +177,19 @@ fn models_rows_filter_by_the_targets_role() {
         "a lead needs tools"
     );
     r.app.step(Msg::Command(Command::CloseModal)).unwrap();
-    open(&mut r, ModelTarget::Run(run_id(2)));
+    open(&mut r, ModelTarget::Run(shift_id(2)));
     assert!(
         !refs(&r).contains(&"shaped/plain-chat".to_owned()),
-        "so does a worker"
+        "so does a driver"
     );
     r.app.step(Msg::Command(Command::CloseModal)).unwrap();
-    open(&mut r, ModelTarget::Advisor);
+    open(&mut r, ModelTarget::Instructor);
     assert!(
         refs(&r).contains(&"shaped/plain-chat".to_owned()),
-        "the advisor has no requirement"
+        "the instructor has no requirement"
     );
     r.app.step(Msg::Command(Command::CloseModal)).unwrap();
-    open(&mut r, ModelTarget::Router);
+    open(&mut r, ModelTarget::Navigator);
     let dimmed: Vec<String> = rows(&r)
         .iter()
         .filter(|row| matches!(get(row, "dim"), Some(Value::Bool(true))))
@@ -198,14 +198,14 @@ fn models_rows_filter_by_the_targets_role() {
     assert_eq!(
         dimmed,
         ["acct/Sonnet 5.5", "acct/Haiku 5.5", "shaped/plain-chat"],
-        "the router prefers logprobs and shows the rest dimmed"
+        "the navigator prefers logprobs and shows the rest dimmed"
     );
 }
 
 #[test]
 fn models_rows_text_filter_uses_the_palette_fuzzy() {
     let mut r = rig();
-    open(&mut r, ModelTarget::Advisor);
+    open(&mut r, ModelTarget::Instructor);
     r.press('/');
     r.type_text("hku");
     assert_eq!(
@@ -261,25 +261,44 @@ fn a_and_r_set_the_seats() {
     let msgs = r.press('a');
     assert_eq!(
         set_models(&msgs),
-        [(ModelTarget::Advisor, "acct/Sonnet 5.5".to_owned())]
+        [(ModelTarget::Instructor, "acct/Sonnet 5.5".to_owned())]
     );
     open(&mut r, ModelTarget::Lead);
     r.key(K::Down);
     let msgs = r.press('r');
     assert_eq!(
         set_models(&msgs),
-        [(ModelTarget::Router, "acct/Haiku 5.5".to_owned())]
+        [(ModelTarget::Navigator, "acct/Haiku 5.5".to_owned())]
+    );
+}
+
+#[test]
+fn the_picker_opened_for_a_shift_says_so_and_offers_this_shift_only() {
+    let mut r = rig();
+    open(&mut r, ModelTarget::Run(shift_id(2)));
+    let shown = r.text();
+    assert!(shown.contains("models for this shift"), "{shown}");
+    let enabled = r.cell_of("This shift only");
+
+    r.app.step(Msg::Command(Command::CloseModal)).unwrap();
+    open(&mut r, ModelTarget::Lead);
+    let shown = r.text();
+    assert!(shown.contains("models for the lead"), "{shown}");
+    assert_ne!(
+        r.cell_of("This shift only"),
+        enabled,
+        "the button is dimmed when there is no shift to narrow it to"
     );
 }
 
 #[test]
 fn s_sets_only_the_targeted_run() {
     let mut r = rig();
-    open(&mut r, ModelTarget::Run(run_id(2)));
+    open(&mut r, ModelTarget::Run(shift_id(2)));
     let msgs = r.press('s');
     assert_eq!(
         set_models(&msgs),
-        [(ModelTarget::Run(run_id(2)), "acct/Sonnet 5.5".to_owned())]
+        [(ModelTarget::Run(shift_id(2)), "acct/Sonnet 5.5".to_owned())]
     );
 
     // Opened for the lead there is no run to narrow it to.
@@ -287,7 +306,7 @@ fn s_sets_only_the_targeted_run() {
     let msgs = r.press('s');
     assert!(set_models(&msgs).is_empty());
     assert!(
-        r.text().contains("open the picker with /model @agent"),
+        r.text().contains("open the picker with /model @driver"),
         "{}",
         r.text()
     );

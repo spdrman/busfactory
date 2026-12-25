@@ -1,0 +1,27 @@
+# expect: cycle
+[[stop]]
+id = "a"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q"
+
+[[stop]]
+id = "c"
+driver = "explore"
+prompt = "r"
+
+[[connection]]
+from = "a"
+to = "b"
+
+[[connection]]
+from = "b"
+to = "c"
+
+[[connection]]
+from = "c"
+to = "b"

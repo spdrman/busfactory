@@ -94,7 +94,7 @@ impl FakeProvider {
     }
 
     /// The live script, for appending steps mid-test. Several concurrent `stream` calls on
-    /// one fake share it and interleave, so concurrent tests use one fake per run.
+    /// one fake share it and interleave, so concurrent tests use one fake per shift.
     pub fn script(&self) -> Arc<Mutex<Script>> {
         self.script.clone()
     }
@@ -312,7 +312,7 @@ impl Provider for FakeProvider {
                         }
                     }
                 }
-                Step::RouterAnswer { choice, p } => {
+                Step::NavigatorAnswer { choice, p } => {
                     let answer = serde_json::json!({ "choice": choice, "p": p }).to_string();
                     emit_text(&out, &cancel, &answer).await?;
                     text.push_str(&answer);

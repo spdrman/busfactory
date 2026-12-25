@@ -22,15 +22,15 @@ const KEY: &str = "sk-test-LOGIN-0123456789abcdef";
 const LEAD: &str = "01J00000000000000000000001";
 const GREP: &str = "01J00000000000000000000002";
 
-fn run(id: &str) -> RunId {
+fn run(id: &str) -> ShiftId {
     id.parse().unwrap()
 }
 
-/// A session with a lead and a worker running, an account called `work`, the `/fix` family
+/// A session with a lead and a driver running, an account called `work`, the `/fix` family
 /// present and an MCP server configured: every command is on offer.
 fn with_env<T>(f: impl FnOnce(&Env) -> T) -> T {
-    let agents = vec!["grep".to_owned(), "workflow-author".to_owned()];
-    let workflows = ["fix", "build", "review", "explore"]
+    let drivers = vec!["grep".to_owned(), "route-author".to_owned()];
+    let routes = ["fix", "build", "review", "explore"]
         .map(str::to_owned)
         .to_vec();
     let runs = vec![
@@ -38,13 +38,13 @@ fn with_env<T>(f: impl FnOnce(&Env) -> T) -> T {
         (run(GREP), "grep".to_owned()),
     ];
     let states = vec![
-        (run(LEAD), RunStatus::Running),
-        (run(GREP), RunStatus::Running),
+        (run(LEAD), ShiftStatus::Running),
+        (run(GREP), ShiftStatus::Running),
     ];
     let accounts = vec!["work".to_owned()];
     f(&Env {
-        agents: &agents,
-        workflows: &workflows,
+        drivers: &drivers,
+        routes: &routes,
         lead: Some(run(LEAD)),
         focused: None,
         runs: &runs,
@@ -52,7 +52,7 @@ fn with_env<T>(f: impl FnOnce(&Env) -> T) -> T {
         accounts: true,
         mcp: true,
         account_names: &accounts,
-        attached_workflows: &[],
+        attached_routes: &[],
     })
 }
 
@@ -65,10 +65,10 @@ fn msgs(line: &str) -> Vec<Msg> {
 
 // ---- the author child ---------------------------------------------------------------------------
 
-/// The only thing a command can say about the workflow author's child is `write: bool`: the
+/// The only thing a command can say about the route author's child is `write: bool`: the
 /// program builds the child's arguments from that (`busfactory/src/author.rs`, whose own tests pin that
 /// they are `mcp` and, with the flag, `--allow write` and nothing else). So whatever else is typed
-/// after `/workflow` has to stay the goal, in words, and never become a second flag.
+/// after `/route` has to stay the goal, in words, and never become a second flag.
 #[test]
 fn the_author_child_never_gets_gates_or_run() {
     let payloads = [
@@ -93,14 +93,14 @@ fn the_author_child_never_gets_gates_or_run() {
                 continue;
             };
             for m in out {
-                let Msg::Command(Command::WorkflowAuthor { goal, write, edit }) = m else {
+                let Msg::Command(Command::RouteAuthor { goal, write, edit }) = m else {
                     continue;
                 };
                 if !spawning.contains(&spec.name) {
                     spawning.push(spec.name);
                 }
                 // `write` is true for `--write` as its own first word after `new`, and for `edit`,
-                // which writes to the one workflow it names. Nothing else turns it on.
+                // which writes to the one route it names. Nothing else turns it on.
                 let want = payload.starts_with("edit") || payload.starts_with("new --write ");
                 assert_eq!(write, want, "{line}");
                 assert_eq!(edit.is_some(), payload.starts_with("edit"), "{line}");
@@ -116,7 +116,7 @@ fn the_author_child_never_gets_gates_or_run() {
             }
         }
     }
-    assert_eq!(spawning, ["workflow"], "the rows that start the author");
+    assert_eq!(spawning, ["route"], "the rows that start the author");
 }
 
 // ---- money and writes ask ---------------------------------------------------------------------
@@ -130,16 +130,16 @@ fn cancel_lead_asks() {
             Sent::Bad(why) => vec![format!("BAD {why}")],
             Sent::Login(..) => vec!["LOGIN".into()],
         });
-        // `@LEAD` is not a seat name: it matches no agent and is refused, which is also not a cancel.
+        // `@LEAD` is not a seat name: it matches no driver and is refused, which is also not a cancel.
         assert!(
             got == [ask.clone()] || got[0].starts_with("BAD"),
             "{line}: {got:?}"
         );
     }
-    // The lead by its run id, too: the ask follows the run, not the spelling.
+    // The lead by its shift id, too: the ask follows the shift, not the spelling.
     let by_id = msgs(&format!("/cancel @{}", &LEAD[..26]));
     assert_eq!(format!("{:?}", by_id[0]), ask);
-    // A worker is cancelled at once.
+    // A driver is cancelled at once.
     assert!(matches!(
         &msgs("/cancel @grep")[..],
         [Msg::Command(Command::Cancel { .. })]
@@ -147,9 +147,9 @@ fn cancel_lead_asks() {
     // And nothing typed ever cancels the lead in one step.
     for line in ["/cancel", "/cancel @lead", "/cancel   @lead"] {
         assert!(
-            !msgs(line)
-                .iter()
-                .any(|m| matches!(m, Msg::Command(Command::Cancel { run: r }) if *r == run(LEAD))),
+            !msgs(line).iter().any(
+                |m| matches!(m, Msg::Command(Command::Cancel { shift: r }) if *r == run(LEAD))
+            ),
             "{line}"
         );
     }
@@ -384,7 +384,7 @@ fn any_line_send_accepts_is_in_the_help_text() {
                 "//",
                 "/LOGIN",
                 "/login",
-                "/workflow",
+                "/route",
                 "new",
                 "edit",
                 "save",
@@ -398,9 +398,9 @@ fn any_line_send_accepts_is_in_the_help_text() {
                 "gates",
                 "@lead",
                 "@grep",
-                "@advisor",
-                "@router",
-                "@agent-grep",
+                "@instructor",
+                "@navigator",
+                "@driver-grep",
                 "@nobody",
                 "@01J",
                 "review",
@@ -471,7 +471,7 @@ fn pick_runs_registry_rows_only() {
             "logout",
             "../x",
             "/login anthropic",
-            "workflow save x --force",
+            "route save x --force",
             "",
         ] {
             busfactory_tui::commands::pick(
@@ -490,9 +490,7 @@ fn pick_runs_registry_rows_only() {
         !out.msgs.iter().any(|m| matches!(
             m,
             Msg::Command(
-                Command::WorkflowFile(_)
-                    | Command::WorkflowAuthor { .. }
-                    | Command::SetModel { .. }
+                Command::RouteFile(_) | Command::RouteAuthor { .. } | Command::SetModel { .. }
             )
         )),
         "{:?}",

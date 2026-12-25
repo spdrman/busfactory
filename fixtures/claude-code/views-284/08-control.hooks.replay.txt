@@ -1,48 +1,48 @@
 replay of 08-control.hooks: 41 recorded events, offline (no provider, no process; the recorded run, not a new one)
-#1 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
-#2 observed cli_stream: agent ad2fb91a-964e-4b20-811b-f4dca1e293ba started as lead
-#3 observed cli_stream: agent ad2fb91a-964e-4b20-811b-f4dca1e293ba delegates via toolu_017fPcAfP8kKoivQYnotHvMM (reader-a)
-#4 observed cli_stream: agent afece359be7524b1b started, child of ad2fb91a-964e-4b20-811b-f4dca1e293ba via toolu_017fPcAfP8kKoivQYnotHvMM
-#5 observed cli_stream: agent afece359be7524b1b stopped: async_launched
-#6 observed cli_stream: agent ad2fb91a-964e-4b20-811b-f4dca1e293ba delegates via toolu_01DtL3cMUN18djnhhnWmVRnu (reader-b)
-#7 observed cli_stream: agent a1c7aad2f3553f7f5 started, child of ad2fb91a-964e-4b20-811b-f4dca1e293ba via toolu_01DtL3cMUN18djnhhnWmVRnu
-#8 observed cli_stream: agent a1c7aad2f3553f7f5 stopped: async_launched
-#9 observed cli_stream: agent afece359be7524b1b starts tool toolu_01CXuvcN6XnXCayi4PBE1tj1 Read
+#1 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
+#2 observed cli_stream: driver ad2fb91a-964e-4b20-811b-f4dca1e293ba started as lead
+#3 observed cli_stream: driver ad2fb91a-964e-4b20-811b-f4dca1e293ba delegates via toolu_017fPcAfP8kKoivQYnotHvMM (reader-a)
+#4 observed cli_stream: driver afece359be7524b1b started, child of ad2fb91a-964e-4b20-811b-f4dca1e293ba via toolu_017fPcAfP8kKoivQYnotHvMM
+#5 observed cli_stream: driver afece359be7524b1b stopped: async_launched
+#6 observed cli_stream: driver ad2fb91a-964e-4b20-811b-f4dca1e293ba delegates via toolu_01DtL3cMUN18djnhhnWmVRnu (reader-b)
+#7 observed cli_stream: driver a1c7aad2f3553f7f5 started, child of ad2fb91a-964e-4b20-811b-f4dca1e293ba via toolu_01DtL3cMUN18djnhhnWmVRnu
+#8 observed cli_stream: driver a1c7aad2f3553f7f5 stopped: async_launched
+#9 observed cli_stream: driver afece359be7524b1b starts tool toolu_01CXuvcN6XnXCayi4PBE1tj1 Read
 #10 observed cli_stream: tool toolu_01CXuvcN6XnXCayi4PBE1tj1 completed
-#11 observed cli_stream: agent ad2fb91a-964e-4b20-811b-f4dca1e293ba message chunk
-#12 observed cli_stream: agent a1c7aad2f3553f7f5 starts tool toolu_01JzDDYn8trZ3u2vARN28wvn Read
+#11 observed cli_stream: driver ad2fb91a-964e-4b20-811b-f4dca1e293ba message chunk
+#12 observed cli_stream: driver a1c7aad2f3553f7f5 starts tool toolu_01JzDDYn8trZ3u2vARN28wvn Read
 #13 observed cli_stream: tool toolu_01JzDDYn8trZ3u2vARN28wvn completed
-#14 observed cli_stream: agent a1c7aad2f3553f7f5 message chunk
+#14 observed cli_stream: driver a1c7aad2f3553f7f5 message chunk
 #15 unavailable cli_stream: gap: reasoning_not_exposed
-#16 observed cli_stream: agent afece359be7524b1b message chunk
-#17 observed cli_stream: agent_stopped confirms #8; no change
-#18 observed cli_stream: agent_stopped confirms #8; no change
-#19 observed cli_stream: usage reported (agent)
-#20 observed cli_stream: agent_stopped confirms #5; no change
-#21 observed cli_stream: agent_stopped confirms #5; no change
-#22 observed cli_stream: usage reported (agent)
+#16 observed cli_stream: driver afece359be7524b1b message chunk
+#17 observed cli_stream: driver_stopped confirms #8; no change
+#18 observed cli_stream: driver_stopped confirms #8; no change
+#19 observed cli_stream: usage reported (driver)
+#20 observed cli_stream: driver_stopped confirms #5; no change
+#21 observed cli_stream: driver_stopped confirms #5; no change
+#22 observed cli_stream: usage reported (driver)
 #23 observed cli_stream: usage reported (attempt)
 #24 observed cli_stream: usage reported (attempt)
-#25 observed cli_stream: agent ad2fb91a-964e-4b20-811b-f4dca1e293ba message chunk
+#25 observed cli_stream: driver ad2fb91a-964e-4b20-811b-f4dca1e293ba message chunk
 #26 observed cli_stream: usage reported (attempt)
-#27 correlated hook: agent_started confirms #2; no change
+#27 correlated hook: driver_started confirms #2; no change
 #28 correlated hook: task_delegated confirms #3; no change
-#29 correlated hook: agent_started confirms #4; no change
-#30 correlated hook: agent_stopped confirms #5; no change
+#29 correlated hook: driver_started confirms #4; no change
+#30 correlated hook: driver_stopped confirms #5; no change
 #31 correlated hook: task_delegated confirms #6; no change
-#32 correlated hook: agent_started confirms #7; no change
-#33 correlated hook: agent_stopped confirms #8; no change
+#32 correlated hook: driver_started confirms #7; no change
+#33 correlated hook: driver_stopped confirms #8; no change
 #34 correlated hook: tool_started confirms #9; no change
 #35 correlated hook: tool_completed confirms #10; no change
 #36 correlated hook: tool_started confirms #12; no change
 #37 correlated hook: tool_completed confirms #13; no change
-#38 correlated hook: agent_stopped confirms #8; no change
-#39 correlated hook: agent_stopped confirms #5; no change
-#40 observed busfactory_scheduler: agent ad2fb91a-964e-4b20-811b-f4dca1e293ba stopped: process_exited
-#41 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended completed
+#38 correlated hook: driver_stopped confirms #8; no change
+#39 correlated hook: driver_stopped confirms #5; no change
+#40 observed busfactory_route_scheduler: driver ad2fb91a-964e-4b20-811b-f4dca1e293ba stopped: process_exited
+#41 observed busfactory_route_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended completed
 final state
 run 08-control.hooks
-  workflow run 00000000-0000-0000-0000-000002820001
+  route run 00000000-0000-0000-0000-000002820001
   provider org.devshell.busfactory.reference-cli
   recorded 41 events, observed 2026-11-14T21:18:44.372Z to 2026-11-14T21:18:48.057Z (busfactory clock)
   data quality: every line read
@@ -60,11 +60,11 @@ attempt 00000000-0000-0000-0000-000002820002 completed  [observed 2]
   usage cost_usd 0.00111874 usd (estimated, result.total_cost_usd (client-side list-price estimate))
   usage billed_cost_usd unknown usd (unknown, not reported by the CLI)
   lineage: provider-native, as the CLI's stream and hooks show it
-  agent ad2fb91a-964e-4b20-811b-f4dca1e293ba lead, process_exited  messages 2 observed  [observed 2, correlated 1]
-  | agent afece359be7524b1b reader-a, async_launched  messages 1 observed  [observed 4, correlated 3]
+  driver ad2fb91a-964e-4b20-811b-f4dca1e293ba lead, process_exited  messages 2 observed  [observed 2, correlated 1]
+  | driver afece359be7524b1b reader-a, async_launched  messages 1 observed  [observed 4, correlated 3]
   |   edge observed cross-checked (cli_stream, hook) via toolu_017fPcAfP8kKoivQYnotHvMM sources #3 observed/cli_stream #4 observed/cli_stream #28 correlated/hook #29 correlated/hook
   | | tool toolu_01CXuvcN6XnXCayi4PBE1tj1 Read: completed  [observed 2, correlated 2]
-  | agent a1c7aad2f3553f7f5 reader-b, async_launched  messages 1 observed  [observed 4, correlated 3]
+  | driver a1c7aad2f3553f7f5 reader-b, async_launched  messages 1 observed  [observed 4, correlated 3]
   |   edge observed cross-checked (cli_stream, hook) via toolu_01DtL3cMUN18djnhhnWmVRnu sources #6 observed/cli_stream #7 observed/cli_stream #31 correlated/hook #32 correlated/hook
   | | tool toolu_01JzDDYn8trZ3u2vARN28wvn Read: completed  [observed 2, correlated 2]
 gaps (what the trace does not show)

@@ -17,7 +17,7 @@ const THEMES: [(&str, Theme); 3] = [
 
 fn rig(theme: Theme) -> Rig {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "search",
@@ -25,7 +25,7 @@ fn rig(theme: Theme) -> Rig {
         Some(0.71),
         "running",
     );
-    worker(
+    driver(
         &mut app,
         3,
         "grep",
@@ -33,7 +33,7 @@ fn rig(theme: Theme) -> Rig {
         Some(0.35),
         "partial",
     );
-    worker(
+    driver(
         &mut app,
         4,
         "audit",

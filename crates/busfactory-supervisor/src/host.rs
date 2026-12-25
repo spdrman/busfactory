@@ -583,7 +583,7 @@ mod tests {
         )
         .unwrap();
         let mut norm = Normalizer::new(AttemptRef {
-            workflow_run_id: uuid::Uuid::from_u128(1),
+            journey_id: uuid::Uuid::from_u128(1),
             attempt_id: uuid::Uuid::from_u128(2),
             parent_attempt_id: None,
             provider_extension: "org.busfactory.test".into(),

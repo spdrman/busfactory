@@ -1,8 +1,8 @@
-//! The confirmation step over the wire (E12, #107): what a client with and without `elicitation`
-//! sees on `workflow_create`, on both protocol revisions. The decisions behind it are tested
+//! The confirmation stop over the wire (E12, #107): what a client with and without `elicitation`
+//! sees on `route_create`, on both protocol revisions. The decisions behind it are tested
 //! directly in `crates/busfactory-mcp/tests/confirm.rs`.
 //!
-//! These drive `workflow_create {name, scope, toml}` behind `--allow write` (#103), so they go
+//! These drive `route_create {name, scope, toml}` behind `--allow write` (#103), so they go
 //! green with that tool; until it is on the branch they fail at the first call.
 
 mod common;
@@ -15,10 +15,10 @@ use common::mcp_client::{mcp_command, Answer, McpClient, Protocol};
 use serde_json::{json, Value};
 
 const TOML: &str = "name = \"ship\"\ndescription = \"Plan, build\"\n\n\
-                    [[step]]\nagent = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
+                    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan this: {{input}}\"\n";
 
 fn ship_file(home: &Path) -> std::path::PathBuf {
-    home.join("proj/.busfactory/workflows/ship.toml")
+    home.join("proj/.busfactory/routes/ship.toml")
 }
 
 fn args() -> Value {
@@ -56,7 +56,7 @@ fn a_client_without_elicitation_sees_no_confirmation() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
         let mut c = client(home.path(), p, false, &[]);
-        let r = c.call("workflow_create", args()).expect("workflow_create");
+        let r = c.call("route_create", args()).expect("route_create");
         assert!(!is_error(&r), "{p:?}: {r}");
         assert!(
             r.get("resultType").is_none_or(|t| t == "complete"),
@@ -67,6 +67,53 @@ fn a_client_without_elicitation_sees_no_confirmation() {
             "{p:?}: a client that never declared elicitation was asked"
         );
         assert!(ship_file(home.path()).exists(), "{p:?}");
+    }
+}
+
+#[test]
+fn a_tool_that_asks_is_refused_when_its_target_cannot_be_found() {
+    for p in Protocol::BOTH {
+        let home = xdg_temp();
+        let mut c = client(home.path(), p, true, &["--allow", "run"]);
+        c.answer_elicitation = Some(Box::new(
+            |_| json!({ "action": "accept", "content": { "name": "ship", "max_cost_usd": 1.0 } }),
+        ));
+        for (tool, arguments) in [
+            (
+                "journey_resume",
+                json!({ "journey_id": "0194a1b2-0000-7000-8000-000000000000" }),
+            ),
+            ("journey_resume", json!({ "journey_id": "" })),
+            ("journey_resume", json!({ "journey_id": null })),
+            ("journey_resume", json!({ "journey_id": 7 })),
+            (
+                "journey_resume",
+                json!({ "shift_id": "0194a1b2-0000-7000-8000-000000000000" }),
+            ),
+            (
+                "route_run",
+                json!({ "name": "", "scope": "project", "input": "x" }),
+            ),
+            (
+                "route_run",
+                json!({ "name": 7, "scope": "project", "input": "x" }),
+            ),
+            ("route_run", json!({ "scope": "project", "input": "x" })),
+        ] {
+            let r = c.call(tool, arguments.clone()).unwrap();
+            assert!(
+                is_error(&r) && text(&r).contains("nothing was written or started"),
+                "{p:?} {tool} {arguments}: {r}"
+            );
+            assert!(
+                r.get("inputRequests").is_none(),
+                "{p:?} {tool} {arguments}: {r}"
+            );
+        }
+        assert!(
+            c.elicitations.is_empty(),
+            "{p:?}: a question was put for a call with no target"
+        );
     }
 }
 
@@ -82,7 +129,7 @@ fn legacy_clients_get_one_elicitation_and_need_accept_with_the_name() {
     let home = xdg_temp();
     let mut c = client(home.path(), Protocol::V2025_11_25, true, &[]);
     c.answer_elicitation = Some(accept("ship"));
-    let r = c.call("workflow_create", args()).unwrap();
+    let r = c.call("route_create", args()).unwrap();
     assert!(!is_error(&r), "{r}");
     assert_eq!(c.elicitations.len(), 1, "{:?}", c.elicitations);
     let form = &c.elicitations[0];
@@ -94,12 +141,12 @@ fn legacy_clients_get_one_elicitation_and_need_accept_with_the_name() {
     for (answer, want) in [
         (decide("decline"), "declined"),
         (decide("cancel"), "cancelled"),
-        (accept("shop"), "not the workflow's name"),
+        (accept("shop"), "not the route's name"),
     ] {
         let home = xdg_temp();
         let mut c = client(home.path(), Protocol::V2025_11_25, true, &[]);
         c.answer_elicitation = Some(answer);
-        let r = c.call("workflow_create", args()).unwrap();
+        let r = c.call("route_create", args()).unwrap();
         assert!(is_error(&r) && text(&r).contains(want), "{want}: {r}");
         assert_eq!(c.elicitations.len(), 1);
         assert!(
@@ -113,7 +160,7 @@ fn legacy_clients_get_one_elicitation_and_need_accept_with_the_name() {
 fn stateless_clients_get_input_required_and_a_valid_retry_completes() {
     let home = xdg_temp();
     let mut c = client(home.path(), Protocol::V2026_07_28, true, &[]);
-    let first = c.call("workflow_create", args()).unwrap();
+    let first = c.call("route_create", args()).unwrap();
     assert_eq!(first["resultType"], "input_required", "{first}");
     assert_eq!(
         first["inputRequests"]["confirm"]["method"], "elicitation/create",
@@ -136,7 +183,7 @@ fn stateless_clients_get_input_required_and_a_valid_retry_completes() {
         c.request(
             "tools/call",
             json!({
-                "name": "workflow_create", "arguments": args(), "requestState": state,
+                "name": "route_create", "arguments": args(), "requestState": state,
                 "inputResponses": { "confirm": { "action": "accept", "content": { "name": name } } },
             }),
         )
@@ -149,7 +196,7 @@ fn stateless_clients_get_input_required_and_a_valid_retry_completes() {
     assert!(is_error(&r), "{r}");
     assert!(!ship_file(home.path()).exists());
 
-    let fresh = c.call("workflow_create", args()).unwrap()["requestState"]
+    let fresh = c.call("route_create", args()).unwrap()["requestState"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -166,7 +213,7 @@ fn confirm_never_skips_it() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
         let mut c = client(home.path(), p, true, &["--confirm", "never"]);
-        let r = c.call("workflow_create", args()).unwrap();
+        let r = c.call("route_create", args()).unwrap();
         assert!(
             !is_error(&r) && r.get("inputRequests").is_none(),
             "{p:?}: {r}"

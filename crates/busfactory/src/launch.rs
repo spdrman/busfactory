@@ -9,11 +9,11 @@ use std::time::{Instant, SystemTime};
 
 use busfactory_core::config::{Config, Defaults};
 use busfactory_core::{
-    expand, AccountCredential, AccountName, AccountRegistry, AccountView, AdvisorSeat, AgentDef,
-    AgentName, Assist, Budgets, BusfactoryError, CredentialSource, CredentialStore, Fallback,
-    HookRunner, Isolation, Launcher, ModelCompactor, ModelDefaults, ModelId, ModelSwitch,
-    ModelTarget, Redactor, RouterSeat, RunConfig, RunDeps, RunId, Seat, SelectHints, SpawnSpec,
-    Start, ToolExecutor, ToolLimits, ToolPattern,
+    expand, AccountCredential, AccountName, AccountRegistry, AccountView, Assist, Budgets,
+    BusfactoryError, CredentialSource, CredentialStore, DriverDef, DriverName, Fallback,
+    HookRunner, InstructorSeat, Isolation, Launcher, ModelCompactor, ModelDefaults, ModelId,
+    ModelSwitch, ModelTarget, NavigatorSeat, Redactor, Seat, SelectHints, ShiftConfig, ShiftDeps,
+    ShiftId, SpawnSpec, Start, ToolExecutor, ToolLimits, ToolPattern,
 };
 use busfactory_provider::fake::FAKE_KEY;
 use busfactory_provider::{AuthMethodKind, Credential, ModelRef, Provider, Secret};
@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 
 use crate::events;
 
-/// What `pick` settled for one run.
+/// What `pick` settled for one shift.
 pub struct Picked {
     pub account: AccountName,
     pub model: ModelId,
@@ -41,18 +41,18 @@ pub(crate) struct Live {
     pub session_default: ModelRef,
 }
 
-/// Everything a child run is built from. The lead goes through `pick` too, so there is one place
+/// Everything a child shift is built from. The lead goes through `pick` too, so there is one place
 /// that turns a model and an account into a provider and a credential.
 pub struct ChildLauncher {
     /// The definitions a child can be started from; a reload replaces them.
-    pub agents: RwLock<BTreeMap<AgentName, AgentDef>>,
+    pub drivers: RwLock<BTreeMap<DriverName, DriverDef>>,
     /// The accounts and the model defaults; a login or a logout in the terminal swaps them.
     pub(crate) live: RwLock<Live>,
     pub store: Arc<CredentialStore>,
     pub redactor: Redactor,
     pub tools: Arc<ToolExecutor>,
     pub hooks: Arc<HookRunner>,
-    /// `--deny`, which holds for every run of the session.
+    /// `--deny`, which holds for every shift of the session.
     pub deny: Vec<ToolPattern>,
     pub cwd: PathBuf,
     pub runs_dir: PathBuf,
@@ -60,27 +60,27 @@ pub struct ChildLauncher {
     pub budgets: Budgets,
     pub data_home: Option<PathBuf>,
     pub max_spawn_depth: u8,
-    /// Each started run's account and model, so a child can inherit its parent's.
-    pub chosen: Mutex<HashMap<RunId, (AccountName, ModelId)>>,
-    /// The definition each started run got (with `--deny` applied), so a fork runs its parent's
+    /// Each started shift's account and model, so a child can inherit its parent's.
+    pub chosen: Mutex<HashMap<ShiftId, (AccountName, ModelId)>>,
+    /// The definition each started shift got (with `--deny` applied), so a fork runs its parent's
     /// and a resume its own, even when the files were edited since.
-    pub defs: Mutex<HashMap<RunId, AgentDef>>,
+    pub defs: Mutex<HashMap<ShiftId, DriverDef>>,
     /// `<cache>/worktrees/<session>`: where an isolated run's checkout goes (09 section 7).
     pub worktrees: PathBuf,
-    /// The advisor, the router and the ledger every run of the session shares; set once at
+    /// The instructor, the navigator and the logbook every shift of the session shares; set once at
     /// startup by `set_assist`.
     pub assist: OnceLock<Arc<Assist>>,
-    /// Where workflow files are looked for (`.busfactory/workflows`, then the user's).
-    pub workflow_dirs: Vec<PathBuf>,
-    /// The binary added `[mcp.busfactory]` itself, for the workflow author: nobody else is offered it.
+    /// Where route files are looked for (`.busfactory/routes`, then the user's).
+    pub route_dirs: Vec<PathBuf>,
+    /// The binary added `[mcp.busfactory]` itself, for the route author: nobody else is offered it.
     pub author_server: bool,
-    /// The next `workflow-author` run may write workflows: the owner started it with
-    /// `/workflow new --write` or `/workflow edit`. Taken (and so cleared) when that run starts.
+    /// The next `route-author` run may write routes: the owner started it with
+    /// `/route new --write` or `/route edit`. Taken (and so cleared) when that run starts.
     pub author_write: AtomicBool,
 }
 
 /// What was remembered for `run`.
-fn recall<T: Clone>(m: &Mutex<HashMap<RunId, T>>, run: RunId) -> Option<T> {
+fn recall<T: Clone>(m: &Mutex<HashMap<ShiftId, T>>, run: ShiftId) -> Option<T> {
     m.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(&run)
@@ -102,7 +102,7 @@ impl ChildLauncher {
     }
 
     /// Swaps in the accounts of a reloaded config, so a login or a logout is usable by the next
-    /// pick. A run that already started keeps its provider and credential.
+    /// pick. A shift that already started keeps its provider and credential.
     ///
     /// A session that started on the built-in fake leaves it here: the fake key and the fake's
     /// default model go with it, and the defaults are rebuilt from the config's `defaults.*`, else
@@ -139,8 +139,8 @@ impl ChildLauncher {
             next.builtin = false;
             next.defaults = ModelDefaults {
                 default_model: Some(default.clone()),
-                advisor_model: side(&cfg.advisor_model),
-                router_model: side(&cfg.router_model),
+                instructor_model: side(&cfg.instructor_model),
+                navigator_model: side(&cfg.navigator_model),
                 swarm_model: side(&cfg.swarm_model),
             };
             next.session_default = default;
@@ -161,7 +161,7 @@ impl ChildLauncher {
         enabled: bool,
         fallback: &str,
         logprobs: bool,
-    ) -> Option<(Seat, AgentDef)> {
+    ) -> Option<(Seat, DriverDef)> {
         let note = |why: &str| {
             eprintln!("busfactory: note: the {role} is off: {why}");
             None
@@ -178,9 +178,9 @@ impl ChildLauncher {
         if named.is_none() && self.live().builtin {
             return None;
         }
-        let name = role.parse::<AgentName>().ok()?;
+        let name = role.parse::<DriverName>().ok()?;
         let def = self
-            .agents
+            .drivers
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&name)
@@ -196,7 +196,7 @@ impl ChildLauncher {
             other => expand(other, &self.live().defaults),
         };
         let hints = SelectHints {
-            agent: def.account.clone(),
+            driver: def.account.clone(),
             logprobs,
             ..SelectHints::default()
         };
@@ -218,49 +218,49 @@ impl ChildLauncher {
         }
     }
 
-    /// Builds the session's `Assist` from the flags and `[advisor]` / `[router]`, and keeps it
-    /// for every run launched from here on. Returns it for the lead.
+    /// Builds the session's `Assist` from the flags and `[instructor]` / `[navigator]`, and keeps it
+    /// for every shift launched from here on. Returns it for the lead.
     pub fn set_assist(
         &self,
-        advisor_flag: Option<&str>,
-        router_flag: Option<&str>,
+        instructor_flag: Option<&str>,
+        navigator_flag: Option<&str>,
         cfg: &Config,
     ) -> Option<Arc<Assist>> {
-        let advisor = self
+        let instructor = self
             .side_seat(
-                "advisor",
-                advisor_flag,
-                cfg.defaults.advisor_model.as_deref(),
-                cfg.advisor.enabled,
+                "instructor",
+                instructor_flag,
+                cfg.defaults.instructor_model.as_deref(),
+                cfg.instructor.enabled,
                 "opus",
                 false,
             )
-            .map(|(seat, def)| AdvisorSeat {
+            .map(|(seat, def)| InstructorSeat {
                 seat,
                 def,
-                enabled: cfg.advisor.checkpoints.clone(),
-                packet_max_tokens: cfg.advisor.packet_max_tokens,
+                enabled: cfg.instructor.checkpoints.clone(),
+                packet_max_tokens: cfg.instructor.packet_max_tokens,
             });
-        let router = self
+        let navigator = self
             .side_seat(
-                "router",
-                router_flag,
-                cfg.defaults.router_model.as_deref(),
-                cfg.router.enabled,
+                "navigator",
+                navigator_flag,
+                cfg.defaults.navigator_model.as_deref(),
+                cfg.navigator.enabled,
                 "fast",
                 true,
             )
-            .map(|(seat, def)| RouterSeat {
+            .map(|(seat, def)| NavigatorSeat {
                 seat,
                 system: def.system_prompt,
-                threshold: cfg.router.threshold as f32,
-                max_per_turn: cfg.router.max_per_turn,
-                label: cfg.router.label.clone(),
+                threshold: cfg.navigator.threshold as f32,
+                max_per_turn: cfg.navigator.max_per_turn,
+                label: cfg.navigator.label.clone(),
             });
-        if advisor.is_none() && router.is_none() {
+        if instructor.is_none() && navigator.is_none() {
             return None;
         }
-        let assist = Assist::new(advisor, router);
+        let assist = Assist::new(instructor, navigator);
         // Set once at startup; a second call keeps the first.
         let _ = self.assist.set(assist.clone());
         Some(assist)
@@ -299,7 +299,7 @@ impl ChildLauncher {
         })
     }
 
-    /// The accounts a run on `from` moves to when it fails before its first token (F9): the
+    /// The accounts a shift on `from` moves to when it fails before its first token (F9): the
     /// definition's `fallback` over the account's, each one picked for `model` like any other
     /// account, so a key that is missing or a model that does not resolve there leaves it out
     /// with a log line. `None` when nothing is left to move to.
@@ -341,28 +341,28 @@ impl ChildLauncher {
         })
     }
 
-    /// `/workflow <name> <input>` or `/<name> <input>` for a workflow that exists: the `workflow`
+    /// `/route <name> <input>` or `/<name> <input>` for a route that exists: the `route`
     /// call a lead opens with in place of its first request (01 section 8.4).
-    pub fn slash_workflow(&self, prompt: &str) -> Option<(String, serde_json::Value)> {
-        let known: Vec<String> = busfactory_core::workflow::list(&self.workflow_dirs)
+    pub fn slash_route(&self, prompt: &str) -> Option<(String, serde_json::Value)> {
+        let known: Vec<String> = busfactory_core::route::list(&self.route_dirs)
             .into_iter()
             .map(|found| found.name)
             .collect();
-        let (name, input) = busfactory_core::workflow::parse_slash(prompt, &known)?;
+        let (name, input) = busfactory_core::route::parse_slash(prompt, &known)?;
         Some((
-            "workflow".to_owned(),
+            "route".to_owned(),
             serde_json::json!({"name": name, "input": input}),
         ))
     }
 
     /// Swaps in reloaded definitions.
-    pub fn reload(&self, defs: &[AgentDef]) {
-        *self.agents.write().unwrap_or_else(PoisonError::into_inner) =
+    pub fn reload(&self, defs: &[DriverDef]) {
+        *self.drivers.write().unwrap_or_else(PoisonError::into_inner) =
             defs.iter().map(|d| (d.name.clone(), d.clone())).collect();
     }
 
     /// Records what `run` runs on, for the children it will have, and what it is defined as.
-    pub fn remember(&self, run: RunId, account: &AccountName, model: &ModelId, def: &AgentDef) {
+    pub fn remember(&self, run: ShiftId, account: &AccountName, model: &ModelId, def: &DriverDef) {
         self.chosen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -381,8 +381,8 @@ impl Launcher for ChildLauncher {
         model: &str,
     ) -> Result<Option<ModelSwitch>, String> {
         let role = match target {
-            ModelTarget::Advisor => "advisor",
-            ModelTarget::Router => "router",
+            ModelTarget::Instructor => "instructor",
+            ModelTarget::Navigator => "navigator",
             ModelTarget::Run(_) | ModelTarget::Lead => "",
         };
         let seat_assist = || {
@@ -390,10 +390,10 @@ impl Launcher for ChildLauncher {
                 .assist
                 .get()
                 .ok_or_else(|| format!("the {role} is off in this session"))?;
-            let configured = if *target == ModelTarget::Advisor {
-                assist.advisor.is_some()
+            let configured = if *target == ModelTarget::Instructor {
+                assist.instructor.is_some()
             } else {
-                assist.router.is_some()
+                assist.navigator.is_some()
             };
             // A seat that started off has no definition to speak from.
             configured
@@ -415,13 +415,13 @@ impl Launcher for ChildLauncher {
         let reference = self.registry().model_ref(model);
         let def = match target {
             ModelTarget::Run(run) => {
-                recall(&self.defs, *run).ok_or_else(|| format!("run {run} is not known"))?
+                recall(&self.defs, *run).ok_or_else(|| format!("shift {run} is not known"))?
             }
-            ModelTarget::Advisor | ModelTarget::Router => {
+            ModelTarget::Instructor | ModelTarget::Navigator => {
                 seat_assist()?;
-                let name = role.parse::<AgentName>().map_err(|e| e.to_string())?;
-                let agents = self.agents.read().unwrap_or_else(PoisonError::into_inner);
-                agents
+                let name = role.parse::<DriverName>().map_err(|e| e.to_string())?;
+                let drivers = self.drivers.read().unwrap_or_else(PoisonError::into_inner);
+                drivers
                     .get(&name)
                     .cloned()
                     .ok_or_else(|| format!("no definition of the {role}"))?
@@ -429,9 +429,9 @@ impl Launcher for ChildLauncher {
             ModelTarget::Lead => return Err("the lead is switched through its run".into()),
         };
         let hints = SelectHints {
-            agent: def.account.clone(),
+            driver: def.account.clone(),
             explicit: pinned,
-            logprobs: *target == ModelTarget::Router,
+            logprobs: *target == ModelTarget::Navigator,
             ..SelectHints::default()
         };
         let p = self.pick(&reference, &hints).map_err(|e| e.to_string())?;
@@ -466,30 +466,30 @@ impl Launcher for ChildLauncher {
         spec: &SpawnSpec,
         prompt: String,
         tx: mpsc::Sender<busfactory_core::Msg>,
-    ) -> Result<(RunConfig, RunDeps), String> {
+    ) -> Result<(ShiftConfig, ShiftDeps), String> {
         // A fork is its parent over again, a resume is the run again; anything else starts from
         // the definition by name.
         let again = if spec.fork {
             spec.parent
         } else {
-            spec.resume.then_some(spec.run)
+            spec.resume.then_some(spec.shift)
         };
-        let mut def: AgentDef = match again.and_then(|r| recall(&self.defs, r)) {
+        let mut def: DriverDef = match again.and_then(|r| recall(&self.defs, r)) {
             Some(def) => def,
             None => {
                 let mut def = self
-                    .agents
+                    .drivers
                     .read()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .get(&spec.agent)
+                    .get(&spec.driver)
                     .cloned()
-                    .ok_or_else(|| format!("no agent named {}", spec.agent))?;
+                    .ok_or_else(|| format!("no driver named {}", spec.driver))?;
                 def.tools.deny.extend(self.deny.iter().cloned());
                 let deny = |tool: &str| ToolPattern {
                     tool: tool.into(),
                     spec: None,
                 };
-                if def.name.as_str() != "workflow-author" {
+                if def.name.as_str() != "route-author" {
                     // The write child belongs to the author's one run, and the read-only child
                     // (when the binary started it) to the author alone.
                     def.tools.deny.push(deny("mcp:busfactory-write:*"));
@@ -508,13 +508,13 @@ impl Launcher for ChildLauncher {
             }
         };
         // The author gets a quarter of the session's cost cap unless its definition names one.
-        if def.name.as_str() == "workflow-author" && def.max_cost_usd.is_none() {
+        if def.name.as_str() == "route-author" && def.max_cost_usd.is_none() {
             def.max_cost_usd = Some(self.budgets.max_cost_usd / 4.0);
         }
         if spec.fork {
-            // The same agent as the parent, so it is not offered what only a definition's own
+            // The same driver as the parent, so it is not offered what only a definition's own
             // name could reach.
-            def.name = spec.agent.clone();
+            def.name = spec.driver.clone();
         }
 
         let live = self.live();
@@ -539,21 +539,21 @@ impl Launcher for ChildLauncher {
                 },
                 SelectHints {
                     explicit: spec.account.clone(),
-                    agent: def.account.clone(),
+                    driver: def.account.clone(),
                     inherit: parent,
                     ..SelectHints::default()
                 },
             ),
         };
         let picked = self.pick(&target, &hints).map_err(|e| e.to_string())?;
-        self.remember(spec.run, &picked.account, &picked.model, &def);
+        self.remember(spec.shift, &picked.account, &picked.model, &def);
         let fallback = self.fallback_for(&picked.account, &target, def.fallback.as_deref());
 
         // `isolation: worktree` from the call or the definition (09 section 7). A resumed run
         // finds its kept checkout where it left it.
         let (cwd, worktree) =
             if spec.isolation == Isolation::Worktree || def.isolation == Isolation::Worktree {
-                let at = self.worktrees.join(spec.run.to_string());
+                let at = self.worktrees.join(spec.shift.to_string());
                 let info = busfactory_core::worktree::create(&self.cwd, &at)?;
                 (info.cwd.clone(), Some(info))
             } else {
@@ -564,18 +564,18 @@ impl Launcher for ChildLauncher {
             && spec.parent.is_none()
             && !spec.fork
             && !spec.resume)
-            .then(|| self.slash_workflow(&prompt))
+            .then(|| self.slash_route(&prompt))
             .flatten();
         let compactor: Arc<dyn busfactory_core::Compactor> = Arc::new(ModelCompactor {
             provider: picked.provider.clone(),
             creds: picked.creds.clone(),
             model: picked.model.clone(),
-            handoff: None,
+            transfer: None,
         });
 
         Ok((
-            RunConfig {
-                run: spec.run,
+            ShiftConfig {
+                shift: spec.shift,
                 def,
                 prompt,
                 parent: spec.parent,
@@ -598,7 +598,7 @@ impl Launcher for ChildLauncher {
                 start: Start::New,
                 worktree,
             },
-            RunDeps {
+            ShiftDeps {
                 provider: picked.provider,
                 creds: picked.creds,
                 tools: self.tools.clone(),

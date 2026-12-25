@@ -1,0 +1,49 @@
+{
+  "first": {
+    "events": 7,
+    "extension": "org.devshell.busfactory.codex-cli",
+    "status": "completed"
+  },
+  "driver_handoff": {
+    "consent": {
+      "at_unix": 1794793941,
+      "by": "test operator, BUSFACTORY_DRIVER_HANDOFF_CONSENT in the environment",
+      "state": "granted"
+    },
+    "id": "01a1e20e-28a6-7787-9240-d8b4622dafbb",
+    "kind": "busfactory.route.driver_handoff",
+    "preview_sha256": "sha256:b7b2f4770053073181a90a8477fcafd44b7fb0267f072cd5a73530a7a7ec2075",
+    "transfer": {
+      "context": {
+        "from": {
+          "account": "codex-cli sign-in",
+          "provider": "openai",
+          "runtime": "cli.codex",
+          "stop": "draft"
+        },
+        "plan_hash": "sha256:77c6adf5a325bb038db8ff7f4c5b56f5128544034ad9edc4f332fbd36093ca5c",
+        "journey_id": "01a1e20e-28a6-7787-9240-d8b322707743",
+        "to": {
+          "account": "claude-code sign-in",
+          "provider": "anthropic",
+          "runtime": "cli.claude",
+          "stop": "review"
+        }
+      },
+      "items": [
+        {
+          "bytes": 52,
+          "kind": "stop_output",
+          "name": "prev.summary",
+          "sha256": "sha256:f2d4544b43f8bf7f59acb694d7ef72d1cd992e0cc3d2a9e5b401b09272f1b0f1"
+        }
+      ]
+    }
+  },
+  "note": "One live pair, n=1. The consent is a test operator's environment variable, not a person answering a prompt. No text is recorded, only hashes and sizes.",
+  "second": {
+    "events": 6,
+    "extension": "org.devshell.busfactory.reference-cli",
+    "status": "completed"
+  }
+}

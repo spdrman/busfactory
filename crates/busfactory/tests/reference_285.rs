@@ -39,16 +39,16 @@ const SCORECARD_VERSION: &str = "1.0.0";
 const CORPUS_VERSION: u32 = 1;
 
 const ALL_KINDS: [EventKind; 21] = [
-    EventKind::WorkflowStarted,
-    EventKind::StepScheduled,
-    EventKind::RouteDecided,
+    EventKind::JourneyStarted,
+    EventKind::StopScheduled,
+    EventKind::ConnectionDecided,
     EventKind::ApprovalRequested,
     EventKind::ApprovalResolved,
     EventKind::AttemptStarted,
     EventKind::AttemptCompleted,
     EventKind::AttemptFailed,
-    EventKind::AgentStarted,
-    EventKind::AgentStopped,
+    EventKind::DriverStarted,
+    EventKind::DriverStopped,
     EventKind::TaskDelegated,
     EventKind::MessageChunk,
     EventKind::ToolStarted,
@@ -95,7 +95,7 @@ impl Checks {
 
 fn attempt_ref(n: u128) -> AttemptRef {
     AttemptRef {
-        workflow_run_id: Uuid::from_u128(0x285_0001),
+        journey_id: Uuid::from_u128(0x285_0001),
         attempt_id: Uuid::from_u128(0x285_1000 + n),
         parent_attempt_id: None,
         provider_extension: EXTENSION_ID.into(),
@@ -118,13 +118,13 @@ fn of_kind(events: &[TraceEvent], kind: EventKind) -> Vec<&TraceEvent> {
 fn facts(events: &[TraceEvent]) -> (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) {
     let p = project(events);
     (
-        p.agents
+        p.drivers
             .iter()
-            .map(|a| format!("{} {:?}", a.agent_id, a.role))
+            .map(|a| format!("{} {:?}", a.driver_id, a.role))
             .collect(),
         p.tools
             .iter()
-            .map(|t| format!("{} {:?} {:?}", t.tool_use_id, t.agent_id, t.name))
+            .map(|t| format!("{} {:?} {:?}", t.tool_use_id, t.driver_id, t.name))
             .collect(),
         p.edges
             .iter()
@@ -288,16 +288,16 @@ fn row(
 
 // ---------------------------------------------------------------- the ten cases
 
-/// 1. A lead hands two read-only lookups to two native subagents; every edge has source events.
+/// 1. A lead hands two read-only lookups to two native drivers; every edge has source events.
 fn assert_native_delegation(events: &[TraceEvent], c: &mut Checks) {
     let p = project(events);
-    c.ok("one lead and two native children", p.agents.len() == 3);
+    c.ok("one lead and two native children", p.drivers.len() == 3);
     c.ok("two delegation edges", p.edges.len() == 2);
     let lead = p
-        .agents
+        .drivers
         .iter()
         .find(|a| a.role.as_deref() == Some("lead"))
-        .map(|a| a.agent_id.clone());
+        .map(|a| a.driver_id.clone());
     c.ok("a lead was observed", lead.is_some());
     c.ok(
         "both edges point from the lead, via a native tool_use id",
@@ -404,12 +404,12 @@ async fn case_02_failed_tool() -> Value {
         "the failure is an observed native event on the child, not inferred",
         failed.len() == 1
             && failed[0].visibility == Visibility::Observed
-            && failed[0].agent_id.is_some()
+            && failed[0].driver_id.is_some()
             && failed[0].native.tool_use_id.is_some(),
     );
     c.ok(
         "a failed tool does not disturb the delegation graph",
-        p.agents.len() == 3 && p.edges.len() == 2,
+        p.drivers.len() == 3 && p.edges.len() == 2,
     );
     row(
         "02-failed-tool",
@@ -448,7 +448,7 @@ async fn case_03_timeout() -> Value {
     let p = project(&events);
     c.ok(
         "what happened before the limit is still in the graph",
-        !p.agents.is_empty() && p.attempts[0].status == Some(AttemptStatus::Interrupted),
+        !p.drivers.is_empty() && p.attempts[0].status == Some(AttemptStatus::Interrupted),
     );
     row(
         "03-timeout",
@@ -693,12 +693,12 @@ async fn case_06_overlapping_output() -> Value {
                 EventKind::MessageChunk | EventKind::ToolStarted | EventKind::ToolCompleted
             )
         })
-        .filter_map(|e| e.agent_id.as_deref())
+        .filter_map(|e| e.driver_id.as_deref())
         .collect();
     let interleaved = (0..seq.len()).any(|i| {
         (i + 2..seq.len()).any(|k| seq[i] == seq[k] && seq[i + 1..k].iter().any(|m| *m != seq[i]))
     });
-    c.ok("the recording really interleaves two agents", interleaved);
+    c.ok("the recording really interleaves two drivers", interleaved);
     c.ok(
         "the graph is the same as the offline replay of the same stream",
         facts(&events) == facts(&sup::replay("07-deleg", Feed::Stream)),
@@ -889,7 +889,7 @@ async fn case_08_missing_usage() -> Value {
 }
 
 /// 9. Approval. Phase 1 has no approval surface of its own: the CLI is launched with
-///    `--permission-prompts none` so it denies what would prompt, the workflow plan lists which steps
+///    `--permission-prompts none` so it denies what would prompt, the route plan lists which stops
 ///    are held for approval, and nothing is ever approved on the user's behalf.
 async fn case_09_approval() -> Value {
     let mut c = Checks::default();
@@ -952,27 +952,27 @@ async fn case_09_approval() -> Value {
             && !joined.contains("--allowedTools"),
     );
 
-    // c. The compiled plan holds the lead step for approval and says the scheduler is not here yet.
+    // c. The compiled plan holds the lead stop for approval and says the scheduler is not here yet.
     let home = busfactory_testkit::xdg_temp();
-    let dir = home.path().join("proj/.busfactory/workflows");
+    let dir = home.path().join("proj/.busfactory/routes");
     fs::create_dir_all(&dir).unwrap();
     fs::copy(
-        repo().join("fixtures/workflows/graph/repo-review.toml"),
+        repo().join("fixtures/routes/graph/repo-review.toml"),
         dir.join("repo-review.toml"),
     )
     .unwrap();
     let o = common::busfactory(
         home.path(),
-        &["--json", "workflow", "plan", "repo-review", "--dry-run"],
+        &["--json", "route", "plan", "repo-review", "--dry-run"],
     );
     assert_eq!(o.status.code(), Some(0), "{}", common::stderr(&o));
     let plan: Value = serde_json::from_slice(&o.stdout).unwrap();
-    let held = plan["approvals"]["steps"]["lead"]
+    let held = plan["approvals"]["stops"]["lead"]
         .as_array()
         .cloned()
         .unwrap_or_default();
     c.ok(
-        "the plan holds the lead step for network_write, git_merge and destructive_tool approval",
+        "the plan holds the lead stop for network_write, git_merge and destructive_tool approval",
         ["network_write", "git_merge", "destructive_tool"]
             .iter()
             .all(|k| held.iter().any(|h| h == k)),
@@ -1044,7 +1044,7 @@ async fn case_10_trace_replay() -> Value {
         "the replayed graph has the lead, two children and their tools",
         {
             let p = project(&rec.events);
-            p.agents.len() == 3 && p.edges.len() == 2 && p.tools.len() == 2
+            p.drivers.len() == 3 && p.edges.len() == 2 && p.tools.len() == 2
         },
     );
     let mut rerun = common::command(home.path());
@@ -1205,7 +1205,7 @@ fn fidelity(runs: &[(&str, Vec<TraceEvent>)]) -> Value {
         "spec_kinds": ALL_KINDS.len(),
         "kinds_produced": produced.len(),
         "kinds_not_produced": missing,
-        "not_produced_because": "workflow_started, step_scheduled, route_decided, approval_requested, approval_resolved and checkpoint_written belong to the scheduler (#288, #289); artifact_created to the worktree work (#290); no recorded run needed a login (auth_required) or produced a trace_warning; the cases that damage a stream or write stderr produce the warnings",
+        "not_produced_because": "journey_started, stop_scheduled, connection_decided, approval_requested, approval_resolved and checkpoint_written belong to the scheduler (#288, #289); artifact_created to the worktree work (#290); no recorded run needed a login (auth_required) or produced a trace_warning; the cases that damage a stream or write stderr produce the warnings",
         "events_by_kind_and_level": by_kind,
         "events_by_origin": by_origin,
         "delegation_edges": { "total": edges, "observed": observed, "cross_checked_by_hooks": cross },
@@ -1307,7 +1307,7 @@ fn scorecard_value(cases: Vec<Value>) -> Value {
         "suite": "busfactory-reference-285",
         "corpus": { "version": CORPUS_VERSION, "cases": CASES.len(),
                     "manifest": "fixtures/claude-code/reference-285/corpus.json",
-                    "pilot_workflow": "fixtures/workflows/graph/repo-review.toml" },
+                    "pilot_route": "fixtures/routes/graph/repo-review.toml" },
         "mode": "offline (recorded streams and stand-in CLIs; no provider, no network)",
         "cli": { "name": "Claude Code", "recorded_version": cli::TESTED_VERSION.to_string(),
                  "minimum_supported": cli::MIN_VERSION.to_string(),
@@ -1521,7 +1521,7 @@ async fn live_reference() {
                 continue;
             }
         };
-        let agents = fs::read_to_string(sup::spike_dir().join("inputs/agents.json")).unwrap();
+        let drivers = fs::read_to_string(sup::spike_dir().join("inputs/drivers.json")).unwrap();
         let argv = cli::argv(
             &probe,
             &cli::Request {
@@ -1532,18 +1532,18 @@ async fn live_reference() {
                     .contains("--max-budget-usd")
                     .then(|| "0.30".into()),
                 include_hook_events: probe.flags.contains("--include-hook-events"),
-                forward_subagent_text: probe.flags.contains("--forward-subagent-text"),
-                agents_json: Some(agents),
+                forward_subagent_text: probe.flags.contains("--forward-driver-text"),
+                agents_json: Some(drivers),
             },
         )
         .unwrap();
 
-        // A scratch repository the lead reviews: two small files, one subagent for each.
+        // A scratch repository the lead reviews: two small files, one driver for each.
         let work = out_dir.join("live-work");
         fs::create_dir_all(&work).unwrap();
         fs::write(work.join("alpha.txt"), "ALPHA-7731\n").unwrap();
         fs::write(work.join("beta.txt"), "BETA-4410\n").unwrap();
-        let prompt = "Use the Agent tool to launch the reader-a subagent and the reader-b subagent, both in the same message, each with run_in_background set to false so you wait for their results. Do not read any file yourself. When both have returned, reply with exactly one line: the text reader-a returned, then \" + \", then the text reader-b returned.";
+        let prompt = "Use the Driver tool to launch the reader-a driver and the reader-b driver, both in the same message, each with run_in_background set to false so you wait for their results. Do not read any file yourself. When both have returned, reply with exactly one line: the text reader-a returned, then \" + \", then the text reader-b returned.";
         let trace_dir = out_dir.join("live-trace");
         let _ = fs::remove_dir_all(&trace_dir);
         let (mut store, _) = TraceStore::open(

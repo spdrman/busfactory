@@ -490,7 +490,7 @@ async fn cancel_wins_over_a_full_output_channel() {
     // Capacity one and nobody reading: the second chunk blocks.
     let (tx, _rx) = tokio::sync::mpsc::channel(1);
     let watch = tx.clone();
-    let run = tokio::spawn({
+    let shift = tokio::spawn({
         let cancel = cancel.clone();
         async move {
             p.stream(&cred(AuthMethodKind::ApiKey), request("x"), tx, cancel)
@@ -505,7 +505,7 @@ async fn cancel_wins_over_a_full_output_channel() {
     .await
     .expect("the channel filled");
     cancel.cancel();
-    let e = tokio::time::timeout(Duration::from_secs(30), run)
+    let e = tokio::time::timeout(Duration::from_secs(30), shift)
         .await
         .expect("cancel ends the call")
         .unwrap()

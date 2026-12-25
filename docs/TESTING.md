@@ -96,23 +96,23 @@ A fixture is a directory under `tests/replay/`:
 fails a fixture that takes a second or more. There are 22. `tools/record-replay.sh` is the list of
 scenarios, each a script plus one command line (the M1 to M5 exits: a plain run, tool turns, a
 retry, a failure, `max_turns`, a budget stop, a denied permission, a hook that blocks, delegation,
-the advisor, `same_error_x2`, the router sharp and split, compaction, a ledger and a handoff).
+the instructor, `same_error_x2`, the navigator sharp and split, compaction, a logbook and a transfer).
 
 To record or re-record, run it in the build container after building `busfactory`:
 
 ```
 BUSFACTORY=/tmp/target/debug/busfactory tools/record-replay.sh            # all of them
-BUSFACTORY=/tmp/target/debug/busfactory tools/record-replay.sh router-split   # one
+BUSFACTORY=/tmp/target/debug/busfactory tools/record-replay.sh navigator-split   # one
 ```
 
-For a new scenario add a `rec <name> <expected exit code> <script> <agent file or -> <args>` line.
+For a new scenario add a `rec <name> <expected exit code> <script> <driver file or -> <args>` line.
 The command under it is `busfactory run --json --record tests/replay/<name> --script <file> ...`, which
 is the interface to use by hand too: `--record <dir>` writes the four files when the lead has
 finished. A re-recorded fixture gets new run ids and so a new hash, and its four files change
 together, so commit the directory as a whole.
 
 What the recorder keeps is what passes through the run loop: run, stream, tool, usage, permission,
-hook, router, advisor, checkpoint and compaction messages. `HandoffWritten` at session end is
+hook, navigator, instructor, checkpoint and compaction messages. `TransferWritten` at session end is
 stepped by the session code and not recorded; the CLI test in `continuity_cli.rs` covers it.
 
 ### Running the suites against another graph backend
@@ -170,7 +170,7 @@ A fixture comes in two forms and the kit reads both:
 * `tests/cassettes/<name>.http`, the recorded form: `HTTP <status>`, header lines, a blank line,
   the body. The redaction test in `busfactory-core` walks these too.
 * `tests/fixtures/<name>.json`, the scripted form, for what a recording cannot say. It names the
-  `status`, `headers`, an optional `delay_ms`, and either a `body` or a list of `steps`
+  `status`, `headers`, an optional `delay_ms`, and either a `body` or a list of `stops`
   (`{"event": "..", "data": {..}, "delay_ms": 20}`, or `{"raw": ".."}` for a deliberately broken
   frame), then `"end": "close" | "drop" | "hang"`. `drop` ends the connection with no final
   chunk (a real broken stream) and `hang` holds it open until the client leaves, which is what the
@@ -221,7 +221,7 @@ frames that come out of synthetic key and mouse events.
 
 The spec asks for `cargo insta`. I did not add it: the checker above was already in place from
 C1.1 and does the same job (a named text file per frame, rewritten on request, reviewed as a diff)
-without a new dependency or a second review tool. The workflow is the same shape:
+without a new dependency or a second review tool. The route is the same shape:
 
 ```
 # 1. run the tests; a changed frame fails and prints the old and the new one
@@ -241,8 +241,8 @@ first run with `BUSFACTORY_UPDATE_SNAPSHOTS=1` creates it.
 ## What is covered
 
 * `c13_frames.rs`: f01, f02, f03, f04, f09 and f21 at 98x46, the style runs of f02 and f04 (cards,
-  fork rows, status bar), the 80x24 collapsed rail, 120x50 with the ledger, `ascii = true`, `mono`,
-  the permission modal, the transcript collapsed and expanded, the agents screen.
+  fork rows, status bar), the 80x24 collapsed rail, 120x50 with the logbook, `ascii = true`, `mono`,
+  the permission modal, the transcript collapsed and expanded, the drivers screen.
 * `c13_interact.rs`: what keys and the mouse do, with each button tested against its key.
 * `snapshots_dashboard.rs`, `snapshots_states.rs`, `shell.rs`, `dashboard_widgets.rs`: the
   dashboard and its interaction states from C1.1 and C1.2.

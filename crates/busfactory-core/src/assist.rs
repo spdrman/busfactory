@@ -1,8 +1,8 @@
-//! What the lead's run needs to consult the advisor and the router (01 section 7): their models
-//! and accounts, their settings, and the ledger every run of the session writes to.
+//! What the lead's shift needs to consult the instructor and the navigator (01 section 7): their models
+//! and accounts, their settings, and the shift log every shift of the session writes to.
 //!
-//! An `Assist` is built at startup and shared by every run's `RunDeps`. Only the lead consults
-//! anyone; the other runs just keep the ledger.
+//! An `Assist` is built at startup and shared by every shift's `ShiftDeps`. Only the lead consults
+//! anyone; the other shifts just keep the shift log.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,15 +13,15 @@ use busfactory_provider::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::advisor::Ledger;
-use crate::agent::AgentDef;
 use crate::credentials::CredentialSource;
-use crate::ids::{AccountName, ForkId, ModelId};
+use crate::driver::DriverDef;
+use crate::ids::{AccountName, JunctionId, ModelId};
+use crate::instructor::ShiftLog;
 use crate::msg::ModelTarget;
 use crate::run::Fallback;
 use crate::run::STREAM_CAPACITY;
 
-/// A model on an account: how the advisor and the router reach theirs. Each has its own, apart
+/// A model on an account: how the instructor and the navigator reach theirs. Each has its own, apart
 /// from the lead's.
 #[derive(Clone)]
 pub struct Seat {
@@ -34,98 +34,98 @@ pub struct Seat {
 }
 
 #[derive(Clone)]
-pub struct AdvisorSeat {
+pub struct InstructorSeat {
     pub seat: Seat,
-    /// The `advisor` definition: its prompt, tool list and custom checkpoints.
-    pub def: AgentDef,
-    /// The built-in checkpoints `[advisor] checkpoints` leaves on.
+    /// The `instructor` definition: its prompt, tool list and custom checkpoints.
+    pub def: DriverDef,
+    /// The built-in checkpoints `[instructor] checkpoints` leaves on.
     pub enabled: Vec<String>,
     pub packet_max_tokens: u64,
 }
 
 #[derive(Clone)]
-pub struct RouterSeat {
+pub struct NavigatorSeat {
     pub seat: Seat,
-    /// The `router` definition's prompt.
+    /// The `navigator` definition's prompt.
     pub system: String,
     pub threshold: f32,
     pub max_per_turn: u32,
-    /// `router.label`: what the notes the router leaves in the conversation call it.
+    /// `navigator.label`: what the notes the navigator leaves in the conversation call it.
     pub label: String,
 }
 
 pub struct Assist {
-    pub advisor: Option<AdvisorSeat>,
-    pub router: Option<RouterSeat>,
-    pub ledger: Ledger,
-    forks: AtomicU64,
-    /// What `/advisor` and `/router` chose, over the seats above: `None` is no choice yet,
+    pub instructor: Option<InstructorSeat>,
+    pub navigator: Option<NavigatorSeat>,
+    pub shift_log: ShiftLog,
+    junctions: AtomicU64,
+    /// What `/instructor` and `/navigator` chose, over the seats above: `None` is no choice yet,
     /// `Some(None)` is the seat turned off.
-    chosen_advisor: Mutex<Option<Option<Seat>>>,
-    chosen_router: Mutex<Option<Option<Seat>>>,
+    chosen_instructor: Mutex<Option<Option<Seat>>>,
+    chosen_navigator: Mutex<Option<Option<Seat>>>,
 }
 
 impl Assist {
-    pub fn new(advisor: Option<AdvisorSeat>, router: Option<RouterSeat>) -> Arc<Self> {
+    pub fn new(instructor: Option<InstructorSeat>, navigator: Option<NavigatorSeat>) -> Arc<Self> {
         Arc::new(Self {
-            advisor,
-            router,
-            ledger: Ledger::default(),
-            forks: AtomicU64::new(0),
-            chosen_advisor: Mutex::default(),
-            chosen_router: Mutex::default(),
+            instructor,
+            navigator,
+            shift_log: ShiftLog::default(),
+            junctions: AtomicU64::new(0),
+            chosen_instructor: Mutex::default(),
+            chosen_navigator: Mutex::default(),
         })
     }
 
-    /// `/advisor` or `/router`: from the next consultation on, the seat uses `seat`, or is off
+    /// `/instructor` or `/navigator`: from the next consultation on, the seat uses `seat`, or is off
     /// for `None`. A seat the session started without cannot be switched on this way, since it
     /// has no definition to speak from.
     pub fn switch(&self, target: ModelTarget, seat: Option<Seat>) {
         let slot = match target {
-            ModelTarget::Advisor => &self.chosen_advisor,
-            ModelTarget::Router => &self.chosen_router,
+            ModelTarget::Instructor => &self.chosen_instructor,
+            ModelTarget::Navigator => &self.chosen_navigator,
             ModelTarget::Lead | ModelTarget::Run(_) => return,
         };
         *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(seat);
     }
 
-    /// The advisor as it is now: its definition with the model it was last switched to, or
+    /// The instructor as it is now: its definition with the model it was last switched to, or
     /// `None` when it was never configured or has been turned off.
-    pub fn advisor_now(&self) -> Option<AdvisorSeat> {
-        let base = self.advisor.as_ref()?;
+    pub fn instructor_now(&self) -> Option<InstructorSeat> {
+        let base = self.instructor.as_ref()?;
         match &*self
-            .chosen_advisor
+            .chosen_instructor
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
         {
             None => Some(base.clone()),
             Some(None) => None,
-            Some(Some(seat)) => Some(AdvisorSeat {
+            Some(Some(seat)) => Some(InstructorSeat {
                 seat: seat.clone(),
                 ..base.clone()
             }),
         }
     }
 
-    pub fn router_now(&self) -> Option<RouterSeat> {
-        let base = self.router.as_ref()?;
+    pub fn navigator_now(&self) -> Option<NavigatorSeat> {
+        let base = self.navigator.as_ref()?;
         match &*self
-            .chosen_router
+            .chosen_navigator
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
         {
             None => Some(base.clone()),
             Some(None) => None,
-            Some(Some(seat)) => Some(RouterSeat {
+            Some(Some(seat)) => Some(NavigatorSeat {
                 seat: seat.clone(),
                 ..base.clone()
             }),
         }
     }
 
-    /// The next fork number: the session's lifetime count of router questions.
-    pub fn next_fork(&self) -> ForkId {
-        ForkId(self.forks.fetch_add(1, Ordering::Relaxed) + 1)
+    /// The next junction number: the session's lifetime count of navigator questions.
+    pub fn next_junction(&self) -> JunctionId {
+        JunctionId(self.junctions.fetch_add(1, Ordering::Relaxed) + 1)
     }
 }
 

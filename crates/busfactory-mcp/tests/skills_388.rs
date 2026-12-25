@@ -1,4 +1,4 @@
-//! H1.1 (#388): `agent_list` over MCP carries the skills of the project and the user.
+//! H1.1 (#388): `driver_list` over MCP carries the skills of the project and the user.
 
 mod common;
 
@@ -20,7 +20,7 @@ fn skill(root: &std::path::Path, name: &str, description: &str) {
 }
 
 #[test]
-fn agent_list_has_the_skills_and_what_each_agent_preloads() {
+fn driver_list_has_the_skills_and_what_each_driver_preloads() {
     let (server, home) = common::server(Caps::default(), Redactor::new());
     skill(
         &home.path().join("proj/.busfactory/skills"),
@@ -28,10 +28,10 @@ fn agent_list_has_the_skills_and_what_each_agent_preloads() {
         "Ship a release",
     );
     skill(&home.paths.config.join("skills"), "notes", "Take notes");
-    let agents = home.path().join("proj/.busfactory/agents");
-    fs::create_dir_all(&agents).unwrap();
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    fs::create_dir_all(&drivers).unwrap();
     fs::write(
-        agents.join("a.md"),
+        drivers.join("a.md"),
         "---\nname: a\ndescription: d\nskills: [deploy]\n---\nDo.\n",
     )
     .unwrap();
@@ -39,7 +39,7 @@ fn agent_list_has_the_skills_and_what_each_agent_preloads() {
     let r = server
         .call(
             None,
-            "agent_list",
+            "driver_list",
             json!({}).as_object().cloned(),
             Instant::now(),
         )
@@ -51,7 +51,7 @@ fn agent_list_has_the_skills_and_what_each_agent_preloads() {
     assert_eq!(skills[0]["scope"], "project");
     assert_eq!(skills[0]["description"], "Ship a release");
     assert_eq!(skills[1]["scope"], "user");
-    let a = list["agents"]
+    let a = list["drivers"]
         .as_array()
         .unwrap()
         .iter()

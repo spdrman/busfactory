@@ -24,7 +24,7 @@ at_ms: number | null, run_ms: number | null,
  */
 rows: Array<RowDto>, 
 /**
- * The whole graph at the cursor (the first `MAX_GRAPH_NODES` agents), as one delta from nothing.
+ * The whole graph at the cursor (the first `MAX_GRAPH_NODES` drivers), as one delta from nothing.
  */
 graph: GraphDelta, provenance: Array<CompareRowDto>, 
 /**

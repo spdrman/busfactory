@@ -1,10 +1,10 @@
-//! Trigger hints (01 section 4.1, D-07): `.busfactory/triggers.toml` maps keywords and regexes to agent
-//! names, and a prompt that matches gets `[hint] matching agents: a, b` added to the lead's turn.
-//! Nothing here starts a run; the model reads the hint and decides.
+//! Trigger hints (01 section 4.1, D-07): `.busfactory/triggers.toml` maps keywords and regexes to driver
+//! names, and a prompt that matches gets `[hint] matching drivers: a, b` added to the lead's turn.
+//! Nothing here starts a shift; the model reads the hint and decides.
 //!
 //! ```toml
 //! [[trigger]]
-//! agents = ["sleuth", "scout"]
+//! drivers = ["sleuth", "scout"]
 //! keywords = ["crash", "stack trace"]    # case-insensitive, anywhere in the prompt
 //! patterns = ["fail(s|ed)? silently"]    # regexes, case-sensitive unless they say (?i)
 //! ```
@@ -27,7 +27,7 @@ struct File {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Raw {
-    agents: Vec<String>,
+    drivers: Vec<String>,
     #[serde(default)]
     keywords: Vec<String>,
     #[serde(default)]
@@ -36,7 +36,7 @@ struct Raw {
 
 #[derive(Debug)]
 struct Trigger {
-    agents: Vec<String>,
+    drivers: Vec<String>,
     keywords: Vec<String>,
     patterns: Vec<Regex>,
 }
@@ -51,12 +51,12 @@ impl Triggers {
         let mut out = Vec::new();
         for (i, t) in file.triggers.into_iter().enumerate() {
             let n = i + 1;
-            if t.agents.is_empty()
-                || t.agents
+            if t.drivers.is_empty()
+                || t.drivers
                     .iter()
-                    .any(|a| crate::ids::AgentName::new(a).is_err())
+                    .any(|a| crate::ids::DriverName::new(a).is_err())
             {
-                return Err(format!("trigger {n}: agents wants a list of agent names"));
+                return Err(format!("trigger {n}: drivers wants a list of driver names"));
             }
             if t.keywords.is_empty() && t.patterns.is_empty() {
                 return Err(format!("trigger {n}: it needs keywords or patterns"));
@@ -72,7 +72,7 @@ impl Triggers {
                 })
                 .collect::<Result<_, _>>()?;
             out.push(Trigger {
-                agents: t.agents,
+                drivers: t.drivers,
                 keywords: t.keywords.iter().map(|k| k.to_lowercase()).collect(),
                 patterns,
             });
@@ -104,7 +104,7 @@ impl Triggers {
             .collect()
     }
 
-    /// The agents whose triggers match `prompt`, each once, in the order they matched.
+    /// The drivers whose triggers match `prompt`, each once, in the order they matched.
     pub fn matching(&self, prompt: &str) -> Vec<&str> {
         let lower = prompt.to_lowercase();
         let mut out: Vec<&str> = Vec::new();
@@ -112,7 +112,7 @@ impl Triggers {
             let hit = t.keywords.iter().any(|k| lower.contains(k.as_str()))
                 || t.patterns.iter().any(|p| p.is_match(prompt));
             if hit {
-                for a in &t.agents {
+                for a in &t.drivers {
                     if !out.contains(&a.as_str()) {
                         out.push(a);
                     }
@@ -124,8 +124,8 @@ impl Triggers {
 
     /// The reminder for `prompt`, if anything matched.
     pub fn hint(&self, prompt: &str) -> Option<String> {
-        let agents = self.matching(prompt);
-        (!agents.is_empty()).then(|| format!("[hint] matching agents: {}", agents.join(", ")))
+        let drivers = self.matching(prompt);
+        (!drivers.is_empty()).then(|| format!("[hint] matching drivers: {}", drivers.join(", ")))
     }
 }
 
@@ -135,12 +135,12 @@ mod tests {
 
     const FILE: &str = r#"
 [[trigger]]
-agents = ["sleuth", "scout"]
+drivers = ["sleuth", "scout"]
 keywords = ["Crash", "stack trace"]
 patterns = ["fail(s|ed)? silently"]
 
 [[trigger]]
-agents = ["scout", "arbiter"]
+drivers = ["scout", "arbiter"]
 keywords = ["flaky"]
 "#;
 
@@ -149,15 +149,15 @@ keywords = ["flaky"]
         let t = Triggers::parse(FILE).unwrap();
         assert_eq!(
             t.hint("the app CRASHES on start").as_deref(),
-            Some("[hint] matching agents: sleuth, scout")
+            Some("[hint] matching drivers: sleuth, scout")
         );
         assert_eq!(
             t.hint("login fails silently").as_deref(),
-            Some("[hint] matching agents: sleuth, scout")
+            Some("[hint] matching drivers: sleuth, scout")
         );
         assert_eq!(
             t.hint("a flaky crash").as_deref(),
-            Some("[hint] matching agents: sleuth, scout, arbiter")
+            Some("[hint] matching drivers: sleuth, scout, arbiter")
         );
         assert_eq!(t.hint("rename a variable"), None);
     }
@@ -165,20 +165,21 @@ keywords = ["flaky"]
     #[test]
     fn a_bad_entry_is_named() {
         assert!(
-            Triggers::parse("[[trigger]]\nagents = []\nkeywords = [\"a\"]")
+            Triggers::parse("[[trigger]]\ndrivers = []\nkeywords = [\"a\"]")
                 .unwrap_err()
                 .contains("trigger 1")
         );
-        assert!(Triggers::parse("[[trigger]]\nagents = [\"a\"]")
+        assert!(Triggers::parse("[[trigger]]\ndrivers = [\"a\"]")
             .unwrap_err()
             .contains("keywords or patterns"));
         assert!(
-            Triggers::parse("[[trigger]]\nagents = [\"a\"]\npatterns = [\"(\"]")
+            Triggers::parse("[[trigger]]\ndrivers = [\"a\"]\npatterns = [\"(\"]")
                 .unwrap_err()
                 .contains("pattern")
         );
         assert!(
-            Triggers::parse("[[trigger]]\nagents = [\"a\"]\nkeywords = [\"k\"]\nwhen = 1").is_err()
+            Triggers::parse("[[trigger]]\ndrivers = [\"a\"]\nkeywords = [\"k\"]\nwhen = 1")
+                .is_err()
         );
     }
 

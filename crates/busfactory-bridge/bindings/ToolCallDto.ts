@@ -2,4 +2,4 @@
 import type { EvidenceDto } from "./EvidenceDto";
 import type { ToolOutcome } from "./ToolOutcome";
 
-export type ToolCallDto = { attempt_id: string, tool_use_id: string, agent_id: string | null, name: string | null, outcome: ToolOutcome, evidence: Array<EvidenceDto>, };
+export type ToolCallDto = { attempt_id: string, tool_use_id: string, driver_id: string | null, name: string | null, outcome: ToolOutcome, evidence: Array<EvidenceDto>, };

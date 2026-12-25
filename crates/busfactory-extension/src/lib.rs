@@ -31,8 +31,8 @@ pub use manifest::{Capability, Manifest, ManifestError, Support};
 pub use package::{Package, PackageError};
 
 /// The extension that runs `runtime`'s CLI, for the runtimes that are a vendor CLI.
-pub fn extension_id(runtime: busfactory_core::workflow::Runtime) -> Option<&'static str> {
-    use busfactory_core::workflow::Runtime;
+pub fn extension_id(runtime: busfactory_core::route::Runtime) -> Option<&'static str> {
+    use busfactory_core::route::Runtime;
     match runtime {
         Runtime::ClaudeCli => Some(busfactory_supervisor::claude::EXTENSION_ID),
         Runtime::CodexCli => Some("org.devshell.busfactory.codex-cli"),

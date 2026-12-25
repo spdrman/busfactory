@@ -1,0 +1,121 @@
+15:46:31 busfactory from a debug build of this branch
+15:46:37 lab r1 is up: passenger image 10.231.41.10:5000/depot-lab/passenger@sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d
+ID                            HOSTNAME      STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+w6sv3rleumkvfmnc0lbhi2jz9 *   bf-lab-r1-a   Ready     Active         Leader           29.10.1
+5ap9hyujrkj29gdgf7k3wm7wm     bf-lab-r1-b   Ready     Active                          29.10.1
+Unable to find image '10.231.41.10:5000/depot-lab/passenger@sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d' locally
+10.231.41.10:5000/depot-lab/passenger@sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d: Pulling from depot-lab/passenger
+Digest: sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d
+Status: Downloaded newer image for 10.231.41.10:5000/depot-lab/passenger@sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d
+15:46:38 images no bus holds yet: 10.231.41.10:5000/depot-lab/slow@sha256:c158b1a9fa12de6dd24cec86ed29658a1b155a42126e26ee7c61aa804de9fe79 10.231.41.10:5000/depot-lab/late@sha256:32a8a000580530d7336b77817233c8aaae2680c264afdffb4370a2f24b486568
+
+== 15:46:38 serve
+NAME              HOSTNAME              ARCH    STATE      ELIGIBLE  CAPACITY                DISK            RESERVED
+bf-lab-r1-b       bf-lab-r1-b           arm64   ready      yes       4 cpu, 12GiB            -               0 cpu, 0GiB
+bf-lab-r1-a       bf-lab-r1-a           arm64   ready      no        2 cpu, 12GiB            -               0 cpu, 0GiB  fleet.manager_takes_passengers is false and the coordinator runs here
+fleet now 4 cpu, 12GiB, most in the last 24h 4 cpu, 12GiB
+
+== 15:46:38 auth on the real listener
+OK 401 without a token and with a wrong one
+
+== 15:46:38 kill while a luggage is being staged
+OK killed mid staging: no passenger, nothing left over, the same key then makes one passenger (client exit 202)
+
+== 15:46:52 kill while services are being created
+services at the manager when it died: 3 of 12
+clients left without an answer: 2; all 12 ask again with the same keys
+OK 12 passengers from 12 keys, one trip each, output once
+
+== 15:47:12 kill while a passenger is running
+OK the running passenger carried on and kept its exit code
+
+== 15:47:33 a passenger that ends while the coordinator is dead
+OK collected after the restart
+
+== 15:47:54 kill during collection
+OK all 8 succeeded with their output once
+
+== 15:48:04 twenty at once on six CPUs
+DEPOT-STATS
+15:48:08 use on bf-lab-r1-a:
+15:48:08 use on bf-lab-r1-b:
+depot-local-01a2a39697a371a9975d095d3ca102ed-a1.5ap9hyujrkj29gdgf7k3wm7wm.hhhzpqkkh8viatm3oplrjl2ir cpu=62.25% mem=1.191MiB / 128MiB
+depot-local-01a2a39698057455ba009f1bd0ebc77c-a1.5ap9hyujrkj29gdgf7k3wm7wm.9vu06co2lahruu6ep3d6js2ff cpu=62.50% mem=1.422MiB / 128MiB
+depot-local-01a2a396979c71189b8abf3bbec3200b-a1.5ap9hyujrkj29gdgf7k3wm7wm.ndvt0ostybcfbc5g6jjkmlkth cpu=61.66% mem=1.102MiB / 128MiB
+depot-local-01a2a39697fd7550ae96e3c0ade2d305-a1.5ap9hyujrkj29gdgf7k3wm7wm.jof0jm7pmgwpp208xmhoprfps cpu=62.63% mem=1.078MiB / 128MiB
+OK 20 of 20 succeeded, at most 4 read as running at once
+
+== 15:49:11 a bus is cut off
+DEPOT-PARTITION-B
+15:49:12 cutting bf-lab-r1-b off
+depot: warning: nobody knows how the earlier trip ended, so its effects may now happen twice
+01a2a397-9bfb-71f9-9564-1dfece639b1a  trip 2
+OK cut off: unknown, no rerun by itself, retry needs the acknowledgement, trip 2 is queued
+DEPOT-HEAL-B
+15:49:46 reconnecting bf-lab-r1-b
+01a2a397-9bfb-71f9-9564-1dfece639b1a  cancel_requested
+OK healed: trip 2 ran, then cancelled
+
+== 15:51:59 cancel while the bus cannot be heard
+DEPOT-PARTITION-B
+15:52:00 cutting bf-lab-r1-b off
+01a2a39a-2adb-76fe-a460-11ea74874a88  cancel_requested
+killed with depot-local-01a2a39a2adb76fea46011ea74874a88-a1 removed at the manager and passenger 01a2a39a-2adb-76fe-a460-11ea74874a88 still journalled as cancel_requested
+OK still cancel_requested 45 s later
+DEPOT-HEAL-B
+15:52:51 reconnecting bf-lab-r1-b
+OK cancelled once the bus answered
+
+== 15:53:32 an execution timeout killed between the removal and the journal
+DEPOT-PARTITION-B
+15:53:54 cutting bf-lab-r1-b off
+killed with depot-local-01a2a39b950a72dfa2cd6110d05e837c-a1 removed at the manager and passenger 01a2a39b-950a-72df-a2cd-6110d05e837c still journalled as running
+DEPOT-HEAL-B
+15:54:34 reconnecting bf-lab-r1-b
+OK killed after the removal: running while the bus is unheard, then timed_out on its first trip
+
+== 15:54:43 the manager stops answering
+DEPOT-PAUSE-A
+15:54:44 pausing bf-lab-r1-a
+OK no manager: accepted and held, nothing concluded
+DEPOT-UNPAUSE-A
+15:55:34 unpausing bf-lab-r1-a
+OK manager back: both succeeded on their first trip
+OK no depot service left
+
+== 15:55:38 a queue timeout killed between the removal and the journal
+DEPOT-PAUSE-REG
+15:55:38 pausing the registry
+DEPOT-PARTITION-B
+15:56:05 cutting bf-lab-r1-b off
+killed with depot-local-01a2a39d848175c1af1b36dd532826b7-a1 removed at the manager and passenger 01a2a39d-8481-75c1-af1b-36dd532826b7 still journalled as starting
+DEPOT-HEAL-B
+15:56:24 reconnecting bf-lab-r1-b
+DEPOT-UNPAUSE-REG
+15:56:29 unpausing the registry
+DEPOT-NEVER-STARTED depot-local-01a2a39d848175c1af1b36dd532826b7-a1
+OK killed after the removal: starting while the bus is unheard, then timed_out on its first trip
+
+== 15:56:29 a requeue killed between the removal and the journal
+DEPOT-PAUSE-REG
+15:56:29 pausing the registry
+DEPOT-PARTITION-B
+15:57:07 cutting bf-lab-r1-b off
+killed with depot-local-01a2a39e4b5c71588db8d6d6c10ab03d-a1 removed at the manager and passenger 01a2a39e-4b5c-7158-8db8-d6d6c10ab03d still journalled as starting
+DEPOT-UNPAUSE-REG
+15:57:27 unpausing the registry
+DEPOT-HEAL-B
+15:57:27 reconnecting bf-lab-r1-b
+DEPOT-NEVER-STARTED depot-local-01a2a39e4b5c71588db8d6d6c10ab03d-a1
+OK killed after the removal: trip 1 waited for the bus, then trip 2 ran and succeeded
+INSIDE PASSED
+15:58:03 containers started: 50, most at once: a=0 b=4
+OUTER SEEN trip 2 started and trip 1 never reported dying
+OUTER SEEN trip 2 started 0.9 s after trip 1 died (negative: both ran at once)
+OUTER SEEN depot-local-01a2a39d848175c1af1b36dd532826b7-a1 never started a container
+OUTER SEEN depot-local-01a2a39e4b5c71588db8d6d6c10ab03d-a1 never started a container
+OUTER PASSED every trip started once, no bus over its CPUs, the foreign service is there
+15:58:03 removed bf-lab-r1-b
+15:58:03 removed bf-lab-r1-a
+15:58:03 removed bf-lab-r1-reg
+15:58:04 removed bf-lab-r1-net

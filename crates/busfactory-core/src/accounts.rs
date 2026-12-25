@@ -19,16 +19,16 @@ use crate::msg::ModelView;
 /// What a caller knows that narrows the choice. Steps 1 to 3 of the chain read the first three.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct SelectHints {
-    /// `--account`, or the `account` argument of a `delegate` call.
+    /// `--account`, or the `account` argument of an `assign_driver` call.
     pub explicit: Option<AccountName>,
-    /// The agent definition's `account`.
-    pub agent: Option<AccountName>,
-    /// The parent run's account and model.
+    /// The driver definition's `account`.
+    pub driver: Option<AccountName>,
+    /// The parent shift's account and model.
     pub inherit: Option<(AccountName, ModelId)>,
     /// Tags that break a tie between several accounts that can serve the model.
     pub prefer_tags: Vec<SmolStr>,
     /// Among several accounts that can serve the model, take one whose provider reports
-    /// logprobs (the router's `p` is then a probability and not a self-report, Q4).
+    /// logprobs (the navigator's `p` is then a probability and not a self-report, Q4).
     pub logprobs: bool,
 }
 
@@ -114,12 +114,12 @@ impl AccountRegistry {
         }
     }
 
-    /// The failures that move a run to the next account (`defaults.fallback_on`).
+    /// The failures that move a shift to the next account (`defaults.fallback_on`).
     pub fn fallback_on(&self) -> &[FallbackKind] {
         &self.fallback_on
     }
 
-    /// The accounts to try after `name`, in order: `pinned` (an agent definition's `fallback`,
+    /// The accounts to try after `name`, in order: `pinned` (a driver definition's `fallback`,
     /// which may be empty) over the account's own list. Names that are unknown or disabled are
     /// left out; whether each serves the model is for `select` with `explicit` to say.
     pub fn fallback_names(
@@ -147,7 +147,7 @@ impl AccountRegistry {
             .collect()
     }
 
-    /// `name` just gave `e` before its first token and a fallback is moving the run on: the
+    /// `name` just gave `e` before its first token and a fallback is moving the shift on: the
     /// selection chain skips it for a while. A quota waits for the window the headers named, or
     /// 30 minutes; an overload 60 seconds; a rate limit as long as the provider asked; an auth
     /// failure until `tested`.
@@ -321,7 +321,7 @@ impl AccountRegistry {
             (m, _, _) => m.clone(),
         };
 
-        if let Some(name) = hints.explicit.as_ref().or(hints.agent.as_ref()) {
+        if let Some(name) = hints.explicit.as_ref().or(hints.driver.as_ref()) {
             let a = self.enabled(name)?;
             return match self.resolve_on(a, &model) {
                 Some(id) => Ok((name.clone(), id)),

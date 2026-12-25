@@ -61,7 +61,7 @@ fn every_test_named_in_security_md_exists() {
 fn the_readme_config_snippet_parses_and_names_the_binary() {
     let readme = fs::read_to_string(root().join("README.md")).unwrap();
     let section = readme
-        .split("### Author workflows from an MCP client")
+        .split("### Author routes from an MCP client")
         .nth(1)
         .expect("the MCP section");
     let fenced = section
@@ -127,7 +127,7 @@ fn mcp_md_names_every_flag_and_describes_the_confirmation() {
 fn the_readme_and_the_help_text_say_http_and_confirmation() {
     let readme = fs::read_to_string(root().join("README.md")).unwrap();
     let section = readme
-        .split("### Author workflows from an MCP client")
+        .split("### Author routes from an MCP client")
         .nth(1)
         .unwrap();
     let section = section.split("\n### ").next().unwrap();
@@ -201,7 +201,7 @@ fn issue_334_the_docs_describe_schema_2_and_the_typed_flags() {
             "schema 2",
             "typed",
             "model_id",
-            "agent_list",
+            "driver_list",
             "workdir_path",
             "protocol 1.1.0",
         ] {

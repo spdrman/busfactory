@@ -1,0 +1,420 @@
+{
+  "view:accounts": "Null",
+  "view:animating": {
+    "Bool": false
+  },
+  "view:assign_driver_row": {
+    "Map": {
+      "connectors": {
+        "List": [
+          {
+            "I64": -1
+          }
+        ]
+      },
+      "swarm_model_label": {
+        "Str": "fake-small"
+      }
+    }
+  },
+  "view:cards": {
+    "List": [
+      {
+        "Map": {
+          "border": {
+            "Str": "swarm"
+          },
+          "label": {
+            "Str": "compacting"
+          },
+          "model_label": {
+            "Str": "fake-small"
+          },
+          "name": {
+            "Str": "compacting"
+          },
+          "progress": {
+            "Map": {
+              "kind": {
+                "Str": "done"
+              },
+              "value": {
+                "F64": 1.0
+              }
+            }
+          },
+          "selected": {
+            "Bool": true
+          },
+          "shift_id": {
+            "Str": "01M769A77HMTESPXA2T8A1594H"
+          },
+          "spinner_phase": {
+            "I64": 0
+          },
+          "status": {
+            "Str": "done"
+          }
+        }
+      }
+    ]
+  },
+  "view:cost": "Null",
+  "view:dirty": {
+    "List": [
+      {
+        "Str": "assign_row"
+      },
+      {
+        "Str": "cards"
+      },
+      {
+        "Str": "log"
+      },
+      {
+        "Str": "status_bar"
+      }
+    ]
+  },
+  "view:drivers": "Null",
+  "view:header": {
+    "Map": {
+      "lead_label": "Null",
+      "legend": {
+        "List": [
+          {
+            "Map": {
+              "role": {
+                "Str": "swarm"
+              },
+              "text": {
+                "Str": "fake-small · drivers"
+              }
+            }
+          }
+        ]
+      },
+      "swarm_label": {
+        "Str": "fake-small"
+      }
+    }
+  },
+  "view:instructor_rail": {
+    "Map": {
+      "advice": {
+        "List": []
+      },
+      "calls": {
+        "I64": 0
+      },
+      "checkpoints": {
+        "List": [
+          {
+            "Map": {
+              "active": {
+                "Bool": false
+              },
+              "name": {
+                "Str": "before a plan"
+              }
+            }
+          },
+          {
+            "Map": {
+              "active": {
+                "Bool": false
+              },
+              "name": {
+                "Str": "same error x2"
+              }
+            }
+          },
+          {
+            "Map": {
+              "active": {
+                "Bool": false
+              },
+              "name": {
+                "Str": "before done"
+              }
+            }
+          }
+        ]
+      },
+      "status": {
+        "Str": "on_call"
+      },
+      "subtitle": {
+        "Str": "instructor · on call"
+      },
+      "title": {
+        "Str": "INSTRUCTOR"
+      },
+      "tokens_read": {
+        "I64": 0
+      },
+      "typing_cursor": {
+        "I64": 0
+      }
+    }
+  },
+  "view:junction_layer": {
+    "Map": {
+      "any_split": {
+        "Bool": false
+      },
+      "enabled": {
+        "Bool": true
+      },
+      "junctions": {
+        "I64": 0
+      },
+      "rows": {
+        "List": [
+          {
+            "Map": {
+              "label": {
+                "Str": "which file"
+              },
+              "p": "Null",
+              "verdict": {
+                "Str": ""
+              }
+            }
+          },
+          {
+            "Map": {
+              "label": {
+                "Str": "which tool"
+              },
+              "p": "Null",
+              "verdict": {
+                "Str": ""
+              }
+            }
+          },
+          {
+            "Map": {
+              "label": {
+                "Str": "retry or stop"
+              },
+              "p": "Null",
+              "verdict": {
+                "Str": ""
+              }
+            }
+          }
+        ]
+      },
+      "title": {
+        "Str": "NAVIGATOR · junction layer"
+      }
+    }
+  },
+  "view:lead_box": "Null",
+  "view:menu": "Null",
+  "view:models": "Null",
+  "view:palette": "Null",
+  "view:permission": "Null",
+  "view:providers": "Null",
+  "view:return_box": {
+    "Map": {
+      "highlight": {
+        "Bool": false
+      },
+      "lead_model_label": {
+        "Str": ""
+      },
+      "pulse": {
+        "Bool": false
+      }
+    }
+  },
+  "view:routes": "Null",
+  "view:session_log:lines": {
+    "List": [
+      {
+        "Map": {
+          "actor": {
+            "Str": "compacting"
+          },
+          "actor_colour": {
+            "Str": "swarm"
+          },
+          "p": "Null",
+          "shift": {
+            "Str": "01M769A77HMTESPXA2T8A1594H"
+          },
+          "text": {
+            "Str": "started"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "busfactory"
+          },
+          "actor_colour": {
+            "Str": "dim"
+          },
+          "p": "Null",
+          "shift": "Null",
+          "text": {
+            "Str": "tool ls requested"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "busfactory"
+          },
+          "actor_colour": {
+            "Str": "dim"
+          },
+          "p": "Null",
+          "shift": "Null",
+          "text": {
+            "Str": "ls ok 3 ms"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "busfactory"
+          },
+          "actor_colour": {
+            "Str": "dim"
+          },
+          "p": "Null",
+          "shift": "Null",
+          "text": {
+            "Str": "compacted"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "compacting"
+          },
+          "actor_colour": {
+            "Str": "swarm"
+          },
+          "p": "Null",
+          "shift": {
+            "Str": "01M769A77HMTESPXA2T8A1594H"
+          },
+          "text": {
+            "Str": "finished completed"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      }
+    ]
+  },
+  "view:shift_status": "Null",
+  "view:shift_tips": {
+    "List": [
+      {
+        "Map": {
+          "account": {
+            "Str": "fake"
+          },
+          "cost": {
+            "Str": "$0.0005"
+          },
+          "description": {
+            "Str": ""
+          },
+          "model": {
+            "Str": "fake-small"
+          },
+          "name": {
+            "Str": "compacting"
+          },
+          "shift_id": {
+            "Str": "01M769A77HMTESPXA2T8A1594H"
+          }
+        }
+      }
+    ]
+  },
+  "view:status_bar": {
+    "Map": {
+      "alerts": {
+        "List": []
+      },
+      "cost": {
+        "Str": "$0.0005"
+      },
+      "drivers": {
+        "Map": {
+          "running": {
+            "I64": 0
+          },
+          "total": {
+            "I64": 1
+          }
+        }
+      },
+      "instructor": {
+        "Map": {
+          "label": {
+            "Str": "instructor"
+          },
+          "state": {
+            "Str": "on call"
+          }
+        }
+      },
+      "logbook": "Null",
+      "mem": "Null",
+      "navigator": {
+        "Map": {
+          "enabled": {
+            "Bool": true
+          },
+          "junctions": {
+            "I64": 0
+          },
+          "label": {
+            "Str": "navigator"
+          }
+        }
+      },
+      "swarm": {
+        "Map": {
+          "label": {
+            "Str": "fake-small"
+          },
+          "state": {
+            "Str": "idle"
+          }
+        }
+      }
+    }
+  },
+  "view:transcript": "Null"
+}

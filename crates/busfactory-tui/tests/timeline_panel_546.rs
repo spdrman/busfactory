@@ -2,14 +2,14 @@ mod common;
 
 use std::time::Instant;
 
-use busfactory_core::agent::discover::discover;
-use busfactory_core::workflow::compile::compile;
-use busfactory_core::workflow::durable::{Input, Run};
-use busfactory_core::workflow::sched::Outcome;
-use busfactory_core::workflow::Workflow;
+use busfactory_core::driver::discover::discover;
+use busfactory_core::route::compile::compile;
+use busfactory_core::route::durable::{Input, Run};
+use busfactory_core::route::sched::Outcome;
+use busfactory_core::route::Route;
 use busfactory_core::*;
 use busfactory_tui::app::{sync, terminal_events, CtrlC};
-use busfactory_tui::workflows::follow;
+use busfactory_tui::routes::follow;
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers as M};
@@ -18,17 +18,17 @@ const CHAIN: &str = r#"
 name = "read-chain"
 description = "two reads"
 
-[[step]]
+[[stop]]
 id = "a"
-agent = "explore"
+driver = "explore"
 requires = ["repo_read"]
 prompt = "Look: {{input}}"
 
-[[step]]
+[[stop]]
 id = "b"
-agent = "explore"
+driver = "explore"
 requires = ["repo_read"]
-prompt = "Look again: {{steps.a.summary}}"
+prompt = "Look again: {{stops.a.summary}}"
 
 [approvals]
 required_for = ["repo_read"]
@@ -64,16 +64,16 @@ fn drive(run: &mut Run, input: Input) {
 
 fn journal(finished: bool) -> (tempfile::TempDir, Run) {
     let dir = tempfile::tempdir().unwrap();
-    let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
-    let wf = Workflow::parse("t", CHAIN).unwrap();
-    let plan = compile(&wf, CHAIN, &agents, &Redactor::new()).unwrap();
+    let drivers = discover(None, dir.path(), None, &[], &[]).unwrap().drivers;
+    let wf = Route::parse("t", CHAIN).unwrap();
+    let plan = compile(&wf, CHAIN, &drivers, &Redactor::new()).unwrap();
     let root = tempfile::tempdir().unwrap();
     let mut run = Run::create(root.path(), &plan).unwrap();
     for k in ["a", "b"] {
         drive(
             &mut run,
             Input::SetAccount {
-                step: k.into(),
+                stop: k.into(),
                 provider: "anthropic".into(),
                 account: "main".into(),
             },
@@ -87,17 +87,17 @@ fn journal(finished: bool) -> (tempfile::TempDir, Run) {
         drive(
             &mut run,
             Input::Approve {
-                step: k.into(),
+                stop: k.into(),
                 by: "rom".into(),
             },
         );
         drive(&mut run, Input::Advance);
         if finished || k == "b" {
-            let step = k.to_owned();
+            let stop = k.to_owned();
             drive(
                 &mut run,
                 Input::Report {
-                    step,
+                    stop,
                     outcome: ok.clone(),
                 },
             );
@@ -119,23 +119,26 @@ fn rig(root: &tempfile::TempDir) -> Rig {
 fn timeline_546_the_command_opens_the_panel_for_a_running_run() {
     let (root, run) = journal(false);
     let mut r = rig(&root);
-    command(&mut r, &format!("/workflow timeline {}", run.run_id()));
+    command(&mut r, &format!("/route timeline {}", run.journey_id()));
     let text = r.text();
     assert!(text.contains("timeline"), "{text}");
-    assert!(text.contains("queued") && text.contains("parallel"), "{text}");
+    assert!(
+        text.contains("queued") && text.contains("parallel"),
+        "{text}"
+    );
     assert!(text.contains("▸"), "{text}");
 }
 
 #[test]
 fn timeline_546_the_command_opens_the_panel_for_a_recorded_run() {
     let (root, run) = journal(true);
-    let id = run.run_id();
+    let id = run.journey_id();
     drop(run);
     let mut r = rig(&root);
-    command(&mut r, &format!("/workflow timeline {id}"));
+    command(&mut r, &format!("/route timeline {id}"));
     let text = r.text();
     assert!(text.contains("◆ a") && text.contains("◆ b"), "{text}");
-    assert!(text.contains("wall") && text.contains("steps"), "{text}");
+    assert!(text.contains("wall") && text.contains("stops"), "{text}");
     assert!(text.contains("▒"), "{text}");
     assert!(!text.contains("▸"), "{text}");
 }
@@ -143,10 +146,10 @@ fn timeline_546_the_command_opens_the_panel_for_a_recorded_run() {
 #[test]
 fn timeline_546_ctrl_t_switches_between_the_diagram_and_the_timeline() {
     let (root, run) = journal(true);
-    let id = run.run_id();
+    let id = run.journey_id();
     drop(run);
     let mut r = rig(&root);
-    command(&mut r, &format!("/workflow timeline {id}"));
+    command(&mut r, &format!("/route timeline {id}"));
     assert!(r.text().contains("parallel"), "{}", r.text());
     press(&mut r, K::Char('t'), M::CONTROL);
     assert!(!r.text().contains("parallel"), "{}", r.text());
@@ -162,10 +165,10 @@ fn shown(r: &Rig) -> (bool, bool) {
 #[test]
 fn timeline_546_ctrl_r_and_ctrl_t_switch_each_other_off() {
     let (root, run) = journal(true);
-    let id = run.run_id();
+    let id = run.journey_id();
     drop(run);
     let mut r = rig(&root);
-    command(&mut r, &format!("/workflow timeline {id}"));
+    command(&mut r, &format!("/route timeline {id}"));
     assert_eq!(shown(&r), (true, false));
     press(&mut r, K::Char('r'), M::CONTROL);
     assert_eq!(shown(&r), (false, true));
@@ -176,13 +179,13 @@ fn timeline_546_ctrl_r_and_ctrl_t_switch_each_other_off() {
 #[test]
 fn timeline_546_the_command_switches_the_matrix_off() {
     let (root, run) = journal(true);
-    let id = run.run_id();
+    let id = run.journey_id();
     drop(run);
     let mut r = rig(&root);
-    command(&mut r, &format!("/workflow timeline {id}"));
+    command(&mut r, &format!("/route timeline {id}"));
     press(&mut r, K::Char('r'), M::CONTROL);
     assert_eq!(shown(&r), (false, true));
-    command(&mut r, "/workflow timeline");
+    command(&mut r, "/route timeline");
     assert_eq!(shown(&r), (true, false));
 }
 
@@ -190,8 +193,8 @@ fn timeline_546_the_command_switches_the_matrix_off() {
 fn timeline_546_the_command_with_no_run_and_nothing_drawn_says_so() {
     let (root, _run) = journal(true);
     let mut r = rig(&root);
-    command(&mut r, "/workflow timeline");
+    command(&mut r, "/route timeline");
     let text = r.text();
-    assert!(text.contains("no workflow is drawn"), "{text}");
+    assert!(text.contains("no route is drawn"), "{text}");
     assert!(r.ui.flow.is_none());
 }

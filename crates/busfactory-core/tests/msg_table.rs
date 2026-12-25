@@ -35,20 +35,20 @@ fn names_are_pinned() {
             "SubmitPrompt",
         ),
         (Msg::Command(Command::Clear), "Command"),
-        (started(R()), "RunStarted"),
+        (started(R()), "ShiftStarted"),
         (
-            Msg::RunSwitched {
-                run: R(),
+            Msg::ShiftSwitched {
+                shift: R(),
                 from: AccountName("acct".into()),
                 to: AccountName("backup".into()),
                 model: ModelId("m2".into()),
             },
-            "RunSwitched",
+            "ShiftSwitched",
         ),
         (text_stream(R(), ""), "Stream"),
         (
             Msg::ToolCallRequested {
-                run: R(),
+                shift: R(),
                 call: tool_call(false),
             },
             "ToolCallRequested",
@@ -69,14 +69,14 @@ fn names_are_pinned() {
         ),
         (
             Msg::UsageUpdate {
-                run: R(),
+                shift: R(),
                 usage: Usage::default(),
             },
             "UsageUpdate",
         ),
         (
             Msg::Compacted {
-                run: R(),
+                shift: R(),
                 pre_tokens: 0,
             },
             "Compacted",
@@ -142,8 +142,8 @@ fn exit_codes_follow_06_section_3() {
         (BusfactoryError::Interrupted, 7),
         (BusfactoryError::Budget("x".into()), 8),
         (
-            RunError {
-                kind: RunErrorKind::Internal,
+            ShiftError {
+                kind: ShiftErrorKind::Internal,
                 message: "x".into(),
                 retryable: false,
             }
@@ -157,9 +157,9 @@ fn exit_codes_follow_06_section_3() {
 }
 
 #[test]
-fn agent_names_are_validated() {
+fn driver_names_are_validated() {
     for ok in ["a", "code-reviewer", "x_1", "9lives", &"a".repeat(64)] {
-        assert!(AgentName::new(ok).is_ok(), "{ok}");
+        assert!(DriverName::new(ok).is_ok(), "{ok}");
     }
     for bad in [
         "",
@@ -170,11 +170,11 @@ fn agent_names_are_validated() {
         "ü",
         &"a".repeat(65),
     ] {
-        assert!(AgentName::new(bad).is_err(), "{bad}");
+        assert!(DriverName::new(bad).is_err(), "{bad}");
     }
-    assert!(serde_json::from_str::<AgentName>("\"A\"").is_err());
+    assert!(serde_json::from_str::<DriverName>("\"A\"").is_err());
     assert_eq!(
-        serde_json::from_str::<AgentName>("\"ok\"")
+        serde_json::from_str::<DriverName>("\"ok\"")
             .unwrap()
             .as_str(),
         "ok"
@@ -182,22 +182,22 @@ fn agent_names_are_validated() {
 }
 
 #[test]
-fn run_status_round_trips_through_its_node_string() {
+fn shift_status_round_trips_through_its_node_string() {
     let all = [
-        RunStatus::Queued,
-        RunStatus::Starting,
-        RunStatus::Running,
-        RunStatus::WaitingPermission(perm()),
-        RunStatus::WaitingUser,
-        RunStatus::Compacting,
-        RunStatus::Completed,
-        RunStatus::Partial,
-        RunStatus::Failed,
-        RunStatus::Cancelled,
-        RunStatus::Denied,
+        ShiftStatus::Queued,
+        ShiftStatus::Starting,
+        ShiftStatus::Running,
+        ShiftStatus::WaitingPermission(perm()),
+        ShiftStatus::WaitingUser,
+        ShiftStatus::Compacting,
+        ShiftStatus::Completed,
+        ShiftStatus::Partial,
+        ShiftStatus::Failed,
+        ShiftStatus::Cancelled,
+        ShiftStatus::Denied,
     ];
     for st in all {
-        assert_eq!(RunStatus::parse(&st.as_value()), Some(st));
+        assert_eq!(ShiftStatus::parse(&st.as_value()), Some(st));
     }
 }
 

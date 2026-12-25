@@ -12,14 +12,14 @@ function Counter({ name }: { name: string }) {
   return <button onClick={() => setN(n + 1)}>{name} count {n}</button>;
 }
 const list = (): Workspace[] =>
-  ["Workflow", "Run", "Trace", "Providers"].map((label) => ({ id: label.toLowerCase(), label, render: () => <Counter name={label} /> }));
+  ["Route", "Run", "Trace", "Providers"].map((label) => ({ id: label.toLowerCase(), label, render: () => <Counter name={label} /> }));
 
 describe("shell", () => {
   it("shows the four workspaces and only the active one", () => {
     render(<Shell workspaces={list()} />);
     const nav = screen.getByRole("navigation", { name: "Workspaces" });
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Workflow", "Run", "Trace", "Providers"]);
-    expect(screen.getByRole("region", { name: "Workflow" })).toBeVisible();
+    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Route", "Run", "Trace", "Providers"]);
+    expect(screen.getByRole("region", { name: "Route" })).toBeVisible();
     expect(document.querySelector('section[aria-label="Run"]')).not.toBeVisible();
   });
 
@@ -31,11 +31,11 @@ describe("shell", () => {
   it("keeps a workspace's state when the user switches away and back", async () => {
     const user = userEvent.setup();
     render(<Shell workspaces={list()} />);
-    await user.click(screen.getByRole("button", { name: "Workflow count 0" }));
+    await user.click(screen.getByRole("button", { name: "Route count 0" }));
     await user.click(screen.getByRole("button", { name: "Trace" }));
     expect(screen.getByRole("button", { name: "Trace count 0" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Workflow" }));
-    expect(screen.getByRole("button", { name: "Workflow count 1" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Route" }));
+    expect(screen.getByRole("button", { name: "Route count 1" })).toBeVisible();
   });
 
   it("restores the active workspace after a restart", async () => {
@@ -50,7 +50,7 @@ describe("shell", () => {
   it("falls back to the first workspace when the saved one is gone or corrupt", () => {
     window.localStorage.setItem("busfactory.desktop.v1.workspace", JSON.stringify("removed"));
     render(<Shell workspaces={list()} />);
-    expect(screen.getByRole("button", { name: "Workflow" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Route" })).toHaveAttribute("aria-current", "page");
     window.localStorage.setItem("busfactory.desktop.v1.workspace", "{not json");
     expect(loadPref("workspace", "x")).toBe("x");
   });

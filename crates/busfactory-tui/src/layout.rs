@@ -10,16 +10,16 @@ use ratatui::layout::Rect;
 pub const MIN_COLS: u16 = 80;
 pub const MIN_ROWS: u16 = 24;
 /// Under this many columns the rail is a strip; under this many rows the log has 3 rows and the
-/// fork layer loses its footer.
+/// junction layer loses its footer.
 pub const RAIL_COLS: u16 = 98;
 pub const COMPACT_ROWS: u16 = 30;
-/// The status bar shows the ledger segment from this width.
-pub const LEDGER_COLS: u16 = 100;
+/// The status bar shows the logbook segment from this width.
+pub const LOGBOOK_COLS: u16 = 108;
 /// The rail's width when drawn in full, and the least a dragged border may leave it.
-pub const RAIL_FULL: u16 = 22;
+pub const RAIL_FULL: u16 = 25;
 const STRIP: u16 = 3;
-/// The centre column (the 40-column boxes) is never squeezed below this.
-const CENTRE_MIN: u16 = 40;
+/// The centre column (the 48-column boxes) is never squeezed below this.
+const CENTRE_MIN: u16 = 48;
 /// The log box: border plus the 3 rows of a compact terminal, and the main area keeps this many.
 const LOG_MIN: u16 = 5;
 const MAIN_MIN: u16 = 14;
@@ -50,7 +50,7 @@ pub struct Areas {
     pub rail_handle: Option<Rect>,
     /// The log's top border row.
     pub log_handle: Rect,
-    /// Under 30 rows: 3 log rows, no fork footer.
+    /// Under 30 rows: 3 log rows, no junction footer.
     pub compact: bool,
 }
 
@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn the_rail_is_a_strip_under_98_columns_and_a_full_rail_from_98() {
         assert_eq!(at(97, 46).rail.width, 3);
-        assert_eq!(at(98, 46).rail.width, 22);
+        assert_eq!(at(98, 46).rail.width, 25);
         assert!(at(97, 46).rail_handle.is_none());
         assert!(at(98, 46).rail_handle.is_some());
     }
@@ -220,7 +220,7 @@ mod tests {
         let open = a.rail_open.unwrap();
         assert_eq!(
             (open.x, open.width, open.height),
-            (a.rail.x, 22, a.rail.height)
+            (a.rail.x, 25, a.rail.height)
         );
         assert!(areas(Rect::new(0, 0, 98, 46), &AUTO, true)
             .rail_open
@@ -265,9 +265,9 @@ mod tests {
             },
             false,
         );
-        assert_eq!(narrow.rail.width, 22);
+        assert_eq!(narrow.rail.width, 25);
         assert!(narrow.centre.height >= 14, "{:?}", narrow.centre);
-        // A terminal just wide enough leaves the centre its 40 columns.
+        // A terminal just wide enough leaves the centre its 48 columns.
         let tight = areas(
             Rect::new(0, 0, 98, 46),
             &Layout {
@@ -276,14 +276,14 @@ mod tests {
             },
             false,
         );
-        assert!(tight.centre.width >= 40 - 1, "{:?}", tight.centre);
+        assert!(tight.centre.width >= 48 - 1, "{:?}", tight.centre);
     }
 
     #[test]
     fn drags_map_a_pointer_cell_to_a_size() {
         let a = at(120, 50);
         assert_eq!(rail_for_drag(&a, a.rail.x + 30, 120), 30);
-        assert_eq!(rail_for_drag(&a, 0, 120), 22);
+        assert_eq!(rail_for_drag(&a, 0, 120), 25);
         assert_eq!(log_for_drag(&a, a.log.y - 3), a.log.height + 3);
         assert_eq!(log_for_drag(&a, a.log.bottom()), 5);
     }

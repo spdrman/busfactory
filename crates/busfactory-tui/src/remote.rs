@@ -16,10 +16,10 @@ use std::time::Instant;
 use busfactory_core::attach::{Accepted, Shown};
 use busfactory_core::remote::{client_name, Ask, Remote};
 use busfactory_core::state::value::{as_i64, as_list, as_str, get, value_to_json};
-use busfactory_core::state::{run_key, PERMISSIONS_OPEN, RUNS_ORDER};
+use busfactory_core::state::{shift_key, PERMISSIONS_OPEN, SHIFTS_ORDER};
 use busfactory_core::{
-    App, BusfactoryError, ClientEvent, Command, Decision, ModelTarget, Msg, PermissionId, RunId,
-    Screen, UiIntent, WorkflowFile,
+    App, BusfactoryError, ClientEvent, Command, Decision, ModelTarget, Msg, PermissionId,
+    RouteFile, Screen, ShiftId, UiIntent,
 };
 use busfactory_graph::{Graph, Value};
 use serde_json::{json, Value as Json};
@@ -34,7 +34,7 @@ use crate::ui::Ui;
 const TRANSCRIPT_MAX: usize = 32 * 1024;
 /// Session log rows one read returns without a `limit`, newest last.
 const LOG_ROWS: usize = 100;
-const DEVQ_JOBS_MAX: usize = 256;
+const DEPOT_PASSENGERS_MAX: usize = 256;
 
 /// What a message would do that a client may not do on its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,7 +44,7 @@ enum Effect {
     Quits,
     /// Opens a confirmation, or is the destructive step one stands for.
     Confirms,
-    /// Writes files: a workflow, a handoff, the ledger.
+    /// Writes files: a route, a transfer, the logbook.
     Writes,
     /// Opens a screen that takes no key but the one that closes it (help, cost, a status card),
     /// or closes one: refused only while the user is in the middle of something.
@@ -64,26 +64,26 @@ fn effect(m: &Msg) -> Effect {
                 Screen::ConfirmLogout(_) | Screen::ConfirmClear | Screen::ConfirmCancel(_) => {
                     Effect::Confirms
                 }
-                Screen::RunStatus(_)
-                | Screen::AdvisorStatus
-                | Screen::RouterStatus
+                Screen::ShiftStatus(_)
+                | Screen::InstructorStatus
+                | Screen::NavigatorStatus
                 | Screen::Cost => Effect::Screen,
-                Screen::Agents
+                Screen::Drivers
                 | Screen::Accounts
                 | Screen::Models(_)
                 | Screen::Providers
-                | Screen::Workflows
-                | Screen::WorkflowShow
+                | Screen::Routes
+                | Screen::RouteShow
                 | Screen::Runs
                 // Its letter keys act on jobs (#421, #422).
-                | Screen::Devq
+                | Screen::Depot
                 | Screen::Telemetry => Effect::Keys,
             },
             Command::Clear => Effect::Confirms,
-            Command::WorkflowFile(WorkflowFile::Save { .. })
-            | Command::LedgerUpdate { .. }
-            | Command::CreateHandoff { .. } => Effect::Writes,
-            Command::WorkflowAuthor { write, .. } => {
+            Command::RouteFile(RouteFile::Save { .. })
+            | Command::LogbookUpdate { .. }
+            | Command::CreateTransfer { .. } => Effect::Writes,
+            Command::RouteAuthor { write, .. } => {
                 if *write {
                     Effect::Writes
                 } else {
@@ -91,12 +91,12 @@ fn effect(m: &Msg) -> Effect {
                 }
             }
             // The loop answers these with a screen.
-            Command::WorkflowFile(
-                WorkflowFile::List
-                | WorkflowFile::Show(_)
-                | WorkflowFile::Pin(_)
-                | WorkflowFile::Unpin
-                | WorkflowFile::Timeline(_),
+            Command::RouteFile(
+                RouteFile::List
+                | RouteFile::Show(_)
+                | RouteFile::Pin(_)
+                | RouteFile::Unpin
+                | RouteFile::Timeline(_),
             )
             | Command::Runs(_)
             | Command::Sessions(_) => Effect::Keys,
@@ -105,7 +105,7 @@ fn effect(m: &Msg) -> Effect {
             | Command::OpenPalette
             | Command::Permission { .. }
             | Command::Focus(_) => Effect::Keys,
-            Command::Delegate { .. }
+            Command::AssignDriver { .. }
             | Command::Background { .. }
             | Command::Fork { .. }
             | Command::Cancel { .. }
@@ -115,7 +115,7 @@ fn effect(m: &Msg) -> Effect {
             | Command::Scroll(..)
             | Command::Select(..)
             | Command::PaletteText(_)
-            | Command::Workflow { .. }
+            | Command::Route { .. }
             | Command::Compact { .. }
             | Command::LogFilter(_)
             | Command::SetModel { .. } => Effect::None,
@@ -183,22 +183,17 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
                 .any(|m| matches!(m.inner(), Msg::Command(c) if f(c)))
         };
         if has(|c| matches!(c, Command::OpenScreen(Screen::ConfirmCancel(_)))) {
-            "session_cancel cancels a worker, the lead's confirmation stays the keyboard's"
-        } else if has(|c| {
-            matches!(
-                c,
-                Command::WorkflowFile(WorkflowFile::Pin(_) | WorkflowFile::Unpin)
-            )
-        }) {
-            "workflow_show_in_session with pin (--allow present) pins a workflow"
-        } else if has(|c| matches!(c, Command::WorkflowFile(WorkflowFile::Save { .. }))) {
-            "workflow_create and workflow_update (--allow write) cover it"
-        } else if has(|c| matches!(c, Command::CreateHandoff { .. })) {
-            "handoff_create writes a handoff (--allow handoff-create)"
-        } else if has(|c| matches!(c, Command::LedgerUpdate { .. })) {
-            "ledger_new and ledger_update cover it (--allow ledger-new, --allow ledger-update)"
-        } else if has(|c| matches!(c, Command::OpenScreen(Screen::Devq))) {
-            "devq_list, devq_status and devq_workers (--devq) cover it"
+            "session_cancel cancels a driver, the lead's confirmation stays the keyboard's"
+        } else if has(|c| matches!(c, Command::RouteFile(RouteFile::Pin(_) | RouteFile::Unpin))) {
+            "route_show_in_session with pin (--allow present) pins a route"
+        } else if has(|c| matches!(c, Command::RouteFile(RouteFile::Save { .. }))) {
+            "route_create and route_update (--allow write) cover it"
+        } else if has(|c| matches!(c, Command::CreateTransfer { .. })) {
+            "transfer_create writes a transfer (--allow transfer-create)"
+        } else if has(|c| matches!(c, Command::LogbookUpdate { .. })) {
+            "logbook_new and logbook_update cover it (--allow logbook-new, --allow logbook-update)"
+        } else if has(|c| matches!(c, Command::OpenScreen(Screen::Depot))) {
+            "depot_passengers, depot_status and depot_buses (--depot) cover it"
         } else if has(|c| matches!(c, Command::Permission { .. }))
             || msgs
                 .iter()
@@ -206,7 +201,7 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
         {
             "session_status lists the prompts and session_permission answers one (--allow permission)"
         } else if has(|c| matches!(c, Command::Runs(_))) {
-            "runs_list and runs_inspect cover it"
+            "recorded_runs_list and recorded_runs_inspect cover it"
         } else {
             "no MCP tool covers it yet"
         }
@@ -253,28 +248,28 @@ fn sent(s: Sent) -> Result<Vec<Msg>, String> {
     }
 }
 
-/// One word naming a run the way `@target` does: an id or a unique prefix, an agent, `lead`.
-fn run_word(run: &str) -> Result<&str, String> {
+/// One word naming a run the way `@target` does: an id or a unique prefix, a driver, `lead`.
+fn shift_word(run: &str) -> Result<&str, String> {
     let word = run.trim().trim_start_matches('@');
     if word.is_empty() || word.contains(char::is_whitespace) {
-        return Err("run is one word: an id, a prefix of one, an agent name or lead".into());
+        return Err("shift is one word: an id, a prefix of one, a driver name or lead".into());
     }
     Ok(word)
 }
 
 /// The run `run` names, or the lead without one.
-fn resolve(run: Option<&str>, cx: &Context) -> Result<RunId, String> {
-    let env = cx.env(&cx.workflows);
+fn resolve(run: Option<&str>, cx: &Context) -> Result<ShiftId, String> {
+    let env = cx.env(&cx.routes);
     let target = match run {
         None => ModelTarget::Lead,
-        Some(r) => commands::parse_target(&format!("@{}", run_word(r)?), &env)?.0,
+        Some(r) => commands::parse_target(&format!("@{}", shift_word(r)?), &env)?.0,
     };
     match target {
         ModelTarget::Run(r) => Ok(r),
         ModelTarget::Lead => env
             .lead
             .ok_or_else(|| "the session has no lead yet".to_owned()),
-        _ => Err("the advisor and the router are seats, not runs".into()),
+        _ => Err("the instructor and the navigator are seats, not shifts".into()),
     }
 }
 
@@ -287,25 +282,25 @@ pub fn msgs(
     permission: bool,
     busy: Option<&str>,
 ) -> Result<Vec<Msg>, String> {
-    let env = cx.env(&cx.workflows);
+    let env = cx.env(&cx.routes);
     match ask {
         // The attachment calls are answered by `handle`, never turned into messages.
         Ask::Status
         | Ask::Transcript { .. }
         | Ask::Attach { .. }
         | Ask::Resume { .. }
-        | Ask::NextStep
-        | Ask::StepResult { .. }
-        | Ask::StepAck { .. }
-        | Ask::StepToolCall { .. }
-        | Ask::AttachedRun { .. }
-        | Ask::AttachedRunStatus { .. }
-        | Ask::AttachedRunCancel { .. }
-        | Ask::AttachedRunResume { .. }
+        | Ask::NextStop
+        | Ask::StopResult { .. }
+        | Ask::StopAck { .. }
+        | Ask::StopToolCall { .. }
+        | Ask::AttachedRouteRun { .. }
+        | Ask::AttachedJourneyStatus { .. }
+        | Ask::AttachedJourneyCancel { .. }
+        | Ask::AttachedJourneyResume { .. }
         | Ask::Capability { .. }
         | Ask::Capabilities { .. }
         | Ask::Tool { .. }
-        | Ask::DevqRegister { .. }
+        | Ask::DepotRegister { .. }
         | Ask::Present { .. } => Ok(Vec::new()),
         Ask::Send { text } => {
             let text = text.trim();
@@ -330,8 +325,8 @@ pub fn msgs(
             checked(line, sent(commands::send(line, &env))?, busy)
         }
         // As typed; on the lead that is a confirmation, so the keyboard's.
-        Ask::Cancel { run } => {
-            let line = format!("/cancel @{}", run_word(run)?);
+        Ask::Cancel { shift } => {
+            let line = format!("/cancel @{}", shift_word(shift)?);
             checked(&line, sent(commands::send(&line, &env))?, busy)
         }
         Ask::Permission { id, decision } => {
@@ -364,18 +359,18 @@ pub fn msgs(
     }
 }
 
-/// Every run id in order (the lead is first), and the lead's id while it is at work.
+/// Every shift id in order (the lead is first), and the lead's id while it is at work.
 fn lead<G: Graph>(app: &App<G>) -> (Vec<String>, Option<String>) {
     let runs: Vec<String> = app
         .graph
-        .read_key(RUNS_ORDER)
+        .read_key(SHIFTS_ORDER)
         .map_or(&[][..], as_list)
         .iter()
         .filter_map(as_str)
         .map(str::to_owned)
         .collect();
     let at_work = runs.first().filter(|r| {
-        let status = app.graph.read_key(&run_key(r, "status"));
+        let status = app.graph.read_key(&shift_key(r, "status"));
         !matches!(
             status.and_then(as_str),
             Some("completed" | "partial" | "failed" | "cancelled" | "denied")
@@ -385,9 +380,9 @@ fn lead<G: Graph>(app: &App<G>) -> (Vec<String>, Option<String>) {
     (runs, at_work)
 }
 
-/// One run as `session_status` shows it.
-fn run_row<G: Graph>(g: &G, run: RunId) -> Json {
-    let meta = g.read_key(&run_key(run, "meta"));
+/// One shift as `session_status` shows it.
+fn shift_row<G: Graph>(g: &G, run: ShiftId) -> Json {
+    let meta = g.read_key(&shift_key(run, "meta"));
     let field = |k: &str| {
         meta.and_then(|m| get(m, k))
             .and_then(as_str)
@@ -395,10 +390,10 @@ fn run_row<G: Graph>(g: &G, run: RunId) -> Json {
             .to_owned()
     };
     let status = g
-        .read_key(&run_key(run, "status"))
+        .read_key(&shift_key(run, "status"))
         .and_then(as_str)
         .unwrap_or("");
-    let mut row = json!({"run": run.to_string(), "agent": field("agent"), "model": field("model"), "status": status});
+    let mut row = json!({"shift": run.to_string(), "driver": field("driver"), "model": field("model"), "status": status});
     if !field("via").is_empty() {
         row["via"] = json!(field("via"));
         row["client"] = json!(field("client"));
@@ -424,8 +419,8 @@ pub fn status<G: Graph>(
     let cards: Vec<Json> = cx
         .runs
         .iter()
-        .filter(|(r, _)| Some(*r) != cx.lead_run)
-        .map(|(r, _)| run_row(&app.graph, *r))
+        .filter(|(r, _)| Some(*r) != cx.lead_shift)
+        .map(|(r, _)| shift_row(&app.graph, *r))
         .collect();
     let permissions: Vec<Json> = app
         .graph
@@ -434,24 +429,24 @@ pub fn status<G: Graph>(
         .iter()
         .map(|p| {
             let f = |k: &str| get(p, k).and_then(as_str).unwrap_or("").to_owned();
-            json!({"id": f("id"), "run": f("run"), "agent": f("agent"), "tool": f("tool"), "summary": text_of(app, get(p, "summary"))})
+            json!({"id": f("id"), "shift": f("shift"), "driver": f("driver"), "tool": f("tool"), "summary": text_of(app, get(p, "summary"))})
         })
         .collect();
     json!({
-        "lead": cx.lead_run.map(|r| run_row(&app.graph, r)),
+        "lead": cx.lead_shift.map(|r| shift_row(&app.graph, r)),
         "cards": cards,
         "permissions": permissions,
         "client": client,
-        // The attached steps of a workflow: queued, running or ended, and the session each is on.
+        // The attached stops of a route: queued, running or ended, and the session each is on.
         "attached_queue": attach.queue(),
-        // How many sessions are attached and in the pool right now: `workflow plan` reads it.
+        // How many sessions are attached and in the pool right now: `route plan` reads it.
         "attached_sessions": attach.status()["pool"].as_array().map_or(0, Vec::len),
         // What they can hold at once between them (each one's capacity, #532): the plan's width is counted in it.
         "attached_capacity": attach.status()["pool"].as_array().map_or(0, |p| p.iter().filter_map(|s| s["capacity"].as_u64()).sum::<u64>()),
     })
 }
 
-/// A run's transcript as text (its last 32 KiB) and the session log's last `limit` rows (100 by
+/// A shift's transcript as text (its last 32 KiB) and the session log's last `limit` rows (100 by
 /// default, newest last) at or after `since`, as plain JSON (#495).
 pub fn transcript<G: Graph>(
     app: &App<G>,
@@ -462,7 +457,7 @@ pub fn transcript<G: Graph>(
     let cx = Context::read(&app.graph);
     let id = resolve(run, &cx)?;
     let mut text = String::new();
-    if let Some(Value::Handle(h)) = app.graph.read_key(&run_key(id, "blocks")) {
+    if let Some(Value::Handle(h)) = app.graph.read_key(&shift_key(id, "blocks")) {
         for b in app.store.blocks(h.id) {
             text.push_str(&b.text);
             text.push('\n');
@@ -490,7 +485,7 @@ pub fn transcript<G: Graph>(
         .collect();
     log.drain(..log.len().saturating_sub(limit.unwrap_or(LOG_ROWS)));
     Ok(
-        json!({"run": id.to_string(), "transcript": text, "bytes": total, "cut": total > TRANSCRIPT_MAX, "log": log}),
+        json!({"shift": id.to_string(), "transcript": text, "bytes": total, "cut": total > TRANSCRIPT_MAX, "log": log}),
     )
 }
 
@@ -604,17 +599,17 @@ pub fn handle<G: Graph>(
             for note in ui.attach.expire(Instant::now()) {
                 note_row(app, step, &name, note)?;
             }
-            // While the step busfactory gave this client is in flight, the client may not start more
+            // While the stop busfactory gave this client is in flight, the client may not start more
             // work through the session: it would be busfactory driving itself (#322).
             let looping = matches!(
                 ask,
                 Ask::Send { .. }
                     | Ask::Command { .. }
-                    | Ask::AttachedRun { .. }
-                    | Ask::AttachedRunResume { .. }
+                    | Ask::AttachedRouteRun { .. }
+                    | Ask::AttachedJourneyResume { .. }
             )
-                .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
-                .flatten();
+            .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
+            .flatten();
             // A screen command is answered from the session's state, and nothing opens (#471).
             let shown = match &ask {
                 Ask::Command { line } => crate::remote_answer::answer(app, &cx, line.trim()),
@@ -623,7 +618,7 @@ pub fn handle<G: Graph>(
             let answer = match &ask {
                 _ if looping.is_some() => {
                     let why = format!(
-                        "would loop (step {} is in flight on this attachment)",
+                        "would loop (stop {} is in flight on this attachment)",
                         looping.unwrap_or_default()
                     );
                     step(
@@ -637,14 +632,14 @@ pub fn handle<G: Graph>(
                 }
                 Ask::Attach { .. }
                 | Ask::Resume { .. }
-                | Ask::NextStep
-                | Ask::StepResult { .. }
-                | Ask::StepAck { .. }
-                | Ask::StepToolCall { .. }
-                | Ask::AttachedRun { .. }
-                | Ask::AttachedRunStatus { .. }
-                | Ask::AttachedRunCancel { .. }
-                | Ask::AttachedRunResume { .. }
+                | Ask::NextStop
+                | Ask::StopResult { .. }
+                | Ask::StopAck { .. }
+                | Ask::StopToolCall { .. }
+                | Ask::AttachedRouteRun { .. }
+                | Ask::AttachedJourneyStatus { .. }
+                | Ask::AttachedJourneyCancel { .. }
+                | Ask::AttachedJourneyResume { .. }
                 | Ask::Present { .. } => {
                     let answer = attached(app, ui, &name, &ask, busy, &cx, step)?;
                     if let Err(why) = &answer {
@@ -684,9 +679,9 @@ pub fn handle<G: Graph>(
                     token,
                     base,
                     tools,
-                    devq,
+                    depot,
                 } => {
-                    ui.mcp.report(base, tools, *devq);
+                    ui.mcp.report(base, tools, *depot);
                     let accepted = token
                         .as_deref()
                         .is_some_and(|t| ui.attach.accepted(&name, t));
@@ -752,19 +747,19 @@ pub fn handle<G: Graph>(
                         }
                     }
                 }
-                Ask::DevqRegister {
-                    job,
-                    attempt,
+                Ask::DepotRegister {
+                    ticket,
+                    trip,
                     submitter,
                     profile,
                     argv,
                     workspace,
                 } => {
-                    if let Some(entry) = ui.devq_jobs.get(job) {
+                    if let Some(entry) = ui.depot_passengers.get(ticket) {
                         Ok(json!({"accepted": true, "duplicate": true, "entry": entry}))
-                    } else if ui.devq_jobs.len() >= DEVQ_JOBS_MAX {
+                    } else if ui.depot_passengers.len() >= DEPOT_PASSENGERS_MAX {
                         let why = format!(
-                            "the session tracks at most {DEVQ_JOBS_MAX} devq jobs, so this one was not registered"
+                            "the session tracks at most {DEPOT_PASSENGERS_MAX} depot passengers, so this one was not registered"
                         );
                         step(
                             app,
@@ -776,18 +771,18 @@ pub fn handle<G: Graph>(
                         Err(why)
                     } else {
                         let entry = json!({
-                            "job": job,
-                            "attempt": attempt,
+                            "ticket": ticket,
+                            "trip": trip,
                             "submitter": submitter,
                             "profile": profile,
                             "argv": argv,
                             "workspace": workspace,
                         });
-                        ui.devq_jobs.insert(job.clone(), entry.clone());
-                        if let (Ok(job), Ok(attempt)) = (job.parse(), attempt.parse()) {
-                            ui.devq_registered.push(crate::devq_jobs::Entry {
-                                job,
-                                attempt,
+                        ui.depot_passengers.insert(ticket.clone(), entry.clone());
+                        if let (Ok(ticket), Ok(trip)) = (ticket.parse(), trip.parse()) {
+                            ui.depot_registered.push(crate::depot_passengers::Entry {
+                                passenger: ticket,
+                                trip,
                                 origin: submitter.clone(),
                                 profile: profile.clone(),
                                 argv: argv.clone(),
@@ -798,7 +793,7 @@ pub fn handle<G: Graph>(
                             app,
                             step,
                             &name,
-                            format!("devq: registered job {}", short(job, 40)),
+                            format!("depot: registered ticket {}", short(ticket, 40)),
                         )?;
                         Ok(json!({"accepted": true, "duplicate": false, "entry": entry}))
                     }
@@ -810,23 +805,30 @@ pub fn handle<G: Graph>(
                         ui.queued.clear();
                     }
                     out["queued"] = Json::Array(ui.queued.clone());
-                    out["devq_jobs"] = Json::Array(
-                        ui.devq_jobs
+                    out["depot_passengers"] = Json::Array(
+                        ui.depot_passengers
                             .values()
                             .map(|e| {
                                 let mut row = e.clone();
-                                row["tag"] = json!("devq");
+                                row["tag"] = json!("depot");
                                 row
                             })
                             .collect(),
                     );
                     Ok(out)
                 }
-                Ask::Transcript { run, limit, since } => transcript(app, run.as_deref(), *limit, *since),
+                Ask::Transcript {
+                    shift,
+                    limit,
+                    since,
+                } => transcript(app, shift.as_deref(), *limit, *since),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
                         let n = msgs.len();
-                        let before = app.graph.read_key(RUNS_ORDER).map_or(0, |l| as_list(l).len());
+                        let before = app
+                            .graph
+                            .read_key(SHIFTS_ORDER)
+                            .map_or(0, |l| as_list(l).len());
                         for m in msgs {
                             step(
                                 app,
@@ -850,10 +852,10 @@ pub fn handle<G: Graph>(
                             let position = if waits { ui.queued.len() + 1 } else { 0 };
                             let run = started.or(runs.first()).cloned();
                             if waits {
-                                ui.queued.push(json!({"send": ui.sends, "position": position, "run": run, "client": name, "text": short(text, 80)}));
+                                ui.queued.push(json!({"send": ui.sends, "position": position, "shift": run, "client": name, "text": short(text, 80)}));
                             }
                             out["send"] = json!(ui.sends);
-                            out["run"] = json!(run);
+                            out["shift"] = json!(run);
                             out["position"] = json!(position);
                             out["lead_busy"] = json!(busy_lead.is_some());
                         }
@@ -879,9 +881,9 @@ pub fn handle<G: Graph>(
     }
 }
 
-/// A workflow run asks about the attachment or hands it a step (#353). The step then goes the
-/// way a keyboard's `/attach step` goes: pulled with `next_step`, answered with `step_result`.
-pub fn workflow_step<G: Graph>(
+/// A route run asks about the attachment or hands it a stop (#353). The stop then goes the
+/// way a keyboard's `/attach stop` goes: pulled with `next_stop`, answered with `stop_result`.
+pub fn route_stop<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
     ask: busfactory_core::attach::Dispatch,
@@ -897,9 +899,9 @@ pub fn workflow_step<G: Graph>(
     settle(app, ui, step)
 }
 
-/// Answers the workflow steps that ended (a result, a deadline, a cancel, a client that left)
-/// and logs what ended on its own. The loop calls it on a timer too, so a step that nobody
-/// answers does not hold its workflow past the deadline.
+/// Answers the route stops that ended (a result, a deadline, a cancel, a client that left)
+/// and logs what ended on its own. The loop calls it on a timer too, so a stop that nobody
+/// answers does not hold its route past the deadline.
 pub fn settle<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
@@ -953,8 +955,8 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
-/// What a client asks of the attachment (#322): attach, pull a step, answer one, show a panel.
-/// The outer `Err` is the loop's (a failed step), the inner is the sentence for the client.
+/// What a client asks of the attachment (#322): attach, pull a stop, answer one, show a panel.
+/// The outer `Err` is the loop's (a failed stop), the inner is the sentence for the client.
 fn attached<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
@@ -968,62 +970,85 @@ fn attached<G: Graph>(
     // The attached run tools (#531) are the accepted attachment's, on a session that allows it.
     if matches!(
         ask,
-        Ask::AttachedRun { .. }
-            | Ask::AttachedRunStatus { .. }
-            | Ask::AttachedRunCancel { .. }
-            | Ask::AttachedRunResume { .. }
+        Ask::AttachedRouteRun { .. }
+            | Ask::AttachedJourneyStatus { .. }
+            | Ask::AttachedJourneyCancel { .. }
+            | Ask::AttachedJourneyResume { .. }
     ) {
         if !ui.attach.attach_on() {
-            return Ok(Err("this session was not started with --control-attach".to_owned()));
+            return Ok(Err(
+                "this session was not started with --control-attach".to_owned()
+            ));
         }
         if let Err(why) = ui.attach.holds(client) {
             return Ok(Err(why));
         }
     }
     Ok(match ask {
-        Ask::AttachedRun { name, input } => {
-            note_row(app, step, client, format!("attached ({client}): asked to start the workflow {}", short(name, 64)))?;
-            if !cx.workflows.iter().any(|w| w == name) {
-                Err(format!("no workflow {} (workflow_list names them)", short(name, 64)))
-            } else if !cx.attached_workflows.iter().any(|w| w == name) {
-                // A step that runs on busfactory would go to the lead and its account, which this
-                // tool does not reach: `workflow_run` (--allow run) or the keyboard start those.
+        Ask::AttachedRouteRun { name, input } => {
+            note_row(
+                app,
+                step,
+                client,
+                format!(
+                    "attached ({client}): asked to start the route {}",
+                    short(name, 64)
+                ),
+            )?;
+            if !cx.routes.iter().any(|w| w == name) {
                 Err(format!(
-                    "workflow {} has a step that is not runtime = \"attached\", so attached_workflow_run does not start it; nothing was started",
+                    "no route {} (route_list names them)",
+                    short(name, 64)
+                ))
+            } else if !cx.attached_routes.iter().any(|w| w == name) {
+                // A stop that runs on busfactory would go to the lead and its account, which this
+                // tool does not reach: `route_run` (--allow run) or the keyboard start those.
+                Err(format!(
+                    "route {} has a stop that is not runtime = \"attached\", so attached_route_run does not start it; nothing was started",
                     short(name, 64)
                 ))
             } else {
-                // The same command the keyboard's `/workflow run` sends: with no lead running the
-                // workflow tool takes it (#530). Only a run this start added is its handle, so an
-                // older run of the same workflow is never named, and with a lead running there is none.
-                let before = ui.leadless.as_ref().map_or(0, |(tool, _)| tool.leadless_runs().len());
+                // The same command the keyboard's `/route run` sends: with no lead running the
+                // route tool takes it (#530). Only a run this start added is its handle, so an
+                // older run of the same route is never named, and with a lead running there is none.
+                let before = ui
+                    .leadless
+                    .as_ref()
+                    .map_or(0, |(tool, _)| tool.leadless_journeys().len());
                 step(
                     app,
-                    Msg::Command(Command::Workflow { name: name.clone(), input: input.clone() }),
+                    Msg::Command(Command::Route {
+                        name: name.clone(),
+                        input: input.clone(),
+                    }),
                 )?;
-                let run = ui.leadless.as_ref().and_then(|(tool, _)| {
-                    tool.leadless_runs().get(before..)?.iter().find(|r| r.workflow == *name).map(|r| r.run.to_string())
+                let journey = ui.leadless.as_ref().and_then(|(tool, _)| {
+                    tool.leadless_journeys()
+                        .get(before..)?
+                        .iter()
+                        .find(|r| r.route == *name)
+                        .map(|r| r.journey.to_string())
                 });
                 Ok(json!({
                     "state": "starting",
-                    "workflow": name,
-                    "run": run,
-                    "note": "watch it with attached_workflow_status and pull its steps with next_step; run is null when the lead took the start, and then the run is the lead's",
+                    "route": name,
+                    "journey": journey,
+                    "note": "watch it with attached_journey_status and pull its stops with next_stop; journey is null when the lead took the start, and then the lead runs it",
                 }))
             }
         }
-        Ask::AttachedRunStatus { run } => {
-            let runs: Vec<Json> = ui.leadless.as_ref().map_or_else(Vec::new, |(tool, _)| {
-                tool.leadless_runs()
+        Ask::AttachedJourneyStatus { journey } => {
+            let journeys: Vec<Json> = ui.leadless.as_ref().map_or_else(Vec::new, |(tool, _)| {
+                tool.leadless_journeys()
                     .iter()
-                    .filter(|r| run.as_ref().is_none_or(|want| *want == r.run.to_string()))
-                    .map(|r| json!({"run": r.run.to_string(), "workflow": r.workflow, "state": r.state, "journal": ui.journal_of(r)}))
+                    .filter(|r| journey.as_ref().is_none_or(|want| *want == r.journey.to_string()))
+                    .map(|r| json!({"journey": r.journey.to_string(), "route": r.route, "state": r.state, "journal": ui.journal_of(r)}))
                     .collect()
             });
-            match (run, runs.is_empty()) {
-                (Some(run), true) => Err(format!("no run {}", short(run, 64))),
+            match (journey, journeys.is_empty()) {
+                (Some(journey), true) => Err(format!("no journey {}", short(journey, 64))),
                 _ => Ok(json!({
-                    "runs": runs,
+                    "journeys": journeys,
                     "queue": ui.attach.queue(),
                     "tree": ui.attach.tree(None),
                     "attached_sessions": ui.attach.status()["sessions"],
@@ -1031,32 +1056,65 @@ fn attached<G: Graph>(
                 })),
             }
         }
-        Ask::AttachedRunCancel { run } => {
+        Ask::AttachedJourneyCancel { journey } => {
             let found = ui.leadless.as_ref().and_then(|(tool, _)| {
-                let id = tool.leadless_runs().into_iter().find(|r| r.run.to_string() == *run)?.run;
-                Some(tool.cancel_run(id))
+                let id = tool
+                    .leadless_journeys()
+                    .into_iter()
+                    .find(|r| r.journey.to_string() == *journey)?
+                    .journey;
+                Some(tool.cancel_journey(id))
             });
             match found {
-                None => Err(format!("no run {}", short(run, 64))),
-                Some(false) => Err(format!("run {} is not running, so there is nothing to cancel", short(run, 64))),
+                None => Err(format!("no journey {}", short(journey, 64))),
+                Some(false) => Err(format!(
+                    "journey {} is not running, so there is nothing to cancel",
+                    short(journey, 64)
+                )),
                 Some(true) => {
-                    note_row(app, step, client, format!("attached ({client}): cancelled run {}", short(run, 64)))?;
-                    Ok(json!({"run": run, "state": "cancelling", "final": true}))
+                    note_row(
+                        app,
+                        step,
+                        client,
+                        format!(
+                            "attached ({client}): cancelled journey {}",
+                            short(journey, 64)
+                        ),
+                    )?;
+                    Ok(json!({"journey": journey, "state": "cancelling", "final": true}))
                 }
             }
         }
-        Ask::AttachedRunResume { run_id, reconcile } => {
+        Ask::AttachedJourneyResume {
+            journey_id,
+            reconcile,
+        } => {
             let Some((tool, stop)) = ui.leadless.as_ref() else {
-                return Ok(Err("this session has no run host, so a run cannot be resumed".into()));
+                return Ok(Err(
+                    "this session has no route scheduler, so a journey cannot be resumed".into(),
+                ));
             };
-            let journal: uuid::Uuid = match run_id.parse() {
-                Ok(j) => j,
-                Err(_) => return Ok(Err("run_id is the journal id (a uuid) the status answer shows as journal".into())),
-            };
+            let journal: uuid::Uuid =
+                match journey_id.parse() {
+                    Ok(j) => j,
+                    Err(_) => return Ok(Err(
+                        "journey_id is the journal id (a uuid) the status answer shows as journal"
+                            .into(),
+                    )),
+                };
             match tool.resume_without_lead(journal, reconcile, stop) {
-                Ok(run) => {
-                    note_row(app, step, client, format!("attached ({client}): resumed journal {journal} as run {run}"))?;
-                    Ok(json!({"run": run.to_string(), "state": "running", "journal": journal.to_string()}))
+                Ok(journey) => {
+                    note_row(
+                        app,
+                        step,
+                        client,
+                        format!(
+                            "attached ({client}): resumed journal {journal} as journey {journey}"
+                        ),
+                    )?;
+                    Ok(
+                        json!({"journey": journey.to_string(), "state": "running", "journal": journal.to_string()}),
+                    )
                 }
                 Err(why) => Err(why),
             }
@@ -1084,7 +1142,7 @@ fn attached<G: Graph>(
                     if let Some(banner) = ui.attach.banner() {
                         note_row(app, step, client, banner)?;
                     }
-                    // The code is for the user's screen: the agent is not given it.
+                    // The code is for the user's screen: the driver is not given it.
                     if let Some(o) = out.as_object_mut() {
                         o.remove("code");
                     }
@@ -1093,8 +1151,8 @@ fn attached<G: Graph>(
                 Err(why) => Err(why),
             }
         }
-        Ask::NextStep => {
-            match ui.attach.next_step(client, now) {
+        Ask::NextStop => {
+            match ui.attach.next_stop(client, now) {
                 Ok(out) => {
                     if let Some(token) = out["interrupt"]["token"].as_str() {
                         note_row(
@@ -1102,41 +1160,42 @@ fn attached<G: Graph>(
                             step,
                             client,
                             format!(
-                                "attached ({client}): step {} interrupt shown to the session",
+                                "attached ({client}): stop {} interrupt shown to the session",
                                 short(token, 40)
                             ),
                         )?;
                     }
-                    if let Some(token) = out["step"]["token"].as_str() {
-                        note_row(app, step, client, format!("attached ({client}): step {token} delivered, waiting for its result"))?;
+                    if let Some(token) = out["stop"]["token"].as_str() {
+                        note_row(app, step, client, format!("attached ({client}): stop {token} delivered, waiting for its result"))?;
                     }
                     Ok(out)
                 }
                 Err(why) => Err(why),
             }
         }
-        Ask::StepResult {
+        Ask::StopResult {
             token,
             status,
             summary,
             usage,
-        } => match {
+        } => {
             ui.attach.report_usage(client, token, usage, now).ok();
-            ui.attach.step_result(client, token, status, summary, now)
-        } {
-            Ok(out) => {
-                let line = format!(
-                    "attached ({client}): step {} {}: {}",
-                    out["token"].as_str().unwrap_or(""),
-                    out["state"].as_str().unwrap_or(""),
-                    short(summary, 200)
-                );
-                note_row(app, step, client, line)?;
-                Ok(out)
+            let result = ui.attach.stop_result(client, token, status, summary, now);
+            match result {
+                Ok(out) => {
+                    let line = format!(
+                        "attached ({client}): stop {} {}: {}",
+                        out["token"].as_str().unwrap_or(""),
+                        out["state"].as_str().unwrap_or(""),
+                        short(summary, 200)
+                    );
+                    note_row(app, step, client, line)?;
+                    Ok(out)
+                }
+                Err(why) => Err(why),
             }
-            Err(why) => Err(why),
-        },
-        Ask::StepAck { token, usage } => match ui.attach.step_ack(client, token, now) {
+        }
+        Ask::StopAck { token, usage } => match ui.attach.stop_ack(client, token, now) {
             Ok(out) => {
                 if out["interrupt"] != true {
                     ui.attach.report_usage(client, token, usage, now).ok();
@@ -1150,13 +1209,13 @@ fn attached<G: Graph>(
                     app,
                     step,
                     client,
-                    format!("attached ({client}): step {} {what}", short(token, 40)),
+                    format!("attached ({client}): stop {} {what}", short(token, 40)),
                 )?;
                 Ok(out)
             }
             Err(why) => Err(why),
         },
-        Ask::StepToolCall { token, name } => match ui.attach.tool_call(client, token, name, now) {
+        Ask::StopToolCall { token, name } => match ui.attach.tool_call(client, token, name, now) {
             Ok(out) => {
                 if out["interrupt"] == true {
                     note_row(
@@ -1164,7 +1223,7 @@ fn attached<G: Graph>(
                         step,
                         client,
                         format!(
-                            "attached ({client}): step {} interrupt shown to the session",
+                            "attached ({client}): stop {} interrupt shown to the session",
                             short(token, 40)
                         ),
                     )?;
@@ -1246,7 +1305,7 @@ fn attached<G: Graph>(
 }
 
 /// A line the keyboard typed that is the attachment's, not the prompt's: `/attach accept <code>`,
-/// `deny`, `step <text>`, `cancel` and `status`. `None` is any other line. A client has no way
+/// `deny`, `stop <text>`, `cancel` and `status`. `None` is any other line. A client has no way
 /// to send this: `session_command` goes through the parser, which has no such command, and the
 /// code a request is given is only on the screen.
 pub fn keyboard<G: Graph>(
@@ -1268,8 +1327,11 @@ pub fn keyboard<G: Graph>(
             Ok(McpCmd::Save) => {
                 let caps = ui.mcp.allowed();
                 let named = caps.iter().cloned().collect::<Vec<_>>().join(", ");
-                save(ui.config_file.as_deref(), [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())])
-                    .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
+                save(
+                    ui.config_file.as_deref(),
+                    [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())],
+                )
+                .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
             }
             Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
                 let lock = cmd == McpCmd::Lock;
@@ -1348,21 +1410,21 @@ pub fn keyboard<G: Graph>(
                 Err("nothing is waiting".into())
             }
         }
-        "step" if arg.is_empty() => Err("/attach step <what the session should do>".into()),
-        "step" => ui
+        "stop" if arg.is_empty() => Err("/attach stop <what the session should do>".into()),
+        "stop" => ui
             .attach
-            .dispatch(None, "step", arg, busfactory_core::attach::STEP_WITHIN, now)
+            .dispatch(None, "stop", arg, busfactory_core::attach::STOP_WITHIN, now)
             .map(|token| {
                 let _ = row(
                     app,
                     step,
                     who.as_deref(),
                     format!(
-                        "attached ({}): step {token} queued",
+                        "attached ({}): stop {token} queued",
                         who.as_deref().unwrap_or("")
                     ),
                 );
-                format!("step {token} queued; the session takes it with next_step")
+                format!("stop {token} queued; the session takes it with next_stop")
             }),
         "cancel" => ui.attach.cancel(now).inspect(|said| {
             let _ = row(app, step, who.as_deref(), said.clone());
@@ -1414,7 +1476,7 @@ pub fn keyboard<G: Graph>(
             }
             format!("{arg} revoked")
         }),
-        _ => Err("/attach: accept <code>, deny, step <text>, cancel, status, control <flag> <on|off>, popup <on|off>, list or revoke <client>".into()),
+        _ => Err("/attach: accept <code>, deny, stop <text>, cancel, status, control <flag> <on|off>, popup <on|off>, list or revoke <client>".into()),
     };
     for note in ui.attach.settle(now) {
         let _ = row(app, step, who.as_deref(), note);

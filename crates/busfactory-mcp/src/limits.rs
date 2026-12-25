@@ -8,13 +8,13 @@ pub const CALLS_PER_MINUTE: u32 = 60;
 /// The most bytes of arguments one call may carry.
 pub const MAX_ARGS_BYTES: usize = 256 * 1024;
 
-/// Writes per minute, per process (`workflow_create` and `workflow_update` share the bucket).
+/// Writes per minute, per process (`route_create` and `route_update` share the bucket).
 pub const WRITES_PER_MINUTE: u32 = 10;
 
 /// Run starts per minute, per process.
 pub const RUNS_PER_MINUTE: u32 = 5;
 
-/// The longest text a live-session tool sends (a prompt, a command line), like a written workflow.
+/// The longest text a live-session tool sends (a prompt, a command line), like a written route.
 pub const SESSION_TEXT_MAX: usize = 64 * 1024;
 
 /// Calls that change a live session (send, command, cancel, permission) per minute, per process.

@@ -30,7 +30,7 @@ struct Shape {
     cost: Option<f64>,
     tokens: Option<f64>,
     wall_ms: u64,
-    route: Option<Value>,
+    connection: Option<Value>,
     plan: Option<&'static str>,
     artifact: bool,
     gap: bool,
@@ -53,7 +53,7 @@ impl Shape {
             cost: Some(0.5),
             tokens: Some(1000.0),
             wall_ms: 3_000,
-            route: None,
+            connection: None,
             plan: None,
             artifact: false,
             gap: false,
@@ -75,7 +75,7 @@ struct Built {
 
 fn build(seed: u128, s: &Shape) -> Built {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(seed),
+        journey_id: Uuid::from_u128(seed),
         attempt_id: Uuid::from_u128(seed + 1),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -84,7 +84,7 @@ fn build(seed: u128, s: &Shape) -> Built {
     let mut n = 0u64;
     let mut evs: Vec<TraceEvent> = Vec::new();
     let mut add = |kind: EventKind,
-                   agent: Option<&str>,
+                   driver: Option<&str>,
                    tool: Option<&str>,
                    at_ms: u64,
                    data: Value,
@@ -100,9 +100,9 @@ fn build(seed: u128, s: &Shape) -> Built {
             at,
             "test/1",
         );
-        e.agent_id = agent.map(str::to_owned);
+        e.driver_id = driver.map(str::to_owned);
         e.native.tool_use_id = tool.map(str::to_owned);
-        e.native.session_id = agent.map(|a| format!("session-{a}"));
+        e.native.session_id = driver.map(|a| format!("session-{a}"));
         e.native.native_type = Some("assistant".into());
         e.data = data;
         f(&mut e);
@@ -118,15 +118,22 @@ fn build(seed: u128, s: &Shape) -> Built {
         &none,
     );
     add(
-        EventKind::AgentStarted,
+        EventKind::DriverStarted,
         Some("lead"),
         None,
         10,
         json!({ "role": "lead", "model": s.model, "cli_version": s.cli_version, "permission_mode": "default" }),
         &none,
     );
-    if let Some(r) = &s.route {
-        add(EventKind::RouteDecided, None, None, 20, r.clone(), &none);
+    if let Some(r) = &s.connection {
+        add(
+            EventKind::ConnectionDecided,
+            None,
+            None,
+            20,
+            r.clone(),
+            &none,
+        );
     }
     // The lead delegates to a child through toolu-kid; the child's prompt is the delegation payload.
     add(
@@ -142,13 +149,13 @@ fn build(seed: u128, s: &Shape) -> Built {
         },
     );
     add(
-        EventKind::AgentStarted,
+        EventKind::DriverStarted,
         Some("kid"),
         None,
         40,
         json!({ "subagent_type": "reader" }),
         &|e| {
-            e.parent_agent_id = Some("lead".into());
+            e.parent_driver_id = Some("lead".into());
             e.parent_tool_use_id = Some("toolu-kid".into());
         },
     );
@@ -230,7 +237,7 @@ fn build(seed: u128, s: &Shape) -> Built {
         Some("lead"),
         None,
         s.wall_ms - 2,
-        json!({ "scope": "agent", "metrics": metrics }),
+        json!({ "scope": "driver", "metrics": metrics }),
         &none,
     );
     add(
@@ -244,7 +251,7 @@ fn build(seed: u128, s: &Shape) -> Built {
 
     if let Some(provider) = s.extra_attempt {
         let second = AttemptRef {
-            workflow_run_id: Uuid::from_u128(seed),
+            journey_id: Uuid::from_u128(seed),
             attempt_id: Uuid::from_u128(seed + 2),
             parent_attempt_id: None,
             provider_extension: provider.into(),
@@ -332,7 +339,7 @@ fn result(
         suite_version: 1,
         case_id: "case-1".into(),
         variant: variant.into(),
-        workflow_run_ids: vec![],
+        journey_ids: vec![],
         context: RunContext {
             repository_revision: revision.into(),
             extension_version: "1.0.0".into(),
@@ -358,7 +365,7 @@ fn result(
 
 /// `r` as the result of the run built from `seed`.
 fn bound(mut r: EvaluationResult, seed: u128) -> EvaluationResult {
-    r.workflow_run_ids = vec![Uuid::from_u128(seed)];
+    r.journey_ids = vec![Uuid::from_u128(seed)];
     r
 }
 
@@ -379,7 +386,7 @@ fn env_row<'a>(
 #[test]
 fn one_comparison_answers_what_ran_why_routed_what_each_made_what_changed_and_who_passed_more() {
     let mut sa = Shape::base();
-    sa.route = Some(json!({ "chosen": "claude-code", "reason_code": "cheapest_capable" }));
+    sa.connection = Some(json!({ "chosen": "claude-code", "reason_code": "cheapest_capable" }));
     sa.artifact = true;
     sa.retain = true;
     let mut sb = Shape::base();
@@ -423,7 +430,7 @@ fn one_comparison_answers_what_ran_why_routed_what_each_made_what_changed_and_wh
     match (&c.a.routing, &c.b.routing) {
         (Known::Value(rows), Known::Gap(why)) => {
             assert_eq!(rows[0].fields["reason_code"], "cheapest_capable");
-            assert!(why.contains("no route_decided"), "{why}");
+            assert!(why.contains("no connection_decided"), "{why}");
         }
         other => panic!("{other:?}"),
     }
@@ -524,16 +531,16 @@ fn runs_of_different_cli_versions_or_models_are_flagged_not_comparable() {
 }
 
 #[test]
-fn a_different_workflow_version_is_flagged_by_its_plan_hash() {
+fn a_different_route_version_is_flagged_by_its_plan_hash() {
     let mut sa = Shape::base();
-    sa.plan = Some(r#"{"plan_hash":"sha256:one","steps":[]}"#);
+    sa.plan = Some(r#"{"plan_hash":"sha256:one","stops":[]}"#);
     let mut sb = Shape::base();
-    sb.plan = Some(r#"{"plan_hash":"sha256:two","steps":[]}"#);
+    sb.plan = Some(r#"{"plan_hash":"sha256:two","stops":[]}"#);
     let (a, b) = (build(10, &sa), build(20, &sb));
     let c = compare_runs(&input("a", &a), &input("b", &b));
-    assert_eq!(env_row(&c, "workflow_plan").verdict, EnvVerdict::Differs);
+    assert_eq!(env_row(&c, "route_plan").verdict, EnvVerdict::Differs);
     assert!(
-        matches!(&c.comparable, Comparable::No(w) if w.iter().any(|x| x.contains("workflow_plan"))),
+        matches!(&c.comparable, Comparable::No(w) if w.iter().any(|x| x.contains("route_plan"))),
         "{:?}",
         c.comparable
     );
@@ -547,7 +554,7 @@ fn runs_are_never_called_comparable_while_something_about_them_is_unknown() {
     match &c.comparable {
         Comparable::Unknown(fields) => {
             assert!(
-                fields.iter().any(|f| f.contains("workflow_plan")),
+                fields.iter().any(|f| f.contains("route_plan")),
                 "{fields:?}"
             );
             assert!(
@@ -569,7 +576,7 @@ fn runs_are_never_called_comparable_while_something_about_them_is_unknown() {
 
     // With the same plan and results from the same revision on both, they are comparable.
     let mut s = Shape::base();
-    s.plan = Some(r#"{"plan_hash":"sha256:same","steps":[]}"#);
+    s.plan = Some(r#"{"plan_hash":"sha256:same","stops":[]}"#);
     let (a, b) = (build(10, &s), build(20, &s));
     let (ra, rb) = (
         bound(result("a", 1, 0, 0, "abc"), 10),
@@ -651,7 +658,7 @@ fn tool_counts_split_by_outcome_and_name() {
 fn a_hostile_trace_cannot_put_an_escape_sequence_in_the_comparison() {
     let mut s = Shape::base();
     s.tools = vec![("Re\u{1b}[2Jad", "t1")];
-    s.route = Some(json!({ "chosen": "x\u{1b}]0;owned\u{7}y", "reason_code": "r\u{202e}l" }));
+    s.connection = Some(json!({ "chosen": "x\u{1b}]0;owned\u{7}y", "reason_code": "r\u{202e}l" }));
     s.plan = Some(r#"{"plan_hash":"sha256:x"}"#);
     let (a, b) = (build(10, &s), build(20, &Shape::base()));
     let t = render(&compare_runs(&input("a\u{1b}[31m", &a), &input("b", &b)));
@@ -699,13 +706,13 @@ fn every_pair_of_the_spike_recordings_compares_without_a_panic_and_serialises() 
 }
 
 #[test]
-fn the_inspector_of_an_agent_lists_ids_evidence_gaps_usage_and_artifacts() {
+fn the_inspector_of_a_driver_lists_ids_evidence_gaps_usage_and_artifacts() {
     let mut s = Shape::base();
     s.artifact = true;
     s.gap = true;
     let b = build(10, &s);
     let v = inspector(&b.rec, "lead").unwrap();
-    assert_eq!(v.kind, NodeKind::Agent);
+    assert_eq!(v.kind, NodeKind::Driver);
     assert_eq!(v.attempt_id, Uuid::from_u128(11));
     assert!(
         v.native_ids
@@ -839,7 +846,7 @@ fn reproducibility_separates_replay_from_rerun_and_lists_what_the_trace_does_not
     assert_eq!(need("model"), Known::Value("model-a".into()));
     for gap in [
         "repository_revision",
-        "workflow_plan",
+        "route_plan",
         "prompts",
         "environment",
     ] {
@@ -886,7 +893,7 @@ fn a_damaged_trace_says_so_in_the_replay_caveats() {
 /// Both runs with the same plan and a result each from the same revision: comparable.
 fn yes_pair() -> (Built, Built, EvaluationResult, EvaluationResult) {
     let mut s = Shape::base();
-    s.plan = Some(r#"{"plan_hash":"sha256:same","steps":[]}"#);
+    s.plan = Some(r#"{"plan_hash":"sha256:same","stops":[]}"#);
     (
         build(10, &s),
         build(20, &s),
@@ -921,7 +928,7 @@ fn a_result_of_another_run_or_of_another_version_is_never_taken_for_the_run() {
         Comparable::Yes,
         "the bound pair is the baseline"
     );
-    // A result whose workflow_run_ids name some other run.
+    // A result whose journey_ids name some other run.
     let foreign = bound(result("b", 1, 0, 0, "abc"), 999);
     let c = with((&a, &ra), (&b, &foreign));
     assert!(
@@ -930,7 +937,7 @@ fn a_result_of_another_run_or_of_another_version_is_never_taken_for_the_run() {
         c.comparable
     );
     assert!(
-        matches!(&c.b.quality, Known::Gap(why) if why.contains("workflow_run_ids")),
+        matches!(&c.b.quality, Known::Gap(why) if why.contains("journey_ids")),
         "{:?}",
         c.b.quality
     );
@@ -955,7 +962,7 @@ fn a_result_of_another_run_or_of_another_version_is_never_taken_for_the_run() {
     );
     // A result that names no run at all is not bound to this one either.
     let mut unbound = result("b", 1, 0, 0, "abc");
-    unbound.workflow_run_ids = vec![];
+    unbound.journey_ids = vec![];
     let c = with((&a, &ra), (&b, &unbound));
     assert!(
         !matches!(c.comparable, Comparable::Yes),

@@ -45,13 +45,13 @@ fn retained_history_with_handles_fits_in_4_mib() {
     const HANDLES: u64 = 8;
     let mut g = MiniGraph::new();
     let inputs: Vec<_> = (0..HANDLES)
-        .map(|i| g.input(&format!("model:run:{i}:blocks").into(), handle(i, 0)))
+        .map(|i| g.input(&format!("model:shift:{i}:blocks").into(), handle(i, 0)))
         .collect();
     // One derived per handle (a view over it), so each commit changes 8 inputs and 8 deriveds.
     for (i, n) in inputs.iter().enumerate() {
         let n = *n;
         g.derived(
-            &format!("view:run:{i}").into(),
+            &format!("view:shift:{i}").into(),
             Box::new(move |t| t.get(n).clone()),
         );
     }

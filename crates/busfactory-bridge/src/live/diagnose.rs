@@ -12,7 +12,7 @@ use crate::*;
 /// The most suggestions in one reply and the most evidence rows under each.
 const MAX_SUGGESTIONS: usize = 50;
 const MAX_EVIDENCE: usize = 20;
-const NOTE: &str = "These are read from the recording. Nothing is changed or run, and no saving is projected. To try one, make the change in a copy of your workflow, run it, and compare that run against this one as the baseline.";
+const NOTE: &str = "These are read from the recording. Nothing is changed or run, and no saving is projected. To try one, make the change in a copy of your route, run it, and compare that run against this one as the baseline.";
 
 impl Run {
     pub(super) fn diagnose(&self, run: &str) -> Reply {

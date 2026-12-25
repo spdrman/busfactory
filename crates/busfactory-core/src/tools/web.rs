@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use super::readonly::input;
-use crate::agent::PermissionMode;
+use crate::driver::PermissionMode;
 use crate::run::result::escape_markers;
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 
@@ -70,7 +70,7 @@ fn check(url: &str) -> Result<(), ToolError> {
 }
 
 /// The visible text of an HTML page: scripts, styles and comments dropped, tags removed, a few
-/// entities decoded, blank runs collapsed.
+/// entities decoded, blank shifts collapsed.
 fn html_text(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len() / 2);

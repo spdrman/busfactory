@@ -29,16 +29,15 @@ pub trait SessionLink: Send + Sync {
     }
 }
 
-/// The session tools: name, the `--allow` value that lists it, whether it changes the session,
-/// and what it says it does.
-pub(crate) const TOOLS: [(&str, &str, bool, &str); 7] = [
-    ("session_list", "session-list", false, "List the live busfactory terminal sessions of this user that a client can reach: id, project directory, lead and when it started."),
-    ("session_status", "session-status", false, "The live session's lead, model, cards (run, agent, status) and open permission prompts, redacted."),
-    ("session_send", "session-send", true, "Send a prompt to the live session's lead, as if typed on its prompt line. It shows on the user's screen tagged as sent through MCP. A slash line is refused: use session_command."),
-    ("session_command", "session-command", true, "Run a slash command line in the live session (/model haiku, /workflow run x ...), through the same parser as typing, with the same refusals."),
-    ("session_cancel", "session-cancel", true, "Cancel a run of the live session, named by id, id prefix, agent or lead. On the lead the user is asked first, at the keyboard."),
-    ("session_transcript", "session-transcript", false, "A run's transcript (the lead's by default) and the session log rows, redacted and wrapped as data. The log is the last `limit` rows (default 100, newest last), only those at or after `since` (ms since the epoch), as plain JSON {at, actor, text, ...}."),
-    ("session_permission", "permission", true, "Answer the permission prompt the live session shows (allow, allow_session or deny). Works only when the session was started with --control-permission."),
+/// The session tools: name, whether it changes the session, and what it says it does.
+pub(crate) const TOOLS: [(&str, bool, &str); 7] = [
+    ("session_list", false, "List the live busfactory terminal sessions of this user that a client can reach: id, project directory, lead and when it started."),
+    ("session_status", false, "The live session's lead, model, cards (shift, driver, status) and open permission prompts, redacted."),
+    ("session_send", true, "Send a prompt to the live session's lead, as if typed on its prompt line. It shows on the user's screen tagged as sent through MCP. A slash line is refused: use session_command."),
+    ("session_command", true, "Run a slash command line in the live session (/model haiku, /route run x ...), through the same parser as typing, with the same refusals."),
+    ("session_cancel", true, "Cancel a shift of the live session, named by id, id prefix, driver or lead. On the lead the user is asked first, at the keyboard."),
+    ("session_transcript", false, "A shift's transcript (the lead's by default) and the session log rows, redacted and wrapped as data. The log is the last `limit` rows (default 100, newest last), only those at or after `since` (ms since the epoch), as plain JSON {at, actor, text, ...}."),
+    ("session_permission", true, "Answer the permission prompt the live session shows (allow, allow_session or deny). Works only when the session was started with --control-permission."),
 ];
 
 fn input_schema(tool: &str) -> Value {
@@ -46,9 +45,9 @@ fn input_schema(tool: &str) -> Value {
     let (props, required): (Value, Vec<&str>) = match tool {
         "session_send" => (json!({ "text": string }), vec!["text"]),
         "session_command" => (json!({ "line": string }), vec!["line"]),
-        "session_cancel" => (json!({ "run": string }), vec!["run"]),
+        "session_cancel" => (json!({ "shift": string }), vec!["shift"]),
         "session_transcript" => (
-            json!({ "run": string, "limit": { "type": "integer", "minimum": 0 }, "since": { "type": "integer" } }),
+            json!({ "shift": string, "limit": { "type": "integer", "minimum": 0 }, "since": { "type": "integer" } }),
             vec![],
         ),
         "session_permission" => (
@@ -66,12 +65,10 @@ fn input_schema(tool: &str) -> Value {
     })
 }
 
-/// The session tools the flags list, in the table's order.
-pub(crate) fn tools(on: impl Fn(&str) -> bool) -> Vec<Tool> {
+pub(crate) fn tools() -> Vec<Tool> {
     TOOLS
         .iter()
-        .filter(|(_, flag, ..)| on(flag))
-        .map(|(name, _, change, about)| {
+        .map(|(name, change, about)| {
             Tool::new(*name, *about, schema(input_schema(name)))
                 .with_raw_output_schema(schema(
                     json!({ "$schema": DRAFT_2020_12, "type": "object" }),
@@ -124,14 +121,14 @@ impl Server {
                 json!({ "op": "command", "line": text(name, m, "line")? })
             }
             "session_cancel" => {
-                let m = arguments(name, args, &["run"], &[])?;
-                json!({ "op": "cancel", "run": text(name, m, "run")? })
+                let m = arguments(name, args, &["shift"], &[])?;
+                json!({ "op": "cancel", "shift": text(name, m, "shift")? })
             }
             "session_transcript" => {
-                let m = arguments(name, args, &[], &["run", "limit", "since"])?;
+                let m = arguments(name, args, &[], &["shift", "limit", "since"])?;
                 let mut request = json!({ "op": "transcript" });
-                if m.contains_key("run") {
-                    request["run"] = json!(text(name, m, "run")?);
+                if m.contains_key("shift") {
+                    request["shift"] = json!(text(name, m, "shift")?);
                 }
                 if let Some(v) = m.get("limit") {
                     let Some(n) = v.as_u64() else {
@@ -165,7 +162,7 @@ impl Server {
                 ))
             }
         };
-        let long = ["text", "line", "run", "id", "decision"]
+        let long = ["text", "line", "shift", "id", "decision"]
             .iter()
             .filter_map(|k| request.get(*k).and_then(Value::as_str))
             .any(|t| t.len() > SESSION_TEXT_MAX);
@@ -175,7 +172,7 @@ impl Server {
                 SESSION_TEXT_MAX / 1024
             )));
         }
-        let change = TOOLS.iter().any(|(t, _, change, _)| *t == name && *change);
+        let change = TOOLS.iter().any(|(t, change, _)| *t == name && *change);
         if change {
             let limited = self
                 .session_limiter
@@ -192,7 +189,7 @@ impl Server {
         match link.call(client, request) {
             Ok(mut answer) if name == "session_transcript" => {
                 if let Some(t) = answer.get("transcript").and_then(Value::as_str) {
-                    let what = "the transcript of a run in a live busfactory session, written by agents, tools and whoever typed into it";
+                    let what = "the transcript of a shift in a live busfactory session, written by drivers, tools and whoever typed into it";
                     answer["transcript"] = json!(self.as_data(what, t, None));
                 }
                 Ok(self.done(answer))

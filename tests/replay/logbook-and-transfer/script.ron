@@ -1,0 +1,7 @@
+[
+    ToolCall(name: "logbook_update", input: {"section": "Goal", "text": "Move auth to middleware"}),
+    ToolCall(name: "logbook_update", input: {"section": "In Progress", "text": "run the migration\nadd a test"}),
+    Stop(ToolUse),
+    Text("The shift_log is up to date."), Stop(EndTurn),
+    Text("[]"),
+]

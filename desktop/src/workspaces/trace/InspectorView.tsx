@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { GraphNodeDto } from "../../../../crates/busfactory-bridge/bindings/GraphNodeDto";
-import { loadAgentTools, loadEdge } from "../../../../crates/busfactory-bridge/ts/bridge";
+import { loadDriverTools, loadEdge } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { duration } from "../../data/format";
 import { useLatest } from "../../data/useLatest";
 import { statusOf } from "../run/graph/model";
@@ -10,18 +10,18 @@ import { Metrics, Transcript } from "./Telemetry";
 /** The edge into a node with the event ids behind it, or why there is none to show. */
 function EdgeDetails({ node }: { node: GraphNodeDto }) {
   const { run, invoke, graph } = useTrace();
-  const id = run && invoke && node.level !== null ? JSON.stringify([run, node.attempt_id, node.agent_id]) : null;
-  // Asked again only when the edge itself changed, not on every tool call of the agent.
+  const id = run && invoke && node.level !== null ? JSON.stringify([run, node.attempt_id, node.driver_id]) : null;
+  // Asked again only when the edge itself changed, not on every tool call of the driver.
   const stamp = JSON.stringify([node.level, node.parent, node.sources]);
-  const now = useLatest(id, stamp, () => loadEdge(invoke!, run!, node.attempt_id, node.agent_id));
-  if (node.level === null) return <p className="muted">This agent has no delegation edge.</p>;
+  const now = useLatest(id, stamp, () => loadEdge(invoke!, run!, node.attempt_id, node.driver_id));
+  if (node.level === null) return <p className="muted">This driver has no delegation edge.</p>;
   return (
     <section aria-label="Delegation edge">
       <h3>Delegation edge</h3>
       {node.parent === null && <p>{graph?.parent_unavailable}</p>}
       <dl>
         <dt>from</dt><dd>{node.parent ?? "unavailable"}</dd>
-        <dt>to</dt><dd>{node.agent_id}</dd>
+        <dt>to</dt><dd>{node.driver_id}</dd>
         <dt>evidence level</dt><dd>{node.level}{node.cross_checked ? ", cross-checked by more than one channel" : ""}</dd>
         <dt>via tool use</dt><dd>{node.via_tool_use_id ?? "unavailable"}</dd>
         <dt>attempt</dt><dd>{node.attempt_id}</dd>
@@ -43,13 +43,13 @@ function EdgeDetails({ node }: { node: GraphNodeDto }) {
   );
 }
 
-/** One page of the agent's tool calls at a time. */
+/** One page of the driver's tool calls at a time. */
 function Tools({ node }: { node: GraphNodeDto }) {
   const { run, invoke } = useTrace();
   const [offset, setOffset] = useState(0);
-  const id = run && invoke && node.tools > 0 ? JSON.stringify([run, node.attempt_id, node.agent_id]) : null;
+  const id = run && invoke && node.tools > 0 ? JSON.stringify([run, node.attempt_id, node.driver_id]) : null;
   const stamp = JSON.stringify([node.tools, node.tools_open, node.tools_failed, offset]);
-  const found = useLatest(id, stamp, () => loadAgentTools(invoke!, run!, node.attempt_id, node.agent_id, offset));
+  const found = useLatest(id, stamp, () => loadDriverTools(invoke!, run!, node.attempt_id, node.driver_id, offset));
   const page = found && "value" in found ? found.value : { tools: [], total: 0 };
   if (node.tools === 0) return <p className="muted">No tool calls recorded.</p>;
   return (
@@ -78,21 +78,21 @@ export function InspectorView() {
   return (
     <div className="panel" data-testid="inspector">
       {selection?.event && <Transcript key={selection.event} eventId={selection.event} />}
-      {!node && !selection?.event && <><h3>Details</h3><p className="muted">Pick an agent, an edge label or a timeline row.</p></>}
-      {node && selection?.kind === "agent" && (
+      {!node && !selection?.event && <><h3>Details</h3><p className="muted">Pick a driver, an edge label or a timeline row.</p></>}
+      {node && selection?.kind === "driver" && (
         <>
-          <h3>Agent {node.role ?? ""}</h3>
+          <h3>Driver {node.role ?? ""}</h3>
           <dl>
-            <dt>id</dt><dd>{node.agent_id}</dd>
+            <dt>id</dt><dd>{node.driver_id}</dd>
             <dt>provider</dt><dd>{node.provider ?? "unknown"}</dd>
             <dt>status</dt><dd>{statusOf(node)}</dd>
             <dt>duration</dt><dd>{duration(node.started_at, node.ended_at)}</dd>
             <dt>failed tool calls</dt><dd>{node.tools_failed}</dd>
             <dt>attempt</dt><dd>{node.attempt_id}</dd>
-            <dt>workflow run</dt><dd>{graph?.workflow_run_id ?? "unknown"}</dd>
+            <dt>journey</dt><dd>{graph?.journey_id ?? "unknown"}</dd>
             <dt>delegated by tool use</dt><dd>{node.via_tool_use_id ?? (node.level === null ? "none" : "unavailable")}</dd>
           </dl>
-          <Metrics title="Agent metrics" attempt={node.attempt_id} agent={node.agent_id} />
+          <Metrics title="Driver metrics" attempt={node.attempt_id} driver={node.driver_id} />
           <EdgeDetails node={node} />
           <Tools key={selection.key} node={node} />
         </>
@@ -101,14 +101,14 @@ export function InspectorView() {
       <h3>Run</h3>
       {graph && (
         <dl>
-          <dt>agents</dt><dd>{graph.agents}</dd>
+          <dt>drivers</dt><dd>{graph.drivers}</dd>
           <dt>tools</dt><dd>{graph.tools}</dd>
           <dt>events</dt><dd>{graph.events}</dd>
           <dt>reported gaps</dt><dd>{graph.gaps}</dd>
           <dt>attempt</dt><dd>{graph.attempts[0]?.status ?? "no end recorded"}</dd>
         </dl>
       )}
-      {graph?.attempts.map((a) => <Metrics key={a.attempt_id} title="Attempt metrics" attempt={a.attempt_id} agent={null} />)}
+      {graph?.attempts.map((a) => <Metrics key={a.attempt_id} title="Attempt metrics" attempt={a.attempt_id} driver={null} />)}
     </div>
   );
 }

@@ -15,8 +15,8 @@ use busfactory_core::persist::retention::{parse_age, prune, worktrees};
 use busfactory_core::persist::session::{load, read_snapshot, SessionMeta, MSGS};
 use busfactory_core::replay::replay_hash;
 use busfactory_core::state::value::{get, value_to_json};
-use busfactory_core::state::{HANDOFF_LATEST, LEDGER};
-use busfactory_core::{App, BusfactoryError, Redactor, RunId, SessionId};
+use busfactory_core::state::{LOGBOOK, TRANSFER_LATEST};
+use busfactory_core::{App, BusfactoryError, Redactor, SessionId, ShiftId};
 use busfactory_graph::mini::MiniGraph;
 use serde_json::{json, Value as Json};
 
@@ -24,7 +24,7 @@ use crate::cli::{Global, RunArgs, SessionCmd};
 use crate::startup::now_ms;
 
 /// `session resume <id> --run <run> "<message>"` as the arguments of a headless run that
-/// continues that run in that session (01 section 5.4).
+/// continues that shift in that session (01 section 5.4).
 pub fn resume_args(
     g: &Global,
     id: &str,
@@ -37,9 +37,9 @@ pub fn resume_args(
     if !dir.join("session.json").is_file() {
         return Err(BusfactoryError::Usage(format!("no session {id}")));
     }
-    let run_id: RunId = run
+    let shift: ShiftId = run
         .parse()
-        .map_err(|_| BusfactoryError::Usage(format!("run {run}: not a run id")))?;
+        .map_err(|_| BusfactoryError::Usage(format!("run {run}: not a shift id")))?;
     if !dir
         .join("runs")
         .join(run)
@@ -56,7 +56,7 @@ pub fn resume_args(
     Ok(RunArgs {
         prompt: Some(message),
         session_dir: Some(dir),
-        resume: Some(run_id),
+        resume: Some(shift),
         ..RunArgs::default()
     })
 }
@@ -92,7 +92,7 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
                     let col = |k: &str| r[k].as_str().unwrap_or("-").to_owned();
                     writeln!(
                         out,
-                        "{}  {}  {:>3} runs  {:<10}  ${:.4}  {}",
+                        "{}  {}  {:>3} shifts  {:<10}  ${:.4}  {}",
                         col("id"),
                         col("started_at"),
                         r["runs"],
@@ -111,13 +111,13 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
             // `session` is session.json as it is on disk, which has `started`, `lead` and `cwd`.
             shown["session"] =
                 serde_json::to_value(SessionMeta::read(&dir)?).map_err(std::io::Error::other)?;
-            // The latest handoff and the ledger are what the graph held at the last snapshot.
+            // The latest transfer and the logbook are what the graph held at the last snapshot.
             let snap = read_snapshot(&dir).ok();
             let input = |k: &str| snap.as_ref().and_then(|s| s.inputs.get(k));
-            shown["handoff"] = input(HANDOFF_LATEST)
+            shown["transfer"] = input(TRANSFER_LATEST)
                 .and_then(|h| get(h, "path"))
                 .map_or(Json::Null, value_to_json);
-            shown["ledger"] = input(LEDGER).map_or(Json::Null, value_to_json);
+            shown["logbook"] = input(LOGBOOK).map_or(Json::Null, value_to_json);
             redactor.redact_json(&mut shown);
             if g.json {
                 writeln!(out, "{shown}")?;
@@ -171,7 +171,7 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
                     busfactory_core::persist::fs::create_private_dir(&dir.join("export"))?;
                     busfactory_core::persist::fs::write_atomic(
                         &file,
-                        markdown(&run.id, &run.agent, &lines),
+                        markdown(&run.id, &run.driver, &lines),
                     )?;
                     writeln!(out, "{}", file.display())?;
                 } else {
@@ -223,7 +223,7 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
                 )?;
             }
             if run.is_some() || message.is_some() {
-                eprintln!("busfactory: session resume: continuing a run needs the interactive loop: not yet");
+                eprintln!("busfactory: session resume: continuing a shift needs the interactive loop: not yet");
                 return Ok(2);
             }
         }
@@ -238,20 +238,15 @@ pub(crate) fn index(paths: &Paths, rebuild: bool) -> Result<Index, BusfactoryErr
     let path = paths.data.join("index.sqlite");
     let fresh = !path.is_file();
     let mut idx = Index::open(&path)?;
-    let dirs = fs::read_dir(&sessions).map_or(0, |d| {
-        d.flatten()
-            .filter(|e| e.path().join("session.json").is_file())
-            .count()
-    });
-    if (rebuild || fresh || idx.list()?.len() != dirs) && sessions.is_dir() {
+    if (rebuild || fresh || !idx.matches(&sessions)?) && sessions.is_dir() {
         idx.rebuild(&sessions)?;
     }
     Ok(idx)
 }
 
 /// One run's transcript as Markdown.
-fn markdown(run: &str, agent: &str, lines: &[Json]) -> String {
-    let mut md = format!("# Run {run} ({agent})\n");
+fn markdown(run: &str, driver: &str, lines: &[Json]) -> String {
+    let mut md = format!("# Run {run} ({driver})\n");
     for l in lines {
         let when = l["t"].as_str().unwrap_or("");
         match l["type"].as_str().unwrap_or("") {
@@ -315,7 +310,71 @@ fn markdown(run: &str, agent: &str, lines: &[Json]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use busfactory_core::persist::index::Index;
+    use busfactory_core::persist::session::SessionMeta;
+    use busfactory_core::state::SCHEMA;
+    use busfactory_core::SessionId;
     use serde_json::json;
+
+    #[test]
+    fn a_session_the_index_refuses_does_not_make_every_call_rebuild_it() {
+        let home = busfactory_testkit::xdg_temp();
+        let sessions = home.paths.state.join("sessions");
+        let mut fresh = None;
+        for (name, version) in [("fresh", SCHEMA), ("older", SCHEMA - 1)] {
+            let dir = sessions.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let mut meta = SessionMeta::new(
+                SessionId::new(),
+                "2026-12-01T00:00:00.000Z".into(),
+                Some("original".into()),
+                "/p".into(),
+                "lead",
+            );
+            meta.schema_version = version;
+            meta.write(&dir).unwrap();
+            if name == "fresh" {
+                fresh = Some(meta);
+            }
+        }
+        let mut fresh = fresh.unwrap();
+        drop(super::index(&home.paths, false).unwrap());
+
+        fresh.topic = Some("changed in the index only".into());
+        Index::open(&home.paths.data.join("index.sqlite"))
+            .unwrap()
+            .upsert(&fresh, &[])
+            .unwrap();
+
+        let rows = super::index(&home.paths, false).unwrap().list().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["topic"], "changed in the index only");
+    }
+
+    #[test]
+    fn a_damaged_index_file_is_rebuilt_and_the_session_list_still_answers() {
+        let home = busfactory_testkit::xdg_temp();
+        let dir = home.paths.state.join("sessions/fresh");
+        fs::create_dir_all(&dir).unwrap();
+        SessionMeta::new(
+            SessionId::new(),
+            "2026-12-01T00:00:00.000Z".into(),
+            Some("original".into()),
+            "/p".into(),
+            "lead",
+        )
+        .write(&dir)
+        .unwrap();
+        fs::create_dir_all(&home.paths.data).unwrap();
+        fs::write(home.paths.data.join("index.sqlite"), "garbage ".repeat(500)).unwrap();
+        for rebuild in [false, true] {
+            let rows = super::index(&home.paths, rebuild).unwrap().list().unwrap();
+            assert_eq!(rows.len(), 1, "rebuild {rebuild}");
+            assert_eq!(rows[0]["topic"], "original");
+        }
+    }
 
     #[test]
     fn an_export_says_which_lines_a_client_sent() {

@@ -18,21 +18,21 @@ ratatui is immediate-mode: every frame redraws the whole buffer and diffs agains
 
 Provider chunks arrive at up to a few hundred per second per run. The pipeline:
 
-1. The provider task pushes `StreamChunk`s into a per-run `mpsc` (capacity 1024).
-2. The run task drains that channel into a coalescer: text deltas are concatenated, tool-input fragments appended, usage merged. Every 16 ms (or when 4 KiB accumulated, or on a non-text chunk) it emits one `Msg::Stream { run, chunks }`.
+1. The provider task pushes `StreamChunk`s into a per-shift `mpsc` (capacity 1024).
+2. The shift task drains that channel into a coalescer: text deltas are concatenated, tool-input fragments appended, usage merged. Every 16 ms (or when 4 KiB accumulated, or on a non-text chunk) it emits one `Msg::Stream { run, chunks }`.
 3. `reduce` writes `model:run:<id>:tail` (append) and `model:run:<id>:usage`. When the tail passes 64 KiB, the oldest 32 KiB are sealed into an immutable `Block` in the store and the handle version bumps.
 4. The transcript derived (03 section 8) re-wraps only the tail string and blocks missing a cache entry for the current width. Wrapped-line cache per block is `Arc<[Line]>` keyed by `(block_id, width)`; cache entries for other widths are dropped on resize after a 2 s grace.
 5. The card and status bar derive from `usage` and `status`, not from the tail, so they do not recompute per token.
 
-Measured budget: a `Msg::Stream` commit with recompute, on a run with 100k transcript lines open in the transcript view, under 2 ms p99 (`benches/commit_stream.rs`). Eight runs streaming at once, dashboard open: under 30 % of one core.
+Measured budget: a `Msg::Stream` commit with recompute, on a shift with 100k transcript lines open in the transcript view, under 2 ms p99 (`benches/commit_stream.rs`). Eight runs streaming at once, dashboard open: under 30 % of one core.
 
 ## 3. Bounded channels and back-pressure
 
 | Channel | Capacity | On full |
 |---|---|---|
 | `mpsc<Msg>` into the loop | 4096 | producers `await` (async) or `blocking_send` (threads); the tick timer drops and increments `eng:ticks_dropped` |
-| per-run `mpsc<StreamChunk>` | 1024 | provider task awaits; the HTTP body stops being read, which is TCP back-pressure to the provider |
-| per-run `mpsc<RunMail>` | 64 | sender awaits |
+| per-shift `mpsc<StreamChunk>` | 1024 | provider task awaits; the HTTP body stops being read, which is TCP back-pressure to the provider |
+| per-shift `mpsc<ShiftMail>` | 64 | sender awaits |
 | hook stdout/stderr capture | 1 MiB each, then truncated with a marker | |
 | tool output | `tools.bash_max_output_bytes` (256 KiB), tail kept, head marker | |
 
@@ -51,13 +51,13 @@ A session running for 12 hours with 300 runs must stay under 500 MiB resident. T
 
 | Component | Cap | Mechanism |
 |---|---|---|
-| Live conversations | one per running or waiting run; finished runs drop their `Conversation` after `RunFinished` (the transcript is on disk) | run task ends, `Conversation` dropped |
-| Store blocks | the open transcript's blocks plus the last 64 KiB tail of every running run; finished runs keep only a `summary_head` of 2 KiB | `store.evict_finished(run)` on `RunFinished`; reopening a finished transcript streams it back from `transcript.jsonl` |
+| Live conversations | one per running or waiting run; finished shifts drop their `Conversation` after `ShiftFinished` (the transcript is on disk) | run task ends, `Conversation` dropped |
+| Store blocks | the open transcript's blocks plus the last 64 KiB tail of every running shift; finished shifts keep only a `summary_head` of 2 KiB | `store.evict_finished(shift)` on `ShiftFinished`; reopening a finished transcript streams it back from `transcript.jsonl` |
 | Session log ring | 2,000 rows | ring buffer |
 | Commit history | 4096 commits | ring |
 | Wrapped-line caches | current width only, open transcript only | dropped on close and on width change |
 | Snapshot | handles only; target under 2 MiB on disk for a day | 03 section 9 |
-| tokio tasks | one per run plus one per hook process; `max_concurrent_runs` (8) and `max_runs_per_session` (500) bound them | orchestrator |
+| tokio tasks | one per shift plus one per hook process; `max_concurrent_shifts` (8) and `max_shifts_per_session` (500) bound them | orchestrator |
 | Model/tokenizer caches | under 20 MiB | lazy, per provider |
 
 `busfactory doctor --session <id>` prints the live numbers; `eng:mem` is sampled every 10 s into the graph so the status bar can show `mem 212M` when `-v`.
@@ -69,8 +69,8 @@ A session running for 12 hours with 300 runs must stay under 500 MiB resident. T
 ## 7. Provider-side costs
 
 - Prompt caching: the system prompt, project rules and preloaded skills are stable per run and get the cache breakpoint on providers that support it; a fork's first request is byte-identical to the parent's prefix on purpose.
-- The advisor packet (01 section 7.1) is capped by `advisor.packet_max_tokens` (400k); beyond that the oldest tool results are elided first, then oldest messages.
-- The router is capped at `router.max_per_turn` (10) questions and uses `max_output_tokens = 16`.
+- The instructor packet (01 section 7.1) is capped by `instructor.packet_max_tokens` (400k); beyond that the oldest tool results are elided first, then oldest messages.
+- The navigator is capped at `navigator.max_per_turn` (10) questions and uses `max_output_tokens = 16`.
 - Token counting uses the provider endpoint when there is one, else a per-family heuristic with a 10 % safety margin on `auto_compact_at`.
 
 ## 8. Startup

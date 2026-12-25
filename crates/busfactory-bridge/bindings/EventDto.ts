@@ -21,7 +21,7 @@ kind: string,
 /**
  * The trace's `Origin` wire name, for example `cli_stream`.
  */
-origin: string, visibility: Visibility, attempt_id: string, agent_id: string | null, parent_agent_id: string | null, parent_tool_use_id: string | null, tool_use_id: string | null, 
+origin: string, visibility: Visibility, attempt_id: string, driver_id: string | null, parent_driver_id: string | null, parent_tool_use_id: string | null, tool_use_id: string | null, 
 /**
  * The event this one confirms, when it is a second channel reporting the same fact.
  */

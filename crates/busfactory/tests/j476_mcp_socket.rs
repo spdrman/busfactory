@@ -44,8 +44,8 @@ fn session(handle: &tokio::runtime::Handle, run: &Path, policy: Keyboard) -> End
             if let Remote::Call { client, ask, reply } = event {
                 let mut p = policy.lock().unwrap();
                 let answer = match ask {
-                    Ask::Capabilities { token, base, tools, devq } => {
-                        p.report(&base, &tools, devq);
+                    Ask::Capabilities { token, base, tools, depot } => {
+                        p.report(&base, &tools, depot);
                         Ok(p.view(&client, token.as_deref() == Some(TOKEN)))
                     }
                     Ask::Capability { token, capability, on } if token == TOKEN => p.change(&client, &capability, on),
@@ -157,7 +157,7 @@ fn j476_a_no_flag_server_does_not_take_the_controller_slot() {
     // The real controller still gets the one slot.
     let dir = runtime_dir(Some(run.path().as_os_str()), run.path(), run.path());
     let second = busfactory_control::Link::new(dir, None);
-    let got = second.call("controller", json!({"op": "capabilities", "client_token": TOKEN, "base": [], "tools": [], "devq": false}));
+    let got = second.call("controller", json!({"op": "capabilities", "client_token": TOKEN, "base": [], "tools": [], "depot": false}));
     assert!(
         got.is_ok(),
         "a second client could not take control: {got:?}"
@@ -180,13 +180,13 @@ fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tool
             && listed.iter().any(|n| n == "capability_deny"),
         "{listed:?}"
     );
-    assert!(!listed.iter().any(|n| n == "workflow_run"));
+    assert!(!listed.iter().any(|n| n == "route_run"));
     let r = c
         .call("capability_allow", json!({"capability": "run"}))
         .unwrap();
     assert_ne!(r["isError"], true, "{r}");
     assert!(
-        names(&mut c).iter().any(|n| n == "workflow_run"),
+        names(&mut c).iter().any(|n| n == "route_run"),
         "listed without reconnecting"
     );
     // The session's own state moved, not only the cache.
@@ -206,7 +206,7 @@ fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tool
         .keyboard(true, "write", None)
         .unwrap();
     assert!(
-        listed_soon(&mut c, "workflow_create", true),
+        listed_soon(&mut c, "route_create", true),
         "the keyboard's allow reaches the client"
     );
     policy
@@ -215,7 +215,7 @@ fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tool
         .keyboard(false, "write", None)
         .unwrap();
     assert!(
-        listed_soon(&mut c, "workflow_create", false),
+        listed_soon(&mut c, "route_create", false),
         "the keyboard's deny reaches the client"
     );
 }

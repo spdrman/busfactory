@@ -14,13 +14,13 @@ const count = (run: ReturnType<Page["getByRole"]>, what: string) => run.getByTes
 test("an open run picks up what is appended, and keeps the selection", async ({ page, host }) => {
   const run = await watchLive(page);
   await expect(count(run, "events")).toHaveText("8");
-  await run.getByRole("button", { name: /^Agent / }).first().click();
+  await run.getByRole("button", { name: /^Driver / }).first().click();
   host.stage = 1;
   await expect(count(run, "events")).toHaveText("18");
   host.stage = 2;
   await expect(count(run, "events")).toHaveText("29");
-  await expect(run.getByRole("button", { name: /^Agent / })).toHaveCount(3);
-  await expect(run.locator(".agent[data-selected='true']")).toHaveCount(1);
+  await expect(run.getByRole("button", { name: /^Driver / })).toHaveCount(3);
+  await expect(run.locator(".driver[data-selected='true']")).toHaveCount(1);
 });
 
 test("a host that drops out is reported, and the report goes when it comes back", async ({ page, host }) => {
@@ -39,7 +39,7 @@ test("the same for a run that has ended, where nothing new will arrive", async (
   await page.getByRole("combobox", { name: "Recorded runs" }).selectOption("run-delegation");
   await page.getByRole("navigation", { name: "Workspaces" }).getByRole("button", { name: "Run" }).click();
   const run = page.getByRole("region", { name: "Run", exact: true });
-  await expect(run.getByRole("button", { name: /^Agent / }).first()).toBeVisible();
+  await expect(run.getByRole("button", { name: /^Driver / }).first()).toBeVisible();
   host.fail = "the host is not answering";
   await expect(run.getByRole("alert")).toContainText("the host is not answering");
   host.fail = null;

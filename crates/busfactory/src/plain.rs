@@ -98,11 +98,11 @@ impl<'a> Plain<'a> {
                 let why = reason.as_deref().unwrap_or("denied");
                 self.notice(&format!("permission denied: {why}"));
             }
-            Msg::RunFailed { error, .. } => {
+            Msg::ShiftFailed { error, .. } => {
                 self.notice(&format!("run failed: {}", error.message));
             }
             Msg::IoError { context, error } => self.notice(&format!("{context}: {error}")),
-            Msg::RunFinished { result, .. } => {
+            Msg::ShiftFinished { result, .. } => {
                 // A run that streamed nothing (a failure, a budget stop) still gets its summary.
                 if !self.streamed && !result.summary.is_empty() {
                     self.stdout(&result.summary, out_color)?;

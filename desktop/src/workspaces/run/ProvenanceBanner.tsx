@@ -26,7 +26,7 @@ export function ProvenanceBanner({ from }: { from: RunSource }) {
           <option value="">{runs.length ? "pick a recorded run" : "no recorded runs"}</option>
           {runs.map((r) => (
             <option key={r.id} value={r.id}>
-              {r.id} ({r.state}, {r.agents} agents)
+              {r.id} ({r.state}, {r.drivers} drivers)
             </option>
           ))}
         </select>

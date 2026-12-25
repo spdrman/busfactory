@@ -249,7 +249,7 @@
         "typed": {
           "type": "array",
           "maxItems": 8,
-          "description": "Flags whose value the host fills from the plan. A manifest names the flag and the kind of value, never a value, a template or an argument string. Which flags can be typed, and as which kind, is the host's list per CLI (`--model` as model_id, `--agents` as agent_list for claude, `--output-last-message` as workdir_path for codex), and such a flag is never also a static argv token.",
+          "description": "Flags whose value the host fills from the plan. A manifest names the flag and the kind of value, never a value, a template or an argument string. Which flags can be typed, and as which kind, is the host's list per CLI (`--model` as model_id, `--agents` as driver_list for claude, `--output-last-message` as workdir_path for codex), and such a flag is never also a static argv token.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -266,7 +266,7 @@
                 "type": "string",
                 "enum": [
                   "model_id",
-                  "agent_list",
+                  "driver_list",
                   "workdir_path"
                 ]
               }

@@ -1,5 +1,5 @@
 //! Recall (01 section 8.3, 07 section 2.3): a full-text index over memory files, learnings,
-//! ledgers and handoffs. `MemoryIndex` is a trait so an embedding backend can sit next to the
+//! logbooks and transfers. `MemoryIndex` is a trait so an embedding backend can sit next to the
 //! FTS5 one `persist::index::Index` provides (10 section 3).
 
 use std::collections::{HashMap, HashSet};
@@ -12,7 +12,7 @@ use rusqlite::params;
 use serde::Serialize;
 
 use super::Layout;
-use crate::agent::MemoryScope;
+use crate::driver::MemoryScope;
 use crate::persist::fs::content_hash;
 use crate::persist::index::{io_err, Index};
 
@@ -24,7 +24,7 @@ const MAX_INDEXED: usize = 1 << 20;
 pub struct Source {
     pub path: PathBuf,
     pub scope: MemoryScope,
-    /// `memory`, `learnings`, `ledger` or `handoff`.
+    /// `memory`, `learnings`, `logbook` or `transfer`.
     pub kind: &'static str,
 }
 
@@ -67,8 +67,8 @@ fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every file the index covers for `layout`'s scopes: `agent-memory/**/*.md` (with
-/// `LEARNINGS.md`), and for the project scope the ledgers and the handoffs.
+/// Every file the index covers for `layout`'s scopes: `driver-memory/**/*.md` (with
+/// `LEARNINGS.md`), and for the project scope the logbooks and the transfers.
 pub fn sources(layout: &Layout) -> Vec<Source> {
     let mut out = Vec::new();
     let mut add = |dir: PathBuf, ext, scope, kind: Option<&'static str>| {
@@ -86,20 +86,20 @@ pub fn sources(layout: &Layout) -> Vec<Source> {
     };
     for scope in &layout.scopes {
         match scope {
-            MemoryScope::User => add(layout.data.join("agent-memory"), "md", *scope, None),
+            MemoryScope::User => add(layout.data.join("driver-memory"), "md", *scope, None),
             MemoryScope::Project => {
                 add(
-                    layout.project.join(".busfactory/agent-memory"),
+                    layout.project.join(".busfactory/driver-memory"),
                     "md",
                     *scope,
                     None,
                 );
-                add(layout.ledgers(), "md", *scope, Some("ledger"));
-                add(layout.handoffs(), "yaml", *scope, Some("handoff"));
+                add(layout.logbooks(), "md", *scope, Some("logbook"));
+                add(layout.transfers(), "yaml", *scope, Some("transfer"));
             }
             MemoryScope::Local => {
                 add(
-                    layout.project.join(".busfactory/agent-memory-local"),
+                    layout.project.join(".busfactory/driver-memory-local"),
                     "md",
                     *scope,
                     None,
@@ -297,23 +297,23 @@ mod tests {
         let mut f = fixture();
         let l = &f.layout;
         put(
-            l.data.join("agent-memory/lead/LEARNINGS.md"),
+            l.data.join("driver-memory/lead/LEARNINGS.md"),
             "- [fact, high] the cache key is the file hash\n",
         );
         put(
-            l.project.join(".busfactory/agent-memory/lead/MEMORY.md"),
+            l.project.join(".busfactory/driver-memory/lead/MEMORY.md"),
             "notes about databases\n",
         );
         put(
-            l.project.join(".busfactory/agent-memory-local/lead/me.md"),
+            l.project.join(".busfactory/driver-memory-local/lead/me.md"),
             "my private cache notes\n",
         );
         put(
-            l.ledger(),
+            l.logbook(),
             "# Continuity: auth\n\n## Goal\nspeed up the cache\n",
         );
         put(
-            l.handoff_dir().join("2026-11-08_09-15_x.yaml"),
+            l.transfer_dir().join("2026-11-08_09-15_x.yaml"),
             "goal: warm the cache\nnow: measure\n",
         );
         put(
@@ -358,7 +358,7 @@ mod tests {
     fn stemming_and_awkward_queries() {
         let mut f = fixture();
         put(
-            f.layout.data.join("agent-memory/lead/a.md"),
+            f.layout.data.join("driver-memory/lead/a.md"),
             "the tests were running slowly\n",
         );
         f.index.sync(&f.layout).unwrap();
@@ -381,8 +381,8 @@ mod tests {
     #[test]
     fn a_sync_reads_only_what_changed() {
         let mut f = fixture();
-        let a = put(f.layout.data.join("agent-memory/lead/a.md"), "alpha one\n");
-        let b = put(f.layout.data.join("agent-memory/lead/b.md"), "beta two\n");
+        let a = put(f.layout.data.join("driver-memory/lead/a.md"), "alpha one\n");
+        let b = put(f.layout.data.join("driver-memory/lead/b.md"), "beta two\n");
         f.index.sync(&f.layout).unwrap();
         assert_eq!(
             f.index.sync(&f.layout).unwrap(),
@@ -425,11 +425,11 @@ mod tests {
     fn another_project_and_unconfigured_scopes_stay_out() {
         let mut f = fixture();
         put(
-            f.layout.project.join(".busfactory/agent-memory/lead/m.md"),
+            f.layout.project.join(".busfactory/driver-memory/lead/m.md"),
             "shared word\n",
         );
         put(
-            f.layout.data.join("agent-memory/lead/u.md"),
+            f.layout.data.join("driver-memory/lead/u.md"),
             "shared word\n",
         );
         f.index.sync(&f.layout).unwrap();
@@ -447,7 +447,7 @@ mod tests {
 
         // `/work/proj` is not a prefix of `/work/proj2/...`.
         put(
-            other.join(".busfactory/agent-memory/lead/o.md"),
+            other.join(".busfactory/driver-memory/lead/o.md"),
             "shared word\n",
         );
         f.index.sync(&l2).unwrap();
@@ -460,7 +460,7 @@ mod tests {
     fn the_index_is_a_cache_that_a_rebuild_restores() {
         let mut f = fixture();
         put(
-            f.layout.data.join("agent-memory/lead/a.md"),
+            f.layout.data.join("driver-memory/lead/a.md"),
             "remember the milk\n",
         );
         f.index.sync(&f.layout).unwrap();

@@ -25,12 +25,12 @@ use crate::screens::{self, Entry, Placed};
 use crate::theme::{Interact, Theme};
 use crate::transcript::{self, Cells, Geom};
 use crate::view::{
-    CARDS, DELEGATE_ROW, DIRTY, FORK_LAYER, HEADER, LEAD_BOX, LOG_LINES, MENU_VIEW, RAIL,
+    ASSIGN_ROW, CARDS, DIRTY, HEADER, JUNCTION_LAYER, LEAD_BOX, LOG_LINES, MENU_VIEW, RAIL,
     RETURN_BOX, RUN_TIPS, STATUS_BAR,
 };
 use crate::views::{
-    ACCOUNTS_VIEW, AGENTS, COST, MODELS, PALETTE, PERMISSION, PROVIDERS, RUN_STATUS, TRANSCRIPT,
-    WORKFLOWS_VIEW,
+    ACCOUNTS_VIEW, COST, DRIVERS, MODELS, PALETTE, PERMISSION, PROVIDERS, ROUTES_VIEW, RUN_STATUS,
+    TRANSCRIPT,
 };
 pub use crate::widgets::Prompt;
 use crate::widgets::{self, panel, put};
@@ -42,8 +42,8 @@ pub struct Views<'a> {
     header: &'a Value,
     rail: &'a Value,
     pub(crate) lead: &'a Value,
-    pub(crate) delegate: &'a Value,
-    pub(crate) fork: &'a Value,
+    pub(crate) assign: &'a Value,
+    pub(crate) junction: &'a Value,
     pub(crate) cards: &'a Value,
     pub(crate) ret: &'a Value,
     log: &'a Value,
@@ -52,14 +52,14 @@ pub struct Views<'a> {
     menu: &'a Value,
     permission: &'a Value,
     palette: &'a Value,
-    agents: &'a Value,
+    drivers: &'a Value,
     accounts: &'a Value,
     models: &'a Value,
     providers: &'a Value,
     transcript: &'a Value,
     run_status: &'a Value,
     cost: &'a Value,
-    workflows: &'a Value,
+    routes: &'a Value,
 }
 
 impl<'a> Views<'a> {
@@ -69,8 +69,8 @@ impl<'a> Views<'a> {
             header: at(HEADER),
             rail: at(RAIL),
             lead: at(LEAD_BOX),
-            delegate: at(DELEGATE_ROW),
-            fork: at(FORK_LAYER),
+            assign: at(ASSIGN_ROW),
+            junction: at(JUNCTION_LAYER),
             cards: at(CARDS),
             ret: at(RETURN_BOX),
             log: at(LOG_LINES),
@@ -79,22 +79,22 @@ impl<'a> Views<'a> {
             menu: at(MENU_VIEW),
             permission: at(PERMISSION),
             palette: at(PALETTE),
-            agents: at(AGENTS),
+            drivers: at(DRIVERS),
             accounts: at(ACCOUNTS_VIEW),
             models: at(MODELS),
             providers: at(PROVIDERS),
             transcript: at(TRANSCRIPT),
             run_status: at(RUN_STATUS),
             cost: at(COST),
-            workflows: at(WORKFLOWS_VIEW),
+            routes: at(ROUTES_VIEW),
         }
     }
 }
 
 pub fn pane_of(name: &str) -> Pane {
     match name {
-        "advisor" => Pane::Advisor,
-        "forks" => Pane::Forks,
+        "instructor" => Pane::Instructor,
+        "junctions" => Pane::Junctions,
         "cards" => Pane::Cards,
         "log" => Pane::Log,
         _ => Pane::Input,
@@ -210,13 +210,13 @@ pub struct Scene<'a> {
     /// The cells selected in the transcript, and whether they were just copied.
     pub selection: Option<Cells>,
     pub copied: bool,
-    /// What the last action on the agents or accounts screen said.
+    /// What the last action on the drivers or accounts screen said.
     pub note: &'a str,
     /// The client of `busfactory mcp` connected to this session, if any (#274).
     pub remote: Option<&'a str>,
-    /// A panel an attached agent put up, drawn over the log (#322).
+    /// A panel an attached driver put up, drawn over the log (#322).
     pub presented: Option<&'a busfactory_core::attach::Presented>,
-    /// A workflow drawn in the centre column instead of the lead and its cards (#518).
+    /// A route drawn in the centre column instead of the lead and its cards (#518).
     pub flow: Option<&'a crate::flowview::FlowView>,
     /// A diagram shown while `flow` is pinned: it takes the top half of the column (#539).
     pub over: Option<&'a crate::flowview::FlowView>,
@@ -226,7 +226,7 @@ pub struct Scene<'a> {
     pub toast: Option<&'a str>,
 }
 
-/// Dotted cells in `dim`, with a brighter `●` at step `at` of the path when there is one. Only
+/// Dotted cells in `dim`, with a brighter `●` at stop `at` of the path when there is one. Only
 /// blank cells are drawn on, so a connector never cuts through a box.
 fn dotted(
     buf: &mut Buffer,
@@ -260,9 +260,9 @@ pub(crate) struct Centre {
 }
 
 /// The checkpoint that is active now and where it was drawn on the rail, with the box it is
-/// about: the lead box, the failing worker's card or the return box. A dotted path with
+/// about: the lead box, the failing driver's card or the return box. A dotted path with
 /// travelling dots joins them.
-fn advisor_link(
+fn instructor_link(
     buf: &mut Buffer,
     rail: Rect,
     marks: &[Rect],
@@ -282,7 +282,7 @@ fn advisor_link(
         0 => Some(c.lead),
         1 => as_list(v.cards)
             .iter()
-            .position(|k| get(k, "border").and_then(as_str) == Some("advisor"))
+            .position(|k| get(k, "border").and_then(as_str) == Some("instructor"))
             .and_then(|n| c.cards.iter().find(|(k, _)| *k == n))
             .map(|(_, r)| *r),
         _ => Some(c.ret),
@@ -308,7 +308,7 @@ fn advisor_link(
         &path,
         Some(at),
         Style::new().fg(th.dim),
-        Style::new().fg(th.advisor),
+        Style::new().fg(th.instructor),
         th,
     );
 }
@@ -414,7 +414,7 @@ fn advice(buf: &mut Buffer, full: Rect, sc: &Scene) -> Rect {
         .collect();
     let area = centred(full, 60, lines.len().max(1) as u16 + 4);
     Clear.render(area, buf);
-    let inner = panel(buf, area, "last advice", th.advisor, th);
+    let inner = panel(buf, area, "last advice", th.instructor, th);
     if lines.is_empty() {
         put(
             buf,
@@ -432,7 +432,7 @@ fn advice(buf: &mut Buffer, full: Rect, sc: &Scene) -> Rect {
             0,
             i as u16,
             &format!("{} {l}", th.g("»")),
-            Style::new().fg(th.advisor),
+            Style::new().fg(th.instructor),
         );
     }
     put(
@@ -466,10 +466,10 @@ fn placeholder(buf: &mut Buffer, full: Rect, th: &Theme, name: &str) -> Rect {
 /// What a tooltip says about the element under `id`: the parts of it a card or row cuts off.
 fn tip_lines(id: HitId, v: &Views) -> Option<Vec<String>> {
     let word = |x: &Value, k: &str| get(x, k).and_then(as_str).unwrap_or("").to_owned();
-    let of_run = |run: &str| -> Vec<String> {
+    let of_shift = |run: &str| -> Vec<String> {
         let Some(t) = as_list(v.tips)
             .iter()
-            .find(|t| get(t, "run_id").and_then(as_str) == Some(run))
+            .find(|t| get(t, "shift_id").and_then(as_str) == Some(run))
         else {
             return Vec::new();
         };
@@ -484,14 +484,14 @@ fn tip_lines(id: HitId, v: &Views) -> Option<Vec<String>> {
             word(t, "account")
         ));
         out.push(format!("cost {}", word(t, "cost")));
-        out.push(format!("run {run}"));
+        out.push(format!("shift {run}"));
         out
     };
     match id {
         HitId::Card(i) => {
             let card = as_list(v.cards).get(i)?;
             let mut out = vec![word(card, "label")];
-            out.extend(of_run(&word(card, "run_id")));
+            out.extend(of_shift(&word(card, "shift_id")));
             Some(out)
         }
         HitId::LogRow(i) => {
@@ -500,11 +500,11 @@ fn tip_lines(id: HitId, v: &Views) -> Option<Vec<String>> {
                 format!("{}  {}", word(line, "time"), word(line, "actor")),
                 word(line, "text"),
             ];
-            out.extend(of_run(&word(line, "run")));
+            out.extend(of_shift(&word(line, "shift")));
             Some(out)
         }
-        HitId::Status(Segment::Ledger) => {
-            let l = get(v.status, "ledger")?;
+        HitId::Status(Segment::Logbook) => {
+            let l = get(v.status, "logbook")?;
             Some(vec![
                 format!("goal: {}", word(l, "goal")),
                 format!("now: {}", word(l, "now")),
@@ -567,7 +567,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
                 height: a.centre.height / 2,
                 ..a.centre
             };
-            crate::diagram::workflow(buf, top, over, th);
+            crate::diagram::route(buf, top, over, th);
             Rect {
                 y: a.centre.y + top.height,
                 height: a.centre.height - top.height,
@@ -580,21 +580,23 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
         // A pinned pane folded by F7, or in a column too narrow for the boxes: one line over the
         // usual diagram (#528).
         Some(flow) if flow.pinned && (flow.collapsed || a.centre.width < 60) => {
-            let line = Rect {
-                height: 1,
-                ..pane
+            let line = Rect { height: 1, ..pane };
+            let stops = |s: &str| {
+                flow.stops
+                    .iter()
+                    .filter(|x| x.status.as_deref() == Some(s))
+                    .count()
             };
-            let steps = |s: &str| flow.steps.iter().filter(|x| x.status.as_deref() == Some(s)).count();
-            let mut about = format!(" {} {} steps", th.g("·"), flow.steps.len());
+            let mut about = format!(" {} {} stops", th.g("·"), flow.stops.len());
             if let Some(state) = &flow.state {
                 about.push_str(&format!(" {} {state}", th.g("·")));
             }
             for s in ["running", "done", "failed", "held"] {
-                if steps(s) > 0 {
-                    about.push_str(&format!(" {} {} {s}", th.g("·"), steps(s)));
+                if stops(s) > 0 {
+                    about.push_str(&format!(" {} {} {s}", th.g("·"), stops(s)));
                 }
             }
-            about.push_str(&format!(" {} F7 opens, /workflow unpin", th.g("·")));
+            about.push_str(&format!(" {} F7 opens, /route unpin", th.g("·")));
             let x = widgets::put(
                 buf,
                 line,
@@ -612,7 +614,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
             crate::diagram::centre(buf, rest, v, th, (a.compact, c.cards_x, c.tick))
         }
         Some(flow) => {
-            crate::diagram::workflow(buf, pane, flow, th);
+            crate::diagram::route(buf, pane, flow, th);
             Centre {
                 cards: Vec::new(),
                 lead: Rect::default(),
@@ -621,7 +623,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
         }
         None => crate::diagram::centre(buf, a.centre, v, th, (a.compact, c.cards_x, c.tick)),
     };
-    advisor_link(buf, a.rail, &marks, &cen, v, th, c.tick);
+    instructor_link(buf, a.rail, &marks, &cen, v, th, c.tick);
     let lead_label = get(v.lead, "model_label").and_then(as_str).unwrap_or("");
     let filter = (c.filter.as_str(), sc.filter_edit, c.follow);
     let log = widgets::session_log(buf, a.log, v.log, th, c.scroll_log, filter, lead_label);
@@ -656,13 +658,18 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
     }
     hits.add(a.centre, HitId::Pane(Pane::Cards), HitKind::Pane, z::PANE);
     hits.add(a.log, HitId::Pane(Pane::Log), HitKind::Pane, z::PANE);
-    hits.add(a.rail, HitId::Pane(Pane::Advisor), HitKind::Pane, z::PANE);
+    hits.add(
+        a.rail,
+        HitId::Pane(Pane::Instructor),
+        HitKind::Pane,
+        z::PANE,
+    );
     if strip {
         hits.add(a.rail, HitId::RailStrip, HitKind::Item, z::ITEM);
     }
     let (marks, mark_z) = match (&open_marks, a.rail_open) {
         (Some(m), Some(r)) => {
-            hits.add(r, HitId::Pane(Pane::Advisor), HitKind::Pane, z::OVERLAY);
+            hits.add(r, HitId::Pane(Pane::Instructor), HitKind::Pane, z::OVERLAY);
             (m, z::OVERLAY + 1)
         }
         _ => (&marks, z::ITEM + 1),
@@ -748,7 +755,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
                 }
             }
             Pane::Log => ring(buf, a.log, th.focused()),
-            Pane::Advisor if !strip || a.rail_open.is_some() => {
+            Pane::Instructor if !strip || a.rail_open.is_some() => {
                 ring(buf, a.rail_open.unwrap_or(a.rail), th.focused());
             }
             _ => {}
@@ -833,7 +840,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
                 screens::permission(buf, full, v.permission, th, &sc.pointer, sc.entry, cwd)
             }
             "palette" => screens::palette(buf, full, v.palette, th, &sc.pointer),
-            "agents" => screens::agents(buf, full, v.agents, th, &sc.pointer, sc.entry, sc.note),
+            "drivers" => screens::drivers(buf, full, v.drivers, th, &sc.pointer, sc.entry, sc.note),
             "accounts" => {
                 screens::accounts(buf, full, v.accounts, th, &sc.pointer, sc.entry, sc.note)
             }
@@ -866,17 +873,17 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
                 th,
                 &sc.pointer,
                 "cancel",
-                "Cancel the lead run?",
+                "Cancel the lead shift?",
                 ("cancel_yes", "Cancel the lead"),
             ),
             t if t.starts_with("status:") => {
                 screens::run_status(buf, full, v.run_status, th, &sc.pointer)
             }
             "cost" => screens::cost(buf, full, v.cost, th, &sc.pointer),
-            "workflows" => screens::workflows(buf, full, v.workflows, th, &sc.pointer),
-            "workflow_show" => screens::workflow_show(buf, full, v.workflows, th, &sc.pointer),
-            "runs" => screens::recorded(buf, full, v.workflows, th, &sc.pointer),
-            "devq" | "telemetry" => Placed {
+            "routes" => screens::routes(buf, full, v.routes, th, &sc.pointer),
+            "route_show" => screens::route_show(buf, full, v.routes, th, &sc.pointer),
+            "runs" => screens::recorded(buf, full, v.routes, th, &sc.pointer),
+            "depot" | "telemetry" => Placed {
                 area: full,
                 hits: Vec::new(),
             },
@@ -969,7 +976,7 @@ fn ring_top(buf: &mut Buffer, r: Rect, style: Style) {
     }
 }
 
-/// Decides when to draw. Call `note_commit` after every step and `draw` when ready.
+/// Decides when to draw. Call `note_commit` after every stop and `draw` when ready.
 pub struct Ui {
     pub theme: Theme,
     pub keys: Keymap,
@@ -989,26 +996,29 @@ pub struct Ui {
     pub remote: Option<String>,
     /// Every client on the control socket now, in the order they came (#479).
     pub connected: Vec<String>,
-    /// The agent session attached to this one, and what it may do (#322).
+    /// The driver session attached to this one, and what it may do (#322).
     pub attach: busfactory_core::attach::Attachments,
-    /// The workflow tool that runs workflows without a lead, and the token that ends them (#531).
-    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunWorkflow>, tokio_util::sync::CancellationToken)>,
+    /// The route tool that runs routes without a lead, and the token that ends them (#531).
+    pub leadless: Option<(
+        std::sync::Arc<busfactory_core::tools::RunRoute>,
+        tokio_util::sync::CancellationToken,
+    )>,
     /// How many prompts clients have sent through `session_send`, and those still waiting on a
     /// busy lead, for `session_status` (#494).
     pub sends: u64,
     pub queued: Vec<serde_json::Value>,
-    /// The panel an attached agent put up, until Esc.
+    /// The panel an attached driver put up, until Esc.
     pub presented: Option<busfactory_core::attach::Presented>,
-    /// The workflow in the centre column (#518).
+    /// The route in the centre column (#518).
     pub flow: Option<crate::flowview::FlowView>,
     /// A diagram shown (not pinned) while `flow` is pinned: it draws above the pane and Esc
     /// closes it, so a show never replaces a pin (#539).
     pub over: Option<crate::flowview::FlowView>,
-    /// A workflow the keyboard started: its diagram opens when its run does.
-    pub awaited_run: Option<(String, tokio::time::Instant)>,
+    /// A route the keyboard started: its diagram opens when its run does.
+    pub awaited_journey: Option<(String, tokio::time::Instant)>,
     /// The diagram of a client's first panel, which waits for the keyboard.
     pub pending_flow: Option<(String, serde_json::Value)>,
-    /// `<state>/workflow-runs`, where a run's journal is read.
+    /// `<state>/route-runs`, where a journey's journal is read.
     pub journals: Option<std::path::PathBuf>,
     /// The session's project directory: only its runs are followed.
     pub project: Option<std::path::PathBuf>,
@@ -1019,8 +1029,8 @@ pub struct Ui {
     pub popup_note: String,
     /// What MCP clients may do, as this session holds it (#476). `busfactory mcp` caches it.
     pub mcp: busfactory_core::mcp_caps::Policy,
-    pub devq_jobs: std::collections::BTreeMap<String, serde_json::Value>,
-    pub devq_registered: Vec<crate::devq_jobs::Entry>,
+    pub depot_passengers: std::collections::BTreeMap<String, serde_json::Value>,
+    pub depot_registered: Vec<crate::depot_passengers::Entry>,
     /// Where `/attach control save` and `/mcp save` write (#516).
     pub config_file: Option<std::path::PathBuf>,
     /// A client's change, shown for a few seconds. Set when it is made.
@@ -1034,8 +1044,8 @@ pub struct Ui {
     last: Option<State>,
     /// Frames drawn so far.
     pub draws: u64,
-    /// The devq screen's state (#421).
-    pub devq: crate::devq::Devq,
+    /// The depot screen's state (#421).
+    pub depot: crate::depot::Depot,
     pub telemetry: crate::telemetry_screen::TelemetryScreen,
 }
 
@@ -1057,13 +1067,13 @@ struct State {
     over: Option<crate::flowview::FlowView>,
     popup: Option<(busfactory_core::attach::Waiting, String, String)>,
     toast: Option<String>,
-    devq: u64,
+    depot: u64,
     telemetry: u64,
 }
 
 impl Ui {
-    pub fn take_devq_registered(&mut self) -> Vec<crate::devq_jobs::Entry> {
-        std::mem::take(&mut self.devq_registered)
+    pub fn take_depot_registered(&mut self) -> Vec<crate::depot_passengers::Entry> {
+        std::mem::take(&mut self.depot_registered)
     }
 
     pub fn new(theme: Theme) -> Self {
@@ -1088,7 +1098,7 @@ impl Ui {
             presented: None,
             flow: None,
             over: None,
-            awaited_run: None,
+            awaited_journey: None,
             pending_flow: None,
             journals: None,
             project: None,
@@ -1096,8 +1106,8 @@ impl Ui {
             popup_typed: String::new(),
             popup_note: String::new(),
             mcp: busfactory_core::mcp_caps::Policy::default(),
-            devq_jobs: std::collections::BTreeMap::new(),
-            devq_registered: Vec::new(),
+            depot_passengers: std::collections::BTreeMap::new(),
+            depot_registered: Vec::new(),
             toast: None,
             animating: true,
             seen: 0,
@@ -1105,7 +1115,7 @@ impl Ui {
             size: None,
             last: None,
             draws: 0,
-            devq: crate::devq::Devq::default(),
+            depot: crate::depot::Depot::default(),
             telemetry: crate::telemetry_screen::TelemetryScreen::default(),
         }
     }
@@ -1174,11 +1184,11 @@ impl Ui {
                 .clone()
                 .map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
             toast: self.toast.as_ref().map(|(t, _)| t.clone()),
-            devq: chrome
+            depot: chrome
                 .modal
                 .as_deref()
-                .filter(|m| *m == "devq")
-                .map_or(0, |_| self.devq.rev()),
+                .filter(|m| *m == "depot")
+                .map_or(0, |_| self.depot.rev()),
             telemetry: chrome
                 .modal
                 .as_deref()
@@ -1225,16 +1235,16 @@ impl Ui {
                     glyphs::sweep(buf);
                 }
             }
-            if chrome.modal.as_deref() == Some("devq") {
+            if chrome.modal.as_deref() == Some("depot") {
                 let full = buf.area;
-                cuts = crate::devq::render(buf, full, &self.devq, &self.theme);
+                cuts = crate::depot::render(buf, full, &self.depot, &self.theme);
                 let pinned = self
-                    .devq
+                    .depot
                     .tip_pinned()
                     .then(|| cuts.iter().rposition(|c| c.focus))
                     .flatten();
                 let hovered = match scene.pointer.tip {
-                    Some(HitId::DevqCell(i)) => Some(i),
+                    Some(HitId::DepotCell(i)) => Some(i),
                     _ => None,
                 };
                 if let Some(cut) = pinned.or(hovered).and_then(|i| cuts.get(i)) {
@@ -1259,7 +1269,7 @@ impl Ui {
         for (i, cut) in cuts.iter().enumerate() {
             self.drawn
                 .hits
-                .add(cut.rect, HitId::DevqCell(i), HitKind::Text, z::MODAL + 1);
+                .add(cut.rect, HitId::DepotCell(i), HitKind::Text, z::MODAL + 1);
         }
         self.pending = false;
         self.size = Some(now);

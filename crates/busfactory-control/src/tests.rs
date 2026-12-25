@@ -393,23 +393,23 @@ fn past_the_rate_limit_a_change_is_answered_with_an_error() {
 }
 
 #[test]
-fn step_reports_are_not_session_changes_and_do_not_use_up_the_change_limit() {
+fn stop_reports_are_not_session_changes_and_do_not_use_up_the_change_limit() {
     let (_l, ep) = live("01JCSTEPS0000000000000000A");
     let (mut s, mut r) = hello(&ep);
     for i in 0..CHANGES_PER_MINUTE * 2 {
         let op = if i % 2 == 0 {
-            json!({"id": i, "op": "step_ack", "token": "st-1"})
+            json!({"id": i, "op": "stop_ack", "token": "st-1"})
         } else {
-            json!({"id": i, "op": "step_tool_call", "token": "st-1", "name": "Read"})
+            json!({"id": i, "op": "stop_tool_call", "token": "st-1", "name": "Read"})
         };
         let v = ask_line(&mut s, &mut r, op);
         assert_eq!(v["ok"], true, "report {i} was limited: {v}");
     }
-    // The step's own result is a change and still has its full allowance.
+    // The stop's own result is a change and still has its full allowance.
     let v = ask_line(
         &mut s,
         &mut r,
-        json!({"id": 99, "op": "step_result", "token": "st-1", "status": "done", "summary": "ok"}),
+        json!({"id": 99, "op": "stop_result", "token": "st-1", "status": "done", "summary": "ok"}),
     );
     assert_eq!(v["ok"], true, "{v}");
 }
@@ -433,7 +433,7 @@ fn the_link_round_trips_and_every_answer_is_redacted() {
     assert!(!why.contains(KEY), "{why}");
     for request in [
         json!({"op": "status"}),
-        json!({"op": "cancel", "run": "search"}),
+        json!({"op": "cancel", "shift": "search"}),
         json!({"op": "transcript"}),
         json!({"op": "permission", "prompt": "x", "decision": "deny"}),
     ] {
@@ -470,31 +470,96 @@ fn j495_the_transcript_request_carries_limit_and_since_to_the_ask() {
 }
 
 #[test]
+fn a_key_the_op_does_not_read_is_refused_and_never_reaches_the_session() {
+    let (l, _ep) = live("01JCLINK00000000000000000C");
+    let link = Link::new(l.dir.clone(), None);
+    let refused = link
+        .call("editor", json!({"op": "transcript", "run": "R1"}))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("unknown key") && refused.contains("run"),
+        "{refused}"
+    );
+    let refused = link
+        .call(
+            "editor",
+            json!({"op": "cancel", "shift": "R1", "run": "R1"}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("unknown key") && refused.contains("run"),
+        "{refused}"
+    );
+    let kept = link
+        .call(
+            "editor",
+            json!({"op": "transcript", "shift": "R1", "limit": 5, "since": 1}),
+        )
+        .unwrap();
+    assert!(
+        kept["ask"].as_str().unwrap().contains("limit: Some(5)"),
+        "{kept}"
+    );
+}
+
+#[test]
 fn j531_the_attached_run_requests_reach_the_session_as_their_own_asks() {
     let (l, _ep) = live("01JCLINK00000000000000000D");
     let link = Link::new(l.dir.clone(), None);
-    let ask = |req: Value| link.call("editor", req).unwrap()["ask"].as_str().unwrap().to_owned();
-    let run = ask(json!({"op": "attached_run", "name": "all-attached", "input": "go"}));
-    assert!(run.starts_with("AttachedRun") && run.contains("all-attached") && run.contains("go"), "{run}");
-    assert!(ask(json!({"op": "attached_run_status"})).contains("AttachedRunStatus { run: None }"));
-    assert!(ask(json!({"op": "attached_run_status", "run": "run-01A"})).contains("run-01A"));
-    assert!(ask(json!({"op": "attached_run_cancel", "run": "run-01A"})).starts_with("AttachedRunCancel"));
-    assert!(ask(json!({"op": "attached_run_resume", "run_id": "01JCRUN0000000000000000001"})).starts_with("AttachedRunResume"));
-    let resumed = ask(json!({"op": "attached_run_resume", "run_id": "j", "reconcile": [{"step": "find", "applied": true}]}));
+    let ask = |req: Value| {
+        link.call("editor", req).unwrap()["ask"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let run = ask(json!({"op": "attached_route_run", "name": "all-attached", "input": "go"}));
+    assert!(
+        run.starts_with("AttachedRouteRun") && run.contains("all-attached") && run.contains("go"),
+        "{run}"
+    );
+    assert!(ask(json!({"op": "attached_journey_status"}))
+        .contains("AttachedJourneyStatus { journey: None }"));
+    assert!(
+        ask(json!({"op": "attached_journey_status", "journey": "run-01A"})).contains("run-01A")
+    );
+    assert!(
+        ask(json!({"op": "attached_journey_cancel", "journey": "run-01A"}))
+            .starts_with("AttachedJourneyCancel")
+    );
+    assert!(ask(
+        json!({"op": "attached_journey_resume", "journey_id": "01JCRUN0000000000000000001"})
+    )
+    .starts_with("AttachedJourneyResume"));
+    let resumed = ask(
+        json!({"op": "attached_journey_resume", "journey_id": "j", "reconcile": [{"stop": "find", "applied": true}]}),
+    );
     assert!(resumed.contains("(\"find\", true)"), "{resumed}");
     // The fields are required where the ask needs them.
-    assert!(link.call("editor", json!({"op": "attached_run"})).is_err());
-    assert!(link.call("editor", json!({"op": "attached_run_cancel"})).is_err());
-    assert!(link.call("editor", json!({"op": "attached_run_resume"})).is_err());
+    assert!(link
+        .call("editor", json!({"op": "attached_route_run"}))
+        .is_err());
+    assert!(link
+        .call("editor", json!({"op": "attached_journey_cancel"}))
+        .is_err());
+    assert!(link
+        .call("editor", json!({"op": "attached_journey_resume"}))
+        .is_err());
 }
 
 #[test]
 fn j531_an_attached_run_request_does_not_take_the_controller_slot() {
     let (l, _ep) = live("01JCLINK00000000000000000E");
     let link = Link::new(l.dir.clone(), None);
-    link.call("editor", json!({"op": "attached_run", "name": "w"})).unwrap();
+    link.call("editor", json!({"op": "attached_route_run", "name": "w"}))
+        .unwrap();
     assert!(
-        !l.seen.lock().unwrap().iter().any(|s| s.starts_with("controls editor")),
+        !l.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.starts_with("controls editor")),
         "attach never takes the slot: {:?}",
         l.seen.lock().unwrap()
     );
@@ -1010,4 +1075,154 @@ fn issue_320_the_threshold_is_exactly_where_the_socket_stops_fitting() {
         assert_eq!(dir.as_os_str().len() == len, kept, "{}", dir.display());
         assert_eq!(dir.starts_with(&tmp), kept, "{}", dir.display());
     }
+}
+
+struct Recorder(Mutex<Vec<Value>>);
+
+impl SessionLink for Recorder {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!({ "sessions": [] }))
+    }
+
+    fn target(&self) -> Result<String, String> {
+        Ok("01JCABCDEF0123456789XYZABC".into())
+    }
+
+    fn call(&self, _: &str, request: Value) -> Result<Value, String> {
+        self.0.lock().unwrap().push(request);
+        Ok(json!({ "accepted": true }))
+    }
+}
+
+#[test]
+fn every_request_a_tool_sends_carries_only_keys_its_op_reads() {
+    let home = busfactory_testkit::xdg_temp();
+    let project = home.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut caps = busfactory_mcp::Caps::default();
+    for cap in busfactory_core::mcp_caps::ALL {
+        caps.allow(cap).unwrap();
+    }
+    let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+    let server = busfactory_mcp::Server::new(
+        caps,
+        project,
+        &home.paths,
+        Some(home.path().join("home")),
+        Redactor::new(),
+    )
+    .unwrap()
+    .with_session(recorder.clone());
+    let mut at = std::time::Instant::now();
+    for tool in server.tools() {
+        let properties = tool
+            .input_schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let required: Vec<String> = tool
+            .input_schema
+            .get("required")
+            .and_then(|r| r.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        for keys in [required.clone(), properties.keys().cloned().collect()] {
+            let args: serde_json::Map<String, Value> = keys
+                .iter()
+                .map(|k| {
+                    let value = match properties[k]["type"].as_str() {
+                        Some("array") => json!([]),
+                        Some("integer" | "number") => json!(1),
+                        Some("boolean") => json!(true),
+                        Some("object") => json!({}),
+                        _ if k == "journey_id" => json!("0194a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"),
+                        _ => json!("x"),
+                    };
+                    (k.clone(), value)
+                })
+                .collect();
+            at += Duration::from_secs(120);
+            let _ = server.call(None, &tool.name, Some(args), at);
+        }
+    }
+    let sent = recorder.0.lock().unwrap().clone();
+    let mut ops = std::collections::BTreeSet::new();
+    let mut wrong = Vec::new();
+    for request in &sent {
+        let op = request["op"].as_str().unwrap_or_default();
+        ops.insert(op.to_owned());
+        let Some(reads) = endpoint::op_keys(op) else {
+            wrong.push(format!("{op}: the endpoint has no such op"));
+            continue;
+        };
+        for key in request.as_object().unwrap().keys() {
+            if key != "op" && !reads.contains(&key.as_str()) {
+                wrong.push(format!(
+                    "{op}: a tool sends {key}, the endpoint reads {reads:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(ops.len() >= 10, "only these ops were sent: {ops:?}");
+    let never: Vec<String> = [
+        "status",
+        "send",
+        "command",
+        "cancel",
+        "transcript",
+        "permission",
+    ]
+    .into_iter()
+    .filter(|op| !ops.contains(*op))
+    .map(str::to_owned)
+    .collect();
+    assert!(never.is_empty(), "no tool sent {never:?}");
+    let table = [
+        "status",
+        "next_stop",
+        "transcript",
+        "send",
+        "command",
+        "cancel",
+        "permission",
+        "attach",
+        "resume",
+        "stop_result",
+        "stop_ack",
+        "stop_tool_call",
+        "attached_route_run",
+        "attached_journey_status",
+        "attached_journey_cancel",
+        "attached_journey_resume",
+        "capability",
+        "capabilities",
+        "tool",
+        "present",
+    ];
+    let unsent: Vec<String> = table
+        .into_iter()
+        .flat_map(|op| endpoint::op_keys(op).unwrap().iter().map(move |k| (op, *k)))
+        .filter(|(op, key)| !sent.iter().any(|r| r["op"] == *op && r.get(*key).is_some()))
+        .map(|(op, key)| format!("{op}.{key}"))
+        .collect();
+    let needs_an_accepted_attachment_or_an_earlier_answer = [
+        "attach.claim",
+        "resume.client_token",
+        "stop_result.token",
+        "stop_result.status",
+        "stop_result.summary",
+        "stop_result.input_tokens",
+        "stop_result.output_tokens",
+        "stop_result.model",
+        "capability.client_token",
+        "capability.capability",
+        "capability.on",
+        "present.claim",
+        "present.flow",
+    ];
+    assert_eq!(unsent, needs_an_accepted_attachment_or_an_earlier_answer);
 }

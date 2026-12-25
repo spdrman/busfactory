@@ -493,7 +493,7 @@ impl Drop for CredentialStore {
     }
 }
 
-/// What a run asks for before each request.
+/// What a shift asks for before each request.
 pub trait CredentialSource: Send + Sync {
     fn credential(&self) -> Result<Credential, CredentialError>;
 }

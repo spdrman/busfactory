@@ -31,9 +31,9 @@ pub struct AttemptView {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct AgentNode {
+pub struct DriverNode {
     pub attempt_id: Uuid,
-    pub agent_id: String,
+    pub driver_id: String,
     /// `lead`, or the subagent type.
     pub role: Option<String>,
     pub status: Option<String>,
@@ -68,7 +68,7 @@ pub enum ToolOutcome {
 pub struct ToolNode {
     pub attempt_id: Uuid,
     pub tool_use_id: String,
-    pub agent_id: Option<String>,
+    pub driver_id: Option<String>,
     pub name: Option<String>,
     pub outcome: ToolOutcome,
     pub evidence: Vec<Evidence>,
@@ -82,7 +82,7 @@ pub struct TimelineRow {
     pub kind: EventKind,
     pub visibility: Visibility,
     pub origin: Origin,
-    pub agent_id: Option<String>,
+    pub driver_id: Option<String>,
     pub corroborates: bool,
 }
 
@@ -97,7 +97,7 @@ pub struct GapRow {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Projection {
     pub attempts: Vec<AttemptView>,
-    pub agents: Vec<AgentNode>,
+    pub drivers: Vec<DriverNode>,
     pub edges: Vec<Edge>,
     pub tools: Vec<ToolNode>,
     pub timeline: Vec<TimelineRow>,
@@ -146,11 +146,11 @@ impl Projection {
                 );
             }
         }
-        for a in &self.agents {
+        for a in &self.drivers {
             let _ = writeln!(
                 s,
-                "agent {} role={} status={} evidence={}",
-                a.agent_id,
+                "driver {} role={} status={} evidence={}",
+                a.driver_id,
                 opt(&a.role),
                 opt(&a.status),
                 evidence_list(&a.evidence)
@@ -176,9 +176,9 @@ impl Projection {
             };
             let _ = writeln!(
                 s,
-                "tool {} agent={} name={} outcome={outcome} evidence={}",
+                "tool {} driver={} name={} outcome={outcome} evidence={}",
                 t.tool_use_id,
-                opt(&t.agent_id),
+                opt(&t.driver_id),
                 opt(&t.name),
                 evidence_list(&t.evidence)
             );
@@ -190,14 +190,14 @@ impl Projection {
         for r in &self.timeline {
             let _ = writeln!(
                 s,
-                "#{} {} {} {} {} {} agent={}{}",
+                "#{} {} {} {} {} {} driver={}{}",
                 r.position,
                 r.observed_at,
                 opt(&r.occurred_at),
                 wire(r.kind),
                 wire(r.visibility),
                 wire(r.origin),
-                opt(&r.agent_id),
+                opt(&r.driver_id),
                 if r.corroborates { " corroborates" } else { "" }
             );
         }
@@ -221,10 +221,10 @@ pub fn project(events: &[TraceEvent]) -> Projection {
     projector.finish()
 }
 
-/// Which nodes of the projection one event changed, as indexes into `agents` and `tools`.
+/// Which nodes of the projection one event changed, as indexes into `drivers` and `tools`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Touched {
-    pub agents: Vec<usize>,
+    pub drivers: Vec<usize>,
     pub tool: Option<usize>,
 }
 
@@ -233,16 +233,16 @@ pub struct Touched {
 /// only lineage code: `project` is this plus `finish`.
 #[derive(Clone, Default)]
 pub struct Projector {
-    /// Everything but `edges`, which `edge` derives per agent.
+    /// Everything but `edges`, which `edge` derives per driver.
     p: Projection,
     attempts: HashMap<Uuid, usize>,
-    agents: HashMap<(Uuid, String), usize>,
+    drivers: HashMap<(Uuid, String), usize>,
     tools: HashMap<(Uuid, String), usize>,
-    // (attempt, child) -> (parent tool use, parent agent), first one that names them.
+    // (attempt, child) -> (parent tool use, parent driver), first one that names them.
     parent_of: HashMap<(Uuid, String), (Option<String>, Option<String>)>,
-    // (attempt, tool use) -> (delegating agent, evidence)
+    // (attempt, tool use) -> (delegating driver, evidence)
     delegations: HashMap<(Uuid, String), (Option<String>, Vec<Evidence>)>,
-    // (attempt, child) -> its agent_started evidence
+    // (attempt, child) -> its driver_started evidence
     started: HashMap<(Uuid, String), Vec<Evidence>>,
     // (attempt, parent tool use) -> the children that name it
     children_via: HashMap<(Uuid, String), Vec<usize>>,
@@ -255,22 +255,22 @@ impl Projector {
         &self.p
     }
 
-    pub fn agent_index(&self, attempt: Uuid, agent: &str) -> Option<usize> {
-        self.agents.get(&(attempt, agent.to_owned())).copied()
+    pub fn driver_index(&self, attempt: Uuid, driver: &str) -> Option<usize> {
+        self.drivers.get(&(attempt, driver.to_owned())).copied()
     }
 
     pub fn tool_index(&self, attempt: Uuid, tool_use_id: &str) -> Option<usize> {
         self.tools.get(&(attempt, tool_use_id.to_owned())).copied()
     }
 
-    /// The delegation edge into agent `index`, as far as the events so far say. `None` for the
+    /// The delegation edge into driver `index`, as far as the events so far say. `None` for the
     /// lead. A parent nothing names gives an `Unavailable` edge.
     pub fn edge(&self, index: usize) -> Option<Edge> {
-        let a = self.p.agents.get(index)?;
+        let a = self.p.drivers.get(index)?;
         if a.role.as_deref() == Some("lead") {
             return None;
         }
-        let key = (a.attempt_id, a.agent_id.clone());
+        let key = (a.attempt_id, a.driver_id.clone());
         let (via, named_parent) = self.parent_of.get(&key).cloned().unwrap_or_default();
         let deleg = via
             .as_ref()
@@ -295,7 +295,7 @@ impl Projector {
         Some(Edge {
             attempt_id: a.attempt_id,
             parent,
-            child: a.agent_id.clone(),
+            child: a.driver_id.clone(),
             via_tool_use_id: via,
             level,
             cross_checked: origins.len() > 1,
@@ -305,7 +305,7 @@ impl Projector {
 
     /// The whole projection: the edges, and a gap for every child whose parent nothing names.
     pub fn finish(mut self) -> Projection {
-        let edges: Vec<Edge> = (0..self.p.agents.len())
+        let edges: Vec<Edge> = (0..self.p.drivers.len())
             .filter_map(|i| self.edge(i))
             .collect();
         for e in &edges {
@@ -327,7 +327,7 @@ impl Projector {
         let Self {
             p,
             attempts,
-            agents,
+            drivers,
             tools,
             parent_of,
             delegations,
@@ -349,7 +349,7 @@ impl Projector {
             kind: e.kind,
             visibility: e.visibility,
             origin: e.origin,
-            agent_id: e.agent_id.clone(),
+            driver_id: e.driver_id.clone(),
             corroborates: e.corroborates.is_some(),
         });
         let att = e.attempt_id;
@@ -383,31 +383,31 @@ impl Projector {
                 p.attempts[i].usage =
                     serde_json::from_value(e.data["metrics"].clone()).unwrap_or_default();
             }
-            EventKind::AgentStarted | EventKind::AgentStopped => {
-                let Some(id) = e.agent_id.clone() else {
+            EventKind::DriverStarted | EventKind::DriverStopped => {
+                let Some(id) = e.driver_id.clone() else {
                     return touched;
                 };
                 let key = (att, id.clone());
-                let i = *agents.entry(key.clone()).or_insert_with(|| {
-                    p.agents.push(AgentNode {
+                let i = *drivers.entry(key.clone()).or_insert_with(|| {
+                    p.drivers.push(DriverNode {
                         attempt_id: att,
-                        agent_id: id,
+                        driver_id: id,
                         role: None,
                         status: None,
                         evidence: Vec::new(),
                     });
-                    p.agents.len() - 1
+                    p.drivers.len() - 1
                 });
-                touched.agents.push(i);
-                let node = &mut p.agents[i];
+                touched.drivers.push(i);
+                let node = &mut p.drivers[i];
                 node.evidence.push(ev.clone());
-                if e.kind == EventKind::AgentStarted {
+                if e.kind == EventKind::DriverStarted {
                     if node.role.is_none() {
                         node.role =
                             text(&e.data, "role").or_else(|| text(&e.data, "subagent_type"));
                     }
                     started.entry(key.clone()).or_default().push(ev);
-                    if (e.parent_tool_use_id.is_some() || e.parent_agent_id.is_some())
+                    if (e.parent_tool_use_id.is_some() || e.parent_driver_id.is_some())
                         && !parent_of.contains_key(&key)
                     {
                         if let Some(tu) = &e.parent_tool_use_id {
@@ -415,7 +415,7 @@ impl Projector {
                         }
                         parent_of.insert(
                             key,
-                            (e.parent_tool_use_id.clone(), e.parent_agent_id.clone()),
+                            (e.parent_tool_use_id.clone(), e.parent_driver_id.clone()),
                         );
                     }
                 } else if let Some(status) = text(&e.data, "status") {
@@ -433,11 +433,11 @@ impl Projector {
                     return touched;
                 };
                 touched
-                    .agents
+                    .drivers
                     .extend(children_via.get(&(att, tu.clone())).into_iter().flatten());
                 let d = delegations.entry((att, tu)).or_insert((None, Vec::new()));
                 if d.0.is_none() {
-                    d.0.clone_from(&e.agent_id);
+                    d.0.clone_from(&e.driver_id);
                 }
                 d.1.push(ev);
             }
@@ -449,7 +449,7 @@ impl Projector {
                     p.tools.push(ToolNode {
                         attempt_id: att,
                         tool_use_id: tu,
-                        agent_id: None,
+                        driver_id: None,
                         name: None,
                         outcome: ToolOutcome::Unknown,
                         evidence: Vec::new(),
@@ -459,8 +459,8 @@ impl Projector {
                 touched.tool = Some(i);
                 let t = &mut p.tools[i];
                 t.evidence.push(ev);
-                if t.agent_id.is_none() {
-                    t.agent_id.clone_from(&e.agent_id);
+                if t.driver_id.is_none() {
+                    t.driver_id.clone_from(&e.driver_id);
                 }
                 if t.name.is_none() {
                     t.name = text(&e.data, "tool");

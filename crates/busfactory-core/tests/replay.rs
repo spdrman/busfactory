@@ -1,4 +1,4 @@
-//! The first replay fixture (10 section 5): `busfactory run --agent explore "map this repo"` on the
+//! The first replay fixture (10 section 5): `busfactory run --driver explore "map this repo"` on the
 //! fake, recorded with `--record`. Replaying `msgs.jsonl` through `reduce` on the mini engine
 //! must reproduce `snapshot.hash`.
 
@@ -37,14 +37,14 @@ fn the_recorded_stream_is_the_m1_shape() {
     assert_eq!(
         names,
         [
-            "RunStarted",
+            "ShiftStarted",
             "Stream",
             "UsageUpdate",
             "ToolCallRequested",
             "ToolCallFinished",
             "Stream",
             "UsageUpdate",
-            "RunFinished"
+            "ShiftFinished"
         ]
     );
 }

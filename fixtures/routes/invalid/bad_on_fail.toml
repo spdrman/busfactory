@@ -1,0 +1,8 @@
+[[stop]]
+driver = "explore"
+prompt = "Look: {{input}}"
+
+[[stop]]
+driver = "general"
+prompt = "Go on: {{prev.summary}}"
+on_fail = "retry:9"

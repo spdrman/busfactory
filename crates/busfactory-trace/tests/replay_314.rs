@@ -17,7 +17,7 @@ use uuid::Uuid;
 /// 10 ms, so a run of `n` events lasts about `n / 100` seconds.
 fn run(n: usize) -> Vec<TraceEvent> {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -28,8 +28,8 @@ fn run(n: usize) -> Vec<TraceEvent> {
         .map(|i| {
             let at = t0 + Duration::from_millis(10 * i as u64);
             let child = format!("child-{}", i / 50);
-            let (kind, agent) = match i % 50 {
-                0 => (EventKind::AgentStarted, child),
+            let (kind, driver) = match i % 50 {
+                0 => (EventKind::DriverStarted, child),
                 i if i % 2 == 1 => (EventKind::ToolStarted, child),
                 _ => (EventKind::ToolCompleted, child),
             };
@@ -43,9 +43,9 @@ fn run(n: usize) -> Vec<TraceEvent> {
                 "test/1",
             );
             e.position = i as u64 + 1;
-            e.agent_id = Some(agent);
-            e.parent_agent_id = Some("lead".into());
-            if kind != EventKind::AgentStarted {
+            e.driver_id = Some(driver);
+            e.parent_driver_id = Some("lead".into());
+            if kind != EventKind::DriverStarted {
                 e.native.tool_use_id = Some(format!("tool-{}", (i - 1) / 2));
                 // A command that would leave a mark if replaying ever ran it.
                 e.data = json!({ "tool": "Bash", "command": "touch ran-314" });
@@ -154,7 +154,7 @@ fn replaying_has_no_side_effect_and_nothing_to_have_one_with_314() {
 }
 
 #[test]
-fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
+fn provenance_comes_from_the_journey_manifest_and_a_hole_is_named_314() {
     let dir = tempfile::tempdir().unwrap();
     let value = |rows: &[(String, Known<String>)], name: &str| {
         rows.iter().find(|r| r.0 == name).unwrap().1.clone()
@@ -162,14 +162,14 @@ fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
     let none = provenance(dir.path());
     assert!(
         none.iter()
-            .all(|r| matches!(&r.1, Known::Gap(w) if w.contains("run-manifest.json"))),
+            .all(|r| matches!(&r.1, Known::Gap(w) if w.contains("journey-manifest.json"))),
         "{none:?}"
     );
 
     let manifest = json!({
-        "kind": "busfactory.run-manifest",
-        "manifest_version": 1,
-        "workflow": { "name": "review", "revision": { "value": "1.2.0" }, "plan_hash": "sha256:ab" },
+        "kind": "busfactory.journey-manifest",
+        "manifest_version": 2,
+        "route": { "name": "review", "revision": { "value": "1.2.0" }, "plan_hash": "sha256:ab" },
         "busfactory": { "version": { "value": "0.2.1" } },
         "host": { "os": { "value": "linux" }, "arch": { "value": "x86_64" } },
         "runtimes": [{
@@ -181,13 +181,17 @@ fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
         "environment": { "variable_names": ["HOME", "PATH"], "fingerprint": "sha256:cd" },
         "execution": { "rerun_of": { "value": "run-before" } }
     });
-    fs::write(dir.path().join("run-manifest.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.path().join("journey-manifest.json"),
+        manifest.to_string(),
+    )
+    .unwrap();
     let rows = provenance(dir.path());
     let text = |name: &str| match value(&rows, name) {
         Known::Value(v) => v,
         Known::Gap(why) => format!("gap: {why}"),
     };
-    assert_eq!(text("workflow_version"), "1.2.0");
+    assert_eq!(text("route_version"), "1.2.0");
     assert_eq!(text("busfactory_version"), "0.2.1");
     assert_eq!(text("host"), "linux x86_64");
     assert_eq!(text("extension_versions"), "claude 0.3.0");
@@ -202,9 +206,9 @@ fn provenance_comes_from_the_run_manifest_and_a_hole_is_named_314() {
         "rerun of run-before: a new run, and its outcome may differ"
     );
 
-    fs::write(dir.path().join("run-manifest.json"), "{not json").unwrap();
+    fs::write(dir.path().join("journey-manifest.json"), "{not json").unwrap();
     assert!(matches!(
-        value(&provenance(dir.path()), "workflow"),
+        value(&provenance(dir.path()), "route"),
         Known::Gap(w) if w.contains("not JSON")
     ));
 }

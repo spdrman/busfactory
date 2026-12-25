@@ -3,8 +3,8 @@
 //! nothing opens: the user's next key is never answering a client's menu.
 
 use busfactory_core::state::value::as_list;
-use busfactory_core::state::{ACCOUNTS, AGENTS_DEFS, WORKFLOWS};
-use busfactory_core::{App, Command, Msg, Screen, WorkflowFile};
+use busfactory_core::state::{ACCOUNTS, DRIVERS_DEFS, ROUTES};
+use busfactory_core::{App, Command, Msg, RouteFile, Screen};
 use busfactory_graph::{Graph, Value};
 use serde_json::{json, Value as Json};
 
@@ -46,30 +46,38 @@ fn rows<G: Graph>(app: &App<G>, key: &str, keep: &[&str]) -> Vec<Json> {
 /// What `line` answers when it is a screen command, read from the graph; `None` for any other
 /// line, which goes the way it always went. `Err` is the sentence for the client.
 pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result<Json, String>> {
-    let Sent::Msgs(msgs) = commands::send(line, &cx.env(&cx.workflows)) else {
+    let Sent::Msgs(msgs) = commands::send(line, &cx.env(&cx.routes)) else {
         return None;
     };
     let [Msg::Command(command)] = &msgs[..] else {
         return None;
     };
     let out = match command {
-        Command::WorkflowFile(WorkflowFile::List) => {
-            json!({"workflows": rows(app, WORKFLOWS, &["name", "scope", "description", "agents", "error", "runner", "bundle"])})
+        Command::RouteFile(RouteFile::List) => {
+            json!({"routes": rows(app, ROUTES, &["name", "scope", "description", "drivers", "error", "runner", "bundle"])})
         }
-        Command::WorkflowFile(WorkflowFile::Show(name)) => {
+        Command::RouteFile(RouteFile::Show(name)) => {
             let found = rows(
                 app,
-                WORKFLOWS,
-                &["name", "scope", "description", "agents", "error", "runner", "bundle"],
+                ROUTES,
+                &[
+                    "name",
+                    "scope",
+                    "description",
+                    "drivers",
+                    "error",
+                    "runner",
+                    "bundle",
+                ],
             )
             .into_iter()
             .find(|w| w["name"] == name.as_str());
             match found {
-                Some(w) => json!({"workflow": w, "text_from": "workflow_get"}),
-                None => return Some(Err(format!("no workflow named {name} (/workflow list)"))),
+                Some(w) => json!({"route": w, "text_from": "route_get"}),
+                None => return Some(Err(format!("no route named {name} (/route list)"))),
             }
         }
-        Command::OpenScreen(Screen::Agents) => {
+        Command::OpenScreen(Screen::Drivers) => {
             let keep = [
                 "name",
                 "description",
@@ -82,7 +90,7 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
                 "model",
                 "tools",
             ];
-            json!({"agents": rows(app, AGENTS_DEFS, &keep)})
+            json!({"drivers": rows(app, DRIVERS_DEFS, &keep)})
         }
         Command::OpenScreen(Screen::Accounts) => {
             json!({"accounts": rows(app, ACCOUNTS, &["name", "provider", "label", "default_model"])})
@@ -91,7 +99,12 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
             json!({"accounts": rows(app, ACCOUNTS, &["name", "provider", "default_model", "models"])})
         }
         Command::OpenTranscript(run) => {
-            return Some(crate::remote::transcript(app, Some(&run.to_string()), None, None))
+            return Some(crate::remote::transcript(
+                app,
+                Some(&run.to_string()),
+                None,
+                None,
+            ))
         }
         _ => return None,
     };

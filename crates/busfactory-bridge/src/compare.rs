@@ -158,7 +158,7 @@ pub(crate) fn compare(root: &Path, a: &str, b: &str) -> Result<ComparisonDto, Br
         both("worktree diff", &|s| known(&s.worktree_diff)),
     ];
     let mut topology = vec![
-        count("agents", c.a.agents, c.b.agents),
+        count("drivers", c.a.drivers, c.b.drivers),
         count("deepest delegation", c.a.depth, c.b.depth),
     ];
     for (i, level) in ["observed", "correlated", "inferred", "unavailable"]
@@ -206,7 +206,7 @@ pub(crate) fn compare(root: &Path, a: &str, b: &str) -> Result<ComparisonDto, Br
         })
         .collect();
 
-    // Route decisions (Jev, #288) side by side, in the order each run made them.
+    // Connection decisions (Jev, #288) side by side, in the order each run made them.
     let decisions = |s: &RunSide| match &s.routing {
         Known::Value(rows) => rows
             .iter()
@@ -220,7 +220,7 @@ pub(crate) fn compare(root: &Path, a: &str, b: &str) -> Result<ComparisonDto, Br
         Known::Gap(why) => vec![cell(why, true)],
     };
     let (da, db): (Vec<_>, Vec<_>) = (decisions(&c.a), decisions(&c.b));
-    let none = || cell("no decision at this step", true);
+    let none = || cell("no decision at this stop", true);
     let routing = (0..da.len().max(db.len()))
         .map(|i| {
             row(

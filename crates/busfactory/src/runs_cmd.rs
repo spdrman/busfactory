@@ -93,7 +93,7 @@ pub fn runs(cmd: &RunsCmd, g: &Global) -> Result<u8, BusfactoryError> {
             root: r,
             node,
             event,
-            agent_id,
+            driver_id,
             tool_use,
             kind,
             level,
@@ -102,7 +102,7 @@ pub fn runs(cmd: &RunsCmd, g: &Global) -> Result<u8, BusfactoryError> {
             let text = if let Some(id) = node {
                 let missing = || {
                     BusfactoryError::Usage(format!(
-                        "run {name} has no agent, tool use or attempt {}",
+                        "run {name} has no driver, tool use or attempt {}",
                         view::clean(id, 160)
                     ))
                 };
@@ -124,7 +124,7 @@ pub fn runs(cmd: &RunsCmd, g: &Global) -> Result<u8, BusfactoryError> {
                     ))
                 };
                 let filter = Filter {
-                    agent: agent_id.clone(),
+                    driver: driver_id.clone(),
                     tool: tool_use.clone(),
                     kind: kind
                         .as_ref()

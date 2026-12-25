@@ -42,7 +42,7 @@ fn session(rt: &Rt, run: &Path, id: &str, seen: Seen) -> Endpoint {
                 Remote::Controls { client } => format!("controls {client}"),
                 Remote::Call { client, ask, reply } => {
                     let said = format!("{ask:?}");
-                    let _ = reply.send(Ok(json!({"lead": {"agent": "lead"}, "ask": said})));
+                    let _ = reply.send(Ok(json!({"lead": {"driver": "lead"}, "ask": said})));
                     format!("call {client} {said}")
                 }
             };
@@ -137,7 +137,7 @@ fn busfactory_mcp_drives_a_live_session_through_its_socket() {
         let status = c.call("session_status", json!({})).expect("session_status");
         assert_ne!(status["isError"], true, "{p:?}: {status}");
         assert_eq!(
-            status["structuredContent"]["lead"]["agent"], "lead",
+            status["structuredContent"]["lead"]["driver"], "lead",
             "{status}"
         );
         let sent = c
@@ -169,6 +169,62 @@ fn busfactory_mcp_drives_a_live_session_through_its_socket() {
             1,
             "{seen:?}"
         );
+        drop(ep);
+    }
+}
+
+#[test]
+fn the_shift_a_client_names_reaches_the_session_as_it_was_written() {
+    for p in Protocol::BOTH {
+        let home = xdg_temp();
+        let run = short_run();
+        let rt = runtime();
+        let seen: Seen = Arc::default();
+        let ep = session(&rt, run.path(), "01JCE2E0000000000000000001", seen.clone());
+        let mut c = client(
+            home.path(),
+            run.path(),
+            p,
+            &[
+                "--allow",
+                "session-status",
+                "--allow",
+                "session-cancel",
+                "--allow",
+                "session-transcript",
+                "--confirm",
+                "never",
+            ],
+        );
+        let cancelled = c
+            .call(
+                "session_cancel",
+                json!({"shift": "01JCSHIFT0000000000000000A"}),
+            )
+            .expect("session_cancel");
+        assert_ne!(cancelled["isError"], true, "{p:?}: {cancelled}");
+        let read = c
+            .call(
+                "session_transcript",
+                json!({"shift": "01JCSHIFT0000000000000000B", "limit": 3}),
+            )
+            .expect("session_transcript");
+        assert_ne!(read["isError"], true, "{p:?}: {read}");
+        assert!(
+            wait_for(&seen, "Cancel { shift: \"01JCSHIFT0000000000000000A\" }"),
+            "{:?}",
+            seen.lock().unwrap()
+        );
+        assert!(
+            wait_for(
+                &seen,
+                "Transcript { shift: Some(\"01JCSHIFT0000000000000000B\")"
+            ),
+            "{:?}",
+            seen.lock().unwrap()
+        );
+        let (done, _) = c.finish();
+        assert!(done.status.success(), "{p:?}: {}", done.stderr);
         drop(ep);
     }
 }

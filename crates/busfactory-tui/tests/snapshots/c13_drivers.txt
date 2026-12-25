@@ -1,0 +1,46 @@
+┌ drivers ───────────────────────────────────────────────────────────────────────────────────────┐
+│ name               scope     role       model              tools                               │
+│ search             project   driver     haiku              read, grep                          │
+│ grep               project   driver     haiku              read, grep                          │
+│ audit              project   driver     haiku              read, grep                          │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│ ── search ──────────────────────────────────────────────────────────────────────────────────── │
+│ You are search. Map the repo and report.                                                       │
+│ Second line.                                                                                   │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│                                                                                                │
+│  [n] New    [e] Edit    [v] Validate    [d] Assign now    [Esc] Close                          │
+│                                                                                                │
+└────────────────────────────────────────────────────────────────────────────────────────────────┘

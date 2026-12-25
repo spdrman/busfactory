@@ -1,10 +1,10 @@
-//! The run adds up cost once: from the provider when it costed the turn itself (the real ones
+//! The shift adds up cost once: from the provider when it costed the turn itself (the real ones
 //! do, cache buckets included), from the price table when it did not (the fake).
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::*;
 use busfactory_provider::fake::{FakeProvider, Script, Step};
 use busfactory_provider::{
@@ -66,11 +66,11 @@ async fn cost_of(provider: Arc<dyn Provider>) -> f64 {
     let dir = xdg_temp();
     let runs = xdg_temp();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    let def = found.agents[&"explore".parse::<AgentName>().unwrap()].clone();
+    let def = found.drivers[&"explore".parse::<DriverName>().unwrap()].clone();
     let (tx, mut rx) = mpsc::channel(MSG_CAPACITY);
     let handle = spawn(
-        RunConfig {
-            run: RunId::new(),
+        ShiftConfig {
+            shift: ShiftId::new(),
             def,
             prompt: "hi".into(),
             parent: None,
@@ -90,7 +90,7 @@ async fn cost_of(provider: Arc<dyn Provider>) -> f64 {
             start: Start::New,
             worktree: None,
         },
-        RunDeps {
+        ShiftDeps {
             provider,
             creds: Arc::new(fake_credential()),
             tools: Arc::new(ToolExecutor::new(ToolRegistry::read_only())),
@@ -103,13 +103,13 @@ async fn cost_of(provider: Arc<dyn Provider>) -> f64 {
     );
     let mut cost = None;
     while let Some(m) = rx.recv().await {
-        if let Msg::RunFinished { result, .. } = m {
+        if let Msg::ShiftFinished { result, .. } = m {
             cost = Some(result.usage.cost_usd);
             break;
         }
     }
     handle.join.await.unwrap();
-    cost.expect("the run finished")
+    cost.expect("the shift finished")
 }
 
 fn script() -> Script {

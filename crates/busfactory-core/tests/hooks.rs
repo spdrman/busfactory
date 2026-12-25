@@ -56,8 +56,8 @@ fn input<'a>(
     HookInput {
         event,
         matcher,
-        run: Some(RunId::new()),
-        agent: "code-reviewer",
+        shift: Some(ShiftId::new()),
+        driver: "code-reviewer",
         role,
         cwd,
         transcript_path: Some(PathBuf::from("/s/runs/r/transcript.jsonl")),
@@ -101,7 +101,7 @@ async fn stdin_carries_every_common_field_and_the_event_extras() {
         HookEvent::PreToolUse,
         Some("bash"),
         dir.path(),
-        Role::Worker,
+        Role::Driver,
         tool_extra("psql -c 'SELECT 1'"),
     );
     let fired = fire(&r, &i).await;
@@ -112,9 +112,9 @@ async fn stdin_carries_every_common_field_and_the_event_extras() {
         serde_json::from_str(&std::fs::read_to_string(dir.path().join("stdin.json")).unwrap())
             .unwrap();
     assert_eq!(v["session_id"], "01SESSION");
-    assert_eq!(v["run_id"], i.run.unwrap().to_string());
+    assert_eq!(v["shift_id"], i.shift.unwrap().to_string());
     assert_eq!(v["agent_type"], "code-reviewer");
-    assert_eq!(v["role"], "worker");
+    assert_eq!(v["role"], "driver");
     assert_eq!(v["cwd"], dir.path().to_str().unwrap());
     assert_eq!(v["transcript_path"], "/s/runs/r/transcript.jsonl");
     assert_eq!(v["permission_mode"], "default");
@@ -598,7 +598,7 @@ async fn hooks_run_in_the_project_root_with_a_scrubbed_environment() {
         None,
         None,
     );
-    // The run's own directory (a worktree, say) is not where hooks start.
+    // The shift's own directory (a worktree, say) is not where hooks start.
     let elsewhere = xdg_temp();
     let i = input(
         HookEvent::PreToolUse,
@@ -620,7 +620,7 @@ async fn hooks_run_in_the_project_root_with_a_scrubbed_environment() {
     assert!(has("GH_TOKEN") && has("EDITOR"));
     assert!(env.contains(&format!("BUSFACTORY_PROJECT_DIR={}", dir.path().display())));
     assert!(env.contains("BUSFACTORY_SESSION_ID=01SESSION"));
-    assert!(env.contains(&format!("BUSFACTORY_RUN_ID={}", i.run.unwrap())));
+    assert!(env.contains(&format!("BUSFACTORY_SHIFT_ID={}", i.shift.unwrap())));
 }
 
 #[tokio::test]
@@ -724,7 +724,7 @@ async fn a_definitions_hooks_run_only_when_the_call_brings_them() {
         HookEvent::PreToolUse,
         Some("bash"),
         dir.path(),
-        Role::Worker,
+        Role::Driver,
         Map::new(),
     );
 
@@ -736,22 +736,22 @@ async fn a_definitions_hooks_run_only_when_the_call_brings_them() {
 }
 
 #[tokio::test]
-async fn a_workers_stop_is_delivered_as_subagent_stop_and_a_leads_is_not() {
+async fn a_drivers_stop_is_delivered_as_subagent_stop_and_a_leads_is_not() {
     let dir = xdg_temp();
     let r = runner(&dir, &Hooks::default());
     let mut scoped = HookSet::new();
     scoped.insert("stop".into(), vec![spec(None, "echo halt >&2; exit 2")]);
     let token = CancellationToken::new();
 
-    let worker = input(
+    let driver = input(
         HookEvent::SubagentStop,
         Some("code-reviewer"),
         dir.path(),
-        Role::Worker,
+        Role::Driver,
         Map::new(),
     );
     assert_eq!(
-        r.fire(&worker, &scoped, &token).await.block.unwrap().reason,
+        r.fire(&driver, &scoped, &token).await.block.unwrap().reason,
         "halt"
     );
     let lead = input(

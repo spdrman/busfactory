@@ -1,7 +1,3 @@
-//! #313: the recordings the Playwright specs replay in place of Tauri's IPC. They are produced here
-//! by the command layer itself (`Host`), and this test fails when the checked in file no longer
-//! matches what the host answers. `BF_RECORD=1 cargo test --test recordings_313` rewrites it.
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -9,15 +5,14 @@ use std::time::{Duration, Instant};
 
 use busfactory_bridge::controls::{ControlsDto, Dirs};
 use busfactory_bridge::designer::Designer;
-use busfactory_core::workflow::durable::{Input, Run};
-use busfactory_core::workflow::sched::Outcome;
+use busfactory_core::persist::paths::Paths;
+use busfactory_core::route::durable::{Input, Run};
+use busfactory_core::route::sched::Outcome;
 use busfactory_desktop_lib::controls::{Answer, Controls};
 use busfactory_desktop_lib::host::{Host, Source};
 use serde_json::{json, Value};
 
-/// The replay's run name holds the process id.
 const REPLAY: &str = "fixture-07-deleg-0-1";
-/// How many events of `run-live` each stage after the first adds up to.
 const LIVE: [usize; 3] = [8, 18, 29];
 
 fn trace(name: &str) -> String {
@@ -34,7 +29,6 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
-    /// Asks the host and keeps the exchange. `limit` is not part of the key: the replay ignores it.
     fn ask(&mut self, source: Source, command: Value) -> Value {
         let request = json!({ "schema_version": 1, "command": command }).to_string();
         let response: Value = serde_json::from_str(&self.host.answer(source, &request)).unwrap();
@@ -48,8 +42,6 @@ impl Stage<'_> {
         response
     }
 
-    /// Everything the UI can ask about `run`: the graph and events from the start and from every
-    /// cursor it can be holding, and each node's edge and tools. Returns the head cursor.
     fn run(&mut self, source: Source, run: &str, cursors: &[Value]) -> Value {
         let graph = self.ask(source, json!({ "cmd": "graph", "run": run, "after": null }));
         let delta = &graph["reply"]["delta"];
@@ -69,18 +61,16 @@ impl Stage<'_> {
                 json!({ "cmd": "events", "run": run, "after": after }),
             );
         }
-        // The timeline's first window (#311), the text behind an event a spec picks, and the
-        // replay at its end (#314).
         let rows = self.ask(
             source,
             json!({ "cmd": "rows", "run": run, "offset": 0, "limit": 200, "filter": {
-                "attempt_id": null, "agent_id": null, "tool_use_id": null, "kind": null,
+                "attempt_id": null, "driver_id": null, "tool_use_id": null, "kind": null,
                 "level": null, "failures": false, "search": "",
             } }),
         );
         for row in rows["reply"]["rows"].as_array().unwrap() {
             let event = &row["event"];
-            if event["kind"] == "agent_started" {
+            if event["kind"] == "driver_started" {
                 self.ask(
                     source,
                     json!({ "cmd": "transcript", "run": run, "event_id": event["event_id"], "offset": 0 }),
@@ -91,7 +81,6 @@ impl Stage<'_> {
             source,
             json!({ "cmd": "replay", "run": run, "at": null, "speed": 1 }),
         );
-        // Where a step back, a step forward and a jump to a piece of evidence land.
         let total = end["reply"]["replay"]["total"].as_u64().unwrap();
         let found = self.ask(source, json!({ "cmd": "diagnose", "run": run }));
         let mut frames = vec![total.saturating_sub(1), total];
@@ -118,25 +107,25 @@ impl Stage<'_> {
         for attempt in delta["attempts"].as_array().unwrap() {
             self.ask(
                 source,
-                json!({ "cmd": "metrics", "run": run, "attempt_id": attempt["attempt_id"], "agent_id": null }),
+                json!({ "cmd": "metrics", "run": run, "attempt_id": attempt["attempt_id"], "driver_id": null }),
             );
         }
         for node in delta["nodes"].as_array().unwrap() {
-            let (attempt, agent) = (&node["attempt_id"], &node["agent_id"]);
+            let (attempt, driver) = (&node["attempt_id"], &node["driver_id"]);
             self.ask(
                 source,
-                json!({ "cmd": "metrics", "run": run, "attempt_id": attempt, "agent_id": agent }),
+                json!({ "cmd": "metrics", "run": run, "attempt_id": attempt, "driver_id": driver }),
             );
             if !node["level"].is_null() {
                 self.ask(
                     source,
-                    json!({ "cmd": "edge", "run": run, "attempt_id": attempt, "child": agent }),
+                    json!({ "cmd": "edge", "run": run, "attempt_id": attempt, "child": driver }),
                 );
             }
             if node["tools"] != 0 {
                 self.ask(
                     source,
-                    json!({ "cmd": "agent_tools", "run": run, "attempt_id": attempt, "agent_id": agent, "offset": 0 }),
+                    json!({ "cmd": "driver_tools", "run": run, "attempt_id": attempt, "driver_id": driver, "offset": 0 }),
                 );
             }
         }
@@ -144,26 +133,22 @@ impl Stage<'_> {
     }
 }
 
-/// One step as the designer sends a new one.
-fn step(prompt: &str) -> Value {
+fn stop(prompt: &str) -> Value {
     json!({
-        "origin": null, "id": null, "agent": "general", "prompt": prompt, "model": null,
+        "origin": null, "id": null, "driver": "general", "prompt": prompt, "model": null,
         "gate": null, "retries": 0, "runtime": "busfactory", "mode": "busfactory_managed",
         "parent": null, "requires": [], "isolation": "none", "attach_to": null, "output": "summary",
         "position": null,
     })
 }
 
-fn draft(steps: Vec<Value>, approvals: Value) -> Value {
+fn draft(stops: Vec<Value>, approvals: Value) -> Value {
     json!({
-        "description": "", "revision": null, "steps": steps, "routes": [], "limits": null,
+        "description": "", "revision": null, "stops": stops, "connections": [], "limits": null,
         "approvals": approvals,
     })
 }
 
-/// The designer's side of authoring one workflow: new, name it, edit it, add a step, write it and
-/// open it again. The requests are the ones the UI sends (`workspaces/workflow`), so a change to
-/// what it sends shows up as a miss in the spec.
 fn authoring(root: &Path, project: &Path) -> Value {
     let designer = Designer::new(Some(project.to_path_buf()), root.join("config"));
     let mut out = Vec::new();
@@ -180,12 +165,12 @@ fn authoring(root: &Path, project: &Path) -> Value {
     let check = |name: &str, from: Value, draft: &Value| json!({ "op": "check", "to": at(name), "from": from, "draft": draft });
 
     ask(json!({ "op": "list" }));
-    let new = draft(vec![step("{{input}}")], json!([]));
-    ask(check("new-workflow", Value::Null, &new));
+    let new = draft(vec![stop("{{input}}")], json!([]));
+    ask(check("new-route", Value::Null, &new));
     ask(check("e2e-review", Value::Null, &new));
-    let edited = draft(vec![step("Review {{input}}")], json!([]));
+    let edited = draft(vec![stop("Review {{input}}")], json!([]));
     ask(check("e2e-review", Value::Null, &edited));
-    let two = draft(vec![step("Review {{input}}"), step("{{input}}")], json!([]));
+    let two = draft(vec![stop("Review {{input}}"), stop("{{input}}")], json!([]));
     let checked = ask(check("e2e-review", Value::Null, &two));
     assert_eq!(checked["check"]["errors"], json!([]), "{checked}");
     ask(json!({
@@ -198,8 +183,6 @@ fn authoring(root: &Path, project: &Path) -> Value {
     Value::Array(out)
 }
 
-/// The exit gate's workflow (exit-gate-313.spec.ts): new, name it, write the prompt, hold shell
-/// for a person's yes, write the file.
 fn authoring_held(root: &Path, project: &Path) -> Value {
     let designer = Designer::new(Some(project.to_path_buf()), root.join("config"));
     let mut out = Vec::new();
@@ -215,12 +198,12 @@ fn authoring_held(root: &Path, project: &Path) -> Value {
     let at = json!({ "scope": "project", "name": "e2e-gate" });
     let check = |name: &str, draft: &Value| json!({ "op": "check", "to": { "scope": "project", "name": name }, "from": null, "draft": draft });
     ask(json!({ "op": "list" }));
-    let new = draft(vec![step("{{input}}")], json!([]));
-    ask(check("new-workflow", &new));
+    let new = draft(vec![stop("{{input}}")], json!([]));
+    ask(check("new-route", &new));
     ask(check("e2e-gate", &new));
-    let prompted = draft(vec![step("Ship {{input}}")], json!([]));
+    let prompted = draft(vec![stop("Ship {{input}}")], json!([]));
     ask(check("e2e-gate", &prompted));
-    let held = draft(vec![step("Ship {{input}}")], json!(["shell"]));
+    let held = draft(vec![stop("Ship {{input}}")], json!(["shell"]));
     ask(check("e2e-gate", &held));
     ask(json!({ "op": "save", "to": at, "from": null, "draft": held, "expected": null }));
     let opened = ask(json!({ "op": "open", "from": at }));
@@ -229,32 +212,34 @@ fn authoring_held(root: &Path, project: &Path) -> Value {
     Value::Array(out)
 }
 
-/// A journal for the saved workflow `name`, advanced once, as `busfactory` would leave it.
 fn journal(dirs: &Dirs, name: &str) -> Run {
     let source = fs::read_to_string(
         dirs.project
-            .join(".busfactory/workflows")
+            .join(".busfactory/routes")
             .join(format!("{name}.toml")),
     )
     .unwrap();
-    let wf = busfactory_core::workflow::Workflow::parse(name, &source).unwrap();
+    let wf = busfactory_core::route::Route::parse(name, &source).unwrap();
     let empty = tempfile::tempdir().unwrap();
-    let agents = busfactory_core::agent::discover::discover(None, empty.path(), None, &[], &[])
+    let drivers = busfactory_core::driver::discover::discover(None, empty.path(), None, &[], &[])
         .unwrap()
-        .agents;
-    let plan = busfactory_core::workflow::compile::compile(
+        .drivers;
+    let plan = busfactory_core::route::compile::compile(
         &wf,
         &source,
-        &agents,
+        &drivers,
         &busfactory_core::Redactor::new(),
     )
     .unwrap();
     let mut run = Run::create(&dirs.runs, &plan).unwrap();
-    // The host names each step's account before it can be started or held.
-    let keys: Vec<String> = run.scheduler().steps().map(|(k, _)| k.to_owned()).collect();
-    for step in keys {
+    let keys: Vec<String> = run
+        .route_scheduler()
+        .stops()
+        .map(|(k, _)| k.to_owned())
+        .collect();
+    for stop in keys {
         run.apply(Input::SetAccount {
-            step,
+            stop,
             provider: "anthropic".into(),
             account: "main".into(),
         })
@@ -262,7 +247,9 @@ fn journal(dirs: &Dirs, name: &str) -> Run {
     }
     run.apply(Input::Advance).unwrap();
     fs::write(
-        dirs.runs.join(run.run_id().to_string()).join("input.txt"),
+        dirs.runs
+            .join(run.journey_id().to_string())
+            .join("input.txt"),
         "task",
     )
     .unwrap();
@@ -281,19 +268,15 @@ fn until(controls: &Controls, what: impl Fn(&ControlsDto) -> bool) -> ControlsDt
     }
 }
 
-/// What the Providers workspace is told while a person starts a run, approves its held step,
-/// starts a second one and cancels it. The command layer is the host's own (`Controls`); the
-/// `busfactory` it starts is a stand-in that only claims the journal this test writes for it.
 fn controlling(root: &Path, project: &Path) -> Value {
-    let dirs = Dirs {
-        extensions: root.join("data/extensions"),
-        policy: root.join("config/extension-policy.toml"),
+    let paths = Paths {
         config: root.join("config"),
-        project: project.to_path_buf(),
-        runs: root.join("state/workflow-runs"),
-        worktrees: root.join("cache/worktrees"),
+        data: root.join("data"),
+        state: root.join("state"),
+        cache: root.join("cache"),
+        config_override: None,
     };
-    // `claim` names the journal the next start is "running"; `stay` keeps the process alive.
+    let dirs = busfactory_desktop_lib::dirs(&paths, project.to_path_buf());
     let (claim, stay) = (root.join("claim"), root.join("stay"));
     let cli = root.join("busfactory");
     fs::write(
@@ -316,36 +299,34 @@ fn controlling(root: &Path, project: &Path) -> Value {
         views.push(view);
     };
 
-    // Start: the run stops, held for the approval the workflow asks for.
-    let first = journal(&dirs, "e2e-gate").run_id().to_string();
+    let first = journal(&dirs, "e2e-gate").journey_id().to_string();
     fs::write(&claim, dir(&first)).unwrap();
     controls.start("e2e-gate", "the release").unwrap();
     let held = until(&controls, idle);
-    let step = held.runs[0].steps[0].clone();
-    let holds: Vec<String> = step.holds.iter().map(|h| h.id.clone()).collect();
+    let stop = held.runs[0].stops[0].clone();
+    let holds: Vec<String> = stop.holds.iter().map(|h| h.id.clone()).collect();
     assert!(!holds.is_empty(), "{held:?}");
     call(
-        "workflow_start",
-        json!({ "workflow": "e2e-gate", "task": "the release" }),
+        "route_start",
+        json!({ "route": "e2e-gate", "task": "the release" }),
         held,
     );
 
-    // Approve: the step runs and the run completes.
     let answer = Answer::Approve {
-        step: step.key.clone(),
+        stop: stop.key.clone(),
         holds: holds.clone(),
     };
     controls.resume(&first, Some(answer)).unwrap();
     until(&controls, idle);
     let mut run = Run::open(&dirs.runs, first.parse().unwrap()).unwrap();
     run.apply(Input::Approve {
-        step: step.key.clone(),
+        stop: stop.key.clone(),
         by: "you".into(),
     })
     .unwrap();
     run.apply(Input::Advance).unwrap();
     run.apply(Input::Report {
-        step: step.key.clone(),
+        stop: stop.key.clone(),
         outcome: Outcome::Completed {
             artifact_valid: true,
         },
@@ -354,21 +335,20 @@ fn controlling(root: &Path, project: &Path) -> Value {
     run.apply(Input::Advance).unwrap();
     drop(run);
     call(
-        "workflow_resume",
-        json!({ "run": first, "answer": { "kind": "approve", "step": step.key, "holds": holds } }),
+        "journey_resume",
+        json!({ "journey": first, "answer": { "kind": "approve", "stop": stop.key, "holds": holds } }),
         controls.overview(),
     );
 
-    // A second run, still going. The test holds its journal, as the real process would.
     let mut live = journal(&dirs, "e2e-review");
-    let second = live.run_id().to_string();
+    let second = live.journey_id().to_string();
     fs::write(&claim, dir(&second)).unwrap();
     fs::write(&stay, "").unwrap();
     controls.start("e2e-review", "the diff").unwrap();
     let going = until(&controls, |v| v.runs.iter().any(|r| r.ours));
     call(
-        "workflow_start",
-        json!({ "workflow": "e2e-review", "task": "the diff" }),
+        "route_start",
+        json!({ "route": "e2e-review", "task": "the diff" }),
         going,
     );
 
@@ -376,11 +356,10 @@ fn controlling(root: &Path, project: &Path) -> Value {
     live.apply(Input::Cancel { by: "you".into() }).unwrap();
     drop(live);
     let cancelled = until(&controls, idle);
-    call("run_cancel", json!({ "run": second }), cancelled);
+    call("journey_cancel", json!({ "journey": second }), cancelled);
 
     let providers = busfactory_bridge::controls::providers(&dirs);
     let text = json!({ "providers": providers, "views": views, "calls": calls }).to_string();
-    // uuid v7 run ids change every time; the recording keeps fixed ones.
     serde_json::from_str(
         &text
             .replace(&first, "01900000-0000-7000-8000-000000000001")
@@ -399,7 +378,6 @@ fn record(root: &Path) -> Value {
     let prefix = |n: usize| live.split_inclusive('\n').take(n).collect::<String>();
     put("run-delegation", trace("11-foreground.hooks"));
     put("run-denied", trace("09-denied"));
-    // No capture ends in a cancel, so this one is the killed run with its end status reworded.
     put(
         "run-cancelled",
         trace("15-killed-midrun").replace("\"status\":\"interrupted\"", "\"status\":\"cancelled\""),
@@ -415,7 +393,6 @@ fn record(root: &Path) -> Value {
         host: &host,
         out: Vec::new(),
     };
-    // The replay is written by a thread; wait for all of it.
     let all =
         json!({ "schema_version": 1, "command": { "cmd": "graph", "run": real } }).to_string();
     for tries in 0.. {

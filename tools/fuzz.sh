@@ -15,7 +15,7 @@ command -v cargo-fuzz >/dev/null 2>&1 || cargo +nightly install cargo-fuzz --loc
 # The lockfile of the fuzz workspace starts from the root one, so the MSRV pins hold here too.
 [ -f fuzz/Cargo.lock ] || cp Cargo.lock fuzz/Cargo.lock
 status=0
-for target in tool_pattern redactor agent_def handoff commands_send; do
+for target in tool_pattern redactor driver_def transfer commands_send; do
   echo "=== $target (${secs}s)"
   cargo +nightly fuzz run "$target" -- "-max_total_time=$secs" -rss_limit_mb=2048 2>&1 | tail -n 25 || status=1
   # `tail` hides the exit status of the fuzzer, so look for what a crash leaves behind.

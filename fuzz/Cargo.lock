@@ -161,7 +161,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
 name = "busfactory-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -174,6 +174,7 @@ dependencies = [
  "grep-searcher",
  "ignore",
  "indexmap",
+ "rand 0.9.5",
  "regex",
  "rusqlite",
  "rustix 1.1.6",
@@ -182,6 +183,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "smol_str",
+ "subtle",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -197,10 +199,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "busfactory-devq-core"
-version = "0.4.0"
+name = "busfactory-depot-core"
+version = "0.4.1"
 dependencies = [
  "async-trait",
+ "hmac",
  "ignore",
  "schemars",
  "serde",
@@ -209,6 +212,7 @@ dependencies = [
  "tar",
  "thiserror 2.0.21",
  "toml",
+ "toml_edit",
  "uuid",
  "zstd",
 ]
@@ -225,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-graph"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64",
  "indexmap",
@@ -235,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -253,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-supervisor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "busfactory-core",
  "busfactory-trace",
@@ -268,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-tap"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "busfactory-core",
  "busfactory-supervisor",
@@ -283,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-trace"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "busfactory-core",
  "fs4",
@@ -296,11 +300,11 @@ dependencies = [
 
 [[package]]
 name = "busfactory-tui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arboard",
  "busfactory-core",
- "busfactory-devq-core",
+ "busfactory-depot-core",
  "busfactory-graph",
  "busfactory-provider",
  "busfactory-tap",
@@ -310,7 +314,9 @@ dependencies = [
  "ratatui",
  "serde_json",
  "tokio",
+ "tokio-util",
  "toml",
+ "uuid",
 ]
 
 [[package]]
@@ -556,6 +562,7 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer",
  "crypto-common",
+ "subtle",
 ]
 
 [[package]]
@@ -899,6 +906,15 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+
+[[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest",
+]
 
 [[package]]
 name = "ident_case"

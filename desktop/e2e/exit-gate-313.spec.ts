@@ -1,18 +1,18 @@
-// The Phase 2 exit gate (#313) in one sitting: author a workflow, launch it, watch it run, say yes
-// to its held step, cancel a second run and reopen the first. Rust answered every call here when the
+// The Phase 2 exit gate (#313) in one sitting: author a route, launch it, watch it run, say yes
+// to its held stop, cancel a second run and reopen the first. Rust answered every call here when the
 // recording was made (recordings_313.rs); e2e/shell/ drives the same path against the real host.
 import type { Page } from "@playwright/test";
 import { expect, HELD_DESIGNS, test } from "./replay";
 
 const nav = (page: Page, name: string) => page.getByRole("navigation", { name: "Workspaces" }).getByRole("button", { name });
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
-const card = (page: Page, workflow: string, id: string) => page.getByRole("article", { name: `Run ${workflow} ${id}` });
+const card = (page: Page, route: string, id: string) => page.getByRole("article", { name: `Journey ${route} ${id}` });
 
-test("a workflow is authored, launched, watched, approved, cancelled and reopened", async ({ page, host }) => {
+test("a route is authored, launched, watched, approved, cancelled and reopened", async ({ page, host }) => {
   host.designs = HELD_DESIGNS;
   await page.goto("/");
 
-  const flow = region(page, "Workflow");
+  const flow = region(page, "Route");
   const review = flow.getByRole("button", { name: "Review changes" });
   await flow.getByRole("button", { name: "New", exact: true }).click();
   await expect(review).toBeEnabled();
@@ -28,13 +28,13 @@ test("a workflow is authored, launched, watched, approved, cancelled and reopene
 
   await nav(page, "Providers").click();
   const providers = region(page, "Providers");
-  const start = providers.getByRole("region", { name: "Start a run" });
-  await start.getByRole("combobox", { name: "Workflow" }).selectOption("e2e-gate");
+  const start = providers.getByRole("region", { name: "Start a journey" });
+  await start.getByRole("combobox", { name: "Route" }).selectOption("e2e-gate");
   await start.getByRole("textbox", { name: "Task" }).fill("the release");
-  await start.getByRole("button", { name: "Start run" }).click();
+  await start.getByRole("button", { name: "Start journey" }).click();
   const first = card(page, "e2e-gate", host.runId(0));
   await expect(first.getByRole("heading")).toContainText("waiting");
-  await expect(first).toContainText("let the step use shell");
+  await expect(first).toContainText("let the stop use shell");
 
   // The graph and the timeline fill while the run's trace grows.
   await page.getByRole("combobox", { name: "Recorded runs" }).selectOption("run-live");
@@ -45,17 +45,17 @@ test("a workflow is authored, launched, watched, approved, cancelled and reopene
   await expect(events).toHaveText("18");
   host.stage = 2;
   await expect(events).toHaveText("29");
-  await expect(region(page, "Run").getByRole("button", { name: /^Agent / })).toHaveCount(3);
+  await expect(region(page, "Run").getByRole("button", { name: /^Driver / })).toHaveCount(3);
   await nav(page, "Trace").click();
-  await expect(region(page, "Trace").getByRole("row", { name: /agent_started/ }).first()).toBeVisible();
+  await expect(region(page, "Trace").getByRole("row", { name: /driver_started/ }).first()).toBeVisible();
 
   await nav(page, "Providers").click();
   await first.getByRole("button", { name: /^Approve .* once$/ }).click();
   await expect(first.getByRole("heading")).toContainText("completed");
 
-  await start.getByRole("combobox", { name: "Workflow" }).selectOption("e2e-review");
+  await start.getByRole("combobox", { name: "Route" }).selectOption("e2e-review");
   await start.getByRole("textbox", { name: "Task" }).fill("the diff");
-  await start.getByRole("button", { name: "Start run" }).click();
+  await start.getByRole("button", { name: "Start journey" }).click();
   const second = card(page, "e2e-review", host.runId(1));
   await expect(second).toContainText("running from this app");
   await second.getByRole("button", { name: "Cancel" }).click();

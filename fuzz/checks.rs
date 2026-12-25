@@ -8,17 +8,17 @@ use std::sync::OnceLock;
 
 use base64::Engine as _;
 
-use busfactory_core::agent::def::parse;
-use busfactory_core::continuity::handoff::Handoff;
+use busfactory_core::continuity::transfer::Transfer;
+use busfactory_core::driver::def::parse;
 use busfactory_core::tools::{normalise_command, spec_matches, split, ShellDeny};
-use busfactory_core::{AccountName, AgentName, DefSource, Redactor, Scope, ToolPattern};
+use busfactory_core::{AccountName, DefSource, DriverName, Redactor, Scope, ToolPattern};
 
 fn utf8(data: &[u8]) -> Option<&str> {
     std::str::from_utf8(data).ok()
 }
 
-/// `agent::def::parse`: never panics, and a definition it accepts has a name that parses again.
-pub fn agent_def(data: &[u8]) {
+/// `driver::def::parse`: never panics, and a definition it accepts has a name that parses again.
+pub fn driver_def(data: &[u8]) {
     let Some(text) = utf8(data) else { return };
     let source = DefSource {
         path: None,
@@ -26,18 +26,18 @@ pub fn agent_def(data: &[u8]) {
     };
     if let Ok((def, _warnings)) = parse(text, source) {
         assert_eq!(
-            def.name.as_str().parse::<AgentName>().ok().as_ref(),
+            def.name.as_str().parse::<DriverName>().ok().as_ref(),
             Some(&def.name)
         );
     }
 }
 
-/// Handoff YAML: never panics, and a handoff it accepts survives `to_yaml` and a second parse
+/// Transfer YAML: never panics, and a transfer it accepts survives `to_yaml` and a second parse
 /// with its goal and now intact.
-pub fn handoff(data: &[u8]) {
+pub fn transfer(data: &[u8]) {
     let Some(text) = utf8(data) else { return };
-    if let Ok(first) = Handoff::parse(text) {
-        let again = Handoff::parse(&first.to_yaml()).expect("a written handoff reads back");
+    if let Ok(first) = Transfer::parse(text) {
+        let again = Transfer::parse(&first.to_yaml()).expect("a written transfer reads back");
         assert_eq!((again.goal(), again.now()), (first.goal(), first.now()));
     }
 }

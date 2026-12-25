@@ -8,12 +8,12 @@ use busfactory_provider::StreamChunk;
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 
-use crate::agent::{AgentDef, Isolation, Role};
-use crate::ids::{AccountName, AgentName, ForkId, ModelId, PermissionId, RunId, ToolCallId};
-use crate::run::{Progress, RunError, RunResult, Usage};
+use crate::driver::{DriverDef, Isolation, Role};
+use crate::ids::{AccountName, DriverName, JunctionId, ModelId, PermissionId, ShiftId, ToolCallId};
+use crate::route::RouteRow;
+use crate::run::{Progress, ShiftError, ShiftResult, Usage};
 use crate::state::value::{map, n, s};
 use crate::tool::Artifact;
-use crate::workflow::WorkflowRow;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KeyCode {
@@ -57,8 +57,8 @@ pub struct MouseEvent {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Pane {
-    Advisor,
-    Forks,
+    Instructor,
+    Junctions,
     Cards,
     Log,
     Input,
@@ -67,8 +67,8 @@ pub enum Pane {
 impl Pane {
     pub fn as_str(self) -> &'static str {
         match self {
-            Pane::Advisor => "advisor",
-            Pane::Forks => "forks",
+            Pane::Instructor => "instructor",
+            Pane::Junctions => "junctions",
             Pane::Cards => "cards",
             Pane::Log => "log",
             Pane::Input => "input",
@@ -92,7 +92,7 @@ pub enum TrOp {
     Top,
     /// Back to the newest row, and follow again (the `jump to latest` button).
     Bottom,
-    /// Select a call (`Next` and `Prev` walk the calls of the run).
+    /// Select a call (`Next` and `Prev` walk the calls of the shift).
     Tool(Selection),
     /// Expand or collapse the selected call.
     Toggle,
@@ -125,9 +125,9 @@ pub enum UiIntent {
     SetLogRows(u16),
     /// `f` in the log: follow the newest row, or hold the place.
     ToggleFollow,
-    /// Right click on a run's card or row, or `m` on the selected one.
+    /// Right click on a shift's card or row, or `m` on the selected one.
     OpenMenu {
-        run: RunId,
+        shift: ShiftId,
         col: u16,
         row: u16,
     },
@@ -137,9 +137,9 @@ pub enum UiIntent {
     /// Resident memory in MiB, sampled by the loop under `-v`.
     Mem(u32),
     Transcript(TrOp),
-    /// A finished run's transcript came back from disk (a chunk of it, or all).
-    Loaded(RunId),
-    /// The selected row of the open palette, agents screen or accounts screen.
+    /// A finished shift's transcript came back from disk (a chunk of it, or all).
+    Loaded(ShiftId),
+    /// The selected row of the open palette, drivers screen or accounts screen.
     Pick(Selection),
     /// Opens the permission modal on the oldest open prompt (`p`, a click on the alert).
     ShowPermission,
@@ -188,8 +188,8 @@ pub enum Decision {
 #[derive(Clone, PartialEq, Debug)]
 pub struct PermissionRequest {
     pub id: PermissionId,
-    pub agent: AgentName,
-    pub run: RunId,
+    pub driver: DriverName,
+    pub shift: ShiftId,
     pub call: ToolCallId,
     pub tool: SmolStr,
     /// Short human line for the modal, already redacted.
@@ -201,7 +201,7 @@ pub struct ToolCall {
     pub id: ToolCallId,
     pub name: SmolStr,
     pub input: serde_json::Value,
-    /// Decided by the run task from `Tool::needs_permission`. A call that needs it is not
+    /// Decided by the shift task from `Tool::needs_permission`. A call that needs it is not
     /// executed until `PermissionDecided` allows it.
     pub needs_permission: bool,
 }
@@ -210,7 +210,7 @@ pub struct ToolCall {
 pub struct ToolResult {
     pub content: String,
     pub is_error: bool,
-    /// Files the call reported; they land in the run's `meta`.
+    /// Files the call reported; they land in the shift's `meta`.
     pub artifacts: Vec<Artifact>,
     /// Set by `report_artifact`; becomes the card's percentage.
     pub progress: Option<Progress>,
@@ -286,46 +286,46 @@ pub struct HookOutcome {
     pub message: Option<String>,
 }
 
-/// What the router is asked (01 section 7.2).
+/// What the navigator is asked (01 section 7.2).
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum RouterKind {
+pub enum NavigatorKind {
     WhichFile,
     WhichTool,
     RetryOrStop,
     Custom(String),
 }
 
-impl RouterKind {
+impl NavigatorKind {
     pub fn as_str(&self) -> &str {
         match self {
-            RouterKind::WhichFile => "which_file",
-            RouterKind::WhichTool => "which_tool",
-            RouterKind::RetryOrStop => "retry_or_stop",
-            RouterKind::Custom(name) => name,
+            NavigatorKind::WhichFile => "which_file",
+            NavigatorKind::WhichTool => "which_tool",
+            NavigatorKind::RetryOrStop => "retry_or_stop",
+            NavigatorKind::Custom(name) => name,
         }
     }
 }
 
-impl From<&str> for RouterKind {
+impl From<&str> for NavigatorKind {
     fn from(name: &str) -> Self {
         match name {
-            "which_file" => RouterKind::WhichFile,
-            "which_tool" => RouterKind::WhichTool,
-            "retry_or_stop" => RouterKind::RetryOrStop,
-            other => RouterKind::Custom(other.to_owned()),
+            "which_file" => NavigatorKind::WhichFile,
+            "which_tool" => NavigatorKind::WhichTool,
+            "retry_or_stop" => NavigatorKind::RetryOrStop,
+            other => NavigatorKind::Custom(other.to_owned()),
         }
     }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct RouterQuestion {
-    pub kind: RouterKind,
+pub struct NavigatorQuestion {
+    pub kind: NavigatorKind,
     /// A short, templated view: the file list, the last error, the available tools.
     pub context: String,
     pub choices: Vec<String>,
 }
 
-/// Where a router answer's `p` came from (Q4).
+/// Where a navigator answer's `p` came from (Q4).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum PSource {
     Logprob,
@@ -357,13 +357,13 @@ impl Verdict {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct RouterAnswer {
+pub struct NavigatorAnswer {
     pub choice: String,
     /// 0.0..=1.0, from logprobs when the provider gives them, else self-reported.
     pub p: f32,
     pub verdict: Verdict,
     pub latency: Duration,
-    /// Not in the spec's struct: the log and `model:router:last:<kind>` show it (Q4).
+    /// Not in the spec's struct: the log and `model:navigator:last:<kind>` show it (Q4).
     pub source: PSource,
 }
 
@@ -440,7 +440,7 @@ impl ShutdownReason {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Screen {
-    Agents,
+    Drivers,
     Accounts,
     /// `/model` with no reference: the models of the connected accounts, for this target.
     Models(ModelTarget),
@@ -451,44 +451,44 @@ pub enum Screen {
     /// `/clear` asks first.
     ConfirmClear,
     /// `/cancel` on the lead asks first.
-    ConfirmCancel(RunId),
-    /// `/status`: one run's numbers.
-    RunStatus(RunId),
-    /// `/status @advisor` and `/status @router`: the seat's checkpoints or answers so far.
-    AdvisorStatus,
-    RouterStatus,
-    /// `/cost` with no target: the per-run table and the session total.
+    ConfirmCancel(ShiftId),
+    /// `/status`: one shift's numbers.
+    ShiftStatus(ShiftId),
+    /// `/status @instructor` and `/status @navigator`: the seat's checkpoints or answers so far.
+    InstructorStatus,
+    NavigatorStatus,
+    /// `/cost` with no target: the per-shift table and the session total.
     Cost,
-    /// `/workflow list`: the workflows of the project and the user, from `model:workflows`.
-    Workflows,
-    /// `/workflow show <name>` and a refused `/workflow save`: one text and its summary line,
-    /// from `model:workflow:shown`.
-    WorkflowShow,
-    /// `/runs`: the recorded runs, one run's graph and timeline, an inspector or a replay, as
+    /// `/route list`: the routes of the project and the user, from `model:routes`.
+    Routes,
+    /// `/route show <name>` and a refused `/route save`: one text and its summary line,
+    /// from `model:route:shown`.
+    RouteShow,
+    /// `/runs`: the recorded runs, one shift's graph and timeline, an inspector or a replay, as
     /// text from `model:runs:shown`.
     Runs,
-    /// `/devq` (#421): the devq pool's workers and queue. The terminal loop holds its state.
-    Devq,
+    /// `/depot` (#421): the depot fleet's buses and queue. The terminal loop holds its state.
+    Depot,
     Telemetry,
 }
 
-/// What `Command::SetModel` changes: the lead's model, a seat's, or one run's.
+/// What `Command::SetModel` changes: the lead's model, a seat's, or one shift's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ModelTarget {
     Lead,
-    Advisor,
-    Router,
-    Run(RunId),
+    Instructor,
+    Navigator,
+    Run(ShiftId),
 }
 
 impl ModelTarget {
-    /// The word the graph and the log use for it (`lead`, `advisor`, `router`, `run <id>`).
+    /// The word the graph and the log use for it (`lead`, `instructor`, `navigator`, `shift <id>`).
     pub fn label(self) -> String {
         match self {
             ModelTarget::Lead => "lead".into(),
-            ModelTarget::Advisor => "advisor".into(),
-            ModelTarget::Router => "router".into(),
-            ModelTarget::Run(r) => format!("run {r}"),
+            ModelTarget::Instructor => "instructor".into(),
+            ModelTarget::Navigator => "navigator".into(),
+            ModelTarget::Run(r) => format!("shift {r}"),
         }
     }
 
@@ -496,9 +496,9 @@ impl ModelTarget {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "lead" => Some(ModelTarget::Lead),
-            "advisor" => Some(ModelTarget::Advisor),
-            "router" => Some(ModelTarget::Router),
-            _ => s.strip_prefix("run ")?.parse().ok().map(ModelTarget::Run),
+            "instructor" => Some(ModelTarget::Instructor),
+            "navigator" => Some(ModelTarget::Navigator),
+            _ => s.strip_prefix("shift ")?.parse().ok().map(ModelTarget::Run),
         }
     }
 }
@@ -506,42 +506,42 @@ impl ModelTarget {
 /// The user-facing verb set the TUI and CLI both produce.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Command {
-    /// `parent` is the run that asked (None for the user). `run` is the id the caller already
-    /// handed out (the `delegate` tool answers with it before the loop has seen the command);
+    /// `parent` is the shift that asked (None for the user). `run` is the id the caller already
+    /// handed out (the `assign_driver` tool answers with it before the loop has seen the command);
     /// without one the reducer makes one. `model` and `account` override the definition's.
-    Delegate {
-        agent: AgentName,
+    AssignDriver {
+        driver: DriverName,
         prompt: String,
         background: bool,
         isolation: Isolation,
-        parent: Option<RunId>,
-        run: Option<RunId>,
+        parent: Option<ShiftId>,
+        shift: Option<ShiftId>,
         model: Option<String>,
         account: Option<AccountName>,
     },
     /// Moves a foreground wait to the background (`Ctrl+b`).
     Background {
-        run: RunId,
+        shift: ShiftId,
     },
-    /// A run that starts from `parent`'s conversation (the lead's when `None`), plus `prompt`.
+    /// A shift that starts from `parent`'s conversation (the lead's when `None`), plus `prompt`.
     /// `run` is the id the caller already handed out.
     Fork {
         prompt: String,
-        parent: Option<RunId>,
-        run: Option<RunId>,
+        parent: Option<ShiftId>,
+        shift: Option<ShiftId>,
     },
     Cancel {
-        run: RunId,
+        shift: ShiftId,
     },
-    /// Continues a finished run with `message`; `parent` is the run that asked, who gets the
+    /// Continues a finished shift with `message`; `parent` is the shift that asked, who gets the
     /// result (None when a surface did).
     Resume {
-        run: RunId,
+        shift: ShiftId,
         message: String,
-        parent: Option<RunId>,
+        parent: Option<ShiftId>,
     },
     SendMessage {
-        run: RunId,
+        shift: ShiftId,
         text: String,
     },
     Permission {
@@ -549,32 +549,32 @@ pub enum Command {
         decision: Decision,
     },
     Retry {
-        run: RunId,
+        shift: ShiftId,
     },
     Focus(Pane),
     Scroll(Pane, i32),
     Select(Pane, Selection),
-    OpenTranscript(RunId),
+    OpenTranscript(ShiftId),
     CloseModal,
     OpenPalette,
     /// The text typed into the palette.
     PaletteText(String),
     OpenHelp,
-    /// The agents screen (`A`) or the accounts screen (`K`).
+    /// The drivers screen (`A`) or the accounts screen (`K`).
     OpenScreen(Screen),
-    Workflow {
+    Route {
         name: String,
         input: String,
     },
-    LedgerUpdate {
+    LogbookUpdate {
         section: String,
         text: String,
     },
-    CreateHandoff {
+    CreateTransfer {
         outcome: Option<Outcome>,
     },
     Compact {
-        run: RunId,
+        shift: ShiftId,
     },
     /// The text typed after `/` in the session log; empty shows every row.
     LogFilter(String),
@@ -589,16 +589,16 @@ pub enum Command {
         target: ModelTarget,
         model: String,
     },
-    /// A filesystem step of `/workflow list`, `show` or `save`. The reducer does nothing with it:
+    /// A filesystem step of `/route list`, `show` or `save`. The reducer does nothing with it:
     /// the terminal loop does the step (it owns the directories) and answers with
-    /// `Msg::WorkflowsLoaded`.
-    WorkflowFile(WorkflowFile),
-    /// `/workflow new <goal>`, `/workflow new --write <goal>` and `/workflow edit <name> <change>`:
-    /// the lead delegates to the `workflow-author` in the foreground. With `write` the author's
-    /// server is started with `--allow write` for this run, and `edit` names the workflow to
+    /// `Msg::RoutesLoaded`.
+    RouteFile(RouteFile),
+    /// `/route new <goal>`, `/route new --write <goal>` and `/route edit <name> <change>`:
+    /// the lead delegates to the `route-author` in the foreground. With `write` the author's
+    /// server is started with `--allow write` for this run, and `edit` names the route to
     /// change (`goal` is then the change). The reducer does nothing with it; the binary sends
     /// the lead the call, because it holds the connections to the servers the author talks to.
-    WorkflowAuthor {
+    RouteAuthor {
         goal: String,
         write: bool,
         edit: Option<String>,
@@ -625,30 +625,30 @@ pub enum SessionsQuery {
 /// What `/runs` asks of the recorded runs.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RunsQuery {
-    /// Every run, one line each.
-    Fleet,
-    /// One run's graph and timeline, or with `node` the inspector of one agent, tool use or
+    /// Every shift, one line each.
+    All,
+    /// One shift's graph and timeline, or with `node` the inspector of one driver, tool use or
     /// attempt.
     Inspect { run: String, node: Option<String> },
-    /// The offline replay of one run.
+    /// The offline replay of one shift.
     Replay(String),
     /// Two recorded runs side by side (#294).
     Compare { a: String, b: String },
-    /// What replaying and re-running one recorded run would need (#294).
+    /// What replaying and re-running one recorded shift would need (#294).
     Repro(String),
 }
 
-/// What `Command::WorkflowFile` asks the loop to do with the workflow files.
+/// What `Command::RouteFile` asks the loop to do with the route files.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum WorkflowFile {
+pub enum RouteFile {
     List,
     Show(String),
-    /// `/workflow pin <name>`: the workflow stays on the main screen, through Esc, until `Unpin` (#528).
+    /// `/route pin <name>`: the route stays on the main screen, through Esc, until `Unpin` (#528).
     Pin(String),
-    /// `/workflow unpin`.
+    /// `/route unpin`.
     Unpin,
     Timeline(Option<String>),
-    /// Writes `model:workflow:draft` as `name`, in the user's directory with `user`.
+    /// Writes `model:route:draft` as `name`, in the user's directory with `user`.
     Save {
         name: String,
         user: bool,
@@ -656,9 +656,9 @@ pub enum WorkflowFile {
     },
 }
 
-/// The text `/workflow show` opens: the file (or the validator's findings), and one line under it.
+/// The text `/route show` opens: the file (or the validator's findings), and one line under it.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct WorkflowShown {
+pub struct RouteShown {
     pub name: String,
     pub text: String,
     pub summary: String,
@@ -683,25 +683,25 @@ pub enum Msg {
     },
     Command(Command),
     // engine facts
-    RunStarted {
-        run: RunId,
-        agent: AgentName,
+    ShiftStarted {
+        shift: ShiftId,
+        driver: DriverName,
         role: Role,
-        parent: Option<RunId>,
+        parent: Option<ShiftId>,
         model: ModelId,
         account: AccountName,
     },
     /// Coalesced chunks of one frame.
     Stream {
-        run: RunId,
+        shift: ShiftId,
         chunks: Vec<StreamChunk>,
     },
     ToolCallRequested {
-        run: RunId,
+        shift: ShiftId,
         call: ToolCall,
     },
     ToolCallFinished {
-        run: RunId,
+        shift: ShiftId,
         call_id: ToolCallId,
         result: ToolResult,
         duration: Duration,
@@ -715,29 +715,29 @@ pub enum Msg {
         /// Why, when nobody was asked (`"no tty"`).
         reason: Option<String>,
     },
-    RunFinished {
-        run: RunId,
-        result: RunResult,
+    ShiftFinished {
+        shift: ShiftId,
+        result: ShiftResult,
     },
-    RunFailed {
-        run: RunId,
-        error: RunError,
+    ShiftFailed {
+        shift: ShiftId,
+        error: ShiftError,
     },
     UsageUpdate {
-        run: RunId,
+        shift: ShiftId,
         usage: Usage,
     },
     HookFired {
-        run: Option<RunId>,
+        shift: Option<ShiftId>,
         event: HookEvent,
         outcome: HookOutcome,
     },
-    RouterAnswered {
-        fork: ForkId,
-        question: RouterQuestion,
-        answer: RouterAnswer,
+    NavigatorAnswered {
+        junction: JunctionId,
+        question: NavigatorQuestion,
+        answer: NavigatorAnswer,
     },
-    AdvisorSpoke {
+    InstructorSpoke {
         checkpoint: Checkpoint,
         advice: String,
         tokens_read: u64,
@@ -747,18 +747,18 @@ pub enum Msg {
         detail: String,
     },
     Compacted {
-        run: RunId,
+        shift: ShiftId,
         pre_tokens: u64,
     },
-    HandoffWritten {
+    TransferWritten {
         path: PathBuf,
     },
     // infra
-    AgentsReloaded {
-        defs: Vec<AgentDef>,
+    DriversReloaded {
+        defs: Vec<DriverDef>,
         warnings: Vec<String>,
     },
-    /// One info line for the session log, for what changed outside the run loop (a reload, a tool
+    /// One info line for the session log, for what changed outside the shift loop (a reload, a tool
     /// added at the keyboard). It carries no secret: its writers build the text themselves.
     Said {
         text: String,
@@ -795,23 +795,23 @@ pub enum Msg {
         target: ModelTarget,
         to: Result<Option<(ModelId, AccountName)>, String>,
     },
-    /// A fallback moved the run to another account before the first token of a turn (F9). The
-    /// card shows `↷ <to>` and `model:run:<id>:meta` carries the final account.
-    RunSwitched {
-        run: RunId,
+    /// A fallback moved the shift to another account before the first token of a turn (F9). The
+    /// card shows `↷ <to>` and `model:shift:<id>:meta` carries the final account.
+    ShiftSwitched {
+        shift: ShiftId,
         from: AccountName,
         to: AccountName,
         model: ModelId,
     },
-    /// The workflow files as the loop found them, after a list, a show or a save. `rows` replaces
-    /// `model:workflows` (the prompt's `/fix` family reads the names), `shown` replaces
-    /// `model:workflow:shown` when there is one, and `said` goes to the session log.
-    WorkflowsLoaded {
-        rows: Vec<WorkflowRow>,
-        shown: Option<WorkflowShown>,
+    /// The route files as the loop found them, after a list, a show or a save. `rows` replaces
+    /// `model:routes` (the prompt's `/fix` family reads the names), `shown` replaces
+    /// `model:route:shown` when there is one, and `said` goes to the session log.
+    RoutesLoaded {
+        rows: Vec<RouteRow>,
+        shown: Option<RouteShown>,
         said: Option<String>,
     },
-    /// What `/runs` read, as text for the runs screen: replaces `model:runs:shown`.
+    /// What `/runs` read, as text for the shifts screen: replaces `model:runs:shown`.
     RunsLoaded {
         title: String,
         text: String,
@@ -822,7 +822,7 @@ pub enum Msg {
     /// A message a client of `busfactory mcp` sent through the session's control socket (#274). `msg`
     /// is exactly what the keyboard would have produced for the same line, and the reducer runs
     /// it through the same arm; `client` is the name the client gave (control characters taken
-    /// out), and everything `msg` writes to the log or a run's meta carries `via: "mcp"` with it.
+    /// out), and everything `msg` writes to the log or a shift's meta carries `via: "mcp"` with it.
     Via {
         client: String,
         msg: Box<Msg>,
@@ -857,22 +857,22 @@ impl Msg {
             Msg::Tick => "Tick",
             Msg::SubmitPrompt { .. } => "SubmitPrompt",
             Msg::Command(_) => "Command",
-            Msg::RunStarted { .. } => "RunStarted",
+            Msg::ShiftStarted { .. } => "ShiftStarted",
             Msg::Stream { .. } => "Stream",
             Msg::ToolCallRequested { .. } => "ToolCallRequested",
             Msg::ToolCallFinished { .. } => "ToolCallFinished",
             Msg::PermissionNeeded { .. } => "PermissionNeeded",
             Msg::PermissionDecided { .. } => "PermissionDecided",
-            Msg::RunFinished { .. } => "RunFinished",
-            Msg::RunFailed { .. } => "RunFailed",
+            Msg::ShiftFinished { .. } => "ShiftFinished",
+            Msg::ShiftFailed { .. } => "ShiftFailed",
             Msg::UsageUpdate { .. } => "UsageUpdate",
             Msg::HookFired { .. } => "HookFired",
-            Msg::RouterAnswered { .. } => "RouterAnswered",
-            Msg::AdvisorSpoke { .. } => "AdvisorSpoke",
+            Msg::NavigatorAnswered { .. } => "NavigatorAnswered",
+            Msg::InstructorSpoke { .. } => "InstructorSpoke",
             Msg::CheckpointHit { .. } => "CheckpointHit",
             Msg::Compacted { .. } => "Compacted",
-            Msg::HandoffWritten { .. } => "HandoffWritten",
-            Msg::AgentsReloaded { .. } => "AgentsReloaded",
+            Msg::TransferWritten { .. } => "TransferWritten",
+            Msg::DriversReloaded { .. } => "DriversReloaded",
             Msg::Said { .. } => "Said",
             Msg::AccountsReloaded { .. } => "AccountsReloaded",
             Msg::AccountOpDone { .. } => "AccountOpDone",
@@ -880,8 +880,8 @@ impl Msg {
             Msg::IoError { .. } => "IoError",
             Msg::Shutdown { .. } => "Shutdown",
             Msg::ModelSwitched { .. } => "ModelSwitched",
-            Msg::RunSwitched { .. } => "RunSwitched",
-            Msg::WorkflowsLoaded { .. } => "WorkflowsLoaded",
+            Msg::ShiftSwitched { .. } => "ShiftSwitched",
+            Msg::RoutesLoaded { .. } => "RoutesLoaded",
             Msg::RunsLoaded { .. } => "RunsLoaded",
             Msg::Persisted => "Persisted",
             // A client's message is the keyboard's message: the same intent in the commit log.
@@ -911,10 +911,10 @@ impl Msg {
             }
             Msg::SubmitPrompt { text } => map([("msg", name), ("len", len(text))]),
             Msg::Command(c) => map([("msg", name), ("command", s(command_name(c)))]),
-            Msg::RunStarted { run, .. } | Msg::RunSwitched { run, .. } => {
-                map([("msg", name), ("run", s(&run.to_string()))])
+            Msg::ShiftStarted { shift, .. } | Msg::ShiftSwitched { shift, .. } => {
+                map([("msg", name), ("shift", s(&shift.to_string()))])
             }
-            Msg::Stream { run, chunks } => {
+            Msg::Stream { shift, chunks } => {
                 let bytes: usize = chunks
                     .iter()
                     .map(|c| match c {
@@ -925,25 +925,25 @@ impl Msg {
                     .sum();
                 map([
                     ("msg", name),
-                    ("run", s(&run.to_string())),
+                    ("shift", s(&shift.to_string())),
                     ("chunks", n(chunks.len())),
                     ("bytes", n(bytes)),
                 ])
             }
-            Msg::ToolCallRequested { run, call } => map([
+            Msg::ToolCallRequested { shift, call } => map([
                 ("msg", name),
-                ("run", s(&run.to_string())),
+                ("shift", s(&shift.to_string())),
                 ("call", s(&call.id.0.to_string())),
                 ("input_bytes", n(call.input.to_string().len())),
             ]),
             Msg::ToolCallFinished {
-                run,
+                shift,
                 call_id,
                 result,
                 duration,
             } => map([
                 ("msg", name),
-                ("run", s(&run.to_string())),
+                ("shift", s(&shift.to_string())),
                 ("call", s(&call_id.0.to_string())),
                 ("bytes", len(&result.content)),
                 ("ok", Value::Bool(!result.is_error)),
@@ -952,48 +952,53 @@ impl Msg {
             Msg::PermissionNeeded { request } => map([
                 ("msg", name),
                 ("id", s(&request.id.to_string())),
-                ("run", s(&request.run.to_string())),
+                ("shift", s(&request.shift.to_string())),
             ]),
             Msg::PermissionDecided { id, decision, .. } => map([
                 ("msg", name),
                 ("id", s(&id.to_string())),
                 ("allowed", Value::Bool(*decision != Decision::Deny)),
             ]),
-            Msg::RunFinished { run, result } => map([
+            Msg::ShiftFinished { shift, result } => map([
                 ("msg", name),
-                ("run", s(&run.to_string())),
+                ("shift", s(&shift.to_string())),
                 ("turns", n(result.turns)),
                 ("summary_len", len(&result.summary)),
             ]),
-            Msg::RunFailed { run, error } => map([
+            Msg::ShiftFailed { shift, error } => map([
                 ("msg", name),
-                ("run", s(&run.to_string())),
+                ("shift", s(&shift.to_string())),
                 ("kind", s(error.kind.as_str())),
             ]),
-            Msg::UsageUpdate { run, usage } => map([
+            Msg::UsageUpdate { shift, usage } => map([
                 ("msg", name),
-                ("run", s(&run.to_string())),
+                ("shift", s(&shift.to_string())),
                 (
                     "tokens",
                     n(usage.input_tokens.saturating_add(usage.output_tokens)),
                 ),
             ]),
             Msg::HookFired {
-                run,
+                shift,
                 event,
                 outcome,
             } => map([
                 ("msg", name),
-                ("run", run.map(|r| s(&r.to_string())).unwrap_or(Value::Null)),
+                (
+                    "shift",
+                    shift.map(|r| s(&r.to_string())).unwrap_or(Value::Null),
+                ),
                 ("event", s(event.as_str())),
                 ("exit_code", n(outcome.exit_code)),
             ]),
-            Msg::RouterAnswered { fork, question, .. } => map([
+            Msg::NavigatorAnswered {
+                junction, question, ..
+            } => map([
                 ("msg", name),
-                ("fork", n(fork.0)),
+                ("junction", n(junction.0)),
                 ("kind", s(question.kind.as_str())),
             ]),
-            Msg::AdvisorSpoke {
+            Msg::InstructorSpoke {
                 checkpoint,
                 advice,
                 tokens_read,
@@ -1008,15 +1013,15 @@ impl Msg {
                 ("checkpoint", s(checkpoint.name())),
                 ("detail_len", len(detail)),
             ]),
-            Msg::Compacted { run, pre_tokens } => map([
+            Msg::Compacted { shift, pre_tokens } => map([
                 ("msg", name),
-                ("run", s(&run.to_string())),
+                ("shift", s(&shift.to_string())),
                 ("pre_tokens", n(*pre_tokens)),
             ]),
-            Msg::HandoffWritten { path } => {
+            Msg::TransferWritten { path } => {
                 map([("msg", name), ("path_len", n(path.as_os_str().len()))])
             }
-            Msg::AgentsReloaded { defs, warnings } => map([
+            Msg::DriversReloaded { defs, warnings } => map([
                 ("msg", name),
                 ("defs", n(defs.len())),
                 ("warnings", n(warnings.len())),
@@ -1042,7 +1047,7 @@ impl Msg {
                 ("id", n(*id)),
                 ("ok", Value::Bool(to.is_ok())),
             ]),
-            Msg::WorkflowsLoaded { rows, shown, .. } => map([
+            Msg::RoutesLoaded { rows, shown, .. } => map([
                 ("msg", name),
                 ("rows", n(rows.len())),
                 ("shown", Value::Bool(shown.is_some())),
@@ -1077,7 +1082,7 @@ impl Msg {
 /// The verb alone, no arguments.
 pub fn command_name(c: &Command) -> &'static str {
     match c {
-        Command::Delegate { .. } => "delegate",
+        Command::AssignDriver { .. } => "assign_driver",
         Command::Background { .. } => "background",
         Command::Fork { .. } => "fork",
         Command::Cancel { .. } => "cancel",
@@ -1094,16 +1099,16 @@ pub fn command_name(c: &Command) -> &'static str {
         Command::PaletteText(_) => "palette_text",
         Command::OpenScreen(_) => "open_screen",
         Command::OpenHelp => "open_help",
-        Command::Workflow { .. } => "workflow",
-        Command::LedgerUpdate { .. } => "ledger_update",
-        Command::CreateHandoff { .. } => "create_handoff",
+        Command::Route { .. } => "route",
+        Command::LogbookUpdate { .. } => "logbook_update",
+        Command::CreateTransfer { .. } => "create_transfer",
         Command::Compact { .. } => "compact",
         Command::LogFilter(_) => "log_filter",
         Command::Clear => "clear",
         Command::Quit { .. } => "quit",
         Command::SetModel { .. } => "set_model",
-        Command::WorkflowFile(_) => "workflow_file",
-        Command::WorkflowAuthor { .. } => "workflow_author",
+        Command::RouteFile(_) => "route_file",
+        Command::RouteAuthor { .. } => "route_author",
         Command::Runs(_) => "runs",
         Command::Sessions(_) => "sessions",
     }

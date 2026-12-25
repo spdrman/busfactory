@@ -1,0 +1,11 @@
+{"account":"fake","driver":"compacting","model":"fake-small","msg":"ShiftStarted","parent":null,"role":"driver","shift":"01M769A77HMTESPXA2T8A1594H"}
+{"chunks":[{"k":"usage","v":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":500,"output_tokens":5,"reasoning_tokens":null}},{"id":"00000000000000000000000001","k":"tool_start","name":"ls"}],"msg":"Stream","shift":"01M769A77HMTESPXA2T8A1594H"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"path\":\".\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A77HMTESPXA2T8A1594H"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A77HMTESPXA2T8A1594H"}
+{"msg":"UsageUpdate","shift":"01M769A77HMTESPXA2T8A1594H","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.000525,"input_tokens":500,"output_tokens":5,"reasoning_tokens":null}}
+{"call":"00000000000000000000000001","input":{"path":"."},"msg":"ToolCallRequested","name":"ls","needs_permission":false,"shift":"01M769A77HMTESPXA2T8A1594H"}
+{"call":"00000000000000000000000001","content_len":22,"is_error":false,"ms":3,"msg":"ToolCallFinished","shift":"01M769A77HMTESPXA2T8A1594H"}
+{"msg":"Compacted","pre_tokens":500,"shift":"01M769A77HMTESPXA2T8A1594H"}
+{"chunks":[{"k":"text","v":"done after compacting"},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A77HMTESPXA2T8A1594H"}
+{"msg":"UsageUpdate","shift":"01M769A77HMTESPXA2T8A1594H","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.000525,"input_tokens":500,"output_tokens":5,"reasoning_tokens":null}}
+{"msg":"ShiftFinished","result":{"driver":"compacting","duration":{"nanos":8809508,"secs":0},"error":null,"shift_id":"01M769A77HMTESPXA2T8A1594H","status":"Completed","summary":"","summary_file":null,"summary_len":21,"turns":2,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.000525,"input_tokens":500,"output_tokens":5,"reasoning_tokens":null},"verified":false},"shift":"01M769A77HMTESPXA2T8A1594H"}

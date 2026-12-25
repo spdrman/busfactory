@@ -29,8 +29,8 @@ const dto = (cursor: number): ReplayDto => ({
   at_ms: cursor * 1000,
   run_ms: (TOTAL - 1) * 1000,
   rows: [],
-  graph: { schema_version: 1, run: "r", after: null, next: null, more: false, workflow_run_id: null, events: cursor, agents: 0, tools: 0, gaps: 0, attempts: [], nodes: [], levels: "", parent_unavailable: "" },
-  provenance: [{ name: "workflow_version", a: { text: "no run-manifest.json next to the trace", missing: true }, b: null, change: null, verdict: null }],
+  graph: { schema_version: 1, run: "r", after: null, next: null, more: false, journey_id: null, events: cursor, drivers: 0, tools: 0, gaps: 0, attempts: [], nodes: [], levels: "", parent_unavailable: "" },
+  provenance: [{ name: "route_version", a: { text: "no journey-manifest.json next to the trace", missing: true }, b: null, change: null, verdict: null }],
   note: "Recorded replay: this shows what was recorded and runs no model and no tool.",
 });
 
@@ -53,7 +53,7 @@ describe("replay", () => {
     render(<ReplayView run="r" invoke={invoke} />);
     await shown(10);
     expect(screen.getByText(/runs no model and no tool/)).toBeInTheDocument();
-    expect(screen.getByText("missing: no run-manifest.json next to the trace")).toBeInTheDocument();
+    expect(screen.getByText("missing: no journey-manifest.json next to the trace")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Step forward" })).toBeDisabled();
     expect(asked).toEqual([{ cmd: "replay", run: "r", at: null, speed: 1 }]);
   });

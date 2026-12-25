@@ -1,9 +1,9 @@
-//! 10 section 4, bullets 9 and 10: `max_turns` then `resume_run`, and compaction with its
-//! auto-handoff.
+//! 10 section 4, bullets 9 and 10: `max_turns` then `resume_shift`, and compaction with its
+//! auto-transfer.
 
 use busfactory_core::config;
-use busfactory_core::continuity::handoff::Handoff;
-use busfactory_core::continuity::{ledger, Layout};
+use busfactory_core::continuity::transfer::Transfer;
+use busfactory_core::continuity::{logbook, Layout};
 use busfactory_core::*;
 use busfactory_graph::Graph;
 use busfactory_provider::fake::Step;
@@ -18,15 +18,15 @@ async fn max_turns_yields_partial_and_resume_run_continues_with_history_intact()
     let _clock = FakeClock::new();
     let mut set = Setup::default();
     set.defs
-        .get_mut(&"explore".parse::<AgentName>().unwrap())
+        .get_mut(&"explore".parse::<DriverName>().unwrap())
         .unwrap()
         .max_turns = Some(1);
     let lead = script(
-        delegate_call("explore", "list it", false)
+        assign_driver_call("explore", "list it", false)
             .into_iter()
             .chain(call(
-                "resume_run",
-                json!({"run": "explore", "message": "carry on", "background": false}),
+                "resume_shift",
+                json!({"shift": "explore", "message": "carry on", "background": false}),
             ))
             .chain([text("fin")]),
     );
@@ -38,24 +38,24 @@ async fn max_turns_yields_partial_and_resume_run_continues_with_history_intact()
         }
     });
     let out = rig.run("go").await;
-    assert_eq!(out.finished(rig.lead).status, RunStatus::Completed);
+    assert_eq!(out.finished(rig.lead).status, ShiftStatus::Completed);
 
     let launched = rig.launched();
     assert_eq!(launched.len(), 2);
-    assert_eq!(launched[0].run, launched[1].run, "the same run id");
-    let child = launched[0].run;
+    assert_eq!(launched[0].shift, launched[1].shift, "the same shift id");
+    let child = launched[0].shift;
     // The first round ended Partial at its turn limit, with the last text it had.
     let partial = out
         .msgs
         .iter()
         .find_map(|m| match m {
-            Msg::RunFinished { run, result } if *run == child => Some(result),
+            Msg::ShiftFinished { shift, result } if *shift == child => Some(result),
             _ => None,
         })
         .expect("the child finished once as partial");
-    assert_eq!(partial.status, RunStatus::Partial);
+    assert_eq!(partial.status, ShiftStatus::Partial);
 
-    // The resumed run saw: the task, its `ls` call, the result, and the new message.
+    // The resumed shift saw: the task, its `ls` call, the result, and the new message.
     let m = &rig.child_requests(child)[0].request.messages;
     assert_eq!(
         m.len(),
@@ -71,7 +71,7 @@ async fn max_turns_yields_partial_and_resume_run_continues_with_history_intact()
 }
 
 #[tokio::test]
-async fn compaction_writes_an_auto_handoff_and_a_boundary_and_the_next_request_is_shorter() {
+async fn compaction_writes_an_auto_transfer_and_a_boundary_and_the_next_request_is_shorter() {
     let _clock = FakeClock::new();
     let lead = script(
         [Step::Usage {
@@ -89,7 +89,7 @@ async fn compaction_writes_an_auto_handoff_and_a_boundary_and_the_next_request_i
     let mut rig = Rig::new(Setup::default(), lead, |_| script([text("unused")]));
     rig.auto_compact_at = Some(100);
     let layout = Layout::new(&rig.dir, &config::Config::default(), &rig.dir, Some("auth")).unwrap();
-    ledger::update(
+    logbook::update(
         &layout,
         "goal",
         "Move auth to middleware",
@@ -97,7 +97,7 @@ async fn compaction_writes_an_auto_handoff_and_a_boundary_and_the_next_request_i
         "2026-11-08",
     )
     .unwrap();
-    ledger::update(
+    logbook::update(
         &layout,
         "in progress",
         "run the migration\nadd a test",
@@ -107,18 +107,18 @@ async fn compaction_writes_an_auto_handoff_and_a_boundary_and_the_next_request_i
     .unwrap();
     rig.layout = Some(layout.clone());
     let out = rig.run("a long task").await;
-    assert_eq!(out.finished(rig.lead).status, RunStatus::Completed);
+    assert_eq!(out.finished(rig.lead).status, ShiftStatus::Completed);
 
-    // The handoff comes first, from the ledger, and the graph knows it.
+    // The transfer comes first, from the logbook, and the graph knows it.
     let (written, path) = out
         .msgs
         .iter()
         .enumerate()
         .find_map(|(i, m)| match m {
-            Msg::HandoffWritten { path } => Some((i, path.clone())),
+            Msg::TransferWritten { path } => Some((i, path.clone())),
             _ => None,
         })
-        .expect("a HandoffWritten");
+        .expect("a TransferWritten");
     let compacted = out.position(|m| {
         matches!(
             m,
@@ -129,13 +129,13 @@ async fn compaction_writes_an_auto_handoff_and_a_boundary_and_the_next_request_i
         )
     });
     assert!(written < compacted);
-    assert_eq!(path.parent().unwrap(), layout.handoff_dir());
+    assert_eq!(path.parent().unwrap(), layout.transfer_dir());
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     assert!(
-        name.starts_with("auto-handoff-") && name.ends_with(".yaml"),
+        name.starts_with("auto-transfer-") && name.ends_with(".yaml"),
         "{name}"
     );
-    let h = Handoff::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let h = Transfer::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
         (h.goal(), h.now()),
         (
@@ -146,8 +146,8 @@ async fn compaction_writes_an_auto_handoff_and_a_boundary_and_the_next_request_i
     let latest = rig
         .app
         .graph
-        .read_key("model:handoff:latest")
-        .expect("model:handoff:latest");
+        .read_key("model:transfer:latest")
+        .expect("model:transfer:latest");
     assert!(format!("{latest:?}").contains(&name), "{latest:?}");
 
     // The request after the boundary is the summary alone, so it is shorter than the history.

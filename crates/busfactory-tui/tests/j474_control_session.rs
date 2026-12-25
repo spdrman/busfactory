@@ -313,7 +313,7 @@ fn j474_an_accepted_client_is_not_asked_again_across_reconnects() {
         .unwrap();
         assert_eq!(out["status"], "resumed", "{out}");
         assert!(r.ui.attach.attached().is_some());
-        assert!(call(&mut r, Ask::NextStep).is_ok());
+        assert!(call(&mut r, Ask::NextStop).is_ok());
         assert!(
             !r.text().contains("Enter accepts"),
             "no pop-up for a client that was accepted"
@@ -354,7 +354,7 @@ fn j474_a_second_process_that_reuses_an_accepted_name_is_asked() {
     assert_eq!(call(&mut r, attach_ask()).unwrap()["status"], "pending");
     assert!(r.text().contains("Enter accepts"), "it is asked");
     keys(&mut r, &[K::Esc]);
-    assert!(call(&mut r, Ask::NextStep).is_err());
+    assert!(call(&mut r, Ask::NextStop).is_err());
     disconnect_as(&mut r, "editor");
 
     // Same name, a token that is not the one it was handed.
@@ -373,7 +373,7 @@ fn j474_a_second_process_that_reuses_an_accepted_name_is_asked() {
     // Another name with the token it was not handed.
     connect_as(&mut r, "probe");
     assert!(call_as(&mut r, "probe", Ask::Resume { token }).is_err());
-    assert!(call_as(&mut r, "probe", Ask::NextStep).is_err());
+    assert!(call_as(&mut r, "probe", Ask::NextStop).is_err());
 }
 
 #[test]
@@ -411,7 +411,7 @@ fn j474_list_shows_accepted_clients_and_revoke_ends_the_connection_at_once() {
         "the attachment ends at once"
     );
     assert!(
-        call(&mut r, Ask::NextStep).is_err(),
+        call(&mut r, Ask::NextStop).is_err(),
         "its next call is refused"
     );
     assert!(log_text(&r).contains("revoked"), "{}", log_text(&r));

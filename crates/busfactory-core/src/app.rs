@@ -17,7 +17,7 @@ use crate::persist::time::rfc3339;
 use crate::state::reduce::{reduce, Env};
 use crate::state::store::Store;
 use crate::state::{
-    self, register_run, router_last, ANIMATING, PERMISSIONS_BYPASS, RECORDED_SHOWN, SHUTDOWN,
+    self, navigator_last, register_shift, ANIMATING, PERMISSIONS_BYPASS, RECORDED_SHOWN, SHUTDOWN,
 };
 
 /// Capacity of the `Msg` channel (08 section 3).
@@ -158,12 +158,12 @@ impl<G: Graph> App<G> {
 
     /// What the panels call things (startup configuration, one commit): the flag or config key
     /// that picked the lead's model (null on the default), and per side seat its label and
-    /// whether it is on. A seat that is off shows `advisor · off` / `router · off`.
+    /// whether it is on. A seat that is off shows `instructor · off` / `navigator · off`.
     pub fn set_session_view(
         &mut self,
         model_flag: Option<&str>,
-        advisor: (Option<&str>, bool),
-        router: (Option<&str>, bool),
+        instructor: (Option<&str>, bool),
+        navigator: (Option<&str>, bool),
     ) -> Result<(), BusfactoryError> {
         use state::value::{map, s};
         let seat = |(label, on): (Option<&str>, bool)| {
@@ -176,7 +176,10 @@ impl<G: Graph> App<G> {
             (state::SESSION_MODEL_FLAG, model_flag.map_or(Value::Null, s)),
             (
                 state::SESSION_ASSIST,
-                map([("advisor", seat(advisor)), ("router", seat(router))]),
+                map([
+                    ("instructor", seat(instructor)),
+                    ("navigator", seat(navigator)),
+                ]),
             ),
         ];
         let mut batch = Vec::new();
@@ -204,11 +207,11 @@ impl<G: Graph> App<G> {
 
     /// Registers the nodes a key names, if it is one that appears at run time.
     fn register_dynamic(&mut self, key: &str) -> Result<(), BusfactoryError> {
-        let new = if let Some(rest) = key.strip_prefix("model:run:") {
+        let new = if let Some(rest) = key.strip_prefix("model:shift:") {
             let id = rest.split(':').next().unwrap_or("");
-            register_run(&mut self.graph, id)
-        } else if let Some(kind) = key.strip_prefix("model:router:last:") {
-            let k = router_last(kind);
+            register_shift(&mut self.graph, id)
+        } else if let Some(kind) = key.strip_prefix("model:navigator:last:") {
+            let k = navigator_last(kind);
             self.graph.input(&k, Value::Null);
             vec![k]
         } else if key.starts_with("ctrl:scroll:") {
@@ -241,7 +244,7 @@ impl<G: Graph> App<G> {
             .unwrap_or_default()
     }
 
-    /// Registers any run keys the writes name, commits them under `intent` and journals them.
+    /// Registers any shift keys the writes name, commits them under `intent` and journals them.
     fn commit_writes(
         &mut self,
         intent: &str,
@@ -319,17 +322,17 @@ impl<G: Graph> App<G> {
         tail: &[CommitRecord],
     ) -> Result<(), BusfactoryError> {
         let after = snap.now;
-        let run_keys: Vec<NodeKey> = snap
+        let shift_keys: Vec<NodeKey> = snap
             .inputs
             .keys()
             .filter(|k| {
-                k.starts_with("model:run:")
-                    || k.starts_with("model:router:last:")
+                k.starts_with("model:shift:")
+                    || k.starts_with("model:navigator:last:")
                     || k.starts_with(RECORDED_SHOWN)
             })
             .cloned()
             .collect();
-        for k in run_keys {
+        for k in shift_keys {
             if self.graph.node(&k).is_none() {
                 self.register_dynamic(&k)?;
             }

@@ -1,5 +1,5 @@
-//! 08 section 2, soft: eight runs streaming at once with the dashboard open should use under
-//! 30 % of one core. The load is what the coalescer sends: one `Msg::Stream` per run every
+//! 08 section 2, soft: eight shifts streaming at once with the dashboard open should use under
+//! 30 % of one core. The load is what the coalescer sends: one `Msg::Stream` per shift every
 //! 16 ms, the tick at 30 Hz and a draw after every commit that dirtied a widget, on the A1.3
 //! reference session. Busy time over simulated time is the share of one core.
 //!
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use busfactory_core::Msg;
 use busfactory_provider::StreamChunk;
-use busfactory_testkit::tui::{heavy_app, run_id};
+use busfactory_testkit::tui::{heavy_app, shift_id};
 use busfactory_tui::{Theme, Ui};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
@@ -32,9 +32,9 @@ fn eight_runs_streaming_with_the_dashboard_open() {
         let start = Instant::now();
         for seq in 1..=8u128 {
             app.step(Msg::Stream {
-                run: run_id(seq),
+                shift: shift_id(seq),
                 chunks: vec![StreamChunk::TextDelta(format!(
-                    "frame {frame:05} run {seq} the quick brown fox jumps over the lazy dog\n"
+                    "frame {frame:05} shift {seq} the quick brown fox jumps over the lazy dog\n"
                 ))],
             })
             .unwrap();
@@ -53,7 +53,7 @@ fn eight_runs_streaming_with_the_dashboard_open() {
     }
     let share = busy.as_secs_f64() / SIMULATED.as_secs_f64();
     println!(
-        "eight runs streaming, dashboard open: {:.1} % of one core over {SIMULATED:?} ({commits} commits, {draws} draws, busy {busy:?}), target under 30 %",
+        "eight shifts streaming, dashboard open: {:.1} % of one core over {SIMULATED:?} ({commits} commits, {draws} draws, busy {busy:?}), target under 30 %",
         share * 100.0
     );
     assert!(draws > 0, "the dashboard drew");

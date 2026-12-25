@@ -13,23 +13,23 @@ use std::sync::Arc;
 use busfactory_graph::{Commit, Graph, Value};
 use smol_str::SmolStr;
 
-use crate::agent::Isolation;
-use crate::ids::{AccountName, AgentName, RunId, ToolCallId};
+use crate::driver::Isolation;
+use crate::ids::{AccountName, DriverName, ShiftId, ToolCallId};
 use crate::msg::ModelTarget;
 use crate::orchestrator::{Launcher, Orchestrator};
-use crate::run::RunStatus;
+use crate::run::ShiftStatus;
 use crate::state::store::Store;
 use crate::state::value::{as_i64, as_list, as_str, get};
 use crate::state::{
-    run_key, CHECKPOINT_PENDING, HOOKS_DUE, LIMITS, ORCH_COUNTS, ORCH_RUNNABLE, PERSIST_DUE,
-    ROUTER_QUEUE, RUNS_ORDER, SESSION_ASSIST, TOOLS_PENDING,
+    shift_key, CHECKPOINT_PENDING, HOOKS_DUE, LIMITS, NAVIGATOR_QUEUE, ORCH_COUNTS, ORCH_RUNNABLE,
+    PERSIST_DUE, SESSION_ASSIST, SHIFTS_ORDER, TOOLS_PENDING,
 };
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct SpawnSpec {
-    pub run: RunId,
-    pub agent: AgentName,
-    pub parent: Option<RunId>,
+    pub shift: ShiftId,
+    pub driver: DriverName,
+    pub parent: Option<ShiftId>,
     pub depth: u8,
     pub background: bool,
     pub isolation: Isolation,
@@ -39,16 +39,16 @@ pub struct SpawnSpec {
     pub model: Option<String>,
     /// An account the caller asked for, or the definition's.
     pub account: Option<AccountName>,
-    /// Starts from the parent's conversation (01 section 5.2); `agent` is the parent's.
+    /// Starts from the parent's conversation (01 section 5.2); `driver` is the parent's.
     pub fork: bool,
-    /// Continues the run from its transcript; `prompt` is the new message (01 section 5.4).
+    /// Continues the shift from its transcript; `prompt` is the new message (01 section 5.4).
     pub resume: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct PendingTool {
     pub id: ToolCallId,
-    pub run: RunId,
+    pub shift: ShiftId,
     pub name: SmolStr,
     pub input: Value,
 }
@@ -59,18 +59,18 @@ pub enum Effect {
     Tool(PendingTool),
     /// A `model:hooks:due` entry as the graph holds it.
     Hook(Value),
-    /// A `model:router:queue` entry as the graph holds it.
-    Router(Value),
+    /// A `model:navigator:queue` entry as the graph holds it.
+    Navigator(Value),
     Advise {
         checkpoint: SmolStr,
     },
     /// Snapshot and commit-log flush; the executor answers with `Msg::Persisted`.
     Persist,
-    Cancel(RunId),
-    /// A run is (or was made) a background run: a foreground wait on it ends.
-    Detach(RunId),
-    /// The run's status says `compacting` (`/compact`): it is told to at its next turn.
-    Compact(RunId),
+    Cancel(ShiftId),
+    /// A shift is (or was made) a background shift: a foreground wait on it ends.
+    Detach(ShiftId),
+    /// The shift's status says `compacting` (`/compact`): it is told to at its next turn.
+    Compact(ShiftId),
     /// A `/model` request the reducer queued in `model:session:assist.pending`. The executor
     /// picks the model and answers with `Msg::ModelSwitched` carrying the same `id`.
     SetModel {
@@ -120,9 +120,9 @@ impl Effects {
         }
     }
 
-    /// Starts one run the orchestrator listed. Idempotent by id: asking again for a run that is
+    /// Starts one run the orchestrator listed. Idempotent by id: asking again for a shift that is
     /// live does nothing.
-    pub fn spawn_run(&mut self, spec: SpawnSpec) {
+    pub fn spawn_shift(&mut self, spec: SpawnSpec) {
         match &self.wired {
             Some(w) => w.orch.start(&w.launcher, &w.store, spec),
             None => (self.sink)(Effect::Spawn(spec)),
@@ -145,15 +145,15 @@ impl Effects {
             w.orch.observe(graph);
         }
 
-        // A run that was handed to the spawner but has not said `RunStarted` yet still shows as
+        // A shift that was handed to the spawner but has not said `ShiftStarted` yet still shows as
         // queued, so `runnable` has not charged it a slot. It heads the list (the order is
         // oldest first), so taking no more than the free slots keeps the limit.
         let num = |k: &str, of: &str| graph.read_key(k).and_then(|v| get(v, of)).and_then(as_i64);
-        let room = num(LIMITS, "max_concurrent_runs").unwrap_or(8)
+        let room = num(LIMITS, "max_concurrent_shifts").unwrap_or(8)
             - num(ORCH_COUNTS, "running").unwrap_or(0);
         for v in read(ORCH_RUNNABLE).iter().take(room.max(0) as usize) {
             if let Some(spec) = spawn_spec(v) {
-                found.push((format!("run:{}", spec.run).into(), Effect::Spawn(spec)));
+                found.push((format!("shift:{}", spec.shift).into(), Effect::Spawn(spec)));
             }
         }
         for v in read(TOOLS_PENDING) {
@@ -169,9 +169,12 @@ impl Effects {
                 found.push((format!("hook:{id}").into(), Effect::Hook(v.clone())));
             }
         }
-        for v in read(ROUTER_QUEUE) {
-            if let Some(f) = get(v, "fork").and_then(as_i64) {
-                found.push((format!("router:{f}").into(), Effect::Router(v.clone())));
+        for v in read(NAVIGATOR_QUEUE) {
+            if let Some(f) = get(v, "junction").and_then(as_i64) {
+                found.push((
+                    format!("navigator:{f}").into(),
+                    Effect::Navigator(v.clone()),
+                ));
             }
         }
         if let Some(Value::Str(cp)) = graph.read_key(CHECKPOINT_PENDING) {
@@ -206,29 +209,29 @@ impl Effects {
         if graph.read_key(PERSIST_DUE) == Some(&Value::Bool(true)) {
             found.push(("persist".into(), Effect::Persist));
         }
-        for id in read(RUNS_ORDER).iter().filter_map(as_str) {
-            let Ok(run) = id.parse::<RunId>() else {
+        for id in read(SHIFTS_ORDER).iter().filter_map(as_str) {
+            let Ok(shift) = id.parse::<ShiftId>() else {
                 continue;
             };
             let flagged =
-                graph.read_key(&run_key(id, "cancel_requested")) == Some(&Value::Bool(true));
+                graph.read_key(&shift_key(id, "cancel_requested")) == Some(&Value::Bool(true));
             if flagged {
-                found.push((format!("cancel:{id}").into(), Effect::Cancel(run)));
+                found.push((format!("cancel:{id}").into(), Effect::Cancel(shift)));
             }
             let background = graph
-                .read_key(&run_key(id, "meta"))
+                .read_key(&shift_key(id, "meta"))
                 .and_then(|m| get(m, "background"))
                 == Some(&Value::Bool(true));
             let status = graph
-                .read_key(&run_key(id, "status"))
+                .read_key(&shift_key(id, "status"))
                 .and_then(as_str)
-                .and_then(RunStatus::parse);
-            let ended = status.is_none_or(RunStatus::is_terminal);
-            if status == Some(RunStatus::Compacting) {
-                found.push((format!("compact:{id}").into(), Effect::Compact(run)));
+                .and_then(ShiftStatus::parse);
+            let ended = status.is_none_or(ShiftStatus::is_terminal);
+            if status == Some(ShiftStatus::Compacting) {
+                found.push((format!("compact:{id}").into(), Effect::Compact(shift)));
             }
             if background && !ended {
-                found.push((format!("detach:{id}").into(), Effect::Detach(run)));
+                found.push((format!("detach:{id}").into(), Effect::Detach(shift)));
             }
         }
 
@@ -242,7 +245,7 @@ impl Effects {
                 Effect::Spawn(_) => "spawn",
                 Effect::Tool(_) => "tool",
                 Effect::Hook(_) => "hook",
-                Effect::Router(_) => "router",
+                Effect::Navigator(_) => "navigator",
                 Effect::Advise { .. } => "advise",
                 Effect::Persist => "persist",
                 Effect::Cancel(_) => "cancel",
@@ -252,10 +255,10 @@ impl Effects {
             };
             let _span = tracing::trace_span!(target: "busfactory_trace", "effect", kind);
             match (effect, &orch) {
-                (Effect::Spawn(spec), _) => self.spawn_run(spec),
-                (Effect::Cancel(run), Some(o)) => o.cancel(run),
-                (Effect::Detach(run), Some(o)) => o.detach(run),
-                (Effect::Compact(run), Some(o)) => o.compact(run),
+                (Effect::Spawn(spec), _) => self.spawn_shift(spec),
+                (Effect::Cancel(shift), Some(o)) => o.cancel(shift),
+                (Effect::Detach(shift), Some(o)) => o.detach(shift),
+                (Effect::Compact(shift), Some(o)) => o.compact(shift),
                 (Effect::SetModel { id, target, model }, Some(o)) => {
                     if let Some(w) = &self.wired {
                         o.switch_model(&w.launcher, id, target, &model);
@@ -273,8 +276,8 @@ impl Effects {
 
 fn spawn_spec(v: &Value) -> Option<SpawnSpec> {
     Some(SpawnSpec {
-        run: get(v, "run").and_then(as_str)?.parse().ok()?,
-        agent: get(v, "agent").and_then(as_str)?.parse().ok()?,
+        shift: get(v, "shift").and_then(as_str)?.parse().ok()?,
+        driver: get(v, "driver").and_then(as_str)?.parse().ok()?,
         parent: get(v, "parent")
             .and_then(as_str)
             .and_then(|p| p.parse().ok()),
@@ -303,7 +306,7 @@ fn pending_tool(v: &Value) -> Option<PendingTool> {
     let id: ulid::Ulid = get(v, "id").and_then(as_str)?.parse().ok()?;
     Some(PendingTool {
         id: ToolCallId(id),
-        run: get(v, "run").and_then(as_str)?.parse().ok()?,
+        shift: get(v, "shift").and_then(as_str)?.parse().ok()?,
         name: get(v, "name").and_then(as_str)?.into(),
         input: get(v, "input").cloned().unwrap_or(Value::Null),
     })

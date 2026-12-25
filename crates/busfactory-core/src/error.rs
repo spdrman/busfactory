@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use busfactory_provider::{ConfigError, ProviderError};
 
 use crate::ids::AccountName;
-use crate::run::RunError;
+use crate::run::ShiftError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CredentialError {
@@ -24,7 +24,7 @@ pub enum CredentialError {
     NotAReference(AccountName),
     #[error("no account named {0}")]
     UnknownAccount(AccountName),
-    #[error("{}: mode {:04o} lets other users read the key; run: chmod 600 {}", .0.display(), .1, .0.display())]
+    #[error("{}: mode {:04o} lets other users read the key; shift: chmod 600 {}", .0.display(), .1, .0.display())]
     FileMode(PathBuf, u32),
     #[error("{}: the key file is not owned by you", .0.display())]
     FileOwner(PathBuf),
@@ -41,9 +41,9 @@ pub enum CredentialError {
     /// A token source (`gcloud auth print-access-token`) gave no token. Never carries its output.
     #[error("access token: {0}")]
     Token(String),
-    /// A run's provider refused the credential; the text is the run's banner.
+    /// A shift's provider refused the credential; the text is the shift's banner.
     #[error("{0}")]
-    RunRejected(String),
+    ShiftRejected(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -55,9 +55,9 @@ pub enum BusfactoryError {
     /// The config or settings file is invalid; the message carries `path:line`.
     #[error("config: {0}")]
     ConfigFile(#[from] crate::config::ConfigFileError),
-    /// `--agent <name>` or `@agent-<name>` names no definition.
-    #[error("no agent named {0}; see: busfactory agent list")]
-    UnknownAgent(String),
+    /// `--driver <name>` or `@driver-<name>` names no definition.
+    #[error("no driver named {0}; see: busfactory driver list")]
+    UnknownDriver(String),
     #[error("auth: {0}")]
     Auth(#[from] CredentialError),
     #[error("provider: {0}")]
@@ -68,22 +68,22 @@ pub enum BusfactoryError {
     Interrupted,
     #[error("budget exceeded: {0}")]
     Budget(String),
-    #[error("run failed: {0}")]
-    Run(#[from] RunError),
+    #[error("shift failed: {0}")]
+    Run(#[from] ShiftError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
 impl BusfactoryError {
     /// Process exit code (06 section 3). 9 is unassigned, 11 and 12 belong to `doctor` and
-    /// `agent validate`, which do not produce a `BusfactoryError`.
+    /// `driver validate`, which do not produce a `BusfactoryError`.
     pub fn exit_code(&self) -> u8 {
         match self {
             BusfactoryError::Io(_) => 1,
             BusfactoryError::Usage(_) => 2,
             BusfactoryError::Config(_)
             | BusfactoryError::ConfigFile(_)
-            | BusfactoryError::UnknownAgent(_) => 3,
+            | BusfactoryError::UnknownDriver(_) => 3,
             BusfactoryError::Auth(_) => 4,
             BusfactoryError::Provider(_) => 5,
             BusfactoryError::Denied(_) => 6,

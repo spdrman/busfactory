@@ -30,7 +30,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "RunStarted"
+            "const": "ShiftStarted"
           }
         },
         "required": [
@@ -41,8 +41,8 @@
         "required": [
           "type",
           "t",
-          "run",
-          "agent",
+          "shift",
+          "driver",
           "model",
           "account"
         ],
@@ -50,10 +50,10 @@
           "t": {
             "$ref": "#/definitions/timestamp"
           },
-          "run": {
+          "shift": {
             "$ref": "#/definitions/ulid"
           },
-          "agent": {
+          "driver": {
             "type": "string"
           },
           "model": {
@@ -80,14 +80,14 @@
         "required": [
           "type",
           "t",
-          "run",
+          "shift",
           "text"
         ],
         "properties": {
           "t": {
             "$ref": "#/definitions/timestamp"
           },
-          "run": {
+          "shift": {
             "$ref": "#/definitions/ulid"
           },
           "text": {
@@ -111,14 +111,14 @@
         "required": [
           "type",
           "t",
-          "run",
+          "shift",
           "call"
         ],
         "properties": {
           "t": {
             "$ref": "#/definitions/timestamp"
           },
-          "run": {
+          "shift": {
             "$ref": "#/definitions/ulid"
           },
           "call": {
@@ -155,7 +155,7 @@
         "required": [
           "type",
           "t",
-          "run",
+          "shift",
           "call_id",
           "ok",
           "bytes",
@@ -165,7 +165,7 @@
           "t": {
             "$ref": "#/definitions/timestamp"
           },
-          "run": {
+          "shift": {
             "$ref": "#/definitions/ulid"
           },
           "call_id": {
@@ -189,7 +189,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "RouterAnswered"
+            "const": "NavigatorAnswered"
           }
         },
         "required": [
@@ -200,7 +200,7 @@
         "required": [
           "type",
           "t",
-          "fork",
+          "junction",
           "kind",
           "choice",
           "p",
@@ -210,7 +210,7 @@
           "t": {
             "$ref": "#/definitions/timestamp"
           },
-          "fork": {
+          "junction": {
             "type": "integer",
             "minimum": 0
           },
@@ -237,7 +237,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "AdvisorSpoke"
+            "const": "InstructorSpoke"
           }
         },
         "required": [
@@ -285,7 +285,7 @@
           "type",
           "t",
           "id",
-          "run",
+          "shift",
           "tool",
           "input"
         ],
@@ -296,10 +296,10 @@
           "id": {
             "$ref": "#/definitions/ulid"
           },
-          "run": {
+          "shift": {
             "$ref": "#/definitions/ulid"
           },
-          "agent": {
+          "driver": {
             "type": "string"
           },
           "tool": {
@@ -357,7 +357,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "RunFinished"
+            "const": "ShiftFinished"
           }
         },
         "required": [
@@ -368,7 +368,7 @@
         "required": [
           "type",
           "t",
-          "run",
+          "shift",
           "status",
           "turns",
           "usage",
@@ -378,7 +378,7 @@
           "t": {
             "$ref": "#/definitions/timestamp"
           },
-          "run": {
+          "shift": {
             "$ref": "#/definitions/ulid"
           },
           "status": {
@@ -447,7 +447,7 @@
           "t",
           "session",
           "exit_code",
-          "handoff"
+          "transfer"
         ],
         "properties": {
           "t": {
@@ -461,7 +461,7 @@
             "minimum": 0,
             "maximum": 12
           },
-          "handoff": {
+          "transfer": {
             "type": [
               "string",
               "null"

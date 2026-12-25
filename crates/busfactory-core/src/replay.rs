@@ -1,7 +1,7 @@
-//! Recorded `Msg` streams (10 section 5): `msgs.jsonl` holds what a run sent, one JSON object per
+//! Recorded `Msg` streams (10 section 5): `msgs.jsonl` holds what a shift sent, one JSON object per
 //! line, and replaying it through `reduce` must land on the snapshot hash that was recorded.
 //!
-//! Only the messages a run task sends are recorded. Tool output and the run summary are
+//! Only the messages a shift task sends are recorded. Tool output and the shift summary are
 //! redacted to their lengths (a replay needs no more than that); the fake provider's text and
 //! the tool inputs are kept.
 
@@ -13,12 +13,12 @@ use busfactory_provider::{StopReason, StreamChunk, Usage};
 use serde_json::{json, Value};
 
 use crate::app::App;
-use crate::ids::{ForkId, PermissionId, RunId, ToolCallId};
+use crate::ids::{JunctionId, PermissionId, ShiftId, ToolCallId};
 use crate::msg::{
-    Checkpoint, Decision, HookEvent, HookOutcome, Msg, PermissionRequest, RouterAnswer,
-    RouterQuestion, ToolCall, ToolResult,
+    Checkpoint, Decision, HookEvent, HookOutcome, Msg, NavigatorAnswer, NavigatorQuestion,
+    PermissionRequest, ToolCall, ToolResult,
 };
-use crate::run::{RunError, RunResult};
+use crate::run::{ShiftError, ShiftResult};
 use crate::Role;
 
 fn chunk_json(c: &StreamChunk) -> Value {
@@ -41,55 +41,55 @@ fn chunk_json(c: &StreamChunk) -> Value {
     }
 }
 
-/// One line of `msgs.jsonl`, or `None` for a message a run task never sends.
+/// One line of `msgs.jsonl`, or `None` for a message a shift task never sends.
 pub fn msg_to_json(msg: &Msg) -> Option<Value> {
     Some(match msg {
-        Msg::RunStarted {
-            run,
-            agent,
+        Msg::ShiftStarted {
+            shift,
+            driver,
             role,
             parent,
             model,
             account,
         } => json!({
-            "msg": "RunStarted", "run": run.to_string(), "agent": agent.as_str(),
+            "msg": "ShiftStarted", "shift": shift.to_string(), "driver": driver.as_str(),
             "role": role.as_str(), "parent": parent.map(|p| p.to_string()),
             "model": model.0, "account": account.0,
         }),
-        Msg::Stream { run, chunks } => json!({
-            "msg": "Stream", "run": run.to_string(),
+        Msg::Stream { shift, chunks } => json!({
+            "msg": "Stream", "shift": shift.to_string(),
             "chunks": chunks.iter().map(chunk_json).collect::<Vec<_>>(),
         }),
-        Msg::ToolCallRequested { run, call } => json!({
-            "msg": "ToolCallRequested", "run": run.to_string(), "call": call.id.0.to_string(),
+        Msg::ToolCallRequested { shift, call } => json!({
+            "msg": "ToolCallRequested", "shift": shift.to_string(), "call": call.id.0.to_string(),
             "name": call.name, "input": call.input, "needs_permission": call.needs_permission,
         }),
         Msg::ToolCallFinished {
-            run,
+            shift,
             call_id,
             result,
             duration,
         } => json!({
-            "msg": "ToolCallFinished", "run": run.to_string(), "call": call_id.0.to_string(),
+            "msg": "ToolCallFinished", "shift": shift.to_string(), "call": call_id.0.to_string(),
             "content_len": result.content.len(), "is_error": result.is_error,
             "ms": duration.as_millis() as u64,
         }),
-        Msg::RunFinished { run, result } => {
+        Msg::ShiftFinished { shift, result } => {
             let mut r = serde_json::to_value(result).ok()?;
             r["summary"] = "".into();
             r["summary_len"] = result.summary.len().into();
             r["summary_file"] = Value::Null;
-            json!({"msg": "RunFinished", "run": run.to_string(), "result": r})
+            json!({"msg": "ShiftFinished", "shift": shift.to_string(), "result": r})
         }
-        Msg::RunFailed { run, error } => {
-            json!({"msg": "RunFailed", "run": run.to_string(), "error": error})
+        Msg::ShiftFailed { shift, error } => {
+            json!({"msg": "ShiftFailed", "shift": shift.to_string(), "error": error})
         }
-        Msg::UsageUpdate { run, usage } => {
-            json!({"msg": "UsageUpdate", "run": run.to_string(), "usage": usage})
+        Msg::UsageUpdate { shift, usage } => {
+            json!({"msg": "UsageUpdate", "shift": shift.to_string(), "usage": usage})
         }
         Msg::PermissionNeeded { request: r } => json!({
-            "msg": "PermissionNeeded", "id": r.id.to_string(), "agent": r.agent.as_str(),
-            "run": r.run.to_string(), "call": r.call.0.to_string(), "tool": r.tool,
+            "msg": "PermissionNeeded", "id": r.id.to_string(), "driver": r.driver.as_str(),
+            "shift": r.shift.to_string(), "call": r.call.0.to_string(), "tool": r.tool,
             "summary": r.summary,
         }),
         Msg::PermissionDecided {
@@ -101,39 +101,39 @@ pub fn msg_to_json(msg: &Msg) -> Option<Value> {
             "reason": reason,
         }),
         Msg::HookFired {
-            run,
+            shift,
             event,
             outcome,
         } => json!({
-            "msg": "HookFired", "run": run.map(|r| r.to_string()), "event": event,
+            "msg": "HookFired", "shift": shift.map(|r| r.to_string()), "event": event,
             "exit_code": outcome.exit_code, "message": outcome.message,
         }),
-        Msg::RouterAnswered {
-            fork,
+        Msg::NavigatorAnswered {
+            junction,
             question,
             answer,
         } => json!({
-            "msg": "RouterAnswered", "fork": fork.0, "kind": question.kind.as_str(),
+            "msg": "NavigatorAnswered", "junction": junction.0, "kind": question.kind.as_str(),
             "context": question.context, "choices": question.choices,
             "choice": answer.choice, "p": answer.p, "verdict": answer.verdict,
             "latency_ms": answer.latency.as_millis() as u64, "source": answer.source,
         }),
-        Msg::AdvisorSpoke {
+        Msg::InstructorSpoke {
             checkpoint,
             advice,
             tokens_read,
         } => json!({
-            "msg": "AdvisorSpoke", "checkpoint": checkpoint.name(), "advice": advice,
+            "msg": "InstructorSpoke", "checkpoint": checkpoint.name(), "advice": advice,
             "tokens_read": tokens_read,
         }),
         Msg::CheckpointHit { checkpoint, detail } => json!({
             "msg": "CheckpointHit", "checkpoint": checkpoint.name(), "detail": detail,
         }),
-        Msg::Compacted { run, pre_tokens } => {
-            json!({"msg": "Compacted", "run": run.to_string(), "pre_tokens": pre_tokens})
+        Msg::Compacted { shift, pre_tokens } => {
+            json!({"msg": "Compacted", "shift": shift.to_string(), "pre_tokens": pre_tokens})
         }
-        Msg::HandoffWritten { path } => {
-            json!({"msg": "HandoffWritten", "path": path.display().to_string()})
+        Msg::TransferWritten { path } => {
+            json!({"msg": "TransferWritten", "path": path.display().to_string()})
         }
         _ => return None,
     })
@@ -149,7 +149,7 @@ fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("{k}: not a string"))
 }
 
-fn run_id(v: &Value, k: &str) -> Result<RunId, String> {
+fn shift_id(v: &Value, k: &str) -> Result<ShiftId, String> {
     text(v, k)?.parse().map_err(|e| format!("{k}: {e}"))
 }
 
@@ -192,23 +192,23 @@ fn chunk_from_json(v: &Value) -> Result<StreamChunk, String> {
 
 /// The inverse of `msg_to_json`; redacted fields come back as filler of the recorded length.
 pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
-    let run = || run_id(v, "run");
+    let shift = || shift_id(v, "shift");
     Ok(match text(v, "msg")? {
-        "RunStarted" => Msg::RunStarted {
-            run: run()?,
-            agent: text(v, "agent")?
+        "ShiftStarted" => Msg::ShiftStarted {
+            shift: shift()?,
+            driver: text(v, "driver")?
                 .parse()
-                .map_err(|e| format!("agent: {e}"))?,
+                .map_err(|e| format!("driver: {e}"))?,
             role: Role::parse(text(v, "role")?).ok_or("role")?,
             parent: match field(v, "parent")? {
                 Value::Null => None,
-                _ => Some(run_id(v, "parent")?),
+                _ => Some(shift_id(v, "parent")?),
             },
             model: crate::ids::ModelId(text(v, "model")?.into()),
             account: crate::ids::AccountName(text(v, "account")?.into()),
         },
         "Stream" => Msg::Stream {
-            run: run()?,
+            shift: shift()?,
             chunks: field(v, "chunks")?
                 .as_array()
                 .ok_or("chunks")?
@@ -217,7 +217,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
                 .collect::<Result<_, _>>()?,
         },
         "ToolCallRequested" => Msg::ToolCallRequested {
-            run: run()?,
+            shift: shift()?,
             call: ToolCall {
                 id: call_id(v, "call")?,
                 name: text(v, "name")?.into(),
@@ -226,7 +226,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             },
         },
         "ToolCallFinished" => Msg::ToolCallFinished {
-            run: run()?,
+            shift: shift()?,
             call_id: call_id(v, "call")?,
             result: ToolResult {
                 content: "?".repeat(field(v, "content_len")?.as_u64().ok_or("len")? as usize),
@@ -235,30 +235,30 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             },
             duration: Duration::from_millis(field(v, "ms")?.as_u64().ok_or("ms")?),
         },
-        "RunFinished" => {
+        "ShiftFinished" => {
             let r = field(v, "result")?;
-            let mut result: RunResult = from_value(v, "result")?;
+            let mut result: ShiftResult = from_value(v, "result")?;
             result.summary = "?".repeat(field(r, "summary_len")?.as_u64().ok_or("len")? as usize);
-            Msg::RunFinished {
-                run: run()?,
+            Msg::ShiftFinished {
+                shift: shift()?,
                 result,
             }
         }
-        "RunFailed" => Msg::RunFailed {
-            run: run()?,
-            error: from_value::<RunError>(v, "error")?,
+        "ShiftFailed" => Msg::ShiftFailed {
+            shift: shift()?,
+            error: from_value::<ShiftError>(v, "error")?,
         },
         "UsageUpdate" => Msg::UsageUpdate {
-            run: run()?,
+            shift: shift()?,
             usage: from_value(v, "usage")?,
         },
         "PermissionNeeded" => Msg::PermissionNeeded {
             request: PermissionRequest {
                 id: permission_id(v)?,
-                agent: text(v, "agent")?
+                driver: text(v, "driver")?
                     .parse()
-                    .map_err(|e| format!("agent: {e}"))?,
-                run: run()?,
+                    .map_err(|e| format!("driver: {e}"))?,
+                shift: shift()?,
                 call: call_id(v, "call")?,
                 tool: text(v, "tool")?.into(),
                 summary: text(v, "summary")?.into(),
@@ -270,9 +270,9 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             reason: from_value(v, "reason")?,
         },
         "HookFired" => Msg::HookFired {
-            run: match field(v, "run")? {
+            shift: match field(v, "shift")? {
                 Value::Null => None,
-                _ => Some(run()?),
+                _ => Some(shift()?),
             },
             event: from_value::<HookEvent>(v, "event")?,
             outcome: HookOutcome {
@@ -280,14 +280,14 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
                 message: from_value(v, "message")?,
             },
         },
-        "RouterAnswered" => Msg::RouterAnswered {
-            fork: ForkId(field(v, "fork")?.as_u64().ok_or("fork")?),
-            question: RouterQuestion {
+        "NavigatorAnswered" => Msg::NavigatorAnswered {
+            junction: JunctionId(field(v, "junction")?.as_u64().ok_or("junction")?),
+            question: NavigatorQuestion {
                 kind: text(v, "kind")?.into(),
                 context: text(v, "context")?.into(),
                 choices: from_value(v, "choices")?,
             },
-            answer: RouterAnswer {
+            answer: NavigatorAnswer {
                 choice: text(v, "choice")?.into(),
                 p: field(v, "p")?.as_f64().ok_or("p")? as f32,
                 verdict: from_value(v, "verdict")?,
@@ -295,7 +295,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
                 source: from_value(v, "source")?,
             },
         },
-        "AdvisorSpoke" => Msg::AdvisorSpoke {
+        "InstructorSpoke" => Msg::InstructorSpoke {
             checkpoint: checkpoint(v)?,
             advice: text(v, "advice")?.into(),
             tokens_read: field(v, "tokens_read")?.as_u64().ok_or("tokens_read")?,
@@ -305,10 +305,10 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             detail: text(v, "detail")?.into(),
         },
         "Compacted" => Msg::Compacted {
-            run: run()?,
+            shift: shift()?,
             pre_tokens: field(v, "pre_tokens")?.as_u64().ok_or("pre_tokens")?,
         },
-        "HandoffWritten" => Msg::HandoffWritten {
+        "TransferWritten" => Msg::TransferWritten {
             path: text(v, "path")?.into(),
         },
         other => return Err(format!("cannot replay {other}")),

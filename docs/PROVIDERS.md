@@ -87,7 +87,7 @@ Rules:
 
 ### Old configs
 
-A 0.1.0 config loads unchanged. `docs/MIGRATION.md` has the three cases that change shape.
+The `[[account]]` and `[[provider]]` tables of a 0.1.0 config still load, but the rest of an old config does not, because 0.4.1 renamed it: see To 0.4.1 at the top of `docs/MIGRATION.md`. The three cases that change shape for providers are further down that page.
 
 ### What a model can do, and the wire quirks
 
@@ -109,7 +109,7 @@ compat = ["no_store", { max_tokens_field = "max_completion_tokens" }]
 ] }
 ```
 
-`capabilities` has `tools`, `parallel_tool_calls`, `thinking`, `effort`, `images`, `prompt_cache`, `logprobs`, `max_tools` and `system_role` (`separate` or `first_message`), each optional. `reasoning` says the model emits thinking or reasoning tokens at all; `capabilities.thinking` says a request may ask for a thinking budget, which is a different thing. The older `effort: true` on an entry still works and means `capabilities.effort`. A model's capabilities resolve in the same order as its table: the provider's `default_capabilities`, then the built-in table, then the cache, then your `models.json`, field by field, so an override file that only fixes a context window keeps what the built-in table said about tools. `degrade` and the router's "prefers logprobs" rule both read the resolved per-model capabilities (`Provider::capabilities_for`).
+`capabilities` has `tools`, `parallel_tool_calls`, `thinking`, `effort`, `images`, `prompt_cache`, `logprobs`, `max_tools` and `system_role` (`separate` or `first_message`), each optional. `reasoning` says the model emits thinking or reasoning tokens at all; `capabilities.thinking` says a request may ask for a thinking budget, which is a different thing. The older `effort: true` on an entry still works and means `capabilities.effort`. A model's capabilities resolve in the same order as its table: the provider's `default_capabilities`, then the built-in table, then the cache, then your `models.json`, field by field, so an override file that only fixes a context window keeps what the built-in table said about tools. `degrade` and the navigator's "prefers logprobs" rule both read the resolved per-model capabilities (`Provider::capabilities_for`).
 
 `compat` is the closed list of wire quirks that are not capabilities. A flag is a bare name, or a one-key table where it takes a value. Anything not in this list is not supported yet; it goes on the epic's "Later" list, never into the enum.
 
@@ -285,7 +285,7 @@ provider = "anthropic"
 fallback = ["anthropic-personal", "bedrock"]
 ```
 
-The run asks the next account the same thing, with the model resolved again there (an account that cannot serve it, or has no key, is skipped with a log line). It never switches after the first `TextDelta`, `ThinkingDelta` or `ToolUseStart`, because the user has already seen output from the first account. The five retries of a retryable error are per account. The account that gave way sits out of selection for a while (a quota until its window resets or 30 minutes, an overload 60 seconds, a failed login until `busfactory account test` passes), and that is kept in memory only. The run's header shows `↷ anthropic-personal`. An agent definition can set `fallback: []` to stay put. The advisor and the router fall back the same way. The full rules are in 04 section 4.3.
+The run asks the next account the same thing, with the model resolved again there (an account that cannot serve it, or has no key, is skipped with a log line). It never switches after the first `TextDelta`, `ThinkingDelta` or `ToolUseStart`, because the user has already seen output from the first account. The five retries of a retryable error are per account. The account that gave way sits out of selection for a while (a quota until its window resets or 30 minutes, an overload 60 seconds, a failed login until `busfactory account test` passes), and that is kept in memory only. The run's header shows `↷ anthropic-personal`. A driver definition can set `fallback: []` to stay put. The instructor and the navigator fall back the same way. The full rules are in 04 section 4.3.
 
 ## Tests
 

@@ -9,12 +9,12 @@ import { useTrace } from "./context";
 /** Rust walks the run for these, so a busy run is asked at most this often. */
 const REFRESH_MS = 1000;
 
-export function Metrics({ title, attempt, agent }: { title: string; attempt: string; agent: string | null }) {
+export function Metrics({ title, attempt, driver }: { title: string; attempt: string; driver: string | null }) {
   const { run, invoke, graph } = useTrace();
-  const node = agent === null ? undefined : graph?.nodes.get(`${attempt}/${agent}`);
-  // An agent's numbers are asked again when its node changes, an attempt's when the run grows.
+  const node = driver === null ? undefined : graph?.nodes.get(`${attempt}/${driver}`);
+  // A driver's numbers are asked again when its node changes, an attempt's when the run grows.
   const stamp = node ?? graph?.events;
-  const id = JSON.stringify([run, attempt, agent]);
+  const id = JSON.stringify([run, attempt, driver]);
   const [found, setFound] = useState<{ id: string; metrics: MetricsDto } | { id: string; error: string } | null>(null);
   const asked = useRef({ id: "", at: 0 });
   useEffect(() => {
@@ -24,7 +24,7 @@ export function Metrics({ title, attempt, agent }: { title: string; attempt: str
     const wait = asked.current.id === id ? Math.max(0, asked.current.at + REFRESH_MS - Date.now()) : 0;
     const timer = setTimeout(() => {
       asked.current = { id, at: Date.now() };
-      loadMetrics(invoke, run, attempt, agent).then(
+      loadMetrics(invoke, run, attempt, driver).then(
         (metrics) => !stop && setFound({ id, metrics }),
         (e) => !stop && setFound({ id, error: String(e) }),
       );
@@ -33,7 +33,7 @@ export function Metrics({ title, attempt, agent }: { title: string; attempt: str
       stop = true;
       clearTimeout(timer);
     };
-  }, [run, invoke, attempt, agent, id, stamp]);
+  }, [run, invoke, attempt, driver, id, stamp]);
   const now = found?.id === id ? found : null;
   return (
     <section aria-label={title}>

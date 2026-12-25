@@ -1,9 +1,24 @@
 //! Private files: everything busfactory writes under a session is readable by its owner only
 //! (07 section 1). Directories get `0700`, files `0600`; other platforms get the defaults.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+pub fn version_refusal(path: &Path, found: u64, current: u64) -> Option<String> {
+    match found.cmp(&current) {
+        Ordering::Equal => None,
+        Ordering::Less => Some(format!(
+            "{} was written by an older release and can't be continued",
+            path.display()
+        )),
+        Ordering::Greater => Some(format!(
+            "{} was written by a newer release, this one reads up to version {current}",
+            path.display()
+        )),
+    }
+}
 
 /// `create_dir_all` with mode `0700` on every directory it creates.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
@@ -136,7 +151,7 @@ pub fn write_atomic(path: &Path, data: impl AsRef<[u8]>) -> io::Result<()> {
 }
 
 /// Replaces `path` while holding an exclusive `fs4` lock on it, for the files two busfactory
-/// processes may write at once (ledgers, handoffs; 07 section 5). The lock is held for this one
+/// processes may write at once (logbooks, transfers; 07 section 5). The lock is held for this one
 /// write.
 pub fn write_locked(path: &Path, data: impl AsRef<[u8]>) -> io::Result<()> {
     use fs4::fs_std::FileExt;
@@ -169,7 +184,7 @@ pub fn read_locked(path: &Path) -> io::Result<Option<String>> {
 }
 
 /// Read, change and write back under one exclusive lock, for the files two processes may
-/// change at once (a ledger section, `LEARNINGS.md`). `change` gets the current text (empty for
+/// change at once (a logbook section, `LEARNINGS.md`). `change` gets the current text (empty for
 /// a file that did not exist) and returns the new one; its error leaves the file alone.
 pub fn update_locked(
     path: &Path,
@@ -258,7 +273,7 @@ mod tests {
     #[test]
     fn locked_writers_in_two_threads_never_interleave() {
         let tmp = tempfile::tempdir().unwrap();
-        let f = tmp.path().join("ledger.md");
+        let f = tmp.path().join("logbook.md");
         let writers: Vec<_> = ["a", "b"]
             .map(|c| {
                 let f = f.clone();

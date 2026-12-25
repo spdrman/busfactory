@@ -1,0 +1,10 @@
+# expect: stop 2: id `same` is already the id of stop 1
+[[stop]]
+id = "same"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "same"
+driver = "general"
+prompt = "q"

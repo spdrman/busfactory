@@ -38,7 +38,7 @@ jobs:
           BUSFACTORY_LIVE_KEY_NIGHTLY: ${{ secrets.BUSFACTORY_LIVE_KEY_NIGHTLY }}
         run: cargo test --locked -p busfactory-provider-openai --features live-tests --test live
 
-  # cargo-fuzz on the targets under fuzz/ (frontmatter, handoff YAML, the redactor, the
+  # cargo-fuzz on the targets under fuzz/ (frontmatter, transfer YAML, the redactor, the
   # tool-pattern matcher). The job does nothing until that directory exists.
   fuzz:
     runs-on: ubuntu-latest

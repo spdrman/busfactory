@@ -1,0 +1,15 @@
+name = "build"
+description = "Plan a change, implement it, verify it"
+
+[[stop]]
+driver = "plan"
+prompt = "Plan the change stop by stop, naming the files to touch: {{input}}"
+
+[[stop]]
+driver = "general"
+prompt = "Implement this plan: {{prev.summary}}"
+
+[[stop]]
+driver = "general"
+prompt = "Verify the change: build the project, run its tests and report the result. Task: {{input}}"
+on_fail = "retry:2"

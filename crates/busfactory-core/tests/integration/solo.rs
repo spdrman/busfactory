@@ -1,5 +1,5 @@
 //! One lead run over temp XDG directories, for the cases that need no orchestrator: hooks,
-//! permissions, retries, budgets, the advisor and the router. Like `Rig`, holding a `Solo`
+//! permissions, retries, budgets, the instructor and the navigator. Like `Rig`, holding a `Solo`
 //! checks at the end of the test that no log line and no file under its tree has a credential.
 #![allow(dead_code)]
 
@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use busfactory_core::agent::discover::discover;
 use busfactory_core::config::Hooks;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::tools::Bash;
 use busfactory_core::*;
 use busfactory_provider::fake::{FakeProvider, Script};
@@ -20,10 +20,10 @@ use tokio::sync::mpsc;
 use crate::rig::path_env;
 
 /// A built-in definition in `bypass`, so that a tool call is not parked on a prompt.
-pub fn bypass(name: &str) -> AgentDef {
+pub fn bypass(name: &str) -> DriverDef {
     let dir = TempDir::new().unwrap();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
-    let mut d = found.agents[&name.parse::<AgentName>().unwrap()].clone();
+    let mut d = found.drivers[&name.parse::<DriverName>().unwrap()].clone();
     d.permission_mode = PermissionMode::Bypass;
     d
 }
@@ -40,14 +40,14 @@ pub struct Done {
 }
 
 impl Done {
-    pub fn finished(&self) -> &RunResult {
+    pub fn finished(&self) -> &ShiftResult {
         self.msgs
             .iter()
             .find_map(|m| match m {
-                Msg::RunFinished { result, .. } => Some(result),
+                Msg::ShiftFinished { result, .. } => Some(result),
                 _ => None,
             })
-            .expect("a RunFinished")
+            .expect("a ShiftFinished")
     }
 
     pub fn count(&self, name: &str) -> usize {
@@ -68,7 +68,7 @@ impl Done {
             .collect()
     }
 
-    /// The system notes (advice, router guesses) that request `n` carried.
+    /// The system notes (advice, navigator guesses) that request `n` carried.
     pub fn notes(&self, n: usize) -> Vec<String> {
         self.fake.requests()[n]
             .request
@@ -120,18 +120,18 @@ impl Solo {
     }
 
     /// Plays `script` as the lead `def`. `tweak` may change the config and the dependencies
-    /// before the run starts, `on` sees every message with the run's handle as it arrives.
+    /// before the shift starts, `on` sees every message with the shift's handle as it arrives.
     pub async fn go_with(
         &self,
         script: Script,
-        def: AgentDef,
-        tweak: impl FnOnce(&mut RunConfig, &mut RunDeps),
-        mut on: impl FnMut(&Msg, &RunHandle),
+        def: DriverDef,
+        tweak: impl FnOnce(&mut ShiftConfig, &mut ShiftDeps),
+        mut on: impl FnMut(&Msg, &ShiftHandle),
     ) -> Done {
         let fake = Arc::new(FakeProvider::new(script));
         let (tx, mut rx) = mpsc::channel(MSG_CAPACITY);
-        let mut cfg = RunConfig {
-            run: RunId::new(),
+        let mut cfg = ShiftConfig {
+            shift: ShiftId::new(),
             def,
             prompt: "do it".into(),
             parent: None,
@@ -151,7 +151,7 @@ impl Solo {
             start: Start::New,
             worktree: None,
         };
-        let mut deps = RunDeps {
+        let mut deps = ShiftDeps {
             provider: fake.clone(),
             creds: Arc::new(fake_credential()),
             tools: self.tools(Gate::default()),
@@ -166,10 +166,10 @@ impl Solo {
         let mut msgs = Vec::new();
         while let Some(m) = tokio::time::timeout(Duration::from_secs(3600), rx.recv())
             .await
-            .expect("the run hung")
+            .expect("the shift hung")
         {
             on(&m, &handle);
-            let last = m.name() == "RunFinished";
+            let last = m.name() == "ShiftFinished";
             msgs.push(m);
             if last {
                 break;
@@ -182,8 +182,8 @@ impl Solo {
     pub async fn go(
         &self,
         script: Script,
-        def: AgentDef,
-        tweak: impl FnOnce(&mut RunConfig, &mut RunDeps),
+        def: DriverDef,
+        tweak: impl FnOnce(&mut ShiftConfig, &mut ShiftDeps),
     ) -> Done {
         self.go_with(script, def, tweak, |_, _| {}).await
     }

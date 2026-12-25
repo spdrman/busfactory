@@ -43,19 +43,19 @@ pub fn palette(th: &Theme) -> Palette {
 #[derive(Debug)]
 enum Piece<'a> {
     Lead(&'a Value),
-    Fork {
+    Junction {
         v: &'a Value,
         footer: bool,
         lead: String,
     },
     Card(&'a Value),
     Return(&'a Value),
-    /// A step of a loaded workflow, or the lanes of a fan-out as one box (#518).
-    Step(StepBox),
+    /// A stop of a loaded route, or the lanes of a fan-out as one box (#518).
+    Stop(StopBox),
 }
 
 #[derive(Debug, Default)]
-struct StepBox {
+struct StopBox {
     title: String,
     line: String,
     /// The state, over the bottom border.
@@ -73,7 +73,7 @@ struct Boxed<'a> {
 
 impl NodeContent for Boxed<'_> {
     fn render(&self, ctx: &NodeRenderContext, buf: &mut Buffer) {
-        fn step_box(buf: &mut Buffer, area: Rect, s: &StepBox, th: &Theme) {
+        fn stop_box(buf: &mut Buffer, area: Rect, s: &StopBox, th: &Theme) {
             let state = match s.status.as_str() {
                 "running" => th.swarm,
                 "done" => th.ok,
@@ -109,10 +109,12 @@ impl NodeContent for Boxed<'_> {
         buf.set_style(area, Style::new().bg(th.bg).fg(th.fg));
         match &self.piece {
             Piece::Lead(v) => widgets::lead_box(buf, area, v, th),
-            Piece::Fork { v, footer, lead } => widgets::fork_layer(buf, area, v, th, *footer, lead),
+            Piece::Junction { v, footer, lead } => {
+                widgets::junction_layer(buf, area, v, th, *footer, lead)
+            }
             Piece::Card(v) => widgets::card(buf, area, v, th),
             Piece::Return(v) => widgets::return_box(buf, area, v, th),
-            Piece::Step(s) => step_box(buf, area, s, th),
+            Piece::Stop(s) => stop_box(buf, area, s, th),
         }
     }
 }
@@ -148,7 +150,7 @@ fn node<'a>(
 #[derive(Debug, Default)]
 pub struct Dotted {
     cells: Vec<(i32, i32)>,
-    /// The step of `cells` the bright dot is on.
+    /// The stop of `cells` the bright dot is on.
     at: Option<usize>,
     dot: &'static str,
     travelling: &'static str,
@@ -215,7 +217,7 @@ fn on_screen(flow: &Flow<Boxed<'_>, Dotted>, id: &str, area: Rect) -> Option<Rec
     })
 }
 
-/// The centre column: lead box, fork layer, delegate row, cards, return box, joined by edges.
+/// The centre column: lead box, junction layer, assign row, cards, return box, joined by edges.
 /// Same arguments and same placement as the classic `ui::centre`.
 pub(crate) fn centre(
     buf: &mut Buffer,
@@ -224,14 +226,14 @@ pub(crate) fn centre(
     th: &Theme,
     (compact, first_card, tick): (bool, usize, i64),
 ) -> Centre {
-    const W: u16 = 40;
+    const W: u16 = 48;
     let narrow = |r: Rect| Rect {
         x: r.x + r.width.saturating_sub(W) / 2,
         width: r.width.min(W),
         ..r
     };
     let roomy = area.height >= 28;
-    let fork_h = if compact { 5 } else { 6 };
+    let junction_h = if compact { 5 } else { 6 };
     let y = Cell::new(area.y);
     let slot = |h: u16| {
         let r = Rect {
@@ -284,28 +286,28 @@ pub(crate) fn centre(
         ));
     }
     let gap = if roomy { Some(slot(2)) } else { None };
-    let fork = narrow(slot(fork_h));
-    let has_fork = fork.height > 0;
-    if has_fork {
+    let junction = narrow(slot(junction_h));
+    let has_junction = junction.height > 0;
+    if has_junction {
         nodes.push(node(
-            "fork",
-            world(fork.x, fork.y),
-            (fork.width, fork.height),
-            Piece::Fork {
-                v: v.fork,
+            "junction",
+            world(junction.x, junction.y),
+            (junction.width, junction.height),
+            Piece::Junction {
+                v: v.junction,
                 footer: !compact,
                 lead: lead_label,
             },
             th,
         ));
     }
-    if let Some(gap) = gap.filter(|g| g.height > 0 && has_lead && has_fork) {
-        // The lead's orange dot travels down to the fork layer.
+    if let Some(gap) = gap.filter(|g| g.height > 0 && has_lead && has_junction) {
+        // The lead's orange dot travels down to the junction layer.
         let x = narrow(gap).x + narrow(gap).width / 2;
         let at = usize::try_from(tick.rem_euclid(2)).unwrap_or(0);
         let cells = vec![world(x, gap.y), world(x, gap.y + 1)];
         edges.push(
-            Edge::new("lead-fork", "lead", "fork").with_content(connector(
+            Edge::new("lead-junction", "lead", "junction").with_content(connector(
                 cells,
                 Some(at),
                 Style::new().fg(th.lead),
@@ -315,7 +317,7 @@ pub(crate) fn centre(
     if roomy {
         let r = slot(1);
         if r.height > 0 {
-            widgets::delegate_label(buf, r, v.delegate, th);
+            widgets::assign_label(buf, r, v.assign, th);
         }
     }
     let connector_y = y.get();
@@ -376,15 +378,15 @@ pub(crate) fn centre(
             ret_planned = Some(r);
         }
     }
-    if roomy && has_fork && !shown.is_empty() {
-        // The fork splits into one dotted path per card, a dot travelling down each working one.
+    if roomy && has_junction && !shown.is_empty() {
+        // The junction splits into one dotted path per card, a dot travelling down each working one.
         let mid = narrow(Rect {
             y: connector_y,
             height: 1,
             ..area
         });
         let (xc, cy) = world(mid.x + mid.width / 2, connector_y);
-        let offsets = as_list(get(v.delegate, "connectors").unwrap_or(&Value::Null));
+        let offsets = as_list(get(v.assign, "connectors").unwrap_or(&Value::Null));
         let centre_of = |x: i32| x + i32::from(CARD_W / 2);
         for &(j, x) in &shown {
             let xi = centre_of(x);
@@ -401,8 +403,12 @@ pub(crate) fn centre(
                 .filter(|o| *o >= 0)
                 .map(|o| usize::try_from(o).unwrap_or(0) % path.len());
             edges.push(
-                Edge::new(format!("fork-card:{j}"), "fork", format!("card:{j}"))
-                    .with_content(connector(path, at, Style::new().fg(th.swarm))),
+                Edge::new(
+                    format!("junction-card:{j}"),
+                    "junction",
+                    format!("card:{j}"),
+                )
+                .with_content(connector(path, at, Style::new().fg(th.swarm))),
             );
         }
         // Below the cards the paths merge into one arrow at the return box; its head pulses
@@ -452,10 +458,10 @@ pub(crate) fn centre(
     c
 }
 
-/// One box of the diagram: a step, or all the lanes of a fan-out.
+/// One box of the diagram: a stop, or all the lanes of a fan-out.
 struct Unit {
     members: Vec<usize>,
-    /// (group, lane) of a step of an opened fan-out.
+    /// (group, lane) of a stop of an opened fan-out.
     lane: Option<(usize, usize)>,
     level: usize,
     /// Where it was put: row, left column (relative to the area) and width.
@@ -481,21 +487,31 @@ fn routing_matrix(
     buf: &mut Buffer,
     area: Rect,
     view: &FlowView,
-    matrix: &busfactory_core::workflow::matrix::Matrix,
+    matrix: &busfactory_core::route::matrix::Matrix,
     th: &Theme,
 ) {
     let lines = matrix.render(view.expanded);
     let fit = usize::from(area.height.saturating_sub(1)).max(1);
-    let first = view.scroll.unwrap_or(0).min(lines.len().saturating_sub(fit));
+    let first = view
+        .scroll
+        .unwrap_or(0)
+        .min(lines.len().saturating_sub(fit));
     view.drawn.set((first, lines.len(), fit));
     let head = Rect { height: 1, ..area };
     let about = format!(
-        "workflow {} {} routing matrix {} Ctrl+R diagram",
+        "route {} {} placement matrix {} Ctrl+R diagram",
         view.name,
         th.g("·"),
         th.g("·")
     );
-    widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+    widgets::put(
+        buf,
+        head,
+        1,
+        0,
+        &about,
+        Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+    );
     for (y, line) in lines.iter().skip(first).take(fit).enumerate() {
         let cleaned = busfactory_core::attach::clean(line, 400, false);
         let style = if line.starts_with(' ') || line.starts_with("pool:") {
@@ -507,20 +523,20 @@ fn routing_matrix(
     }
 }
 
-/// The loaded workflow in the centre column (#518): its steps as boxes in rows by how far they are
-/// from the start, its routes as edges, built with the same `Flow` and `Edge` as the dashboard's
+/// The loaded route in the centre column (#518): its stops as boxes in rows by how far they are
+/// from the start, its connections as connections, built with the same `Flow` and `Connection` as the dashboard's
 /// own diagram. Rows that do not fit are scrolled to, never cut.
-pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
-    /// Rows of a step box and the blank row under it, which the routes run through.
+pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
+    /// Rows of a stop box and the blank row under it, which the connections run through.
     const BOX_H: i32 = 3;
     const PITCH: i32 = BOX_H + 1;
-    /// Columns kept free on each side for the routes that skip rows or go back.
+    /// Columns kept free on each side for the connections that skip rows or go back.
     const GUTTER: u16 = 4;
     /// What a box says.
-    fn step_text(view: &FlowView, u: &Unit) -> StepBox {
+    fn stop_text(view: &FlowView, u: &Unit) -> StopBox {
         let on_path = u.members.iter().any(|m| view.path.contains(m));
         let mark = if on_path { "* " } else { "" };
-        let status = |m: usize| view.steps[m].status.as_deref().unwrap_or("");
+        let status = |m: usize| view.stops[m].status.as_deref().unwrap_or("");
         let glyph = |s: &str| match s {
             "running" => "●",
             "done" => "✓",
@@ -529,22 +545,26 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
             _ => "·",
         };
         if let [m] = u.members[..] {
-            let step = &view.steps[m];
+            let stop = &view.stops[m];
             let s = status(m);
-            let mut foot = match (&step.session, s) {
+            let mut foot = match (&stop.session, s) {
                 (_, "") => String::new(),
                 (Some(session), _) => format!("{s} on {session}"),
                 (None, _) => s.to_owned(),
             };
-            if let Some(ago) = step.since_ms.filter(|_| !foot.is_empty()).and_then(time_in_state) {
+            if let Some(ago) = stop
+                .since_ms
+                .filter(|_| !foot.is_empty())
+                .and_then(time_in_state)
+            {
                 foot = format!("{foot} · {ago}");
             }
-            if step.attempts > 1 && !foot.is_empty() {
-                foot = format!("{foot} · retried {}", step.attempts - 1);
+            if stop.attempts > 1 && !foot.is_empty() {
+                foot = format!("{foot} · retried {}", stop.attempts - 1);
             }
-            return StepBox {
-                title: format!("{mark}{}", step.key),
-                line: format!("{} · {}", step.agent, step.model),
+            return StopBox {
+                title: format!("{mark}{}", stop.key),
+                line: format!("{} · {}", stop.driver, stop.model),
                 foot: if foot.is_empty() {
                     foot
                 } else {
@@ -554,14 +574,14 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
                 critical: on_path,
             };
         }
-        let uniq = |f: fn(&crate::flowview::Step) -> &str| {
+        let uniq = |f: fn(&crate::flowview::Stop) -> &str| {
             let all: std::collections::BTreeSet<&str> =
-                u.members.iter().map(|&m| f(&view.steps[m])).collect();
+                u.members.iter().map(|&m| f(&view.stops[m])).collect();
             all.into_iter().collect::<Vec<_>>().join(", ")
         };
         let group = view.groups.iter().find(|g| g.lanes.concat() == u.members);
-        let first = &view.steps[u.members[0]].key;
-        let last = &view.steps[*u.members.last().unwrap_or(&u.members[0])].key;
+        let first = &view.stops[u.members[0]].key;
+        let last = &view.stops[*u.members.last().unwrap_or(&u.members[0])].key;
         // The worst or busiest state of the lanes colours the box.
         let state = ["failed", "running", "held", "queued", "done"]
             .into_iter()
@@ -574,13 +594,13 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
                 (n > 0).then(|| format!("{} {n} {s}", glyph(s)))
             })
             .collect();
-        StepBox {
+        StopBox {
             title: format!(
-                "{mark}{first} to {last}: {} steps, {} at once",
+                "{mark}{first} to {last}: {} stops, {} at once",
                 u.members.len(),
                 group.map_or(1, |g| g.at_once)
             ),
-            line: format!("{} · {}", uniq(|s| &s.agent), uniq(|s| &s.model)),
+            line: format!("{} · {}", uniq(|s| &s.driver), uniq(|s| &s.model)),
             foot: counts.join(", "),
             status: state.to_owned(),
             critical: on_path,
@@ -593,12 +613,19 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     if let Some(chart) = view.chart.as_ref().filter(|_| view.timeline) {
         let head = Rect { height: 1, ..area };
         let about = format!(
-            "workflow {} {} timeline {} Ctrl+T diagram",
+            "route {} {} timeline {} Ctrl+T diagram",
             view.name,
             th.g("·"),
             th.g("·")
         );
-        widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+        widgets::put(
+            buf,
+            head,
+            1,
+            0,
+            &about,
+            Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+        );
         let body = Rect {
             x: area.x + 1,
             y: area.y + 1,
@@ -619,8 +646,8 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
 
     // The boxes: a fan-out is one box until it is opened.
     let mut units: Vec<Unit> = Vec::new();
-    let mut unit_of = vec![usize::MAX; view.steps.len()];
-    for i in 0..view.steps.len() {
+    let mut unit_of = vec![usize::MAX; view.stops.len()];
+    for i in 0..view.stops.len() {
         if unit_of[i] != usize::MAX {
             continue;
         }
@@ -648,23 +675,23 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
         });
     }
 
-    // The routes between boxes, one per pair.
-    let mut routes: Vec<(usize, usize, Option<&str>, Option<u64>)> = Vec::new();
+    // The connections between boxes, one per pair.
+    let mut connections: Vec<(usize, usize, Option<&str>, Option<u64>)> = Vec::new();
     for l in &view.links {
         let (a, b) = (unit_of[l.from], unit_of[l.to]);
         if (a != b || l.times.is_some())
-            && !routes
+            && !connections
                 .iter()
                 .any(|r| (r.0, r.1, r.3.is_some()) == (a, b, l.times.is_some()))
         {
-            routes.push((a, b, l.when.as_deref(), l.times));
+            connections.push((a, b, l.when.as_deref(), l.times));
         }
     }
     // Longest path from the start. A lane stays on its head's level, as it is drawn across.
     let same_lane = |a: &Unit, b: &Unit| a.lane.is_some() && a.lane == b.lane;
     for _ in 0..units.len() {
         let mut moved = false;
-        for &(a, b, _, times) in &routes {
+        for &(a, b, _, times) in &connections {
             let level = units[a].level + usize::from(!same_lane(&units[a], &units[b]));
             if times.is_none() && level > units[b].level && level <= units.len() {
                 units[b].level = level;
@@ -708,7 +735,7 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
         } else {
             row.len() as i32
         };
-        let most = if slots == 1 { 56 } else { 40 };
+        let most = if slots == 1 { 56 } else { 44 };
         let w = ((inner_w - (slots - 1) * 2) / slots).min(most);
         let total = slots * w + (slots - 1) * 2;
         let left = i32::from(GUTTER) + (inner_w - total) / 2;
@@ -722,7 +749,7 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     let working = |u: &Unit| {
         u.members
             .iter()
-            .any(|&m| view.steps[m].status.as_deref() == Some("running"))
+            .any(|&m| view.stops[m].status.as_deref() == Some("running"))
     };
     let first = view
         .scroll
@@ -746,7 +773,7 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
             &format!("u{n}"),
             (u.x, y),
             (u.w as u16, BOX_H as u16),
-            Piece::Step(step_text(view, u)),
+            Piece::Stop(stop_text(view, u)),
             th,
         ));
     }
@@ -779,7 +806,7 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     let mut labels: Vec<(usize, i32, i32, bool, String)> = Vec::new();
     let (mut lefts, mut rights) = (0, 0);
     let right_edge = i32::from(area.width) - 1;
-    for (n, &(a, b, when, times)) in routes.iter().enumerate() {
+    for (n, &(a, b, when, times)) in connections.iter().enumerate() {
         let (from, to) = (&units[a], &units[b]);
         let (ya, yb) = (top_of(from.row), top_of(to.row));
         let (mid_a, mid_b) = (ya + 1, yb + 1);
@@ -807,7 +834,7 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
             let g = ya + BOX_H;
             if let Some(said) = said {
                 // On the outer side of the arrow, so it never sits on the rule.
-                let before = cx_b < cx_a;
+                let before = cx_b < cx_a || cx_b + 2 + said.chars().count() as i32 > right_edge;
                 let x = if before { cx_b - 1 } else { cx_b + 2 };
                 labels.push((from.row, g, x, before, said));
             }
@@ -841,8 +868,16 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
                 (end, "▾")
             };
             if let Some(said) = said {
-                let x = if to.lane.is_some() { to.x } else { cx_b + 2 };
-                labels.push((to.row, yb - 1, x, false, said));
+                let before =
+                    to.lane.is_none() && cx_b + 2 + said.chars().count() as i32 > right_edge;
+                let x = if to.lane.is_some() {
+                    to.x
+                } else if before {
+                    cx_b - 1
+                } else {
+                    cx_b + 2
+                };
+                labels.push((to.row, yb - 1, x, before, said));
             }
             (corners, head)
         };
@@ -889,7 +924,7 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
         }
     }
 
-    let name = format!("workflow {}", view.name);
+    let name = format!("route {}", view.name);
     let keys = !view.pinned || view.focused;
     let head = Rect { height: 1, ..area };
     let x = widgets::put(
@@ -908,7 +943,7 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
         let focus = if view.focused { ", focused" } else { "" };
         // How to leave it comes first: a narrow column cuts the end of this line (#539).
         about.push_str(&format!(" {} pinned{focus}", th.g("·")));
-        about.push_str(&format!(" {} /workflow unpin", th.g("·")));
+        about.push_str(&format!(" {} /route unpin", th.g("·")));
         if view.focused {
             about.push_str(&format!(" {} Esc leaves", th.g("·")));
         } else {

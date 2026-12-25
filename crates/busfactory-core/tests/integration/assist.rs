@@ -1,5 +1,5 @@
-//! 10 section 4, bullets 7 and 8: the advisor's `same_error_x2` checkpoint and the router's
-//! `sharp` and `split` verdicts. The lead, the advisor and the router each get their own fake.
+//! 10 section 4, bullets 7 and 8: the instructor's `same_error_x2` checkpoint and the navigator's
+//! `sharp` and `split` verdicts. The lead, the instructor and the navigator each get their own fake.
 
 use std::sync::Arc;
 
@@ -26,11 +26,11 @@ fn seat(fake: &Arc<FakeProvider>, account: &str) -> Seat {
     }
 }
 
-fn advisor(script: Script) -> (Arc<Assist>, Arc<FakeProvider>) {
+fn instructor(script: Script) -> (Arc<Assist>, Arc<FakeProvider>) {
     let fake = Arc::new(FakeProvider::new(script));
-    let seat = AdvisorSeat {
+    let seat = InstructorSeat {
         seat: seat(&fake, "adv"),
-        def: bypass("advisor"),
+        def: bypass("instructor"),
         enabled: ["before_plan", "same_error_x2", "before_done"]
             .map(String::from)
             .to_vec(),
@@ -39,23 +39,23 @@ fn advisor(script: Script) -> (Arc<Assist>, Arc<FakeProvider>) {
     (Assist::new(Some(seat), None), fake)
 }
 
-fn router(script: Script) -> (Arc<Assist>, Arc<FakeProvider>) {
+fn navigator(script: Script) -> (Arc<Assist>, Arc<FakeProvider>) {
     let fake = Arc::new(FakeProvider::new(script));
-    let seat = RouterSeat {
+    let seat = NavigatorSeat {
         seat: seat(&fake, "rtr"),
-        system: "route".into(),
+        system: "connection".into(),
         threshold: 0.85,
         max_per_turn: 10,
-        label: "ROUTER".into(),
+        label: "NAVIGATOR".into(),
     };
     (Assist::new(None, Some(seat)), fake)
 }
 
 #[tokio::test]
-async fn same_error_x2_triggers_the_advisor_once_per_pair_and_the_advice_lands_on_the_next_request()
-{
+async fn same_error_x2_triggers_the_instructor_once_per_pair_and_the_advice_lands_on_the_next_request(
+) {
     let s = Solo::new();
-    let (assist, advisor) = advisor(script(say("wrong fixture")));
+    let (assist, instructor) = instructor(script(say("wrong fixture")));
     let bad = |n: u32| call("read", json!({"path": format!("/nope/file{n}.txt")}));
     let lead = script(
         bad(1)
@@ -81,16 +81,16 @@ async fn same_error_x2_triggers_the_advisor_once_per_pair_and_the_advice_lands_o
         ["same_error_x2"],
         "two failures make a pair, the third starts another"
     );
-    assert_eq!(done.count("AdvisorSpoke"), 1);
-    assert_eq!(advisor.requests().len(), 1);
+    assert_eq!(done.count("InstructorSpoke"), 1);
+    assert_eq!(instructor.requests().len(), 1);
     // The advice is a system message on the lead's next request, and not on the ones before.
     assert!(done.notes(1).is_empty());
-    assert_eq!(done.notes(2), ["[advisor] wrong fixture"]);
+    assert_eq!(done.notes(2), ["[instructor] wrong fixture"]);
 }
 
 fn pick(choice: &str, p: f32) -> Script {
     script([
-        Step::RouterAnswer {
+        Step::NavigatorAnswer {
             choice: choice.into(),
             p,
         },
@@ -98,17 +98,17 @@ fn pick(choice: &str, p: f32) -> Script {
     ])
 }
 
-/// A tool call that fails at once, which is what the router is asked `retry_or_stop` about.
+/// A tool call that fails at once, which is what the navigator is asked `retry_or_stop` about.
 fn empty_bash() -> serde_json::Value {
     json!({"command": " "})
 }
 
 #[tokio::test]
-async fn router_sharp_applies_in_code_and_split_lands_in_the_leads_request_as_a_note() {
+async fn navigator_sharp_applies_in_code_and_split_lands_in_the_leads_request_as_a_note() {
     let s = Solo::new();
 
     // Sharp: `stop + ask` at 0.9 ends the turn with the tool's error, no note, no second turn.
-    let (assist, _) = router(pick("stop + ask", 0.9));
+    let (assist, _) = navigator(pick("stop + ask", 0.9));
     let lead = script(call("bash", empty_bash()).into_iter().chain(say("never")));
     let done = s
         .go(lead, bypass("lead"), |_, d| d.assist = Some(assist))
@@ -117,14 +117,14 @@ async fn router_sharp_applies_in_code_and_split_lands_in_the_leads_request_as_a_
         .msgs
         .iter()
         .filter_map(|m| match m {
-            Msg::RouterAnswered { answer, .. } => Some(answer.verdict),
+            Msg::NavigatorAnswered { answer, .. } => Some(answer.verdict),
             _ => None,
         })
         .collect();
     assert_eq!(answered, [Verdict::Sharp]);
     let r = done.finished();
-    assert_eq!(r.status, RunStatus::Partial);
-    assert_eq!(r.error.as_ref().unwrap().kind, RunErrorKind::Tool);
+    assert_eq!(r.status, ShiftStatus::Partial);
+    assert_eq!(r.error.as_ref().unwrap().kind, ShiftErrorKind::Tool);
     assert_eq!(
         done.fake.requests().len(),
         1,
@@ -132,7 +132,7 @@ async fn router_sharp_applies_in_code_and_split_lands_in_the_leads_request_as_a_
     );
 
     // Split: the same answer at 0.58 is only a guess, and the lead gets it as a note.
-    let (assist, _) = router(pick("stop + ask", 0.58));
+    let (assist, _) = navigator(pick("stop + ask", 0.58));
     let lead = script(call("bash", empty_bash()).into_iter().chain(say("ok")));
     let done = s
         .go(lead, bypass("lead"), |_, d| d.assist = Some(assist))
@@ -141,17 +141,20 @@ async fn router_sharp_applies_in_code_and_split_lands_in_the_leads_request_as_a_
         .msgs
         .iter()
         .filter_map(|m| match m {
-            Msg::RouterAnswered { answer, .. } => Some(answer.verdict),
+            Msg::NavigatorAnswered { answer, .. } => Some(answer.verdict),
             _ => None,
         })
         .collect();
     assert_eq!(verdicts, [Verdict::Split]);
     let notes = done.notes(1);
     assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].starts_with("[router] retry_or_stop"), "{notes:?}");
+    assert!(
+        notes[0].starts_with("[navigator] retry_or_stop"),
+        "{notes:?}"
+    );
     assert!(
         notes[0].contains("stop + ask") && notes[0].contains("split") && notes[0].contains("0.58"),
         "{notes:?}"
     );
-    assert_eq!(done.finished().status, RunStatus::Completed);
+    assert_eq!(done.finished().status, ShiftStatus::Completed);
 }

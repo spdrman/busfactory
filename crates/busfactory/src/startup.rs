@@ -12,25 +12,25 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use busfactory_core::agent::discover::{discover, scope_dirs, Discovered};
 use busfactory_core::assist::Seat;
 use busfactory_core::config::{self, Loaded};
-use busfactory_core::continuity::{handoff, Layout};
+use busfactory_core::continuity::{transfer, Layout};
+use busfactory_core::driver::discover::{discover, scope_dirs, Discovered};
 use busfactory_core::permission::bypass_allowed;
 use busfactory_core::persist::fs::create_private_dir;
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::persist::retention::prune_if_due;
-use busfactory_core::persist::session::{read_runs, SessionMeta, SessionWriter};
-use busfactory_core::workflow::host::{Grants, Schedule};
+use busfactory_core::persist::session::{check_current, read_runs, SessionMeta, SessionWriter};
+use busfactory_core::route::host::{Grants, RouteSchedule};
 use busfactory_core::{
-    expand, parse_mentions, AccountName, AccountRegistry, AccountView, AgentName, App, AutoHandoff,
-    Bash, Budgets, BusfactoryError, Compactor, CreateHandoff, CredentialStore, Delegate, Effects,
-    Fork, Gate, HookEvent, HookInput, HookRunner, LedgerUpdate, Limits, MemoryAppend, MemoryRead,
-    MemoryWrite, ModelCompactor, ModelDefaults, ModelId, Msg, Orchestrator, PermissionMode, Recall,
-    Redactor, ResumeRun, Roster, RunConfig, RunDeps, RunHandle, RunResult, RunWorkflow, Sandbox,
-    SelectHints, SendMessage, SessionId, Start, ToolExecutor, ToolLimits, ToolPattern,
-    ToolRegistry, Triggers, WebFetch, MSG_CAPACITY,
+    expand, parse_mentions, AccountName, AccountRegistry, AccountView, App, AssignDriver,
+    AutoTransfer, Bash, Budgets, BusfactoryError, Compactor, CreateTransfer, CredentialStore,
+    DriverName, Effects, Fork, Gate, HookEvent, HookInput, HookRunner, Limits, LogbookUpdate,
+    MemoryAppend, MemoryRead, MemoryWrite, ModelCompactor, ModelDefaults, ModelId, Msg,
+    Orchestrator, PermissionMode, Recall, Redactor, ResumeShift, Roster, RunRoute, Sandbox,
+    SelectHints, SendMessage, SessionId, ShiftConfig, ShiftDeps, ShiftHandle, ShiftResult, Start,
+    ToolExecutor, ToolLimits, ToolPattern, ToolRegistry, Triggers, WebFetch, MSG_CAPACITY,
 };
 use busfactory_graph::mini::MiniGraph;
 use busfactory_provider::fake::{FakeProvider, Script};
@@ -42,10 +42,10 @@ use notify::RecursiveMode;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
-use crate::agent_watch::{self, AgentWatch};
 use crate::cli::{Global, RunArgs};
 use crate::continuity::{self, Continuity};
 use crate::control::{self, Line};
+use crate::driver_watch::{self, DriverWatch};
 use crate::events;
 use crate::keychain::OsKeychain;
 use crate::launch::ChildLauncher;
@@ -82,39 +82,39 @@ pub struct Ctx {
     pub loaded: Option<Loaded>,
     pub session: Option<Session>,
     pub app: Option<App<MiniGraph>>,
-    pub agents: Option<Discovered>,
+    pub drivers: Option<Discovered>,
     pub accounts: Option<Accounts>,
     pub rt: Option<Runtime>,
     pub signals: Option<Signals>,
-    pub agent_watch: Option<AgentWatch>,
-    pub handoff_watch: Option<AgentWatch>,
+    pub driver_watch: Option<DriverWatch>,
+    pub transfer_watch: Option<DriverWatch>,
     /// Everything the session writes to its directory; `None` until the graph exists.
     pub writer: Option<SessionWriter>,
-    pub plan: Option<(RunConfig, RunDeps)>,
+    pub plan: Option<(ShiftConfig, ShiftDeps)>,
     /// Starts the lead's children, hands their results back and holds the limits.
     pub orch: Option<Arc<Orchestrator>>,
     pub launcher: Option<Arc<ChildLauncher>>,
-    /// The connection to this program's own `busfactory mcp`, which the workflow author uses; `None`
+    /// The connection to this program's own `busfactory mcp`, which the route author uses; `None`
     /// when the user has their own `[mcp.busfactory]` or it did not start.
     pub author: Option<Arc<busfactory_core::mcp::Client>>,
     /// What runs `[hooks]` and the definitions' hooks; runs nothing under `--no-hooks`.
     pub hooks: Option<Arc<HookRunner>>,
     pub rx: Option<mpsc::Receiver<Msg>>,
-    pub handle: Option<RunHandle>,
-    pub finished: Option<RunResult>,
+    pub handle: Option<ShiftHandle>,
+    pub finished: Option<ShiftResult>,
     pub interrupted: bool,
     /// The control channel on stdin (`--json` with the prompt on the command line).
     pub control: Option<mpsc::UnboundedReceiver<Line>>,
-    /// The other end of what the `workflow` tool sends the attached session (#353); only an
+    /// The other end of what the `route` tool sends the attached session (#353); only an
     /// interactive session started with `--control-attach` has one.
-    pub attached_steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
-    /// The pool of attached sessions, shared by the registry and the workflow tool (#479).
+    pub attached_stops: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
+    /// The pool of attached sessions, shared by the registry and the route tool (#479).
     pub attach_pool: Option<Arc<busfactory_core::attach_pool::Shared>>,
-    /// The `workflow` tool, which `/workflow run` reaches directly when no lead runs (#530).
-    pub workflow_tool: Option<Arc<RunWorkflow>>,
-    /// The outcome for the handoff from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
+    /// The `route` tool, which `/route run` reaches directly when no lead runs (#530).
+    pub route_tool: Option<Arc<RunRoute>>,
+    /// The outcome for the transfer from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
     pub outcome: Option<String>,
-    /// The ledger, handoffs, memory and learnings of the session (01 section 8).
+    /// The logbook, transfers, memory and learnings of the session (01 section 8).
     pub continuity: Option<Continuity>,
     /// Closes the `--trace` file when the session's context is dropped.
     pub trace_guard: Option<TraceGuard>,
@@ -135,12 +135,12 @@ impl Ctx {
             loaded: None,
             session: None,
             app: None,
-            agents: None,
+            drivers: None,
             accounts: None,
             rt: None,
             signals: None,
-            agent_watch: None,
-            handoff_watch: None,
+            driver_watch: None,
+            transfer_watch: None,
             writer: None,
             plan: None,
             orch: None,
@@ -152,9 +152,9 @@ impl Ctx {
             finished: None,
             interrupted: false,
             control: None,
-            attached_steps: None,
+            attached_stops: None,
             attach_pool: None,
-            workflow_tool: None,
+            route_tool: None,
             outcome: None,
             continuity: None,
             trace_guard: None,
@@ -183,7 +183,7 @@ pub fn steps() -> Vec<Box<dyn Step>> {
         Box::new(LoadConfig),
         Box::new(OpenSession),
         Box::new(BuildGraph),
-        Box::new(DiscoverAgents),
+        Box::new(DiscoverDrivers),
         Box::new(LoadAccounts),
         Box::new(StartRuntime),
         Box::new(EnterLoop),
@@ -195,13 +195,13 @@ pub fn steps() -> Vec<Box<dyn Step>> {
 /// What the TUI needs before it can draw: steps 1 to 8. Step 8 wires the orchestrator and the
 /// launcher into the app's effects and builds no lead: the reducer queues the lead when the first
 /// prompt is sent, and the launcher starts it like any other run.
-pub fn interactive_steps() -> Vec<Box<dyn Step>> {
+pub fn interactive_stops() -> Vec<Box<dyn Step>> {
     vec![
         Box::new(ParseCli),
         Box::new(LoadConfig),
         Box::new(OpenSession),
         Box::new(BuildGraph),
-        Box::new(DiscoverAgents),
+        Box::new(DiscoverDrivers),
         Box::new(LoadAccounts),
         Box::new(StartRuntime),
         Box::new(EnterLoop),
@@ -291,8 +291,8 @@ impl Step for ParseCli {
                 text.trim_end_matches(['\n', '\r']).to_owned()
             }
         };
-        // `--agent` may bring its own `initial_prompt`, which the loop step looks up.
-        if ctx.prompt.trim().is_empty() && ctx.global.agent.is_none() {
+        // `--driver` may bring its own `initial_prompt`, which the loop step looks up.
+        if ctx.prompt.trim().is_empty() && ctx.global.driver.is_none() {
             return Err(usage(
                 "busfactory run [OPTIONS] <PROMPT>  (or pipe the prompt on stdin)",
             ));
@@ -374,8 +374,9 @@ impl Step for OpenSession {
             .session_dir
             .clone()
             .unwrap_or_else(|| paths.state.join("sessions").join(id.to_string()));
+        check_current(&dir)?;
         create_private_dir(&dir.join("runs"))?;
-        // Resuming a run goes on in its own session: same id and start, the same meta file.
+        // Resuming a shift goes on in its own session: same id and start, the same meta file.
         let old = ctx
             .run
             .resume
@@ -388,7 +389,7 @@ impl Step for OpenSession {
                 events::rfc3339(SystemTime::now()),
                 ctx.global.topic.clone(),
                 ctx.cwd.clone(),
-                ctx.global.agent.as_deref().unwrap_or("lead"),
+                ctx.global.driver.as_deref().unwrap_or("lead"),
             ),
         };
         let id = meta.id.parse().unwrap_or(id);
@@ -411,7 +412,7 @@ impl Step for OpenSession {
             (None, true) => "interrupted".to_owned(),
             (None, false) => "unknown".to_owned(),
         });
-        session.meta.handoff_outcome = ctx.outcome.clone();
+        session.meta.transfer_outcome = ctx.outcome.clone();
         session.meta.ended = Some(events::rfc3339(SystemTime::now()));
         session.meta.write(&session.dir)?;
         let indexed = Index::open(&paths.data.join("index.sqlite"))
@@ -457,11 +458,11 @@ impl Step for BuildGraph {
 
 // 5 ---------------------------------------------------------------------------------------
 
-struct DiscoverAgents;
+struct DiscoverDrivers;
 
-impl Step for DiscoverAgents {
+impl Step for DiscoverDrivers {
     fn name(&self) -> &'static str {
-        "agents"
+        "drivers"
     }
 
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
@@ -473,22 +474,22 @@ impl Step for DiscoverAgents {
             .config;
         let dirs = |v: &[String]| -> Vec<PathBuf> { v.iter().map(|d| ctx.cwd.join(d)).collect() };
         let found = discover(
-            ctx.global.agents.as_deref(),
+            ctx.global.drivers.as_deref(),
             &ctx.cwd,
-            Some(&paths.config.join("agents")),
-            &dirs(&cfg.agents.extra_dirs),
-            &dirs(&cfg.agents.trusted_dirs),
+            Some(&paths.config.join("drivers")),
+            &dirs(&cfg.drivers.extra_dirs),
+            &dirs(&cfg.drivers.trusted_dirs),
         )
         .map_err(|e| BusfactoryError::Usage(e.to_string()))?;
         for w in &found.warnings {
             eprintln!("busfactory: warning: {w}");
         }
         let app = ctx.app.as_mut().ok_or_else(|| not_ready("graph"))?;
-        app.step(Msg::AgentsReloaded {
-            defs: found.agents.values().cloned().collect(),
+        app.step(Msg::DriversReloaded {
+            defs: found.drivers.values().cloned().collect(),
             warnings: found.warnings.clone(),
         })?;
-        ctx.agents = Some(found);
+        ctx.drivers = Some(found);
         Ok(())
     }
 }
@@ -629,7 +630,7 @@ impl Step for LoadAccounts {
 // 7 ---------------------------------------------------------------------------------------
 
 /// The tokio runtime and the signal handlers. The hook runner starts here once it exists (B1.3);
-/// the watcher on the agent directories starts with the loop, which owns the channel it feeds.
+/// the watcher on the driver directories starts with the loop, which owns the channel it feeds.
 struct StartRuntime;
 
 impl Step for StartRuntime {
@@ -674,11 +675,11 @@ impl Step for EnterLoop {
             .ok_or_else(|| not_ready("config"))?
             .config;
         let acc = ctx.accounts.as_ref().ok_or_else(|| not_ready("accounts"))?;
-        let agents = ctx.agents.as_ref().ok_or_else(|| not_ready("agents"))?;
+        let drivers = ctx.drivers.as_ref().ok_or_else(|| not_ready("drivers"))?;
         let session = ctx.session.as_ref().ok_or_else(|| not_ready("session"))?;
         let paths = ctx.paths.as_ref().ok_or_else(|| not_ready("paths"))?;
 
-        // `session resume --run`: the run's own definition, model and account, from its transcript.
+        // `session resume --run`: the shift's own definition, model and account, from its transcript.
         let resume = match ctx.run.resume {
             Some(run) => {
                 let file = session
@@ -692,25 +693,25 @@ impl Step for EnterLoop {
             }
             None => None,
         };
-        let name: AgentName = match &resume {
-            Some((_, meta)) => meta.agent.clone(),
+        let name: DriverName = match &resume {
+            Some((_, meta)) => meta.driver.clone(),
             None => ctx
                 .global
-                .agent
+                .driver
                 .as_deref()
                 .unwrap_or("lead")
                 .parse()
-                .map_err(|e: busfactory_core::InvalidAgentName| {
+                .map_err(|e: busfactory_core::InvalidDriverName| {
                     BusfactoryError::Usage(e.to_string())
                 })?,
         };
-        let mut def = agents
-            .agents
+        let mut def = drivers
+            .drivers
             .get(&name)
-            .ok_or_else(|| BusfactoryError::UnknownAgent(name.to_string()))?
+            .ok_or_else(|| BusfactoryError::UnknownDriver(name.to_string()))?
             .clone();
 
-        // `--agent` submits the definition's `initial_prompt` first (01 section 4.2); a prompt
+        // `--driver` submits the definition's `initial_prompt` first (01 section 4.2); a prompt
         // on the command line follows it.
         // The TUI starts no lead here: its prompt waits in the input line.
         let mut prompt = if ctx.interactive {
@@ -720,7 +721,7 @@ impl Step for EnterLoop {
         };
         if let (false, Some(_), Some(initial), None) = (
             ctx.interactive,
-            &ctx.global.agent,
+            &ctx.global.driver,
             &def.initial_prompt,
             &resume,
         ) {
@@ -735,55 +736,53 @@ impl Step for EnterLoop {
                 "busfactory run [OPTIONS] <PROMPT>  (or pipe the prompt on stdin)".into(),
             ));
         }
-        // `@agent-<name> <rest>` opens the lead with a delegate to that agent (01 section 4.2).
-        // Each `@agent-<name>` in the prompt is one such delegate (#390).
+        // `@driver-<name> <rest>` opens the lead with an assign to that driver (01 section 4.2).
+        // Each `@driver-<name>` in the prompt is one such assign (#390).
         let mut forced = Vec::new();
-        for (agent, rest) in parse_mentions(&prompt)
+        for (driver, rest) in parse_mentions(&prompt)
             .into_iter()
             .filter(|_| resume.is_none())
         {
-            if !agents.agents.contains_key(&agent) {
-                return Err(BusfactoryError::UnknownAgent(agent.to_string()));
+            if !drivers.drivers.contains_key(&driver) {
+                return Err(BusfactoryError::UnknownDriver(driver.to_string()));
             }
             if rest.is_empty() {
                 return Err(BusfactoryError::Usage(format!(
-                    "@agent-{agent}: say what it should do"
+                    "@driver-{driver}: say what it should do"
                 )));
             }
             forced.push((
-                "delegate".to_owned(),
-                serde_json::json!({"agent": agent, "prompt": rest, "background": false}),
+                "assign_driver".to_owned(),
+                serde_json::json!({"driver": driver, "prompt": rest, "background": false}),
             ));
         }
-        // `--workflow <name>` takes the prompt as the workflow's input (01 section 8.4); the lead
-        // opens with a `workflow` call and then goes on with the report in hand.
-        let workflow_dirs = busfactory_core::workflow::dirs(&ctx.cwd, Some(&paths.config));
-        if let (Some(name), None) = (ctx.run.workflow.clone(), &resume) {
+        // `--route <name>` takes the prompt as the route's input (01 section 8.4); the lead
+        // opens with a `route` call and then goes on with the report in hand.
+        let route_dirs = busfactory_core::route::dirs(&ctx.cwd, Some(&paths.config));
+        if let (Some(name), None) = (ctx.run.route.clone(), &resume) {
             // The scheduler runs what the chain runner calls plan-only (#427); what neither can
             // run is refused here, before anything starts.
-            let found = busfactory_core::workflow::list(&workflow_dirs)
+            let found = busfactory_core::route::list(&route_dirs)
                 .into_iter()
                 .find(|f| f.name == name)
                 .ok_or_else(|| {
-                    BusfactoryError::Usage(format!(
-                        "no workflow named {name} (busfactory workflow list)"
-                    ))
+                    BusfactoryError::Usage(format!("no route named {name} (busfactory route list)"))
                 })?;
             let wf = found.trusted().map_err(BusfactoryError::Usage)?;
-            if let Some(why) = busfactory_core::workflow::host::unhosted(wf) {
+            if let Some(why) = busfactory_core::route::host::unhosted(wf) {
                 return Err(BusfactoryError::Usage(why));
             }
-            // A headless run has no attached session to hand the step to, so nothing starts.
+            // A headless run has no attached session to hand the stop to, so nothing starts.
             if wf.uses_attached() {
                 return Err(BusfactoryError::Usage(format!(
-                    "workflow {name} has an attached step, which runs from the interactive session started with --control-attach (/workflow run {name}); nothing was started"
+                    "route {name} has an attached stop, which runs from the interactive session started with --control-attach (/route run {name}); nothing was started"
                 )));
             }
             forced = vec![(
-                "workflow".to_owned(),
+                "route".to_owned(),
                 serde_json::json!({"name": name, "input": prompt}),
             )];
-            prompt = format!("/workflow {name} {prompt}");
+            prompt = format!("/route {name} {prompt}");
         }
         let limits = Limits::resolve(cfg, |k| std::env::var(k).ok())?;
 
@@ -794,9 +793,16 @@ impl Step for EnterLoop {
         let i_know = std::env::var("BUSFACTORY_I_KNOW").ok();
         let bypass = bypass_allowed(def.permission_mode, i_know.as_deref())?;
         let pattern = |flag: &str, text: &str| {
-            text.parse::<ToolPattern>().map_err(|()| {
+            let parsed = text.parse::<ToolPattern>().map_err(|()| {
                 BusfactoryError::Usage(format!("{flag} {text}: want tool or tool(specifier)"))
-            })
+            })?;
+            match busfactory_core::driver::validate::tool_is_known(&parsed.tool) {
+                true => Ok(parsed),
+                false => Err(BusfactoryError::Usage(format!(
+                    "{flag} {text}: `{}` is not a tool busfactory has",
+                    parsed.tool
+                ))),
+            }
         };
         for text in &ctx.global.deny {
             def.tools.deny.push(pattern("--deny", text)?);
@@ -824,29 +830,36 @@ impl Step for EnterLoop {
             };
         let defaults = ModelDefaults {
             default_model: Some(session_default.clone()),
-            advisor_model: pick(&ctx.global.advisor, &cfg.defaults.advisor_model),
-            router_model: pick(&ctx.global.router, &cfg.defaults.router_model),
+            instructor_model: pick(&ctx.global.instructor, &cfg.defaults.instructor_model),
+            navigator_model: pick(&ctx.global.navigator, &cfg.defaults.navigator_model),
             swarm_model: pick(&None, &cfg.defaults.swarm_model),
         };
 
         let (tx, rx) = mpsc::channel(MSG_CAPACITY);
         let orch = Orchestrator::new(limits.clone(), tx.clone());
-        let mut roster = Roster::of(agents.agents.values());
+        let mut roster = Roster::of(drivers.drivers.values());
         let index_file = paths.data.join("index.sqlite");
-        if cfg.agents.roster_stats && index_file.is_file() {
+        if cfg.drivers.roster_stats && index_file.is_file() {
             // Counts only (H1.5): the suffix never carries a word a past run wrote.
             match Index::open(&index_file) {
                 Ok(idx) => {
+                    let failed = std::cell::RefCell::new(None);
                     roster.text =
-                        busfactory_core::agent::roster::text_with(agents.agents.values(), |n| {
+                        busfactory_core::driver::roster::text_with(drivers.drivers.values(), |n| {
                             let s = idx
-                                .agent_stats(
+                                .driver_stats(
                                     n.as_str(),
-                                    busfactory_core::agent::roster::RECENT_RUNS,
+                                    busfactory_core::driver::roster::RECENT_SHIFTS,
                                 )
+                                .inspect_err(|e| {
+                                    failed.borrow_mut().get_or_insert_with(|| e.to_string());
+                                })
                                 .ok()?;
-                            Some((s.runs, s.completed))
-                        })
+                            Some((s.shifts, s.completed))
+                        });
+                    if let Some(e) = failed.into_inner() {
+                        eprintln!("busfactory: warning: roster stats: {e}");
+                    }
                 }
                 Err(e) => eprintln!("busfactory: warning: roster stats: {e}"),
             }
@@ -871,9 +884,9 @@ impl Step for EnterLoop {
                 kind: cfg.tools.sandbox,
                 network: cfg.tools.sandbox_network,
             })
-            // This same binary is the devq client. If it cannot name itself, `busfactory` on
+            // This same binary is the depot client. If it cannot name itself, `busfactory` on
             // `PATH` is it.
-            .with_devq(
+            .with_depot(
                 std::env::current_exe().unwrap_or_else(|_| "busfactory".into()),
                 &cfg.tools,
             ),
@@ -937,11 +950,10 @@ impl Step for EnterLoop {
                 registry.register(tool);
             }
         }
-        // The workflow author talks to `busfactory mcp` over stdio, read-only (no `--allow`): started
+        // The route author talks to `busfactory mcp` over stdio, read-only (no `--allow`): started
         // here, at the first point the registry is built, because it is built once. A user's own
         // `[mcp.busfactory]` is theirs and is left alone.
-        let wants_author =
-            ctx.interactive || ctx.global.agent.as_deref() == Some("workflow-author");
+        let wants_author = ctx.interactive || ctx.global.driver.as_deref() == Some("route-author");
         let author = if wants_author && !cfg.mcp.contains_key("busfactory") {
             let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
             let server = crate::author::server(false);
@@ -964,7 +976,7 @@ impl Step for EnterLoop {
                     Some(client)
                 }
                 Err(why) => {
-                    eprintln!("busfactory: warning: mcp.busfactory (the workflow author): {why}");
+                    eprintln!("busfactory: warning: mcp.busfactory (the route author): {why}");
                     None
                 }
             }
@@ -974,19 +986,19 @@ impl Step for EnterLoop {
         let mut to_attached = None;
         if ctx.interactive && ctx.global.control_attach {
             let (to, from) = mpsc::channel(8);
-            ctx.attached_steps = Some(from);
+            ctx.attached_stops = Some(from);
             to_attached = Some(to);
-            // The pool's cap is the run cap: attached steps count like any other run.
+            // The pool's cap is the run cap: attached stops count like any other shift.
             ctx.attach_pool = Some(Arc::new(busfactory_core::attach_pool::Shared::new(
-                limits.max_concurrent_runs as usize,
+                limits.max_concurrent_shifts as usize,
             )));
         }
-        // Workflows run on the scheduler (#427). Approvals come only from the command line.
+        // Routes run on the scheduler (#427). Approvals come only from the command line.
         let scheduled_launcher = Arc::new(std::sync::OnceLock::new());
-        let schedule = Schedule {
-            root: paths.state.join("workflow-runs"),
-            grants: std::sync::Mutex::new(ctx.run.workflow.clone().map(|workflow| Grants {
-                workflow,
+        let timetable = RouteSchedule {
+            root: paths.state.join("route-runs"),
+            grants: std::sync::Mutex::new(ctx.run.route.clone().map(|route| Grants {
+                route,
                 approve: ctx.run.approve.clone(),
                 reconcile: ctx.run.reconcile.clone(),
                 resume: ctx.run.carry_on,
@@ -997,7 +1009,7 @@ impl Step for EnterLoop {
                 .filter(|u| !u.trim().is_empty())
                 .unwrap_or_else(|| "local-user".into()),
             redactor: ctx.redactor.clone(),
-            port: Arc::new(crate::workflow_host::Port {
+            port: Arc::new(crate::route_host::Port {
                 launcher: scheduled_launcher.clone(),
                 cwd: ctx.cwd.clone(),
                 extensions: paths.data.join("extensions"),
@@ -1006,17 +1018,17 @@ impl Step for EnterLoop {
                 redactor: ctx.redactor.clone(),
             }),
         };
-        let workflow = Arc::new(RunWorkflow::new(
+        let route = Arc::new(RunRoute::new(
             orch.clone(),
             hooks.clone(),
-            workflow_dirs.clone(),
+            route_dirs.clone(),
             to_attached,
-            Some(schedule),
+            Some(timetable),
             ctx.attach_pool.clone(),
         ));
-        ctx.workflow_tool = Some(workflow.clone());
-        registry.register(workflow);
-        registry.register(Arc::new(Delegate::new(orch.clone())));
+        ctx.route_tool = Some(route.clone());
+        registry.register(route);
+        registry.register(Arc::new(AssignDriver::new(orch.clone())));
         // Skills (EPIC H): the tool only exists when there is something to load.
         let skill_user = paths.config.join("skills");
         let skill_extra: Vec<PathBuf> = cfg
@@ -1032,17 +1044,17 @@ impl Step for EnterLoop {
             registry.register(Arc::new(tool));
         }
         registry.register(Arc::new(Fork::new(orch.clone())));
-        registry.register(Arc::new(ResumeRun::new(orch.clone())));
+        registry.register(Arc::new(ResumeShift::new(orch.clone())));
         registry.register(Arc::new(SendMessage::new(orch.clone())));
-        // The ledger, the handoffs and the memory (01 section 8). The allow-list decides who
+        // The logbook, the transfers and the memory (01 section 8). The allow-list decides who
         // gets which: the continuity tools are the lead's, `memory_*` need `memory:`.
         let layout = Layout::new(&ctx.cwd, cfg, &paths.data, ctx.global.topic.as_deref())
             .map_err(BusfactoryError::Usage)?;
-        registry.register(Arc::new(LedgerUpdate::new(
+        registry.register(Arc::new(LogbookUpdate::new(
             layout.clone(),
             ctx.redactor.clone(),
         )));
-        registry.register(Arc::new(CreateHandoff::new(
+        registry.register(Arc::new(CreateTransfer::new(
             layout.clone(),
             ctx.redactor.clone(),
             ctx.outcome.clone(),
@@ -1058,9 +1070,9 @@ impl Step for EnterLoop {
             .map_err(|e| BusfactoryError::Usage(format!("tools.deny_patterns: {e}")))?;
         let tools = Arc::new(tools);
         let launcher = Arc::new(ChildLauncher {
-            agents: std::sync::RwLock::new(
-                agents
-                    .agents
+            drivers: std::sync::RwLock::new(
+                drivers
+                    .drivers
                     .iter()
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect(),
@@ -1091,7 +1103,7 @@ impl Step for EnterLoop {
             defs: Default::default(),
             worktrees: paths.cache.join("worktrees").join(session.id.to_string()),
             assist: Default::default(),
-            workflow_dirs: workflow_dirs.clone(),
+            route_dirs: route_dirs.clone(),
             author_server: author.is_some(),
             author_write: Default::default(),
         });
@@ -1104,7 +1116,7 @@ impl Step for EnterLoop {
             .values()
             .flatten()
             .any(|h| h.kind == busfactory_core::HookKind::Prompt)
-            || agents.agents.values().any(|d| {
+            || drivers.drivers.values().any(|d| {
                 d.hooks
                     .values()
                     .flatten()
@@ -1124,11 +1136,11 @@ impl Step for EnterLoop {
                 Err(e) => eprintln!("busfactory: warning: prompt hooks have no model to ask: {e}"),
             }
         }
-        // The advisor and the router get their own models and accounts, or a note on stderr
+        // The instructor and the navigator get their own models and accounts, or a note on stderr
         // saying why they are off.
         let assist = launcher.set_assist(
-            ctx.global.advisor.as_deref(),
-            ctx.global.router.as_deref(),
+            ctx.global.instructor.as_deref(),
+            ctx.global.navigator.as_deref(),
             cfg,
         );
 
@@ -1144,13 +1156,13 @@ impl Step for EnterLoop {
                     .as_ref()
                     .map(|m| format!("defaults.model {m}"))
             });
-        let advisor_seat = assist
+        let instructor_seat = assist
             .as_ref()
-            .and_then(|a| a.advisor.as_ref())
+            .and_then(|a| a.instructor.as_ref())
             .map(|a| a.seat.model.0.to_string());
-        let router_seat = assist
+        let navigator_seat = assist
             .as_ref()
-            .and_then(|a| a.router.as_ref())
+            .and_then(|a| a.navigator.as_ref())
             .map(|r| r.label.clone());
 
         // The lead: `--account`, then the definition's `account`, then the chain (04 section 4.1).
@@ -1173,7 +1185,7 @@ impl Step for EnterLoop {
                     },
                     SelectHints {
                         explicit: ctx.global.account.as_deref().map(|a| AccountName(a.into())),
-                        agent: def.account.clone(),
+                        driver: def.account.clone(),
                         ..SelectHints::default()
                     },
                 ),
@@ -1183,9 +1195,9 @@ impl Step for EnterLoop {
             let fallback = launcher.fallback_for(&picked.account, &target, def.fallback.as_deref());
             let run = resume
                 .as_ref()
-                .map_or_else(busfactory_core::RunId::new, |(run, _)| *run);
+                .map_or_else(busfactory_core::ShiftId::new, |(run, _)| *run);
             launcher.remember(run, &picked.account, &picked.model, &def);
-            // A resumed run that worked in a worktree goes back to the one it kept (09 section 7).
+            // A resumed shift that worked in a worktree goes back to the one it kept (09 section 7).
             let (cwd, worktree) = match (&resume, def.isolation) {
                 (Some(_), busfactory_core::Isolation::Worktree) => {
                     let info = busfactory_core::worktree::create(
@@ -1197,16 +1209,12 @@ impl Step for EnterLoop {
                 }
                 _ => (ctx.cwd.clone(), None),
             };
-            // `/fix <text>` or `/workflow <name> <text>` as the prompt is the same as `--workflow`.
+            // `/fix <text>` or `/route <name> <text>` as the prompt is the same as `--route`.
             if forced.is_empty() {
-                forced.extend(
-                    launcher
-                        .slash_workflow(&prompt)
-                        .filter(|_| resume.is_none()),
-                );
+                forced.extend(launcher.slash_route(&prompt).filter(|_| resume.is_none()));
             }
-            let run_cfg = RunConfig {
-                run,
+            let shift_cfg = ShiftConfig {
+                shift: run,
                 def,
                 prompt,
                 parent: None,
@@ -1233,19 +1241,22 @@ impl Step for EnterLoop {
                 },
                 worktree,
             };
-            // The lead writes an auto-handoff before every compaction (`auto_handoff_on_compact`);
+            // The lead writes an auto-transfer before every compaction (`auto_transfer_on_compact`);
             // the same model is asked for learnings when the session ends.
             let compactor = Arc::new(ModelCompactor {
                 provider: picked.provider.clone(),
                 creds: picked.creds.clone(),
-                model: run_cfg.model.clone(),
-                handoff: cfg.continuity.auto_handoff_on_compact.then(|| AutoHandoff {
-                    layout: layout.clone(),
-                    redactor: ctx.redactor.clone(),
-                }),
+                model: shift_cfg.model.clone(),
+                transfer: cfg
+                    .continuity
+                    .auto_transfer_on_compact
+                    .then(|| AutoTransfer {
+                        layout: layout.clone(),
+                        redactor: ctx.redactor.clone(),
+                    }),
             });
             let extractor = compactor.clone();
-            let deps = RunDeps {
+            let deps = ShiftDeps {
                 provider: picked.provider,
                 creds: picked.creds,
                 tools,
@@ -1255,7 +1266,7 @@ impl Step for EnterLoop {
                 assist,
                 fallback,
             };
-            Some((run_cfg, deps, extractor))
+            Some((shift_cfg, deps, extractor))
         };
         let (plan, extractor) = match planned {
             Some((cfg, deps, e)) => (Some((cfg, deps)), Some(e)),
@@ -1266,8 +1277,8 @@ impl Step for EnterLoop {
             app.set_limits(&limits)?;
             app.set_session_view(
                 model_flag.as_deref(),
-                (advisor_seat.as_deref(), advisor_seat.is_some()),
-                (router_seat.as_deref(), router_seat.is_some()),
+                (instructor_seat.as_deref(), instructor_seat.is_some()),
+                (navigator_seat.as_deref(), navigator_seat.is_some()),
             )?;
             app.effects =
                 Effects::orchestrated(orch.clone(), launcher.clone(), app.store.clone(), |_| {});
@@ -1284,77 +1295,81 @@ impl Step for EnterLoop {
             }
         }
 
-        if cfg.agents.reload_on_change {
-            let (cli_json, cwd) = (ctx.global.agents.clone(), ctx.cwd.clone());
-            let user_dir = paths.config.join("agents");
+        if cfg.drivers.reload_on_change {
+            let (cli_json, cwd) = (ctx.global.drivers.clone(), ctx.cwd.clone());
+            let user_dir = paths.config.join("drivers");
             let dirs = |v: &[String]| -> Vec<PathBuf> { v.iter().map(|d| cwd.join(d)).collect() };
-            let (extra, trusted) = (dirs(&cfg.agents.extra_dirs), dirs(&cfg.agents.trusted_dirs));
+            let (extra, trusted) = (
+                dirs(&cfg.drivers.extra_dirs),
+                dirs(&cfg.drivers.trusted_dirs),
+            );
             let watched: Vec<PathBuf> = scope_dirs(&cwd, Some(&user_dir), &extra)
                 .into_iter()
                 .map(|(_, d)| d)
                 .collect();
             let said = tx.downgrade();
-            let known = std::sync::Mutex::new(ctx.agents.as_ref().map_or_else(Vec::new, |a| {
-                a.agents
+            let known = std::sync::Mutex::new(ctx.drivers.as_ref().map_or_else(Vec::new, |a| {
+                a.drivers
                     .values()
                     .cloned()
-                    .collect::<Vec<busfactory_core::AgentDef>>()
+                    .collect::<Vec<busfactory_core::DriverDef>>()
             }));
             let reload = move || {
                 let found =
                     discover(cli_json.as_deref(), &cwd, Some(&user_dir), &extra, &trusted).ok()?;
-                let defs: Vec<busfactory_core::AgentDef> = found.agents.values().cloned().collect();
+                let defs: Vec<busfactory_core::DriverDef> =
+                    found.drivers.values().cloned().collect();
                 // The session says what it reloaded, not only that it did (#477).
                 let changed = {
                     let mut known = known
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let changed = busfactory_core::agent::reload_summary(&known, &defs);
+                    let changed = busfactory_core::driver::reload_summary(&known, &defs);
                     known.clone_from(&defs);
                     changed
                 };
                 if let (false, Some(tx)) = (changed.is_empty(), said.upgrade()) {
                     let _ = tx.blocking_send(Msg::Said {
-                        text: format!("reloaded agents: {}", changed.join(", ")),
+                        text: format!("reloaded drivers: {}", changed.join(", ")),
                     });
                 }
-                Some(Msg::AgentsReloaded {
+                Some(Msg::DriversReloaded {
                     defs,
                     warnings: found.warnings,
                 })
             };
-            match agent_watch::start(&watched, RecursiveMode::NonRecursive, &tx, reload) {
-                Ok(w) => ctx.agent_watch = Some(w),
-                Err(e) => eprintln!("busfactory: warning: not watching agent directories: {e}"),
+            match driver_watch::start(&watched, RecursiveMode::NonRecursive, &tx, reload) {
+                Ok(w) => ctx.driver_watch = Some(w),
+                Err(e) => eprintln!("busfactory: warning: not watching driver directories: {e}"),
             }
         }
 
-        // At `session_start` the lead is shown the topic's newest handoff and the ledger, and
-        // `model:handoff:latest` and `model:ledger` are filled in. A resumed run has its
+        // At `session_start` the lead is shown the topic's newest transfer and the logbook, and
+        // `model:transfer:latest` and `model:logbook` are filled in. A resumed shift has its
         // conversation already.
         if let Some(app) = ctx.app.as_mut() {
             let shown = session_continuity.start(app);
-            if let (Some((run_cfg, _)), None) = (ctx.plan.as_mut(), ctx.run.resume) {
-                run_cfg.context.splice(0..0, shown);
+            if let (Some((shift_cfg, _)), None) = (ctx.plan.as_mut(), ctx.run.resume) {
+                shift_cfg.context.splice(0..0, shown);
             }
         }
-        // A second busfactory in the same project can write a handoff at any time, so the directory
+        // A second busfactory in the same project can write a transfer at any time, so the directory
         // is watched too (07 section 5).
-        let handoffs = session_continuity.layout.handoffs();
+        let transfers = session_continuity.layout.transfers();
         let reload = {
-            let dir = handoffs.clone();
-            move || handoff::latest(&dir, None).map(|path| Msg::HandoffWritten { path })
+            let dir = transfers.clone();
+            move || transfer::latest(&dir, None).map(|path| Msg::TransferWritten { path })
         };
         ctx.continuity = Some(session_continuity);
-        match agent_watch::start(&[handoffs], RecursiveMode::Recursive, &tx, reload) {
-            Ok(w) => ctx.handoff_watch = Some(w),
-            Err(e) => eprintln!("busfactory: warning: not watching the handoff directory: {e}"),
+        match driver_watch::start(&[transfers], RecursiveMode::Recursive, &tx, reload) {
+            Ok(w) => ctx.transfer_watch = Some(w),
+            Err(e) => eprintln!("busfactory: warning: not watching the transfer directory: {e}"),
         }
         Ok(())
     }
 
     fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
-        ctx.agent_watch = None;
+        ctx.driver_watch = None;
         // Session end: a clean worktree a killed run left behind goes, a dirty one stays and
         // `busfactory doctor` lists it (09 section 7).
         if let Some(l) = &ctx.launcher {
@@ -1365,7 +1380,7 @@ impl Step for EnterLoop {
                 );
             }
         }
-        ctx.handoff_watch = None;
+        ctx.transfer_watch = None;
         Ok(())
     }
 }
@@ -1400,8 +1415,8 @@ impl StartHooks {
         let input = HookInput {
             event,
             matcher: Some(trigger),
-            run: None,
-            agent: &lead.0,
+            shift: None,
+            driver: &lead.0,
             role: lead.1,
             cwd: &ctx.cwd,
             transcript_path: None,
@@ -1424,7 +1439,7 @@ impl StartHooks {
             }
             if let Some(app) = ctx.app.as_mut() {
                 let _ = app.step(Msg::HookFired {
-                    run: None,
+                    shift: None,
                     event,
                     outcome: ran.outcome.clone(),
                 });
@@ -1459,7 +1474,7 @@ impl Step for StartHooks {
             let failed = ctx
                 .finished
                 .as_ref()
-                .is_none_or(|r| r.status == busfactory_core::RunStatus::Failed);
+                .is_none_or(|r| r.status == busfactory_core::ShiftStatus::Failed);
             Self::fire(
                 ctx,
                 &lead,
@@ -1467,8 +1482,8 @@ impl Step for StartHooks {
                 if failed { "error" } else { "exit" },
             );
         }
-        // The handoff, the learnings and the index come after the hooks, so a `session_end`
-        // hook can still change the ledger. `--no-hooks` does not skip them.
+        // The transfer, the learnings and the index come after the hooks, so a `session_end`
+        // hook can still change the logbook. `--no-hooks` does not skip them.
         continuity::end(ctx);
         Ok(())
     }
@@ -1483,13 +1498,13 @@ impl Step for SubmitPrompt {
         "prompt"
     }
 
-    /// The lead run starts with the prompt already in its config.
+    /// The lead shift starts with the prompt already in its config.
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
         let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
         let (cfg, deps) = ctx.plan.take().ok_or_else(|| not_ready("loop"))?;
         let _in_runtime = rt.enter();
         let handle = busfactory_core::spawn(cfg, deps);
-        // The lead is the parent of the runs it delegates: they report to its mailbox.
+        // The lead is the parent of the runs it assigns: they report to its mailbox.
         if let Some(orch) = &ctx.orch {
             orch.adopt(handle.id, handle.mailbox.clone(), handle.cancel.clone());
         }
@@ -1542,7 +1557,7 @@ mod tests {
             Global::default(),
             RunArgs {
                 prompt: Some("hi".into()),
-                workflow: None,
+                route: None,
                 outcome: None,
                 script: None,
                 record: None,
@@ -1605,7 +1620,7 @@ mod tests {
                 "config",
                 "session",
                 "graph",
-                "agents",
+                "drivers",
                 "accounts",
                 "runtime",
                 "loop",

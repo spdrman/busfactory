@@ -25,7 +25,7 @@ fn v7(ms: u64, n: u64) -> Uuid {
 
 fn ev(id: Uuid, kind: EventKind) -> TraceEvent {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -94,7 +94,7 @@ fn the_envelope_carries_no_integer_sequence_319() {
         .unwrap();
     drop(s);
     let l = lines(&dir);
-    assert_eq!(l[0]["schema_version"], 2);
+    assert_eq!(l[0]["schema_version"], 3);
     assert!(l[0].get("sequence").is_none(), "{}", l[0]);
 }
 
@@ -130,7 +130,7 @@ fn read_orders_by_event_id_whatever_the_file_order_319() {
     let mut text = String::new();
     for n in [3u64, 1, 2] {
         let mut v = serde_json::to_value(ev(v7(MS + n, n), EventKind::MessageChunk)).unwrap();
-        v["schema_version"] = 2.into();
+        v["schema_version"] = 3.into();
         v.as_object_mut().unwrap().remove("sequence");
         text.push_str(&format!("{v}\n"));
     }
@@ -206,7 +206,7 @@ fn appending_the_same_event_id_twice_writes_it_once_319() {
     drop(s);
     let l = lines(&dir);
     assert_eq!(l.len(), 1);
-    assert_eq!(l[0]["schema_version"], 2);
+    assert_eq!(l[0]["schema_version"], 3);
 }
 
 #[test]
@@ -222,7 +222,10 @@ fn a_schema_1_store_is_refused_with_a_message_that_says_why_319() {
         .err()
         .expect("a schema 1 store is refused")
         .to_string();
-    assert!(err.contains("schema 1") && err.contains("uuid v7"), "{err}");
+    assert!(
+        err.ends_with("was written by an older release and can't be continued"),
+        "{err}"
+    );
     // Nothing was appended to it.
     assert_eq!(lines(&dir).len(), 1);
     // A reader skips the line and says so.

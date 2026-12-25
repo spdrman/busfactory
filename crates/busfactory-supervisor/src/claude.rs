@@ -4,14 +4,14 @@
 //!
 //! | Native | Event |
 //! |---|---|
-//! | first `system/init` (or `SessionStart` hook) | `agent_started` for the lead, keyed on `session_id` |
+//! | first `system/init` (or `SessionStart` hook) | `driver_started` for the lead, keyed on `session_id` |
 //! | later `system/init` (a background wake-up) | nothing new: counted |
 //! | `tool_use` named `Agent` or `Task` (or `PreToolUse` for one) | `task_delegated` |
 //! | any other `tool_use` (or `PreToolUse`) | `tool_started` |
-//! | `tool_result` (or `PostToolUse`, `PostToolUseFailure`) | `tool_completed` / `tool_failed`; for a delegation, `agent_stopped` of the child |
-//! | `system/task_started` (or `SubagentStart`, or a child message seen first) | `agent_started` of the child, keyed on `agent_id` / `task_id` |
-//! | `system/task_updated` with a final status, `task_notification`, `SubagentStop` | `agent_stopped` |
-//! | `task_notification.usage`, each `result` | `usage_reported` (agent / attempt, vendor-reported; cost `estimated`) |
+//! | `tool_result` (or `PostToolUse`, `PostToolUseFailure`) | `tool_completed` / `tool_failed`; for a delegation, `driver_stopped` of the child |
+//! | `system/task_started` (or `SubagentStart`, or a child message seen first) | `driver_started` of the child, keyed on `agent_id` / `task_id` |
+//! | `system/task_updated` with a final status, `task_notification`, `SubagentStop` | `driver_stopped` |
+//! | `task_notification.usage`, each `result` | `usage_reported` (driver / attempt, vendor-reported; cost `estimated`) |
 //! | `system/permission_denied` | `tool_failed` with reason `permission_denied` |
 //! | `text` blocks | `message_chunk` (sizes only; the text is a payload) |
 //! | `thinking` blocks | `gap_detected`: reasoning is not exposed |
@@ -85,9 +85,9 @@ pub struct Counters {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Fact {
-    Agent,
-    AgentStop,
-    AgentUsage,
+    Driver,
+    DriverStop,
+    DriverUsage,
     Delegation,
     ToolStart,
     ToolEnd,
@@ -111,12 +111,12 @@ pub struct Normalizer {
     attempt: AttemptRef,
     lead: Option<String>,
     facts: HashMap<(Fact, String), (Uuid, Channel)>,
-    /// tool_use_id -> the agent that made the call.
+    /// tool_use_id -> the driver that made the call.
     owner: HashMap<String, String>,
     /// Delegation tool_use_id -> the child, once known.
     delegations: HashMap<String, Option<String>>,
     open_tools: BTreeSet<String>,
-    open_agents: BTreeSet<String>,
+    open_drivers: BTreeSet<String>,
     recent: HashMap<Channel, (VecDeque<String>, HashSet<String>)>,
     line_no: HashMap<Channel, u64>,
     host_seq: u64,
@@ -193,7 +193,7 @@ impl Normalizer {
             owner: HashMap::new(),
             delegations: HashMap::new(),
             open_tools: BTreeSet::new(),
-            open_agents: BTreeSet::new(),
+            open_drivers: BTreeSet::new(),
             recent: HashMap::new(),
             line_no: HashMap::new(),
             host_seq: 0,
@@ -216,7 +216,7 @@ impl Normalizer {
             + self.owner.len()
             + self.delegations.len()
             + self.open_tools.len()
-            + self.open_agents.len()
+            + self.open_drivers.len()
     }
 
     /// Whether another id may be remembered; the first refusal adds one `gap_detected`.
@@ -329,20 +329,20 @@ impl Normalizer {
     fn remember_owner(
         &mut self,
         tool_use_id: &str,
-        agent: Option<&String>,
+        driver: Option<&String>,
         l: &mut Line,
         out: &mut Vec<TraceEvent>,
     ) {
-        if let Some(a) = agent {
+        if let Some(a) = driver {
             if !self.owner.contains_key(tool_use_id) && self.room(l, out) {
                 self.owner.insert(tool_use_id.to_owned(), a.clone());
             }
         }
     }
 
-    fn open_agent(&mut self, id: &str, l: &mut Line, out: &mut Vec<TraceEvent>) {
-        if !self.facts.contains_key(&(Fact::AgentStop, id.to_owned())) && self.room(l, out) {
-            self.open_agents.insert(id.to_owned());
+    fn open_driver(&mut self, id: &str, l: &mut Line, out: &mut Vec<TraceEvent>) {
+        if !self.facts.contains_key(&(Fact::DriverStop, id.to_owned())) && self.room(l, out) {
+            self.open_drivers.insert(id.to_owned());
         }
     }
 
@@ -388,7 +388,7 @@ impl Normalizer {
         let mut e = self.event(
             &mut l,
             EventKind::AttemptStarted,
-            Origin::BusfactoryScheduler,
+            Origin::BusfactoryRouteScheduler,
             Visibility::Observed,
         );
         e.data = info;
@@ -502,11 +502,11 @@ impl Normalizer {
                 }
                 let mut e = self.event(
                     l,
-                    EventKind::AgentStarted,
+                    EventKind::DriverStarted,
                     Origin::CliStream,
                     Visibility::Observed,
                 );
-                e.agent_id = Some(sid.clone());
+                e.driver_id = Some(sid.clone());
                 e.data = json!({
                     "role": "lead",
                     "model": text(v, "model"),
@@ -514,8 +514,8 @@ impl Normalizer {
                     "permission_mode": text(v, "permissionMode"),
                     "tools": tools,
                 });
-                if self.fact((Fact::Agent, sid.clone()), l.channel, &mut e, l, out) {
-                    self.open_agent(&sid, l, out);
+                if self.fact((Fact::Driver, sid.clone()), l.channel, &mut e, l, out) {
+                    self.open_driver(&sid, l, out);
                 }
                 out.push(e);
             }
@@ -531,12 +531,12 @@ impl Normalizer {
                 let via = text(v, "tool_use_id");
                 let mut e = self.event(
                     l,
-                    EventKind::AgentStarted,
+                    EventKind::DriverStarted,
                     Origin::CliStream,
                     Visibility::Observed,
                 );
-                e.agent_id = Some(child.clone());
-                e.parent_agent_id = via
+                e.driver_id = Some(child.clone());
+                e.parent_driver_id = via
                     .as_ref()
                     .and_then(|t| self.owner.get(t).cloned())
                     .or_else(|| self.lead.clone());
@@ -548,8 +548,8 @@ impl Normalizer {
                     "spawn_depth": v.get("spawn_depth").and_then(Value::as_u64),
                     "task_type": text(v, "task_type"),
                 });
-                if self.fact((Fact::Agent, child.clone()), l.channel, &mut e, l, out) {
-                    self.open_agent(&child, l, out);
+                if self.fact((Fact::Driver, child.clone()), l.channel, &mut e, l, out) {
+                    self.open_driver(&child, l, out);
                 }
                 if let Some(t) = via {
                     if self.delegations.contains_key(&t) || self.room(l, out) {
@@ -578,19 +578,19 @@ impl Normalizer {
                 };
                 let mut e = self.event(
                     l,
-                    EventKind::AgentStopped,
+                    EventKind::DriverStopped,
                     Origin::CliStream,
                     Visibility::Observed,
                 );
-                e.agent_id = Some(child.clone());
+                e.driver_id = Some(child.clone());
                 e.data = json!({ "status": status });
                 if let Some(ms) = v.pointer("/patch/end_time").and_then(Value::as_u64) {
                     e.occurred_at = Some(busfactory_core::persist::time::rfc3339(
                         UNIX_EPOCH + Duration::from_millis(ms),
                     ));
                 }
-                self.fact((Fact::AgentStop, child.clone()), l.channel, &mut e, l, out);
-                self.open_agents.remove(&child);
+                self.fact((Fact::DriverStop, child.clone()), l.channel, &mut e, l, out);
+                self.open_drivers.remove(&child);
                 out.push(e);
                 if let Some(usage) = v.get("usage").filter(|_| sub == "task_notification") {
                     let mut u = self.event(
@@ -599,9 +599,9 @@ impl Normalizer {
                         Origin::CliStream,
                         Visibility::Observed,
                     );
-                    u.agent_id = Some(child.clone());
+                    u.driver_id = Some(child.clone());
                     u.data = json!({
-                        "scope": "agent",
+                        "scope": "driver",
                         "cumulative": false,
                         "metrics": [
                             reported(&usage["total_tokens"], "total_tokens", "tokens", "task_notification.usage"),
@@ -609,7 +609,7 @@ impl Normalizer {
                             reported(&usage["duration_ms"], "duration_ms", "ms", "task_notification.usage"),
                         ],
                     });
-                    self.fact((Fact::AgentUsage, child), l.channel, &mut u, l, out);
+                    self.fact((Fact::DriverUsage, child), l.channel, &mut u, l, out);
                     out.push(u);
                 }
             }
@@ -628,7 +628,7 @@ impl Normalizer {
                     Origin::CliStream,
                     Visibility::Observed,
                 );
-                e.agent_id = self.owner.get(&id).cloned().or_else(|| self.lead.clone());
+                e.driver_id = self.owner.get(&id).cloned().or_else(|| self.lead.clone());
                 e.native.tool_use_id = Some(id.clone());
                 e.data = json!({
                     "tool": text(v, "tool_name"),
@@ -674,7 +674,7 @@ impl Normalizer {
 
         let via = text(v, "parent_tool_use_id");
         let named = text(v, "agent_id");
-        let agent = named
+        let driver = named
             .clone()
             .or_else(|| {
                 via.as_ref()
@@ -688,20 +688,20 @@ impl Normalizer {
             .map(str::to_owned);
         // A child whose own message arrives before its `task_started`: its existence is explicit.
         if let (Some(child), Some(t)) = (&named, &via) {
-            if !self.facts.contains_key(&(Fact::Agent, child.clone())) {
+            if !self.facts.contains_key(&(Fact::Driver, child.clone())) {
                 let mut e = self.event(
                     l,
-                    EventKind::AgentStarted,
+                    EventKind::DriverStarted,
                     Origin::CliStream,
                     Visibility::Observed,
                 );
-                e.agent_id = Some(child.clone());
+                e.driver_id = Some(child.clone());
                 e.parent_tool_use_id = Some(t.clone());
-                e.parent_agent_id = self.owner.get(t).cloned().or_else(|| self.lead.clone());
+                e.parent_driver_id = self.owner.get(t).cloned().or_else(|| self.lead.clone());
                 e.occurred_at.clone_from(&occurred);
                 e.data = json!({ "subagent_type": text(v, "subagent_type"), "first_seen_in": "message" });
-                if self.fact((Fact::Agent, child.clone()), l.channel, &mut e, l, out) {
-                    self.open_agent(child, l, out);
+                if self.fact((Fact::Driver, child.clone()), l.channel, &mut e, l, out) {
+                    self.open_driver(child, l, out);
                 }
                 if !self.delegations.contains_key(t) && self.room(l, out) {
                     self.delegations.insert(t.clone(), Some(child.clone()));
@@ -716,7 +716,7 @@ impl Normalizer {
             _ => Vec::new(),
         };
         let base = |e: &mut TraceEvent| {
-            e.agent_id.clone_from(&agent);
+            e.driver_id.clone_from(&driver);
             e.parent_tool_use_id.clone_from(&via);
             e.occurred_at.clone_from(&occurred);
         };
@@ -758,7 +758,7 @@ impl Normalizer {
                         self.unknown(l, Origin::CliStream, "tool_use without id or name", out);
                         continue;
                     };
-                    self.remember_owner(&id, agent.as_ref(), l, out);
+                    self.remember_owner(&id, driver.as_ref(), l, out);
                     let mut e;
                     if is_delegation(&name) {
                         e = self.event(
@@ -812,11 +812,11 @@ impl Normalizer {
                         let Some(child) = child else { continue };
                         let mut e = self.event(
                             l,
-                            EventKind::AgentStopped,
+                            EventKind::DriverStopped,
                             Origin::CliStream,
                             Visibility::Observed,
                         );
-                        e.agent_id = Some(child.clone());
+                        e.driver_id = Some(child.clone());
                         e.native.tool_use_id = Some(id);
                         e.occurred_at.clone_from(&occurred);
                         let status = v
@@ -824,8 +824,8 @@ impl Normalizer {
                             .and_then(Value::as_str)
                             .unwrap_or("returned");
                         e.data = json!({ "status": short(status) });
-                        self.fact((Fact::AgentStop, child.clone()), l.channel, &mut e, l, out);
-                        self.open_agents.remove(&child);
+                        self.fact((Fact::DriverStop, child.clone()), l.channel, &mut e, l, out);
+                        self.open_drivers.remove(&child);
                         out.push(e);
                         continue;
                     }
@@ -837,7 +837,7 @@ impl Normalizer {
                     };
                     let mut e = self.event(l, kind, Origin::CliStream, Visibility::Observed);
                     base(&mut e);
-                    e.agent_id = self.owner.get(&id).cloned().or_else(|| agent.clone());
+                    e.driver_id = self.owner.get(&id).cloned().or_else(|| driver.clone());
                     e.native.tool_use_id = Some(id.clone());
                     let bytes = match b.get("content") {
                         Some(Value::String(s)) => s.len(),
@@ -884,7 +884,7 @@ impl Normalizer {
                 Origin::CliStream,
                 Visibility::Observed,
             );
-            e.agent_id.clone_from(&self.lead);
+            e.driver_id.clone_from(&self.lead);
             e.data = json!({ "reason_code": "cli_reports_auth_required" });
             out.push(e);
         }
@@ -899,7 +899,7 @@ impl Normalizer {
             Origin::CliStream,
             Visibility::Observed,
         );
-        e.agent_id.clone_from(&self.lead);
+        e.driver_id.clone_from(&self.lead);
         e.data = json!({
             "scope": "attempt",
             "cumulative": true,
@@ -955,7 +955,7 @@ impl Normalizer {
         l.native_type = Some(short(&format!("hook/{event}")));
         l.session_id = text(&v, "session_id");
         let named = text(&v, "agent_id");
-        let agent = named
+        let driver = named
             .clone()
             .or_else(|| self.lead.clone())
             .or_else(|| l.session_id.clone());
@@ -971,20 +971,20 @@ impl Normalizer {
                 let lead = self.lead.get_or_insert(sid).clone();
                 let mut e = self.event(
                     &mut l,
-                    EventKind::AgentStarted,
+                    EventKind::DriverStarted,
                     Origin::Hook,
                     Visibility::Observed,
                 );
-                e.agent_id = Some(lead.clone());
+                e.driver_id = Some(lead.clone());
                 e.data = json!({ "role": "lead" });
-                if self.fact((Fact::Agent, lead.clone()), ch, &mut e, &mut l, &mut out) {
-                    self.open_agent(&lead, &mut l, &mut out);
+                if self.fact((Fact::Driver, lead.clone()), ch, &mut e, &mut l, &mut out) {
+                    self.open_driver(&lead, &mut l, &mut out);
                 }
                 out.push(e);
             }
             "PreToolUse" if tool_use_id.is_some() => {
                 let id = tool_use_id.unwrap_or_default();
-                self.remember_owner(&id, agent.as_ref(), &mut l, &mut out);
+                self.remember_owner(&id, driver.as_ref(), &mut l, &mut out);
                 let mut e;
                 if is_delegation(&tool) {
                     e = self.event(
@@ -1015,7 +1015,7 @@ impl Normalizer {
                         self.open_tools.insert(id.clone());
                     }
                 }
-                e.agent_id = agent;
+                e.driver_id = driver;
                 e.native.tool_use_id = Some(id);
                 out.push(e);
             }
@@ -1030,21 +1030,21 @@ impl Normalizer {
                     if let Some(child) = child {
                         let mut e = self.event(
                             &mut l,
-                            EventKind::AgentStopped,
+                            EventKind::DriverStopped,
                             Origin::Hook,
                             Visibility::Observed,
                         );
-                        e.agent_id = Some(child.clone());
+                        e.driver_id = Some(child.clone());
                         e.native.tool_use_id = Some(id);
                         e.data = json!({ "status": v.pointer("/tool_response/status").and_then(Value::as_str).map_or_else(|| "returned".into(), short) });
                         self.fact(
-                            (Fact::AgentStop, child.clone()),
+                            (Fact::DriverStop, child.clone()),
                             ch,
                             &mut e,
                             &mut l,
                             &mut out,
                         );
-                        self.open_agents.remove(&child);
+                        self.open_drivers.remove(&child);
                         out.push(e);
                     }
                 } else {
@@ -1054,7 +1054,7 @@ impl Normalizer {
                         EventKind::ToolFailed
                     };
                     let mut e = self.event(&mut l, kind, Origin::Hook, Visibility::Observed);
-                    e.agent_id = self.owner.get(&id).cloned().or(agent);
+                    e.driver_id = self.owner.get(&id).cloned().or(driver);
                     e.native.tool_use_id = Some(id.clone());
                     e.data = json!({ "tool": tool });
                     self.fact((Fact::ToolEnd, id.clone()), ch, &mut e, &mut l, &mut out);
@@ -1068,33 +1068,33 @@ impl Normalizer {
                     // The payload names no parent: the edge has to come from another line.
                     let mut e = self.event(
                         &mut l,
-                        EventKind::AgentStarted,
+                        EventKind::DriverStarted,
                         Origin::Hook,
                         Visibility::Observed,
                     );
-                    e.agent_id = Some(child.clone());
+                    e.driver_id = Some(child.clone());
                     e.data = json!({ "subagent_type": text(&v, "agent_type") });
-                    if self.fact((Fact::Agent, child.clone()), ch, &mut e, &mut l, &mut out) {
-                        self.open_agent(&child, &mut l, &mut out);
+                    if self.fact((Fact::Driver, child.clone()), ch, &mut e, &mut l, &mut out) {
+                        self.open_driver(&child, &mut l, &mut out);
                     }
                     out.push(e);
                 } else {
                     let mut e = self.event(
                         &mut l,
-                        EventKind::AgentStopped,
+                        EventKind::DriverStopped,
                         Origin::Hook,
                         Visibility::Observed,
                     );
-                    e.agent_id = Some(child.clone());
+                    e.driver_id = Some(child.clone());
                     e.data = json!({ "status": "stopped" });
                     self.fact(
-                        (Fact::AgentStop, child.clone()),
+                        (Fact::DriverStop, child.clone()),
                         ch,
                         &mut e,
                         &mut l,
                         &mut out,
                     );
-                    self.open_agents.remove(&child);
+                    self.open_drivers.remove(&child);
                     out.push(e);
                 }
             }
@@ -1131,7 +1131,7 @@ impl Normalizer {
                 Origin::CliStream,
                 Visibility::Observed,
             );
-            e.agent_id.clone_from(&self.lead);
+            e.driver_id.clone_from(&self.lead);
             e.data = json!({ "reason_code": "credential_prompt_on_stderr", "channel": "stderr" });
             return Batch {
                 events: vec![e],
@@ -1164,7 +1164,7 @@ impl Normalizer {
         let origin = match channel {
             Channel::Stdout | Channel::Stderr => Origin::CliStream,
             Channel::Hooks => Origin::Hook,
-            Channel::Host => Origin::BusfactoryScheduler,
+            Channel::Host => Origin::BusfactoryRouteScheduler,
         };
         let mut e = self.event(
             &mut l,
@@ -1232,26 +1232,26 @@ impl Normalizer {
                 Origin::Derived,
                 Visibility::Unavailable,
             );
-            e.agent_id = self.owner.get(&id).cloned();
+            e.driver_id = self.owner.get(&id).cloned();
             e.native.tool_use_id = Some(id);
             e.data = json!({ "reason": "tool_outcome_unknown", "requires_reconciliation": true });
             out.push(e);
         }
-        for id in std::mem::take(&mut self.open_agents) {
+        for id in std::mem::take(&mut self.open_drivers) {
             let lead = self.lead.as_deref() == Some(id.as_str());
             // The lead is the process, so its end is observed; the children live inside it, so
             // that they ended with it is busfactory's inference.
             let (origin, vis, why) = if lead {
                 (
-                    Origin::BusfactoryScheduler,
+                    Origin::BusfactoryRouteScheduler,
                     Visibility::Observed,
                     "process_exited",
                 )
             } else {
                 (Origin::Derived, Visibility::Inferred, "ended_with_process")
             };
-            let mut e = self.event(&mut l, EventKind::AgentStopped, origin, vis);
-            e.agent_id = Some(id);
+            let mut e = self.event(&mut l, EventKind::DriverStopped, origin, vis);
+            e.driver_id = Some(id);
             e.data = json!({ "status": why });
             out.push(e);
         }
@@ -1263,10 +1263,10 @@ impl Normalizer {
         let mut e = self.event(
             &mut l,
             kind,
-            Origin::BusfactoryScheduler,
+            Origin::BusfactoryRouteScheduler,
             Visibility::Observed,
         );
-        e.agent_id.clone_from(&self.lead);
+        e.driver_id.clone_from(&self.lead);
         let c = &self.counters;
         e.data = json!({
             "status": status,

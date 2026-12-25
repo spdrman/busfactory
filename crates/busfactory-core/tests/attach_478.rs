@@ -1,5 +1,5 @@
-//! #478 (J9): an attached step is bounded. The session declares what it needs (`requires`), the
-//! person sees that when the session is accepted, and the step then reaches the session.
+//! #478 (J9): an attached stop is bounded. The session declares what it needs (`requires`), the
+//! person sees that when the session is accepted, and the stop then reaches the session.
 
 use std::time::{Duration, Instant};
 
@@ -13,8 +13,16 @@ fn needs() -> Vec<String> {
 fn j478_the_accept_prompt_shows_what_the_session_requires() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
-    a.request_attach("claude-code", None, &[], (None, None, None, None), &needs(), None, now)
-        .unwrap();
+    a.request_attach(
+        "claude-code",
+        None,
+        &[],
+        (None, None, None, None),
+        &needs(),
+        None,
+        now,
+    )
+    .unwrap();
     let banner = a.banner().unwrap();
     assert!(banner.contains("needs Read, Bash(git diff:*)"), "{banner}");
 }
@@ -24,8 +32,16 @@ fn j478_requires_is_cleaned_and_bounded() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
     let many: Vec<String> = (0..50).map(|i| format!("Tool{i}\u{1b}[31m")).collect();
-    a.request_attach("claude-code", None, &[], (None, None, None, None), &many, None, now)
-        .unwrap();
+    a.request_attach(
+        "claude-code",
+        None,
+        &[],
+        (None, None, None, None),
+        &many,
+        None,
+        now,
+    )
+    .unwrap();
     let banner = a.banner().unwrap();
     assert!(!banner.contains('\u{1b}'), "{banner}");
     assert!(
@@ -35,7 +51,7 @@ fn j478_requires_is_cleaned_and_bounded() {
 }
 
 #[test]
-fn j478_an_accepted_open_session_gets_a_step_and_status_keeps_requires() {
+fn j478_an_accepted_open_session_gets_a_stop_and_status_keeps_requires() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
     let r = a
@@ -67,15 +83,23 @@ fn j478_an_accepted_open_session_gets_a_step_and_status_keeps_requires() {
             now,
         )
         .unwrap();
-    let pulled = a.next_step("claude-code", now).unwrap();
-    assert_eq!(pulled["step"]["token"], token.as_str(), "{pulled}");
+    let pulled = a.next_stop("claude-code", now).unwrap();
+    assert_eq!(pulled["stop"]["token"], token.as_str(), "{pulled}");
 }
 
 #[test]
 fn j478_without_requires_the_banner_says_nothing_about_needs() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
-    a.request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
-        .unwrap();
+    a.request_attach(
+        "claude-code",
+        None,
+        &[],
+        (None, None, None, None),
+        &[],
+        None,
+        now,
+    )
+    .unwrap();
     assert!(!a.banner().unwrap().contains("needs"));
 }

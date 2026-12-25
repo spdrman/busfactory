@@ -1,0 +1,14 @@
+# expect: stop 2: isolation = "git_worktree" needs a busfactory-managed stop
+[[stop]]
+id = "lead"
+driver = "general"
+runtime = "cli.claude"
+prompt = "p {{input}}"
+
+[[stop]]
+driver = "explore"
+runtime = "cli.claude"
+parent = "lead"
+mode = "native"
+isolation = "git_worktree"
+prompt = "q"

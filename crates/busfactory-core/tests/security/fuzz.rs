@@ -48,18 +48,18 @@ fn replay(target: &str, check: fn(&[u8])) -> usize {
 }
 
 #[test]
-fn agent_def_corpus_and_crashes_hold() {
+fn driver_def_corpus_and_crashes_hold() {
     assert!(
-        replay("agent_def", checks::agent_def) > 0,
-        "no corpus for agent_def"
+        replay("driver_def", checks::driver_def) > 0,
+        "no corpus for driver_def"
     );
 }
 
 #[test]
-fn handoff_corpus_and_crashes_hold() {
+fn transfer_corpus_and_crashes_hold() {
     assert!(
-        replay("handoff", checks::handoff) > 0,
-        "no corpus for handoff"
+        replay("transfer", checks::transfer) > 0,
+        "no corpus for transfer"
     );
 }
 
@@ -79,17 +79,40 @@ fn tool_pattern_corpus_and_crashes_hold() {
     );
 }
 
+#[test]
+fn every_saved_crash_folder_names_a_target_that_replays_it() {
+    let replayed = ["driver_def", "transfer", "redactor", "tool_pattern"];
+    for dir in [root().join("fuzz/corpus"), root().join("fixtures/fuzz")] {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(
+                root()
+                    .join("fuzz/fuzz_targets")
+                    .join(format!("{name}.rs"))
+                    .is_file(),
+                "{} is not a fuzz target",
+                entry.path().display()
+            );
+            assert!(
+                name == "commands_send" || replayed.contains(&name.as_str()),
+                "{} is never replayed by this test",
+                entry.path().display()
+            );
+        }
+    }
+}
+
 /// The repository's own fixtures are seeds too, so a change to a parser that breaks one of them
 /// shows up here even before a fuzz run.
 #[test]
 fn the_repository_fixtures_pass_the_checks() {
-    for f in files(&root().join("fixtures/agents/valid"))
+    for f in files(&root().join("fixtures/drivers/valid"))
         .into_iter()
-        .chain(files(&root().join("fixtures/agents/invalid")))
+        .chain(files(&root().join("fixtures/drivers/invalid")))
     {
-        checks::agent_def(&std::fs::read(f).unwrap());
+        checks::driver_def(&std::fs::read(f).unwrap());
     }
-    for f in files(&root().join("fixtures/handoffs")) {
-        checks::handoff(&std::fs::read(f).unwrap());
+    for f in files(&root().join("fixtures/transfers")) {
+        checks::transfer(&std::fs::read(f).unwrap());
     }
 }

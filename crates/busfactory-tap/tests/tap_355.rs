@@ -616,11 +616,11 @@ fn hook_lines_become_trace_events_and_no_text_reaches_the_store() {
     let rec = Recorded::load(&dir).unwrap();
     let kinds: Vec<_> = rec.events.iter().map(|e| format!("{:?}", e.kind)).collect();
     for k in [
-        "AgentStarted",
+        "DriverStarted",
         "ToolStarted",
         "ToolCompleted",
         "TaskDelegated",
-        "AgentStopped",
+        "DriverStopped",
     ] {
         assert!(kinds.iter().any(|x| x == k), "{k} missing in {kinds:?}");
     }
@@ -929,7 +929,7 @@ fn a_registered_secret_is_redacted_in_the_list_and_the_tap_text() {
 #[test]
 fn the_normaliser_puts_no_message_text_or_tool_data_in_any_event_whatever_the_store_policy() {
     let mut n = busfactory_supervisor::Normalizer::new(busfactory_trace::AttemptRef {
-        workflow_run_id: uuid::Uuid::from_u128(1),
+        journey_id: uuid::Uuid::from_u128(1),
         attempt_id: uuid::Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "x".into(),

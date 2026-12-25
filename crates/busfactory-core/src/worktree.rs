@@ -1,6 +1,6 @@
 //! Worktrees for `isolation: worktree` (01 section 1.1, 09 section 7): a checkout of the default
 //! branch under the cache directory, never inside the project. A clean one is removed when its
-//! run ends; one with changes is kept and reported.
+//! shift ends; one with changes is kept and reported.
 //!
 //! A2.5 (#290): each worktree is one write attempt. Its base commit is pinned under
 //! `refs/busfactory/base/<id>` before the checkout exists, so it survives an interrupted attempt and
@@ -17,14 +17,14 @@ use sha2::{Digest, Sha256};
 
 use crate::persist::fs::create_private_dir;
 
-/// A worktree an isolated run works in.
+/// A worktree an isolated shift works in.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct WorktreeInfo {
-    /// The checkout's root: `<cache>/worktrees/<session>/<run>`.
+    /// The checkout's root: `<cache>/worktrees/<session>/<shift>`.
     pub path: PathBuf,
-    /// The repository it belongs to, which `git worktree remove` runs against.
+    /// The repository it belongs to, which `git worktree remove` shifts against.
     pub repo: PathBuf,
-    /// Where the run's tools work: `path`, plus the project's own place inside the repository.
+    /// Where the shift's tools work: `path`, plus the project's own place inside the repository.
     pub cwd: PathBuf,
 }
 
@@ -56,7 +56,7 @@ pub enum Merge {
 
 /// Every git call goes through here with the hooks directory pointed at nothing and no
 /// filesystem monitor: a hook (`post-index-change` on a `status`, `reference-transaction` on an
-/// `update-ref`, and the rest) or a monitor named in the config would otherwise run files from the
+/// `update-ref`, and the rest) or a monitor named in the config would otherwise shift files from the
 /// attempt's own checkout, as the operator, through a relative `core.hooksPath`.
 fn git_raw(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = Command::new("git")
@@ -120,7 +120,7 @@ fn lock(repo: &Path) -> Result<std::fs::File, String> {
 
 /// `git worktree add` from the repository's default branch into `at` ; one that is there already
 /// (a kept one, being resumed) is used as it is.
-/// The checkout is detached, so two runs never fight over a branch name, and its base commit is
+/// The checkout is detached, so two shifts never fight over a branch name, and its base commit is
 /// recorded. `Err` is why not, e.g. `project` is not inside a repository, `at` is inside the
 /// repository, or `at` is there but is not a worktree of it.
 pub fn create(project: &Path, at: &Path) -> Result<WorktreeInfo, String> {
@@ -255,7 +255,7 @@ pub fn release(info: WorktreeInfo) -> Option<WorktreeInfo> {
     }
 }
 
-/// Session end: releases every worktree left under `session_dir` (a run that was killed never
+/// Session end: releases every worktree left under `session_dir` (a shift that was killed never
 /// got to) and returns the ones that stay.
 pub fn sweep(session_dir: &Path) -> Vec<WorktreeInfo> {
     let mut kept = Vec::new();
@@ -380,7 +380,7 @@ pub fn approve(info: &WorktreeInfo, reviewed: &str, by: &str) -> Result<Merge, S
     let id = id_of(&info.path)?;
     let branch = format!("busfactory/{id}");
     // No hook runs (see `git_raw`); `--no-verify` stays as a second layer for the three it covers.
-    let agent = [
+    let driver = [
         "-c",
         "user.name=busfactory",
         "-c",
@@ -388,7 +388,7 @@ pub fn approve(info: &WorktreeInfo, reviewed: &str, by: &str) -> Result<Merge, S
         "-c",
         "commit.gpgsign=false",
     ];
-    let mut commit = agent.to_vec();
+    let mut commit = driver.to_vec();
     commit.extend(["commit", "-q", "--no-verify", "-m"]);
     let message = format!("{id}: attempt approved by {by}");
     commit.push(&message);
@@ -399,7 +399,7 @@ pub fn approve(info: &WorktreeInfo, reviewed: &str, by: &str) -> Result<Merge, S
     let configured = git(&info.repo, &["config", "user.email"]).is_ok_and(|s| !s.is_empty());
     let mut merge = vec![];
     if !configured {
-        merge.extend(&agent[..4]);
+        merge.extend(&driver[..4]);
     }
     merge.extend(["merge", "--no-ff", "--no-edit", "--no-verify", "-m"]);
     let message = format!("Merge attempt {id}, approved by {by}");
@@ -618,7 +618,7 @@ mod tests {
         let before = head(project.path());
         let cache = tempfile::tempdir().unwrap();
         let wt = create(project.path(), &cache.path().join("s/r")).unwrap();
-        std::fs::write(wt.cwd.join("b.txt"), "agent says done\n").unwrap();
+        std::fs::write(wt.cwd.join("b.txt"), "driver says done\n").unwrap();
         let r = review(&wt).unwrap();
         // A finished attempt, a release and a review change nothing in the project.
         assert_eq!(head(project.path()), before);
@@ -678,7 +678,7 @@ mod tests {
         let project = repo();
         let cache = tempfile::tempdir().unwrap();
         let wt = create(project.path(), &cache.path().join("s/r")).unwrap();
-        std::fs::write(wt.cwd.join("a.txt"), "agent\n").unwrap();
+        std::fs::write(wt.cwd.join("a.txt"), "driver\n").unwrap();
         let r = review(&wt).unwrap();
         std::fs::write(project.path().join("a.txt"), "someone else\n").unwrap();
         sh(project.path(), &["commit", "-qam", "moved on"]);
@@ -855,7 +855,7 @@ mod tests {
         assert!(release(wt).is_some());
         // The abort after a conflict.
         let wt = create(project.path(), &cache.path().join("s/c")).unwrap();
-        std::fs::write(wt.cwd.join("a.txt"), "agent\n").unwrap();
+        std::fs::write(wt.cwd.join("a.txt"), "driver\n").unwrap();
         let r = review(&wt).unwrap();
         std::fs::write(project.path().join("a.txt"), "other\n").unwrap();
         git(

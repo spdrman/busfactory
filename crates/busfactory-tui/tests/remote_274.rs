@@ -6,10 +6,10 @@
 
 use busfactory_core::remote::{Ask, Remote};
 use busfactory_core::state::value::{as_list, as_str, get};
-use busfactory_core::state::{run_key, PERMISSIONS_OPEN, RUNS_ORDER};
-use busfactory_core::{Command, Msg, RunId};
+use busfactory_core::state::{shift_key, PERMISSIONS_OPEN, SHIFTS_ORDER};
+use busfactory_core::{Command, Msg, ShiftId};
 use busfactory_graph::{Graph, Value};
-use busfactory_testkit::tui::run_id;
+use busfactory_testkit::tui::shift_id;
 use busfactory_tui::input::Context;
 use busfactory_tui::{remote, Theme};
 use crossterm::event::KeyCode as K;
@@ -53,7 +53,7 @@ fn command(line: &str) -> Ask {
 }
 
 fn runs(r: &Rig) -> Vec<String> {
-    as_list(r.app.graph.read_key(RUNS_ORDER).unwrap())
+    as_list(r.app.graph.read_key(SHIFTS_ORDER).unwrap())
         .iter()
         .filter_map(as_str)
         .map(str::to_owned)
@@ -63,7 +63,7 @@ fn runs(r: &Rig) -> Vec<String> {
 fn meta(r: &Rig, run: &str, field: &str) -> Option<Value> {
     r.app
         .graph
-        .read_key(&run_key(run, "meta"))
+        .read_key(&shift_key(run, "meta"))
         .and_then(|m| get(m, field))
         .cloned()
 }
@@ -83,7 +83,7 @@ fn a_client_line_takes_the_same_msg_path_as_a_typed_one() {
     for line in [
         "fix the login bug",
         "/model haiku",
-        "@agent-search find the call sites",
+        "@driver-search find the call sites",
     ] {
         let mut typed = rig();
         typed.type_text(line);
@@ -103,7 +103,7 @@ fn a_client_line_takes_the_same_msg_path_as_a_typed_one() {
         call(&mut sent, ask, false).unwrap();
         assert_eq!(runs(&typed), runs(&sent), "{line}");
         for run in runs(&typed) {
-            for field in ["agent", "prompt", "background"] {
+            for field in ["driver", "prompt", "background"] {
                 assert_eq!(
                     meta(&typed, &run, field),
                     meta(&sent, &run, field),
@@ -122,7 +122,7 @@ fn a_client_line_takes_the_same_msg_path_as_a_typed_one() {
 #[test]
 fn a_run_a_client_starts_carries_the_tag_in_its_meta() {
     let mut r = rig();
-    call(&mut r, send("@agent-search find the call sites"), false).unwrap();
+    call(&mut r, send("@driver-search find the call sites"), false).unwrap();
     let new = runs(&r).last().cloned().unwrap();
     assert_eq!(meta(&r, &new, "via").as_ref().and_then(as_str), Some("mcp"));
     assert_eq!(
@@ -373,17 +373,24 @@ fn a_client_cannot_open_a_confirmation_the_users_next_key_answers() {
         "a client's /clear was confirmed by a typed y"
     );
 
-    // Cancelling the lead asks first, so a client cannot do it at all; a worker it can.
+    // Cancelling the lead asks first, so a client cannot do it at all; a driver it can.
     let mut r = rig();
-    worker(&mut r.app, 2, "search", "maps the repo", 0.5, "running");
+    driver(&mut r.app, 2, "search", "maps the repo", 0.5, "running");
     r.settle();
-    let why = call(&mut r, Ask::Cancel { run: "lead".into() }, false).unwrap_err();
+    let why = call(
+        &mut r,
+        Ask::Cancel {
+            shift: "lead".into(),
+        },
+        false,
+    )
+    .unwrap_err();
     assert!(why.contains("keyboard"), "{why}");
     assert_eq!(modal(&r), None);
     call(
         &mut r,
         Ask::Cancel {
-            run: "search".into(),
+            shift: "search".into(),
         },
         false,
     )
@@ -434,7 +441,7 @@ fn a_client_cannot_replace_or_close_a_modal_the_user_has_open() {
         assert_eq!(modal(&r), picker, "{line}");
     }
     // A read answers (#471) and leaves the user's picker where it was.
-    for line in ["/agents", "/accounts", "/model", "/workflow list"] {
+    for line in ["/drivers", "/accounts", "/model", "/route list"] {
         assert!(call(&mut r, command(line), false).is_ok(), "{line}");
         assert_eq!(modal(&r), picker, "{line}");
     }
@@ -474,7 +481,7 @@ fn a_client_cannot_open_a_screen_while_the_user_is_typing() {
 /// so what is left here are the screens that still have no answer.
 #[test]
 fn a_client_cannot_open_a_screen_with_live_keys_under_an_idle_user() {
-    for line in ["/runs", "/sessions", "/devq"] {
+    for line in ["/runs", "/sessions", "/depot"] {
         let mut r = rig();
         with_account(&mut r, "work");
         let why = call(&mut r, command(line), false).unwrap_err();
@@ -500,10 +507,10 @@ fn a_client_cannot_open_a_screen_with_live_keys_under_an_idle_user() {
 #[test]
 fn a_client_line_that_would_write_files_is_refused() {
     for line in [
-        "/workflow save review --force",
-        "/workflow save review --user",
-        "/handoff",
-        "/ledger goal ship it",
+        "/route save review --force",
+        "/route save review --user",
+        "/transfer",
+        "/logbook goal ship it",
     ] {
         let mut r = rig();
         let why = call(&mut r, command(line), false).unwrap_err();
@@ -528,7 +535,7 @@ fn a_call_that_timed_out_is_dropped_not_run_later() {
     drop(rx);
     let event = Remote::Call {
         client: "editor".into(),
-        ask: send("@agent-search find the call sites"),
+        ask: send("@driver-search find the call sites"),
         reply: tx,
     };
     deliver(&mut r, event, false);
@@ -561,13 +568,13 @@ fn no_spelling_of_quit_ends_the_session() {
     }
 }
 
-/// Review of #276: what a client sends shows in the run's transcript on screen with its badge.
+/// Review of #276: what a client sends shows in the shift's transcript on screen with its badge.
 #[test]
 fn the_transcript_on_screen_badges_what_a_client_sent() {
     let mut r = rig();
     call(&mut r, send("and the tests too"), false).unwrap();
     r.app
-        .step(Msg::Command(Command::OpenTranscript(run_id(1))))
+        .step(Msg::Command(Command::OpenTranscript(shift_id(1))))
         .unwrap();
     r.settle();
     assert!(
@@ -577,13 +584,13 @@ fn the_transcript_on_screen_badges_what_a_client_sent() {
     );
     // A run a client starts shows its task the same way.
     let mut r = rig();
-    call(&mut r, send("@agent-search find the call sites"), false).unwrap();
-    let new: RunId = runs(&r).last().unwrap().parse().unwrap();
+    call(&mut r, send("@driver-search find the call sites"), false).unwrap();
+    let new: ShiftId = runs(&r).last().unwrap().parse().unwrap();
     busfactory_testkit::tui::start(
         &mut r.app,
         2,
         "search",
-        busfactory_core::Role::Worker,
+        busfactory_core::Role::Driver,
         "Haiku 5.5",
     );
     r.app
@@ -613,11 +620,11 @@ fn send_takes_no_slash_line_and_command_takes_only_one() {
 #[test]
 fn cancel_names_a_run_the_way_a_target_does() {
     let mut r = rig();
-    worker(&mut r.app, 2, "search", "maps the repo", 0.5, "running");
+    driver(&mut r.app, 2, "search", "maps the repo", 0.5, "running");
     r.settle();
     let msgs = remote::msgs(
         &Ask::Cancel {
-            run: "search".into(),
+            shift: "search".into(),
         },
         &Context::read(&r.app.graph),
         false,
@@ -626,11 +633,11 @@ fn cancel_names_a_run_the_way_a_target_does() {
     .unwrap();
     assert_eq!(
         names(&msgs),
-        names(&[Msg::Command(Command::Cancel { run: run_id(2) })])
+        names(&[Msg::Command(Command::Cancel { shift: shift_id(2) })])
     );
     let by_id = remote::msgs(
         &Ask::Cancel {
-            run: run_id(2).to_string(),
+            shift: shift_id(2).to_string(),
         },
         &Context::read(&r.app.graph),
         false,
@@ -641,7 +648,7 @@ fn cancel_names_a_run_the_way_a_target_does() {
     assert!(call(
         &mut r,
         Ask::Cancel {
-            run: "nobody".into()
+            shift: "nobody".into()
         },
         false
     )
@@ -649,7 +656,7 @@ fn cancel_names_a_run_the_way_a_target_does() {
     call(
         &mut r,
         Ask::Cancel {
-            run: "search".into(),
+            shift: "search".into(),
         },
         false,
     )
@@ -659,7 +666,7 @@ fn cancel_names_a_run_the_way_a_target_does() {
 #[test]
 fn status_and_transcript_are_what_the_screen_holds() {
     let mut r = rig();
-    worker(&mut r.app, 2, "search", "maps the repo", 0.5, "running");
+    driver(&mut r.app, 2, "search", "maps the repo", 0.5, "running");
     text_stream(&mut r.app, 1, "I'll run the tests first.");
     let id = ask(&mut r.app, 1, "lead", 1, "cargo test");
     r.settle();
@@ -679,14 +686,14 @@ fn status_and_transcript_are_what_the_screen_holds() {
     );
 
     let status = call(&mut r, Ask::Status, false).unwrap();
-    let lead: RunId = run_id(1);
-    assert_eq!(status["lead"]["run"], lead.to_string(), "{status}");
-    assert_eq!(status["lead"]["agent"], "lead", "{status}");
+    let lead: ShiftId = shift_id(1);
+    assert_eq!(status["lead"]["shift"], lead.to_string(), "{status}");
+    assert_eq!(status["lead"]["driver"], "lead", "{status}");
     let cards = status["cards"].as_array().unwrap();
     assert!(
         cards
             .iter()
-            .any(|c| c["agent"] == "search" && c["status"] == "running"),
+            .any(|c| c["driver"] == "search" && c["status"] == "running"),
         "{status}"
     );
     let asks = status["permissions"].as_array().unwrap();
@@ -695,8 +702,17 @@ fn status_and_transcript_are_what_the_screen_holds() {
     assert_eq!(asks[0]["tool"], "bash");
     assert_eq!(status["client"], "editor");
 
-    let read = call(&mut r, Ask::Transcript { run: None, limit: None, since: None }, false).unwrap();
-    assert_eq!(read["run"], lead.to_string());
+    let read = call(
+        &mut r,
+        Ask::Transcript {
+            shift: None,
+            limit: None,
+            since: None,
+        },
+        false,
+    )
+    .unwrap();
+    assert_eq!(read["shift"], lead.to_string());
     assert!(
         read["transcript"]
             .as_str()
@@ -708,18 +724,18 @@ fn status_and_transcript_are_what_the_screen_holds() {
     let other = call(
         &mut r,
         Ask::Transcript {
-            run: Some("search".into()),
+            shift: Some("search".into()),
             limit: None,
             since: None,
         },
         false,
     )
     .unwrap();
-    assert_eq!(other["run"], run_id(2).to_string());
+    assert_eq!(other["shift"], shift_id(2).to_string());
     assert!(call(
         &mut r,
         Ask::Transcript {
-            run: Some("nobody".into()),
+            shift: Some("nobody".into()),
             limit: None,
             since: None,
         },
@@ -737,7 +753,7 @@ mod rig {
     };
     use busfactory_graph::mini::MiniGraph;
     use busfactory_graph::{Graph, Value};
-    use busfactory_testkit::tui::{frame_of, poke, run_id, start, Frame, NOW};
+    use busfactory_testkit::tui::{frame_of, poke, shift_id, start, Frame, NOW};
     use busfactory_tui::app::key_from_crossterm;
     use busfactory_tui::input::{Context, Input, Job, Out};
     use busfactory_tui::{Theme, Ui};
@@ -844,35 +860,35 @@ mod rig {
         app
     }
 
-    /// Worker `seq` (2 and up) with its task, progress and status word.
-    pub fn worker(
+    /// Driver `seq` (2 and up) with its task, progress and status word.
+    pub fn driver(
         app: &mut App<MiniGraph>,
         seq: u128,
-        agent: &str,
+        driver: &str,
         task: &str,
         progress: f64,
         status: &str,
     ) {
-        app.step(Msg::Command(Command::Delegate {
-            agent: agent.parse().unwrap(),
+        app.step(Msg::Command(Command::AssignDriver {
+            driver: driver.parse().unwrap(),
             prompt: task.into(),
             background: false,
             isolation: Isolation::None,
             parent: None,
-            run: None,
+            shift: None,
             model: None,
             account: None,
         }))
         .unwrap();
-        start(app, seq, agent, Role::Worker, "Haiku 5.5");
+        start(app, seq, driver, Role::Driver, "Haiku 5.5");
         poke(
             app,
-            &format!("model:run:{}:progress", run_id(seq)),
+            &format!("model:shift:{}:progress", shift_id(seq)),
             Value::F64(progress),
         );
         poke(
             app,
-            &format!("model:run:{}:status", run_id(seq)),
+            &format!("model:shift:{}:status", shift_id(seq)),
             Value::Str(status.into()),
         );
     }
@@ -880,7 +896,7 @@ mod rig {
     pub fn text_stream(app: &mut App<MiniGraph>, seq: u128, text: &str) {
         let chunks = vec![busfactory_provider::StreamChunk::TextDelta(text.into())];
         app.step(Msg::Stream {
-            run: run_id(seq),
+            shift: shift_id(seq),
             chunks,
         })
         .unwrap();
@@ -889,15 +905,15 @@ mod rig {
     pub fn ask(
         app: &mut App<MiniGraph>,
         seq: u128,
-        agent: &str,
+        driver: &str,
         n: u128,
         summary: &str,
     ) -> PermissionId {
         let id = PermissionId::new();
         let request = PermissionRequest {
             id,
-            agent: agent.parse().unwrap(),
-            run: run_id(seq),
+            driver: driver.parse().unwrap(),
+            shift: shift_id(seq),
             call: ToolCallId(ulid::Ulid::from_parts(NOW, n)),
             tool: "bash".into(),
             summary: summary.into(),

@@ -1,38 +1,38 @@
 # Desktop security review and compliance checklist (#317)
 
 Date: 2026-12-08. Reviewed with the live graph (#310), the timeline and artifacts (#311), the
-workflow designer (#309), the runtime controls (#312), recorded replay and comparison (#314),
+route designer (#309), the runtime controls (#312), recorded replay and comparison (#314),
 diagnostics (#315) and the scale work (#316) in. Replay, compare and diagnostics are read only requests
-of the `bridge` command. They also read `run-manifest.json` and `evaluation.json` from a run's
+of the `bridge` command. They also read `journey-manifest.json` and `evaluation.json` from a run's
 directory, and `clean_317` covers their replies.
 
 ## What the webview can do
 
 Ten commands, each granted by name. No argument is a path, a program, an argument vector or a URL.
-`designer` does take the bytes of a bundle to import and the full text of a workflow to save.
+`designer` does take the bytes of a bundle to import and the full text of a route to save.
 
 | Command | The webview sends | What the host does |
 |---|---|---|
 | `bridge` | `runs` or `fixture`, and one typed request | Read only. A run id is letters, digits, `.`, `_`, `-` |
 | `artifact_open` | `runs` or `fixture`, a run id, an event id, `reveal` or `open`, and `confirmed` | Finds the file the `artifact_created` event names, inside that run's directory after resolving links. Reveal runs `open -R` on macOS, or `xdg-open` on the file's folder. Open runs `open`/`xdg-open` on it, only for text, images and PDF judged by extension and first bytes, never an executable |
-| `designer` | one typed request: list, open, check, save, export or import, naming a workflow by scope and name | Reads workflow and agent files. Save writes `<scope>/workflows/<name>.toml` only over the revision that was checked, refuses what looks like a credential, and refuses to add or change a gate, whatever the request says. Gates already in the file stay. Export writes into `exports/`. Import writes new workflow **and agent** files from a bundle, never over one, and refuses gates, built-in agent names and agents with hooks, `done_when`, a permission mode, an account or an initial prompt |
+| `designer` | one typed request: list, open, check, save, export or import, naming a route by scope and name | Reads route and driver files. Save writes `<scope>/routes/<name>.toml` only over the revision that was checked, refuses what looks like a credential, and refuses to add or change a gate, whatever the request says. Gates already in the file stay. Export writes into `exports/`. Import writes new route **and driver** files from a bundle, never over one, and refuses gates, built-in driver names and drivers with hooks, `done_when`, a permission mode, an account or an initial prompt |
 | `fixture_start` | nothing | Writes the compiled-in capture into the app's cache |
-| `provider_overview`, `run_overview` | nothing | Reads the extension store, workflows, run journals and worktree names |
+| `provider_overview`, `journey_overview` | nothing | Reads the extension store, routes, run journals and worktree names |
 | `provider_probe` | an installed extension id | Runs that extension's CLI with `--version` and `--help` through the extension sandbox |
-| `workflow_start` | a workflow name from the list, task text up to 32 KiB | Starts `busfactory workflow run -- <name> <task>`, at most 4 at once |
-| `workflow_resume` | a run id, optionally an approval or reconciliation | Checks the answer against the holds on disk, then starts `busfactory workflow resume` |
-| `run_cancel` | a run id | SIGTERM to a process this app started, nothing else |
+| `route_start` | a route name from the list, task text up to 32 KiB | Starts `busfactory route run -- <name> <task>`, at most 4 at once |
+| `journey_resume` | a journey id, optionally an approval or reconciliation | Checks the answer against the holds on disk, then starts `busfactory route resume` |
+| `journey_cancel` | a journey id | SIGTERM to a process this app started, nothing else |
 
 The designer writes no shell command: a new or changed `gate` is refused in Rust, so one is only
-written by hand or with `busfactory workflow install <file> --allow gates`
+written by hand or with `busfactory route install <file> --allow gates`
 (`designer_309::a_new_or_changed_gate_is_refused_whatever_the_page_sends`).
 
 **Every confirmation left here is one the page sends** (finding D6). A script running in the page could:
 
-- start a workflow that already has a gate, which runs that gate (a command you or the project wrote);
-- save over a workflow without its `[approvals]`, or with more capabilities, which asks nothing at all;
-- approve a held step by repeating the holds the overview shows it;
-- import agent definitions, which carry prompts and tool lists;
+- start a route that already has a gate, which runs that gate (a command you or the project wrote);
+- save over a route without its `[approvals]`, or with more capabilities, which asks nothing at all;
+- approve a held stop by repeating the holds the overview shows it;
+- import driver definitions, which carry prompts and tool lists;
 - open an artifact by sending `confirmed: true`. In today's UI the Open button sends it directly,
   with no second question.
 
@@ -48,7 +48,7 @@ this. There is no native confirmation dialog.
 | Navigation | **Fixed here.** The window could navigate anywhere: a CSP does not cover that. It now stays on the app's own origin (plus Vite under `tauri dev`) | `boundary_317::the_window_only_navigates_to_the_app_itself` |
 | Which `busfactory` runs | Next to the app, else `PATH`; absolute directories, a file others can't write. **Fixed here:** a file in a world-writable directory is refused too | `boundary_317::the_command_is_not_taken_from_a_directory_others_can_write` |
 | External links | Extension manifests now bring links. `ExternalLink` accepts plain https only, without credentials, control or bidi characters. There is no host command to open one, so in the app a click may do nothing | `desktop/src/shell/ExternalLink.test.tsx`, manifest validation |
-| Untrusted text | React renders it as text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or markdown renderer in `desktop/src`. **Fixed here:** control, bidi and zero-width characters are written out in trace ids, times and gap reasons, workflow and project names, extension summaries and link labels, the waterfall's agent and tool ids, the designer's listing, findings, diff, gate commands and refusals, and the replay, compare and diagnostics replies. The cleaned ids still filter and expand. **One exception:** the designer's draft is the text being edited, so its fields arrive as written | `busfactory-bridge/tests/clean_317.rs`; the rest read by hand |
+| Untrusted text | React renders it as text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or markdown renderer in `desktop/src`. **Fixed here:** control, bidi and zero-width characters are written out in trace ids, times and gap reasons, route and project names, extension summaries and link labels, the waterfall's driver and tool ids, the designer's listing, findings, diff, gate commands and refusals, and the replay, compare and diagnostics replies. The cleaned ids still filter and expand. **One exception:** the designer's draft is the text being edited, so its fields arrive as written | `busfactory-bridge/tests/clean_317.rs`; the rest read by hand |
 | Paths | **Fixed here:** asking for an unknown run answered with the full trace directory. Control errors strip the app's own directories (`Dirs::scrub`), the designer's strip the project and config directories, and artifacts never cross as paths | `clean_317`, `designer_309` |
 | Stored state | `localStorage` holds theme, workspace and dock layout only | `desktop/src/shell/prefs.ts` |
 | Logs | The host prints its Tauri and webview versions. A launched run's stderr goes to a file in a private cache directory; its last line, redacted, is shown when it fails | `src-tauri/src/controls.rs` |
@@ -61,8 +61,8 @@ this. There is no native confirmation dialog.
 - The trace store redacts before it writes (`busfactory-trace/src/store.rs`), and control messages go through
   the redactor again. Redaction is best effort for a secret nobody registered.
 - A kept payload crosses only a page at a time, redacted again, with private reasoning left out (#311).
-- The designer neither opens nor saves a workflow that looks like it holds a credential.
-- The desktop app has no trace export. Its one export is a workflow bundle.
+- The designer neither opens nor saves a route that looks like it holds a credential.
+- The desktop app has no trace export. Its one export is a route bundle.
 - Vendor sign-in stays with the vendor CLI. The app shows the status and sign-in commands and runs
   neither.
 
@@ -75,7 +75,7 @@ signature, content hash and quarantine notes, and blocks what a launch would ref
 
 ## Findings still open
 
-(D1, hidden characters from the bridge, is fixed above. Step keys need no pass: the compiler only
+(D1, hidden characters from the bridge, is fixed above. Stop keys need no pass: the compiler only
 accepts `[a-z0-9_-]` names for them.)
 
 | # | Finding | Where it goes |
@@ -84,11 +84,11 @@ accepts `[a-z0-9_-]` names for them.)
 | D3 | On Linux, Tauri itself links the system's WebKitGTK and GTK (LGPL), dynamically. There is no Tauri app on Linux without them | accepted as a platform dependency 2026-12-08 |
 | D4 | The AppImage build downloads packaging tools that no lockfile pins | their hashes are recorded in `provenance.json` |
 | D5 | `freezePrototype` is off: I have not checked that dockview or the graph work with it | follow-up |
-| D6 | No confirmation exists outside the page: starting and approving runs, dropping approvals or adding capabilities in the designer, importing agents, and opening artifacts (`confirmed`). **Fixed for gates:** the designer no longer writes one, so none of these hands a script a shell command of its own | the rest is deferred; the fix is a native confirmation outside the page, which needs a Tauri dialog plugin or a host window, both of which the host refuses today |
+| D6 | No confirmation exists outside the page: starting and approving runs, dropping approvals or adding capabilities in the designer, importing drivers, and opening artifacts (`confirmed`). **Fixed for gates:** the designer no longer writes one, so none of these hands a script a shell command of its own | the rest is deferred; the fix is a native confirmation outside the page, which needs a Tauri dialog plugin or a host window, both of which the host refuses today |
 | D7 | The last line of a failed run's stderr can name a file outside the directories that are stripped | follow-up |
 | D8 | `provider_probe` has no limit on how many run at once | follow-up |
 | D9 | `artifact_open` finds `open`/`xdg-open` on `PATH` without the directory check `busfactory` gets, and checks the file before the other program opens it, so it can change in between | follow-up |
-| D10 | The designer refuses a workflow file that is a link, but by reading the code it follows a linked `.busfactory/workflows` or `exports` directory, so a project could redirect a save. Not tested | follow-up |
+| D10 | The designer refuses a route file that is a link, but by reading the code it follows a linked `.busfactory/routes` or `exports` directory, so a project could redirect a save. Not tested | follow-up |
 | D11 | Draft fields show hidden characters as they are in the editor. The diff and gate list a person reviews before saving write them out | accepted: escaping them would change the file |
 
 ## Dependencies fixed here

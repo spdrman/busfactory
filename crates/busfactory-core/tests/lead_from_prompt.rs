@@ -1,4 +1,4 @@
-//! A prompt typed into a session with no runs is the lead's first prompt: the reducer queues it,
+//! A prompt typed into a session with no shifts is the lead's first prompt: the reducer queues it,
 //! the orchestrated effects hand it to the launcher, and nothing else is needed to start it. This
 //! is the seam the TUI uses (C1.2), without the lead plan `busfactory run` builds up front.
 
@@ -18,7 +18,7 @@ impl Launcher for Recorder {
         spec: &SpawnSpec,
         prompt: String,
         _tx: mpsc::Sender<Msg>,
-    ) -> Result<(RunConfig, RunDeps), String> {
+    ) -> Result<(ShiftConfig, ShiftDeps), String> {
         self.0.lock().unwrap().push((spec.clone(), prompt));
         Err("no provider in this test".into())
     }
@@ -42,17 +42,17 @@ async fn the_first_prompt_starts_the_lead_through_the_launcher() {
         let launched = launcher.0.lock().unwrap();
         assert_eq!(launched.len(), 1, "one lead");
         let (spec, prompt) = &launched[0];
-        assert_eq!(spec.agent.as_str(), "lead");
+        assert_eq!(spec.driver.as_str(), "lead");
         assert_eq!((spec.parent, spec.depth), (None, 0));
         assert_eq!(prompt, "build the thing");
     }
 
-    // A launcher that cannot build the run fails it where the session sees it.
+    // A launcher that cannot build the shift fails it where the session sees it.
     let told = rx
         .recv()
         .await
         .expect("the orchestrator reports the failure");
-    assert!(matches!(told, Msg::RunFailed { .. }), "{told:?}");
+    assert!(matches!(told, Msg::ShiftFailed { .. }), "{told:?}");
 
     // A second prompt goes to the lead that is already there, not to a second lead.
     app.step(Msg::SubmitPrompt {

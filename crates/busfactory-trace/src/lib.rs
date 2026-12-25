@@ -1,6 +1,6 @@
 //! The normalized evidence trace (#282, spec section 7.1).
 //!
-//! One `TraceEvent` per fact busfactory can source: an agent started, a tool finished, a child was
+//! One `TraceEvent` per fact busfactory can source: a driver started, a tool finished, a child was
 //! delegated, a gap in what the vendor shows. Every event says where it came from (`origin`), how
 //! sure busfactory is of it (`visibility`: observed, correlated, inferred or unavailable) and which raw
 //! lines back it (`evidence_refs`, `source.raw_sha256`). A second channel reporting a fact busfactory
@@ -28,7 +28,7 @@ pub mod view;
 pub use busfactory_core::Redactor;
 pub use compare::Known;
 pub use project::{
-    project, AgentNode, AttemptView, Edge, Evidence, GapRow, Projection, Projector, TimelineRow,
+    project, AttemptView, DriverNode, Edge, Evidence, GapRow, Projection, Projector, TimelineRow,
     ToolNode, ToolOutcome, Touched,
 };
 pub use store::{Batch, PayloadPolicy, ReadReport, Recovery, StoreError, StoreLimits, TraceStore};
@@ -42,7 +42,7 @@ use uuid::Uuid;
 
 /// The envelope version written by this build. A reader refuses a line with any other. Version 2
 /// dropped the integer `sequence` of version 1: events order by their uuid v7 `event_id` (#319).
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 /// Bumped whenever what reaches the store before redaction changes (fields dropped, rules added),
 /// so an old trace says which rules it was written under.
 pub const REDACTION_VERSION: u32 = 1;
@@ -52,16 +52,16 @@ pub const REDACTION_VERSION: u32 = 1;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
-    WorkflowStarted,
-    StepScheduled,
-    RouteDecided,
+    JourneyStarted,
+    StopScheduled,
+    ConnectionDecided,
     ApprovalRequested,
     ApprovalResolved,
     AttemptStarted,
     AttemptCompleted,
     AttemptFailed,
-    AgentStarted,
-    AgentStopped,
+    DriverStarted,
+    DriverStopped,
     TaskDelegated,
     MessageChunk,
     ToolStarted,
@@ -79,7 +79,7 @@ pub enum EventKind {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
-    BusfactoryScheduler,
+    BusfactoryRouteScheduler,
     Jev,
     CliStream,
     Hook,
@@ -160,7 +160,7 @@ pub struct Source {
 /// The ids every event of one attempt carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttemptRef {
-    pub workflow_run_id: Uuid,
+    pub journey_id: Uuid,
     pub attempt_id: Uuid,
     pub parent_attempt_id: Option<Uuid>,
     pub provider_extension: String,
@@ -174,10 +174,10 @@ pub struct AttemptRef {
 pub struct TraceEvent {
     pub schema_version: u32,
     pub event_id: Uuid,
-    pub workflow_run_id: Uuid,
+    pub journey_id: Uuid,
     pub attempt_id: Uuid,
-    pub agent_id: Option<String>,
-    pub parent_agent_id: Option<String>,
+    pub driver_id: Option<String>,
+    pub parent_driver_id: Option<String>,
     pub parent_attempt_id: Option<Uuid>,
     pub parent_tool_use_id: Option<String>,
     pub origin: Origin,
@@ -206,7 +206,7 @@ pub struct TraceEvent {
 }
 
 impl TraceEvent {
-    /// An event of `attempt` with no agent, native ids or data yet. `event_id` is the caller's, a uuid v7
+    /// An event of `attempt` with no driver, native ids or data yet. `event_id` is the caller's, a uuid v7
     /// from an `EventIds` (the store refuses any other).
     pub fn new(
         attempt: &AttemptRef,
@@ -220,10 +220,10 @@ impl TraceEvent {
         Self {
             schema_version: SCHEMA_VERSION,
             event_id,
-            workflow_run_id: attempt.workflow_run_id,
+            journey_id: attempt.journey_id,
             attempt_id: attempt.attempt_id,
-            agent_id: None,
-            parent_agent_id: None,
+            driver_id: None,
+            parent_driver_id: None,
             parent_attempt_id: attempt.parent_attempt_id,
             parent_tool_use_id: None,
             origin,
