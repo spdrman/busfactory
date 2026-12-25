@@ -144,6 +144,7 @@ impl Fleet {
         let change = BusChange {
             standing: Standing::Maintenance,
             why: "disk swap".into(),
+            now: true,
         };
         self.coordinator
             .set_bus(&operator(), id, &change)
@@ -156,6 +157,7 @@ impl Fleet {
         let change = BusChange {
             standing: Standing::In,
             why: "back".into(),
+            now: false,
         };
         self.coordinator
             .set_bus(&operator(), id, &change)
