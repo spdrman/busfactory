@@ -3,6 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -45,9 +46,11 @@ cat <&3 >> "$out/typed" &
 case "$STANDIN_MODE" in
   ignore_term)
     trap '' TERM
-    ( set -m; sleep 600 & echo $! > "$out/escaped" )
     sleep 600 &
-    echo $! > "$out/grandchild";;
+    echo $! > "$out/grandchild"
+    set -m
+    sleep 600 &
+    echo $! > "$out/escaped";;
   fds) ls /dev/fd > "$out/fds";;
   flood)
     ( i=0; while [ $i -lt 400 ]; do head -c 1048576 /dev/zero | tr '\0' x; i=$((i+1)); echo $i > "$out/progress"; done ) &;;
@@ -154,7 +157,9 @@ fn hook(run: &Run, name: &str, extra: Value) -> Value {
 }
 
 fn post(run: &Run, name: &str, extra: Value) {
-    let file = run.out.join("post").join(format!("{}.json", Uuid::new_v4()));
+    static POSTED: AtomicU64 = AtomicU64::new(0);
+    let n = POSTED.fetch_add(1, Ordering::Relaxed);
+    let file = run.out.join("post").join(format!("{n:06}.json"));
     std::fs::write(file, hook(run, name, extra).to_string()).unwrap();
 }
 
