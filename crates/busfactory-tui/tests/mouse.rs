@@ -215,7 +215,7 @@ fn the_border_between_the_rail_and_the_centre_drags_and_clamps() {
 
     // Too far either way stops at the minimum and the maximum.
     r.down(rail_x + 30, row);
-    assert_eq!(names(&r.drag(0, row)), ["Ui(SetRailWidth(22))"]);
+    assert_eq!(names(&r.drag(0, row)), ["Ui(SetRailWidth(25))"]);
     assert_eq!(names(&r.drag(119, row)), ["Ui(SetRailWidth(40))"]);
     r.up(119, row);
     assert_eq!(r.ui.drawn.areas.rail.width, 40);

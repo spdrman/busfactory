@@ -339,7 +339,7 @@ fn status_bar(store: &Store, t: &mut Tracker) -> Value {
     let swarm_label = drivers
         .first()
         .and_then(|(_, m)| get(m, "model").and_then(as_str))
-        .map_or_else(|| "swarm".to_owned(), short);
+        .map_or_else(|| "drivers".to_owned(), short);
     let (_, _, typing) = advice(store, t);
     let adv_word = match instructor_word(t, typing) {
         "on_call" => "on call",
