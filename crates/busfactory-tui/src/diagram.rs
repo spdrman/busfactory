@@ -807,12 +807,8 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
             let g = ya + BOX_H;
             if let Some(said) = said {
                 // On the outer side of the arrow, so it never sits on the rule.
-                let before = cx_b < cx_a;
-                let x = if before {
-                    cx_b - 1
-                } else {
-                    (cx_b + 2).min(right_edge - said.chars().count() as i32)
-                };
+                let before = cx_b < cx_a || cx_b + 2 + said.chars().count() as i32 > right_edge;
+                let x = if before { cx_b - 1 } else { cx_b + 2 };
                 labels.push((from.row, g, x, before, said));
             }
             (vec![(cx_a, g), (cx_b, g)], ((cx_b, g), "▾"))
@@ -845,12 +841,16 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
                 (end, "▾")
             };
             if let Some(said) = said {
+                let before = to.lane.is_none()
+                    && cx_b + 2 + said.chars().count() as i32 > right_edge;
                 let x = if to.lane.is_some() {
                     to.x
+                } else if before {
+                    cx_b - 1
                 } else {
-                    (cx_b + 2).min(right_edge - said.chars().count() as i32)
+                    cx_b + 2
                 };
-                labels.push((to.row, yb - 1, x, false, said));
+                labels.push((to.row, yb - 1, x, before, said));
             }
             (corners, head)
         };

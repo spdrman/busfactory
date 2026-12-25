@@ -74,6 +74,7 @@ A day in the life: I run `ticket=$(busfactory depot submit --profile build -- ca
 |---|---|---|
 | Driver | An AI identity: a definition (a markdown file) plus a stable name. Drivers do the thinking and the editing. A Bus never does | `busfactory driver ...`, `--driver`, `--drivers`, `/drivers`, `drivers/`, `driver_list`, `driver_run` |
 | Lead Driver | The driver you talk to and who hands out work | `@lead`, role `lead` |
+| Sub-drivers | The drivers the lead assigns work to. The bottom bar counts them as `sub-drivers [running/total]`, next to `drivers [state]` for the group | the status bar, `/drivers`, `driver_list` |
 | Driver Roster | The built-in, project and user driver definitions together | `/drivers`, `driver_list` |
 | Instructor | The driver that reviews progress at checkpoints | `--instructor`, `/instructor`, `@instructor` |
 | Navigator | The cheap model that answers routing questions and escalates when it isn't sure | `--navigator`, `/navigator`, `@navigator` |

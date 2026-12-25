@@ -984,11 +984,11 @@ fn the_status_bar_has_four_segments() {
     let r = rig(app, (98, 46));
     let s = status(&r);
     assert!(s.contains("haiku [swarming]"), "{s}");
-    assert!(s.contains("drivers [3/3]"));
+    assert!(s.contains("sub-drivers [3/3]"));
     assert!(s.contains("opus [on call]"));
     assert!(s.contains("jev [ 1,314 junctions]"));
     assert_eq!(r.cell_of("haiku [swarming]").fg, TH.swarm);
-    assert_eq!(r.cell_of("drivers [3/3]").fg, TH.fg);
+    assert_eq!(r.cell_of("sub-drivers [3/3]").fg, TH.fg);
     assert_eq!(r.cell_of("opus [on call]").fg, TH.instructor);
     assert_eq!(r.cell_of("jev [").fg, TH.navigator);
     let mut app = session();
