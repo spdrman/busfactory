@@ -54,7 +54,10 @@ fn tree(dir: &Path, name: &str, seed: u64, bytes: usize) -> PathBuf {
 }
 
 fn packed(dir: &Path, tree: &Path) -> (busfactory_depot_core::luggage::LuggageManifest, PathBuf) {
-    let archive = dir.join(format!("{}.tar.zst", tree.file_name().unwrap().to_string_lossy()));
+    let archive = dir.join(format!(
+        "{}.tar.zst",
+        tree.file_name().unwrap().to_string_lossy()
+    ));
     let packed = pack(
         tree,
         &archive,
@@ -76,11 +79,11 @@ async fn hold_slots(rig: &Rig, count: usize) {
     for slot in 0..count {
         let hold = futures_util::stream::unfold(0u8, |sent| async move {
             if sent == 0 {
-                Some((Ok::<_, std::io::Error>(vec![0u8]), 1))
-            } else {
-                tokio::time::sleep(Duration::from_secs(600)).await;
-                None
+                let length = (16u64 * 1024 * 1024).to_be_bytes().to_vec();
+                return Some((Ok::<_, std::io::Error>(length), 1));
             }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Some((Ok(vec![0u8]), 1))
         });
         tokio::spawn(
             rig.http
@@ -127,7 +130,12 @@ async fn a_big_upload_refused_while_it_is_sent_ends_as_quota_exceeded_with_one_s
 
     let refused = client.stage(&manifest, &archive).await.unwrap_err();
 
-    assert_eq!(refused.code, ErrorCode::QuotaExceeded, "{}", refused.message);
+    assert_eq!(
+        refused.code,
+        ErrorCode::QuotaExceeded,
+        "{}",
+        refused.message
+    );
     assert!(
         refused.message.contains("max_concurrent_staging is 1"),
         "{}",
@@ -145,7 +153,12 @@ async fn a_big_upload_refused_while_it_is_sent_ends_as_quota_exceeded_with_four_
 
     let refused = client.stage(&manifest, &archive).await.unwrap_err();
 
-    assert_eq!(refused.code, ErrorCode::QuotaExceeded, "{}", refused.message);
+    assert_eq!(
+        refused.code,
+        ErrorCode::QuotaExceeded,
+        "{}",
+        refused.message
+    );
     assert!(
         refused.message.contains("max_concurrent_staging is 4"),
         "{}",
@@ -234,7 +247,12 @@ async fn slots_that_stay_busy_end_as_quota_exceeded_naming_the_limit() {
 
     let refused = stage_workspace(&client, &config, tree).await.unwrap_err();
 
-    assert_eq!(refused.code, ErrorCode::QuotaExceeded, "{}", refused.message);
+    assert_eq!(
+        refused.code,
+        ErrorCode::QuotaExceeded,
+        "{}",
+        refused.message
+    );
     assert!(
         refused.message.contains("max_concurrent_staging is 1"),
         "{}",
@@ -449,7 +467,12 @@ async fn a_0_4_2_coordinator_with_busy_slots_still_ends_as_quota_exceeded() {
 
     let refused = client.stage(&manifest, &archive).await.unwrap_err();
 
-    assert_eq!(refused.code, ErrorCode::QuotaExceeded, "{}", refused.message);
+    assert_eq!(
+        refused.code,
+        ErrorCode::QuotaExceeded,
+        "{}",
+        refused.message
+    );
     assert!(refused.message.contains("max_concurrent_staging is 4"));
 }
 

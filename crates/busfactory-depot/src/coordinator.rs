@@ -2780,6 +2780,22 @@ impl Coordinator {
         })
     }
 
+    pub fn restage(&self, digest: &str) -> Result<Option<StageResponse>, DepotError> {
+        let db = lock(&self.db);
+        if !luggage_known(&db, digest)? {
+            return Ok(None);
+        }
+        db.execute(
+            "UPDATE luggage SET created_ms = ?2 WHERE digest = ?1",
+            params![digest, int(self.clock.now_ms())],
+        )
+        .map_err(internal)?;
+        Ok(Some(StageResponse {
+            digest: digest.to_string(),
+            already_present: true,
+        }))
+    }
+
     pub fn has_luggage(&self, digest: &str) -> Result<bool, DepotError> {
         luggage_known(&*self.readers.get()?, digest)
     }
