@@ -17,7 +17,7 @@ use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::request::{is_env_name, MAX_EXTRA_LUGGAGE};
-use busfactory_depot_core::resources::{format_bytes, format_memory, parse_bytes};
+use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
     Arch, Blocker, DepotError, ErrorCode, ParcelPattern, PassengerState, PassengerStatus,
@@ -885,6 +885,52 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
                 f64::from(l.load1_x100) / 100.0
             )
         });
+        let seats = reply.seats.get(&w.id).map_or_else(String::new, |seats| {
+            let reserved = match (&w.reserved, seats.holders.is_empty()) {
+                (Some(held), false) if w.total.nano_cpus > 0 => format!(
+                    "  reserved cpu {}% ({} of {})",
+                    (held.nano_cpus * 100 + w.total.nano_cpus / 2) / w.total.nano_cpus,
+                    format_cpu(held.nano_cpus),
+                    format_cpu(w.total.nano_cpus)
+                ),
+                _ => String::new(),
+            };
+            let measured = seats.measured.map_or_else(String::new, |m| {
+                format!(
+                    "  measured p95 {}% over {}m",
+                    m.cpu_busy_p95_pct,
+                    m.window_seconds / 60
+                )
+            });
+            let holders = seats
+                .holders
+                .iter()
+                .map(|h| {
+                    let who = [h.driver.as_deref(), h.project.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    let cache = h
+                        .cache_key
+                        .as_deref()
+                        .map_or_else(String::new, |key| format!(" cache {}", plain(key)));
+                    format!(
+                        "{} {}{cache} {} cpu",
+                        h.id,
+                        plain(&who),
+                        format_cpu(h.reserved.nano_cpus)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let holders = if holders.is_empty() {
+                holders
+            } else {
+                format!("  seats: {holders}")
+            };
+            format!("{reserved}{measured}{holders}")
+        });
         let io = reply
             .io_top
             .get(&w.id)
@@ -906,7 +952,7 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             (None, Some(note), _) => format!("  {note}"),
             (None, None, _) => String::new(),
         };
-        let why = format!("{reason}{note}{space}{measured}{io}{gpus}{tags}");
+        let why = format!("{reason}{note}{space}{measured}{seats}{io}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),

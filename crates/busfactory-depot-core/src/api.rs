@@ -390,6 +390,7 @@ pub struct BusesResponse {
     pub io_top: BTreeMap<String, crate::io_attribution::IoTop>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub drive_life: BTreeMap<String, Vec<crate::drive_life::DriveLife>>,
+    pub seats: BTreeMap<String, crate::seats::BusSeats>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

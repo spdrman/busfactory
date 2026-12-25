@@ -31,6 +31,7 @@ pub mod report;
 pub mod request;
 pub mod resources;
 pub mod seat_reservations;
+pub mod seats;
 pub mod slow_pass;
 pub mod state;
 pub mod toolchain;
