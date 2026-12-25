@@ -14,9 +14,13 @@ fn rig() -> Rig {
 }
 
 fn type_line(r: &mut Rig, line: &str) -> Result<String, String> {
-    let out = remote::keyboard(line, &mut r.app, &mut r.ui, Instant::now(), &mut |app, m| {
-        app.step(m)
-    })
+    let out = remote::keyboard(
+        line,
+        &mut r.app,
+        &mut r.ui,
+        Instant::now(),
+        &mut |app, m| app.step(m),
+    )
     .expect("a /mcp line is the keyboard's");
     r.settle();
     out
@@ -38,7 +42,10 @@ fn slash_mcp_deny_all_turns_everything_off_and_status_lists_it() {
     type_line(&mut r, "/mcp allow all").unwrap();
     type_line(&mut r, "/mcp deny all").unwrap();
     let status = type_line(&mut r, "/mcp status").unwrap();
-    assert!(status.contains(&format!("{0} of {0} capabilities are off", ALL.len())), "{status}");
+    assert!(
+        status.contains(&format!("{0} of {0} capabilities are off", ALL.len())),
+        "{status}"
+    );
 }
 
 #[test]
@@ -46,7 +53,14 @@ fn slash_mcp_status_names_what_is_still_off() {
     let mut r = rig();
     type_line(&mut r, "/mcp allow write").unwrap();
     let status = type_line(&mut r, "/mcp status").unwrap();
-    assert!(status.contains(&format!("{} of {} capabilities are off", ALL.len() - 1, ALL.len())), "{status}");
+    assert!(
+        status.contains(&format!(
+            "{} of {} capabilities are off",
+            ALL.len() - 1,
+            ALL.len()
+        )),
+        "{status}"
+    );
 }
 
 #[test]
@@ -55,7 +69,10 @@ fn slash_mcp_allow_all_for_one_client_is_refused_and_changes_nothing() {
     let refused = type_line(&mut r, "/mcp allow all editor").unwrap_err();
     assert!(refused.contains("/mcp allow all"), "{refused}");
     let status = type_line(&mut r, "/mcp status").unwrap();
-    assert!(status.contains(&format!("{0} of {0} capabilities are off", ALL.len())), "{status}");
+    assert!(
+        status.contains(&format!("{0} of {0} capabilities are off", ALL.len())),
+        "{status}"
+    );
 }
 
 #[test]

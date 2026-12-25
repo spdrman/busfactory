@@ -6,6 +6,8 @@
 mod attach;
 mod audit;
 mod capability;
+#[cfg(test)]
+mod caps_all_tests;
 mod cli_read;
 mod cmd;
 mod confirm;
@@ -20,8 +22,6 @@ mod session;
 mod setup;
 #[cfg(test)]
 mod table_tests;
-#[cfg(test)]
-mod caps_all_tests;
 mod tools_cap;
 mod write;
 

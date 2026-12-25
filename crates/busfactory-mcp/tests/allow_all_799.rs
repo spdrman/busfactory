@@ -55,8 +55,18 @@ fn a_session_that_says_all_lists_every_tool_of_every_capability_this_server_know
     let with_all = listed(view(true, &[], &[]));
     let with_every_name = listed(view(false, &ALL, &[]));
     assert_eq!(with_all, with_every_name);
-    for tool in ["route_create", "route_run", "session_list", "tool_add", "route_pack", "attached_route_run"] {
-        assert!(with_all.contains(&tool.to_owned()), "{tool} in {with_all:?}");
+    for tool in [
+        "route_create",
+        "route_run",
+        "session_list",
+        "tool_add",
+        "route_pack",
+        "attached_route_run",
+    ] {
+        assert!(
+            with_all.contains(&tool.to_owned()),
+            "{tool} in {with_all:?}"
+        );
     }
 }
 
@@ -69,7 +79,9 @@ fn all_with_one_capability_denied_leaves_that_one_off() {
 
 #[test]
 fn a_session_that_does_not_say_all_changes_nothing() {
-    let tools = listed(json!({ "rev": 1, "locked": false, "accepted": true, "allowed": [], "denied": [], "own": [] }));
+    let tools = listed(
+        json!({ "rev": 1, "locked": false, "accepted": true, "allowed": [], "denied": [], "own": [] }),
+    );
     assert!(!tools.contains(&"route_create".to_owned()), "{tools:?}");
     assert!(!tools.contains(&"route_run".to_owned()), "{tools:?}");
 }

@@ -631,12 +631,12 @@ impl Config {
             bad("limits.max_turns", "must be at least 1".into());
         }
         for cap in &self.control.mcp_allow {
-            if !crate::mcp_caps::ALL.contains(&cap.as_str()) {
+            if cap != crate::mcp_caps::EVERYTHING && !crate::mcp_caps::ALL.contains(&cap.as_str()) {
                 bad(
                     "control.mcp_allow",
                     format!(
                         "{cap:.40} is not a capability. They are: {}",
-                        crate::mcp_caps::ALL.join(", ")
+                        crate::mcp_caps::choices()
                     ),
                 );
             }

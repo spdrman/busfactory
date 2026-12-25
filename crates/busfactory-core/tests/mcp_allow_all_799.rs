@@ -72,7 +72,9 @@ fn deny_all_switches_every_capability_off_even_what_a_client_held() {
         ALL.len()
     );
     assert!(p.saved().is_empty());
-    assert!(p.status().contains(&format!("{0} of {0} capabilities are off", ALL.len())));
+    assert!(p
+        .status()
+        .contains(&format!("{0} of {0} capabilities are off", ALL.len())));
 }
 
 #[test]
@@ -146,15 +148,26 @@ fn restoring_names_without_all_is_not_all() {
 fn status_says_what_is_off_and_nothing_when_everything_is_on() {
     let mut p = Policy::default();
     let line = off_line(&p);
-    assert!(line.contains(&format!("{0} of {0}", ALL.len())), "{}", p.status());
+    assert!(
+        line.contains(&format!("{0} of {0}", ALL.len())),
+        "{}",
+        p.status()
+    );
     p.keyboard(true, "write", None).unwrap();
     let line = off_line(&p);
-    assert!(line.contains(&format!("{} of {}", ALL.len() - 1, ALL.len())), "{line}");
+    assert!(
+        line.contains(&format!("{} of {}", ALL.len() - 1, ALL.len())),
+        "{line}"
+    );
     assert!(line.contains("gates"), "{line}");
     assert!(!line.contains("write"), "{line}");
     p.keyboard(true, "all", None).unwrap();
     assert!(p.status().contains("nothing is off"), "{}", p.status());
-    assert!(!p.status().contains("capabilities are off"), "{}", p.status());
+    assert!(
+        !p.status().contains("capabilities are off"),
+        "{}",
+        p.status()
+    );
 }
 
 #[test]
@@ -179,10 +192,16 @@ fn allow_all_with_no_depot_fleet_still_works_and_says_the_depot_tools_wait_for_o
 fn the_config_accepts_all_and_still_refuses_a_name_that_is_not_a_capability() {
     let mut config = Config::default();
     config.control.mcp_allow = vec!["all".into()];
-    assert!(config.problems().iter().all(|(path, _)| path != "control.mcp_allow"));
+    assert!(config
+        .problems()
+        .iter()
+        .all(|(path, _)| path != "control.mcp_allow"));
     config.control.mcp_allow = vec!["alll".into()];
     let problems = config.problems();
-    let (_, said) = problems.iter().find(|(path, _)| path == "control.mcp_allow").unwrap();
+    let (_, said) = problems
+        .iter()
+        .find(|(path, _)| path == "control.mcp_allow")
+        .unwrap();
     assert!(said.contains("alll") && said.contains("all,"), "{said}");
 }
 
