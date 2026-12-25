@@ -17,10 +17,10 @@ fn chain_warnings(text: &str) -> Vec<String> {
 
 /// A `plan` stop and `lanes` stops that name it as their parent.
 fn lanes(lanes: usize, extra: &str) -> String {
-    let mut text = "[[stop]]\nagent = \"plan\"\nprompt = \"{{input}}\"\n".to_owned();
+    let mut text = "[[stop]]\ndriver = \"plan\"\nprompt = \"{{input}}\"\n".to_owned();
     for i in 1..=lanes {
         text.push_str(&format!(
-            "\n[[stop]]\nid = \"lane{i}\"\nagent = \"general\"\nparent = \"plan\"\noutput = \"none\"\n{extra}prompt = \"lane {i}\"\n"
+            "\n[[stop]]\nid = \"lane{i}\"\ndriver = \"general\"\nparent = \"plan\"\noutput = \"none\"\n{extra}prompt = \"lane {i}\"\n"
         ));
     }
     text
@@ -37,7 +37,7 @@ const PARALLEL: &str = "\n[limits]\nmax_parallel = 13\n";
 
 #[test]
 fn j515_max_parallel_on_a_file_without_connections_is_a_warning() {
-    let text = "[[stop]]\nagent = \"plan\"\nprompt = \"a\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"{{prev.summary}}\"\n";
+    let text = "[[stop]]\ndriver = \"plan\"\nprompt = \"a\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"{{prev.summary}}\"\n";
     let w = chain_warnings(&format!("{text}{PARALLEL}"));
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].contains("max_parallel = 13"), "{w:?}");

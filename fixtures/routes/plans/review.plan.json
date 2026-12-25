@@ -1,32 +1,4 @@
 {
-  "drivers": {
-    "explore": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    },
-    "plan": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:51b7bd6f1d7643d429b07faae911593bebd5e86415bc515ef032cdb0c9840791",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    }
-  },
   "approvals": {
     "required_for": [],
     "stops": {}
@@ -51,6 +23,34 @@
       "via": "prev.summary"
     }
   ],
+  "drivers": {
+    "explore": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:02c292845fdab0b26221c5920a1125e07724805d0c348d5ed86e2723683b89b1",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    },
+    "plan": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:d439ce24e44d13ef3ce987563168d77a6e998e6559e1fc5b9209c1c26c1ce60d",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    }
+  },
   "entry": "explore",
   "envelope": {
     "max_driver_shifts": null,
@@ -79,7 +79,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -108,7 +108,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -120,16 +120,22 @@
         "stop": "plan"
       }
     ],
-    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
+    "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b"
   },
   "kind": "busfactory.route.plan",
   "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:ed4f4b4db6735c13a2fd61ff082916cc87ddb8300000eeaac0c2e2e0505fbca9",
+  "plan_hash": "sha256:9441743fe491d47dbbb37888b03ed3fcb55856b1e73242eeeeee6a58e59f6361",
   "plan_only_because": null,
   "prompts": {
     "sha256:96ebd218bb9f2b48a2c0b7ab7de95c7bad7e8a24db6223bdc5019afbedc20c5e": "Find the code that changed for this and the code around it (callers, tests): {{input}}",
     "sha256:9761bf6d8276bae4e3e0d25f9811a260dff79fc0940f1d46bf03cf2eb16a2255": "Review this change for bugs, missing tests and risks. Quote file paths and lines. Context: {{prev.summary}}"
+  },
+  "route": {
+    "description": "Find what changed, then review it",
+    "name": "review",
+    "revision": null,
+    "source_sha256": "sha256:b0fff4049f053023d1770d7052465422c741405a82bcde3f070b18dbcf680ab0"
   },
   "runnable_now": true,
   "runtimes": {
@@ -151,7 +157,7 @@
   "stops": [
     {
       "driver": "explore",
-      "driver_sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
+      "driver_sha256": "sha256:02c292845fdab0b26221c5920a1125e07724805d0c348d5ed86e2723683b89b1",
       "gate": null,
       "invocation": {
         "driver": "explore",
@@ -181,7 +187,7 @@
     },
     {
       "driver": "plan",
-      "driver_sha256": "sha256:51b7bd6f1d7643d429b07faae911593bebd5e86415bc515ef032cdb0c9840791",
+      "driver_sha256": "sha256:d439ce24e44d13ef3ce987563168d77a6e998e6559e1fc5b9209c1c26c1ce60d",
       "gate": null,
       "invocation": {
         "driver": "plan",
@@ -209,11 +215,5 @@
       "retries": 0,
       "runtime": "busfactory"
     }
-  ],
-  "route": {
-    "description": "Find what changed, then review it",
-    "name": "review",
-    "revision": null,
-    "source_sha256": "sha256:965aa0357344903e64370a690f96073823d2ee2001117c15d8b2887c7924287e"
-  }
+  ]
 }

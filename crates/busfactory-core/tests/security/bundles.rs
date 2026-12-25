@@ -10,7 +10,7 @@ use busfactory_core::route::EXAMPLES;
 use busfactory_core::{DriverName, Redactor};
 
 const REVIEW: &str = EXAMPLES[2].1;
-const SMALL: &str = "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n";
+const SMALL: &str = "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\n";
 
 /// One raw ustar header. `size_field` overrides the octal size (for the tar-bomb shapes).
 fn header(path: &[u8], kind: u8, size: u64, link: &str, size_field: Option<[u8; 12]>) -> [u8; 512] {
@@ -58,7 +58,7 @@ fn raw_entry(path: &[u8], kind: u8, data: &[u8], link: &str) -> Vec<u8> {
 fn manifest(routes: &[&str]) -> Vec<u8> {
     let list: Vec<String> = routes.iter().map(|w| format!("\"{w}\"")).collect();
     format!(
-        "format = 2\nname = \"kit\"\nworkflows = [{}]\n",
+        "format = 2\nname = \"kit\"\nroutes = [{}]\n",
         list.join(", ")
     )
     .into_bytes()
@@ -263,7 +263,7 @@ fn names_outside_the_name_rule_are_refused() {
         entry(
             "manifest.toml",
             b'0',
-            b"format = 2\nname = \"Bad Kit\"\nworkflows = [\"review\"]\n",
+            b"format = 2\nname = \"Bad Kit\"\nroutes = [\"review\"]\n",
         ),
         entry("routes/review.toml", b'0', REVIEW.as_bytes()),
     ]);
@@ -347,14 +347,14 @@ fn a_manifest_that_does_not_match_the_contents_is_refused() {
         entry(
             "manifest.toml",
             b'0',
-            b"format = 3\nname = \"kit\"\nworkflows = [\"review\"]\n",
+            b"format = 3\nname = \"kit\"\nroutes = [\"review\"]\n",
         ),
         entry("routes/review.toml", b'0', REVIEW.as_bytes()),
     ]);
     assert!(matches!(refused(&newer), BundleError::Version(_)));
     for m in [
-        "name = \"kit\"\nworkflows = [\"review\"]\n",
-        "format = 2\nname = \"kit\"\nworkflows = [\"review\"]\nrun = \"rm -rf ~\"\n",
+        "name = \"kit\"\nroutes = [\"review\"]\n",
+        "format = 2\nname = \"kit\"\nroutes = [\"review\"]\nrun = \"rm -rf ~\"\n",
         "not toml = =",
     ] {
         let bytes = tar(&[
@@ -468,7 +468,7 @@ fn non_utf8_names_and_text_are_refused() {
 #[test]
 fn text_a_redactor_would_change_is_refused_and_never_echoed() {
     let key = format!("sk-ant-{}", "Zq9".repeat(10));
-    let flow = format!("[[stop]]\nagent = \"explore\"\nprompt = \"use {key} on {{{{input}}}}\"\n");
+    let flow = format!("[[stop]]\ndriver = \"explore\"\nprompt = \"use {key} on {{{{input}}}}\"\n");
     let bytes = tar(&[
         entry("manifest.toml", b'0', &manifest(&["x"])),
         entry("routes/x.toml", b'0', flow.as_bytes()),
@@ -483,7 +483,7 @@ fn text_a_redactor_would_change_is_refused_and_never_echoed() {
         format!("token {key}").as_bytes(),
     )));
     let m =
-        format!("format = 2\nname = \"kit\"\ndescription = \"{key}\"\nworkflows = [\"review\"]\n");
+        format!("format = 2\nname = \"kit\"\ndescription = \"{key}\"\nroutes = [\"review\"]\n");
     assert!(matches!(
         refused(&tar(&[
             entry("manifest.toml", b'0', m.as_bytes()),
@@ -513,7 +513,7 @@ fn text_a_redactor_would_change_is_refused_and_never_echoed() {
 
 #[test]
 fn a_route_over_32_stops_or_that_does_not_parse_is_refused() {
-    let stop = "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n";
+    let stop = "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\n";
     let long = stop.repeat(33);
     let bytes = tar(&[
         entry("manifest.toml", b'0', &manifest(&["x"])),
@@ -527,7 +527,7 @@ fn a_route_over_32_stops_or_that_does_not_parse_is_refused() {
         entry(
             "routes/x.toml",
             b'0',
-            b"[[stop]]\nagent = \"a\"\nprompt = \"{{nope}}\"\n",
+            b"[[stop]]\ndriver = \"a\"\nprompt = \"{{nope}}\"\n",
         ),
     ]);
     assert!(matches!(refused(&bytes), BundleError::Route(_, _)));
@@ -545,7 +545,7 @@ fn a_route_over_32_stops_or_that_does_not_parse_is_refused() {
 
 #[test]
 fn a_driver_file_that_does_not_parse_or_names_another_driver_is_refused() {
-    let m = b"format = 2\nname = \"kit\"\nworkflows = [\"review\"]\nagents = [\"helper\"]\n";
+    let m = b"format = 2\nname = \"kit\"\nroutes = [\"review\"]\ndrivers = [\"helper\"]\n";
     let bad = tar(&[
         entry("manifest.toml", b'0', m),
         entry("routes/review.toml", b'0', REVIEW.as_bytes()),
@@ -696,8 +696,8 @@ fn install_into(
 }
 
 fn with_driver(name: &str, def: &str) -> Vec<u8> {
-    let m = format!("format = 2\nname = \"kit\"\nworkflows = [\"x\"]\nagents = [\"{name}\"]\n");
-    let flow = format!("[[stop]]\nagent = \"{name}\"\nprompt = \"{{{{input}}}}\"\n");
+    let m = format!("format = 2\nname = \"kit\"\nroutes = [\"x\"]\ndrivers = [\"{name}\"]\n");
+    let flow = format!("[[stop]]\ndriver = \"{name}\"\nprompt = \"{{{{input}}}}\"\n");
     tar(&[
         entry("manifest.toml", b'0', m.as_bytes()),
         entry("routes/x.toml", b'0', flow.as_bytes()),
@@ -779,9 +779,9 @@ fn a_bundled_driver_with_an_account_a_fallback_user_memory_or_an_initial_prompt_
 fn control_characters_in_bundled_text_are_refused_and_never_echoed() {
     // TOML escapes put an OSC title and a clear-screen into the parsed strings.
     for flow in [
-        "description = \"ok\\u001b]0;pwned\\u0007\"\n[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n",
-        "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\\u001b[2J\"\n",
-        "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\ngate = \"true\\u001b[2J\"\n",
+        "description = \"ok\\u001b]0;pwned\\u0007\"\n[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\\u001b[2J\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"{{input}}\"\ngate = \"true\\u001b[2J\"\n",
     ] {
         let bytes = tar(&[entry("manifest.toml", b'0', &manifest(&["x"])), entry("routes/x.toml", b'0', flow.as_bytes())]);
         let err = refused(&bytes);
@@ -798,7 +798,7 @@ fn control_characters_in_bundled_text_are_refused_and_never_echoed() {
     }
     // Raw bytes too, in a README and the manifest's description.
     let _ = refused(&with(entry("README", b'0', b"hi \x1b[2J")));
-    let m = b"format = 2\nname = \"kit\"\ndescription = \"a\\u001b]0;t\\u0007\"\nworkflows = [\"review\"]\n";
+    let m = b"format = 2\nname = \"kit\"\ndescription = \"a\\u001b]0;t\\u0007\"\nroutes = [\"review\"]\n";
     assert!(matches!(
         refused(&tar(&[
             entry("manifest.toml", b'0', m),
@@ -977,7 +977,7 @@ fn the_manifest_drivers_list_has_to_match_the_driver_files() {
         entry("drivers/helper.md", b'0', def.as_bytes()),
     ]);
     assert!(matches!(refused(&unlisted), BundleError::Manifest(_)));
-    let m = b"format = 2\nname = \"kit\"\nworkflows = [\"review\"]\nagents = [\"helper\"]\n";
+    let m = b"format = 2\nname = \"kit\"\nroutes = [\"review\"]\ndrivers = [\"helper\"]\n";
     let absent = tar(&[
         entry("manifest.toml", b'0', m),
         entry("routes/review.toml", b'0', REVIEW.as_bytes()),

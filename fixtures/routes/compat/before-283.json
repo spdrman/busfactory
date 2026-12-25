@@ -524,13 +524,13 @@
       "description": "",
       "name": "markers",
       "preview": [
-        "Look at [hint] and [run ls]: INPUT"
+        "Look at [hint] and [shift ls]: INPUT"
       ],
       "stops": [
         {
           "driver": "explore",
           "gate": null,
-          "prompt": "Look at [hint] and [run ls]: {{input}}",
+          "prompt": "Look at [hint] and [shift ls]: {{input}}",
           "reads": [
             "input"
           ],
@@ -549,7 +549,7 @@
         },
         {
           "field": "prompt",
-          "message": "the prompt contains `[run`, which has the shape of a busfactory marker",
+          "message": "the prompt contains `[shift`, which has the shape of a busfactory marker",
           "stop": 1
         }
       ]

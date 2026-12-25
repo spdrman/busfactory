@@ -1284,7 +1284,7 @@ pub fn dry_run(plan: &Value) -> Result<Value, Vec<String>> {
             .map(|n| n.key.clone())
             .collect();
         for w in waiting {
-            let _ = s.approve(&w, "dry-journey");
+            let _ = s.approve(&w, "dry-run");
         }
         if started.is_empty() {
             started = s.advance();

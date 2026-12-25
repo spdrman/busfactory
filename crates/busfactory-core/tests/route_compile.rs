@@ -207,8 +207,8 @@ fn a_changed_prompt_is_a_new_version_and_the_diff_says_which_stop_drifted() {
     );
     // A plan compared with itself has no changes, and moving a stop in the file is not one.
     assert!(diff(&before, &before).is_empty());
-    let a = "[[stop]]\nid = \"a\"\nagent = \"plan\"\nprompt = \"p {{input}}\"\n\n[[stop]]\nid = \"b\"\nagent = \"general\"\nprompt = \"q\"\n\n[[stop]]\nid = \"c\"\nagent = \"explore\"\nprompt = \"r\"\n\n[[connection]]\nfrom = \"a\"\nto = \"b\"\n\n[[connection]]\nfrom = \"a\"\nto = \"c\"\n";
-    let b = "[[stop]]\nid = \"a\"\nagent = \"plan\"\nprompt = \"p {{input}}\"\n\n[[stop]]\nid = \"c\"\nagent = \"explore\"\nprompt = \"r\"\n\n[[stop]]\nid = \"b\"\nagent = \"general\"\nprompt = \"q\"\n\n[[connection]]\nfrom = \"a\"\nto = \"c\"\n\n[[connection]]\nfrom = \"a\"\nto = \"b\"\n";
+    let a = "[[stop]]\nid = \"a\"\ndriver = \"plan\"\nprompt = \"p {{input}}\"\n\n[[stop]]\nid = \"b\"\ndriver = \"general\"\nprompt = \"q\"\n\n[[stop]]\nid = \"c\"\ndriver = \"explore\"\nprompt = \"r\"\n\n[[connection]]\nfrom = \"a\"\nto = \"b\"\n\n[[connection]]\nfrom = \"a\"\nto = \"c\"\n";
+    let b = "[[stop]]\nid = \"a\"\ndriver = \"plan\"\nprompt = \"p {{input}}\"\n\n[[stop]]\nid = \"c\"\ndriver = \"explore\"\nprompt = \"r\"\n\n[[stop]]\nid = \"b\"\ndriver = \"general\"\nprompt = \"q\"\n\n[[connection]]\nfrom = \"a\"\nto = \"c\"\n\n[[connection]]\nfrom = \"a\"\nto = \"b\"\n";
     let moved: Vec<String> = diff(&plan_of(a), &plan_of(b))
         .into_iter()
         .map(|c| c.path)
@@ -267,7 +267,7 @@ fn every_static_error_is_refused_when_the_file_is_read_and_says_where() {
 #[test]
 fn a_missing_capability_and_an_unknown_driver_are_refused_before_any_plan() {
     // explore has read, grep, glob and ls: no shell.
-    let text = "[[stop]]\nagent = \"explore\"\nrequires = [\"repo_read\", \"shell\"]\nprompt = \"p {{input}}\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nrequires = [\"repo_read\", \"shell\"]\nprompt = \"p {{input}}\"\n";
     let wf = Route::parse("t", text).unwrap();
     let problems = capability_problems(
         &wf,
@@ -289,7 +289,7 @@ fn a_missing_capability_and_an_unknown_driver_are_refused_before_any_plan() {
         "{refused:?}"
     );
 
-    let ghost = "[[stop]]\nagent = \"ghost\"\nprompt = \"p\"\n";
+    let ghost = "[[stop]]\ndriver = \"ghost\"\nprompt = \"p\"\n";
     let wf = Route::parse("t", ghost).unwrap();
     let refused = compile(&wf, ghost, &drivers(), &Redactor::new()).unwrap_err();
     assert!(
@@ -458,7 +458,7 @@ fn the_claude_invocation_is_an_argv_with_inline_drivers_and_writes_nothing() {
 #[test]
 fn a_prompt_whose_task_text_comes_first_is_noted_for_the_prompt_cache() {
     let text =
-        "[[stop]]\nagent = \"plan\"\nprompt = \"{{input}} is the task. Plan it stop by stop.\"\n";
+        "[[stop]]\ndriver = \"plan\"\nprompt = \"{{input}} is the task. Plan it stop by stop.\"\n";
     let plan = plan_of(text);
     assert_eq!(plan["stops"][0]["prompt"]["stable_prefix_bytes"], 0);
     let notes: Vec<&str> = plan["notes"]
@@ -653,7 +653,7 @@ fn ids_tell_two_stops_of_one_driver_apart() {
         "Check the draft against the task. Draft: <summary of stop 1 (general)> Task: the bug"
     );
     // A key that names a later stop is still refused in a chain.
-    let bad = "[[stop]]\nid = \"a\"\nagent = \"general\"\nprompt = \"{{stops.b.summary}}\"\n\n[[stop]]\nid = \"b\"\nagent = \"general\"\nprompt = \"x\"\n";
+    let bad = "[[stop]]\nid = \"a\"\ndriver = \"general\"\nprompt = \"{{stops.b.summary}}\"\n\n[[stop]]\nid = \"b\"\ndriver = \"general\"\nprompt = \"x\"\n";
     assert!(Route::parse("t", bad)
         .unwrap_err()
         .to_string()

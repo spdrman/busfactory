@@ -207,7 +207,7 @@ impl<G: Graph> App<G> {
 
     /// Registers the nodes a key names, if it is one that appears at run time.
     fn register_dynamic(&mut self, key: &str) -> Result<(), BusfactoryError> {
-        let new = if let Some(rest) = key.strip_prefix("model:run:") {
+        let new = if let Some(rest) = key.strip_prefix("model:shift:") {
             let id = rest.split(':').next().unwrap_or("");
             register_shift(&mut self.graph, id)
         } else if let Some(kind) = key.strip_prefix("model:navigator:last:") {

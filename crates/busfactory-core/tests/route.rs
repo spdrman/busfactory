@@ -500,7 +500,7 @@ async fn an_unknown_route_or_driver_is_an_error_the_lead_reads() {
     let mut rig = Rig::new(
         &[],
         &["ok"],
-        &[("ghost", "[[stop]]\nagent = \"not-here\"\nprompt = \"hi\"\n")],
+        &[("ghost", "[[stop]]\ndriver = \"not-here\"\nprompt = \"hi\"\n")],
         None,
     );
     rig.start_lead("go", Some(("route", json!({"name": "nope", "input": "t"}))));
@@ -511,7 +511,7 @@ async fn an_unknown_route_or_driver_is_an_error_the_lead_reads() {
     let mut rig = Rig::new(
         &[],
         &["ok"],
-        &[("ghost", "[[stop]]\nagent = \"not-here\"\nprompt = \"hi\"\n")],
+        &[("ghost", "[[stop]]\ndriver = \"not-here\"\nprompt = \"hi\"\n")],
         None,
     );
     rig.start_lead(
@@ -527,8 +527,8 @@ async fn an_unknown_route_or_driver_is_an_error_the_lead_reads() {
 /// #283: a route with connections plans but does not run; the lead is told why and no stop starts.
 #[tokio::test]
 async fn a_route_only_the_route_scheduler_can_run_starts_no_stop() {
-    let routed = "[[stop]]\nid = \"a\"\nagent = \"explore\"\nprompt = \"look at {{input}}\"\n\n\
-                  [[stop]]\nid = \"b\"\nagent = \"general\"\nprompt = \"fix {{prev.summary}}\"\n\n\
+    let routed = "[[stop]]\nid = \"a\"\ndriver = \"explore\"\nprompt = \"look at {{input}}\"\n\n\
+                  [[stop]]\nid = \"b\"\ndriver = \"general\"\nprompt = \"fix {{prev.summary}}\"\n\n\
                   [[connection]]\nfrom = \"a\"\nto = \"b\"\n";
     let mut rig = Rig::new(
         &[("explore", &["found"]), ("general", &["fixed"])],

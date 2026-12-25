@@ -292,7 +292,7 @@ fn j477_a_saved_tool_added_over_mcp_comes_back_unapproved() {
 fn j477_a_step_that_requires_a_capability_a_live_tool_grants_validates() {
     let dir = tempfile::tempdir().unwrap();
     let drivers = discover(None, dir.path(), None, &[], &[]).unwrap().drivers;
-    let text = "[[stop]]\nagent = \"explore\"\nrequires = [\"shell\"]\nprompt = \"p {{input}}\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nrequires = [\"shell\"]\nprompt = \"p {{input}}\"\n";
     let wf = Route::parse("t", text).unwrap();
     assert_eq!(
         capability_problems(&wf, &drivers, &LiveTools::default()).len(),
@@ -310,7 +310,7 @@ fn j477_a_step_that_requires_a_capability_a_live_tool_grants_validates() {
     live.run_line("add glab --agents explore", None).unwrap();
     assert!(capability_problems(&wf, &drivers, &live).is_empty());
 
-    let net = "[[stop]]\nagent = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";
+    let net = "[[stop]]\ndriver = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";
     let wf = Route::parse("t", net).unwrap();
     assert_eq!(capability_problems(&wf, &drivers, &live).len(), 1);
     live.run_line("add curl --agents explore --grants network", None)
@@ -361,7 +361,7 @@ fn j477_an_edited_route_file_is_picked_up_by_the_next_listing() {
     let (project, config) = (home.path().join("proj"), home.path().join("cfg"));
     let dir = route::dirs(&project, Some(&config)).remove(0);
     std::fs::create_dir_all(&dir).unwrap();
-    let stop = "[[stop]]\nagent = \"explore\"\nprompt = \"p {{input}}\"\n";
+    let stop = "[[stop]]\ndriver = \"explore\"\nprompt = \"p {{input}}\"\n";
     std::fs::write(dir.join("w.toml"), format!("description = \"one\"\n{stop}")).unwrap();
     let described = || {
         route::list(&route::dirs(&project, Some(&config)))

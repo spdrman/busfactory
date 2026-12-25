@@ -418,7 +418,7 @@ fn a_spent_driver_handoff_stays_spent_across_a_restart_and_a_retry() {
     };
     let t = DriverTransfer {
         context: Context {
-            journey_id: "run-1".into(),
+            journey_id: "journey-1".into(),
             plan_hash: "sha256:plan-1".into(),
             from: party("draft", Runtime::CodexCli, "openai", "chatgpt-1"),
             to: party("review", Runtime::ClaudeCli, "anthropic", "claude-1"),

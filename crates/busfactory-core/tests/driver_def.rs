@@ -149,7 +149,7 @@ fn instructor_and_navigator_roles_get_their_defaults() {
             questions: vec![]
         })
     );
-    let (d, _) = ok("---\nname: r\ndescription: d\nrole: navigator\nrouter:\n  threshold: 0.6\n  questions: [which_tool]\n---\n");
+    let (d, _) = ok("---\nname: r\ndescription: d\nrole: navigator\nnavigator:\n  threshold: 0.6\n  questions: [which_tool]\n---\n");
     assert_eq!(
         d.navigator,
         Some(NavigatorSpec {
@@ -158,7 +158,7 @@ fn instructor_and_navigator_roles_get_their_defaults() {
         })
     );
     assert!(parse(
-        "---\nname: r\ndescription: d\nrouter:\n  threshold: 4\n---\n",
+        "---\nname: r\ndescription: d\nnavigator:\n  threshold: 4\n---\n",
         src()
     )
     .is_err());

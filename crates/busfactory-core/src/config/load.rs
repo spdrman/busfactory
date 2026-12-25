@@ -559,7 +559,7 @@ mod tests {
         let user = dir.path().join("config.toml");
         let project = dir.path().join("settings.toml");
         let row = |n: &str| {
-            format!("[[timetable]]\nname = \"{n}\"\nagent = \"explore\"\nprompt = \"x\"\ncron = \"0 6 * * *\"\nproject = \"/p\"\n")
+            format!("[[timetable]]\nname = \"{n}\"\ndriver = \"explore\"\nprompt = \"x\"\ncron = \"0 6 * * *\"\nproject = \"/p\"\n")
         };
         std::fs::write(&user, row("mine")).unwrap();
         std::fs::write(&project, row("theirs")).unwrap();

@@ -478,7 +478,7 @@ async fn a_foreground_delegate_blocks_the_parents_tool_call_until_the_child_ends
         "{result}"
     );
     assert!(result.contains("child says hi"));
-    assert!(result.contains(&format!("[run {child} · explore · completed")));
+    assert!(result.contains(&format!("[shift {child} · explore · completed")));
     assert_eq!(out.finished(rig.lead).turns, 2);
 }
 

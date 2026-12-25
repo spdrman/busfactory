@@ -26,9 +26,9 @@ fn compile_refuses_a_credential_anywhere_in_the_route() {
     let key = format!("sk-ant-{}", "a1".repeat(15));
     let drivers = drivers();
     for text in [
-        format!("[[stop]]\nagent = \"plan\"\nprompt = \"use {key} for {{{{input}}}}\"\n"),
-        format!("description = \"{key}\"\n[[stop]]\nagent = \"plan\"\nprompt = \"p\"\n"),
-        format!("[[stop]]\nagent = \"plan\"\nprompt = \"p\"\ngate = \"curl -H 'x: {key}' x\"\n"),
+        format!("[[stop]]\ndriver = \"plan\"\nprompt = \"use {key} for {{{{input}}}}\"\n"),
+        format!("description = \"{key}\"\n[[stop]]\ndriver = \"plan\"\nprompt = \"p\"\n"),
+        format!("[[stop]]\ndriver = \"plan\"\nprompt = \"p\"\ngate = \"curl -H 'x: {key}' x\"\n"),
     ] {
         let wf = Route::parse("t", &text).unwrap();
         let refused = compile(&wf, &text, &drivers, &Redactor::new()).unwrap_err();
@@ -75,7 +75,7 @@ fn a_huge_long_or_deeply_nested_route_is_refused_without_a_panic() {
     // More stops than a plan holds: a plain chain still reads (it always did), and gets no plan.
     let mut text = String::new();
     for i in 0..300 {
-        text.push_str(&format!("[[stop]]\nagent = \"plan\"\nprompt = \"p{i}\"\n"));
+        text.push_str(&format!("[[stop]]\ndriver = \"plan\"\nprompt = \"p{i}\"\n"));
     }
     let wf = Route::parse("t", &text).unwrap();
     let refused = compile(&wf, &text, &drivers, &Redactor::new()).unwrap_err();
@@ -102,7 +102,7 @@ fn a_huge_long_or_deeply_nested_route_is_refused_without_a_panic() {
     }
 
     // A connection condition past its limit, or with a thousand `!`.
-    let base = "[[stop]]\nid = \"a\"\nagent = \"plan\"\nprompt = \"p\"\n\n[[stop]]\nid = \"b\"\nagent = \"general\"\nprompt = \"q\"\n";
+    let base = "[[stop]]\nid = \"a\"\ndriver = \"plan\"\nprompt = \"p\"\n\n[[stop]]\nid = \"b\"\ndriver = \"general\"\nprompt = \"q\"\n";
     for when in [
         "a.completed && ".repeat(40) + "a.completed",
         "!".repeat(1000) + "a.completed",
@@ -116,7 +116,7 @@ fn a_huge_long_or_deeply_nested_route_is_refused_without_a_panic() {
     let mut text = String::new();
     for i in 0..200 {
         text.push_str(&format!(
-            "[[stop]]\nid = \"s{i}\"\nagent = \"plan\"\nprompt = \"p\"\n"
+            "[[stop]]\nid = \"s{i}\"\ndriver = \"plan\"\nprompt = \"p\"\n"
         ));
     }
     for i in 0..199 {
@@ -141,7 +141,7 @@ fn compiling_planning_and_previewing_never_run_a_gate() {
     let dir = tempfile::tempdir().unwrap();
     let marker = dir.path().join("pwned");
     let text = format!(
-        "[[stop]]\nagent = \"plan\"\nprompt = \"p {{{{input}}}}\"\ngate = \"touch {}\"\n\n[[stop]]\nid = \"b\"\nagent = \"general\"\nprompt = \"q\"\ngate = \"touch {}\"\n\n[[connection]]\nfrom = \"plan\"\nto = \"b\"\n",
+        "[[stop]]\ndriver = \"plan\"\nprompt = \"p {{{{input}}}}\"\ngate = \"touch {}\"\n\n[[stop]]\nid = \"b\"\ndriver = \"general\"\nprompt = \"q\"\ngate = \"touch {}\"\n\n[[connection]]\nfrom = \"plan\"\nto = \"b\"\n",
         marker.display(),
         marker.display()
     );
@@ -171,18 +171,18 @@ fn the_new_fields_cannot_name_a_command_a_path_or_a_vendor_flag() {
         ("id", "\"../x\""),
         ("id", "\"-rf\""),
     ] {
-        let text = format!("[[stop]]\nagent = \"plan\"\nprompt = \"p\"\n{field} = {value}\n");
+        let text = format!("[[stop]]\ndriver = \"plan\"\nprompt = \"p\"\n{field} = {value}\n");
         assert!(
             Route::parse("t", &text).is_err(),
             "{field} = {value} was accepted"
         );
     }
     // A parent that is not a stop's key goes nowhere.
-    let text = "[[stop]]\nagent = \"plan\"\nprompt = \"p\"\n\n[[stop]]\nagent = \"general\"\nparent = \"../../plan\"\nprompt = \"q\"\n";
+    let text = "[[stop]]\ndriver = \"plan\"\nprompt = \"p\"\n\n[[stop]]\ndriver = \"general\"\nparent = \"../../plan\"\nprompt = \"q\"\n";
     assert!(Route::parse("t", text).is_err());
     // Whatever the prompt says, the argv of a planned process is the fixed flag set, the
     // placeholders and nothing the route wrote.
-    let text = "[[stop]]\nid = \"lead\"\nagent = \"general\"\nruntime = \"cli.claude\"\nprompt = \"\\\"; rm -rf ~; --dangerously-skip-permissions {{input}}\"\n";
+    let text = "[[stop]]\nid = \"lead\"\ndriver = \"general\"\nruntime = \"cli.claude\"\nprompt = \"\\\"; rm -rf ~; --dangerously-skip-permissions {{input}}\"\n";
     let wf = Route::parse("t", text).unwrap();
     let plan = compile(&wf, text, &drivers, &Redactor::new()).unwrap();
     for arg in plan["stops"][0]["invocation"]["argv"].as_array().unwrap() {

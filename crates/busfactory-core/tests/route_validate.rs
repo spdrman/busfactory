@@ -20,7 +20,7 @@ fn fixtures() -> PathBuf {
 
 #[test]
 fn an_unknown_driver_is_an_error_with_its_stop() {
-    let text = "[[stop]]\nagent = \"explore\"\nprompt = \"a {{input}}\"\n\n[[stop]]\nagent = \"ghost\"\nprompt = \"b {{prev.summary}}\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nprompt = \"a {{input}}\"\n\n[[stop]]\ndriver = \"ghost\"\nprompt = \"b {{prev.summary}}\"\n";
     let v = validate(text, "t", &roster());
     assert!(!v.ok);
     assert_eq!(v.errors.len(), 1, "{v:?}");
@@ -32,7 +32,7 @@ fn an_unknown_driver_is_an_error_with_its_stop() {
 #[test]
 fn parse_errors_and_roster_errors_come_together() {
     // Stop 1 has a bad template, stop 2 an unknown driver: one pass shows both.
-    let text = "[[stop]]\nagent = \"explore\"\nprompt = \"{{nope}}\"\n\n[[stop]]\nagent = \"ghost\"\nprompt = \"x {{prev.summary}}\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nprompt = \"{{nope}}\"\n\n[[stop]]\ndriver = \"ghost\"\nprompt = \"x {{prev.summary}}\"\n";
     let v = validate(text, "t", &roster());
     let stops: Vec<_> = v.errors.iter().map(|e| e.stop).collect();
     assert_eq!(stops, [Some(1), Some(2)], "{v:?}");
@@ -42,7 +42,7 @@ fn parse_errors_and_roster_errors_come_together() {
 fn a_file_that_is_not_toml_or_has_unknown_keys_is_an_error_without_a_stop() {
     for text in [
         "stop = [",
-        "flavour = 1\n[[stop]]\nagent = \"explore\"\nprompt = \"p\"\n",
+        "flavour = 1\n[[stop]]\ndriver = \"explore\"\nprompt = \"p\"\n",
     ] {
         let v = validate(text, "t", &roster());
         assert!(!v.ok, "{text}");
@@ -53,7 +53,7 @@ fn a_file_that_is_not_toml_or_has_unknown_keys_is_an_error_without_a_stop() {
 
 #[test]
 fn a_gate_is_a_warning_that_quotes_the_command() {
-    let text = "[[stop]]\nagent = \"explore\"\nprompt = \"a\"\ngate = \"grep -q ok\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nprompt = \"a\"\ngate = \"grep -q ok\"\n";
     let v = validate(text, "t", &roster());
     assert!(v.ok, "{v:?}");
     assert_eq!(v.warnings.len(), 1, "{v:?}");
@@ -63,13 +63,13 @@ fn a_gate_is_a_warning_that_quotes_the_command() {
 
 #[test]
 fn an_unread_summary_is_a_warning() {
-    let text = "[[stop]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"b {{input}}\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nprompt = \"a\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"b {{input}}\"\n";
     let v = validate(text, "t", &roster());
     assert!(v.ok);
     assert_eq!(v.warnings.len(), 1, "{v:?}");
     assert_eq!(v.warnings[0].stop, Some(1));
     // Read by name from two stops on, it is not unread.
-    let named = "[[stop]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"b\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"{{stops.explore.summary}} {{prev.summary}}\"\n";
+    let named = "[[stop]]\ndriver = \"explore\"\nprompt = \"a\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"b\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"{{stops.explore.summary}} {{prev.summary}}\"\n";
     let v = validate(named, "t", &roster());
     let unread: Vec<_> = v.warnings.iter().filter_map(|w| w.stop).collect();
     assert!(unread.is_empty(), "{v:?}");
@@ -77,7 +77,7 @@ fn an_unread_summary_is_a_warning() {
 
 #[test]
 fn a_same_named_stop_in_between_hides_the_earlier_summary() {
-    let text = "[[stop]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nagent = \"explore\"\nprompt = \"b\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"{{stops.explore.summary}}\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nprompt = \"a\"\n\n[[stop]]\ndriver = \"explore\"\nprompt = \"b\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"{{stops.explore.summary}}\"\n";
     let v = validate(text, "t", &roster());
     let unread: Vec<_> = v.warnings.iter().filter_map(|w| w.stop).collect();
     assert_eq!(unread, [1], "{v:?}");
@@ -85,7 +85,7 @@ fn a_same_named_stop_in_between_hides_the_earlier_summary() {
 
 /// Stops whose id is not their driver, as in #514.
 fn i514_stops(third: &str) -> String {
-    format!("[[stop]]\nid = \"read\"\nagent = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nid = \"review\"\nagent = \"audit\"\nprompt = \"b {{{{stops.read.summary}}}}\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"c\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"{third} {{{{prev.summary}}}}\"\n")
+    format!("[[stop]]\nid = \"read\"\ndriver = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nid = \"review\"\ndriver = \"audit\"\nprompt = \"b {{{{stops.read.summary}}}}\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"c\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"{third} {{{{prev.summary}}}}\"\n")
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn i514_a_stop_nobody_reads_is_named_by_its_id() {
 
 #[test]
 fn i514_several_unread_stops_are_told_to_read_by_key() {
-    let text = "[[stop]]\nid = \"a\"\nagent = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nid = \"b\"\nagent = \"plan\"\nprompt = \"b\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"c\"\n";
+    let text = "[[stop]]\nid = \"a\"\ndriver = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nid = \"b\"\ndriver = \"plan\"\nprompt = \"b\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"c\"\n";
     let v = validate(text, "t", &roster());
     assert_eq!(v.warnings.len(), 1, "{v:?}");
     assert!(v.warnings[0].message.contains("stops 1, 2 reads"), "{v:?}");
@@ -130,7 +130,7 @@ fn i514_a_stop_with_an_id_still_answers_to_its_driver() {
 
 #[test]
 fn i514_with_connections_a_read_by_stop_id_counts() {
-    let text = "[[stop]]\nid = \"read\"\nagent = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"b\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"{{stops.read.summary}} {{prev.summary}}\"\n\n[[connection]]\nfrom = \"read\"\nto = \"plan\"\n\n[[connection]]\nfrom = \"plan\"\nto = \"general\"\n";
+    let text = "[[stop]]\nid = \"read\"\ndriver = \"explore\"\nprompt = \"a\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"b\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"{{stops.read.summary}} {{prev.summary}}\"\n\n[[connection]]\nfrom = \"read\"\nto = \"plan\"\n\n[[connection]]\nfrom = \"plan\"\nto = \"general\"\n";
     let v = validate(text, "t", &roster());
     assert!(v.ok, "{v:?}");
     assert!(v.warnings.is_empty(), "{v:?}");
@@ -140,7 +140,7 @@ fn i514_with_connections_a_read_by_stop_id_counts() {
 fn i514_with_connections_a_stop_listed_earlier_can_read_a_later_one() {
     // The journey is `search`, `read`, `plan`, `general`; the file lists `plan` before the stop it reads.
     for (id, name) in [("id = \"read\"\n", "read"), ("", "explore")] {
-        let text = format!("[[stop]]\nagent = \"search\"\nprompt = \"s\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"b {{{{stops.{name}.summary}}}}\"\n\n[[stop]]\n{id}driver = \"explore\"\nprompt = \"a {{{{prev.summary}}}}\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"c {{{{stops.plan.summary}}}}\"\n\n[[connection]]\nfrom = \"search\"\nto = \"{name}\"\n\n[[connection]]\nfrom = \"{name}\"\nto = \"plan\"\n\n[[connection]]\nfrom = \"plan\"\nto = \"general\"\n");
+        let text = format!("[[stop]]\ndriver = \"search\"\nprompt = \"s\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"b {{{{stops.{name}.summary}}}}\"\n\n[[stop]]\n{id}driver = \"explore\"\nprompt = \"a {{{{prev.summary}}}}\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"c {{{{stops.plan.summary}}}}\"\n\n[[connection]]\nfrom = \"search\"\nto = \"{name}\"\n\n[[connection]]\nfrom = \"{name}\"\nto = \"plan\"\n\n[[connection]]\nfrom = \"plan\"\nto = \"general\"\n");
         let v = validate(&text, "t", &roster());
         assert!(v.ok, "{name}: {v:?}");
         assert!(v.warnings.is_empty(), "{name}: {v:?}");
@@ -150,7 +150,7 @@ fn i514_with_connections_a_stop_listed_earlier_can_read_a_later_one() {
 #[test]
 fn i514_with_connections_prev_reads_the_connection_source_not_the_stop_listed_before() {
     // Both branches come off `explore`, so `general` reads it and nobody reads `plan`.
-    let text = "[[stop]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"b\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"c {{prev.summary}}\"\n\n[[connection]]\nfrom = \"explore\"\nto = \"plan\"\n\n[[connection]]\nfrom = \"explore\"\nto = \"general\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nprompt = \"a\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"b\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"c {{prev.summary}}\"\n\n[[connection]]\nfrom = \"explore\"\nto = \"plan\"\n\n[[connection]]\nfrom = \"explore\"\nto = \"general\"\n";
     let v = validate(text, "t", &roster());
     assert!(v.ok, "{v:?}");
     assert_eq!(v.warnings.len(), 1, "{v:?}");
@@ -161,20 +161,20 @@ fn i514_with_connections_prev_reads_the_connection_source_not_the_stop_listed_be
 fn marker_shapes_in_a_prompt_are_a_warning() {
     for marker in [
         "[hint]",
-        "[run ls]",
+        "[shift ls]",
         "[mcp x]",
         "[hook x]",
         "[web x]",
         "[instructor]",
     ] {
-        let text = format!("[[stop]]\nagent = \"explore\"\nprompt = \"see {marker}\"\n");
+        let text = format!("[[stop]]\ndriver = \"explore\"\nprompt = \"see {marker}\"\n");
         let v = validate(&text, "t", &roster());
         assert!(v.ok);
         assert_eq!(v.warnings.len(), 1, "{marker}: {v:?}");
         assert_eq!(v.warnings[0].field.as_deref(), Some("prompt"));
     }
     let plain = validate(
-        "[[stop]]\nagent = \"explore\"\nprompt = \"see [1] and [x]\"\n",
+        "[[stop]]\ndriver = \"explore\"\nprompt = \"see [1] and [x]\"\n",
         "t",
         &roster(),
     );
@@ -264,10 +264,10 @@ fn j496_lanes(lanes: usize, driver: &str, leaf: &str) -> String {
     let mut text = String::new();
     for i in 1..=lanes {
         text.push_str(&format!(
-            "[[stop]]\nagent = \"{driver}\"\nprompt = \"lane {i} {{{{input}}}}\"\n{leaf}\n"
+            "[[stop]]\ndriver = \"{driver}\"\nprompt = \"lane {i} {{{{input}}}}\"\n{leaf}\n"
         ));
     }
-    text.push_str("[[stop]]\nagent = \"audit\"\nprompt = \"look at the PRs\"\n");
+    text.push_str("[[stop]]\ndriver = \"audit\"\nprompt = \"look at the PRs\"\n");
     text
 }
 
@@ -284,7 +284,7 @@ fn j496_twenty_six_identical_leaf_lanes_give_one_warning_naming_all_of_them() {
 
 #[test]
 fn j496_lanes_of_different_drivers_are_still_one_warning() {
-    let text = "[[stop]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"b\"\n\n[[stop]]\nagent = \"general\"\nprompt = \"c\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nprompt = \"a\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"b\"\n\n[[stop]]\ndriver = \"general\"\nprompt = \"c\"\n";
     let v = validate(text, "t", &roster());
     assert_eq!(v.warnings.len(), 1, "{v:?}");
     assert!(v.warnings[0].message.contains("1, 2"), "{v:?}");
@@ -302,7 +302,7 @@ fn j496_a_stop_marked_as_a_leaf_gives_no_warning() {
 #[test]
 fn j496_the_one_stop_not_marked_is_still_named_alone() {
     let mut text = j496_lanes(3, "general", "output = \"none\"");
-    text.insert_str(0, "[[stop]]\nagent = \"explore\"\nprompt = \"x\"\n\n");
+    text.insert_str(0, "[[stop]]\ndriver = \"explore\"\nprompt = \"x\"\n\n");
     let v = validate(&text, "t", &roster());
     assert_eq!(v.warnings.len(), 1, "{v:?}");
     assert_eq!(v.warnings[0].stop, Some(1), "{v:?}");
@@ -311,13 +311,13 @@ fn j496_the_one_stop_not_marked_is_still_named_alone() {
 
 #[test]
 fn j496_a_native_stop_may_say_none_but_not_json() {
-    let native = |out: &str| format!("[[stop]]\nid = \"lead\"\nagent = \"general\"\nruntime = \"cli.claude\"\nprompt = \"p {{{{input}}}}\"\n\n[[stop]]\nagent = \"explore\"\nruntime = \"cli.claude\"\nparent = \"lead\"\nmode = \"native\"\noutput = \"{out}\"\nprompt = \"q\"\n");
+    let native = |out: &str| format!("[[stop]]\nid = \"lead\"\ndriver = \"general\"\nruntime = \"cli.claude\"\nprompt = \"p {{{{input}}}}\"\n\n[[stop]]\ndriver = \"explore\"\nruntime = \"cli.claude\"\nparent = \"lead\"\nmode = \"native\"\noutput = \"{out}\"\nprompt = \"q\"\n");
     assert!(Route::parse("t", &native("none")).is_ok());
     assert!(Route::parse("t", &native("json")).is_err());
 }
 
 // #497: a route the CLI runs but `route_create` would refuse gets a warning that names the limit.
-const J497_STOP: &str = "[[stop]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\n";
+const J497_STOP: &str = "[[stop]]\ndriver = \"general\"\nprompt = \"{{input}}\"\n\n";
 
 #[test]
 fn j497_validate_warns_over_32_stops_and_names_the_limit() {

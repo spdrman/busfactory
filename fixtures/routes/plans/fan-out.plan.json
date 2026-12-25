@@ -1,66 +1,4 @@
 {
-  "drivers": {
-    "explore": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    },
-    "general": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:b8c604b26443eb1bd35d057c422fd1497337c4f43e7ad740b9843c477d4df191",
-      "tools": [
-        "read",
-        "write",
-        "edit",
-        "glob",
-        "grep",
-        "ls",
-        "bash",
-        "report_artifact",
-        "web_fetch",
-        "skill",
-        "assign_driver",
-        "mcp:*"
-      ]
-    },
-    "plan": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:51b7bd6f1d7643d429b07faae911593bebd5e86415bc515ef032cdb0c9840791",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    },
-    "search": {
-      "model": "swarm_model",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:ff457613820cf7666b89c6d9ba53c178eaa5be94393fb786619629902695c87c",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    }
-  },
   "approvals": {
     "required_for": [
       "shell",
@@ -137,6 +75,68 @@
       "via": "stops.tests.summary"
     }
   ],
+  "drivers": {
+    "explore": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:02c292845fdab0b26221c5920a1125e07724805d0c348d5ed86e2723683b89b1",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    },
+    "general": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
+      "tools": [
+        "read",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "ls",
+        "bash",
+        "report_artifact",
+        "web_fetch",
+        "skill",
+        "assign_driver",
+        "mcp:*"
+      ]
+    },
+    "plan": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:d439ce24e44d13ef3ce987563168d77a6e998e6559e1fc5b9209c1c26c1ce60d",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    },
+    "search": {
+      "model": "swarm_model",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:9446db7a1f75b3b54e3f92e51b544d7a1d4d5d64b30491bf54f4fb810805e872",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    }
+  },
   "entry": "plan",
   "envelope": {
     "max_driver_shifts": 12,
@@ -173,7 +173,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -202,7 +202,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -231,7 +231,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -260,7 +260,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -272,18 +272,24 @@
         "stop": "build"
       }
     ],
-    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
+    "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b"
   },
   "kind": "busfactory.route.plan",
   "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:7abb2a8f0f8d44193f79faf37e4655956ffa8dadb3456adb33a5cc8dbbefcafa",
+  "plan_hash": "sha256:06c156717617385a3720c185befbd25a3145435174d23d29a91ef754dff57042",
   "plan_only_because": "route fan-out uses [[connection]], [limits], [approvals], which the route_scheduler (#288) runs and the chain runner does not; nothing was started (busfactory route plan fan-out --dry-run shows the plan)",
   "prompts": {
     "sha256:08269f2c3d3d2a6a5b7737608ed69e126479ff271b2c0cfc4e4b8dee75a62e94": "Find the code this plan touches: {{prev.summary}}",
-    "sha256:3ac4158b49a6c487f4470cdde25249d0a8c5e57dee2a7b5d215287dd790efc95": "Build it. Code: {{stops.code.summary}} Tests: {{stops.tests.summary}}",
     "sha256:3b27a7db2ed727ba696b88406957d023a585b963d390c8fe9b507afbc3f4a58c": "Plan the change: {{input}}",
-    "sha256:bd4dcd3fcedd4124e35707c5e4bb322d0427c9bac430ac6cb638f3145cab81ee": "Find the tests this plan touches: {{stops.plan.summary}}"
+    "sha256:c1a62518701fed57f024ab186b25ce34ea1e29e28a301fecac1770d3f34d8a71": "Build it. Code: {{stops.code.summary}} Tests: {{stops.tests.summary}}",
+    "sha256:f66a575600cd1923266b15e943e3db6812de89baa889590d2dcafc0b842bf626": "Find the tests this plan touches: {{stops.plan.summary}}"
+  },
+  "route": {
+    "description": "Plan, look in two places at once, build, and loop back to planning while the build fails",
+    "name": "fan-out",
+    "revision": "2",
+    "source_sha256": "sha256:21e07cce4820d43437114625ec93325068e3bd19a49f11ff4da3d22081bb6b90"
   },
   "runnable_now": false,
   "runtimes": {
@@ -305,7 +311,7 @@
   "stops": [
     {
       "driver": "plan",
-      "driver_sha256": "sha256:51b7bd6f1d7643d429b07faae911593bebd5e86415bc515ef032cdb0c9840791",
+      "driver_sha256": "sha256:d439ce24e44d13ef3ce987563168d77a6e998e6559e1fc5b9209c1c26c1ce60d",
       "gate": null,
       "invocation": {
         "driver": "plan",
@@ -335,7 +341,7 @@
     },
     {
       "driver": "explore",
-      "driver_sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
+      "driver_sha256": "sha256:02c292845fdab0b26221c5920a1125e07724805d0c348d5ed86e2723683b89b1",
       "gate": null,
       "invocation": {
         "driver": "explore",
@@ -367,7 +373,7 @@
     },
     {
       "driver": "search",
-      "driver_sha256": "sha256:ff457613820cf7666b89c6d9ba53c178eaa5be94393fb786619629902695c87c",
+      "driver_sha256": "sha256:9446db7a1f75b3b54e3f92e51b544d7a1d4d5d64b30491bf54f4fb810805e872",
       "gate": null,
       "invocation": {
         "driver": "search",
@@ -387,7 +393,7 @@
         "reads": [
           "stops.plan.summary"
         ],
-        "sha256": "sha256:bd4dcd3fcedd4124e35707c5e4bb322d0427c9bac430ac6cb638f3145cab81ee",
+        "sha256": "sha256:f66a575600cd1923266b15e943e3db6812de89baa889590d2dcafc0b842bf626",
         "stable_prefix_bytes": 34,
         "volatile_at_end": true
       },
@@ -399,7 +405,7 @@
     },
     {
       "driver": "general",
-      "driver_sha256": "sha256:b8c604b26443eb1bd35d057c422fd1497337c4f43e7ad740b9843c477d4df191",
+      "driver_sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
       "gate": null,
       "invocation": {
         "driver": "general",
@@ -420,7 +426,7 @@
           "stops.code.summary",
           "stops.tests.summary"
         ],
-        "sha256": "sha256:3ac4158b49a6c487f4470cdde25249d0a8c5e57dee2a7b5d215287dd790efc95",
+        "sha256": "sha256:c1a62518701fed57f024ab186b25ce34ea1e29e28a301fecac1770d3f34d8a71",
         "stable_prefix_bytes": 16,
         "volatile_at_end": true
       },
@@ -431,11 +437,5 @@
       "retries": 0,
       "runtime": "busfactory"
     }
-  ],
-  "route": {
-    "description": "Plan, look in two places at once, build, and loop back to planning while the build fails",
-    "name": "fan-out",
-    "revision": "2",
-    "source_sha256": "sha256:f64d61e790cf3f766925dccb883141cc18529da8ecfb5c4c51121e83d1a5c6a0"
-  }
+  ]
 }

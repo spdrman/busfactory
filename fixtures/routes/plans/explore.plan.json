@@ -1,43 +1,4 @@
 {
-  "drivers": {
-    "grep": {
-      "model": "swarm_model",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:b3bac674d0eb89998e47d4ccf55c59bf675fd2ca473fff48b95625d5c3de9b48",
-      "tools": [
-        "grep",
-        "read"
-      ]
-    },
-    "plan": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:51b7bd6f1d7643d429b07faae911593bebd5e86415bc515ef032cdb0c9840791",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    },
-    "search": {
-      "model": "swarm_model",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:ff457613820cf7666b89c6d9ba53c178eaa5be94393fb786619629902695c87c",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    }
-  },
   "approvals": {
     "required_for": [],
     "stops": {}
@@ -79,6 +40,45 @@
       "via": "stops.grep.summary"
     }
   ],
+  "drivers": {
+    "grep": {
+      "model": "swarm_model",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:c293d809f501fe694125268d794dcb7a996ce9e724107e9d0a85d692565e4629",
+      "tools": [
+        "grep",
+        "read"
+      ]
+    },
+    "plan": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:d439ce24e44d13ef3ce987563168d77a6e998e6559e1fc5b9209c1c26c1ce60d",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    },
+    "search": {
+      "model": "swarm_model",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:9446db7a1f75b3b54e3f92e51b544d7a1d4d5d64b30491bf54f4fb810805e872",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    }
+  },
   "entry": "search",
   "envelope": {
     "max_driver_shifts": null,
@@ -107,7 +107,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -136,7 +136,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -165,7 +165,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -177,17 +177,23 @@
         "stop": "plan"
       }
     ],
-    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
+    "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b"
   },
   "kind": "busfactory.route.plan",
   "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:866ff73f305e88ee2bb3d1545195fb44267bac6e0d388d8448ea1634b39abc55",
+  "plan_hash": "sha256:83622ea992b8dcf8e20efd6cf9b5d214b917d2700448bcc4b947d927d536e98f",
   "plan_only_because": null,
   "prompts": {
+    "sha256:2ed19c1dca54c23395124a2e0db0b4436efc7d9971caaab573e1cc904990bb10": "Summarise how this works and where to start. Map: {{stops.search.summary}} Call sites: {{stops.grep.summary}}",
     "sha256:3210248d918cd22c6e0298105892f6195d304bf300e55db1dc13bc9b7a216b64": "Find the call sites and tests that touch what was found: {{prev.summary}}",
-    "sha256:3d40bf068533e72f0b99f1cd1898e8ab8f4dec339c242897d57377c973208aa4": "Map the parts of the repository that matter for: {{input}}",
-    "sha256:6fd0669e1220f0249ebaff76dde81d5e54584497ef6a4d9e7e79cbbc9a7e0b3a": "Summarise how this works and where to start. Map: {{stops.search.summary}} Call sites: {{stops.grep.summary}}"
+    "sha256:3d40bf068533e72f0b99f1cd1898e8ab8f4dec339c242897d57377c973208aa4": "Map the parts of the repository that matter for: {{input}}"
+  },
+  "route": {
+    "description": "Map the code, find the call sites, summarise",
+    "name": "explore",
+    "revision": null,
+    "source_sha256": "sha256:6f19f2adeaa1caef7ac818d5cb453035047c4ae0471356abfcfabeaeef5edacb"
   },
   "runnable_now": true,
   "runtimes": {
@@ -209,7 +215,7 @@
   "stops": [
     {
       "driver": "search",
-      "driver_sha256": "sha256:ff457613820cf7666b89c6d9ba53c178eaa5be94393fb786619629902695c87c",
+      "driver_sha256": "sha256:9446db7a1f75b3b54e3f92e51b544d7a1d4d5d64b30491bf54f4fb810805e872",
       "gate": null,
       "invocation": {
         "driver": "search",
@@ -239,7 +245,7 @@
     },
     {
       "driver": "grep",
-      "driver_sha256": "sha256:b3bac674d0eb89998e47d4ccf55c59bf675fd2ca473fff48b95625d5c3de9b48",
+      "driver_sha256": "sha256:c293d809f501fe694125268d794dcb7a996ce9e724107e9d0a85d692565e4629",
       "gate": null,
       "invocation": {
         "driver": "grep",
@@ -269,7 +275,7 @@
     },
     {
       "driver": "plan",
-      "driver_sha256": "sha256:51b7bd6f1d7643d429b07faae911593bebd5e86415bc515ef032cdb0c9840791",
+      "driver_sha256": "sha256:d439ce24e44d13ef3ce987563168d77a6e998e6559e1fc5b9209c1c26c1ce60d",
       "gate": null,
       "invocation": {
         "driver": "plan",
@@ -290,7 +296,7 @@
           "stops.search.summary",
           "stops.grep.summary"
         ],
-        "sha256": "sha256:6fd0669e1220f0249ebaff76dde81d5e54584497ef6a4d9e7e79cbbc9a7e0b3a",
+        "sha256": "sha256:2ed19c1dca54c23395124a2e0db0b4436efc7d9971caaab573e1cc904990bb10",
         "stable_prefix_bytes": 50,
         "volatile_at_end": true
       },
@@ -298,11 +304,5 @@
       "retries": 0,
       "runtime": "busfactory"
     }
-  ],
-  "route": {
-    "description": "Map the code, find the call sites, summarise",
-    "name": "explore",
-    "revision": null,
-    "source_sha256": "sha256:3f352686480a0b2460a387a351f5a90b0482e7dfdad6ee5695ff09c5c2f6afdc"
-  }
+  ]
 }

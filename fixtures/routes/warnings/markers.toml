@@ -1,3 +1,3 @@
 [[stop]]
 driver = "explore"
-prompt = "Look at [hint] and [run ls]: {{input}}"
+prompt = "Look at [hint] and [shift ls]: {{input}}"

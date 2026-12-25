@@ -131,7 +131,7 @@ fn an_approved_openrouter_is_selected_and_the_approval_is_in_the_evidence() {
 fn a_route_stop_on_openrouter_plans_with_its_billing_and_credential_source_and_no_decision_to_run()
 {
     let text =
-        "[[stop]]\nagent = \"explore\"\nruntime = \"openrouter\"\nprompt = \"p {{input}}\"\n";
+        "[[stop]]\ndriver = \"explore\"\nruntime = \"openrouter\"\nprompt = \"p {{input}}\"\n";
     let wf = Route::parse("t", text).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let drivers = discover(None, dir.path(), None, &[], &[]).unwrap().drivers;
@@ -157,7 +157,7 @@ fn a_cli_stop_plans_as_a_cli_run_naming_its_extension() {
         ("cli.gemini", "org.devshell.busfactory.gemini-cli"),
     ] {
         let text = format!(
-            "[[stop]]\nagent = \"explore\"\nruntime = \"{rt}\"\nprompt = \"p {{{{input}}}}\"\n"
+            "[[stop]]\ndriver = \"explore\"\nruntime = \"{rt}\"\nprompt = \"p {{{{input}}}}\"\n"
         );
         let wf = Route::parse("t", &text).unwrap();
         let dir = tempfile::tempdir().unwrap();

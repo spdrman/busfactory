@@ -1,5 +1,110 @@
 {
   "view:accounts": "Null",
+  "view:animating": {
+    "Bool": false
+  },
+  "view:assign_driver_row": {
+    "Map": {
+      "connectors": {
+        "List": [
+          {
+            "I64": -1
+          }
+        ]
+      },
+      "swarm_model_label": {
+        "Str": "fake-small"
+      }
+    }
+  },
+  "view:cards": {
+    "List": [
+      {
+        "Map": {
+          "border": {
+            "Str": "swarm"
+          },
+          "label": {
+            "Str": "explore"
+          },
+          "model_label": {
+            "Str": "fake-small"
+          },
+          "name": {
+            "Str": "explore"
+          },
+          "progress": {
+            "Map": {
+              "kind": {
+                "Str": "done"
+              },
+              "value": {
+                "F64": 1
+              }
+            }
+          },
+          "selected": {
+            "Bool": true
+          },
+          "shift_id": {
+            "Str": "01M769A5YH4YP8MRVZZHWZ0J9G"
+          },
+          "spinner_phase": {
+            "I64": 0
+          },
+          "status": {
+            "Str": "done"
+          }
+        }
+      }
+    ]
+  },
+  "view:cost": "Null",
+  "view:dirty": {
+    "List": [
+      {
+        "Str": "return_box"
+      },
+      {
+        "Str": "log"
+      }
+    ]
+  },
+  "view:drivers": "Null",
+  "view:header": {
+    "Map": {
+      "lead_label": {
+        "Str": "fake-small"
+      },
+      "legend": {
+        "List": [
+          {
+            "Map": {
+              "role": {
+                "Str": "lead"
+              },
+              "text": {
+                "Str": "fake-small · lead"
+              }
+            }
+          },
+          {
+            "Map": {
+              "role": {
+                "Str": "swarm"
+              },
+              "text": {
+                "Str": "fake-small · drivers"
+              }
+            }
+          }
+        ]
+      },
+      "swarm_label": {
+        "Str": "fake-small"
+      }
+    }
+  },
   "view:instructor_rail": {
     "Map": {
       "advice": {
@@ -59,77 +164,6 @@
       }
     }
   },
-  "view:drivers": "Null",
-  "view:animating": {
-    "Bool": false
-  },
-  "view:cards": {
-    "List": [
-      {
-        "Map": {
-          "border": {
-            "Str": "drivers"
-          },
-          "label": {
-            "Str": "explore"
-          },
-          "model_label": {
-            "Str": "fake-small"
-          },
-          "name": {
-            "Str": "explore"
-          },
-          "progress": {
-            "Map": {
-              "kind": {
-                "Str": "done"
-              },
-              "value": {
-                "F64": 1.0
-              }
-            }
-          },
-          "shift_id": {
-            "Str": "01M769A5YH4YP8MRVZZHWZ0J9G"
-          },
-          "selected": {
-            "Bool": true
-          },
-          "spinner_phase": {
-            "I64": 0
-          },
-          "status": {
-            "Str": "done"
-          }
-        }
-      }
-    ]
-  },
-  "view:cost": "Null",
-  "view:assign_driver_row": {
-    "Map": {
-      "connectors": {
-        "List": [
-          {
-            "I64": -1
-          }
-        ]
-      },
-      "swarm_model_label": {
-        "Str": "fake-small"
-      }
-    }
-  },
-  "view:dirty": {
-    "List": [
-      {
-        "Str": "return_box"
-      },
-      {
-        "Str": "log"
-      }
-    ]
-  },
   "view:junction_layer": {
     "Map": {
       "any_split": {
@@ -138,7 +172,7 @@
       "enabled": {
         "Bool": true
       },
-      "forks": {
+      "junctions": {
         "I64": 0
       },
       "rows": {
@@ -183,40 +217,6 @@
       }
     }
   },
-  "view:header": {
-    "Map": {
-      "lead_label": {
-        "Str": "fake-small"
-      },
-      "legend": {
-        "List": [
-          {
-            "Map": {
-              "role": {
-                "Str": "lead"
-              },
-              "text": {
-                "Str": "fake-small · lead"
-              }
-            }
-          },
-          {
-            "Map": {
-              "role": {
-                "Str": "drivers"
-              },
-              "text": {
-                "Str": "fake-small · swarm"
-              }
-            }
-          }
-        ]
-      },
-      "swarm_label": {
-        "Str": "fake-small"
-      }
-    }
-  },
   "view:lead_box": {
     "Map": {
       "effort": {
@@ -251,6 +251,213 @@
         "Bool": false
       }
     }
+  },
+  "view:routes": "Null",
+  "view:session_log:lines": {
+    "List": [
+      {
+        "Map": {
+          "actor": {
+            "Str": "lead"
+          },
+          "actor_colour": {
+            "Str": "lead"
+          },
+          "p": "Null",
+          "shift": {
+            "Str": "01M769A5X3C78TCZ8K3J0T6DXY"
+          },
+          "text": {
+            "Str": "started"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "busfactory"
+          },
+          "actor_colour": {
+            "Str": "dim"
+          },
+          "p": "Null",
+          "shift": "Null",
+          "text": {
+            "Str": "tool assign_driver requested"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "explore"
+          },
+          "actor_colour": {
+            "Str": "swarm"
+          },
+          "p": "Null",
+          "shift": {
+            "Str": "01M769A5Y0PBKXP9GZ8VAM9XXG"
+          },
+          "text": {
+            "Str": "started"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "explore"
+          },
+          "actor_colour": {
+            "Str": "swarm"
+          },
+          "p": "Null",
+          "shift": {
+            "Str": "01M769A5Y0PBKXP9GZ8VAM9XXG"
+          },
+          "text": {
+            "Str": "finished completed"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "busfactory"
+          },
+          "actor_colour": {
+            "Str": "dim"
+          },
+          "p": "Null",
+          "shift": "Null",
+          "text": {
+            "Str": "assign_driver ok 16 ms"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "busfactory"
+          },
+          "actor_colour": {
+            "Str": "dim"
+          },
+          "p": "Null",
+          "shift": "Null",
+          "text": {
+            "Str": "tool assign_driver requested"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "explore"
+          },
+          "actor_colour": {
+            "Str": "swarm"
+          },
+          "p": "Null",
+          "shift": {
+            "Str": "01M769A5YH4YP8MRVZZHWZ0J9G"
+          },
+          "text": {
+            "Str": "started"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "explore"
+          },
+          "actor_colour": {
+            "Str": "swarm"
+          },
+          "p": "Null",
+          "shift": {
+            "Str": "01M769A5YH4YP8MRVZZHWZ0J9G"
+          },
+          "text": {
+            "Str": "finished completed"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "busfactory"
+          },
+          "actor_colour": {
+            "Str": "dim"
+          },
+          "p": "Null",
+          "shift": "Null",
+          "text": {
+            "Str": "assign_driver ok 76 ms"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      },
+      {
+        "Map": {
+          "actor": {
+            "Str": "lead"
+          },
+          "actor_colour": {
+            "Str": "lead"
+          },
+          "p": "Null",
+          "shift": {
+            "Str": "01M769A5X3C78TCZ8K3J0T6DXY"
+          },
+          "text": {
+            "Str": "finished completed"
+          },
+          "time": {
+            "Str": "00:00:00"
+          },
+          "verdict": "Null"
+        }
+      }
+    ]
   },
   "view:shift_status": "Null",
   "view:shift_tips": {
@@ -323,214 +530,24 @@
       }
     ]
   },
-  "view:session_log:lines": {
-    "List": [
-      {
-        "Map": {
-          "actor": {
-            "Str": "lead"
-          },
-          "actor_colour": {
-            "Str": "lead"
-          },
-          "p": "Null",
-          "shift": {
-            "Str": "01M769A5X3C78TCZ8K3J0T6DXY"
-          },
-          "text": {
-            "Str": "started"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "busfactory"
-          },
-          "actor_colour": {
-            "Str": "dim"
-          },
-          "p": "Null",
-          "shift": "Null",
-          "text": {
-            "Str": "tool assign_driver requested"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "explore"
-          },
-          "actor_colour": {
-            "Str": "drivers"
-          },
-          "p": "Null",
-          "shift": {
-            "Str": "01M769A5Y0PBKXP9GZ8VAM9XXG"
-          },
-          "text": {
-            "Str": "started"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "explore"
-          },
-          "actor_colour": {
-            "Str": "drivers"
-          },
-          "p": "Null",
-          "shift": {
-            "Str": "01M769A5Y0PBKXP9GZ8VAM9XXG"
-          },
-          "text": {
-            "Str": "finished completed"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "busfactory"
-          },
-          "actor_colour": {
-            "Str": "dim"
-          },
-          "p": "Null",
-          "shift": "Null",
-          "text": {
-            "Str": "assign_driver ok 16 ms"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "busfactory"
-          },
-          "actor_colour": {
-            "Str": "dim"
-          },
-          "p": "Null",
-          "shift": "Null",
-          "text": {
-            "Str": "tool assign_driver requested"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "explore"
-          },
-          "actor_colour": {
-            "Str": "drivers"
-          },
-          "p": "Null",
-          "shift": {
-            "Str": "01M769A5YH4YP8MRVZZHWZ0J9G"
-          },
-          "text": {
-            "Str": "started"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "explore"
-          },
-          "actor_colour": {
-            "Str": "drivers"
-          },
-          "p": "Null",
-          "shift": {
-            "Str": "01M769A5YH4YP8MRVZZHWZ0J9G"
-          },
-          "text": {
-            "Str": "finished completed"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "busfactory"
-          },
-          "actor_colour": {
-            "Str": "dim"
-          },
-          "p": "Null",
-          "shift": "Null",
-          "text": {
-            "Str": "assign_driver ok 76 ms"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      },
-      {
-        "Map": {
-          "actor": {
-            "Str": "lead"
-          },
-          "actor_colour": {
-            "Str": "lead"
-          },
-          "p": "Null",
-          "shift": {
-            "Str": "01M769A5X3C78TCZ8K3J0T6DXY"
-          },
-          "text": {
-            "Str": "finished completed"
-          },
-          "time": {
-            "Str": "00:00:00"
-          },
-          "verdict": "Null"
-        }
-      }
-    ]
-  },
   "view:status_bar": {
     "Map": {
+      "alerts": {
+        "List": []
+      },
+      "cost": {
+        "Str": "$0.0000"
+      },
+      "drivers": {
+        "Map": {
+          "running": {
+            "I64": 0
+          },
+          "total": {
+            "I64": 1
+          }
+        }
+      },
       "instructor": {
         "Map": {
           "label": {
@@ -541,12 +558,6 @@
           }
         }
       },
-      "alerts": {
-        "List": []
-      },
-      "cost": {
-        "Str": "$0.0000"
-      },
       "logbook": "Null",
       "mem": "Null",
       "navigator": {
@@ -554,21 +565,11 @@
           "enabled": {
             "Bool": true
           },
-          "forks": {
+          "junctions": {
             "I64": 0
           },
           "label": {
             "Str": "navigator"
-          }
-        }
-      },
-      "subagents": {
-        "Map": {
-          "running": {
-            "I64": 0
-          },
-          "total": {
-            "I64": 1
           }
         }
       },
@@ -584,6 +585,5 @@
       }
     }
   },
-  "view:transcript": "Null",
-  "view:routes": "Null"
+  "view:transcript": "Null"
 }

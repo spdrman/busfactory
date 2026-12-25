@@ -270,7 +270,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             reason: from_value(v, "reason")?,
         },
         "HookFired" => Msg::HookFired {
-            shift: match field(v, "run")? {
+            shift: match field(v, "shift")? {
                 Value::Null => None,
                 _ => Some(shift()?),
             },

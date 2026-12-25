@@ -148,7 +148,7 @@ const ONE_READ: &str = r#"
 name = "one-read"
 description = "one read"
 
-[[step]]
+[[stop]]
 id = "a"
 driver = "explore"
 requires = ["repo_read"]
@@ -353,7 +353,7 @@ fn party(stop: &str, runtime: Runtime, provider: &str, account: &str) -> Party {
 fn crossing() -> (DriverTransfer, Vec<(String, Vec<u8>)>) {
     let t = DriverTransfer {
         context: Context {
-            journey_id: "run-1".into(),
+            journey_id: "journey-1".into(),
             plan_hash: "sha256:plan-1".into(),
             from: party("draft", Runtime::CodexCli, "openai", "chatgpt-1"),
             to: party("review", Runtime::ClaudeCli, "anthropic", "claude-1"),

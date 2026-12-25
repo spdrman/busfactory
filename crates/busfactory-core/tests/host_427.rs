@@ -218,8 +218,8 @@ async fn a_gate_that_keeps_blocking_stops_after_its_retries() {
 /// Two stops of one driver get keys with a `#` (`general#2`), which the chain's own connections name.
 #[tokio::test]
 async fn a_chain_with_the_same_driver_twice_runs_every_stop_and_retries_it() {
-    let text = "[[stop]]\nagent = \"general\"\nprompt = \"fix {{input}}\"\n\n\
-                [[stop]]\nagent = \"general\"\nprompt = \"verify\"\ngate = \"check\"\non_fail = \"retry:1\"\n";
+    let text = "[[stop]]\ndriver = \"general\"\nprompt = \"fix {{input}}\"\n\n\
+                [[stop]]\ndriver = \"general\"\nprompt = \"verify\"\ngate = \"check\"\non_fail = \"retry:1\"\n";
     let root = tempfile::tempdir().unwrap();
     let world = Arc::new(World::default());
     *world.fail.lock().unwrap() = 1;
@@ -375,8 +375,8 @@ async fn data_that_moves_to_another_provider_waits_for_consent_and_is_recorded()
 
 #[tokio::test]
 async fn a_vendor_stop_goes_to_the_extension_host_after_consent() {
-    let text = "[[stop]]\nid = \"a\"\nagent = \"explore\"\nprompt = \"look\"\n\n\
-                [[stop]]\nid = \"v\"\nagent = \"explore\"\nruntime = \"cli.codex\"\nprompt = \"review {{prev.summary}}\"\n";
+    let text = "[[stop]]\nid = \"a\"\ndriver = \"explore\"\nprompt = \"look\"\n\n\
+                [[stop]]\nid = \"v\"\ndriver = \"explore\"\nruntime = \"cli.codex\"\nprompt = \"review {{prev.summary}}\"\n";
     let root = tempfile::tempdir().unwrap();
     let world = Arc::new(World::default());
     let s = granting(root.path(), &world, None, "v");
@@ -387,8 +387,8 @@ async fn a_vendor_stop_goes_to_the_extension_host_after_consent() {
 
 #[tokio::test]
 async fn a_connection_that_is_not_taken_skips_its_stop() {
-    let text = "[[stop]]\nid = \"a\"\nagent = \"explore\"\nprompt = \"look\"\n\n\
-                [[stop]]\nid = \"b\"\nagent = \"explore\"\nprompt = \"only on failure\"\n\n\
+    let text = "[[stop]]\nid = \"a\"\ndriver = \"explore\"\nprompt = \"look\"\n\n\
+                [[stop]]\nid = \"b\"\ndriver = \"explore\"\nprompt = \"only on failure\"\n\n\
                 [[connection]]\nfrom = \"a\"\nto = \"b\"\nwhen = \"a.failed\"\n";
     let root = tempfile::tempdir().unwrap();
     let world = Arc::new(World::default());
@@ -401,7 +401,7 @@ async fn a_connection_that_is_not_taken_skips_its_stop() {
 
 #[tokio::test]
 async fn what_has_no_host_starts_nothing() {
-    let text = "[[stop]]\nagent = \"explore\"\nruntime = \"openrouter\"\nprompt = \"look\"\n";
+    let text = "[[stop]]\ndriver = \"explore\"\nruntime = \"openrouter\"\nprompt = \"look\"\n";
     let root = tempfile::tempdir().unwrap();
     let world = Arc::new(World::default());
     let why = drive(text, &schedule(root.path(), &world), &world)
@@ -418,7 +418,7 @@ async fn what_has_no_host_starts_nothing() {
 #[tokio::test]
 async fn a_journey_nobody_named_on_the_command_line_gets_no_approval_and_no_vendor_cli() {
     let text =
-        "[[stop]]\nid = \"v\"\nagent = \"explore\"\nruntime = \"cli.codex\"\nprompt = \"review\"\n";
+        "[[stop]]\nid = \"v\"\ndriver = \"explore\"\nruntime = \"cli.codex\"\nprompt = \"review\"\n";
     let root = tempfile::tempdir().unwrap();
     let world = Arc::new(World::default());
     let mut s = schedule(root.path(), &world);

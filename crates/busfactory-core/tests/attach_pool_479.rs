@@ -177,7 +177,7 @@ fn j479_rows_show_which_session_each_stop_is_on() {
 
 #[test]
 fn j479_attach_to_is_a_stop_field_only_for_attached_stops() {
-    let ok = "name = \"w\"\n[[stop]]\nagent = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
+    let ok = "name = \"w\"\n[[stop]]\ndriver = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
     let wf = Route::parse("w", ok).unwrap();
     assert_eq!(wf.stops[0].attach_to.as_deref(), Some("workspace-*"));
     let wrong = ok.replace("runtime = \"attached\"\n", "");
@@ -198,7 +198,7 @@ fn j479_the_widest_point_of_a_plan_counts_parallel_attached_stops() {
     .unwrap();
     let wf = Route::parse("pool-fanout", &text).unwrap();
     assert_eq!(busfactory_core::attach_pool::widest(&wf), 4);
-    let seq = "name = \"s\"\n[[stop]]\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"a\"\n[[stop]]\nagent = \"plan\"\nruntime = \"attached\"\nprompt = \"{{prev.summary}}\"\n";
+    let seq = "name = \"s\"\n[[stop]]\ndriver = \"explore\"\nruntime = \"attached\"\nprompt = \"a\"\n[[stop]]\ndriver = \"plan\"\nruntime = \"attached\"\nprompt = \"{{prev.summary}}\"\n";
     assert_eq!(
         busfactory_core::attach_pool::widest(&Route::parse("s", seq).unwrap()),
         1
@@ -217,7 +217,7 @@ fn j479_the_docs_describe_the_pool_and_attach_to() {
 fn j479_a_draft_stop_carries_attach_to_both_ways() {
     use busfactory_core::route::edit::{apply, open, DraftStop};
     use busfactory_core::route::Runtime;
-    let file = "name = \"w\"\ndescription = \"d\"\n\n[[stop]]\nagent = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
+    let file = "name = \"w\"\ndescription = \"d\"\n\n[[stop]]\ndriver = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
     let mut draft = open(file).unwrap();
     assert_eq!(
         draft.stops[0].attach_to.as_deref(),

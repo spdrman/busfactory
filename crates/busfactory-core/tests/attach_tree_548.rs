@@ -40,7 +40,7 @@ fn j548_a_lane_with_three_sub_agents_is_in_the_tree() {
     let tree = a.tree(None);
     let journeys = tree.as_array().unwrap();
     assert_eq!(journeys.len(), 1);
-    assert_eq!(journeys[0]["journey"], "run-01A");
+    assert_eq!(journeys[0]["journey"], "journey-01A");
     assert_eq!(journeys[0]["route"], "review");
     let lanes = journeys[0]["lanes"].as_array().unwrap();
     assert_eq!(lanes.len(), 1);
@@ -63,7 +63,7 @@ fn j548_next_stop_carries_the_tree_with_the_stop_it_hands_out() {
     }
     let out = a.next_stop("claude-code", now).unwrap();
     assert_eq!(out["stop"]["name"], "scan");
-    assert_eq!(out["stop"]["journey"], "run-01A");
+    assert_eq!(out["stop"]["journey"], "journey-01A");
     assert_eq!(out["stop"]["route"], "review");
     assert_eq!(out["stop"]["lane"], 0);
     assert_eq!(out["stop"]["driver"], "scan");
@@ -83,7 +83,7 @@ fn j548_the_status_answer_and_the_lines_are_the_same_tree() {
     assert_eq!(a.status()["tree"], a.tree(None));
     let lines = a.tree_lines();
     assert_eq!(lines.len(), 5, "{lines:?}");
-    assert!(lines[0].contains("run-01A") && lines[0].contains("review"), "{lines:?}");
+    assert!(lines[0].contains("journey-01A") && lines[0].contains("review"), "{lines:?}");
     assert!(lines.iter().all(|l| l.contains("claude-code")), "{lines:?}");
     assert!(lines.iter().filter(|l| l.contains("driver scan") || l.contains("driver lint") || l.contains("driver types")).count() == 3, "{lines:?}");
     assert!(lines.iter().filter(|l| l.contains("scan") || l.contains("lint") || l.contains("types")).count() == 3);
@@ -120,7 +120,7 @@ fn j548_a_second_session_is_told_the_lane_the_busfactory_side_shows_for_it() {
                 prompt: format!("do {name}"),
                 within: WITHIN,
                 session: Some(session.into()),
-                about: Some(About { journey: "run-01A".into(), route: "review".into(), stop: "s".into() }),
+                about: Some(About { journey: "journey-01A".into(), route: "review".into(), stop: "s".into() }),
                 reply,
             },
             now,

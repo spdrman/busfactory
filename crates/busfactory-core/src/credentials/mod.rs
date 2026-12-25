@@ -562,7 +562,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(f.key_ref().unwrap().to_string(), "file:/shift/k");
+        assert_eq!(f.key_ref().unwrap().to_string(), "file:/run/k");
         let n = account(
             "w",
             config::Auth {

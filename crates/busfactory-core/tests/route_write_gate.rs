@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 const CREATE: &str = "mcp__busfactory-write__route_create";
 const UPDATE: &str = "mcp__busfactory-write__route_update";
 
-const TWO_STOPS: &str = "[[stop]]\nagent = \"explore\"\nprompt = \"a {{input}}\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"b {{prev.summary}}\"\n";
+const TWO_STOPS: &str = "[[stop]]\ndriver = \"explore\"\nprompt = \"a {{input}}\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"b {{prev.summary}}\"\n";
 
 struct Spy {
     name: &'static str,

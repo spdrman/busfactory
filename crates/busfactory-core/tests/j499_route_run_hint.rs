@@ -4,11 +4,11 @@
 use busfactory_core::route;
 
 const SCHEDULED: &str = "description = \"Plan, then build in a worktree\"\n\n\
-    [[stop]]\nid = \"plan\"\nagent = \"plan\"\nprompt = \"Plan {{input}}\"\n\n\
-    [[stop]]\nid = \"build\"\nagent = \"explore\"\nparent = \"plan\"\nisolation = \"git_worktree\"\n\
+    [[stop]]\nid = \"plan\"\ndriver = \"plan\"\nprompt = \"Plan {{input}}\"\n\n\
+    [[stop]]\nid = \"build\"\ndriver = \"explore\"\nparent = \"plan\"\nisolation = \"git_worktree\"\n\
     prompt = \"Build {{prev.summary}}\"\n";
 const NEITHER: &str = "description = \"One stop on openrouter\"\n\n\
-    [[stop]]\nagent = \"plan\"\nruntime = \"openrouter\"\nprompt = \"Plan this: {{input}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nruntime = \"openrouter\"\nprompt = \"Plan this: {{input}}\"\n";
 
 #[test]
 fn j499_load_of_a_route_scheduler_route_says_to_run_it_with_the_cli() {

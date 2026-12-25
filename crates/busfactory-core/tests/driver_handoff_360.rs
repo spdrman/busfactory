@@ -39,7 +39,7 @@ fn navigator() -> Party {
 
 fn ctx(from: Party, to: Party) -> Context {
     Context {
-        journey_id: "run-1".into(),
+        journey_id: "journey-1".into(),
         plan_hash: "sha256:plan-1".into(),
         from,
         to,
@@ -305,7 +305,7 @@ fn a_consent_for_one_destination_run_or_plan_does_not_carry_to_another() {
         Err(DriverHandoffError::WrongContext)
     );
     let mut later = t.context.clone();
-    later.journey_id = "run-2".into();
+    later.journey_id = "journey-2".into();
     assert_eq!(
         deliver_once(&a, &later, contents()),
         Err(DriverHandoffError::WrongContext)
@@ -412,8 +412,8 @@ fn plan_of(text: &str) -> Value {
 #[test]
 fn a_plan_lists_every_data_connection_that_can_cross_the_boundary_as_a_driver_handoff_that_needs_consent() {
     let plan = plan_of(
-        "[[stop]]\nid = \"draft\"\nagent = \"explore\"\nruntime = \"cli.codex\"\nprompt = \"p {{input}}\"\n\n\
-         [[stop]]\nid = \"review\"\nagent = \"explore\"\nruntime = \"cli.claude\"\nprompt = \"q {{prev.summary}}\"\n",
+        "[[stop]]\nid = \"draft\"\ndriver = \"explore\"\nruntime = \"cli.codex\"\nprompt = \"p {{input}}\"\n\n\
+         [[stop]]\nid = \"review\"\ndriver = \"explore\"\nruntime = \"cli.claude\"\nprompt = \"q {{prev.summary}}\"\n",
     );
     let h = plan["driver_handoffs"].as_array().expect("driver_handoffs");
     assert_eq!(h.len(), 1);
@@ -434,8 +434,8 @@ fn a_plan_lists_every_data_connection_that_can_cross_the_boundary_as_a_driver_ha
 #[test]
 fn a_chain_on_one_runtime_has_no_driver_handoffs_and_the_plan_has_no_such_key() {
     let plan = plan_of(
-        "[[stop]]\nid = \"a\"\nagent = \"explore\"\nprompt = \"p {{input}}\"\n\n\
-         [[stop]]\nid = \"b\"\nagent = \"explore\"\nprompt = \"q {{prev.summary}}\"\n",
+        "[[stop]]\nid = \"a\"\ndriver = \"explore\"\nprompt = \"p {{input}}\"\n\n\
+         [[stop]]\nid = \"b\"\ndriver = \"explore\"\nprompt = \"q {{prev.summary}}\"\n",
     );
     assert!(plan.get("driver_handoffs").is_none());
 }

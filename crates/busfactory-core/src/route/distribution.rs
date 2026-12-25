@@ -1,6 +1,6 @@
 //! #500: how the work of a compiled plan is spread over its stops and drivers, and the tree it is
 //! shown as. Everything here reads the plan (and, for a live journey, the `route scheduler` object of
-//! `journey_status`), so the MCP tools, the session panel and the screen all print the same numbers.
+//! `execution_status`), so the MCP tools, the session panel and the screen all print the same numbers.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -200,7 +200,7 @@ pub(super) fn lanes(plan: &Value) -> Vec<Vec<Vec<usize>>> {
 /// What the session screen draws as a diagram (#518): the stops with their driver and model, the
 /// connections between them (`when` only if it is not "the stop before completed"), the fan-out groups
 /// with how many of their lanes run at once, and the critical path as stop indexes. With `run`
-/// (the `route scheduler` object of `journey_status`) each stop also has its state and session.
+/// (the `route scheduler` object of `execution_status`) each stop also has its state and session.
 pub fn flow(plan: &Value, journey: Option<&Value>) -> Value {
     let stops = plan["stops"].as_array().map_or(&[][..], Vec::as_slice);
     let live = |key: &Value, field: &str| {
@@ -303,7 +303,7 @@ pub fn plan_with_roster(text: &str, stem: &str, roster: &[crate::DriverName]) ->
 
 /// The panel a client or the screen shows: `{title, message, columns, rows}`. The rows are the tree
 /// by `parent`, a fan-out of three lanes or more collapsed to one row, the critical path marked
-/// with `*`. `run` is the `route scheduler` object of `journey_status` for a live journey: it adds each stop's
+/// with `*`. `run` is the `route scheduler` object of `execution_status` for a live journey: it adds each stop's
 /// state. `message` is the summary of the numbers.
 pub fn panel(plan: &Value, journey: Option<&Value>) -> Value {
     let stops = plan["stops"].as_array().map_or(&[][..], Vec::as_slice);
@@ -409,7 +409,7 @@ pub fn panel(plan: &Value, journey: Option<&Value>) -> Value {
             s["attach_to"].as_str().unwrap_or("").to_owned(),
             if path.contains(&i) { "*" } else { "" }.to_owned(),
             if journey.is_some() {
-                // A running attached stop says which session it is on (`journey_status` has it).
+                // A running attached stop says which session it is on (`execution_status` has it).
                 let on = journey
                     .and_then(|r| r["stops"].as_array())
                     .and_then(|all| all.iter().find(|s| s["stop"] == keys[i]))
@@ -464,7 +464,7 @@ pub fn panel(plan: &Value, journey: Option<&Value>) -> Value {
     message.push("Critical path marked with *.".to_owned());
     if let Some(r) = journey {
         message.push(format!(
-            "Run state: {}. A running attached stop shows its session; the host a gate runs on is not reported by journey_status.",
+            "Run state: {}. A running attached stop shows its session; the host a gate runs on is not reported by execution_status.",
             r["state"].as_str().unwrap_or("unknown")
         ));
     }

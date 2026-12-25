@@ -16,7 +16,7 @@
     "model:accounts": {
       "List": []
     },
-    "model:runs:order": {
+    "model:shifts:order": {
       "List": [
         {
           "Str": "01M6XG5WDJ0ENN7MH8Q7W4RDX6"
@@ -38,7 +38,7 @@
     "model:navigator:queue": {
       "List": []
     },
-    "model:navigator:forks": {
+    "model:navigator:junctions": {
       "I64": 0
     },
     "model:instructor:state": {
@@ -178,7 +178,7 @@
     "ctrl:scroll:input": {
       "I64": 0
     },
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:meta": {
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:meta": {
       "Map": {
         "driver": {
           "Str": "explore"
@@ -216,13 +216,13 @@
         }
       }
     },
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:status": {
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:status": {
       "Str": "completed"
     },
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:turns": {
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:turns": {
       "I64": 2
     },
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:usage": {
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:usage": {
       "Map": {
         "input_tokens": {
           "I64": 400
@@ -241,25 +241,25 @@
         }
       }
     },
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:progress": {
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:progress": {
       "F64": 1.0
     },
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:blocks": {
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:blocks": {
       "Handle": {
         "store": "transcript",
         "id": 1,
         "version": 1
       }
     },
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:tail": {
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:tail": {
       "Handle": {
         "store": "tail",
         "id": 1,
         "version": 3
       }
     },
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:error": "Null",
-    "model:run:01M6XG5WDJ0ENN7MH8Q7W4RDX6:cancel_requested": {
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:error": "Null",
+    "model:shift:01M6XG5WDJ0ENN7MH8Q7W4RDX6:cancel_requested": {
       "Bool": false
     }
   }

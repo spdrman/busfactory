@@ -137,7 +137,7 @@ fn model_and_account_must_exist_but_inherit_and_reserved_aliases_always_do() {
 #[test]
 fn checkpoints_only_on_instructors_and_navigator_only_on_navigators() {
     let r = check(
-        "---\nname: a\ndescription: d\ncheckpoints: [before_plan]\nrouter: {threshold: 0.5}\n---\n",
+        "---\nname: a\ndescription: d\ncheckpoints: [before_plan]\nnavigator: {threshold: 0.5}\n---\n",
         Path::new("/"),
     );
     assert_eq!(
@@ -153,7 +153,7 @@ fn checkpoints_only_on_instructors_and_navigator_only_on_navigators() {
     );
     assert!(r.ok, "{r:?}");
     let r = check(
-        "---\nname: a\ndescription: d\nrole: navigator\nrouter: {threshold: 0.5}\n---\n",
+        "---\nname: a\ndescription: d\nrole: navigator\nnavigator: {threshold: 0.5}\n---\n",
         Path::new("/"),
     );
     assert!(r.ok, "{r:?}");
@@ -174,7 +174,7 @@ fn hook_commands_must_exist_and_be_executable() {
             "---\nname: a\ndescription: d\nhooks:\n  pre_tool_use:\n    - command: {cmd}\n---\n"
         )
     };
-    assert!(check(&hooks("./scripts/shift.sh --flag"), &root).ok);
+    assert!(check(&hooks("./scripts/run.sh --flag"), &root).ok);
     assert!(check(&hooks("sh -c true"), &root).ok, "sh is on PATH");
     let r = check(&hooks("./scripts/missing.sh"), &root);
     assert_eq!(

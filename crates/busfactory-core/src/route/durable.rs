@@ -370,7 +370,7 @@ pub fn peek(root: &Path, journey_id: Uuid) -> Result<Peek, DurableError> {
 }
 
 impl Peek {
-    /// The `route scheduler` object of `journey_status`: each stop's driver, parent and state (`queued`,
+    /// The `route scheduler` object of `execution_status`: each stop's driver, parent and state (`queued`,
     /// `held`, `running`, `done`, `failed` and the rest), what a held one waits for, and which are
     /// running at once. A stop the journal says is running while no process holds the journey is
     /// `interrupted`.

@@ -182,7 +182,7 @@ fn driver_names_are_validated() {
 }
 
 #[test]
-fn run_status_round_trips_through_its_node_string() {
+fn shift_status_round_trips_through_its_node_string() {
     let all = [
         ShiftStatus::Queued,
         ShiftStatus::Starting,

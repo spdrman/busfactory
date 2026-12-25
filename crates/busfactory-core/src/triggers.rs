@@ -165,20 +165,20 @@ keywords = ["flaky"]
     #[test]
     fn a_bad_entry_is_named() {
         assert!(
-            Triggers::parse("[[trigger]]\nagents = []\nkeywords = [\"a\"]")
+            Triggers::parse("[[trigger]]\ndrivers = []\nkeywords = [\"a\"]")
                 .unwrap_err()
                 .contains("trigger 1")
         );
-        assert!(Triggers::parse("[[trigger]]\nagents = [\"a\"]")
+        assert!(Triggers::parse("[[trigger]]\ndrivers = [\"a\"]")
             .unwrap_err()
             .contains("keywords or patterns"));
         assert!(
-            Triggers::parse("[[trigger]]\nagents = [\"a\"]\npatterns = [\"(\"]")
+            Triggers::parse("[[trigger]]\ndrivers = [\"a\"]\npatterns = [\"(\"]")
                 .unwrap_err()
                 .contains("pattern")
         );
         assert!(
-            Triggers::parse("[[trigger]]\nagents = [\"a\"]\nkeywords = [\"k\"]\nwhen = 1").is_err()
+            Triggers::parse("[[trigger]]\ndrivers = [\"a\"]\nkeywords = [\"k\"]\nwhen = 1").is_err()
         );
     }
 

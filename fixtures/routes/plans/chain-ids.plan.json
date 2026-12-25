@@ -1,27 +1,4 @@
 {
-  "drivers": {
-    "general": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:b8c604b26443eb1bd35d057c422fd1497337c4f43e7ad740b9843c477d4df191",
-      "tools": [
-        "read",
-        "write",
-        "edit",
-        "glob",
-        "grep",
-        "ls",
-        "bash",
-        "report_artifact",
-        "web_fetch",
-        "skill",
-        "assign_driver",
-        "mcp:*"
-      ]
-    }
-  },
   "approvals": {
     "required_for": [],
     "stops": {}
@@ -58,6 +35,29 @@
       "via": "input"
     }
   ],
+  "drivers": {
+    "general": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
+      "tools": [
+        "read",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "ls",
+        "bash",
+        "report_artifact",
+        "web_fetch",
+        "skill",
+        "assign_driver",
+        "mcp:*"
+      ]
+    }
+  },
   "entry": "draft",
   "envelope": {
     "max_driver_shifts": null,
@@ -86,7 +86,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -115,7 +115,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -127,16 +127,22 @@
         "stop": "check"
       }
     ],
-    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
+    "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b"
   },
   "kind": "busfactory.route.plan",
   "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:2df9668659da03bf69563a56309634cb35cba0e864c02a277dbc22650a6ad0f8",
+  "plan_hash": "sha256:360700f2e20710bb8e804f8b9991ed833d0cbe2a4cfcfb3ca648cf9df2b2dd77",
   "plan_only_because": null,
   "prompts": {
     "sha256:1df96bee67e80df75cc3a55dbdee0dcd01fb22f7a8eb72b3630b9c67d1e0e546": "Draft a fix for: {{input}}",
-    "sha256:84fdbb394b7067eeb80e6ff8b8fd2cc347a028b805e5f332b08630e70e9bf1ea": "Check the draft against the task. Draft: {{stops.draft.summary}} Task: {{input}}"
+    "sha256:d424d9ac9f117bfe658a57de26d38e4c8c696b9e82eb27d72fdc0f6c7515b292": "Check the draft against the task. Draft: {{stops.draft.summary}} Task: {{input}}"
+  },
+  "route": {
+    "description": "A plain chain that runs today: the same driver twice, told apart by id",
+    "name": "chain-ids",
+    "revision": "1.1",
+    "source_sha256": "sha256:c52aeda2d2b2d701daf0cde7c9f8c683ad23673c7d13ac9ed534e49a562001e6"
   },
   "runnable_now": true,
   "runtimes": {
@@ -158,7 +164,7 @@
   "stops": [
     {
       "driver": "general",
-      "driver_sha256": "sha256:b8c604b26443eb1bd35d057c422fd1497337c4f43e7ad740b9843c477d4df191",
+      "driver_sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
       "gate": null,
       "invocation": {
         "driver": "general",
@@ -190,7 +196,7 @@
     },
     {
       "driver": "general",
-      "driver_sha256": "sha256:b8c604b26443eb1bd35d057c422fd1497337c4f43e7ad740b9843c477d4df191",
+      "driver_sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
       "gate": null,
       "invocation": {
         "driver": "general",
@@ -211,7 +217,7 @@
           "stops.draft.summary",
           "input"
         ],
-        "sha256": "sha256:84fdbb394b7067eeb80e6ff8b8fd2cc347a028b805e5f332b08630e70e9bf1ea",
+        "sha256": "sha256:d424d9ac9f117bfe658a57de26d38e4c8c696b9e82eb27d72fdc0f6c7515b292",
         "stable_prefix_bytes": 41,
         "volatile_at_end": true
       },
@@ -221,11 +227,5 @@
       "retries": 1,
       "runtime": "busfactory"
     }
-  ],
-  "route": {
-    "description": "A plain chain that runs today: the same driver twice, told apart by id",
-    "name": "chain-ids",
-    "revision": "1.1",
-    "source_sha256": "sha256:caf978eb9c25458dbf22e8ca91b6d00769c67ecd0c60527c58d476b54e1f5287"
-  }
+  ]
 }

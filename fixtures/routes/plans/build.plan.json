@@ -1,40 +1,4 @@
 {
-  "drivers": {
-    "general": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:b8c604b26443eb1bd35d057c422fd1497337c4f43e7ad740b9843c477d4df191",
-      "tools": [
-        "read",
-        "write",
-        "edit",
-        "glob",
-        "grep",
-        "ls",
-        "bash",
-        "report_artifact",
-        "web_fetch",
-        "skill",
-        "assign_driver",
-        "mcp:*"
-      ]
-    },
-    "plan": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:51b7bd6f1d7643d429b07faae911593bebd5e86415bc515ef032cdb0c9840791",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    }
-  },
   "approvals": {
     "required_for": [],
     "stops": {}
@@ -76,6 +40,42 @@
       "via": "input"
     }
   ],
+  "drivers": {
+    "general": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
+      "tools": [
+        "read",
+        "write",
+        "edit",
+        "glob",
+        "grep",
+        "ls",
+        "bash",
+        "report_artifact",
+        "web_fetch",
+        "skill",
+        "assign_driver",
+        "mcp:*"
+      ]
+    },
+    "plan": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:d439ce24e44d13ef3ce987563168d77a6e998e6559e1fc5b9209c1c26c1ce60d",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    }
+  },
   "entry": "plan",
   "envelope": {
     "max_driver_shifts": null,
@@ -104,7 +104,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -133,7 +133,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -162,7 +162,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -174,17 +174,23 @@
         "stop": "general#3"
       }
     ],
-    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
+    "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b"
   },
   "kind": "busfactory.route.plan",
   "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:372275d3e500d806377f53dbe659c5f616b670f8850242ed6218dcc3c93a5204",
+  "plan_hash": "sha256:4fb7b34766f7e48b8ca5a2cdbe83b680e6bcca72d84af9af3178180cf4730cc5",
   "plan_only_because": null,
   "prompts": {
     "sha256:a0b5f5b5b1d765d426c0d66f97b417a4c0d8ea9e3ea713e8a03deeb66929686f": "Implement this plan: {{prev.summary}}",
     "sha256:dba84bb0db7b02eba5c6df780ccc04bf0a3b3b4a2d54a6d3d8aaa7b6d611a892": "Verify the change: build the project, run its tests and report the result. Task: {{input}}",
-    "sha256:e026a9a559e976b6567c2aaa976a539ab352c3bef4412b4049208c60a34996b9": "Plan the change stop by stop, naming the files to touch: {{input}}"
+    "sha256:f4d23b4f2f1e6b2e364f7beb03388ad87a0d8f3585fd4a18a34177ad05641d6a": "Plan the change stop by stop, naming the files to touch: {{input}}"
+  },
+  "route": {
+    "description": "Plan a change, implement it, verify it",
+    "name": "build",
+    "revision": null,
+    "source_sha256": "sha256:c36a9d2329c424cd6364669c201989591eb5b2c67c4ba6d9e29d4d60aba6053b"
   },
   "runnable_now": true,
   "runtimes": {
@@ -206,7 +212,7 @@
   "stops": [
     {
       "driver": "plan",
-      "driver_sha256": "sha256:51b7bd6f1d7643d429b07faae911593bebd5e86415bc515ef032cdb0c9840791",
+      "driver_sha256": "sha256:d439ce24e44d13ef3ce987563168d77a6e998e6559e1fc5b9209c1c26c1ce60d",
       "gate": null,
       "invocation": {
         "driver": "plan",
@@ -226,7 +232,7 @@
         "reads": [
           "input"
         ],
-        "sha256": "sha256:e026a9a559e976b6567c2aaa976a539ab352c3bef4412b4049208c60a34996b9",
+        "sha256": "sha256:f4d23b4f2f1e6b2e364f7beb03388ad87a0d8f3585fd4a18a34177ad05641d6a",
         "stable_prefix_bytes": 57,
         "volatile_at_end": true
       },
@@ -236,7 +242,7 @@
     },
     {
       "driver": "general",
-      "driver_sha256": "sha256:b8c604b26443eb1bd35d057c422fd1497337c4f43e7ad740b9843c477d4df191",
+      "driver_sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
       "gate": null,
       "invocation": {
         "driver": "general",
@@ -266,7 +272,7 @@
     },
     {
       "driver": "general",
-      "driver_sha256": "sha256:b8c604b26443eb1bd35d057c422fd1497337c4f43e7ad740b9843c477d4df191",
+      "driver_sha256": "sha256:b6c91c18d6b39630a0c75f90c3527dffaec72b75ae79ec0b1c7f6a1f40418777",
       "gate": null,
       "invocation": {
         "driver": "general",
@@ -294,11 +300,5 @@
       "retries": 2,
       "runtime": "busfactory"
     }
-  ],
-  "route": {
-    "description": "Plan a change, implement it, verify it",
-    "name": "build",
-    "revision": null,
-    "source_sha256": "sha256:b88f19f15614b94631d255b6379fd598c677ec3eff61b768d420f1f458b8adb8"
-  }
+  ]
 }

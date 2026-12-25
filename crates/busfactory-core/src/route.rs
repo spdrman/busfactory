@@ -587,7 +587,7 @@ impl Route {
         (!uses.is_empty()).then(|| {
             format!(
                 "route {} uses {}, which the route_scheduler (#288) runs and the chain runner does not; \
-                 nothing was started (busfactory route plan {} --dry-journey shows the plan)",
+                 nothing was started (busfactory route plan {} --dry-run shows the plan)",
                 self.name,
                 uses.join(", "),
                 self.name
@@ -622,7 +622,7 @@ pub struct Problem {
 
 /// The shapes the lead's transcript uses for its own markers (09 section 6); a prompt that
 /// contains one can be mistaken for the real thing when it comes back in a summary.
-const MARKERS: [&str; 6] = ["[hint]", "[run ", "[mcp ", "[hook ", "[web ", "[instructor]"];
+const MARKERS: [&str; 6] = ["[hint]", "[shift ", "[mcp ", "[hook ", "[web ", "[instructor]"];
 
 /// Everything `parse` rejects, plus the drivers that `roster` does not have, and the warnings:
 /// a gate (it runs a shell command, so the text is quoted), a summary no later stop reads, stops
@@ -1759,26 +1759,26 @@ on_fail = "retry:2"
             bad("name = \"x\""),
             "a route needs at least one [[stop]]"
         );
-        assert!(bad("[[stop]]\nagent = \"A B\"\nprompt = \"p\"")
+        assert!(bad("[[stop]]\ndriver = \"A B\"\nprompt = \"p\"")
             .starts_with("stop 1: invalid driver name"));
-        assert!(bad("[[stop]]\nagent = \"a\"\nprompt = \"{{nope}}\"")
+        assert!(bad("[[stop]]\ndriver = \"a\"\nprompt = \"{{nope}}\"")
             .contains("unknown template `{{nope}}`"));
         assert!(
-            bad("[[stop]]\nagent = \"a\"\nprompt = \"{{prev.summary}}\"").contains("first stop")
+            bad("[[stop]]\ndriver = \"a\"\nprompt = \"{{prev.summary}}\"").contains("first stop")
         );
         assert!(
-            bad("[[stop]]\nagent = \"a\"\nprompt = \"{{stops.b.summary}}\"")
+            bad("[[stop]]\ndriver = \"a\"\nprompt = \"{{stops.b.summary}}\"")
                 .contains("does not come before")
         );
         assert!(
-            bad("[[stop]]\nagent = \"a\"\nprompt = \"p\"\non_fail = \"retry:9\"")
+            bad("[[stop]]\ndriver = \"a\"\nprompt = \"p\"\non_fail = \"retry:9\"")
                 .contains("retry:N")
         );
         assert!(
-            bad("[[stop]]\nagent = \"a\"\nprompt = \"p\"\non_fail = \"again\"").contains("retry:N")
+            bad("[[stop]]\ndriver = \"a\"\nprompt = \"p\"\non_fail = \"again\"").contains("retry:N")
         );
-        assert!(bad("[[stop]]\nagent = \"a\"\nprompt = \"{{input\"").contains("never closed"));
-        assert!(bad("[[stop]]\nagent = \"a\"\nprompt = \"p\"\nextra = 1").contains("unknown field"));
+        assert!(bad("[[stop]]\ndriver = \"a\"\nprompt = \"{{input\"").contains("never closed"));
+        assert!(bad("[[stop]]\ndriver = \"a\"\nprompt = \"p\"\nextra = 1").contains("unknown field"));
     }
 
     #[test]

@@ -1,19 +1,4 @@
 {
-  "drivers": {
-    "explore": {
-      "model": "inherit",
-      "permission_mode": "default",
-      "role": "driver",
-      "scope": "builtin",
-      "sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
-      "tools": [
-        "read",
-        "grep",
-        "glob",
-        "ls"
-      ]
-    }
-  },
   "approvals": {
     "required_for": [],
     "stops": {}
@@ -38,14 +23,6 @@
       "via": "prev.summary"
     }
   ],
-  "entry": "draft",
-  "envelope": {
-    "max_driver_shifts": null,
-    "max_parallel": null,
-    "max_wall_seconds": null,
-    "worst_case_driver_shifts": 2
-  },
-  "fan_out": [],
   "driver_handoffs": [
     {
       "accounts": "resolved when the stop runs",
@@ -57,6 +34,29 @@
       "via": "prev.summary"
     }
   ],
+  "drivers": {
+    "explore": {
+      "model": "inherit",
+      "permission_mode": "default",
+      "role": "driver",
+      "scope": "builtin",
+      "sha256": "sha256:02c292845fdab0b26221c5920a1125e07724805d0c348d5ed86e2723683b89b1",
+      "tools": [
+        "read",
+        "grep",
+        "glob",
+        "ls"
+      ]
+    }
+  },
+  "entry": "draft",
+  "envelope": {
+    "max_driver_shifts": null,
+    "max_parallel": null,
+    "max_wall_seconds": null,
+    "worst_case_driver_shifts": 2
+  },
+  "fan_out": [],
   "jev": {
     "decisions": [
       {
@@ -77,7 +77,7 @@
             "cli.codex"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -106,7 +106,7 @@
             "cli.claude"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
+          "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -118,16 +118,22 @@
         "stop": "review"
       }
     ],
-    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
+    "policy_revision": "sha256:cc5b90cf58e13d48b4fd12420ceda99e9935c41fff5a978c2d8d5e019888d35b"
   },
   "kind": "busfactory.route.plan",
   "manifest_version": 2,
   "notes": [],
-  "plan_hash": "sha256:0dd68dbf9973bbde9d649033f03b6d8f1c2fab2f805a929f2a3192b5f71a7bd6",
+  "plan_hash": "sha256:b8dd3293ab7ca1241a976938dfb8e41ee1f55338c94ba5bd468c6ea5f8b1a199",
   "plan_only_because": "route cross-provider uses a runtime other than busfactory, which the route_scheduler (#288) runs and the chain runner does not; nothing was started (busfactory route plan cross-provider --dry-run shows the plan)",
   "prompts": {
     "sha256:29481936eba613c559b20f31ef9513e70cd677ce6c7c7ac7da3563b86c0a5a8a": "Draft a short answer to this: {{input}}",
     "sha256:3e72e0cc0dcebd84e63f9c22fe16ac17b3acee7bd85faf3b77e47c1bd50f2e71": "Review this draft and say what is wrong with it: {{prev.summary}}"
+  },
+  "route": {
+    "description": "Draft on one provider's CLI, review on another's; the driver_handoff needs your yes",
+    "name": "cross-provider",
+    "revision": null,
+    "source_sha256": "sha256:1a1be52c6622114884205ebcd8f5c8dede886d123b0913261d55c433d4c8053a"
   },
   "runnable_now": false,
   "runtimes": {
@@ -160,7 +166,7 @@
   "stops": [
     {
       "driver": "explore",
-      "driver_sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
+      "driver_sha256": "sha256:02c292845fdab0b26221c5920a1125e07724805d0c348d5ed86e2723683b89b1",
       "gate": null,
       "invocation": {
         "driver": "explore",
@@ -190,7 +196,7 @@
     },
     {
       "driver": "explore",
-      "driver_sha256": "sha256:be52df02660e85184b3762c72b278333b067aee3cc911117818aaae447c92219",
+      "driver_sha256": "sha256:02c292845fdab0b26221c5920a1125e07724805d0c348d5ed86e2723683b89b1",
       "gate": null,
       "invocation": {
         "argv": [
@@ -243,11 +249,5 @@
       "retries": 0,
       "runtime": "cli.claude"
     }
-  ],
-  "route": {
-    "description": "Draft on one provider's CLI, review on another's; the driver_handoff needs your yes",
-    "name": "cross-provider",
-    "revision": null,
-    "source_sha256": "sha256:0c59cb39beab8dbf89575847329e507aef91203f94bfdfbad2773da7763c0824"
-  }
+  ]
 }

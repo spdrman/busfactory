@@ -1,5 +1,62 @@
 {
   "view:accounts": "Null",
+  "view:animating": {
+    "Bool": false
+  },
+  "view:assign_driver_row": {
+    "Map": {
+      "connectors": {
+        "List": []
+      },
+      "swarm_model_label": {
+        "Str": ""
+      }
+    }
+  },
+  "view:cards": {
+    "List": []
+  },
+  "view:cost": "Null",
+  "view:dirty": {
+    "List": [
+      {
+        "Str": "log"
+      }
+    ]
+  },
+  "view:drivers": "Null",
+  "view:header": {
+    "Map": {
+      "lead_label": {
+        "Str": "fake-small"
+      },
+      "legend": {
+        "List": [
+          {
+            "Map": {
+              "role": {
+                "Str": "lead"
+              },
+              "text": {
+                "Str": "fake-small · lead"
+              }
+            }
+          },
+          {
+            "Map": {
+              "role": {
+                "Str": "instructor"
+              },
+              "text": {
+                "Str": "instructor"
+              }
+            }
+          }
+        ]
+      },
+      "swarm_label": "Null"
+    }
+  },
   "view:instructor_rail": {
     "Map": {
       "advice": {
@@ -63,31 +120,6 @@
       }
     }
   },
-  "view:drivers": "Null",
-  "view:animating": {
-    "Bool": false
-  },
-  "view:cards": {
-    "List": []
-  },
-  "view:cost": "Null",
-  "view:assign_driver_row": {
-    "Map": {
-      "connectors": {
-        "List": []
-      },
-      "swarm_model_label": {
-        "Str": ""
-      }
-    }
-  },
-  "view:dirty": {
-    "List": [
-      {
-        "Str": "log"
-      }
-    ]
-  },
   "view:junction_layer": {
     "Map": {
       "any_split": {
@@ -96,7 +128,7 @@
       "enabled": {
         "Bool": true
       },
-      "forks": {
+      "junctions": {
         "I64": 0
       },
       "rows": {
@@ -141,38 +173,6 @@
       }
     }
   },
-  "view:header": {
-    "Map": {
-      "lead_label": {
-        "Str": "fake-small"
-      },
-      "legend": {
-        "List": [
-          {
-            "Map": {
-              "role": {
-                "Str": "lead"
-              },
-              "text": {
-                "Str": "fake-small · lead"
-              }
-            }
-          },
-          {
-            "Map": {
-              "role": {
-                "Str": "instructor"
-              },
-              "text": {
-                "Str": "instructor"
-              }
-            }
-          }
-        ]
-      },
-      "swarm_label": "Null"
-    }
-  },
   "view:lead_box": {
     "Map": {
       "effort": {
@@ -208,33 +208,7 @@
       }
     }
   },
-  "view:shift_status": "Null",
-  "view:shift_tips": {
-    "List": [
-      {
-        "Map": {
-          "account": {
-            "Str": "fake"
-          },
-          "cost": {
-            "Str": "$0.0000"
-          },
-          "description": {
-            "Str": ""
-          },
-          "model": {
-            "Str": "fake-small"
-          },
-          "name": {
-            "Str": "lead"
-          },
-          "shift_id": {
-            "Str": "01M769A6E5FSJ230CQ5QC7SSF9"
-          }
-        }
-      }
-    ]
-  },
+  "view:routes": "Null",
   "view:session_log:lines": {
     "List": [
       {
@@ -433,8 +407,51 @@
       }
     ]
   },
+  "view:shift_status": "Null",
+  "view:shift_tips": {
+    "List": [
+      {
+        "Map": {
+          "account": {
+            "Str": "fake"
+          },
+          "cost": {
+            "Str": "$0.0000"
+          },
+          "description": {
+            "Str": ""
+          },
+          "model": {
+            "Str": "fake-small"
+          },
+          "name": {
+            "Str": "lead"
+          },
+          "shift_id": {
+            "Str": "01M769A6E5FSJ230CQ5QC7SSF9"
+          }
+        }
+      }
+    ]
+  },
   "view:status_bar": {
     "Map": {
+      "alerts": {
+        "List": []
+      },
+      "cost": {
+        "Str": "$0.0000"
+      },
+      "drivers": {
+        "Map": {
+          "running": {
+            "I64": 0
+          },
+          "total": {
+            "I64": 0
+          }
+        }
+      },
       "instructor": {
         "Map": {
           "label": {
@@ -445,12 +462,6 @@
           }
         }
       },
-      "alerts": {
-        "List": []
-      },
-      "cost": {
-        "Str": "$0.0000"
-      },
       "logbook": "Null",
       "mem": "Null",
       "navigator": {
@@ -458,21 +469,11 @@
           "enabled": {
             "Bool": true
           },
-          "forks": {
+          "junctions": {
             "I64": 0
           },
           "label": {
             "Str": "navigator"
-          }
-        }
-      },
-      "subagents": {
-        "Map": {
-          "running": {
-            "I64": 0
-          },
-          "total": {
-            "I64": 0
           }
         }
       },
@@ -488,6 +489,5 @@
       }
     }
   },
-  "view:transcript": "Null",
-  "view:routes": "Null"
+  "view:transcript": "Null"
 }
