@@ -67,6 +67,10 @@ pub struct LoadReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem_available_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_free_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_total_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<GpuProbe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware: Option<Hardware>,
@@ -160,6 +164,10 @@ pub struct BusInfo {
     pub guard: Option<ResourceRequest>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hosts_coordinator: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_cache_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

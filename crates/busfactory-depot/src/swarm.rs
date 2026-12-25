@@ -1026,6 +1026,8 @@ impl SwarmBackend {
                     held_back: None,
                     guard: Some(guard_service),
                     hosts_coordinator: is_local,
+                    disk_note: None,
+                    disk_cache_bytes: None,
                     id,
                 };
                 Some((bus, why))

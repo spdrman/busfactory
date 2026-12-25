@@ -71,6 +71,8 @@ fn bus(id: &str, total: ResourceRequest) -> BusInfo {
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
         load: None,
     }
 }

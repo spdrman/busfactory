@@ -193,6 +193,8 @@ async fn a_bus_of_the_other_platform_or_not_in_the_fleet_or_down_says_so() {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
         host: None,
         availability_reason: None,
         disk: None,

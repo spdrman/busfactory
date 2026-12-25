@@ -7,7 +7,9 @@ use busfactory_depot::roster::RoleChange;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Role};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{Availability, BusInfo, PassengerRequest, PassengerState, Platform, ResourceRequest, TicketId};
+use busfactory_depot_core::{
+    Availability, BusInfo, PassengerRequest, PassengerState, Platform, ResourceRequest, TicketId,
+};
 
 const GIB: u64 = 1 << 30;
 const HOSTNAME: &str = "swarm-host-1";
@@ -47,24 +49,44 @@ fn rig() -> Rig {
     let text = config_text(&state, "labels = [\"roomy\"]");
     let path = dir.path().join("config.toml");
     std::fs::write(&path, &text).unwrap();
-    let coordinator = Coordinator::open(DepotConfig::parse(&text).unwrap(), None, backend.clone(), clock).unwrap();
+    let coordinator = Coordinator::open(
+        DepotConfig::parse(&text).unwrap(),
+        None,
+        backend.clone(),
+        clock,
+    )
+    .unwrap();
     coordinator.set_config_path(Some(path));
-    Rig { dir, backend, coordinator }
+    Rig {
+        dir,
+        backend,
+        coordinator,
+    }
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 fn operator() -> Principal {
-    Principal { name: "op".into(), operator: true }
+    Principal {
+        name: "op".into(),
+        operator: true,
+    }
 }
 
 impl Rig {
     fn add_budget(&self, disk: &str) {
         let state = self.coordinator.config().server.state_dir.clone();
         let table = format!("labels = [\"roomy\"]\ndisk = \"{disk}\"");
-        std::fs::write(self.dir.path().join("config.toml"), config_text(&state, &table)).unwrap();
+        std::fs::write(
+            self.dir.path().join("config.toml"),
+            config_text(&state, &table),
+        )
+        .unwrap();
         self.coordinator.reload("op").unwrap();
     }
 
@@ -78,7 +100,10 @@ impl Rig {
             "disk_bytes": disk_gib * GIB,
         }))
         .unwrap();
-        self.coordinator.submit(&alice(), &request).unwrap().ticket_id
+        self.coordinator
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id
     }
 
     async fn tick(&self) {
@@ -88,7 +113,9 @@ impl Rig {
     }
 
     async fn budget(&self) -> Option<u64> {
-        self.coordinator.buses().await.buses[0].disk.and_then(|disk| disk.budget)
+        self.coordinator.buses().await.buses[0]
+            .disk
+            .and_then(|disk| disk.budget)
     }
 
     fn state(&self, passenger: TicketId) -> PassengerState {
@@ -116,7 +143,12 @@ async fn a_passenger_over_a_budget_added_by_a_reload_is_never_placed_770() {
     rig.tick().await;
     assert_eq!(rig.backend.creates(), 0);
     assert_eq!(rig.state(passenger), PassengerState::Unschedulable);
-    let reason = rig.coordinator.status(&alice(), passenger).unwrap().reason.unwrap_or_default();
+    let reason = rig
+        .coordinator
+        .status(&alice(), passenger)
+        .unwrap()
+        .reason
+        .unwrap_or_default();
     assert!(reason.contains("disk"), "{reason}");
 }
 
@@ -130,10 +162,32 @@ async fn the_buses_answer_shows_the_budget_right_after_the_reload_770() {
 }
 
 #[tokio::test]
+async fn a_role_given_under_the_display_name_is_kept_under_the_hostname_770() {
+    let rig = rig();
+    let change = RoleChange {
+        role: Role::Bus,
+        why: "named by the display name".into(),
+    };
+    rig.coordinator
+        .set_role(&operator(), DISPLAY_NAME, &change)
+        .await
+        .unwrap();
+    let config = rig.coordinator.config();
+    assert!(config.buses.contains_key(HOSTNAME));
+    assert!(!config.buses.contains_key(DISPLAY_NAME));
+}
+
+#[tokio::test]
 async fn a_role_given_under_the_display_name_does_not_hide_the_budget_of_the_hostname_table_770() {
     let rig = rig();
-    let change = RoleChange { role: Role::Bus, why: "named by the display name".into() };
-    rig.coordinator.set_role(&operator(), DISPLAY_NAME, &change).await.unwrap();
+    let change = RoleChange {
+        role: Role::Bus,
+        why: "named by the display name".into(),
+    };
+    rig.coordinator
+        .set_role(&operator(), DISPLAY_NAME, &change)
+        .await
+        .unwrap();
     rig.tick().await;
     rig.add_budget("4GiB");
     rig.tick().await;

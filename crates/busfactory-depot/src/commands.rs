@@ -881,7 +881,24 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             .io_top
             .get(&w.id)
             .map_or_else(String::new, |top| format!("  {}", plain(&top.describe())));
-        let why = format!("{reason}{note}{measured}{io}{gpus}{tags}");
+        let space = match (
+            w.disk.and_then(|d| d.free.zip(d.total)),
+            w.disk_note.as_deref(),
+            w.disk_cache_bytes,
+        ) {
+            (Some((free, total)), _, cache) => format!(
+                "  disk {} free of {}{}",
+                format_bytes(free),
+                format_bytes(total),
+                cache.map_or_else(String::new, |c| format!(
+                    ", {} in saved caches",
+                    format_bytes(c)
+                ))
+            ),
+            (None, Some(note), _) => format!("  {note}"),
+            (None, None, _) => String::new(),
+        };
+        let why = format!("{reason}{note}{space}{measured}{io}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
@@ -919,6 +936,20 @@ pub fn read_load(proc_root: &Path) -> Option<BusLoad> {
         &read("pressure/memory")?,
         &read("loadavg")?,
     )
+}
+
+#[cfg(unix)]
+pub fn disk_figures(path: &Path) -> Option<(u64, u64)> {
+    let stat = rustix::fs::statvfs(path).ok()?;
+    Some((
+        stat.f_bavail.saturating_mul(stat.f_frsize),
+        stat.f_blocks.saturating_mul(stat.f_frsize),
+    ))
+}
+
+#[cfg(not(unix))]
+pub fn disk_figures(_path: &Path) -> Option<(u64, u64)> {
+    None
 }
 
 fn read_mem_available(proc_root: &Path) -> Option<u64> {
@@ -1005,9 +1036,12 @@ pub async fn probe(
                 }
                 None => None,
             };
+            let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
             let report = LoadReport {
                 load,
                 mem_available_bytes: read_mem_available(proc_root),
+                disk_free_bytes,
+                disk_total_bytes,
                 gpu,
                 hardware: Some(hardware),
                 io_top: None,
@@ -1031,9 +1065,12 @@ pub async fn probe(
             io_before = None;
             None
         };
+        let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
         let report = LoadReport {
             load,
             mem_available_bytes: read_mem_available(proc_root),
+            disk_free_bytes,
+            disk_total_bytes,
             gpu: None,
             hardware: Some(hardware.clone()),
             io_top,
@@ -1061,7 +1098,8 @@ pub async fn probe(
                     let gpu = GpuProbe::from_query(answer, expected);
                     if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
                         let load = BusLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
-                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
+                        let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
+                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), disk_free_bytes, disk_total_bytes, gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
                         if let Err(e) = client.send_report(bus, &report).await {
                             eprintln!("depot probe: {}", plain(&e.message));
                         }

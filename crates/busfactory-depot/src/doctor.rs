@@ -1540,6 +1540,8 @@ mod tests {
             guard: None,
             held_back: None,
             hosts_coordinator: false,
+            disk_note: None,
+            disk_cache_bytes: None,
             host: None,
             availability_reason: None,
             disk: None,

@@ -5,6 +5,12 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Fixed (depot)
+
+* A bus reports how full its Docker disk is (#771, #773). The guard's probe sends the free and total bytes of the disk its container sits on, which is the VM's disk on Docker Desktop and Colima, as `disk_free_bytes` and `disk_total_bytes` with the load report. The coordinator uses them for 60 seconds, `buses` shows them (`disk`, and `disk_cache_bytes` for what saved build caches hold), a bus below the floor is held with the numbers and the queue says `waits for disk on <bus>`, and a bus with no fresh figures says `disk not reported` (`disk_note`). An older guard or coordinator keeps working: the new fields are optional.
+* `limits.disk_floor_bytes` has no fixed default any more (#771). Unless set, the byte floor is the smaller of 20GiB and a quarter of the bus's disk, so a bus whose whole disk is about 20GB is held under 5GiB free and no longer drained for good as soon as figures exist. Buses of 80GiB or more keep the 20GiB floor, and a value you set is used as written. An operator will notice that a small bus now shows its real free space and can be held, which it never was before.
+* A disk budget under `[buses.<name>]` is found when another table of the same bus has only a role (#770). The budget is looked up under the hostname, then the id, then the display name, skipping tables without `disk`, `buses` shows it right after a reload, and `bus role` given a display name changes the table of the hostname.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

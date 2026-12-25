@@ -432,6 +432,8 @@ async fn roster_config_diff_fix_never_adds_the_coordinator_s_control_bus_674() {
         guard: None,
         held_back: None,
         hosts_coordinator: true,
+        disk_note: None,
+        disk_cache_bytes: None,
         host: None,
         availability_reason: None,
         disk: None,

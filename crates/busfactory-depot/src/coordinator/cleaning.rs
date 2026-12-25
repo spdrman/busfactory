@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use busfactory_depot_core::api::LastSweep;
-use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::TripId;
 
 use super::{lock, Coordinator};
@@ -117,13 +116,15 @@ impl Coordinator {
 
     fn shortfall_of(&self, hostname: &str) -> u64 {
         let limits = &self.config().limits;
-        let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
         lock(&self.seen_buses)
             .iter()
             .find(|w| w.hostname == hostname)
             .and_then(|w| w.disk)
             .map_or(0, |disk| {
-                disk.shortfall(limits.disk_floor_percent, floor_bytes)
+                disk.shortfall(
+                    limits.disk_floor_percent,
+                    limits.floor_bytes(disk.total.unwrap_or(0)),
+                )
             })
     }
 
