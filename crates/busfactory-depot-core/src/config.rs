@@ -1254,6 +1254,14 @@ impl DepotConfig {
         &self,
         spec: PassengerSpec,
     ) -> Result<(PassengerRequest, Option<String>), DepotError> {
+        self.resolve(spec, false)
+    }
+
+    fn resolve(
+        &self,
+        spec: PassengerSpec,
+        any: bool,
+    ) -> Result<(PassengerRequest, Option<String>), DepotError> {
         let profile = spec
             .profile
             .as_deref()
@@ -1282,33 +1290,29 @@ impl DepotConfig {
             .unwrap_or_else(|| DEFAULT_IMAGE.into());
         let flagged = spec.platform.is_some();
         let from_profile = profile.as_ref().and_then(|p| p.platform);
-        let platform = spec
-            .platform
-            .or(match from_profile {
-                Some(ProfilePlatform::Amd64) => Some(Platform { arch: Arch::Amd64 }),
-                Some(ProfilePlatform::Arm64) => Some(Platform { arch: Arch::Arm64 }),
-                _ => None,
-            })
-            .or_else(|| self.images.get(&image).map(|i| i.platform))
-            .unwrap_or_default();
-        let named = flagged
-            || matches!(
-                from_profile,
-                Some(ProfilePlatform::Amd64 | ProfilePlatform::Arm64)
-            );
-        let partner = format!("{image}-{}", platform.arch.as_str());
-        let image = match self.images.get(&image) {
-            Some(own)
-                if named
-                    && own.platform != platform
-                    && self
-                        .images
-                        .get(&partner)
-                        .is_some_and(|p| p.platform == platform) =>
-            {
-                partner
-            }
-            _ => image,
+        let own_platform = self.images.get(&image).map(|i| i.platform);
+        let platform = if any {
+            own_platform.unwrap_or_default()
+        } else {
+            spec.platform
+                .or(match from_profile {
+                    Some(ProfilePlatform::Amd64) => Some(Platform { arch: Arch::Amd64 }),
+                    Some(ProfilePlatform::Arm64) => Some(Platform { arch: Arch::Arm64 }),
+                    _ => None,
+                })
+                .or(own_platform)
+                .unwrap_or_default()
+        };
+        let named = !any
+            && (flagged
+                || matches!(
+                    from_profile,
+                    Some(ProfilePlatform::Amd64 | ProfilePlatform::Arm64)
+                ));
+        let image = if named {
+            self.alias_for(&image, platform.arch).unwrap_or(image)
+        } else {
+            image
         };
         let request = PassengerRequest {
             argv: spec.argv,
@@ -1372,12 +1376,10 @@ impl DepotConfig {
                 .transpose()?,
         };
         request.check()?;
-        let pinned = flagged
-            || matches!(
-                from_profile,
-                Some(ProfilePlatform::Amd64 | ProfilePlatform::Arm64)
-            )
-            || request.gpus > 0;
+        if any {
+            return Ok((self.with_alternatives(request)?, None));
+        }
+        let pinned = named || request.gpus > 0;
         if pinned {
             return Ok((request, None));
         }
@@ -1406,8 +1408,13 @@ impl DepotConfig {
     }
 
     pub fn any_arch(&self, spec: PassengerSpec) -> Result<PassengerRequest, DepotError> {
-        let request = self.request(spec)?;
-        self.with_alternatives(request)
+        self.resolve(spec, true).map(|(request, _)| request)
+    }
+
+    fn alias_for(&self, family: &str, arch: Arch) -> Option<String> {
+        [format!("{family}-{}", arch.as_str()), family.to_string()]
+            .into_iter()
+            .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch))
     }
 
     fn with_alternatives(
@@ -1417,11 +1424,10 @@ impl DepotConfig {
         let family = request.image.clone();
         let mut found: Vec<Alternative> = Vec::new();
         for arch in [Arch::Amd64, Arch::Arm64] {
-            let suffixed = format!("{family}-{}", arch.as_str());
-            let alias = [suffixed, family.clone()]
-                .into_iter()
-                .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
-            if let Some(image) = alias.filter(|a| !found.iter().any(|f| f.image == *a)) {
+            if let Some(image) = self
+                .alias_for(&family, arch)
+                .filter(|a| !found.iter().any(|f| f.image == *a))
+            {
                 found.push(Alternative {
                     image,
                     platform: Platform { arch },

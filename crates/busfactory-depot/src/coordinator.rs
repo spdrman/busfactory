@@ -4582,6 +4582,14 @@ impl Coordinator {
                 )?);
             }
             holders.retain(|holder| avoid.as_deref() != Some(holder.as_str()));
+            holders.retain(|holder| {
+                slots.iter().find(|n| n.id == *holder).is_none_or(|n| {
+                    arches.contains(&n.platform.arch)
+                        && carries(n)
+                        && gpus <= n.gpus
+                        && want.fits(&n.total)
+                })
+            });
             let preferred = tally
                 .preferred(&self.config().fleet.arch_share)
                 .filter(|_| !passenger.request.alternatives.is_empty());
