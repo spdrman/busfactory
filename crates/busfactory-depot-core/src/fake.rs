@@ -269,13 +269,17 @@ impl FakeBackend {
     }
 
     pub fn set_label_present(&self, id: &str, present: bool) {
-        for bus in self.lock().buses.iter_mut().filter(|w| w.id == id) {
-            bus.eligible = present;
-            bus.ineligible_reasons = if present {
-                Vec::new()
-            } else {
-                vec!["no bus label depot.enabled=true".to_owned()]
-            };
+        Self::label(&mut self.lock(), |bus| bus.id == id, present);
+    }
+
+    fn label(state: &mut State, wanted: impl Fn(&BusInfo) -> bool, present: bool) {
+        const NO_LABEL: &str = "no bus label depot.enabled=true";
+        for bus in state.buses.iter_mut().filter(|bus| wanted(bus)) {
+            bus.ineligible_reasons.retain(|reason| reason != NO_LABEL);
+            if !present {
+                bus.ineligible_reasons.push(NO_LABEL.to_owned());
+            }
+            bus.eligible = bus.ineligible_reasons.is_empty();
         }
     }
 
@@ -465,12 +469,16 @@ impl FakeBackend {
 #[async_trait]
 impl Backend for FakeBackend {
     async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.exact_bus(hostname)
+        self.exact_bus(hostname)?;
+        Self::label(&mut self.lock(), |bus| bus.hostname == hostname, true);
+        Ok(())
     }
 
     async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
         self.exact_bus(hostname)?;
-        self.lock().labels_dropped.push(hostname.to_owned());
+        let mut state = self.lock();
+        state.labels_dropped.push(hostname.to_owned());
+        Self::label(&mut state, |bus| bus.hostname == hostname, false);
         Ok(())
     }
 

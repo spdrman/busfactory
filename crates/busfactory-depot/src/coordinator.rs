@@ -57,6 +57,7 @@ mod arch_share;
 mod budget;
 mod cache;
 mod cleaning;
+mod drain;
 mod fleet;
 mod fleet_watch;
 mod gc;
@@ -764,6 +765,19 @@ impl Coordinator {
             )?;
             role_lease::bus_changed_by_hand(&tx, name)?;
             tx.commit().map_err(internal)?;
+        }
+        let riding = match change.standing {
+            roster::Standing::Maintenance if !change.now => self.riding_on(name).await,
+            _ => 0,
+        };
+        if riding > 0 {
+            self.audit(
+                &who.name,
+                "bus_drain",
+                name,
+                serde_json::json!({ "riding": riding, "why": change.why }),
+            );
+            return Ok(riding);
         }
         let applied = match change.standing {
             roster::Standing::In => self.backend.restore_node_label(name).await,
@@ -2212,7 +2226,7 @@ impl Coordinator {
     }
 
     async fn fleet_buses(&self) -> Result<Vec<BusInfo>, BackendError> {
-        Ok(self.with_disk(self.with_loads(self.backend.buses().await?)))
+        Ok(self.with_maintenance(self.with_disk(self.with_loads(self.backend.buses().await?))))
     }
 
     fn with_disk(&self, mut buses: Vec<BusInfo>) -> Vec<BusInfo> {
@@ -2736,7 +2750,7 @@ impl Coordinator {
             .filter(|s| s.is_outstanding())
             .collect();
         let records = store::in_states(&*self.readers.get()?, &outstanding)?;
-        let buses = self.with_disk(self.with_loads(fleet_observation.buses));
+        let buses = self.with_maintenance(self.with_disk(self.with_loads(fleet_observation.buses)));
         *lock(&self.seen_buses) = buses.clone();
         let services: HashMap<String, ServiceObservation> = fleet_observation
             .services
@@ -2836,6 +2850,7 @@ impl Coordinator {
             }
             Phase::Watch => {
                 self.watch_fleet(buses).await;
+                self.finish_drains(buses).await;
                 self.watch_output().await;
                 Ok(())
             }

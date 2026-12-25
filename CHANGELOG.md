@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Changed (depot)
+
+* `busfactory depot yard maintain <bus>` drains the bus now (#765). It takes no new passengers at once, the passengers already riding there finish with the label still on, and the label comes off when the last one has settled (`bus_drained` in the audit). Before, the label came off at the same moment, Swarm shut the running tasks down and they ended `infrastructure_failed`. `--now` keeps that old behaviour and the help says the default is the drain. A bus with nobody riding goes to maintenance at once, as before. What an operator will notice: a bus put in maintenance keeps its label (and so shows `draining for maintenance` in `buses`) until its passengers are done, so don't count on it being free for a disk swap right after the command. An older CLI that talks to the new coordinator drains too, because `now` is an optional field that defaults to false. A new CLI that talks to a 0.4.1 coordinator still takes the label off at once, because the old one ignores the field.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

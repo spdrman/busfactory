@@ -154,7 +154,7 @@ fn change_bus(
             why: why.to_owned(),
             now,
         };
-        runtime.block_on(async {
+        let riding = runtime.block_on(async {
             HttpClient::connect_following(&config)
                 .await?
                 .set_bus(name, &change)
@@ -164,11 +164,15 @@ fn change_bus(
             (Some(file), Standing::Out) => crate::buses::remove_from_config(file, name),
             _ => Ok(false),
         }
+        .map(|listed| (listed, riding))
     });
     match done {
-        Ok(listed) => {
+        Ok((listed, riding)) => {
             let said = match standing {
                 Standing::In => format!("{name} is in the fleet: its label is on and the roster says in"),
+                Standing::Maintenance if riding > 0 => format!(
+                    "{name} is draining: it takes no new passengers, {riding} still riding; its label comes off when the last one is done, busfactory depot yard maintain {name} --now stops them at once"
+                ),
                 Standing::Maintenance => format!(
                     "{name} is in maintenance: its label is off and the roster keeps it; busfactory depot bus check-in {name} brings it back"
                 ),
@@ -179,7 +183,7 @@ fn change_bus(
             };
             if json {
                 say_json(
-                    &serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed }),
+                    &serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed, "riding": riding }),
                 );
             } else {
                 say(&said);

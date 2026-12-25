@@ -44,9 +44,11 @@ fn standing_of(fleet: &Fleet, bus: &str) -> Standing {
 }
 
 async fn one_riding() -> (Fleet, TicketId) {
-    let fleet = fleet(&[("w1", size(4, 8)), ("w2", size(1, 8))]);
-    let riding = fleet.submit("riding", 2);
+    let fleet = fleet(&[("w1", size(4, 8)), ("w2", size(2, 8))]);
+    let riding = fleet.submit("riding", 3);
+    let filler = fleet.submit("filler", 2);
     fleet.tick().await;
+    assert_eq!(bus_of(&fleet, filler).as_deref(), Some("w2"));
     assert_eq!(fleet.state(riding), PassengerState::Running);
     assert_eq!(bus_of(&fleet, riding).as_deref(), Some("w1"));
     (fleet, riding)
@@ -76,7 +78,7 @@ async fn a_draining_bus_takes_no_new_passenger_765() {
         .set_bus(&operator(), "w1", &maintain(false))
         .await
         .unwrap();
-    let next = fleet.submit("next", 2);
+    let next = fleet.submit("next", 1);
     fleet.tick().await;
     assert_eq!(fleet.state(next), PassengerState::Queued);
     assert_eq!(bus_of(&fleet, next), None);
@@ -130,7 +132,7 @@ async fn now_drops_the_label_at_once_with_the_passenger_riding_765() {
 
 #[tokio::test]
 async fn an_idle_bus_goes_to_maintenance_at_once_765() {
-    let (fleet, _riding) = one_riding().await;
+    let fleet = fleet(&[("w1", size(4, 8)), ("w2", size(2, 8))]);
     let still_riding = fleet
         .coordinator
         .set_bus(&operator(), "w2", &maintain(false))

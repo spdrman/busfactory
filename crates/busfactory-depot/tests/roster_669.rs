@@ -44,7 +44,10 @@ fn bus_check_in_and_yard_maintain_are_depot_actions_with_a_name_and_a_reason() {
         .unwrap();
     match cli.action {
         Some(Action::Yard(YardAction::Maintain { name, why, now })) => {
-            assert_eq!((name.as_str(), why.as_str(), now), ("MARS", "disk swap", false))
+            assert_eq!(
+                (name.as_str(), why.as_str(), now),
+                ("MARS", "disk swap", false)
+            )
         }
         other => panic!("{other:?}"),
     }
