@@ -90,6 +90,17 @@ impl Rig {
         self.coordinator.reload("op").unwrap();
     }
 
+    fn add_budget_beside_a_role_only_table(&self, disk: &str) {
+        let state = self.coordinator.config().server.state_dir.clone();
+        let table = format!("labels = [\"roomy\"]\ndisk = \"{disk}\"");
+        let text = format!(
+            "{}\n[buses.{DISPLAY_NAME}]\nrole = \"bus\"\n",
+            config_text(&state, &table)
+        );
+        std::fs::write(self.dir.path().join("config.toml"), text).unwrap();
+        self.coordinator.reload("op").unwrap();
+    }
+
     fn submit(&self, key: &str, disk_gib: u64) -> TicketId {
         let request: PassengerRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "test"],
@@ -192,6 +203,27 @@ async fn a_role_given_under_the_display_name_does_not_hide_the_budget_of_the_hos
     rig.add_budget("4GiB");
     rig.tick().await;
     assert_eq!(rig.budget().await, Some(4 * GIB));
+    let passenger = rig.submit("twelve", 12);
+    rig.tick().await;
+    assert_eq!(rig.backend.creates(), 0);
+    assert_eq!(rig.state(passenger), PassengerState::Unschedulable);
+}
+
+#[tokio::test]
+async fn a_leftover_role_only_table_under_the_display_name_does_not_hide_the_budget_770() {
+    let rig = rig();
+    rig.tick().await;
+    rig.add_budget_beside_a_role_only_table("4GiB");
+    rig.tick().await;
+    assert_eq!(rig.budget().await, Some(4 * GIB));
+}
+
+#[tokio::test]
+async fn a_leftover_role_only_table_does_not_let_a_passenger_over_the_budget_in_770() {
+    let rig = rig();
+    rig.tick().await;
+    rig.add_budget_beside_a_role_only_table("4GiB");
+    rig.tick().await;
     let passenger = rig.submit("twelve", 12);
     rig.tick().await;
     assert_eq!(rig.backend.creates(), 0);

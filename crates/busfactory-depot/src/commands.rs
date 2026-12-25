@@ -1840,7 +1840,17 @@ async fn follow(
                         let name = now.passenger.state.as_str();
                         match (&now.passenger.trip.bus_id, &now.passenger.reason) {
                             (Some(bus), _) if now.passenger.state == PassengerState::Running => {
-                                eprintln!("depot: {name} on {}", plain(bus));
+                                let named = client.buses().await.ok().and_then(|reply| {
+                                    reply
+                                        .buses
+                                        .iter()
+                                        .find(|listed| listed.id == *bus)
+                                        .map(|listed| listed.display_name().to_owned())
+                                });
+                                eprintln!(
+                                    "depot: {name} on {}",
+                                    plain(named.as_deref().unwrap_or(bus))
+                                );
                             }
                             (_, Some(reason)) => eprintln!("depot: {name}: {}", plain(reason)),
                             _ => eprintln!("depot: {name}"),

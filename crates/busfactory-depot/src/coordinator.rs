@@ -5154,6 +5154,8 @@ fn steady_reason(reason: &str) -> String {
         .strip_prefix("number ")
         .and_then(|r| r.split_once(" in the queue, "))
         .map_or(reason, |(_, rest)| rest);
+    let rest = without_between(rest, "free-space floor: ", " (floor ");
+    let rest = without_between(&rest, ", ", " of it held by saved build caches");
     [
         "io pressure ",
         "memory pressure ",
@@ -5164,7 +5166,7 @@ fn steady_reason(reason: &str) -> String {
         "%, load ",
     ]
     .into_iter()
-    .fold(rest.to_string(), |text, marker| {
+    .fold(rest, |text, marker| {
         let mut steady = String::new();
         let mut tail = text.as_str();
         while let Some(at) = tail.find(marker) {
@@ -5175,6 +5177,16 @@ fn steady_reason(reason: &str) -> String {
         steady.push_str(tail);
         steady
     })
+}
+
+fn without_between(text: &str, from: &str, to: &str) -> String {
+    let Some(end) = text.find(to) else {
+        return text.to_owned();
+    };
+    match text[..end].rfind(from) {
+        Some(start) => format!("{}{}", &text[..start + from.len()], &text[end..]),
+        None => text.to_owned(),
+    }
 }
 
 fn with_position(reason: &str, position: u32) -> String {
@@ -5470,6 +5482,30 @@ mod tests {
     use busfactory_depot_core::fake::FakeBackend;
 
     use super::*;
+
+    #[test]
+    fn a_floor_reason_does_not_change_while_only_the_free_bytes_move_793() {
+        let held = |free_mib: u64, cache_mib: u64| {
+            let disk = busfactory_depot_core::bus::DiskInfo {
+                free: Some(free_mib << 20),
+                total: Some(20_000 << 20),
+                ..Default::default()
+            };
+            let why = disk.below_floor(10, 5_000 << 20).unwrap();
+            format!(
+                "number 2 in the queue, waits for disk on n1 ({why}, {} of it held by saved build caches)",
+                format_bytes(cache_mib << 20)
+            )
+        };
+        assert_eq!(
+            steady_reason(&held(4_813, 1_001)),
+            steady_reason(&held(4_790, 1_007))
+        );
+        assert_ne!(
+            steady_reason(&held(4_813, 1_001)),
+            steady_reason("waits for disk on n2 (disk not reported)")
+        );
+    }
 
     #[test]
     fn reads_do_not_wait_behind_a_write_in_progress() {
