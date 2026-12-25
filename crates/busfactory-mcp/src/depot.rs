@@ -19,7 +19,10 @@ use std::sync::Arc;
 
 use busfactory_depot_core::api::{ListQuery, MAX_WAIT_MS};
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::config::{parse_duration_seconds, DepotConfig, PassengerSpec};
+use busfactory_depot_core::config::{
+    parse_duration_seconds, DepotConfig, PassengerSpec, ProfilePlatform,
+};
+use busfactory_depot_core::fallback::submit_portable;
 use busfactory_depot_core::{Arch, DepotError, ErrorCode, ParcelPattern, Platform, TicketId};
 use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
 use rmcp::ErrorData;
@@ -75,7 +78,7 @@ fn input_schema(tool: &str) -> Value {
                 "workspace": { "type": "string", "description": "Directory to pack, inside the workspace roots." },
                 "argv": { "type": "array", "items": string, "minItems": 1, "description": "Run directly, without a shell." },
                 "profile": string, "cpu": string, "memory": string, "disk": string, "cwd": string, "image": string,
-                "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "Defaults to the profile's platform, then to what the image alias is built for." },
+                "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "Pins the job to one CPU type. Left out, the job runs on whichever bus is free, amd64 or arm64, unless the profile names a platform, it asks for gpus, or its image has no partner for the other CPU type; a build whose output is arch-specific has to pass this." },
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
@@ -425,21 +428,37 @@ async fn answer(
             }
             let workspace = text(name, m, "workspace")?;
             let profile = owned("profile")?;
+            let platform = string(name, m, "platform")?
+                .map(|arch| arch.parse().map(|arch| Platform { arch }))
+                .transpose()
+                .map_err(|e: String| DepotError::new(ErrorCode::InvalidArgument, e))?;
+            let gpus = match m.get("gpus") {
+                None => 0,
+                Some(v) => v
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| bad(format!("{name}: gpus must be a whole number")))?,
+            };
+            let asked_any = profile
+                .as_deref()
+                .and_then(|name| depot.config.profile(name).ok())
+                .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
             let known = depot
                 .config
-                .with_fleet_images(profile.as_deref(), false, &*depot.client)
+                .with_fleet_images(
+                    profile.as_deref(),
+                    platform.is_some() || gpus > 0,
+                    &*depot.client,
+                )
                 .await;
-            let mut request = known.request(PassengerSpec {
+            let (mut request, note) = known.request_noted(PassengerSpec {
                 argv: strings(name, m, "argv")?,
                 profile,
                 cpu: owned("cpu")?,
                 memory: owned("memory")?,
                 disk: owned("disk")?,
                 image: owned("image")?,
-                platform: string(name, m, "platform")?
-                    .map(|arch| arch.parse().map(|arch| Platform { arch }))
-                    .transpose()
-                    .map_err(|e: String| DepotError::new(ErrorCode::InvalidArgument, e))?,
+                platform,
                 cwd: owned("cwd")?,
                 execution_timeout_seconds: seconds("timeout")?,
                 queue_timeout_seconds: seconds("queue_timeout")?,
@@ -448,13 +467,7 @@ async fn answer(
                     .transpose()?
                     .unwrap_or_default(),
                 requires: strings(name, m, "requires")?,
-                gpus: match m.get("gpus") {
-                    None => 0,
-                    Some(v) => v
-                        .as_u64()
-                        .and_then(|n| u32::try_from(n).ok())
-                        .ok_or_else(|| bad(format!("{name}: gpus must be a whole number")))?,
-                },
+                gpus,
                 retry_on_timeout: match string(name, m, "retry_on")? {
                     None => false,
                     Some("timed_out") => true,
@@ -495,8 +508,12 @@ async fn answer(
             })?;
             let root = inside_roots(depot, project, Path::new(workspace))?;
             request.luggage = Some((depot.stage)(root).await?);
-            let mut made = json!(depot.client.submit(&request).await?);
+            let (reply, fell_back) = submit_portable(&*depot.client, &request, !asked_any).await?;
+            let mut made = json!(reply);
             made["idempotency_key"] = json!(request.idempotency_key);
+            if let Some(note) = note.or(fell_back) {
+                made["note"] = json!(note);
+            }
             made
         }
         "depot_status" => {

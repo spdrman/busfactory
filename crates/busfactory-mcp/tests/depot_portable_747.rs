@@ -125,14 +125,14 @@ fn a_profile_that_says_any_gives_a_portable_passenger_through_the_mcp_server_747
 }
 
 #[test]
-fn an_explicit_platform_or_a_plain_profile_stays_pinned_through_the_mcp_server_747() {
+fn an_explicit_platform_pins_and_a_plain_profile_is_portable_through_the_mcp_server_747() {
     let rig = rig();
     let flagged = rig.submitted(json!({"workspace": ".", "argv": ["true"], "profile": "portable", "platform": "amd64", "idempotency_key": "b"}));
     assert!(flagged.is_empty());
     let plain = rig.submitted(
         json!({"workspace": ".", "argv": ["true"], "profile": "plain", "idempotency_key": "c"}),
     );
-    assert!(plain.is_empty());
+    assert_eq!(plain.len(), 2);
 }
 
 #[test]

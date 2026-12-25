@@ -1247,6 +1247,13 @@ impl DepotConfig {
 
     /// What a client sends: the profile with the flags laid over it, then checked.
     pub fn request(&self, spec: PassengerSpec) -> Result<PassengerRequest, DepotError> {
+        self.request_noted(spec).map(|(request, _)| request)
+    }
+
+    pub fn request_noted(
+        &self,
+        spec: PassengerSpec,
+    ) -> Result<(PassengerRequest, Option<String>), DepotError> {
         let profile = spec
             .profile
             .as_deref()
@@ -1346,24 +1353,46 @@ impl DepotConfig {
                 .transpose()?,
         };
         request.check()?;
-        let portable = from_profile == Some(ProfilePlatform::Any) && !flagged && request.gpus == 0;
-        if portable {
-            return self.with_alternatives(request);
+        let pinned = flagged
+            || matches!(
+                from_profile,
+                Some(ProfilePlatform::Amd64 | ProfilePlatform::Arm64)
+            )
+            || request.gpus > 0;
+        if pinned {
+            return Ok((request, None));
         }
-        Ok(request)
+        let request = self.with_alternatives(request)?;
+        let named_by_arch = request
+            .image
+            .ends_with(&format!("-{}", request.platform.arch.as_str()));
+        let note = (request.alternatives.is_empty() && !named_by_arch).then(|| {
+            format!(
+                "image {} has no partner for the other CPU type, so this runs on {} buses only; add an approved alias for the other arch to let it run on either",
+                request.image,
+                request.platform.arch.as_str()
+            )
+        });
+        Ok((request, note))
     }
 
     pub async fn with_fleet_images(
         &self,
         profile: Option<&str>,
-        any: bool,
+        pinned: bool,
         client: &dyn DepotClient,
     ) -> Self {
         let mut config = self.clone();
-        let portable = any
-            || profile
+        let portable = !pinned
+            && !profile
                 .and_then(|name| self.profile(name).ok())
-                .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
+                .is_some_and(|p| {
+                    p.gpus > 0
+                        || matches!(
+                            p.platform,
+                            Some(ProfilePlatform::Amd64 | ProfilePlatform::Arm64)
+                        )
+                });
         if portable {
             if let Ok(fleet) = client.images().await {
                 config.images = fleet.images;

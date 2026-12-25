@@ -105,12 +105,7 @@ async fn an_older_coordinator_does_not_change_a_pinned_submit_805() {
     let config = config();
     let client = FakeClient::new(config.clone());
     client.older_coordinator();
-    let request = config
-        .request(PassengerSpec {
-            gpus: 1,
-            ..spec()
-        })
-        .unwrap();
+    let request = config.request(PassengerSpec { gpus: 1, ..spec() }).unwrap();
     let (_, note) = submit_portable(&client, &request, true).await.unwrap();
     assert_eq!(note, None);
 }

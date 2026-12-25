@@ -121,9 +121,9 @@ fn a_profile_that_says_any_makes_a_passenger_that_carries_both_images_747() {
 }
 
 #[test]
-fn a_profile_without_the_setting_makes_the_passenger_it_always_made_747() {
+fn a_profile_without_the_setting_is_portable_when_its_image_has_a_pair_805() {
     let request = config().request(spec("plain")).unwrap();
-    assert!(request.alternatives.is_empty());
+    assert_eq!(request.alternatives.len(), 2);
     assert_eq!(request.platform.arch, Arch::Amd64);
     let starter = DepotConfig::default().request(PassengerSpec {
         image: Some("rust".into()),
@@ -344,7 +344,7 @@ async fn a_pinned_passenger_waits_for_its_own_arch_when_it_is_full_747() {
     let filler = fleet.submit("pin-amd", "filler", "2");
     fleet.tick().await;
     assert_eq!(fleet.bus_of(filler).as_deref(), Some("amd"));
-    for profile in ["pin-amd", "plain"] {
+    for profile in ["pin-amd"] {
         let pinned = fleet.submit(profile, &format!("pinned-{profile}"), "1");
         fleet.tick().await;
         assert_eq!(fleet.state(pinned), PassengerState::Queued, "{profile}");
@@ -382,7 +382,7 @@ async fn a_portable_passenger_runs_on_the_other_arch_when_its_own_is_gone_747() 
 #[tokio::test]
 async fn a_pinned_passenger_never_runs_on_the_other_arch_when_its_own_is_gone_747() {
     let fleet = fleet(None, big());
-    for profile in ["pin-amd", "plain"] {
+    for profile in ["pin-amd"] {
         let pinned = fleet.submit(profile, &format!("pinned-{profile}"), "1");
         fleet.tick().await;
         assert_ne!(fleet.state(pinned), PassengerState::Running, "{profile}");
@@ -452,7 +452,7 @@ async fn a_client_that_lists_a_pair_the_fleet_dropped_still_gets_its_passenger_i
 #[tokio::test]
 async fn a_client_without_an_image_list_keeps_its_pinned_passengers_as_they_were_747() {
     for flags in [
-        &["--profile", "plain"][..],
+        &["--profile", "pin-amd"][..],
         &["--profile", "portable", "--platform", "amd64"],
         &["--profile", "portable-gpu"],
         &["--profile", "portable-lonely"],

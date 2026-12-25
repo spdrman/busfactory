@@ -14,6 +14,7 @@ pub mod config;
 pub mod defaults;
 pub mod drive_life;
 pub mod error;
+pub mod fallback;
 pub mod fake;
 pub mod fake_client;
 pub mod fleet_watch;

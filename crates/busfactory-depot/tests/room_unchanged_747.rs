@@ -126,6 +126,13 @@ fn passenger_spec(key: &str, cpus: u64, image: &str, cache: Option<&str>) -> Pas
         cpu: Some(cpus.to_string()),
         memory: Some(format!("{cpus}GiB")),
         image: Some(image.into()),
+        platform: Some(Platform {
+            arch: if image == "rust-arm64" {
+                Arch::Arm64
+            } else {
+                Arch::Amd64
+            },
+        }),
         idempotency_key: Some(key.into()),
         cache_key: cache.map(Into::into),
         ..PassengerSpec::default()

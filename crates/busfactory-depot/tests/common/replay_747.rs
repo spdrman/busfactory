@@ -235,6 +235,9 @@ pub async fn replay(shape: Shape, passengers: Passengers) -> Waits {
                     }
                     .into(),
                 ),
+                platform: (passengers == Passengers::Pinned).then_some(Platform {
+                    arch: row.arch,
+                }),
                 idempotency_key: Some(format!("row-{next}")),
                 class: Some(format!("c{}", row.class)),
                 cache_key: row.cache.as_ref().map(|c| format!("k{c}")),

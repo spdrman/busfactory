@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use busfactory_depot::cli::{Action, DepotCli, PassengerArgs, PlatformChoice};
+use busfactory_depot::cli::{Action, DepotCli, PassengerArgs};
 use busfactory_depot::commands::run_with;
 use busfactory_depot_core::api::ListQuery;
 use busfactory_depot_core::client::DepotClient;
@@ -120,7 +120,11 @@ fn a_named_paired_image_and_a_plain_profile_are_portable_too_805() {
 #[test]
 fn an_explicit_arch_by_flag_pins_805() {
     for arch in [Arch::Amd64, Arch::Arm64] {
-        let image = if arch == Arch::Amd64 { "rust" } else { "rust-arm64" };
+        let image = if arch == Arch::Amd64 {
+            "rust"
+        } else {
+            "rust-arm64"
+        };
         let request = config()
             .request(PassengerSpec {
                 platform: Some(Platform { arch }),
@@ -150,10 +154,7 @@ fn an_arch_in_the_profile_pins_805() {
 #[test]
 fn gpus_by_flag_or_by_profile_pin_805() {
     let by_flag = config()
-        .request(PassengerSpec {
-            gpus: 1,
-            ..spec()
-        })
+        .request(PassengerSpec { gpus: 1, ..spec() })
         .unwrap();
     assert!(by_flag.alternatives.is_empty());
     assert_eq!(by_flag.platform.arch, Arch::Amd64);
@@ -223,7 +224,10 @@ fn required_labels_cache_key_parcels_disk_and_class_survive_the_default_805() {
     assert_eq!(request.class.as_deref(), Some("lint"));
     assert_eq!(request.parcels.len(), 1);
     assert_eq!(request.arms().len(), 2);
-    assert!(request.arms().iter().all(|arm| arm.cache_key == request.cache_key));
+    assert!(request
+        .arms()
+        .iter()
+        .all(|arm| arm.cache_key == request.cache_key));
 }
 
 struct Rig {
@@ -253,7 +257,15 @@ fn rig() -> Rig {
 }
 
 fn args(rig: &Rig, flags: &[&str]) -> PassengerArgs {
-    let mut line = vec!["depot", "submit", "--cpu", "1", "--memory", "1GiB", "--workspace"];
+    let mut line = vec![
+        "depot",
+        "submit",
+        "--cpu",
+        "1",
+        "--memory",
+        "1GiB",
+        "--workspace",
+    ];
     line.push(rig.source.path().to_str().unwrap());
     line.extend(flags);
     line.extend(["--", "cargo", "test"]);

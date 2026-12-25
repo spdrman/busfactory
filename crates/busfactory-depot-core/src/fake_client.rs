@@ -43,6 +43,7 @@ struct State {
     dropped: Vec<crate::api::CacheDrop>,
     down: bool,
     refused: BTreeMap<&'static str, ErrorCode>,
+    older: bool,
 }
 
 struct Passenger {
@@ -117,6 +118,10 @@ impl FakeClient {
             Some(code) => Err(DepotError::new(*code, format!("{call} did not answer"))),
             None => Ok(state),
         }
+    }
+
+    pub fn older_coordinator(&self) {
+        self.lock().older = true;
     }
 
     pub fn refuse(&self, call: &'static str, code: ErrorCode) {
@@ -263,6 +268,15 @@ impl DepotClient for FakeClient {
         self.config.admit(request)?;
         let now = self.clock.now_ms();
         let mut state = self.up()?;
+        if state.older && !request.alternatives.is_empty() {
+            return Err(DepotError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "this fleet's coordinator is {} and cannot place --platform any as one passenger",
+                    crate::fallback::OLDER_THAN_CLIENT
+                ),
+            ));
+        }
         if let Some(id) = state.keys.get(&request.idempotency_key).copied() {
             let s = &state.passengers[&id].status;
             if s.request != *request {

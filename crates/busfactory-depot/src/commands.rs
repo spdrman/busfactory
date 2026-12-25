@@ -11,7 +11,9 @@ use busfactory_depot_core::bus::{BusLoad, DiskInfo, LoadReport};
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{
     discover, parse_duration_seconds, unknown_image_alias, DepotConfig, PassengerSpec,
+    ProfilePlatform,
 };
+use busfactory_depot_core::fallback::submit_portable;
 use busfactory_depot_core::io_attribution::IoTop;
 use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
@@ -1649,6 +1651,7 @@ async fn send(
         .map(str::to_string);
     let pattern = |required| move |glob| ParcelPattern { glob, required };
     let any = passenger.platform == Some(PlatformChoice::Any);
+    let gpus = passenger.gpus;
     let platform = match passenger.platform {
         Some(PlatformChoice::Amd64) => Some(Platform { arch: Arch::Amd64 }),
         Some(PlatformChoice::Arm64) => Some(Platform { arch: Arch::Arm64 }),
@@ -1718,14 +1721,27 @@ async fn send(
         driver: passenger.driver,
         ..PassengerSpec::default()
     };
+    let asked_any = any
+        || spec
+            .profile
+            .as_deref()
+            .and_then(|name| config.profile(name).ok())
+            .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
     let known = config
-        .with_fleet_images(spec.profile.as_deref(), any, client)
+        .with_fleet_images(
+            spec.profile.as_deref(),
+            platform.is_some() || (!any && gpus > 0),
+            client,
+        )
         .await;
-    let mut request = if any {
-        known.any_arch(spec)?
+    let (mut request, note) = if any {
+        (known.any_arch(spec)?, None)
     } else {
-        known.request(spec)?
+        known.request_noted(spec)?
     };
+    if let Some(note) = note {
+        eprintln!("depot: {note}");
+    }
     if let Ok(fleet) = client.images().await {
         let wanted =
             std::iter::once(&request.image).chain(request.alternatives.iter().map(|a| &a.image));
@@ -1754,7 +1770,7 @@ async fn send(
         let digest = stage_workspace(client, config, tree).await?;
         request.extra_luggage.insert(name, digest);
     }
-    let reply = client.submit(&request).await.inspect_err(|e| {
+    let (reply, fell_back) = submit_portable(client, &request, !asked_any).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
             eprintln!(
                 "depot: the passenger may have been accepted; to try again without making a second one, add --idempotency-key {}",
@@ -1762,6 +1778,9 @@ async fn send(
             );
         }
     })?;
+    if let Some(said) = fell_back {
+        eprintln!("depot: {said}");
+    }
     Ok((reply, shown))
 }
 
@@ -1861,8 +1880,9 @@ async fn follow(
                                         .map(|listed| listed.display_name().to_owned())
                                 });
                                 eprintln!(
-                                    "depot: {name} on {}",
-                                    plain(named.as_deref().unwrap_or(bus))
+                                    "depot: {name} on {} ({})",
+                                    plain(named.as_deref().unwrap_or(bus)),
+                                    now.passenger.request.platform.arch.as_str()
                                 );
                             }
                             (_, Some(reason)) => eprintln!("depot: {name}: {}", plain(reason)),

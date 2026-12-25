@@ -254,7 +254,13 @@ fn an_any_request_is_one_request_with_both_images_and_a_plain_one_has_none_742()
         .map(|a| a["image"].as_str().unwrap())
         .collect();
     assert_eq!(images, ["rust", "rust-arm64"]);
-    let plain = fleet.config.request(spec("b", 1)).unwrap();
+    let plain = fleet
+        .config
+        .request(PassengerSpec {
+            platform: Some(Platform { arch: Arch::Amd64 }),
+            ..spec("b", 1)
+        })
+        .unwrap();
     assert!(serde_json::to_value(plain)
         .unwrap()
         .get("alternatives")
@@ -513,7 +519,10 @@ async fn pinned_passengers_that_only_mention_alternatives_do_not_count_for_the_s
     for n in 0..2 {
         let mut pinned = fleet
             .config
-            .request(spec(&format!("pinned-{n}"), 1))
+            .request(PassengerSpec {
+                platform: Some(Platform { arch: Arch::Amd64 }),
+                ..spec(&format!("pinned-{n}"), 1)
+            })
             .unwrap();
         pinned.argv = vec!["grep".into(), "alternatives".into()];
         fleet.submit(&pinned);
