@@ -1576,7 +1576,7 @@ pub async fn stage_workspace(
                     eprintln!("depot: waiting to send the source: {}", plain(&e.message));
                 }
                 tokio::time::sleep(pause).await;
-                pause = (pause * 2).min(Duration::from_secs(4));
+                pause = (pause * 2).min(Duration::from_secs(1));
             }
             reply => break reply?,
         }

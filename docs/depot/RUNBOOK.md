@@ -38,7 +38,7 @@ What the fleet guarantees, and what happens when parts of it break, is in [OPERA
 | `limits.retention_days` | 7 |
 | `limits.parcel_upload_timeout_seconds` (one upload, start to end) | 900 |
 | `limits.report_settle_seconds` (how long a container may outlive its runner's report) | 120 |
-| `limits.max_concurrent_staging` (source uploads at once; clients wait up to a minute for a slot) | 4 |
+| `limits.max_concurrent_staging` (source uploads at once; clients wait up to a minute for a slot, and luggage it already has is not sent again) | 4 |
 
 There's no fleet-wide disk quota, so watch the state directory's disk. Retention removes old output, parcels and luggage, not passenger records.
 
