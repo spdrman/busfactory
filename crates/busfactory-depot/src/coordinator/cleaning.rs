@@ -11,7 +11,21 @@ use crate::store;
 
 const SWEEP_EVERY_MS: u64 = 300_000;
 const TRIM_EVERY_MS: u64 = 3_600_000;
-pub(super) const BUS_CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub(super) async fn within<T>(
+    step: &str,
+    limit: Duration,
+    running: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(limit, running)
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "{step} did not answer within {} ms",
+                limit.as_millis()
+            ))
+        })
+}
 
 fn due(last: &mut Option<u64>, now: u64, every: u64) -> bool {
     if last.is_some_and(|at| now.saturating_sub(at) < every) {
@@ -75,9 +89,10 @@ impl Coordinator {
     }
 
     async fn clean_bus(&self, service: &str, trip: TripId, hostname: &str, bus: &dyn BusDocker) {
-        let done = tokio::time::timeout(BUS_CALL_TIMEOUT, after_task(bus, service)).await;
+        let limit = Duration::from_millis(self.config().limits.docker_call_timeout_ms);
+        let done = within("clean up after the task", limit, after_task(bus, service)).await;
         let id = trip.to_string();
-        match done.unwrap_or_else(|_| Err("the bus did not answer in time".to_owned())) {
+        match done {
             Ok(freed) => {
                 lock(&self.uncleaned).remove(service);
                 let db = lock(&self.db);
@@ -139,14 +154,18 @@ impl Coordinator {
         self.retry_unfinished_cleanups(&janitor).await;
         let mut live = lock(&self.live_services).clone();
         live.extend(lock(&self.holding).keys().cloned());
-        for (hostname, bus) in &janitor.buses {
+        let limit = Duration::from_millis(self.config().limits.docker_call_timeout_ms);
+        let live = &live;
+        let policy = &janitor.policy;
+        futures_util::future::join_all(janitor.buses.iter().map(|(hostname, bus)| async move {
             if trim {
-                let trimmed = tokio::time::timeout(
-                    BUS_CALL_TIMEOUT,
-                    trim_images(bus.as_ref(), &janitor.policy),
+                let trimmed = within(
+                    "trim the image store",
+                    limit,
+                    trim_images(bus.as_ref(), policy),
                 )
                 .await;
-                match trimmed.unwrap_or_else(|_| Err("the bus did not answer in time".to_owned())) {
+                match trimmed {
                     Ok(report) if !report.removed.is_empty() => {
                         tracing::info!(bus = %hostname, freed = report.freed, removed = ?report.removed, "trimmed the image store");
                     }
@@ -156,9 +175,13 @@ impl Coordinator {
                     }
                 }
             }
-            let reaped =
-                tokio::time::timeout(BUS_CALL_TIMEOUT, reap_stopped(bus.as_ref(), &live)).await;
-            match reaped.unwrap_or_else(|_| Err("the bus did not answer in time".to_owned())) {
+            let reaped = within(
+                "look for exited containers",
+                limit,
+                reap_stopped(bus.as_ref(), live),
+            )
+            .await;
+            match reaped {
                 Ok(report) if !report.removed.is_empty() || !report.failed.is_empty() => {
                     tracing::info!(bus = %hostname, freed = report.freed, removed = ?report.removed, failed = ?report.failed, "removed exited containers of finished passengers");
                 }
@@ -169,14 +192,14 @@ impl Coordinator {
             }
             let shortfall = self.shortfall_of(hostname);
             if shortfall == 0 {
-                continue;
+                return;
             }
-            let swept = tokio::time::timeout(
-                BUS_CALL_TIMEOUT,
-                sweep(bus.as_ref(), &janitor.policy, shortfall, &live),
+            let swept = within(
+                "sweep the bus below the free-space floor",
+                limit,
+                sweep(bus.as_ref(), policy, shortfall, live),
             )
             .await;
-            let swept = swept.unwrap_or_else(|_| Err("the bus did not answer in time".to_owned()));
             if let Ok(report) = &swept {
                 lock(&self.last_sweeps).insert(
                     hostname.clone(),
@@ -200,6 +223,7 @@ impl Coordinator {
                     tracing::warn!(bus = %hostname, error = %why, "could not sweep a bus below the free-space floor")
                 }
             }
-        }
+        }))
+        .await;
     }
 }

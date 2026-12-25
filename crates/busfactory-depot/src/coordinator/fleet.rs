@@ -22,7 +22,7 @@ fn state_name(a: Availability) -> &'static str {
     }
 }
 
-fn spread(mut values: Vec<u64>) -> Spread {
+pub(super) fn spread(mut values: Vec<u64>) -> Spread {
     values.sort_unstable();
     let n = values.len();
     if n == 0 {

@@ -410,9 +410,25 @@ impl SwarmBackend {
             .map_err(unavailable("cannot reach Docker"))
     }
 
-    async fn timed<T>(&self, call: &str, running: impl std::future::Future<Output = T>) -> T {
+    async fn timed<T>(
+        &self,
+        call: &str,
+        running: impl std::future::Future<Output = Result<T, Error>>,
+    ) -> Result<T, Error> {
         let began = std::time::Instant::now();
-        let answer = running.await;
+        let answer = match tokio::time::timeout(self.call_timeout, running).await {
+            Ok(answer) => answer,
+            Err(_) => Err(Error::IOError {
+                err: std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "did not answer within {} ms on {}",
+                        self.call_timeout.as_millis(),
+                        self.host.as_deref().unwrap_or("the local engine")
+                    ),
+                ),
+            }),
+        };
         let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut slowest = self.slowest_call.lock().unwrap_or_else(|e| e.into_inner());
         if slowest.as_ref().is_none_or(|(_, kept)| ms > *kept) {
@@ -778,7 +794,7 @@ impl SwarmBackend {
             else {
                 continue;
             };
-            if let Err(e) = docker.delete_secret(id).await {
+            if let Err(e) = self.timed("delete secret", docker.delete_secret(id)).await {
                 if status_code(&e) != Some(404) {
                     return Err(failed(BackendErrorKind::Ambiguous, "delete secret", &e));
                 }
@@ -837,14 +853,14 @@ impl SwarmBackend {
     /// eligible, for `doctor` (#414).
     pub async fn explained_buses(&self) -> Result<Vec<(BusInfo, Vec<String>)>, BackendError> {
         let docker = self.docker().await?;
-        let buses = docker
-            .list_nodes(None)
+        let buses = self
+            .timed("list buses", docker.list_nodes(None))
             .await
             .map_err(unavailable("list buses"))?;
         let filters = HashMap::from([("label", vec!["depot.guard=true"])]);
         let options = ListServicesOptionsBuilder::new().filters(&filters).build();
-        let guards: HashSet<String> = docker
-            .list_services(Some(options))
+        let guards: HashSet<String> = self
+            .timed("list services", docker.list_services(Some(options)))
             .await
             .map_err(unavailable("list services"))?
             .into_iter()
@@ -1043,9 +1059,7 @@ impl SwarmBackend {
     pub async fn fleet_services(&self) -> Result<Vec<FleetService>, BackendError> {
         use models::TaskState as S;
         let services = self
-            .docker()
-            .await?
-            .list_services(None)
+            .timed("list services", self.docker().await?.list_services(None))
             .await
             .map_err(unavailable("list services"))?;
         let tasks = self.tasks(None).await?;
@@ -1096,8 +1110,8 @@ impl SwarmBackend {
 
     async fn change_labels(&self, hostname: &str, add: bool) -> Result<(), BackendError> {
         let docker = self.docker().await?;
-        let buses = docker
-            .list_nodes(None)
+        let buses = self
+            .timed("list buses", docker.list_nodes(None))
             .await
             .map_err(unavailable("list buses"))?;
         let bus = buses
@@ -1132,8 +1146,7 @@ impl SwarmBackend {
         let options = bollard::query_parameters::UpdateNodeOptionsBuilder::new()
             .version(i64::try_from(version).unwrap_or_default())
             .build();
-        docker
-            .update_node(&id, spec, options)
+        self.timed("update node", docker.update_node(&id, spec, options))
             .await
             .map_err(unavailable("update node"))
     }
@@ -1596,9 +1609,10 @@ impl Backend for SwarmBackend {
         )]);
         let options = ListServicesOptionsBuilder::new().filters(&filters).build();
         let services = self
-            .docker()
-            .await?
-            .list_services(Some(options))
+            .timed(
+                "list services",
+                self.docker().await?.list_services(Some(options)),
+            )
             .await
             .map_err(unavailable("list services"))?;
         let tasks = self.tasks(None).await?;
@@ -1718,7 +1732,9 @@ impl Backend for SwarmBackend {
             Some(models::TaskState::FAILED | models::TaskState::REJECTED) => Pull::Pulled,
             _ => return Ok(Pull::Pulling),
         };
-        let _ = docker.delete_service(&name).await;
+        let _ = self
+            .timed("remove service", docker.delete_service(&name))
+            .await;
         Ok(pull)
     }
 
@@ -1780,9 +1796,7 @@ impl Backend for SwarmBackend {
                 .collect();
             if !candidates.is_empty() {
                 let live: HashSet<String> = self
-                    .docker()
-                    .await?
-                    .list_services(None)
+                    .timed("list services", self.docker().await?.list_services(None))
                     .await
                     .map_err(unavailable("list services"))?
                     .iter()
@@ -1851,15 +1865,15 @@ impl Backend for SwarmBackend {
 
     async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
         let docker = self.docker().await?;
-        let live: HashSet<String> = docker
-            .list_services(None)
+        let live: HashSet<String> = self
+            .timed("list services", docker.list_services(None))
             .await
             .map_err(unavailable("list services"))?
             .into_iter()
             .filter_map(|s| s.id)
             .collect();
-        let hostnames: HashMap<String, String> = docker
-            .list_nodes(None)
+        let hostnames: HashMap<String, String> = self
+            .timed("list buses", docker.list_nodes(None))
             .await
             .map_err(unavailable("list buses"))?
             .into_iter()

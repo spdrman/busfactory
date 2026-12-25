@@ -930,6 +930,11 @@ impl DepotConfig {
         if self.limits.pass_budget_ms == 0 {
             return Err(invalid("limits.pass_budget_ms must be at least 1".into()));
         }
+        if self.limits.docker_call_timeout_ms == 0 {
+            return Err(invalid(
+                "limits.docker_call_timeout_ms must be at least 1".into(),
+            ));
+        }
         if self.limits.queue_timeout_seconds == 0
             || self.limits.cancel_confirm_seconds == 0
             || self.limits.start_timeout_seconds == 0

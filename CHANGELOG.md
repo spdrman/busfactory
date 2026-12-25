@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Changed (depot)
+
+* Every Docker call a reconcile pass makes has a time limit now (#776): `limits.docker_call_timeout_ms`, 5000 by default. `timed` used to only note how long a call took, and the label calls, the leftover scan, the secret delete and the janitor's calls to a bus were not timed at all, so one slow bus or one slow `docker info` held the whole pass (9 seconds in the report, with the NAS disks under read pressure). A call that runs out says which call and how long (`list buses: did not answer within 5000 ms`), and the janitor looks at its buses at the same time, so a slow one holds nothing behind it. `status` and `busfactory depot status` show p50 and p95 of the pass duration (`pass_duration_ms_p50` and `_p95`, optional fields an older client ignores), and the metrics carry `depot_pass_duration_seconds{quantile=...}`. What an operator will notice: the janitor's own limit was two minutes and is five seconds now, so a trim or a sweep on a very slow bus is cut off and finishes over the next sweeps, and a manager that needs more than five seconds for `list tasks` makes the fleet unhealthy until you raise the limit and restart.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

@@ -3,7 +3,7 @@ use busfactory_depot_core::backend::{service_name, LABEL_FLEET, LABEL_MANAGED, L
 use busfactory_depot_core::config::ReapMode;
 use busfactory_depot_core::{TicketId, TripId};
 
-use super::cleaning::BUS_CALL_TIMEOUT;
+use super::cleaning::within;
 use super::{lock, Coordinator};
 use crate::cleanup::Exited;
 
@@ -48,14 +48,13 @@ impl Coordinator {
             state.last_ms = Some(now);
         }
         let min_age_ms = config.cleanup.reap_min_age_minutes.saturating_mul(60_000);
+        let limit = std::time::Duration::from_millis(config.limits.docker_call_timeout_ms);
         let mut found = Vec::new();
         for hostname in self.engine_hostnames() {
             let Some(bus) = self.engine_for(&hostname) else {
                 continue;
             };
-            let listed = tokio::time::timeout(BUS_CALL_TIMEOUT, bus.exited())
-                .await
-                .unwrap_or_else(|_| Err("the bus did not answer in time".to_owned()));
+            let listed = within("list exited containers", limit, bus.exited()).await;
             let exited = match listed {
                 Ok(exited) => exited,
                 Err(why) => {
@@ -81,10 +80,12 @@ impl Coordinator {
                     found.push(item);
                     continue;
                 }
-                let removed =
-                    tokio::time::timeout(BUS_CALL_TIMEOUT, bus.remove_container(&container.id))
-                        .await
-                        .unwrap_or_else(|_| Err("the bus did not answer in time".to_owned()));
+                let removed = within(
+                    "remove an exited container",
+                    limit,
+                    bus.remove_container(&container.id),
+                )
+                .await;
                 match removed {
                     Ok(()) => {
                         tracing::info!(bus = %hostname, container = %item.name, trip = %item.trip, bytes = item.bytes, "reaped an exited container");

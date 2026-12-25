@@ -2,7 +2,6 @@
 #[allow(dead_code)]
 mod docker_api;
 #[path = "common/fleet_rig.rs"]
-#[allow(dead_code)]
 mod fleet_rig;
 
 use std::collections::BTreeMap;

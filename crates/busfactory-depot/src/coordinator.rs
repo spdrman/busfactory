@@ -70,6 +70,7 @@ const TICK: Duration = Duration::from_secs(1);
 const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const STALLED_PASSES: usize = 3;
+const PASS_WINDOW: usize = 200;
 
 type OverBudget = Option<(u64, busfactory_depot_core::slow_pass::SlowPass)>;
 const AUTO_RETRY_BASE_MS: i64 = 30_000;
@@ -87,6 +88,7 @@ pub struct Coordinator {
     held_touches: Mutex<Option<Vec<TicketId>>>,
     last_heartbeat_ms: Mutex<Option<u64>>,
     recent_passes_ms: Mutex<VecDeque<u64>>,
+    pass_window_ms: Mutex<VecDeque<u64>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
     over_budget: Mutex<OverBudget>,
@@ -446,6 +448,7 @@ impl Coordinator {
             held_touches: Mutex::default(),
             last_heartbeat_ms: Mutex::new(None),
             recent_passes_ms: Mutex::default(),
+            pass_window_ms: Mutex::default(),
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
             over_budget: Mutex::default(),
@@ -972,6 +975,11 @@ impl Coordinator {
             recent.pop_front();
         }
         recent.push_back(duration_ms);
+        let mut window = lock(&self.pass_window_ms);
+        if window.len() == PASS_WINDOW {
+            window.pop_front();
+        }
+        window.push_back(duration_ms);
     }
 
     fn heartbeat(&self) {
@@ -2232,6 +2240,9 @@ impl Coordinator {
             .filter(|since| removal::is_stuck(**since, now))
             .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
+        let passes = fleet::spread(lock(&self.pass_window_ms).iter().copied().collect());
+        status.pass_duration_ms_p50 = (passes.count > 0).then_some(passes.p50);
+        status.pass_duration_ms_p95 = (passes.count > 0).then_some(passes.p95);
         status.buses = reply.buses.iter().map(fleet::bus_use).collect();
         status.report_fields = busfactory_depot_core::api::REPORT_FIELDS
             .iter()
