@@ -25,7 +25,7 @@ fn a_pinned_clock_gives_every_journal_record_the_same_time() {
     journey.apply(Input::SetAccount { stop: "a".into(), provider: "anthropic".into(), account: "main".into() }).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5));
     journey.apply(Input::Advance).unwrap();
-    let seen = peek(root.path(), shift.journey_id()).unwrap();
+    let seen = peek(root.path(), journey.journey_id()).unwrap();
     assert!(seen.records.len() >= 2);
     assert!(seen.records.iter().all(|r| r.at_unix_ms == 1_000_000));
 }

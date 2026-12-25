@@ -454,7 +454,7 @@ fn the_navigator_state_counts_junctions_and_keeps_the_last_answer_per_kind() {
     use busfactory_graph::Graph;
 
     let mut app = App::new(MiniGraph::new(), || 7);
-    for (fork, source) in [(1, PSource::Logprob), (2, PSource::SelfReport)] {
+    for (junction, source) in [(1, PSource::Logprob), (2, PSource::SelfReport)] {
         app.step(Msg::NavigatorAnswered {
             junction: JunctionId(junction),
             question: NavigatorQuestion {

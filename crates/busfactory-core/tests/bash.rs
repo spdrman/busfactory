@@ -25,7 +25,7 @@ fn eff(allow: &[&str]) -> EffectiveTools {
 
 fn cx(cwd: &Path) -> ToolCx {
     ToolCx {
-        run: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: cwd.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -345,7 +345,7 @@ async fn the_environment_is_scrubbed_and_the_busfactory_variables_are_set() {
     assert!(out.lines().any(|l| l == "BUSFACTORY_SESSION_ID=sess-1"));
     assert!(out
         .lines()
-        .any(|l| l == format!("BUSFACTORY_SHIFT_ID={}", c.run)));
+        .any(|l| l == format!("BUSFACTORY_SHIFT_ID={}", c.shift)));
 }
 
 #[tokio::test]

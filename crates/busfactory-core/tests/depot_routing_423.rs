@@ -79,7 +79,7 @@ async fn run(
     );
     let ex = ToolExecutor::new(ToolRegistry::standard(bash));
     let cx = ToolCx {
-        run: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: dir.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -323,7 +323,7 @@ async fn the_routing_timeout_replaces_the_bash_one() {
     )
     .with_depot(program, &tools());
     let cx = ToolCx {
-        run: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: dir.path().into(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),

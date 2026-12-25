@@ -229,7 +229,7 @@ impl Rig {
 }
 
 async fn run_to_end(script: Script, def: DriverDef, cwd: &Path) -> Done {
-    let shifts = xdg_temp();
+    let runs = xdg_temp();
     start(script, def, cwd, runs.path()).finish().await
 }
 
@@ -314,7 +314,7 @@ fn handle_sizes_follow_the_spec() {
 async fn the_stream_and_mailbox_channels_fill_at_the_spec_sizes() {
     let _clock = FakeClock::new();
     let dir = repo();
-    let shifts = xdg_temp();
+    let runs = xdg_temp();
     let fake = Arc::new(FakeProvider::new(
         Script::new().then(Step::Text("ok".into())),
     ));
@@ -323,7 +323,7 @@ async fn the_stream_and_mailbox_channels_fill_at_the_spec_sizes() {
         inner: fake.clone(),
         fitted: fitted.clone(),
     });
-    let rig = start_on(filling, fake, builtin("explore"), dir.path(), shifts.path());
+    let rig = start_on(filling, fake, builtin("explore"), dir.path(), runs.path());
 
     // The shift's task has not been polled yet on this runtime, so nothing has drained the mailbox.
     for n in 0..64 {
@@ -486,12 +486,12 @@ async fn a_provider_error_fails_the_shift_or_leaves_it_partial() {
 async fn mail_is_appended_before_the_next_request() {
     let _clock = FakeClock::new();
     let dir = repo();
-    let shifts = xdg_temp();
+    let runs = xdg_temp();
     let rig = start(
         Script::new().then(Step::Text("ok".into())),
         builtin("explore"),
         dir.path(),
-        shifts.path(),
+        runs.path(),
     );
     assert_eq!(rig.handle.mailbox.max_capacity(), MAILBOX_CAPACITY);
     rig.handle
@@ -594,11 +594,11 @@ async fn a_tool_call_chunk_flushes_at_once() {
 async fn cancel_ends_the_shift_cancelled_within_100_ms() {
     let clock = FakeClock::new();
     let dir = repo();
-    let shifts = xdg_temp();
+    let runs = xdg_temp();
     let script = Script::new()
         .then(Step::Text("thinking".into()))
         .then(Step::Delay(Duration::from_secs(3600)));
-    let rig = start(script, builtin("explore"), dir.path(), shifts.path());
+    let rig = start(script, builtin("explore"), dir.path(), runs.path());
     while rig.fake.requests().is_empty() {
         tokio::task::yield_now().await;
     }
@@ -719,9 +719,9 @@ fn wrap_says_where_the_full_text_is() {
 async fn an_oversized_final_answer_is_capped_in_the_shift_result() {
     let _clock = FakeClock::new();
     let dir = repo();
-    let shifts = xdg_temp();
+    let runs = xdg_temp();
     let script = Script::new().then(Step::Text("z".repeat(40_000)));
-    let done = start(script, builtin("explore"), dir.path(), shifts.path())
+    let done = start(script, builtin("explore"), dir.path(), runs.path())
         .finish()
         .await;
     let r = done.finished();
@@ -729,7 +729,7 @@ async fn an_oversized_final_answer_is_capped_in_the_shift_result() {
     let file = r.summary_file.as_ref().unwrap();
     assert_eq!(
         file,
-        &shifts.path().join(r.shift_id.to_string()).join("result.md")
+        &runs.path().join(r.shift_id.to_string()).join("result.md")
     );
     assert_eq!(std::fs::read_to_string(file).unwrap().len(), 40_000);
 }

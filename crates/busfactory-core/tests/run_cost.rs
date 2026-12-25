@@ -64,7 +64,7 @@ impl Provider for Costed {
 
 async fn cost_of(provider: Arc<dyn Provider>) -> f64 {
     let dir = xdg_temp();
-    let shifts = xdg_temp();
+    let runs = xdg_temp();
     let found = discover(None, dir.path(), None, &[], &[]).unwrap();
     let def = found.drivers[&"explore".parse::<DriverName>().unwrap()].clone();
     let (tx, mut rx) = mpsc::channel(MSG_CAPACITY);

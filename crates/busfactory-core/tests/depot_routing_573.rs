@@ -47,7 +47,7 @@ async fn run(dir: &Path, program: PathBuf, tools: &Tools, command: &str) {
     );
     let ex = ToolExecutor::new(ToolRegistry::standard(bash));
     let cx = ToolCx {
-        run: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: dir.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),

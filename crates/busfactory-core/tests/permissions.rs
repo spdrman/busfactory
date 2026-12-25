@@ -328,7 +328,7 @@ async fn the_executor_asks_denies_and_remembers_per_the_mode() {
         assert!(asked.is_empty());
     }
 
-    // plan: reads pass, anything that writes or shifts is refused
+    // plan: reads pass, anything that writes or runs is refused
     std::fs::write(dir.path().join("r.txt"), "readable\n").unwrap();
     let (r, _) = gated(
         &ex,
@@ -849,7 +849,7 @@ async fn drive(
 ) -> Vec<Msg> {
     let fake = Arc::new(FakeProvider::new(script));
     let (tx, mut rx) = mpsc::channel(MSG_CAPACITY);
-    let shifts = xdg_temp();
+    let runs = xdg_temp();
     let handle = spawn(
         ShiftConfig {
             shift: ShiftId::new(),

@@ -34,7 +34,7 @@ fn starts(shift: &mut Run) -> Vec<String> {
         .collect()
 }
 
-fn accounts(shift: &mut Run, keys: &[&str]) {
+fn accounts(journey: &mut Run, keys: &[&str]) {
     for k in keys {
         journey.apply(Input::SetAccount {
             stop: (*k).into(),
@@ -81,7 +81,7 @@ fn finished_journey(root: &std::path::Path) -> (uuid::Uuid, Value) {
     report(&mut journey, "l2", done());
     assert_eq!(starts(&mut journey), ["join"]);
     report(&mut journey, "join", done());
-    (shift.journey_id(), plan)
+    (journey.journey_id(), plan)
 }
 
 fn on_one_clock(mut seen: Peek) -> Peek {

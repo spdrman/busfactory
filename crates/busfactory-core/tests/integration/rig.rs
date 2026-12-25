@@ -384,7 +384,7 @@ pub fn conversation(rig: &Rig, shift: ShiftId) -> String {
         rig.xdg
             .paths
             .state
-            .join(format!("runs/{run}/conversation.jsonl")),
+            .join(format!("runs/{shift}/conversation.jsonl")),
     )
     .unwrap()
 }

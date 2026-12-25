@@ -57,11 +57,11 @@ fn j544_a_rerun_stop_says_how_often_it_started_and_since_when_it_is_in_its_state
     }
     let ok = Outcome::Completed { artifact_valid: true };
     let timeout = Outcome::Failed { retryable: true, reason: "timeout".into() };
-    shift.apply(Input::Advance).unwrap();
-    shift.apply(Input::Report { stop: "a".into(), outcome: ok.clone() }).unwrap();
-    shift.apply(Input::Advance).unwrap();
+    journey.apply(Input::Advance).unwrap();
+    journey.apply(Input::Report { stop: "a".into(), outcome: ok.clone() }).unwrap();
+    journey.apply(Input::Advance).unwrap();
     journey.apply(Input::Report { stop: "b".into(), outcome: timeout }).unwrap();
-    shift.apply(Input::Advance).unwrap();
+    journey.apply(Input::Advance).unwrap();
     let before = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

@@ -27,7 +27,7 @@ fn tab_cycles_prompt_cards_log_rail_prompt_and_back() {
     }
     assert_eq!(seen, ["input", "cards", "log", "instructor", "input"]);
     ui(&mut a, UiIntent::FocusPrev);
-    assert_eq!(focus(&an), "instructor");
+    assert_eq!(focus(&a), "instructor");
 }
 
 #[test]
@@ -479,7 +479,7 @@ fn j474_every_pane_scrolls_sideways_without_an_unregistered_key() {
     let mut a = app();
     for pane in [
         Pane::Instructor,
-        Pane::Forks,
+        Pane::Junctions,
         Pane::Cards,
         Pane::Log,
         Pane::Input,

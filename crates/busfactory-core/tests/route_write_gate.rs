@@ -51,7 +51,7 @@ impl Tool for Spy {
 
 fn cx(cwd: &Path) -> ToolCx {
     ToolCx {
-        journey: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: cwd.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),

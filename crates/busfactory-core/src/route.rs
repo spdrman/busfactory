@@ -1887,8 +1887,8 @@ on_fail = "retry:2"
     impl Scripted {
         fn new(shifts: Vec<(ShiftStatus, &str)>, gates: Vec<GateVerdict>) -> Self {
             Self {
-                journeys: Mutex::new(
-                    journeys.into_iter()
+                shifts: Mutex::new(
+                    shifts.into_iter()
                         .rev()
                         .map(|(s, t)| (s, t.to_owned()))
                         .collect(),
@@ -1911,7 +1911,7 @@ on_fail = "retry:2"
                 .lock()
                 .unwrap()
                 .push((driver.to_string(), prompt));
-            let (status, summary) = self.journeys.lock().unwrap().pop().expect("a scripted journey");
+            let (status, summary) = self.shifts.lock().unwrap().pop().expect("a scripted journey");
             Ok(StopOutcome {
                 wrapped: format!("[{driver}] {summary}"),
                 status,

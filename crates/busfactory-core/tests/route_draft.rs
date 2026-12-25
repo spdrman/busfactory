@@ -14,12 +14,12 @@ use busfactory_core::*;
 use busfactory_graph::Graph;
 use common::*;
 
-const GOOD: &str = "name = \"pr-review\"\n\n[[stop]]\nagent = \"explore\"\nprompt = \"Find it: {{input}}\"\n\n[[stop]]\nagent = \"plan\"\nprompt = \"Review it: {{prev.summary}}\"\n";
+const GOOD: &str = "name = \"pr-review\"\n\n[[stop]]\ndriver = \"explore\"\nprompt = \"Find it: {{input}}\"\n\n[[stop]]\ndriver = \"plan\"\nprompt = \"Review it: {{prev.summary}}\"\n";
 
 fn finish(a: &mut A, n: u128, driver: &str, summary: &str) {
     let journey = rid(n);
     a.step(Msg::ShiftStarted {
-        journey,
+        shift: journey,
         driver: driver.parse().unwrap(),
         role: Role::Driver,
         parent: None,
@@ -28,9 +28,9 @@ fn finish(a: &mut A, n: u128, driver: &str, summary: &str) {
     })
     .unwrap();
     a.step(Msg::ShiftFinished {
-        journey,
+        shift: journey,
         result: ShiftResult {
-            journey_id: journey,
+            shift_id: journey,
             driver: driver.parse().unwrap(),
             status: ShiftStatus::Completed,
             turns: 1,

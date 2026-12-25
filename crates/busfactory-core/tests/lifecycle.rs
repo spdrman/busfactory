@@ -377,7 +377,7 @@ fn conversation(rig: &Rig, shift: ShiftId) -> String {
     std::fs::read_to_string(
         rig.dir
             .path()
-            .join(format!("runs/{run}/conversation.jsonl")),
+            .join(format!("runs/{shift}/conversation.jsonl")),
     )
     .unwrap()
 }

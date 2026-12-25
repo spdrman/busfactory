@@ -91,7 +91,7 @@ fn recorded() -> (Value, Vec<Record>) {
     approve(&mut journey, "b");
     drive(&mut journey, Input::Advance);
     report(&mut journey, "b", true);
-    let mut records = trace(root.path(), shift.journey_id(), shift.attempt_id()).unwrap();
+    let mut records = trace(root.path(), journey.journey_id(), journey.attempt_id()).unwrap();
     let at = [
         0, 0, 0, 0, 2000, 2000, 5000, 5000, 6000, 6500, 9000, 9000, 9500, 9500, 12000, 12000, 12500,
         12500, 15000,

@@ -11,7 +11,7 @@ use busfactory_provider::{
     AuthMethodKind, ProviderConfig, ProviderErrorKind::*, ProviderFactory, StopReason,
 };
 use busfactory_provider_openai::Factory;
-use busfactory_testkit::conformance::{shift, Case, Expect, FakeServer, Fixture, Fixtures};
+use busfactory_testkit::conformance::{run, Case, Expect, FakeServer, Fixture, Fixtures};
 use serde_json::json;
 
 fn load(sub: &str, name: &str, ext: &str) -> Fixture {

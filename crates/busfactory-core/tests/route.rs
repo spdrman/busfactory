@@ -29,7 +29,7 @@ fn path_env() -> Vec<(String, String)> {
 fn script(texts: &[&str]) -> Script {
     texts
         .iter()
-        .flat_map(|t| [Stop::Text((*t).into()), Stop::Stop(StopReason::EndTurn)])
+        .flat_map(|t| [Step::Text((*t).into()), Step::Stop(StopReason::EndTurn)])
         .fold(Script::new(), Script::then)
 }
 
@@ -76,14 +76,14 @@ impl Launcher for ChainLauncher {
         self.launched
             .lock()
             .unwrap()
-            .push((spec.driver.clone(), spec.journey));
+            .push((spec.driver.clone(), spec.shift));
         self.fakes
             .lock()
             .unwrap()
-            .insert(spec.journey, fake.clone());
+            .insert(spec.shift, fake.clone());
         Ok((
             ShiftConfig {
-                journey: spec.journey,
+                shift: spec.shift,
                 def: self.defs[&spec.driver].clone(),
                 prompt,
                 parent: spec.parent,
@@ -221,7 +221,7 @@ impl Rig {
     fn start_lead(&mut self, prompt: &str, forced: Option<(&str, Value)>) {
         self.app
             .step(Msg::ShiftStarted {
-                journey: self.lead,
+                shift: self.lead,
                 driver: "lead".parse().unwrap(),
                 role: Role::Lead,
                 parent: None,
@@ -231,7 +231,7 @@ impl Rig {
             .unwrap();
         let handle = spawn(
             ShiftConfig {
-                journey: self.lead,
+                shift: self.lead,
                 def: defs()[&"lead".parse::<DriverName>().unwrap()].clone(),
                 prompt: prompt.into(),
                 parent: None,
@@ -274,7 +274,7 @@ impl Rig {
                 .expect("the session hung")
                 .expect("the channel closed");
             self.app.step(msg.clone()).unwrap();
-            if let Msg::ShiftFinished { journey, result } = &msg {
+            if let Msg::ShiftFinished { shift, result } = &msg {
                 if *shift == self.lead {
                     return result.status;
                 }

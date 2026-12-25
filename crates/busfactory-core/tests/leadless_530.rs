@@ -356,7 +356,7 @@ async fn listed_as(rig: &Rig, journey: ShiftId, state: &str) -> LeadlessJourney 
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!(
-        "journey {run:?} never became {state}: {:?}",
+        "journey {journey:?} never became {state}: {:?}",
         rig.tool.leadless_journeys()
     );
 }
@@ -366,13 +366,13 @@ async fn a_cancel_by_journey_id_stops_that_journey_and_queues_the_interrupt_for_
     let mut rig = rig(ATTACHED, true, Limits::default(), Client::Holds);
     let stop = CancellationToken::new();
     let journey = rig.tool.run_without_lead("att", "x", &stop);
-    listed_as(&rig, shift, "running").await;
+    listed_as(&rig, journey, "running").await;
     pulled(&rig).await;
     assert!(
         !rig.tool.cancel_journey(ShiftId::new()),
         "an id nobody holds is not a shift"
     );
-    assert!(rig.tool.cancel_journey(shift));
+    assert!(rig.tool.cancel_journey(journey));
     let ended = said(&mut rig).await.unwrap();
     assert!(ended.contains("cancelled"), "{ended}");
     let gone = listed_as(&rig, journey, "cancelled").await;
@@ -381,7 +381,7 @@ async fn a_cancel_by_journey_id_stops_that_journey_and_queues_the_interrupt_for_
         "the journal is kept, so it can be resumed"
     );
     assert!(
-        !rig.tool.cancel_journey(shift),
+        !rig.tool.cancel_journey(journey),
         "a finished shift is not live any more"
     );
     interrupted(&rig).await;
@@ -400,7 +400,7 @@ async fn a_journey_whose_session_went_down_is_resumed_by_its_journal_id_and_carr
             let rig = rig(ATTACHED, true, Limits::default(), Client::Silent);
             let stop = CancellationToken::new();
             let journey = rig.tool.run_without_lead("att", "the login bug", &stop);
-            listed_as(&rig, shift, "running").await;
+            listed_as(&rig, journey, "running").await;
             held(&rig).await;
             rig.dir
         });
@@ -421,7 +421,7 @@ async fn a_journey_whose_session_went_down_is_resumed_by_its_journal_id_and_carr
 
     let mut rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Answers);
     let stop = CancellationToken::new();
-    let shift = rig
+    let journey = rig
         .tool
         .resume_without_lead(journal, &[("find".into(), false)], &stop)
         .unwrap();
@@ -452,9 +452,9 @@ async fn a_cancelled_journey_is_not_carried_on() {
     let mut rig = rig(ATTACHED, true, Limits::default(), Client::Silent);
     let stop = CancellationToken::new();
     let journey = rig.tool.run_without_lead("att", "x", &stop);
-    listed_as(&rig, shift, "running").await;
+    listed_as(&rig, journey, "running").await;
     held(&rig).await;
-    rig.tool.cancel_journey(shift);
+    rig.tool.cancel_journey(journey);
     said(&mut rig).await.unwrap();
     let journal = listed_as(&rig, journey, "cancelled").await.journal.unwrap();
     let why = rig
@@ -536,7 +536,7 @@ fn went_down(dir: tempfile::TempDir) -> (tempfile::TempDir, uuid::Uuid) {
             let rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Silent);
             let stop = CancellationToken::new();
             let journey = rig.tool.run_without_lead("att", "the login bug", &stop);
-            listed_as(&rig, shift, "running").await;
+            listed_as(&rig, journey, "running").await;
             held(&rig).await;
             rig.dir
         });

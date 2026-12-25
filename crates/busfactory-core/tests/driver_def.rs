@@ -623,7 +623,7 @@ fn bad_files_warn_and_are_skipped() {
 
 #[test]
 fn cli_json_errors_are_errors() {
-    let shift = |json: &str| discover(Some(json), Path::new("/nonexistent"), None, &[], &[]);
+    let run = |json: &str| discover(Some(json), Path::new("/nonexistent"), None, &[], &[]);
     assert!(matches!(run("not json"), Err(DefError::Cli(_))));
     assert!(matches!(run("[]"), Err(DefError::Cli(_))));
     assert!(
