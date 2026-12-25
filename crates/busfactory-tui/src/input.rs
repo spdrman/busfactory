@@ -895,7 +895,7 @@ impl Input {
         out.msgs
             .push(ui(UiIntent::Select(pane, Selection::Index(i as i64))));
         match run {
-            Some(run) => out.msgs.push(ui(UiIntent::OpenMenu { run, col, row })),
+            Some(run) => out.msgs.push(ui(UiIntent::OpenMenu { shift: run, col, row })),
             None if cx.menu.is_some() => out.msgs.push(ui(UiIntent::CloseMenu)),
             None => {}
         }
@@ -1837,7 +1837,7 @@ impl Input {
                         .strip_prefix("confirm:cancel:")
                         .and_then(|r| r.parse().ok());
                     out.msgs.push(cmd(
-                        run.map_or(Command::Clear, |run| Command::Cancel { run })
+                        run.map_or(Command::Clear, |run| Command::Cancel { shift: run })
                     ));
                     out.msgs.push(cmd(Command::CloseModal));
                 }
@@ -1925,17 +1925,17 @@ impl Input {
                     }));
                     if let Some(run) = self.edit_shift(cx) {
                         out.msgs.push(cmd(Command::SendMessage {
-                            run,
+                            shift: run,
                             text: format!("Run this instead: {text}"),
                         }));
                     }
                 }
             }
             EntryKind::Message(run) if !text.is_empty() => {
-                out.msgs.push(cmd(Command::SendMessage { run, text }))
+                out.msgs.push(cmd(Command::SendMessage { shift: run, text }))
             }
             EntryKind::Resume(run) if !text.is_empty() => out.msgs.push(cmd(Command::Resume {
-                run,
+                shift: run,
                 message: text,
                 parent: None,
             })),
@@ -2120,7 +2120,7 @@ impl Input {
                     cx.selected_shift
                 };
                 if let Some(run) = run {
-                    out.msgs.push(cmd(Command::Cancel { run }));
+                    out.msgs.push(cmd(Command::Cancel { shift: run }));
                 }
             }
             RetryRun => {
@@ -2133,12 +2133,12 @@ impl Input {
                     cx.selected_shift
                 };
                 if let Some(run) = run {
-                    out.msgs.push(cmd(Command::Retry { run }));
+                    out.msgs.push(cmd(Command::Retry { shift: run }));
                 }
             }
             CompactRun => {
                 if let Some(t) = cx.transcript.as_ref().filter(|t| t.live) {
-                    out.msgs.push(cmd(Command::Compact { run: t.run }));
+                    out.msgs.push(cmd(Command::Compact { shift: t.run }));
                 }
             }
             MessageRun => {
@@ -2171,7 +2171,7 @@ impl Input {
             }
             ToggleBackground | BackgroundWait => {
                 if let Some(run) = cx.selected_shift.or(cx.lead_shift) {
-                    out.msgs.push(cmd(Command::Background { run }));
+                    out.msgs.push(cmd(Command::Background { shift: run }));
                 }
             }
             OpenLeadTranscript => {
@@ -2248,7 +2248,7 @@ impl Input {
                 };
                 if let (Some(r), Some(run)) = (drawn.hits.find(id), run) {
                     out.msgs.push(ui(UiIntent::OpenMenu {
-                        run,
+                        shift: run,
                         col: r.rect.x + 1,
                         row: r.rect.y + 1,
                     }));

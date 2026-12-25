@@ -50,7 +50,7 @@ fn answer(r: &mut Rig, files: &RouteFiles, line: &str) {
         if let Msg::Command(Command::RouteFile(op)) = m {
             let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
             for a in apply(&op, &r.app, files, at) {
-                r.app.stop(a).unwrap();
+                r.app.step(a).unwrap();
             }
         }
     }
@@ -116,7 +116,7 @@ fn call(r: &mut Rig, line: &str) -> Result<Json, String> {
         ask: Ask::Command { line: line.into() },
         reply: tx,
     };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.stop(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
     r.settle();
     rx.try_recv().expect("every call is answered at once")
 }

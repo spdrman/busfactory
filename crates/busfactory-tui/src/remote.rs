@@ -1,6 +1,6 @@
 //! A client of `busfactory mcp` driving this session (#274). Whatever it sends becomes the messages
 //! the keyboard would have produced for the same line, through the same parser (`commands::send`),
-//! and is stepped through the same `stop` a key's messages take, wrapped in `Msg::Via` so the log,
+//! and is stepped through the same `step` a key's messages take, wrapped in `Msg::Via` so the log,
 //! the run's meta and the transcript say who sent it.
 //!
 //! What stays the keyboard's is decided by what a line would do (`effect`), never by the
@@ -42,7 +42,7 @@ enum Effect {
     None,
     /// Ends the session (or opens the outcome prompt on the way to ending it).
     Quits,
-    /// Opens a confirmation, or is the destructive stop one stands for.
+    /// Opens a confirmation, or is the destructive step one stands for.
     Confirms,
     /// Writes files: a route, a transfer, the logbook.
     Writes,
@@ -330,8 +330,8 @@ pub fn msgs(
             checked(line, sent(commands::send(line, &env))?, busy)
         }
         // As typed; on the lead that is a confirmation, so the keyboard's.
-        Ask::Cancel { run } => {
-            let line = format!("/cancel @{}", shift_word(run)?);
+        Ask::Cancel { shift } => {
+            let line = format!("/cancel @{}", shift_word(shift)?);
             checked(&line, sent(commands::send(&line, &env))?, busy)
         }
         Ask::Permission { id, decision } => {
@@ -535,13 +535,13 @@ fn mask_json(v: &mut Json) {
 }
 
 /// One event from the control socket: a connection said on screen, or a call answered on its
-/// `reply`. A call's messages go through `stop`, the one the keyboard's take, each in `Msg::Via`.
+/// `reply`. A call's messages go through `step`, the one the keyboard's take, each in `Msg::Via`.
 pub fn handle<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
     event: Remote,
     permission: bool,
-    stop: &mut StepFn<G>,
+    step: &mut StepFn<G>,
 ) -> Result<(), BusfactoryError> {
     // What the keyboard set at runtime wins over what the session started with (#474).
     let permission = ui.attach.permission().unwrap_or(permission);
@@ -550,7 +550,7 @@ pub fn handle<G: Graph>(
             let name = client_name(&client);
             // Being connected is not controlling: the slot shows once a call takes it.
             ui.connected.push(name.clone());
-            stop(
+            step(
                 app,
                 Msg::Client {
                     name,
@@ -570,19 +570,19 @@ pub fn handle<G: Graph>(
             }
             ui.attach.client_left(&name, Instant::now());
             for note in ui.attach.detach(&name) {
-                note_row(app, stop, &name, note)?;
+                note_row(app, step, &name, note)?;
             }
             if ui.presented.as_ref().is_some_and(|p| p.client == name) {
                 ui.presented = None;
             }
-            stop(
+            step(
                 app,
                 Msg::Client {
                     name,
                     event: ClientEvent::Disconnected,
                 },
             )?;
-            settle(app, ui, stop)
+            settle(app, ui, step)
         }
         Remote::Call { client, ask, reply } => {
             let name = client_name(&client);
@@ -591,7 +591,7 @@ pub fn handle<G: Graph>(
             if reply.is_closed() {
                 let why = "a call timed out before the session could take it, so nothing was done"
                     .to_owned();
-                return stop(
+                return step(
                     app,
                     Msg::Client {
                         name,
@@ -602,7 +602,7 @@ pub fn handle<G: Graph>(
             let cx = Context::read(&app.graph);
             let busy = busy(&cx, ui);
             for note in ui.attach.expire(Instant::now()) {
-                note_row(app, stop, &name, note)?;
+                note_row(app, step, &name, note)?;
             }
             // While the stop busfactory gave this client is in flight, the client may not start more
             // work through the session: it would be busfactory driving itself (#322).
@@ -626,7 +626,7 @@ pub fn handle<G: Graph>(
                         "would loop (stop {} is in flight on this attachment)",
                         looping.unwrap_or_default()
                     );
-                    stop(
+                    step(
                         app,
                         Msg::Client {
                             name: name.clone(),
@@ -646,9 +646,9 @@ pub fn handle<G: Graph>(
                 | Ask::AttachedJourneyCancel { .. }
                 | Ask::AttachedJourneyResume { .. }
                 | Ask::Present { .. } => {
-                    let answer = attached(app, ui, &name, &ask, busy, &cx, stop)?;
+                    let answer = attached(app, ui, &name, &ask, busy, &cx, step)?;
                     if let Err(why) = &answer {
-                        stop(
+                        step(
                             app,
                             Msg::Client {
                                 name: name.clone(),
@@ -665,11 +665,11 @@ pub fn handle<G: Graph>(
                             unreachable!("only a command is answered")
                         };
                         let said = format!("answered {}", short(line, 80));
-                        note_row(app, stop, &name, said)?;
+                        note_row(app, step, &name, said)?;
                         Ok(out)
                     }
                     Some(Err(why)) => {
-                        stop(
+                        step(
                             app,
                             Msg::Client {
                                 name: name.clone(),
@@ -708,11 +708,11 @@ pub fn handle<G: Graph>(
                                 "{} {capability} for itself",
                                 if *on { "allowed" } else { "denied" }
                             );
-                            note_row(app, stop, &name, what.clone())?;
+                            note_row(app, step, &name, what.clone())?;
                             ui.toast = Some((format!("{name} {what}"), Instant::now()));
                         }
                         Ok(_) => {}
-                        Err(why) => stop(
+                        Err(why) => step(
                             app,
                             Msg::Client {
                                 name: name.clone(),
@@ -736,12 +736,12 @@ pub fn handle<G: Graph>(
                                 let tool =
                                     request.get("pattern").and_then(Json::as_str).unwrap_or("");
                                 let tool = short(tool, 80);
-                                note_row(app, stop, &name, format!("tool {action} {tool}, added over mcp and held at ask until /tool allow"))?;
+                                note_row(app, step, &name, format!("tool {action} {tool}, added over mcp and held at ask until /tool allow"))?;
                             }
                             Ok(done)
                         }
                         Err(why) => {
-                            stop(
+                            step(
                                 app,
                                 Msg::Client {
                                     name: name.clone(),
@@ -753,20 +753,20 @@ pub fn handle<G: Graph>(
                     }
                 }
                 Ask::DepotRegister {
-                    passenger,
-                    attempt,
+                    ticket,
+                    trip,
                     submitter,
                     profile,
                     argv,
                     workspace,
                 } => {
-                    if let Some(entry) = ui.depot_passengers.get(passenger) {
+                    if let Some(entry) = ui.depot_passengers.get(ticket) {
                         Ok(json!({"accepted": true, "duplicate": true, "entry": entry}))
                     } else if ui.depot_passengers.len() >= DEPOT_PASSENGERS_MAX {
                         let why = format!(
                             "the session tracks at most {DEPOT_PASSENGERS_MAX} depot passengers, so this one was not registered"
                         );
-                        stop(
+                        step(
                             app,
                             Msg::Client {
                                 name: name.clone(),
@@ -776,18 +776,18 @@ pub fn handle<G: Graph>(
                         Err(why)
                     } else {
                         let entry = json!({
-                            "job": job,
-                            "attempt": attempt,
+                            "ticket": ticket,
+                            "trip": trip,
                             "submitter": submitter,
                             "profile": profile,
                             "argv": argv,
                             "workspace": workspace,
                         });
-                        ui.depot_passengers.insert(passenger.clone(), entry.clone());
-                        if let (Ok(job), Ok(attempt)) = (job.parse(), attempt.parse()) {
+                        ui.depot_passengers.insert(ticket.clone(), entry.clone());
+                        if let (Ok(ticket), Ok(trip)) = (ticket.parse(), trip.parse()) {
                             ui.depot_registered.push(crate::depot_passengers::Entry {
-                                passenger,
-                                attempt,
+                                passenger: ticket,
+                                trip,
                                 origin: submitter.clone(),
                                 profile: profile.clone(),
                                 argv: argv.clone(),
@@ -796,9 +796,9 @@ pub fn handle<G: Graph>(
                         }
                         note_row(
                             app,
-                            stop,
+                            step,
                             &name,
-                            format!("depot: registered job {}", short(job, 40)),
+                            format!("depot: registered ticket {}", short(ticket, 40)),
                         )?;
                         Ok(json!({"accepted": true, "duplicate": false, "entry": entry}))
                     }
@@ -822,13 +822,13 @@ pub fn handle<G: Graph>(
                     );
                     Ok(out)
                 }
-                Ask::Transcript { run, limit, since } => transcript(app, run.as_deref(), *limit, *since),
+                Ask::Transcript { shift, limit, since } => transcript(app, shift.as_deref(), *limit, *since),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
                         let n = msgs.len();
                         let before = app.graph.read_key(SHIFTS_ORDER).map_or(0, |l| as_list(l).len());
                         for m in msgs {
-                            stop(
+                            step(
                                 app,
                                 Msg::Via {
                                     client: name.clone(),
@@ -861,7 +861,7 @@ pub fn handle<G: Graph>(
                     }
                     Err(why) => {
                         // The refusal is on screen too; the line itself is not repeated.
-                        stop(
+                        step(
                             app,
                             Msg::Client {
                                 name: name.clone(),
@@ -874,7 +874,7 @@ pub fn handle<G: Graph>(
             };
             // A client that has gone away no longer waits for the answer.
             let _ = reply.send(answer);
-            settle(app, ui, stop)
+            settle(app, ui, step)
         }
     }
 }
@@ -885,16 +885,16 @@ pub fn route_stop<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
     ask: busfactory_core::attach::Dispatch,
-    stop: &mut StepFn<G>,
+    step: &mut StepFn<G>,
 ) -> Result<(), BusfactoryError> {
     if let Some(note) = ui.attach.handle(ask, Instant::now()) {
         let client = ui
             .attach
             .attached()
             .map_or_else(|| "attached".to_owned(), |(_, c)| c.to_owned());
-        note_row(app, stop, &client, note)?;
+        note_row(app, step, &client, note)?;
     }
-    settle(app, ui, stop)
+    settle(app, ui, step)
 }
 
 /// Answers the route stops that ended (a result, a deadline, a cancel, a client that left)
@@ -903,14 +903,14 @@ pub fn route_stop<G: Graph>(
 pub fn settle<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
-    stop: &mut StepFn<G>,
+    step: &mut StepFn<G>,
 ) -> Result<(), BusfactoryError> {
     let client = ui
         .attach
         .attached()
         .map_or_else(|| "attached".to_owned(), |(_, c)| c.to_owned());
     for note in ui.attach.settle(Instant::now()) {
-        note_row(app, stop, &client, note)?;
+        note_row(app, step, &client, note)?;
     }
     Ok(())
 }
@@ -929,11 +929,11 @@ fn save(
 /// it causes.
 fn note_row<G: Graph>(
     app: &mut App<G>,
-    stop: &mut StepFn<G>,
+    step: &mut StepFn<G>,
     client: &str,
     text: String,
 ) -> Result<(), BusfactoryError> {
-    stop(
+    step(
         app,
         Msg::Client {
             name: client.to_owned(),
@@ -962,7 +962,7 @@ fn attached<G: Graph>(
     ask: &Ask,
     busy: Option<&str>,
     cx: &Context,
-    stop: &mut StepFn<G>,
+    step: &mut StepFn<G>,
 ) -> Result<Result<Json, String>, BusfactoryError> {
     let now = Instant::now();
     // The attached run tools (#531) are the accepted attachment's, on a session that allows it.
@@ -982,7 +982,7 @@ fn attached<G: Graph>(
     }
     Ok(match ask {
         Ask::AttachedRouteRun { name, input } => {
-            note_row(app, stop, client, format!("attached ({client}): asked to start the route {}", short(name, 64)))?;
+            note_row(app, step, client, format!("attached ({client}): asked to start the route {}", short(name, 64)))?;
             if !cx.routes.iter().any(|w| w == name) {
                 Err(format!("no route {} (route_list names them)", short(name, 64)))
             } else if !cx.attached_routes.iter().any(|w| w == name) {
@@ -997,12 +997,12 @@ fn attached<G: Graph>(
                 // route tool takes it (#530). Only a run this start added is its handle, so an
                 // older run of the same route is never named, and with a lead running there is none.
                 let before = ui.leadless.as_ref().map_or(0, |(tool, _)| tool.leadless_journeys().len());
-                stop(
+                step(
                     app,
                     Msg::Command(Command::Route { name: name.clone(), input: input.clone() }),
                 )?;
                 let run = ui.leadless.as_ref().and_then(|(tool, _)| {
-                    tool.leadless_journeys().get(before..)?.iter().find(|r| r.route == *name).map(|r| r.run.to_string())
+                    tool.leadless_journeys().get(before..)?.iter().find(|r| r.route == *name).map(|r| r.journey.to_string())
                 });
                 Ok(json!({
                     "state": "starting",
@@ -1012,15 +1012,15 @@ fn attached<G: Graph>(
                 }))
             }
         }
-        Ask::AttachedJourneyStatus { run } => {
+        Ask::AttachedJourneyStatus { shift } => {
             let runs: Vec<Json> = ui.leadless.as_ref().map_or_else(Vec::new, |(tool, _)| {
                 tool.leadless_journeys()
                     .iter()
-                    .filter(|r| run.as_ref().is_none_or(|want| *want == r.run.to_string()))
-                    .map(|r| json!({"run": r.run.to_string(), "route": r.route, "state": r.state, "journal": ui.journal_of(r)}))
+                    .filter(|r| shift.as_ref().is_none_or(|want| *want == r.journey.to_string()))
+                    .map(|r| json!({"run": r.journey.to_string(), "route": r.route, "state": r.state, "journal": ui.journal_of(r)}))
                     .collect()
             });
-            match (run, runs.is_empty()) {
+            match (shift, runs.is_empty()) {
                 (Some(run), true) => Err(format!("no run {}", short(run, 64))),
                 _ => Ok(json!({
                     "runs": runs,
@@ -1031,17 +1031,17 @@ fn attached<G: Graph>(
                 })),
             }
         }
-        Ask::AttachedJourneyCancel { run } => {
+        Ask::AttachedJourneyCancel { shift } => {
             let found = ui.leadless.as_ref().and_then(|(tool, _)| {
-                let id = tool.leadless_journeys().into_iter().find(|r| r.run.to_string() == *run)?.run;
+                let id = tool.leadless_journeys().into_iter().find(|r| r.journey.to_string() == *shift)?.journey;
                 Some(tool.cancel_journey(id))
             });
             match found {
-                None => Err(format!("no run {}", short(run, 64))),
-                Some(false) => Err(format!("run {} is not running, so there is nothing to cancel", short(run, 64))),
+                None => Err(format!("no run {}", short(shift, 64))),
+                Some(false) => Err(format!("run {} is not running, so there is nothing to cancel", short(shift, 64))),
                 Some(true) => {
-                    note_row(app, stop, client, format!("attached ({client}): cancelled run {}", short(run, 64)))?;
-                    Ok(json!({"run": run, "state": "cancelling", "final": true}))
+                    note_row(app, step, client, format!("attached ({client}): cancelled run {}", short(shift, 64)))?;
+                    Ok(json!({"run": shift, "state": "cancelling", "final": true}))
                 }
             }
         }
@@ -1055,7 +1055,7 @@ fn attached<G: Graph>(
             };
             match tool.resume_without_lead(journal, reconcile, stop) {
                 Ok(run) => {
-                    note_row(app, stop, client, format!("attached ({client}): resumed journal {journal} as run {run}"))?;
+                    note_row(app, step, client, format!("attached ({client}): resumed journal {journal} as run {run}"))?;
                     Ok(json!({"run": run.to_string(), "state": "running", "journal": journal.to_string()}))
                 }
                 Err(why) => Err(why),
@@ -1082,7 +1082,7 @@ fn attached<G: Graph>(
             ) {
                 Ok(mut out) => {
                     if let Some(banner) = ui.attach.banner() {
-                        note_row(app, stop, client, banner)?;
+                        note_row(app, step, client, banner)?;
                     }
                     // The code is for the user's screen: the driver is not given it.
                     if let Some(o) = out.as_object_mut() {
@@ -1099,7 +1099,7 @@ fn attached<G: Graph>(
                     if let Some(token) = out["interrupt"]["token"].as_str() {
                         note_row(
                             app,
-                            stop,
+                            step,
                             client,
                             format!(
                                 "attached ({client}): stop {} interrupt shown to the session",
@@ -1108,7 +1108,7 @@ fn attached<G: Graph>(
                         )?;
                     }
                     if let Some(token) = out["stop"]["token"].as_str() {
-                        note_row(app, stop, client, format!("attached ({client}): stop {token} delivered, waiting for its result"))?;
+                        note_row(app, step, client, format!("attached ({client}): stop {token} delivered, waiting for its result"))?;
                     }
                     Ok(out)
                 }
@@ -1131,7 +1131,7 @@ fn attached<G: Graph>(
                         out["state"].as_str().unwrap_or(""),
                         short(summary, 200)
                     );
-                    note_row(app, stop, client, line)?;
+                    note_row(app, step, client, line)?;
                     Ok(out)
                 }
                 Err(why) => Err(why),
@@ -1149,7 +1149,7 @@ fn attached<G: Graph>(
                 };
                 note_row(
                     app,
-                    stop,
+                    step,
                     client,
                     format!("attached ({client}): stop {} {what}", short(token, 40)),
                 )?;
@@ -1162,7 +1162,7 @@ fn attached<G: Graph>(
                 if out["interrupt"] == true {
                     note_row(
                         app,
-                        stop,
+                        step,
                         client,
                         format!(
                             "attached ({client}): stop {} interrupt shown to the session",
@@ -1205,7 +1205,7 @@ fn attached<G: Graph>(
                     }
                     note_row(
                         app,
-                        stop,
+                        step,
                         client,
                         format!("showed a panel: {}", short(&panel.title, 60)),
                     )?;
@@ -1219,7 +1219,7 @@ fn attached<G: Graph>(
                 Ok(Shown::Pending { claim, .. }) => {
                     ui.pending_flow = flow.clone().map(|f| (client.to_owned(), f));
                     if let Some(banner) = ui.attach.banner() {
-                        note_row(app, stop, client, banner)?;
+                        note_row(app, step, client, banner)?;
                     }
                     let mut out = json!({"status": "pending"});
                     if let Some(claim) = claim {
@@ -1235,7 +1235,7 @@ fn attached<G: Graph>(
             if out.is_ok() {
                 note_row(
                     app,
-                    stop,
+                    step,
                     client,
                     format!("{client} is known again, not asked"),
                 )?;
@@ -1255,7 +1255,7 @@ pub fn keyboard<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
     now: Instant,
-    stop: &mut StepFn<G>,
+    step: &mut StepFn<G>,
 ) -> Option<Result<String, String>> {
     // `/mcp ...` (#476): what clients may do. The session holds the policy, so a change is a line in
     // the log and `busfactory mcp` learns of it on its next ask.
@@ -1289,7 +1289,7 @@ pub fn keyboard<G: Graph>(
             Err(why) => Err(why),
         };
         if let Ok(said) = &said {
-            let _ = note_row(app, stop, "keyboard", said.clone());
+            let _ = note_row(app, step, "keyboard", said.clone());
         }
         return Some(said);
     }
@@ -1302,15 +1302,15 @@ pub fn keyboard<G: Graph>(
         .split_once(char::is_whitespace)
         .map_or((rest.trim(), ""), |(w, a)| (w, a.trim()));
     let who = ui.attach.attached().map(|(_, c)| c.to_owned());
-    let row = |app: &mut App<G>, stop: &mut StepFn<G>, who: Option<&str>, text: String| {
-        who.map_or(Ok(()), |c| note_row(app, stop, c, text))
+    let row = |app: &mut App<G>, step: &mut StepFn<G>, who: Option<&str>, text: String| {
+        who.map_or(Ok(()), |c| note_row(app, step, c, text))
     };
     let out = match word {
         "accept" => match ui.attach.accept(arg, now) {
             Ok(Accepted::Attached { id, client }) => {
                 let _ = note_row(
                     app,
-                    stop,
+                    step,
                     &client,
                     format!("attached as {id}, accepted at the keyboard"),
                 );
@@ -1324,7 +1324,7 @@ pub fn keyboard<G: Graph>(
                 }
                 let _ = note_row(
                     app,
-                    stop,
+                    step,
                     &client,
                     "panels allowed at the keyboard, showing the first one".into(),
                 );
@@ -1333,7 +1333,7 @@ pub fn keyboard<G: Graph>(
             Ok(Accepted::Left { client }) => {
                 let _ = note_row(
                     app,
-                    stop,
+                    step,
                     &client,
                     "accepted at the keyboard after it left, it attaches or shows when it asks again"
                         .into(),
@@ -1356,7 +1356,7 @@ pub fn keyboard<G: Graph>(
             .map(|token| {
                 let _ = row(
                     app,
-                    stop,
+                    step,
                     who.as_deref(),
                     format!(
                         "attached ({}): stop {token} queued",
@@ -1366,7 +1366,7 @@ pub fn keyboard<G: Graph>(
                 format!("stop {token} queued; the session takes it with next_stop")
             }),
         "cancel" => ui.attach.cancel(now).inspect(|said| {
-            let _ = row(app, stop, who.as_deref(), said.clone());
+            let _ = row(app, step, who.as_deref(), said.clone());
         }),
         "status" => Ok(ui.attach.status().to_string()),
         "tree" => Ok(ui.attach.tree_lines().join("\n")),
@@ -1385,12 +1385,12 @@ pub fn keyboard<G: Graph>(
                     save(ui.config_file.as_deref(), switches.map(|(name, on)| (name, on.into())))
                         .map(|file| format!("saved control {named} to {file}"))
                         .inspect(|said| {
-                            let _ = note_row(app, stop, "keyboard", said.clone());
+                            let _ = note_row(app, step, "keyboard", said.clone());
                         })
                 }
                 (_, "on") if cfg!(not(unix)) => Err("/attach control: this needs the control socket, which this platform does not have".into()),
                 (_, "on" | "off") => ui.attach.set_flag(flag, state == "on").inspect(|said| {
-                    let _ = note_row(app, stop, "keyboard", said.clone());
+                    let _ = note_row(app, step, "keyboard", said.clone());
                 }),
                 _ => Err("/attach control <attach|present|permission> <on|off>, or save".into()),
             }
@@ -1418,7 +1418,7 @@ pub fn keyboard<G: Graph>(
         _ => Err("/attach: accept <code>, deny, stop <text>, cancel, status, control <flag> <on|off>, popup <on|off>, list or revoke <client>".into()),
     };
     for note in ui.attach.settle(now) {
-        let _ = row(app, stop, who.as_deref(), note);
+        let _ = row(app, step, who.as_deref(), note);
     }
     Some(out)
 }

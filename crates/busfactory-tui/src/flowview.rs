@@ -145,11 +145,11 @@ impl FlowView {
     /// PgUp and PgDn: a screen of rows at a time.
     pub fn page(&mut self, down: bool) {
         let (first, rows, fit) = self.drawn.get();
-        let stop = fit.max(1);
+        let step = fit.max(1);
         let to = if down {
-            first + stop
+            first + step
         } else {
-            first.saturating_sub(stop)
+            first.saturating_sub(step)
         };
         self.scroll = Some(to.min(rows.saturating_sub(step)));
     }

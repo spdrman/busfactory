@@ -52,7 +52,7 @@ fn call(r: &mut Rig, line: &str) -> Result<Json, String> {
         reply: tx,
     };
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
-        app.stop(m)
+        app.step(m)
     })
     .unwrap();
     r.settle();

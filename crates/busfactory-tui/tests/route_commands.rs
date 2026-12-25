@@ -52,7 +52,7 @@ fn answer(r: &mut Rig, files: &RouteFiles, msgs: &[Msg]) {
                 files,
                 SystemTime::UNIX_EPOCH + Duration::from_secs(AT),
             ) {
-                r.app.stop(a).unwrap();
+                r.app.step(a).unwrap();
             }
         }
     }

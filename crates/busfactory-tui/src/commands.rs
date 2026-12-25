@@ -7,7 +7,7 @@
 
 use busfactory_core::route::{valid_name, SaveError};
 use busfactory_core::{
-    AccountName, Command, DriverName, Isolation, ModelTarget, Msg, Pane, RecordedRunsQuery,
+    AccountName, Command, DriverName, Isolation, ModelTarget, Msg, Pane, RunsQuery,
     RouteFile, Screen, SessionsQuery, ShiftId, ShiftStatus, UiIntent,
 };
 
@@ -184,7 +184,7 @@ pub const REGISTRY: &[Spec] = &[
         run: |c, out| match (c.via, menu_shift(c)) {
             (Via::Menu, Some(run)) => command(
                 out,
-                Command::Fork { prompt: format!("continue the work of run {run}"), parent: Some(run), run: None },
+                Command::Fork { prompt: format!("continue the work of run {run}"), parent: Some(run), shift: None },
             ),
             _ => prompt_line(c, out),
         },
@@ -209,7 +209,7 @@ pub const REGISTRY: &[Spec] = &[
                         background: true,
                         isolation: Isolation::None,
                         parent: None,
-                        run: None,
+                        shift: None,
                         model: None,
                         account: None,
                     },
@@ -233,7 +233,7 @@ pub const REGISTRY: &[Spec] = &[
             Via::Palette => {
                 out.msgs.push(Msg::Command(Command::CloseModal));
                 if let Some(run) = c.env.lead {
-                    out.msgs.push(Msg::Command(Command::Compact { run }));
+                    out.msgs.push(Msg::Command(Command::Compact { shift: run }));
                 }
                 Ok(())
             }
@@ -681,7 +681,7 @@ pub const REGISTRY: &[Spec] = &[
             if c.via == Via::Slash && c.env.lead == Some(run) {
                 return command(out, Command::OpenScreen(Screen::ConfirmCancel(run)));
             }
-            command(out, Command::Cancel { run })
+            command(out, Command::Cancel { shift: run })
         },
     },
     Spec {
@@ -697,7 +697,7 @@ pub const REGISTRY: &[Spec] = &[
         run: |c, out| {
             let run = shift_of(c)?;
             let message = if c.args.is_empty() { "continue".to_owned() } else { c.args.to_owned() };
-            command(out, Command::Resume { run, message, parent: None })
+            command(out, Command::Resume { shift: run, message, parent: None })
         },
     },
     Spec {
@@ -783,7 +783,7 @@ pub const REGISTRY: &[Spec] = &[
         scope: Scope::Run,
         needs: RUNS | RETRYABLE,
         surfaces: at(22, 0, 0),
-        run: |c, out| command(out, Command::Retry { run: shift_of(c)? }),
+        run: |c, out| command(out, Command::Retry { shift: shift_of(c)? }),
     },
     Spec {
         name: "message",
@@ -799,7 +799,7 @@ pub const REGISTRY: &[Spec] = &[
             if c.args.is_empty() {
                 return need(c, "a message");
             }
-            command(out, Command::SendMessage { run: shift_of(c)?, text: c.args.to_owned() })
+            command(out, Command::SendMessage { shift: shift_of(c)?, text: c.args.to_owned() })
         },
     },
     Spec {
@@ -812,7 +812,7 @@ pub const REGISTRY: &[Spec] = &[
         scope: Scope::Run,
         needs: RUNS,
         surfaces: at(25, 0, 0),
-        run: |c, out| command(out, Command::Background { run: shift_of(c)? }),
+        run: |c, out| command(out, Command::Background { shift: shift_of(c)? }),
     },
 ];
 
@@ -962,12 +962,12 @@ fn route(c: &Call, out: &mut Out) -> Result<(), String> {
 fn recorded(c: &Call, out: &mut Out) -> Result<(), String> {
     let words: Vec<&str> = c.args.split_whitespace().collect();
     let query = match words.as_slice() {
-        [] => RecordedRunsQuery::All,
-        ["inspect", run] => RecordedRunsQuery::Inspect { run: (*run).to_owned(), node: None },
-        ["inspect", run, node] => RecordedRunsQuery::Inspect { run: (*run).to_owned(), node: Some((*node).to_owned()) },
-        ["replay", run] => RecordedRunsQuery::Replay((*run).to_owned()),
-        ["compare", a, b] => RecordedRunsQuery::Compare { a: (*a).to_owned(), b: (*b).to_owned() },
-        ["repro", run] => RecordedRunsQuery::Repro((*run).to_owned()),
+        [] => RunsQuery::All,
+        ["inspect", run] => RunsQuery::Inspect { shift: (*run).to_owned(), node: None },
+        ["inspect", run, node] => RunsQuery::Inspect { shift: (*run).to_owned(), node: Some((*node).to_owned()) },
+        ["replay", run] => RunsQuery::Replay((*run).to_owned()),
+        ["compare", a, b] => RunsQuery::Compare { a: (*a).to_owned(), b: (*b).to_owned() },
+        ["repro", run] => RunsQuery::Repro((*run).to_owned()),
         _ => return Err(format!("/{} takes no argument, inspect <run> [<node>], replay <run>, compare <a> <b> or repro <run>", c.name)),
     };
     command(out, Command::Runs(query))

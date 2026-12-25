@@ -27,7 +27,7 @@ fn call(r: &mut Rig, ask: Ask) -> Result<Json, String> {
         reply: tx,
     };
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
-        app.stop(m)
+        app.step(m)
     })
     .unwrap();
     r.settle();
@@ -35,7 +35,7 @@ fn call(r: &mut Rig, ask: Ask) -> Result<Json, String> {
 }
 
 fn send(r: &mut Rig, d: Dispatch) {
-    remote::route_stop(&mut r.app, &mut r.ui, d, &mut |app, m| app.stop(m)).unwrap();
+    remote::route_stop(&mut r.app, &mut r.ui, d, &mut |app, m| app.step(m)).unwrap();
     r.settle();
 }
 
@@ -54,7 +54,7 @@ fn attached(r: &mut Rig) {
         client: "editor".into(),
     };
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
-        app.stop(m)
+        app.step(m)
     })
     .unwrap();
     call(
@@ -79,7 +79,7 @@ fn attached(r: &mut Rig) {
         &mut r.app,
         &mut r.ui,
         std::time::Instant::now(),
-        &mut |app, m| app.stop(m),
+        &mut |app, m| app.step(m),
     )
     .unwrap()
     .unwrap();
@@ -167,7 +167,7 @@ fn a_client_that_goes_away_ends_the_routes_stop() {
             client: "editor".into(),
         },
         false,
-        &mut |app, m| app.stop(m),
+        &mut |app, m| app.step(m),
     )
     .unwrap();
     assert_eq!(

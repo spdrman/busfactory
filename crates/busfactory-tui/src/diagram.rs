@@ -43,7 +43,7 @@ pub fn palette(th: &Theme) -> Palette {
 #[derive(Debug)]
 enum Piece<'a> {
     Lead(&'a Value),
-    Fork {
+    Junction {
         v: &'a Value,
         footer: bool,
         lead: String,
@@ -608,7 +608,7 @@ pub(crate) fn route(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
         crate::timeline::draw(buf, body, chart, th);
         return;
     }
-    if view.placement {
+    if view.routing {
         if let Some(matrix) = &view.matrix {
             routing_matrix(buf, area, view, matrix, th);
             return;

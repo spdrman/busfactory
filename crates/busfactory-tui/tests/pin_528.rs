@@ -8,7 +8,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;
@@ -49,8 +49,8 @@ fn press(r: &mut Rig, code: K, mods: M, files: Option<&RouteFiles>) {
                 }
                 _ => Vec::new(),
             };
-            app.stop(m)?;
-            answer.into_iter().try_for_each(|a| app.stop(a))
+            app.step(m)?;
+            answer.into_iter().try_for_each(|a| app.step(a))
         },
     )
     .unwrap();
@@ -297,7 +297,7 @@ fn show_call(r: &mut Rig, pin: bool) -> serde_json::Value {
         reply: tx,
     };
     busfactory_tui::remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
-        app.stop(m)
+        app.step(m)
     })
     .unwrap();
     r.settle();
@@ -341,7 +341,7 @@ fn pin_528_a_pinned_show_in_session_survives_esc_and_its_panel_closing() {
             client: "editor".into(),
         },
         false,
-        &mut |app, m| app.stop(m),
+        &mut |app, m| app.step(m),
     )
     .unwrap();
     r.settle();
@@ -617,7 +617,7 @@ fn pin_539_a_client_leaving_takes_its_diagram_and_not_the_pinned_pane() {
         &mut r.ui,
         Remote::Disconnected { client: "editor".into() },
         false,
-        &mut |app, m| app.stop(m),
+        &mut |app, m| app.step(m),
     )
     .unwrap();
     r.settle();

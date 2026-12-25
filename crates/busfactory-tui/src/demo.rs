@@ -96,14 +96,14 @@ fn timetable(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
 
     let lead = msgs.iter().find_map(|m| match m {
         Msg::ShiftStarted {
-            run, parent: None, ..
+            shift: run, parent: None, ..
         } => Some(*run),
         _ => None,
     });
     let mut progress: Vec<(ShiftId, ToolCallId, f32)> = Vec::new();
     for (i, m) in msgs.iter().enumerate() {
         match m {
-            Msg::Stream { run, chunks } => {
+            Msg::Stream { shift: run, chunks } => {
                 for ch in chunks {
                     let pieces: Vec<StreamChunk> = match ch {
                         StreamChunk::TextDelta(t) => {
@@ -119,7 +119,7 @@ fn timetable(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
                         body.push((
                             at,
                             Step::Msg(Box::new(Msg::Stream {
-                                run: *run,
+                                shift: *run,
                                 chunks: vec![p],
                             })),
                         ));
@@ -135,7 +135,7 @@ fn timetable(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
             Msg::ToolCallRequested { call, .. } if call.name == "assign_driver" => {
                 let child = msgs[i..].iter().find_map(|n| match n {
                     Msg::ShiftStarted {
-                        run,
+                        shift: run,
                         parent: Some(_),
                         ..
                     } => Some(*run),
@@ -157,14 +157,14 @@ fn timetable(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
                             background: false,
                             isolation: Isolation::None,
                             parent: lead,
-                            run: Some(run),
+                            shift: Some(run),
                             model: None,
                             account: None,
                         }))),
                     ));
                 }
             }
-            Msg::ToolCallRequested { run, call } if call.name == "report_artifact" => {
+            Msg::ToolCallRequested { shift: run, call } if call.name == "report_artifact" => {
                 if let Some(f) = call.input.get("progress").and_then(|p| p.as_f64()) {
                     progress.push((*run, call.id, f as f32));
                 }
@@ -179,7 +179,7 @@ fn timetable(jsonl: &str) -> Result<Vec<(u64, Step)>, String> {
         // one thing in it the dashboard shows, so it is put back.
         // Call ids restart every turn, so the newest request of that shift with the id is the one.
         if let Msg::ToolCallFinished {
-            run,
+            shift: run,
             call_id,
             result,
             ..
@@ -299,7 +299,7 @@ pub fn play<B: Backend>(
                                 background: false,
                                 isolation: Isolation::None,
                                 parent: None,
-                                run: lead,
+                                shift: lead,
                                 model: None,
                                 account: None,
                             }))

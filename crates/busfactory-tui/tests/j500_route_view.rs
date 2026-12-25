@@ -36,7 +36,7 @@ fn j500_show_adds_the_distribution_and_the_tree_to_the_file() {
         if let Msg::Command(Command::RouteFile(op)) = m {
             let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
             for a in apply(&op, &r.app, &files, at) {
-                r.app.stop(a).unwrap();
+                r.app.step(a).unwrap();
             }
         }
     }

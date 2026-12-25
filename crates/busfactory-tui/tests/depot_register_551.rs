@@ -40,7 +40,7 @@ fn j551_a_register_is_accepted_and_kept_under_its_ticket_id() {
     let out = call(&mut r, register("passenger1", "claude-a")).unwrap();
     assert_eq!(out["accepted"], true, "{out}");
     assert_eq!(out["duplicate"], false, "{out}");
-    assert_eq!(out["entry"]["passenger"], "passenger1");
+    assert_eq!(out["entry"]["ticket"], "passenger1");
     assert_eq!(out["entry"]["trip"], "a1");
     assert_eq!(out["entry"]["submitter"], "claude-a");
     assert_eq!(out["entry"]["profile"], "rust");
@@ -77,10 +77,10 @@ fn j551_the_answer_has_the_documented_shape() {
         keys,
         [
             "argv",
-            "trip",
-            "passenger",
             "profile",
             "submitter",
+            "ticket",
+            "trip",
             "workspace"
         ]
     );

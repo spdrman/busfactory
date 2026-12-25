@@ -72,7 +72,7 @@ fn j553_status_lists_the_registered_passengers_tagged_depot() {
     let passengers = out["depot_passengers"].as_array().expect("status has depot_passengers");
     assert_eq!(passengers.len(), 1, "{out}");
     assert_eq!(passengers[0]["tag"], "depot");
-    assert_eq!(passengers[0]["passenger"], PASSENGER);
+    assert_eq!(passengers[0]["ticket"], PASSENGER);
     assert_eq!(passengers[0]["submitter"], "claude-a");
 }
 
@@ -90,7 +90,7 @@ fn j553_the_log_row_for_a_register_is_tagged_depot() {
     let out = call(
         &mut r,
         Ask::Transcript {
-            run: None,
+            shift: None,
             limit: None,
             since: None,
         },

@@ -21,7 +21,7 @@ fn rig(attach: bool) -> Rig {
 fn call(r: &mut Rig, ask: Ask) -> Result<Json, String> {
     let (tx, mut rx) = tokio::sync::oneshot::channel();
     let event = Remote::Call { client: "editor".into(), ask, reply: tx };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.stop(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
     r.settle();
     rx.try_recv().expect("every call is answered at once")
 }
@@ -38,7 +38,7 @@ fn log_text(r: &Rig) -> String {
 
 fn attach_and_accept(r: &mut Rig) {
     let event = Remote::Connected { client: "editor".into() };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.stop(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
     call(
         r,
         Ask::Attach { claim: None, label: None, lineage: vec![], pid: Some(4123), cwd: None, requires: vec![], model: None, capacity: None },
@@ -47,7 +47,7 @@ fn attach_and_accept(r: &mut Rig) {
     let log = log_text(r);
     let at = log.rfind("code ").unwrap() + 5;
     let line = format!("/attach accept {}", &log[at..at + 4]);
-    remote::keyboard(&line, &mut r.app, &mut r.ui, std::time::Instant::now(), &mut |app, m| app.stop(m))
+    remote::keyboard(&line, &mut r.app, &mut r.ui, std::time::Instant::now(), &mut |app, m| app.step(m))
         .unwrap()
         .unwrap();
     r.settle();
@@ -56,8 +56,8 @@ fn attach_and_accept(r: &mut Rig) {
 fn asks() -> [Ask; 4] {
     [
         Ask::AttachedRouteRun { name: "all-attached".into(), input: "go".into() },
-        Ask::AttachedJourneyStatus { run: None },
-        Ask::AttachedJourneyCancel { run: "run-01A".into() },
+        Ask::AttachedJourneyStatus { shift: None },
+        Ask::AttachedJourneyCancel { shift: "run-01A".into() },
         Ask::AttachedJourneyResume { shift_id: "01JCRUN0000000000000000001".into(), reconcile: vec![] },
     ]
 }
@@ -84,9 +84,9 @@ fn j531_a_session_without_control_attach_refuses_all_four() {
 fn j531_status_of_an_accepted_client_with_no_run_is_an_empty_list_not_an_error() {
     let mut r = rig(true);
     attach_and_accept(&mut r);
-    let out = call(&mut r, Ask::AttachedJourneyStatus { run: None }).unwrap();
+    let out = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
     assert_eq!(out["runs"], serde_json::json!([]));
-    let why = call(&mut r, Ask::AttachedJourneyStatus { run: Some("run-nope".into()) }).unwrap_err();
+    let why = call(&mut r, Ask::AttachedJourneyStatus { shift: Some("run-nope".into()) }).unwrap_err();
     assert!(why.contains("no run"), "{why}");
 }
 
@@ -117,7 +117,7 @@ fn with_route(name: &str, text: &str) -> Rig {
     let mut app = App::new(busfactory_graph::mini::MiniGraph::new(), || busfactory_testkit::tui::NOW);
     let keys = busfactory_tui::register(&mut app.graph, app.store.clone());
     app.keys.extend(keys);
-    app.stop(Msg::RoutesLoaded { rows: route::rows(&dirs), shown: None, said: None }).unwrap();
+    app.step(Msg::RoutesLoaded { rows: route::rows(&dirs), shown: None, said: None }).unwrap();
     let mut r = Rig::new(app, (120, 40), Theme::recording());
     r.ui.attach = Attachments::new(true, false);
     r
@@ -129,7 +129,7 @@ fn sent_by(r: &mut Rig, ask: Ask) -> (Result<Json, String>, Vec<String>) {
     let mut seen = Vec::new();
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
         seen.push(format!("{m:?}"));
-        app.stop(m)
+        app.step(m)
     })
     .unwrap();
     r.settle();
@@ -160,7 +160,7 @@ fn j531_a_start_from_a_client_that_is_not_attached_sends_nothing() {
 fn j531_status_answers_with_the_pool_the_queue_and_the_attached_sessions() {
     let mut r = with_route("xl", ALL_ATTACHED);
     attach_and_accept(&mut r);
-    let out = call(&mut r, Ask::AttachedJourneyStatus { run: None }).unwrap();
+    let out = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
     assert_eq!(out["queue"], serde_json::json!([]), "nothing queued yet: {out}");
     assert_eq!(out["attached_sessions"][0]["client"], "editor", "{out}");
     assert_eq!(out["pool"][0]["capacity"], 1, "{out}");
@@ -222,13 +222,13 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
     attach_and_accept(&mut r);
     let (host, _) = (r.ui.leadless.clone().unwrap(), ());
     let id = host.0.run_without_lead("xl", "go", &host.1).to_string();
-    let seen = call(&mut r, Ask::AttachedJourneyStatus { run: Some(id.clone()) }).unwrap();
+    let seen = call(&mut r, Ask::AttachedJourneyStatus { shift: Some(id.clone()) }).unwrap();
     assert_eq!(seen["runs"][0]["route"], "xl", "{seen}");
     assert_eq!(seen["runs"][0]["run"], id.as_str());
-    let all = call(&mut r, Ask::AttachedJourneyStatus { run: None }).unwrap();
+    let all = call(&mut r, Ask::AttachedJourneyStatus { shift: None }).unwrap();
     assert_eq!(all["runs"].as_array().unwrap().len(), 1, "{all}");
     // An id nobody started.
-    let why = call(&mut r, Ask::AttachedJourneyCancel { run: "run-nope".into() }).unwrap_err();
+    let why = call(&mut r, Ask::AttachedJourneyCancel { shift: "run-nope".into() }).unwrap_err();
     assert!(why.contains("no run"), "{why}");
     // A run that already ended has nothing to cancel.
     for _ in 0..200 {
@@ -237,7 +237,7 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    let why = call(&mut r, Ask::AttachedJourneyCancel { run: id }).unwrap_err();
+    let why = call(&mut r, Ask::AttachedJourneyCancel { shift: id }).unwrap_err();
     assert!(why.contains("not running"), "{why}");
     // A resume names a journal, and the host has no scheduler here.
     let why = call(&mut r, Ask::AttachedJourneyResume { shift_id: "not-a-uuid".into(), reconcile: vec![] }).unwrap_err();

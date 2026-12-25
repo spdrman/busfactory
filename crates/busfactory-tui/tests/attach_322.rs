@@ -62,7 +62,7 @@ fn type_line(r: &mut Rig, line: &str) -> Result<String, String> {
         &mut r.app,
         &mut r.ui,
         Instant::now(),
-        &mut |app, m| app.stop(m),
+        &mut |app, m| app.step(m),
     )
     .expect("an /attach line is the keyboard's");
     r.settle();
@@ -340,7 +340,7 @@ fn the_first_present_waits_for_the_keyboard_then_shows_an_inert_badged_panel() {
         &mut ctrl_c,
         false,
         Instant::now(),
-        &mut |app, m| app.stop(m),
+        &mut |app, m| app.step(m),
     )
     .unwrap();
     r.settle();
@@ -381,7 +381,7 @@ fn a_typed_attach_line_never_reaches_the_lead_and_a_bad_one_says_why() {
             &mut r.app,
             &mut r.ui,
             Instant::now(),
-            &mut |app, m| app.stop(m)
+            &mut |app, m| app.step(m)
         )
         .is_none(),
         "other lines take the prompt's path"
@@ -421,7 +421,7 @@ fn the_transcript_a_client_reads_does_not_carry_the_acceptance_code() {
     connect(&mut r);
     call(&mut r, attach_ask()).unwrap();
     let code = screen_code(&r);
-    let out = call(&mut r, Ask::Transcript { run: None, limit: None, since: None }).unwrap();
+    let out = call(&mut r, Ask::Transcript { shift: None, limit: None, since: None }).unwrap();
     let shown = out.to_string();
     assert!(shown.contains("wants to attach"), "{shown}");
     assert!(

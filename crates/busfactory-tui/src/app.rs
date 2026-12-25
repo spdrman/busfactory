@@ -705,7 +705,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     // Ages and staleness on the depot screen move with the clock, not with the graph.
     let mut depot_clock = tokio::time::interval(Duration::from_secs(1));
     let mut remote = opts.remote.take();
-    let mut steps = opts.steps.take();
+    let mut stops = opts.stops.take();
     // A step nobody answers ends at its deadline, so the route waiting on it is told.
     let mut attach_clock = tokio::time::interval(Duration::from_secs(1));
     let mut watch = opts.watch.take();
@@ -795,7 +795,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             }
         };
         let next_stop = async {
-            match steps.as_mut() {
+            match stops.as_mut() {
                 Some(r) => r.recv().await,
                 None => std::future::pending().await,
             }
@@ -1059,7 +1059,7 @@ fn step_written<G: Graph>(
     let at = std::time::SystemTime::now();
     w.msg(&m, at)?;
     // The first message of a run is its task.
-    if let Msg::ShiftStarted { run, .. } = &m {
+    if let Msg::ShiftStarted { shift: run, .. } = &m {
         app.step(m.clone())?;
         let prompt = app
             .graph

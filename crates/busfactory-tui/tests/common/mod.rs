@@ -254,7 +254,7 @@ pub fn driver(
         background: false,
         isolation: Isolation::None,
         parent: None,
-        run: None,
+        shift: None,
         model: None,
         account: None,
     }))
@@ -411,7 +411,7 @@ pub fn call_id(n: u128) -> ToolCallId {
 
 pub fn text_stream(app: &mut App<MiniGraph>, seq: u128, text: &str) {
     app.step(Msg::Stream {
-        run: shift_id(seq),
+        shift: shift_id(seq),
         chunks: vec![busfactory_provider::StreamChunk::TextDelta(text.into())],
     })
     .unwrap();
@@ -428,7 +428,7 @@ pub fn tool_call(
     content: &str,
 ) {
     app.step(Msg::ToolCallRequested {
-        run: shift_id(seq),
+        shift: shift_id(seq),
         call: ToolCall {
             id: call_id(n),
             name: name.into(),
@@ -438,7 +438,7 @@ pub fn tool_call(
     })
     .unwrap();
     app.step(Msg::ToolCallFinished {
-        run: shift_id(seq),
+        shift: shift_id(seq),
         call_id: call_id(n),
         result: ToolResult {
             content: content.into(),
@@ -464,7 +464,7 @@ pub fn tool_app() -> App<MiniGraph> {
     );
     text_stream(&mut app, 1, "All green. Compacting before the next step.");
     app.step(Msg::Compacted {
-        run: shift_id(1),
+        shift: shift_id(1),
         pre_tokens: 167_000,
     })
     .unwrap();
@@ -476,7 +476,7 @@ pub fn tool_app() -> App<MiniGraph> {
 
 pub fn finish(app: &mut App<MiniGraph>, seq: u128, status: ShiftStatus) {
     app.step(Msg::ShiftFinished {
-        run: shift_id(seq),
+        shift: shift_id(seq),
         result: ShiftResult {
             shift_id: shift_id(seq),
             driver: "driver".parse().unwrap(),
@@ -496,7 +496,7 @@ pub fn finish(app: &mut App<MiniGraph>, seq: u128, status: ShiftStatus) {
 
 pub fn fail(app: &mut App<MiniGraph>, seq: u128, retryable: bool) {
     app.step(Msg::ShiftFailed {
-        run: shift_id(seq),
+        shift: shift_id(seq),
         error: busfactory_core::ShiftError {
             kind: busfactory_core::ShiftErrorKind::Provider,
             message: "rate limited".into(),
@@ -518,7 +518,7 @@ pub fn ask(
         request: PermissionRequest {
             id,
             driver: driver.parse().unwrap(),
-            run: shift_id(seq),
+            shift: shift_id(seq),
             call: call_id(n),
             tool: "bash".into(),
             summary: summary.into(),
@@ -534,7 +534,7 @@ pub fn defs(names: &[&str]) -> Vec<DriverDef> {
         .map(|n| {
             let src = format!("---\nname: {n}\ndescription: the {n} driver\nrole: driver\nmodel: haiku\ntools: [read, grep]\n---\nYou are {n}. Map the repo and report.\nSecond line.\n");
             let source = DefSource { path: Some(format!("/p/.busfactory/drivers/{n}.md").into()), scope: Scope::Project };
-            busfactory_core::agent::def::parse(&src, source).unwrap().0
+            busfactory_core::driver::def::parse(&src, source).unwrap().0
         })
         .collect()
 }

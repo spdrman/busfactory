@@ -377,13 +377,13 @@ fn a_client_cannot_open_a_confirmation_the_users_next_key_answers() {
     let mut r = rig();
     driver(&mut r.app, 2, "search", "maps the repo", 0.5, "running");
     r.settle();
-    let why = call(&mut r, Ask::Cancel { run: "lead".into() }, false).unwrap_err();
+    let why = call(&mut r, Ask::Cancel { shift: "lead".into() }, false).unwrap_err();
     assert!(why.contains("keyboard"), "{why}");
     assert_eq!(modal(&r), None);
     call(
         &mut r,
         Ask::Cancel {
-            run: "search".into(),
+            shift: "search".into(),
         },
         false,
     )
@@ -617,7 +617,7 @@ fn cancel_names_a_run_the_way_a_target_does() {
     r.settle();
     let msgs = remote::msgs(
         &Ask::Cancel {
-            run: "search".into(),
+            shift: "search".into(),
         },
         &Context::read(&r.app.graph),
         false,

@@ -126,7 +126,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
                     .and_then(|(tool, _)| {
                         tool.leadless_journeys()
                             .into_iter()
-                            .find(|r| r.run.to_string() == run)
+                            .find(|r| r.journey.to_string() == run)
                     })
                     .and_then(|r| ui.journal_of(&r))
                     .or_else(|| uuid::Uuid::parse_str(run).ok().map(|j| j.to_string()));

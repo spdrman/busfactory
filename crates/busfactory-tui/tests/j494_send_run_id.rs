@@ -21,7 +21,7 @@ fn rig() -> (App<MiniGraph>, Ui) {
         (Some("jev"), true),
     )
     .unwrap();
-    app.stop(Msg::SubmitPrompt { text: "edits + runs tests".into() }).unwrap();
+    app.step(Msg::SubmitPrompt { text: "edits + runs tests".into() }).unwrap();
     start(&mut app, 1, "lead", Role::Lead, "Sonnet 5.5");
     (app, Ui::new(Theme::recording()))
 }

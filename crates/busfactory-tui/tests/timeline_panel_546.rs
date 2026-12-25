@@ -2,7 +2,7 @@ mod common;
 
 use std::time::Instant;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::route::compile::compile;
 use busfactory_core::route::durable::{Input, Run};
 use busfactory_core::route::sched::Outcome;
@@ -43,7 +43,7 @@ fn press(r: &mut Rig, code: K, mods: M) {
         &mut CtrlC::default(),
         false,
         Instant::now(),
-        &mut |app, m| app.stop(m),
+        &mut |app, m| app.step(m),
     )
     .unwrap();
     for m in &done.follow {

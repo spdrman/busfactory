@@ -830,7 +830,7 @@ fn new_drivers_are_written_from_a_template_and_a_bad_name_is_refused() {
     let body = std::fs::read_to_string(&path).unwrap();
     assert!(body.starts_with("---\nname: planner\n"), "{body}");
     assert!(
-        busfactory_core::agent::def::parse(
+        busfactory_core::driver::def::parse(
             &body,
             DefSource {
                 path: Some(path.clone()),

@@ -2,7 +2,7 @@ mod common;
 
 use std::time::Instant;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::route::compile::{compile, plan_hash};
 use busfactory_core::route::distribution;
 use busfactory_core::route::durable::{Input, Run};
@@ -16,7 +16,7 @@ use common::*;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers as M};
 use serde_json::json;
 
-const FAN: &str = include_str!("../../../fixtures/routes/placement/fan-545.toml");
+const FAN: &str = include_str!("../../../fixtures/routes/routing/fan-545.toml");
 
 fn press(r: &mut Rig, code: K, mods: M) {
     terminal_events(
@@ -27,7 +27,7 @@ fn press(r: &mut Rig, code: K, mods: M) {
         &mut CtrlC::default(),
         false,
         Instant::now(),
-        &mut |app, m| app.stop(m),
+        &mut |app, m| app.step(m),
     )
     .unwrap();
     sync(&mut r.ui, &r.input);
@@ -90,7 +90,7 @@ fn run_of_the_fan_out(root: &std::path::Path) -> (String, serde_json::Value) {
     report(&mut run, "l2", done());
     started(&mut run);
     report(&mut run, "join", done());
-    (run.shift_id().to_string(), plan)
+    (run.journey_id().to_string(), plan)
 }
 
 fn rig(root: &std::path::Path) -> Rig {

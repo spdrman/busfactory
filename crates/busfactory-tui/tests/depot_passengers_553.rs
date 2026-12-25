@@ -217,7 +217,7 @@ fn told(r: &mut Rig, n: u32) -> Result<serde_json::Value, String> {
     let e = entry(n, "claude-code", "unit-test", &["cargo", "test"]);
     let (reply, mut rx) = tokio::sync::oneshot::channel();
     let ask = busfactory_core::remote::Ask::DepotRegister {
-        passenger: e.passenger.to_string(),
+        ticket: e.passenger.to_string(),
         trip: e.trip.to_string(),
         submitter: e.origin,
         profile: e.profile,

@@ -33,8 +33,8 @@ fn press(r: &mut Rig, code: K, mods: M, files: Option<&RouteFiles>) {
                 }
                 _ => Vec::new(),
             };
-            app.stop(m)?;
-            answer.into_iter().try_for_each(|a| app.stop(a))
+            app.step(m)?;
+            answer.into_iter().try_for_each(|a| app.step(a))
         },
     )
     .unwrap();
@@ -174,7 +174,7 @@ fn j518_on_80_by_24_it_scrolls_and_never_cuts_a_box() {
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use busfactory_core::agent::discover::discover;
+use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;

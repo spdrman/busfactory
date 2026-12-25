@@ -13,11 +13,11 @@ use common::*;
 
 fn write_ask() -> Rig {
     let mut app = session();
-    app.stop(Msg::PermissionNeeded {
+    app.step(Msg::PermissionNeeded {
         request: PermissionRequest {
             id: PermissionId::new(),
             driver: "route-author".parse().unwrap(),
-            run: shift_id(1),
+            shift: shift_id(1),
             call: call_id(7),
             tool: "mcp__busfactory-write__route_create".into(),
             summary:
