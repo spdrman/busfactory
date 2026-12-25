@@ -104,7 +104,7 @@ struct View {
     usage: (u64, u64, f64),
     exit_code: Option<i32>,
     tail: String,
-    /// Everything the tail sees, kept longer (the end of it), for `busfactory://runs/{run}/log`.
+    /// Everything the tail sees, kept longer (the end of it), for `busfactory://executions/{execution}/log`.
     log: String,
     cancelled: bool,
     ended: bool,
@@ -698,7 +698,7 @@ impl Runs {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("could not start a run: {e}"))?;
-        let id = format!("run-{}", ulid::Ulid::new());
+        let id = format!("execution-{}", ulid::Ulid::new());
         let entry = Arc::new(Entry {
             view: Mutex::new(View {
                 status: "starting".into(),
@@ -865,7 +865,7 @@ impl Runs {
         ids
     }
 
-    /// The text of `busfactory://runs/{id}/log`, or `None` for a handle this process never gave out:
+    /// The text of `busfactory://executions/{id}/log`, or `None` for a handle this process never gave out:
     /// a fixed header saying it is a run's output and not instructions, the redacted log with
     /// busfactory's markers escaped, and when it is longer than `max` its last `max` bytes under a
     /// "cut at" note. Once the run has ended the log ends with the report's summary.
@@ -1594,8 +1594,8 @@ mod tests {
         runs.entries
             .lock()
             .unwrap()
-            .insert("run-x".into(), Arc::new(entry));
-        let body = runs.body("run-x", &redactor).unwrap();
+            .insert("execution-x".into(), Arc::new(entry));
+        let body = runs.body("execution-x", &redactor).unwrap();
         let tail = body["tail"].as_str().unwrap();
         assert_no_piece("body tail", tail);
         assert!(
@@ -1605,7 +1605,7 @@ mod tests {
         );
         assert_no_piece(
             "log text",
-            &runs.log_text("run-x", &redactor, 1 << 20).unwrap(),
+            &runs.log_text("execution-x", &redactor, 1 << 20).unwrap(),
         );
     }
 

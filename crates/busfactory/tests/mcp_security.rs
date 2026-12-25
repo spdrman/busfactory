@@ -221,22 +221,22 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
         }
         // The run resources carry the same promise: the key as the input must not come back.
         let log = c
-            .read_resource(&format!("busfactory://runs/{run}/log"))
+            .read_resource(&format!("busfactory://executions/{run}/log"))
             .expect("the log resource");
         let status = c
-            .read_resource(&format!("busfactory://runs/{run}"))
+            .read_resource(&format!("busfactory://executions/{run}"))
             .expect("the status resource");
         assert!(
             !format!("{log}{status}").contains(KEY),
             "{p:?}: the key came back in a run resource"
         );
         assert!(
-            c.read_resource(&format!("busfactory://runs/run-{KEY}"))
+            c.read_resource(&format!("busfactory://executions/execution-{KEY}"))
                 .is_err(),
             "{p:?}"
         );
         let unknown = c
-            .call("execution_status", json!({ "execution": format!("run-{KEY}") }))
+            .call("execution_status", json!({ "execution": format!("execution-{KEY}") }))
             .expect("a tool error");
         assert_eq!(unknown["isError"], true);
         let (done, lines) = c.finish();
@@ -368,11 +368,11 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
             ),
             (
                 "execution_status",
-                json!({ "execution": format!("run-{PLANTED}") }),
+                json!({ "execution": format!("execution-{PLANTED}") }),
             ),
             (
                 "execution_cancel",
-                json!({ "execution": format!("run-{PLANTED}") }),
+                json!({ "execution": format!("execution-{PLANTED}") }),
             ),
             (unknown_tool.as_str(), json!({})),
         ] {
@@ -404,9 +404,9 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
             "busfactory://routes/project/leaky".to_owned(),
             "busfactory://schema/route".to_owned(),
             "busfactory://drivers".to_owned(),
-            format!("busfactory://runs/{run}"),
-            format!("busfactory://runs/{run}/log"),
-            format!("busfactory://runs/run-{PLANTED}"),
+            format!("busfactory://executions/{run}"),
+            format!("busfactory://executions/{run}/log"),
+            format!("busfactory://executions/execution-{PLANTED}"),
             format!("busfactory://routes/project/{PLANTED}"),
         ] {
             note(c.read_resource(&uri));
@@ -580,11 +580,11 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             ("driver_run", json!({ "name": "general", "input": "x" })),
             (
                 "execution_status",
-                json!({ "execution": "run-00000000000000000000000000" }),
+                json!({ "execution": "execution-00000000000000000000000000" }),
             ),
             (
                 "execution_cancel",
-                json!({ "execution": "run-00000000000000000000000000" }),
+                json!({ "execution": "execution-00000000000000000000000000" }),
             ),
         ] {
             assert_eq!(
@@ -604,7 +604,7 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
                 .unwrap_or_else(|e| panic!("{p:?}: {uri}: {e:?}"));
         }
         assert_eq!(
-            c.read_resource("busfactory://runs/run-00000000000000000000000000")
+            c.read_resource("busfactory://executions/execution-00000000000000000000000000")
                 .unwrap_err()
                 .code,
             -32602
@@ -620,7 +620,7 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             .expect("review_route");
         c.get_prompt(
             "explain_execution",
-            json!({ "execution": "run-00000000000000000000000000" }),
+            json!({ "execution": "execution-00000000000000000000000000" }),
         )
         .expect("explain_execution");
 

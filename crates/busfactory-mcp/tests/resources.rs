@@ -80,7 +80,7 @@ fn a_path_shaped_name_is_invalid_params() {
         "busfactory://routes/project/a/b",
         "busfactory://routes/cwd/x",
         "busfactory://config",
-        "busfactory://runs/anything",
+        "busfactory://executions/anything",
         "busfactory://",
         "file:///etc/passwd",
     ] {

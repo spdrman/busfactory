@@ -448,7 +448,7 @@ impl Server {
         let ok = result.as_ref().is_ok_and(|r| r.is_error != Some(true));
         let run = run.or_else(|| {
             let given = args.get("execution")?.as_str()?;
-            (given.starts_with("run-") && given.len() <= 40).then(|| given.to_owned())
+            (given.starts_with("execution-") && given.len() <= 40).then(|| given.to_owned())
         });
         self.audit.record(
             client,
@@ -797,8 +797,8 @@ impl ServerHandler for Server {
         let mut all = resources::list();
         if let Some(runs) = self.runs.as_ref().filter(|_| self.caps().run) {
             all.extend(runs.ids().into_iter().map(|id| {
-                Resource::new(format!("busfactory://runs/{id}"), id)
-                    .with_description("A run this server started: its status.")
+                Resource::new(format!("busfactory://executions/{id}"), id)
+                    .with_description("An execution this server started: its status.")
                     .with_mime_type("application/json")
             }));
         }
@@ -832,9 +832,9 @@ impl ServerHandler for Server {
             None,
             request
                 .uri
-                .strip_prefix("busfactory://runs/")
+                .strip_prefix("busfactory://executions/")
                 .and_then(|r| r.split('/').next())
-                .filter(|r| r.starts_with("run-") && r.len() <= 40),
+                .filter(|r| r.starts_with("execution-") && r.len() <= 40),
             None,
             &json!({ "uri": uri }),
             read.is_ok(),

@@ -1,4 +1,4 @@
-//! `busfactory://runs/{run}` and `busfactory://runs/{run}/log` (#105), against the stand-in for `busfactory run`
+//! `busfactory://executions/{run}` and `busfactory://executions/{run}/log` (#105), against the stand-in for `busfactory run`
 //! (`common::fake_busfactory`). Both exist only with `--allow run`, and only for runs this process
 //! started.
 #![cfg(unix)]
@@ -107,10 +107,10 @@ fn run_resources_exist_only_with_the_flag() {
         "{templates:?}"
     );
     for uri in [
-        "busfactory://runs/run-anything",
-        "busfactory://runs/run-anything/log",
-        "busfactory://runs",
-        "busfactory://runs/",
+        "busfactory://executions/execution-anything",
+        "busfactory://executions/execution-anything/log",
+        "busfactory://executions",
+        "busfactory://executions/",
     ] {
         assert_eq!(code(&server, uri), -32602, "{uri}");
     }
@@ -123,29 +123,29 @@ fn run_resources_exist_only_with_the_flag() {
         .collect();
     assert_eq!(
         names,
-        ["busfactory://runs/{run}", "busfactory://runs/{run}/log"]
+        ["busfactory://executions/{execution}", "busfactory://executions/{execution}/log"]
     );
     let (run, _) = rig.finished("ok");
-    let (mime, _) = rig.read(&format!("busfactory://runs/{run}"));
+    let (mime, _) = rig.read(&format!("busfactory://executions/{run}"));
     assert_eq!(mime, "application/json");
-    let (mime, _) = rig.read(&format!("busfactory://runs/{run}/log"));
+    let (mime, _) = rig.read(&format!("busfactory://executions/{run}/log"));
     assert_eq!(mime, "text/plain");
     // A name that is not a handle, or has a path in it, is still -32602.
     for uri in [
-        "busfactory://runs/run-nope",
-        "busfactory://runs/run-nope/log",
-        "busfactory://runs/%2e%2e",
-        "busfactory://runs/../x",
-        "busfactory://runs/log",
+        "busfactory://executions/execution-nope",
+        "busfactory://executions/execution-nope/log",
+        "busfactory://executions/%2e%2e",
+        "busfactory://executions/../x",
+        "busfactory://executions/log",
     ] {
         assert_eq!(code(&rig.server, uri), -32602, "{uri}");
     }
     assert_eq!(
-        code(&rig.server, &format!("busfactory://runs/{run}/log/extra")),
+        code(&rig.server, &format!("busfactory://executions/{run}/log/extra")),
         -32602
     );
     assert_eq!(
-        code(&rig.server, &format!("busfactory://runs/{run}/other")),
+        code(&rig.server, &format!("busfactory://executions/{run}/other")),
         -32602
     );
 }
@@ -154,7 +154,7 @@ fn run_resources_exist_only_with_the_flag() {
 fn status_resource_matches_the_tool_minus_tail() {
     let rig = rig();
     let (run, mut tool) = rig.finished("ok");
-    let (_, text) = rig.read(&format!("busfactory://runs/{run}"));
+    let (_, text) = rig.read(&format!("busfactory://executions/{run}"));
     let resource: Value = serde_json::from_str(&text).unwrap();
     tool.as_object_mut().unwrap().remove("tail");
     assert_eq!(resource, tool);
@@ -168,7 +168,7 @@ fn log_resource_is_redacted_capped_and_wrapped() {
 
     // Wrapped: the data header first, the report's ending line inside.
     let (run, _) = rig.finished("ok");
-    let (_, log) = rig.read(&format!("busfactory://runs/{run}/log"));
+    let (_, log) = rig.read(&format!("busfactory://executions/{run}/log"));
     assert!(
         log.starts_with("The following is the output of run "),
         "{log}"
@@ -184,7 +184,7 @@ fn log_resource_is_redacted_capped_and_wrapped() {
 
     // Redacted: a key the stop echoes never shows, in the log or in the status.
     let (run, _) = rig.finished(&format!("echo:{KEY}"));
-    let (_, log) = rig.read(&format!("busfactory://runs/{run}/log"));
+    let (_, log) = rig.read(&format!("busfactory://executions/{run}/log"));
     assert!(
         !log.contains(KEY) && !log.contains("Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P"),
         "{log}"
@@ -192,7 +192,7 @@ fn log_resource_is_redacted_capped_and_wrapped() {
 
     // Capped: the long run is cut at the result cap, the note says so, and the end is kept.
     let (run, _) = rig.finished("loud");
-    let (_, log) = rig.read(&format!("busfactory://runs/{run}/log"));
+    let (_, log) = rig.read(&format!("busfactory://executions/{run}/log"));
     let cap = busfactory_core::config::Limits::default().result_max_bytes;
     assert!(log.contains("(cut at "), "{}", &log[..200.min(log.len())]);
     assert!(log.len() < cap + 1024, "{} bytes", log.len());
@@ -213,25 +213,25 @@ fn a_foreign_session_ulid_is_invalid_params() {
     fs::create_dir_all(&sessions).unwrap();
     fs::write(sessions.join("report.txt"), "not yours").unwrap();
     for uri in [
-        format!("busfactory://runs/{ulid}"),
-        format!("busfactory://runs/run-{ulid}"),
-        format!("busfactory://runs/{ulid}/log"),
-        format!("busfactory://runs/run-{ulid}/log"),
+        format!("busfactory://executions/{ulid}"),
+        format!("busfactory://executions/execution-{ulid}"),
+        format!("busfactory://executions/{ulid}/log"),
+        format!("busfactory://executions/execution-{ulid}/log"),
     ] {
         assert_eq!(code(&rig.server, &uri), -32602, "{uri}");
     }
     // The session the stand-in reported for the real run is not a handle either.
-    assert_eq!(code(&rig.server, "busfactory://runs/SESSION1"), -32602);
+    assert_eq!(code(&rig.server, "busfactory://executions/SESSION1"), -32602);
     // The real one still reads.
-    rig.read(&format!("busfactory://runs/{run}/log"));
+    rig.read(&format!("busfactory://executions/{run}/log"));
 }
 
 #[test]
 fn a_stop_that_echoes_a_key_never_reaches_the_log_resource() {
     let rig = rig();
     let (run, status) = rig.finished(&format!("echo:{KEY}"));
-    let (_, log) = rig.read(&format!("busfactory://runs/{run}/log"));
-    let (_, json) = rig.read(&format!("busfactory://runs/{run}"));
+    let (_, log) = rig.read(&format!("busfactory://executions/{run}/log"));
+    let (_, json) = rig.read(&format!("busfactory://executions/{run}"));
     for (what, text) in [("log", log), ("status", json), ("tool", status.to_string())] {
         assert!(
             !text.contains("Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P"),
@@ -270,8 +270,8 @@ fn assert_no_piece(what: &str, text: &str) {
 fn nothing_of_the_key_shows(input: &str) -> Value {
     let rig = rig();
     let (run, status) = rig.finished(input);
-    let (_, log) = rig.read(&format!("busfactory://runs/{run}/log"));
-    let (_, json) = rig.read(&format!("busfactory://runs/{run}"));
+    let (_, log) = rig.read(&format!("busfactory://executions/{run}/log"));
+    let (_, json) = rig.read(&format!("busfactory://executions/{run}"));
     for (what, text) in [("log", log), ("status", json), ("tool", status.to_string())] {
         assert_no_piece(&format!("{input}: {what}"), &text);
     }
@@ -370,8 +370,8 @@ fn a_read_in_the_middle_of_a_run_shows_none_of_a_key_whose_pieces_have_both_arri
     }
     assert_eq!(status["status"], "running", "{status}");
     assert!(status["exit_code"].is_null(), "{status}");
-    let (_, log) = rig.read(&format!("busfactory://runs/{run}/log"));
-    let (_, json) = rig.read(&format!("busfactory://runs/{run}"));
+    let (_, log) = rig.read(&format!("busfactory://executions/{run}/log"));
+    let (_, json) = rig.read(&format!("busfactory://executions/{run}"));
     for (what, text) in [("log", log), ("status", json), ("tool", status.to_string())] {
         assert_no_piece(&format!("mid-run {what}"), &text);
     }

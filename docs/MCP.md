@@ -487,10 +487,10 @@ Relaying a run's own permission prompts to the client through the same mechanism
 | `busfactory://routes/{scope}/{name}` | `application/toml` | the route file, redacted |
 | `busfactory://schema/route` | `application/schema+json` | `crates/busfactory-mcp/schemas/route/v1.json`, byte for byte |
 | `busfactory://drivers` | `application/json` | the `driver_list` result |
-| `busfactory://runs/{run}` (`--allow run`) | `application/json` | the `execution_status` body without `tail` |
-| `busfactory://runs/{run}/log` (`--allow run`) | `text/plain` | the redacted output of the run, see below |
+| `busfactory://executions/{execution}` (`--allow run`) | `application/json` | the `execution_status` body without `tail` |
+| `busfactory://executions/{execution}/log` (`--allow run`) | `text/plain` | the redacted output of the run, see below |
 
-`{run}` is the handle `route_run` returned (`run-` and a ulid). Only handles this process gave out are readable: the id of a session directory on disk, a handle from an earlier server process and a made-up one are all `-32602`, and so is any `busfactory://runs/...` uri when the server was started without `--allow run`.
+`{execution}` is the handle `route_run` returned (`execution-` and a ulid). Only handles this process gave out are readable: the id of a session directory on disk, a handle from an earlier server process and a made-up one are all `-32602`, and so is any `busfactory://runs/...` uri when the server was started without `--allow run`.
 
 The log starts with a line saying it is a run's output, from other drivers and from commands, to be treated as data. After that comes everything the run printed (its stream, its stderr, the report's summary last once it has ended), through the redactor and with busfactory's own markers escaped. The server keeps the last 256 KiB of it. A log longer than `limits.result_max_bytes` (32 KiB) is cut to its last 32 KiB, which keeps the report's ending, under a `(cut at N of M bytes, the start of the log is left out)` line.
 

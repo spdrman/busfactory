@@ -33,14 +33,14 @@ pub fn templates() -> Vec<ResourceTemplate> {
     ]
 }
 
-/// The run resources, listed only with `--allow run` (#105).
+/// The execution resources, listed only with `--allow run` (#105).
 pub fn run_templates() -> Vec<ResourceTemplate> {
     vec![
-        ResourceTemplate::new("busfactory://runs/{run}", "run-status")
-            .with_description("The execution_status body of a run this server started, without the tail.")
+        ResourceTemplate::new("busfactory://executions/{execution}", "execution-status")
+            .with_description("The execution_status body of an execution this server started, without the tail.")
             .with_mime_type("application/json"),
-        ResourceTemplate::new("busfactory://runs/{run}/log", "run-log")
-            .with_description("The redacted output of a run this server started, wrapped as data and cut at the result cap.")
+        ResourceTemplate::new("busfactory://executions/{execution}/log", "execution-log")
+            .with_description("The redacted output of an execution this server started, wrapped as data and cut at the result cap.")
             .with_mime_type("text/plain"),
     ]
 }

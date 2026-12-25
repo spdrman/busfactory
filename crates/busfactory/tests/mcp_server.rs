@@ -557,7 +557,7 @@ fn the_run_status_cancel_scenario_matches_its_golden_transcript() {
         let unknown = c
             .call(
                 "execution_status",
-                json!({ "execution": "run-00000000000000000000000000" }),
+                json!({ "execution": "execution-00000000000000000000000000" }),
             )
             .expect("unknown");
         assert_eq!(unknown["isError"], true, "{unknown}");
@@ -593,12 +593,12 @@ fn the_run_resources_scenario_matches_its_golden_transcript() {
             .expect("resources/templates/list");
         c.request("resources/list", json!({}))
             .expect("resources/list");
-        c.read_resource(&format!("busfactory://runs/{run}"))
+        c.read_resource(&format!("busfactory://executions/{run}"))
             .expect("the status resource");
-        c.read_resource(&format!("busfactory://runs/{run}/log"))
+        c.read_resource(&format!("busfactory://executions/{run}/log"))
             .expect("the log resource");
         let foreign = c
-            .read_resource("busfactory://runs/run-00000000000000000000000000")
+            .read_resource("busfactory://executions/execution-00000000000000000000000000")
             .expect_err("a foreign handle");
         assert_eq!(foreign.code, -32602, "{p:?}");
         c.transcript.assert_matches("run_resources");
@@ -610,9 +610,9 @@ fn the_run_resources_scenario_matches_its_golden_transcript() {
     let r = c
         .request("resources/templates/list", json!({}))
         .expect("resources/templates/list");
-    assert!(!r.to_string().contains("busfactory://runs"), "{r}");
+    assert!(!r.to_string().contains("busfactory://executions"), "{r}");
     assert_eq!(
-        c.read_resource("busfactory://runs/run-x")
+        c.read_resource("busfactory://executions/execution-x")
             .expect_err("off")
             .code,
         -32602
@@ -739,7 +739,7 @@ fn find(dir: &std::path::Path, name: &str, out: &mut Vec<std::path::PathBuf>) {
 }
 
 /// #183: the run round trip against the binary, on the fake provider: `starting` to `completed`
-/// through `execution_status`, the report at `busfactory://runs/{run}/log`, the commit log in the session
+/// through `execution_status`, the report at `busfactory://executions/{run}/log`, the commit log in the session
 /// directory, a cancel of the finished run that changes nothing, and one audit line per call.
 #[test]
 fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_call() {
@@ -796,7 +796,7 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
         let session = done["session"].as_str().expect("a session id").to_owned();
 
         let log = c
-            .read_resource(&format!("busfactory://runs/{run}/log"))
+            .read_resource(&format!("busfactory://executions/{run}/log"))
             .expect("the log resource");
         reads += 1;
         let log_text = log["contents"][0]["text"].as_str().expect("log text");
@@ -805,7 +805,7 @@ fn the_run_round_trip_leaves_a_session_a_log_resource_and_one_audit_line_per_cal
             "{p:?}: the fake provider's report is not in the log: {log_text}"
         );
         let status_res = c
-            .read_resource(&format!("busfactory://runs/{run}"))
+            .read_resource(&format!("busfactory://executions/{run}"))
             .expect("the status resource");
         reads += 1;
         assert!(
