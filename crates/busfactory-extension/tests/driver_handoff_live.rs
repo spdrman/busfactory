@@ -117,7 +117,7 @@ async fn live_codex_to_claude_with_a_recorded_consent() {
     // The driver_handoff: what would cross, who receives it, and the answer. The accounts are the CLIs'
     // own sign-ins, named by who bills them.
     let context = Context {
-        run_id: Uuid::now_v7().to_string(),
+        journey_id: Uuid::now_v7().to_string(),
         plan_hash: content_hash(
             &fs::read_to_string(
                 repo().join("crates/busfactory-core/assets/routes/cross-provider.toml"),

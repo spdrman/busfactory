@@ -152,7 +152,7 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
     let tmp = tempfile::tempdir().unwrap();
     let d = dirs(tmp.path());
     let mut run = Run::create(&d.runs, &plan()).unwrap();
-    let keys: Vec<String> = run.scheduler().stops().map(|(k, _)| k.to_owned()).collect();
+    let keys: Vec<String> = run.route_scheduler().stops().map(|(k, _)| k.to_owned()).collect();
     for (key, provider) in keys.iter().zip(["anthropic", "openai"]) {
         run.apply(Input::SetAccount {
             stop: key.clone(),
@@ -172,12 +172,12 @@ fn a_run_shows_its_decisions_and_each_control_says_why_it_is_off_312() {
     run.apply(Input::Advance).unwrap();
     fs::write(
         d.runs
-            .join(run.run_id().to_string())
+            .join(run.journey_id().to_string())
             .join(format!("out-{}.txt", keys[0])),
         "secret words",
     )
     .unwrap();
-    let id = run.run_id();
+    let id = run.journey_id();
 
     // While a process holds it: nothing to carry on, and only our own can be cancelled.
     let seen = &runs(&d, &[], None, &BTreeSet::new())[0];
@@ -243,7 +243,7 @@ fn a_damaged_journal_is_reported_and_a_kept_worktree_says_it_cannot_be_reviewed_
     let run = Run::create(&d.runs, &plan()).unwrap();
     let journal = d
         .runs
-        .join(run.run_id().to_string())
+        .join(run.journey_id().to_string())
         .join(format!("{}.jsonl", run.attempt_id()));
     drop(run);
     let text = fs::read_to_string(&journal).unwrap();

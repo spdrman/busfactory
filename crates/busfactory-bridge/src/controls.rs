@@ -512,7 +512,7 @@ fn run(
         })
         .collect();
     let dir = dirs.runs.join(id.to_string());
-    let sched = &peek.scheduler;
+    let sched = &peek.route_scheduler;
     out.state = wire(sched.state());
     out.live = peek.live;
     out.ours = peek.live && ours.contains(&id);
