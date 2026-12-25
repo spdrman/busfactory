@@ -1,0 +1,319 @@
+use std::process::Command;
+
+use busfactory_depot::guard::{update_bus, update_command};
+
+const OLD: &str = "higara:5000/depot-guard@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+const NEW: &str = "higara:5000/depot-guard@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+const STUB: &str = include_str!("data/guard_796_docker.sh");
+const FULL: &str = "image OLD
+secret depot-guard-token depot-guard-token
+config depot-guard-config /etc/depot/config.toml
+config depot-ca /etc/depot/ca.pem
+reserve-cpu 1
+reserve-memory 4GiB
+label depot.guard=true
+";
+
+struct Service {
+    dir: tempfile::TempDir,
+}
+
+impl Service {
+    fn with(spec: &str, outcome: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        };
+        stub("docker", STUB);
+        stub("sleep", "#!/bin/sh\necho slept >> \"$STUB_DIR/sleeps\"\n");
+        std::fs::write(dir.path().join("spec"), spec.replace("OLD", OLD)).unwrap();
+        std::fs::write(dir.path().join("outcome"), outcome).unwrap();
+        std::fs::write(dir.path().join("seen"), "").unwrap();
+        Self { dir }
+    }
+
+    fn mark(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.path().join(name), text).unwrap();
+    }
+
+    fn run(&self, command: &str) -> (bool, String) {
+        let path = format!(
+            "{}:{}",
+            self.dir.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let out = Command::new("sh")
+            .args(["-c", command])
+            .env("PATH", path)
+            .env("STUB_DIR", self.dir.path())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    }
+
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.path().join(name)).unwrap_or_default()
+    }
+
+    fn updates(&self) -> Vec<String> {
+        self.read("calls")
+            .lines()
+            .filter(|line| line.starts_with("service update"))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn polls(&self) -> usize {
+        self.read("calls")
+            .lines()
+            .filter(|line| line.contains("UpdateStatus.State"))
+            .count()
+    }
+
+    fn spec(&self) -> String {
+        self.read("spec")
+    }
+}
+
+fn kept(spec: &str) {
+    for line in [
+        "reserve-cpu 1",
+        "reserve-memory 4GiB",
+        "label depot.guard=true",
+    ] {
+        assert!(spec.lines().any(|l| l == line), "{line} is gone: {spec}");
+    }
+}
+
+fn attached(spec: &str) {
+    for line in [
+        "secret depot-guard-token depot-guard-token",
+        "config depot-guard-config /etc/depot/config.toml",
+        "config depot-ca /etc/depot/ca.pem",
+    ] {
+        assert!(spec.lines().any(|l| l == line), "{line} is missing: {spec}");
+    }
+}
+
+fn mars() -> String {
+    update_bus("mars", NEW, None).unwrap()
+}
+
+#[test]
+fn issue_796_a_guard_that_has_everything_gets_one_update_with_no_secret_or_config_flags() {
+    let service = Service::with(FULL, "completed");
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    let updates = service.updates();
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert!(
+        !updates[0].contains("--secret") && !updates[0].contains("--config"),
+        "{}",
+        updates[0]
+    );
+    assert!(
+        service.spec().contains(&format!("image {NEW}")),
+        "{}",
+        service.spec()
+    );
+    attached(&service.spec());
+    kept(&service.spec());
+}
+
+#[test]
+fn issue_796_a_guard_the_old_command_left_without_token_or_config_is_healed_by_running_it_again() {
+    let service = Service::with(
+        "image OLD\nreserve-cpu 1\nreserve-memory 4GiB\nlabel depot.guard=true\n",
+        "completed",
+    );
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    let updates = service.updates();
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert!(!updates[0].contains("-rm"), "{}", updates[0]);
+    attached(&service.spec());
+    kept(&service.spec());
+    assert!(service.spec().contains(&format!("image {NEW}")));
+}
+
+#[test]
+fn issue_796_only_the_missing_config_is_added() {
+    let service = Service::with(
+        "image OLD\nsecret depot-guard-token depot-guard-token\nconfig depot-guard-config /etc/depot/config.toml\n",
+        "completed",
+    );
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    let updates = service.updates();
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert!(
+        updates[0].contains("--config-add source=depot-ca,target=/etc/depot/ca.pem"),
+        "{}",
+        updates[0]
+    );
+    assert!(
+        !updates[0].contains("--secret")
+            && !updates[0].contains("depot-guard-config")
+            && !updates[0].contains("-rm"),
+        "{}",
+        updates[0]
+    );
+    attached(&service.spec());
+}
+
+#[test]
+fn issue_796_a_config_attached_at_another_path_stops_the_command_before_anything_changes() {
+    let service = Service::with(
+        &FULL.replace("/etc/depot/ca.pem", "/etc/depot/other.pem"),
+        "completed",
+    );
+    let before = service.spec();
+    let (ok, said) = service.run(&mars());
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("depot-ca") && said.contains("/etc/depot/other.pem"),
+        "{said}"
+    );
+    assert!(service.updates().is_empty(), "{:?}", service.updates());
+    assert_eq!(service.spec(), before);
+}
+
+#[test]
+fn issue_796_a_refused_update_leaves_the_old_guard_with_its_token_and_config_and_prints_the_error()
+{
+    let service = Service::with(
+        "image OLD\nsecret depot-guard-token depot-guard-token\nconfig depot-guard-config /etc/depot/config.toml\nreserve-cpu 1\nreserve-memory 4GiB\nlabel depot.guard=true\n",
+        "completed",
+    );
+    service.mark("refuse", "config references 'depot-ca' and 'depot-ca' have a conflicting target: '/etc/depot/ca.pem'");
+    let before = service.spec();
+    let (ok, said) = service.run(&mars());
+    assert!(!ok, "{said}");
+    assert!(said.contains("have a conflicting target"), "{said}");
+    assert_eq!(service.spec(), before);
+    assert!(
+        service
+            .spec()
+            .contains("secret depot-guard-token depot-guard-token"),
+        "{}",
+        service.spec()
+    );
+    assert!(
+        service
+            .spec()
+            .contains("config depot-guard-config /etc/depot/config.toml"),
+        "{}",
+        service.spec()
+    );
+    assert!(service.spec().contains(&format!("image {OLD}")));
+    assert!(!said.contains("is running"), "{said}");
+}
+
+#[test]
+fn issue_796_the_command_waits_for_the_new_guard_and_says_it_runs() {
+    let service = Service::with(FULL, "completed");
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    assert!(service.polls() >= 2, "{}", service.read("calls"));
+    assert!(said.contains("is running"), "{said}");
+}
+
+#[test]
+fn issue_796_a_new_guard_that_fails_ends_with_the_tasks_error_and_a_failure() {
+    let service = Service::with(FULL, "paused");
+    let (ok, said) = service.run(&mars());
+    assert!(!ok, "{said}");
+    assert!(said.contains("non-zero exit (201)"), "{said}");
+    assert!(said.contains("update paused"), "{said}");
+    assert!(!said.contains("is running"), "{said}");
+}
+
+#[test]
+fn issue_796_a_guard_that_never_comes_up_is_given_up_on_after_a_limit() {
+    let service = Service::with(FULL, "updating");
+    let (ok, said) = service.run(&mars());
+    assert!(!ok, "{said}");
+    assert!(service.polls() <= 100, "{}", service.polls());
+    assert!(said.contains("did not come up"), "{said}");
+}
+
+#[test]
+fn issue_796_a_paused_bus_returns_at_once_and_says_the_guard_starts_on_resume() {
+    let service = Service::with(FULL, "pending");
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    assert!(service.polls() <= 5, "{}", service.polls());
+    assert!(
+        said.contains("paused") && said.contains("resumed"),
+        "{said}"
+    );
+}
+
+#[test]
+fn issue_796_the_card_probe_adds_the_socket_once_and_a_second_run_does_not_add_it_again() {
+    let service = Service::with(FULL, "completed");
+    let command = update_bus("mars", NEW, Some(("higara:5000/depot-gpu@sha256:aa", 1))).unwrap();
+    let (ok, said) = service.run(&command);
+    assert!(ok, "{said}");
+    assert!(
+        service.spec().contains("mount /var/run/docker.sock"),
+        "{}",
+        service.spec()
+    );
+    assert!(service.spec().contains("user 0"), "{}", service.spec());
+    let (ok, said) = service.run(&command);
+    assert!(ok, "{said}");
+    assert_eq!(service.updates().len(), 2);
+    assert!(
+        !service.updates()[1].contains("--mount-add"),
+        "{}",
+        service.updates()[1]
+    );
+    kept(&service.spec());
+}
+
+#[test]
+fn issue_796_join_updates_a_guard_that_exists_quietly_and_creates_one_that_does_not() {
+    let command = format!(
+        "{} || echo created",
+        update_command(
+            "depot-guard-mars",
+            "--reserve-cpu 2 --reserve-memory 8GiB",
+            NEW,
+            true,
+            None
+        )
+    );
+    let service = Service::with(FULL, "completed");
+    let (ok, said) = service.run(&command);
+    assert!(ok, "{said}");
+    assert_eq!(said.trim(), "", "{said}");
+    assert_eq!(service.updates().len(), 1);
+    assert!(
+        service.updates()[0].contains("--reserve-cpu 2 --reserve-memory 8GiB"),
+        "{}",
+        service.updates()[0]
+    );
+    assert!(
+        service.spec().contains("reserve-cpu 2"),
+        "{}",
+        service.spec()
+    );
+
+    let gone = Service::with(FULL, "completed");
+    gone.mark("gone", "");
+    let (ok, said) = gone.run(&command);
+    assert!(ok, "{said}");
+    assert!(said.contains("created"), "{said}");
+    assert!(gone.updates().is_empty());
+}
