@@ -1632,7 +1632,7 @@ impl Coordinator {
             .iter()
             .map(|w| {
                 let arm = arms.iter().find(|a| a.platform == w.platform);
-                bus_fit(&self.config().fleet, w, arm.unwrap_or(&arms[0]))
+                bus_fit(&self.config(), w, arm.unwrap_or(&arms[0]))
             })
             .collect();
         Placement {
@@ -4529,6 +4529,55 @@ impl Coordinator {
                 let mut reason =
                     format!("number {waiting} in the queue, waiting for room on a bus");
                 for n in slots.iter().filter(|n| arches.contains(&n.platform.arch)) {
+                    let missing: Vec<&str> = requires
+                        .iter()
+                        .filter(|r| !n.labels.contains(r))
+                        .map(String::as_str)
+                        .collect();
+                    let kept_for: Vec<&str> = n
+                        .exclusive
+                        .iter()
+                        .filter(|e| !requires.contains(e))
+                        .map(String::as_str)
+                        .collect();
+                    if !missing.is_empty() {
+                        reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
+                    }
+                    if !kept_for.is_empty() {
+                        reason.push_str(&format!(
+                            "; {} takes only passengers that require {}",
+                            n.name,
+                            kept_for.join(", ")
+                        ));
+                    }
+                    if !missing.is_empty() || !kept_for.is_empty() {
+                        continue;
+                    }
+                    let mut short = Vec::new();
+                    if want.nano_cpus > n.free.nano_cpus {
+                        short.push(format!(
+                            "cpu (wants {}, free {})",
+                            format_cpu(want.nano_cpus),
+                            format_cpu(n.free.nano_cpus)
+                        ));
+                    }
+                    if want.memory_bytes > n.free.memory_bytes {
+                        short.push(format!(
+                            "memory (wants {}, free {})",
+                            format_memory(want.memory_bytes),
+                            format_memory(n.free.memory_bytes)
+                        ));
+                    }
+                    if let Some((wanted, free)) = disk_short(n) {
+                        short.push(format!(
+                            "disk (wants {}, budget left {})",
+                            format_bytes(wanted),
+                            format_bytes(free)
+                        ));
+                    }
+                    if !short.is_empty() {
+                        reason.push_str(&format!("; {}: {}", n.name, short.join(", ")));
+                    }
                     if let Some(wait) = disk_wait(n) {
                         reason.push_str(&format!("; {wait}"));
                     }
@@ -4537,27 +4586,6 @@ impl Coordinator {
                     }
                     if let Some(wait) = overcommit_wait(n, gap) {
                         reason.push_str(&format!("; {wait}"));
-                    }
-                    let missing: Vec<&str> = requires
-                        .iter()
-                        .filter(|r| !n.labels.contains(r))
-                        .map(String::as_str)
-                        .collect();
-                    if !missing.is_empty() {
-                        reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
-                    }
-                    let kept_for: Vec<&str> = n
-                        .exclusive
-                        .iter()
-                        .filter(|e| !requires.contains(e))
-                        .map(String::as_str)
-                        .collect();
-                    if !kept_for.is_empty() {
-                        reason.push_str(&format!(
-                            "; {} takes only passengers that require {}",
-                            n.name,
-                            kept_for.join(", ")
-                        ));
                     }
                     if let (true, Some(fault)) = (gpus > 0, &n.gpu_fault) {
                         reason.push_str(&format!("; {} gpu probe failed: {fault}", n.name));
@@ -5120,7 +5148,7 @@ fn placement_score(
     }
 }
 
-fn bus_fit(fleet: &Fleet, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
+fn bus_fit(config: &DepotConfig, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
     let mut blockers = Vec::new();
     if !bus.eligible {
         blockers.push(Blocker::NotEligible);
@@ -5163,16 +5191,41 @@ fn bus_fit(fleet: &Fleet, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
             });
         }
     }
-    let score = blockers.is_empty().then(|| {
+    let mut remarks = Vec::new();
+    let missing: Vec<&str> = bus.missing(&request.requires).map(String::as_str).collect();
+    if !missing.is_empty() {
+        remarks.push(format!("{} lacks {}", bus.hostname, missing.join(", ")));
+    }
+    let kept_for: Vec<&str> = bus
+        .exclusive
+        .iter()
+        .filter(|e| !request.requires.contains(e))
+        .map(String::as_str)
+        .collect();
+    if !kept_for.is_empty() {
+        remarks.push(format!(
+            "{} takes only passengers that require {}",
+            bus.hostname,
+            kept_for.join(", ")
+        ));
+    }
+    if config.is_control(bus) {
+        remarks.push(format!(
+            "{} is a control bus and takes no passengers",
+            bus.hostname
+        ));
+    }
+    let score = (blockers.is_empty() && remarks.is_empty()).then(|| {
         let left = ResourceRequest {
             nano_cpus: free_cpus.saturating_sub(request.resources.nano_cpus),
             memory_bytes: free_bytes.saturating_sub(request.resources.memory_bytes),
         };
-        placement_score(fleet, bus.total, left, bus.load)
+        placement_score(&config.fleet, bus.total, left, bus.load)
     });
     BusFit {
         bus: bus.id.clone(),
         blockers,
+        remarks,
         score,
     }
 }

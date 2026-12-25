@@ -1225,12 +1225,13 @@ fn placement_lines(placement: &Placement) -> Vec<String> {
         .buses
         .iter()
         .map(|bus| {
-            let why = if bus.blockers.is_empty() {
+            let why = if bus.blockers.is_empty() && bus.remarks.is_empty() {
                 "has room now".to_string()
             } else {
                 bus.blockers
                     .iter()
                     .map(blocker)
+                    .chain(bus.remarks.iter().map(|r| plain(r)))
                     .collect::<Vec<_>>()
                     .join(", ")
             };
