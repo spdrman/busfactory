@@ -14,8 +14,8 @@ pub use journal::{
     decode, encode, journal_path, recover, CliFact, CliJournal, CliRecord, Next, Recovered,
     CLI_JOURNAL_VERSION,
 };
-pub use resume::{resume, Action, Ground, Plan, Restart, ResumeError, RESUME_PROMPT};
 pub use registry::{
     Caps, Change, CliRow, Journey, JourneyEvent, Refusal, Registry, STALLED_AFTER_MS,
 };
+pub use resume::{resume, Action, Ground, Plan, Restart, ResumeError, System, RESUME_PROMPT};
 pub use watch::{CliEnd, CliEvent, CliState, Hook, HookKind, Signal, Usage, Wait, Watch};
