@@ -7,10 +7,14 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use busfactory_depot::cleanup::{BusDocker, ImageInfo, Janitor, Policy, Resource};
 use busfactory_depot::commands::bus_lines;
+use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::bus::{Hardware, StorageDevice, StorageKind};
-use busfactory_depot_core::config::Bus;
+use busfactory_depot_core::clock::FakeClock;
+use busfactory_depot_core::config::{Bus, DepotConfig};
 use busfactory_depot_core::drive_life::{Basis, DriveKind, Outlook, RatingSource, DAY_MS};
+use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::io_attribution::DiskRate;
+use busfactory_depot_core::ResourceRequest;
 use rig::{rig_with, Rig};
 use serde_json::Value;
 
@@ -112,14 +116,14 @@ async fn on(change: impl FnOnce(&mut Bus)) -> (Rig, Arc<Reader>) {
     .await;
     let reader = Arc::new(Reader::default());
     *reader.written_units.lock().unwrap() = 12_345_678;
-    attach(&rig, &reader);
+    attach(&rig.coordinator, &reader);
     (rig, reader)
 }
 
-fn attach(rig: &Rig, reader: &Arc<Reader>) {
+fn attach(coordinator: &Coordinator, reader: &Arc<Reader>) {
     let mut buses: BTreeMap<String, Arc<dyn BusDocker>> = BTreeMap::new();
     buses.insert("w1".into(), reader.clone());
-    rig.coordinator.set_janitor(Janitor {
+    coordinator.set_janitor(Janitor {
         buses,
         policy: Policy {
             approved: Vec::new(),
@@ -127,7 +131,7 @@ fn attach(rig: &Rig, reader: &Arc<Reader>) {
             fleet_repos: Vec::new(),
         },
     });
-    rig.coordinator.report_hardware("w1", storage());
+    coordinator.report_hardware("w1", storage());
 }
 
 async fn drives(rig: &Rig) -> Vec<busfactory_depot_core::drive_life::DriveLife> {
@@ -187,7 +191,7 @@ async fn a_bus_that_did_not_switch_it_on_is_never_read_and_shows_nothing_764() {
     })
     .await;
     let reader = Arc::new(Reader::default());
-    attach(&rig, &reader);
+    attach(&rig.coordinator, &reader);
     rig.coordinator.read_drives().await;
     assert!(reader.asked.lock().unwrap().is_empty());
     let reply = rig.coordinator.buses().await;
@@ -210,7 +214,7 @@ async fn without_a_smartctl_image_nothing_is_started_764() {
     })
     .await;
     let reader = Arc::new(Reader::default());
-    attach(&rig, &reader);
+    attach(&rig.coordinator, &reader);
     rig.coordinator.read_drives().await;
     assert!(reader.asked.lock().unwrap().is_empty());
 }
@@ -285,30 +289,52 @@ async fn a_reader_that_fails_is_audited_and_shows_nothing_764() {
     assert!(entry.detail.to_string().contains("image not found"));
 }
 
+fn opened(state: &std::path::Path, clock: &Arc<FakeClock>) -> Arc<Coordinator> {
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_bus(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 << 30,
+        },
+    );
+    let mut config = DepotConfig::default();
+    config.server.state_dir = state.to_path_buf();
+    config.fleet.smartctl_image = Some(IMAGE.into());
+    config.buses.insert(
+        "w1".into(),
+        Bus {
+            drive_counters: true,
+            ..Bus::default()
+        },
+    );
+    Coordinator::open(config, None, backend, clock.clone()).unwrap()
+}
+
 #[tokio::test]
 async fn the_numbers_survive_a_restart_and_are_not_read_again_within_the_day_764() {
-    let (rig, reader) = on(|_| {}).await;
-    rig.coordinator.read_drives().await;
-    let state = rig.coordinator.config().server.state_dir.clone();
-    let again = rig_with(|config, _| {
-        config.server.state_dir = state.clone();
-        config.fleet.smartctl_image = Some(IMAGE.into());
-        config.buses.insert(
-            "w1".into(),
-            Bus {
-                drive_counters: true,
-                ..Bus::default()
-            },
-        );
-    })
-    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(100 * DAY_MS));
+    let first = Arc::new(Reader::default());
+    *first.written_units.lock().unwrap() = 12_345_678;
+    {
+        let coordinator = opened(dir.path(), &clock);
+        attach(&coordinator, &first);
+        coordinator.read_drives().await;
+    }
+    let coordinator = opened(dir.path(), &clock);
     let quiet = Arc::new(Reader::default());
-    attach(&again, &quiet);
-    again.clock.advance(0);
-    again.coordinator.read_drives().await;
+    attach(&coordinator, &quiet);
+    coordinator.read_drives().await;
     assert!(quiet.asked.lock().unwrap().is_empty());
-    assert_eq!(drives(&again).await.len(), 2);
-    assert_eq!(reader.asked.lock().unwrap().len(), 1);
+    let found = coordinator.buses().await.drive_life.remove("w1").unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].written_bytes, Some(6_320_987_136_000));
+    assert_eq!(first.asked.lock().unwrap().len(), 1);
+    clock.advance(DAY_MS);
+    *quiet.written_units.lock().unwrap() = 12_345_678 + 1_953_125;
+    coordinator.read_drives().await;
+    assert_eq!(quiet.asked.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -334,8 +360,14 @@ async fn the_rates_of_a_disk_ride_along_while_the_drive_is_on_the_list_764() {
 async fn buses_json_and_the_text_listing_show_the_numbers_and_never_a_serial_764() {
     let (rig, _) = on(|_| {}).await;
     rig.coordinator.read_drives().await;
-    let token = std::fs::read_to_string(rig.coordinator.config().server.state_dir.join("client.token"))
-        .unwrap();
+    let token = std::fs::read_to_string(
+        rig.coordinator
+            .config()
+            .server
+            .state_dir
+            .join("client.token"),
+    )
+    .unwrap();
     let reply = rig
         .http
         .get(format!("{}/v1/buses", rig.url))
@@ -351,7 +383,10 @@ async fn buses_json_and_the_text_listing_show_the_numbers_and_never_a_serial_764
     assert_eq!(disk["device"], "nvme0n1");
     assert_eq!(disk["outlook"]["state"], "years");
     assert_eq!(disk["wear_percent"], 3);
-    assert_eq!(json["drive_life"]["w1"][1]["outlook"]["state"], "not_available");
+    assert_eq!(
+        json["drive_life"]["w1"][1]["outlook"]["state"],
+        "not_available"
+    );
     let lines = bus_lines(&rig.coordinator.buses().await).join("\n");
     assert!(lines.contains("nvme0n1"), "{lines}");
     assert!(lines.contains("years"), "{lines}");
@@ -388,7 +423,11 @@ fn the_reader_container_has_only_the_disks_read_only_and_no_network_764() {
 fn a_device_name_that_is_not_a_plain_disk_is_never_passed_in_764() {
     let body = busfactory_depot::cleanup_docker::smartctl_container(
         IMAGE,
-        &["/dev/../etc/shadow".to_owned(), "/dev/sda; reboot".to_owned(), "/dev/sdb".to_owned()],
+        &[
+            "/dev/../etc/shadow".to_owned(),
+            "/dev/sda; reboot".to_owned(),
+            "/dev/sdb".to_owned(),
+        ],
     );
     let devices = body.host_config.unwrap().devices.unwrap();
     assert_eq!(devices.len(), 1);

@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Added (depot)
+
+* Lifetime reads, writes, wear and years left (average plus or minus standard deviation) per disk of a bus (#764). It is off until a bus sets `drive_counters = true`, then a short read-only container with only the disk devices and no network runs `smartctl --json` on the bus's own engine once a day (`fleet.smartctl_image`, `fleet.bus_engines`). Ratings come from `drive_tbw` in the config, then from a table of published maker ratings with its sources (about 25 KiB in the coordinator), then from the wear percentage. `buses`, `buses --json` and `doctor` show it. Serial numbers are never kept.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

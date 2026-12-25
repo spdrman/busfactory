@@ -893,6 +893,24 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             disk_cell(w.disk.as_ref()),
             w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
         ));
+        for drive in reply.drive_life.get(&w.id).into_iter().flatten() {
+            let rate = drive.rate.as_ref().map_or_else(String::new, |r| {
+                format!(
+                    "  now read {:.1} write {:.1} MB/s, {} read {} write ops/s",
+                    r.read_bytes_per_s as f64 / 1e6,
+                    r.write_bytes_per_s as f64 / 1e6,
+                    r.read_ops_per_s,
+                    r.write_ops_per_s
+                )
+            });
+            let warning = drive
+                .warning()
+                .map_or_else(String::new, |why| format!("  WARNING: {why}"));
+            lines.push(format!(
+                "  drive {}{rate}{warning}",
+                plain(&drive.describe())
+            ));
+        }
     }
     lines
 }
@@ -938,6 +956,7 @@ pub async fn probe(
     let mut timed_out_before = false;
     let mut sample_io = false;
     let mut io_before = None;
+    let mut previous_disks: Option<(String, u64)> = None;
     let started = std::time::Instant::now();
     let sys_root = proc_root
         .parent()
@@ -1032,13 +1051,27 @@ pub async fn probe(
             io_before = None;
             None
         };
+        let diskstats = std::fs::read_to_string(proc_root.join("diskstats")).ok();
+        let tick_ms = started.elapsed().as_millis() as u64;
+        let disk_rates = previous_disks
+            .as_ref()
+            .zip(diskstats.as_deref())
+            .map_or_else(Vec::new, |((before, at_ms), after)| {
+                busfactory_depot_core::io_attribution::disk_rates(
+                    before,
+                    after,
+                    tick_ms.saturating_sub(*at_ms),
+                    |name| hardware.storage.iter().any(|device| device.name == name),
+                )
+            });
+        previous_disks = diskstats.map(|text| (text, tick_ms));
         let report = LoadReport {
             load,
             mem_available_bytes: read_mem_available(proc_root),
             gpu: None,
             hardware: Some(hardware.clone()),
             io_top,
-            disk_rates: Vec::new(),
+            disk_rates,
         };
         sample_io = match client.send_report(bus, &report).await {
             Ok(asked) => asked,

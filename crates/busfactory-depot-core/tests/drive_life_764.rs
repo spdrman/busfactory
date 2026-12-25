@@ -162,7 +162,10 @@ fn the_rating_comes_from_the_config_then_the_table_764() {
     let table = choose_rating(None, Some("Samsung SSD 990 PRO 1TB")).unwrap();
     assert_eq!(table.source, RatingSource::Table);
     near(table.tbw_tb, 600.0);
-    assert!(table.url.as_deref().is_some_and(|u| u.starts_with("https://")));
+    assert!(table
+        .url
+        .as_deref()
+        .is_some_and(|u| u.starts_with("https://")));
     let table = choose_rating(None, Some("Samsung SSD 870 EVO 1TB")).unwrap();
     near(table.tbw_tb, 600.0);
     assert!(choose_rating(None, Some("NoSuchMaker Disk 9000")).is_none());
@@ -177,11 +180,7 @@ fn no_writes_at_all_gives_no_years_764() {
 
 #[test]
 fn one_week_of_history_uses_the_lifetime_average_without_a_deviation_764() {
-    let found = outlook(
-        &ssd(10, None, Some(1680)),
-        Some(&rated(600.0)),
-        &[2 * TB],
-    );
+    let found = outlook(&ssd(10, None, Some(1680)), Some(&rated(600.0)), &[2 * TB]);
     let (mean, sd, basis, rating) = years(found);
     near(mean, 11.307_323_75);
     assert_eq!(sd, None);
@@ -214,7 +213,10 @@ fn without_a_rating_the_wear_percentage_decides_what_is_left_764() {
 fn below_five_percent_wear_without_a_rating_says_it_is_too_early_764() {
     let found = outlook(&ssd(3, Some(4), Some(500)), None, &[TB; 4]);
     assert_eq!(found, Outlook::TooEarly);
-    assert_eq!(outlook(&ssd(3, None, Some(500)), None, &[TB; 4]), Outlook::NoRating);
+    assert_eq!(
+        outlook(&ssd(3, None, Some(500)), None, &[TB; 4]),
+        Outlook::NoRating
+    );
 }
 
 #[test]
@@ -249,7 +251,10 @@ fn hard_disks_and_virtual_disks_and_drives_without_counters_have_no_years_764() 
     assert_eq!(outlook(&virtual_disk, None, &[]), Outlook::NotAvailable);
     let mut blind = ssd(1, None, Some(10));
     blind.written_bytes = None;
-    assert_eq!(outlook(&blind, Some(&rated(600.0)), &[]), Outlook::NotAvailable);
+    assert_eq!(
+        outlook(&blind, Some(&rated(600.0)), &[]),
+        Outlook::NotAvailable
+    );
 }
 
 fn daily(days: u64, per_day_tb: u64) -> Vec<Sample> {
@@ -289,15 +294,34 @@ fn a_total_that_goes_down_means_a_new_drive_and_the_history_starts_again_764() {
 
 #[test]
 fn a_drive_with_a_failing_check_or_under_a_year_left_warns_764() {
-    let healthy = assemble(&ssd(100, None, Some(5000)), Some(&rated(600.0)), &[TB; 4], 1);
+    let healthy = assemble(
+        &ssd(100, None, Some(5000)),
+        Some(&rated(600.0)),
+        &[TB; 4],
+        1,
+    );
     assert_eq!(healthy.warning(), None);
     let mut failing = ssd(100, None, Some(5000));
     failing.healthy = Some(false);
     let life = assemble(&failing, Some(&rated(600.0)), &[TB; 4], 1);
     assert!(life.warning().unwrap().contains("health check"));
-    let short = assemble(&ssd(590, None, Some(5000)), Some(&rated(600.0)), &[TB; 4], 1);
-    assert!(short.warning().unwrap().contains("year"), "{:?}", short.warning());
-    let past = assemble(&ssd(650, None, Some(5000)), Some(&rated(600.0)), &[TB; 4], 1);
+    let short = assemble(
+        &ssd(590, None, Some(5000)),
+        Some(&rated(600.0)),
+        &[TB; 4],
+        1,
+    );
+    assert!(
+        short.warning().unwrap().contains("year"),
+        "{:?}",
+        short.warning()
+    );
+    let past = assemble(
+        &ssd(650, None, Some(5000)),
+        Some(&rated(600.0)),
+        &[TB; 4],
+        1,
+    );
     assert!(past.warning().unwrap().contains("rated"));
     let hdd = assemble(&parse_smartctl(&fixture("hdd.json")).unwrap(), None, &[], 1);
     assert_eq!(hdd.warning(), None);
@@ -326,7 +350,8 @@ fn the_years_read_as_average_plus_or_minus_deviation_764() {
 
 #[test]
 fn rates_come_from_two_diskstats_readings_and_skip_partitions_764() {
-    let before = "259 0 nvme0n1 100 0 1000 0 50 0 0 0 0 0 0\n259 1 nvme0n1p1 100 0 1000 0 50 0 0 0 0 0 0\n";
+    let before =
+        "259 0 nvme0n1 100 0 1000 0 50 0 0 0 0 0 0\n259 1 nvme0n1p1 100 0 1000 0 50 0 0 0 0 0 0\n";
     let after = "259 0 nvme0n1 120 0 5000 0 60 0 2000 0 0 0 0\n259 1 nvme0n1p1 120 0 5000 0 60 0 2000 0 0 0 0\n";
     let found = disk_rates(before, after, 2000, |name| name == "nvme0n1");
     assert_eq!(found.len(), 1);

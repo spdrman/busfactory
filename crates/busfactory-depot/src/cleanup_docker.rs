@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use bollard::models::{ContainerCreateBody, DeviceMapping, HostConfig};
 use bollard::query_parameters::{
     ListContainersOptionsBuilder, ListImagesOptionsBuilder, ListVolumesOptionsBuilder,
     RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder, RemoveVolumeOptionsBuilder,
@@ -70,8 +71,49 @@ pub fn janitor(
     }))
 }
 
-pub fn smartctl_container(image: &str, devices: &[String]) -> bollard::models::ContainerCreateBody {
-    unimplemented!("{image} {devices:?}")
+pub fn smartctl_container(image: &str, devices: &[String]) -> ContainerCreateBody {
+    let disks: Vec<&String> = devices
+        .iter()
+        .filter(|device| {
+            device.strip_prefix("/dev/").is_some_and(|name| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
+            })
+        })
+        .collect();
+    let mut cmd = vec![
+        "-c".to_owned(),
+        "for disk in \"$@\"; do smartctl --json=c -a \"$disk\"; echo; done".to_owned(),
+        "reader".to_owned(),
+    ];
+    cmd.extend(disks.iter().map(|disk| (*disk).clone()));
+    ContainerCreateBody {
+        image: Some(image.to_owned()),
+        entrypoint: Some(vec!["sh".to_owned()]),
+        cmd: Some(cmd),
+        network_disabled: Some(true),
+        host_config: Some(HostConfig {
+            network_mode: Some("none".to_owned()),
+            readonly_rootfs: Some(true),
+            cap_drop: Some(vec!["ALL".to_owned()]),
+            cap_add: Some(vec!["SYS_RAWIO".to_owned(), "SYS_ADMIN".to_owned()]),
+            security_opt: Some(vec!["no-new-privileges".to_owned()]),
+            devices: Some(
+                disks
+                    .iter()
+                    .map(|disk| DeviceMapping {
+                        path_on_host: Some((*disk).clone()),
+                        path_in_container: Some((*disk).clone()),
+                        cgroup_permissions: Some("r".to_owned()),
+                    })
+                    .collect(),
+            ),
+            memory: Some(128 << 20),
+            pids_limit: Some(64),
+            nano_cpus: Some(500_000_000),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
 }
 
 fn text<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
@@ -209,6 +251,16 @@ impl BusDocker for DockerBus {
             Err(e) if is_gone(&e) => Ok(()),
             Err(e) => Err(format!("remove container: {e}")),
         }
+    }
+
+    async fn read_drives(&self, image: &str, devices: &[String]) -> Result<String, String> {
+        crate::gpu_probe::run_container(
+            &self.docker,
+            smartctl_container(image, devices),
+            "the drive read",
+            std::time::Duration::from_secs(120),
+        )
+        .await
     }
 
     async fn remove_volume(&self, id: &str) -> Result<(), String> {

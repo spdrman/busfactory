@@ -72,7 +72,10 @@ pub trait BusDocker: Send + Sync {
         Ok(Vec::new())
     }
     async fn read_drives(&self, image: &str, devices: &[String]) -> Result<String, String> {
-        Err(format!("this engine cannot read {} drives with {image}", devices.len()))
+        Err(format!(
+            "this engine cannot read {} drives with {image}",
+            devices.len()
+        ))
     }
 }
 

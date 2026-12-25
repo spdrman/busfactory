@@ -332,6 +332,9 @@ impl Api {
         if let Some(top) = report.io_top {
             self.coordinator.report_io_top(bus, top);
         }
+        if !report.disk_rates.is_empty() {
+            self.coordinator.report_disk_rates(bus, report.disk_rates);
+        }
         ok(&serde_json::json!({ "sample_io": self.coordinator.sampling_io(bus) }))
     }
 

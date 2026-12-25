@@ -57,6 +57,7 @@ mod arch_share;
 mod budget;
 mod cache;
 mod cleaning;
+mod drives;
 mod fleet;
 mod fleet_watch;
 mod gc;
@@ -112,6 +113,7 @@ pub struct Coordinator {
     mem_available: Mutex<HashMap<String, (u64, u64)>>,
     backoff: Mutex<busfactory_depot_core::headroom::Backoff>,
     hardware: Mutex<HashMap<String, Hardware>>,
+    disk_rates: Mutex<HashMap<String, (Vec<busfactory_depot_core::io_attribution::DiskRate>, u64)>>,
     io_watch: Mutex<crate::io_watch::IoWatch>,
     readers: store::Readers,
     /// What passenger tokens are made from; see [`runner`].
@@ -469,6 +471,7 @@ impl Coordinator {
             mem_available: Mutex::default(),
             backoff: Mutex::new(backoff),
             hardware: Mutex::default(),
+            disk_rates: Mutex::default(),
             io_watch: Mutex::default(),
             readers,
             janitor: Mutex::default(),
@@ -842,7 +845,20 @@ impl Coordinator {
     }
 
     pub async fn run(&self) {
-        tokio::join!(self.dispatch_loop(), self.upkeep_loop(), self.reap_loop());
+        tokio::join!(
+            self.dispatch_loop(),
+            self.upkeep_loop(),
+            self.reap_loop(),
+            self.drive_loop()
+        );
+    }
+
+    async fn drive_loop(&self) {
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        loop {
+            self.read_drives().await;
+            tokio::time::sleep(Duration::from_secs(600)).await;
+        }
     }
 
     async fn upkeep_loop(&self) {
@@ -2258,14 +2274,6 @@ impl Coordinator {
         lock(&self.io_watch).sampling(bus)
     }
 
-    pub async fn read_drives(&self) {
-        unimplemented!()
-    }
-
-    pub fn report_disk_rates(&self, bus: &str, rates: Vec<busfactory_depot_core::io_attribution::DiskRate>) {
-        unimplemented!("{bus} {rates:?}")
-    }
-
     pub fn report_hardware(&self, bus: &str, hardware: Hardware) {
         const MAX_BUSES: usize = 256;
         let mut known = lock(&self.hardware);
@@ -2493,7 +2501,7 @@ impl Coordinator {
         let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &buses);
         BusesResponse {
             io_top,
-            drive_life: BTreeMap::new(),
+            drive_life: self.drive_life(&buses),
             buses,
             observed_at_ms: now,
             backend_healthy: backend_error.is_none(),
