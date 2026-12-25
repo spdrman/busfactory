@@ -55,7 +55,7 @@ If the wait runs out (`depot_timeout_secs`, or the `timeout` the call asked for)
 
 ## The escape hatch
 
-Some things depot can't run: anything that needs Docker, Compose or Testcontainers, image builds, devices, a GUI. A routed command with no `platform` in its rule or profile runs on either arch, whichever bus is free (#805), and `platform = "amd64"` or `"arm64"` pins it; a command whose output is arch-specific needs one of those. Put those in `depot_local` in your own config; they run here like any other command. That goes for a repository whose Docker tests need it too: the line lives in your config, not in the project's. To switch routing off, remove your `depot_switchboard` entries and use `depot_local` for whatever a project's switchboard rules still catch. The tool has no flag a driver can set to skip a switchboard rule.
+Some things depot can't run: anything that needs Docker, Compose or Testcontainers, image builds, devices, a GUI. A routed command with no `platform` in its rule or profile runs on either arch, whichever bus is free (#805), and `platform = "amd64"` or `"arm64"` pins it; a command whose output is arch-specific needs one of those. For what depot can't run at all, put those in `depot_local` in your own config; they run here like any other command. That goes for a repository whose Docker tests need it too: the line lives in your config, not in the project's. To switch routing off, remove your `depot_switchboard` entries and use `depot_local` for whatever a project's switchboard rules still catch. The tool has no flag a driver can set to skip a switchboard rule.
 
 ## What this isn't
 

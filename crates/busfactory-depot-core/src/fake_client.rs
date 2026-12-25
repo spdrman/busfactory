@@ -271,10 +271,7 @@ impl DepotClient for FakeClient {
         if state.older && !request.alternatives.is_empty() {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
-                format!(
-                    "this fleet's coordinator is {} and cannot place --platform any as one passenger",
-                    crate::fallback::OLDER_THAN_CLIENT
-                ),
+                crate::fallback::OLDER_COORDINATOR,
             ));
         }
         if let Some(id) = state.keys.get(&request.idempotency_key).copied() {

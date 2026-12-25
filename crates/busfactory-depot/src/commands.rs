@@ -1729,7 +1729,7 @@ async fn send(
             .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
     let known = config
         .with_fleet_images(
-            spec.profile.as_deref(),
+            spec.profile.as_deref().filter(|_| !any),
             platform.is_some() || (!any && gpus > 0),
             client,
         )
@@ -1751,9 +1751,10 @@ async fn send(
             }
         }
     }
-    if let Some(said) = root
+    for said in root
         .as_deref()
-        .and_then(|root| busfactory_depot_core::toolchain::warning(config, &request.image, root))
+        .map(|root| busfactory_depot_core::toolchain::warnings(&known, &request, root))
+        .unwrap_or_default()
     {
         eprintln!("depot: warning: {said}");
     }

@@ -468,7 +468,7 @@ impl DepotClient for HttpClient {
             if e.message.contains("unknown field `alternatives`") {
                 return DepotError::new(
                     ErrorCode::InvalidArgument,
-                    "this fleet's coordinator is older than this client and cannot place --platform any as one passenger; update the coordinator, or pin --platform amd64 or arm64",
+                    busfactory_depot_core::fallback::OLDER_COORDINATOR,
                 );
             }
             e

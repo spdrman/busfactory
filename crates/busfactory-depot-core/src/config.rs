@@ -1365,8 +1365,10 @@ impl DepotConfig {
         let request = self.with_alternatives(request)?;
         let named_by_arch = request
             .image
-            .ends_with(&format!("-{}", request.platform.arch.as_str()));
-        let note = (request.alternatives.is_empty() && !named_by_arch).then(|| {
+            .split('-')
+            .any(|part| part == "amd64" || part == "arm64");
+        let listed = self.images.contains_key(&request.image);
+        let note = (request.alternatives.is_empty() && listed && !named_by_arch).then(|| {
             format!(
                 "image {} has no partner for the other CPU type, so this runs on {} buses only; add an approved alias for the other arch to let it run on either",
                 request.image,

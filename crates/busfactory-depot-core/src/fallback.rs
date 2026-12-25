@@ -3,7 +3,7 @@ use crate::client::DepotClient;
 use crate::request::PassengerRequest;
 use crate::{DepotError, ErrorCode};
 
-pub const OLDER_THAN_CLIENT: &str = "older than this client";
+pub const OLDER_COORDINATOR: &str = "this fleet's coordinator is older than this client and cannot place --platform any as one passenger; update the coordinator, or pin --platform amd64 or arm64";
 
 pub async fn submit_portable(
     client: &dyn DepotClient,
@@ -15,7 +15,7 @@ pub async fn submit_portable(
             if fall_back
                 && !request.alternatives.is_empty()
                 && e.code == ErrorCode::InvalidArgument
-                && e.message.contains(OLDER_THAN_CLIENT) =>
+                && e.message == OLDER_COORDINATOR =>
         {
             let own = PassengerRequest {
                 alternatives: Vec::new(),
@@ -23,7 +23,7 @@ pub async fn submit_portable(
             };
             let reply = client.submit(&own).await?;
             let note = format!(
-                "this fleet's coordinator is {OLDER_THAN_CLIENT}, so the job runs on {} buses only; update the coordinator to let jobs run on either",
+                "this fleet's coordinator is older than this client, so the job runs on {} buses only; update the coordinator to let jobs run on either",
                 own.platform.arch.as_str()
             );
             Ok((reply, Some(note)))
