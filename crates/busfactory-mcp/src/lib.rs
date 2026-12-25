@@ -20,6 +20,8 @@ mod session;
 mod setup;
 #[cfg(test)]
 mod table_tests;
+#[cfg(test)]
+mod caps_all_tests;
 mod tools_cap;
 mod write;
 

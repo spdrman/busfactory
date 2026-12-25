@@ -352,14 +352,7 @@ pub struct McpArgs {
     #[arg(
         long,
         value_name = "CAP",
-        value_parser = [
-            "write", "gates", "run", "session-list", "session-status", "session-send",
-            "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present", "attach-run", "depot-control", "depot-setup", "tools",
-            "route-pack", "route-install", "route-diff", "route-manifest", "route-export",
-            "driver-new", "driver-import", "config-init", "project-init", "transfer-create", "logbook-new",
-            "logbook-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
-        ],
+        value_parser = busfactory_core::mcp_caps::ALL,
         action = ArgAction::Append
     )]
     pub allow: Vec<String>,
@@ -1390,5 +1383,22 @@ mod tests {
         ] {
             assert_eq!(stray(args), None, "{args:?}");
         }
+    }
+
+    #[test]
+    fn mcp_allow_takes_exactly_the_capabilities_the_keyboard_can_switch_on() {
+        let command = Cli::command();
+        let mcp = command.find_subcommand("mcp").unwrap();
+        let allow = mcp.get_arguments().find(|a| a.get_id() == "allow").unwrap();
+        let taken: Vec<String> = allow
+            .get_possible_values()
+            .iter()
+            .map(|v| v.get_name().to_owned())
+            .collect();
+        let known: Vec<String> = busfactory_core::mcp_caps::ALL
+            .iter()
+            .map(|c| (*c).to_owned())
+            .collect();
+        assert_eq!(taken, known);
     }
 }
