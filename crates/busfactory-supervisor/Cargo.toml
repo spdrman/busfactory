@@ -17,17 +17,25 @@ publish.workspace = true
 name = "busfactory-subreaper"
 path = "src/bin/busfactory-subreaper.rs"
 
+[[bin]]
+# Stand-in for the `busfactory` binary's two hidden pty modes (the pty helper and the hook command), so
+# this crate's tests can run them. The product runs both through `busfactory` itself.
+name = "busfactory-pty"
+path = "src/bin/busfactory-pty.rs"
+
 [dependencies]
+async-trait = "0.1"
 busfactory-core.workspace = true
 busfactory-trace = { path = "../busfactory-trace", version = "0.4.2", registry = "busfactory" }
 regex = "1"
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "macros", "process", "io-util", "time", "sync"] }
+tokio = { version = "1", features = ["rt", "macros", "process", "io-util", "time", "sync", "net"] }
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v7"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "process", "fs"] }
+rustix = { version = "1", default-features = false, features = ["std", "process", "fs", "pty", "termios"] }
+vt100 = "0.15"
 
 # Flags set from signal handlers (safe API): the helper (#352) must outlive a TERM to clean up.
 [target.'cfg(target_os = "linux")'.dependencies]
