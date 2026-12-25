@@ -231,7 +231,7 @@ pub fn to_otlp(
                     }
                     ag_ix.entry(k.clone()).or_insert_with(|| {
                         spans.push(Span {
-                            id: span_id(run, "agent", &[&att.to_string(), &k.1]),
+                            id: span_id(run, "driver", &[&att.to_string(), &k.1]),
                             parent: None,
                             name: "busfactory.driver",
                             start: t,
