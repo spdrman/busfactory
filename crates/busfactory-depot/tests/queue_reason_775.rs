@@ -20,19 +20,38 @@ fn rig() -> Rig {
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     for id in ["colima", "big"] {
-        backend.add_bus(id, ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB });
+        backend.add_bus(
+            id,
+            ResourceRequest {
+                nano_cpus: 4_000_000_000,
+                memory_bytes: 8 * GIB,
+            },
+        );
     }
     let state = dir.path().join("state");
     let text = format!(
         "[server]\nstate_dir = {state:?}\n\n[images.rust]\nreference = \"registry.local/depot-rust@sha256:{}\"\n\n[buses.colima]\ndisk_slots = 1\n\n[buses.big]\nlabels = [\"big-disk\"]\n",
         "a".repeat(64)
     );
-    let coordinator = Coordinator::open(DepotConfig::parse(&text).unwrap(), None, backend.clone(), clock).unwrap();
-    Rig { _dir: dir, backend, coordinator }
+    let coordinator = Coordinator::open(
+        DepotConfig::parse(&text).unwrap(),
+        None,
+        backend.clone(),
+        clock,
+    )
+    .unwrap();
+    Rig {
+        _dir: dir,
+        backend,
+        coordinator,
+    }
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 impl Rig {
@@ -46,7 +65,10 @@ impl Rig {
             "requires": requires,
         }))
         .unwrap();
-        self.coordinator.submit(&alice(), &request).unwrap().ticket_id
+        self.coordinator
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id
     }
 
     async fn tick(&self) {

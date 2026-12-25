@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Fixed (depot)
+
+* The reason of a queued passenger says what it really waits for (#775). A bus that lacks a required label, or takes only other passengers, now gets that one remark and none of the disk, load or overcommit waits, and a bus that could take the passenger says what is short on it in the form `big: cpu (wants 3, free 0)`, memory and disk included. An operator will see the longer, more exact reason in `status` and `queue`.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).
