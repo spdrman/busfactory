@@ -107,7 +107,7 @@ impl Fleet {
     }
 
     fn passengers(&self, config: &Path) -> usize {
-        let out = self.depot(config, self.dir.path(), &["list", "--json"]);
+        let out = self.depot(config, self.dir.path(), &["passengers", "--json"]);
         let page: Value = serde_json::from_slice(&out.stdout).unwrap();
         page["passengers"].as_array().unwrap().len()
     }

@@ -49,6 +49,6 @@ fn both_docs_carry_a_pasteable_block_that_registers() {
 fn mcp_doc_says_both_routes_reach_one_pool_and_one_table() {
     let text = doc("docs/MCP.md");
     assert!(text.contains("shell route"), "MCP.md lacks the shell route");
-    assert!(text.contains("same pool and the same table"));
+    assert!(text.contains("same fleet and the same table"));
     assert!(text.contains("--register"));
 }

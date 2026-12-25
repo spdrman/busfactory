@@ -257,7 +257,7 @@ fn a_driver_builds_its_own_worktree_and_reads_the_result() {
             "depot",
             "--config",
             config.to_str().unwrap(),
-            "list",
+            "passengers",
             "--json",
         ])
         .output()

@@ -185,9 +185,9 @@ fn two_clients_queue_on_two_buses_and_passengers_run_as_capacity_frees() {
     });
 
     // Each client sees its own passengers only.
-    let listed = json(alice, &["list", "--json"]);
+    let listed = json(alice, &["passengers", "--json"]);
     assert_eq!(listed["passengers"].as_array().unwrap().len(), 3);
-    let queued = json(bob, &["list", "--state", "queued", "--json"]);
+    let queued = json(bob, &["passengers", "--state", "queued", "--json"]);
     assert!(queued["passengers"]
         .as_array()
         .unwrap()
@@ -286,7 +286,7 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
     let id = text(&out.stdout);
     assert!(id.trim().parse::<TicketId>().is_ok(), "{id:?}");
     // A command line never writes escape sequences to the terminal.
-    for args in [&["list"][..], &["status", id.trim()]] {
+    for args in [&["passengers"][..], &["status", id.trim()]] {
         let shown = text(&depot(alice, args).stdout);
         assert!(
             shown.contains("echo") && !shown.contains('\u{1b}'),
@@ -370,7 +370,7 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
         "no-such-token-000000",
         &address(alice),
     );
-    refused(&stranger, &["list"], 202, "unauthenticated");
+    refused(&stranger, &["passengers"], 202, "unauthenticated");
     let nobody = client(fleet.dir.path(), "nobody", ALICE, "127.0.0.1:1");
     refused(&nobody, &["buses"], 202, "coordinator_unavailable");
     refused(

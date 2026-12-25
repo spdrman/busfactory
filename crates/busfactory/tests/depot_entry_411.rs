@@ -26,7 +26,7 @@ fn depot_usage_errors_are_exit_2() {
     for args in [
         &["depot", "nosuch"][..],
         &["depot", "status", "not-an-id"],
-        &["depot", "list", "--state", "sleeping"],
+        &["depot", "passengers", "--state", "sleeping"],
         &["depot", "submit", "--profile", "build"],
         &["depot", "cancel"],
     ] {
@@ -36,7 +36,7 @@ fn depot_usage_errors_are_exit_2() {
     let (code, help, _) = run(&["depot", "--help"]);
     assert_eq!(code, Some(0));
     for action in [
-        "serve", "run", "submit", "list", "status", "wait", "logs", "parcels", "cancel", "retry",
+        "serve", "run", "submit", "passengers", "status", "wait", "logs", "parcels", "cancel", "retry",
         "buses",
     ] {
         assert!(

@@ -181,7 +181,7 @@ impl Fleet {
     }
 
     fn passengers(&self) -> Vec<Value> {
-        self.json(&["list", "--json"])["passengers"]
+        self.json(&["passengers", "--json"])["passengers"]
             .as_array()
             .unwrap()
             .clone()

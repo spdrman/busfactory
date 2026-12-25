@@ -177,7 +177,7 @@ pub fn plan(
                     println!("      runs: {} {}", short(&inv["program"]), argv.join(" "));
                 }
                 Some("native_subagent") => println!(
-                    "      native driver of {}, passed with --drivers",
+                    "      native driver of {}, passed with --agents",
                     short(&inv["launched_by"])
                 ),
                 Some("attached_session") => println!(

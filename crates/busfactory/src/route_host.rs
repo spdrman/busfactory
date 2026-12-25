@@ -187,7 +187,7 @@ impl RoutePort for Port {
             typed.insert("--model".to_owned(), TypedValue::Model(stop.model.clone()));
         }
         if !stop.drivers.is_empty() {
-            if !declares("--drivers") {
+            if !declares("--agents") {
                 return Err(failed(format!("{id} cannot launch native drivers")));
             }
             let drivers = stop
@@ -199,7 +199,7 @@ impl RoutePort for Port {
                     prompt: prompt.clone(),
                 })
                 .collect();
-            typed.insert("--drivers".to_owned(), TypedValue::Drivers(drivers));
+            typed.insert("--agents".to_owned(), TypedValue::Drivers(drivers));
         }
         let grant = Grant {
             workdir: self.cwd.clone(),

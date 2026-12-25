@@ -657,7 +657,7 @@ fn the_end_of_a_session_respects_its_switches() {
     // `transfer_on_end = false` keeps the transfer away even though the logbook changed.
     fs::write(
         proj(h).join(".busfactory/settings.toml"),
-        "[continuity]\nhandoff_on_end = false\n[memory]\nextract_on_end = false\n",
+        "[continuity]\ntransfer_on_end = false\n[memory]\nextract_on_end = false\n",
     )
     .unwrap();
     let s = script(
