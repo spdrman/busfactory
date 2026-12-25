@@ -390,7 +390,7 @@ fn control(
                 Ok(home) if !home.is_empty() => e.to_string().replace(&home, "~"),
                 _ => e.to_string(),
             };
-            let _ = app.stop(Msg::IoError {
+            let _ = app.step(Msg::IoError {
                 context: format!(
                     "control socket, so `busfactory mcp` will not find this session: {why}"
                 ),
@@ -469,7 +469,7 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
         cap: loaded.config.limits.result_max_bytes,
         redactor: ctx.redactor.clone(),
     };
-    app.stop(Msg::RoutesLoaded {
+    app.step(Msg::RoutesLoaded {
         rows: busfactory_core::route::rows(&routes.dirs),
         shown: None,
         said: None,
@@ -522,10 +522,10 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
                 Msg::PermissionNeeded { request } => {
                     seen.lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(request.id, request.run);
+                        .insert(request.id, request.shift);
                 }
                 Msg::ShiftStarted {
-                    run,
+                    shift: run,
                     role: busfactory_core::Role::Lead,
                     ..
                 } => {
@@ -551,7 +551,7 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
                     });
                 }
             }
-            Msg::Command(busfactory_core::Command::SendMessage { run, text }) => {
+            Msg::Command(busfactory_core::Command::SendMessage { shift: run, text }) => {
                 let _ = o.message(*run, text.clone());
             }
             // `/route new <goal>` and `edit`: the lead assigns to the route author in the
@@ -649,7 +649,7 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
         || ctx.global.control_permission
         || !opts.control.mcp_allow.is_empty()
     {
-        let _ = app.stop(Msg::IoError {
+        let _ = app.step(Msg::IoError {
             context: "the control switches (--control-* and [control]) need the control socket, which this platform does not have".into(),
             error: String::new(),
         });

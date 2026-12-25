@@ -35,15 +35,15 @@ pub fn stats(env: &Env, g: &Global, name: &str, last: u32) -> Result<u8, Busfact
         println!(
             "{}",
             json!({
-                "driver": name.as_str(), "runs": s.runs, "completed": s.completed, "partial": s.partial,
-                "failed": s.failed, "other": s.runs - s.completed - s.partial - s.failed,
+                "driver": name.as_str(), "shifts": s.shifts, "completed": s.completed, "partial": s.partial,
+                "failed": s.failed, "other": s.shifts - s.completed - s.partial - s.failed,
                 "turns": s.turns, "cost_usd": s.cost_usd,
             })
         );
     } else {
         println!(
-            "{name}: {} runs: {} completed, {} partial, {} failed; {} turns, ${:.4}",
-            s.runs, s.completed, s.partial, s.failed, s.turns, s.cost_usd
+            "{name}: {} shifts: {} completed, {} partial, {} failed; {} turns, ${:.4}",
+            s.shifts, s.completed, s.partial, s.failed, s.turns, s.cost_usd
         );
     }
     Ok(0)

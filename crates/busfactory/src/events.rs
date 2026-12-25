@@ -53,7 +53,7 @@ impl<'a> Events<'a> {
     /// not list carry their redacted summary (ids, counts, lengths) under the same `type` and `t`.
     pub fn event(&mut self, msg: &Msg, at: SystemTime) -> Vec<Value> {
         let mut all = match msg {
-            Msg::Stream { run, chunks } => {
+            Msg::Stream { shift: run, chunks } => {
                 let text: String = chunks
                     .iter()
                     .filter_map(|c| match c {
@@ -85,7 +85,7 @@ impl<'a> Events<'a> {
     fn single(&mut self, msg: &Msg) -> Value {
         match msg {
             Msg::ShiftStarted {
-                run,
+                shift: run,
                 driver,
                 model,
                 account,
@@ -96,7 +96,7 @@ impl<'a> Events<'a> {
                 "model": model.0.as_str(),
                 "account": account.0.as_str(),
             }),
-            Msg::ToolCallRequested { run, call } => {
+            Msg::ToolCallRequested { shift: run, call } => {
                 let input = self.bounded(&call.input);
                 self.inputs.insert(call.id.0.to_string(), input.clone());
                 json!({
@@ -105,7 +105,7 @@ impl<'a> Events<'a> {
                 })
             }
             Msg::ToolCallFinished {
-                run,
+                shift: run,
                 call_id,
                 result,
                 duration,
@@ -119,7 +119,7 @@ impl<'a> Events<'a> {
             Msg::PermissionNeeded { request } => json!({
                 "id": request.id.to_string(),
                 "driver": request.driver.as_str(),
-                "run": request.run.to_string(),
+                "run": request.shift.to_string(),
                 "tool": request.tool.as_str(),
                 "input": self.inputs.get(&request.call.0.to_string()).cloned().unwrap_or(Value::Null),
                 "summary": request.summary,
@@ -157,7 +157,7 @@ impl<'a> Events<'a> {
                 "advice": prefix(advice, self.max_bytes),
                 "tokens_read": tokens_read,
             }),
-            Msg::ShiftFinished { run, result } => json!({
+            Msg::ShiftFinished { shift: run, result } => json!({
                 "run": run.to_string(),
                 "status": result.status.as_value(),
                 "turns": result.turns,
@@ -170,7 +170,7 @@ impl<'a> Events<'a> {
                 "summary_file": result.summary_file,
                 "verified": result.verified,
             }),
-            Msg::ShiftFailed { run, error } => json!({
+            Msg::ShiftFailed { shift: run, error } => json!({
                 "run": run.to_string(),
                 "kind": error.kind.as_str(),
                 "message": error.message,
@@ -208,7 +208,7 @@ mod tests {
 
     fn stream(text: &str) -> Msg {
         Msg::Stream {
-            run: ShiftId::new(),
+            shift: ShiftId::new(),
             chunks: vec![StreamChunk::TextDelta(text.into())],
         }
     }
@@ -227,7 +227,7 @@ mod tests {
             .all(|l| l["text"].as_str().unwrap().len() <= 10));
         // A stream with no text (thinking only) prints nothing.
         let quiet = Msg::Stream {
-            run: ShiftId::new(),
+            shift: ShiftId::new(),
             chunks: vec![StreamChunk::ThinkingDelta("hmm".into())],
         };
         assert!(ev.event(&quiet, UNIX_EPOCH).is_empty());
@@ -238,7 +238,7 @@ mod tests {
         let r = Redactor::new();
         let mut ev = Events::new(&r, 32);
         let call = |input: Value| Msg::ToolCallRequested {
-            run: ShiftId::new(),
+            shift: ShiftId::new(),
             call: ToolCall {
                 id: ToolCallId(ulid::Ulid::new()),
                 name: "write".into(),

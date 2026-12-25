@@ -22,7 +22,7 @@ use busfactory_core::persist::index::Index;
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::persist::retention::prune_if_due;
 use busfactory_core::persist::session::{check_current, read_runs, SessionMeta, SessionWriter};
-use busfactory_core::route::host::{Grants, Timetable};
+use busfactory_core::route::host::{Grants, RouteSchedule};
 use busfactory_core::{
     expand, parse_mentions, AccountName, AccountRegistry, AccountView, App, AssignDriver,
     AutoTransfer, Bash, Budgets, BusfactoryError, Compactor, CreateTransfer, CredentialStore,
@@ -851,7 +851,7 @@ impl Step for EnterLoop {
                                     busfactory_core::driver::roster::RECENT_SHIFTS,
                                 )
                                 .ok()?;
-                            Some((s.runs, s.completed))
+                            Some((s.shifts, s.completed))
                         })
                 }
                 Err(e) => eprintln!("busfactory: warning: roster stats: {e}"),
@@ -988,7 +988,7 @@ impl Step for EnterLoop {
         }
         // Routes run on the scheduler (#427). Approvals come only from the command line.
         let scheduled_launcher = Arc::new(std::sync::OnceLock::new());
-        let timetable = Timetable {
+        let timetable = RouteSchedule {
             root: paths.state.join("route-runs"),
             grants: std::sync::Mutex::new(ctx.run.route.clone().map(|route| Grants {
                 route,
@@ -1207,7 +1207,7 @@ impl Step for EnterLoop {
                 forced.extend(launcher.slash_route(&prompt).filter(|_| resume.is_none()));
             }
             let shift_cfg = ShiftConfig {
-                run,
+                shift: run,
                 def,
                 prompt,
                 parent: None,
@@ -1408,7 +1408,7 @@ impl StartHooks {
         let input = HookInput {
             event,
             matcher: Some(trigger),
-            run: None,
+            shift: None,
             driver: &lead.0,
             role: lead.1,
             cwd: &ctx.cwd,
@@ -1432,7 +1432,7 @@ impl StartHooks {
             }
             if let Some(app) = ctx.app.as_mut() {
                 let _ = app.step(Msg::HookFired {
-                    run: None,
+                    shift: None,
                     event,
                     outcome: ran.outcome.clone(),
                 });

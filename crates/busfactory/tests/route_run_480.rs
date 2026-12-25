@@ -166,7 +166,7 @@ fn run_wide(extra: &[&str]) -> usize {
         .file_name();
     let seen = peek(&root, id.to_str().unwrap().parse().unwrap()).unwrap();
     let (mut now, mut most) = (0usize, 0usize);
-    for e in seen.scheduler.events() {
+    for e in seen.route_scheduler.events() {
         match e.kind {
             EventKind::Started => now += 1,
             EventKind::Finished => now = now.saturating_sub(1),

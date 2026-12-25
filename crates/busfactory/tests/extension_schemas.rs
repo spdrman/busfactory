@@ -135,7 +135,7 @@ fn the_schema_names_the_same_capabilities_and_event_kinds_as_the_code() {
         EventKind::AttemptFailed,
         EventKind::DriverStarted,
         EventKind::DriverStopped,
-        EventKind::DriverAssigned,
+        EventKind::TaskDelegated,
         EventKind::MessageChunk,
         EventKind::ToolStarted,
         EventKind::ToolCompleted,

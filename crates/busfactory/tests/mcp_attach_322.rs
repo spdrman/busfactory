@@ -64,7 +64,7 @@ fn start(run: &Path, id: &str) -> (Endpoint, Loop) {
         app.keys.extend(keys);
         let mut ui = Ui::new(Theme::recording());
         ui.attach = Attachments::new(true, true);
-        let mut stop = |app: &mut App<MiniGraph>, m| app.stop(m);
+        let mut stop = |app: &mut App<MiniGraph>, m| app.step(m);
         rt.block_on(async {
             while stopped.try_recv().is_err() {
                 tokio::select! {

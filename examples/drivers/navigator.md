@@ -1,6 +1,6 @@
 ---
 name: navigator
-description: The fork layer. Answers routing questions with a confidence.
+description: The junction layer. Answers routing questions with a confidence.
 role: navigator
 model: navigator_model
 tools: []

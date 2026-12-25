@@ -472,7 +472,7 @@ impl Launcher for ChildLauncher {
         let again = if spec.fork {
             spec.parent
         } else {
-            spec.resume.then_some(spec.run)
+            spec.resume.then_some(spec.shift)
         };
         let mut def: DriverDef = match again.and_then(|r| recall(&self.defs, r)) {
             Some(def) => def,
@@ -546,14 +546,14 @@ impl Launcher for ChildLauncher {
             ),
         };
         let picked = self.pick(&target, &hints).map_err(|e| e.to_string())?;
-        self.remember(spec.run, &picked.account, &picked.model, &def);
+        self.remember(spec.shift, &picked.account, &picked.model, &def);
         let fallback = self.fallback_for(&picked.account, &target, def.fallback.as_deref());
 
         // `isolation: worktree` from the call or the definition (09 section 7). A resumed run
         // finds its kept checkout where it left it.
         let (cwd, worktree) =
             if spec.isolation == Isolation::Worktree || def.isolation == Isolation::Worktree {
-                let at = self.worktrees.join(spec.run.to_string());
+                let at = self.worktrees.join(spec.shift.to_string());
                 let info = busfactory_core::worktree::create(&self.cwd, &at)?;
                 (info.cwd.clone(), Some(info))
             } else {
@@ -575,7 +575,7 @@ impl Launcher for ChildLauncher {
 
         Ok((
             ShiftConfig {
-                run: spec.run,
+                shift: spec.shift,
                 def,
                 prompt,
                 parent: spec.parent,

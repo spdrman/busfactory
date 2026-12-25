@@ -63,7 +63,7 @@ pub fn sessions(
             if g.json {
                 let row = |client: &str, s: &agents::Session| {
                     json!({
-                        "client": client, "session_id": s.session_id, "ticket_id": s.ticket_id,
+                        "client": client, "session_id": s.session_id, "job_id": s.job_id,
                         "name": s.name, "cwd": s.cwd, "kind": s.kind, "state": s.state,
                         "started_ms": s.started_ms, "pid": s.pid,
                         "can_do": if s.socket.is_some() { json!(["watch", "send"]) } else { json!(["watch"]) },
@@ -553,7 +553,7 @@ fn follow_session(e: &Env, arg: &str, redactor: &Redactor) -> Result<(), Busfact
 fn list_json(list: &[agents::Session]) -> serde_json::Value {
     serde_json::Value::Array(
         list.iter()
-            .map(|s| json!({"sessionId": s.session_id, "id": s.ticket_id, "name": s.name, "cwd": s.cwd, "kind": s.kind, "startedAt": s.started_ms, "state": s.state, "pid": s.pid}))
+            .map(|s| json!({"sessionId": s.session_id, "id": s.job_id, "name": s.name, "cwd": s.cwd, "kind": s.kind, "startedAt": s.started_ms, "state": s.state, "pid": s.pid}))
             .collect(),
     )
 }

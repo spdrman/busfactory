@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use busfactory_bridge::{Bridge, Command, GraphDelta, Reply, Request, RunDto, BRIDGE_SCHEMA};
-use busfactory_core::{Msg, RecordedRunsQuery};
+use busfactory_core::{Msg, RunsQuery};
 use busfactory_tui::runs::apply;
 use serde_json::Value;
 
@@ -12,9 +12,9 @@ fn traces() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude-code/traces-284")
 }
 
-fn tui(query: RecordedRunsQuery) -> String {
+fn tui(query: RunsQuery) -> String {
     match apply(&query, &traces()).into_iter().next() {
-        Some(Msg::RecordedRunsLoaded { text, .. }) => text,
+        Some(Msg::RunsLoaded { text, .. }) => text,
         other => panic!("the TUI showed no text for {query:?}: {other:?}"),
     }
 }
@@ -56,7 +56,7 @@ fn graph(bridge: &mut Bridge, run: &str) -> GraphDelta {
 
 #[test]
 fn the_run_list_matches_the_fleet_the_tui_shows_313() {
-    let fleet = tui(RecordedRunsQuery::All);
+    let fleet = tui(RunsQuery::All);
     let listed = runs(&mut Bridge::new(traces()));
     assert!(listed.len() >= 10, "{listed:?}");
     let rows: Vec<Vec<&str>> = fleet
@@ -84,7 +84,7 @@ fn every_graph_node_and_attempt_reads_the_same_in_the_tui_313() {
     let mut nodes = 0;
     let mut edges = 0;
     for run in runs(&mut bridge) {
-        let text = tui(RecordedRunsQuery::Inspect {
+        let text = tui(RunsQuery::Inspect {
             run: run.id.clone(),
             node: None,
         });

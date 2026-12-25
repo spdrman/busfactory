@@ -17,7 +17,7 @@ use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::{Shared, State};
 use busfactory_core::config::Hooks;
 use busfactory_core::remote::{Ask, Remote};
-use busfactory_core::route::host::{RoutePort, Timetable, VendorStop};
+use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
 use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::tool::Tool;
 use busfactory_core::tools::RunRoute;
@@ -278,7 +278,7 @@ fn tool_for(
         None,
         None,
     ));
-    let timetable = Timetable {
+    let timetable = RouteSchedule {
         root: dir.path().join("runs"),
         grants: Mutex::new(None),
         by: "rom".into(),
@@ -294,7 +294,7 @@ fn tool_for(
         Some(pool),
     );
     let cx = ToolCx {
-        run: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: dir.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),

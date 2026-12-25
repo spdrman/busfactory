@@ -49,7 +49,7 @@ const ALL_KINDS: [EventKind; 21] = [
     EventKind::AttemptFailed,
     EventKind::DriverStarted,
     EventKind::DriverStopped,
-    EventKind::DriverAssigned,
+    EventKind::TaskDelegated,
     EventKind::MessageChunk,
     EventKind::ToolStarted,
     EventKind::ToolCompleted,

@@ -144,7 +144,7 @@ pub fn end(ctx: &mut Ctx) {
             match write_transfer(ctx, &c.layout, conv.as_ref()) {
                 Ok(path) => {
                     if let Some(app) = ctx.app.as_mut() {
-                        let _ = app.stop(Msg::TransferWritten { path: path.clone() });
+                        let _ = app.step(Msg::TransferWritten { path: path.clone() });
                     }
                     c.ended = Some(path);
                 }

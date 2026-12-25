@@ -158,7 +158,7 @@ impl Pump<'_> {
     ) -> Result<(), BusfactoryError> {
         match &mut msg {
             Msg::PermissionNeeded { request } => {
-                self.pending.insert(request.id, request.run);
+                self.pending.insert(request.id, request.shift);
             }
             Msg::PermissionDecided { id, reason, .. } => {
                 self.pending.remove(id);
@@ -182,7 +182,7 @@ impl Pump<'_> {
             self.recorded.push_str(&line.to_string());
             self.recorded.push('\n');
         }
-        if let Msg::ShiftFinished { run, result } = &msg {
+        if let Msg::ShiftFinished { shift: run, result } = &msg {
             if *run == self.lead {
                 self.finished = Some(result.clone());
             }
@@ -283,14 +283,14 @@ fn drive(ctx: &mut Ctx) -> Result<(), BusfactoryError> {
                     }
                     let asked = match &msg {
                         Msg::PermissionNeeded { request } if has_control && !control_open => {
-                            Some((request.id, request.run))
+                            Some((request.id, request.shift))
                         }
                         _ => None,
                     };
                     let at = SystemTime::now();
                     writer.msg(&msg, at)?;
                     // The prompt on the command line is the lead's; a child has its own.
-                    if let Msg::ShiftStarted { run, .. } = &msg {
+                    if let Msg::ShiftStarted { shift: run, .. } = &msg {
                         if *run == handle.id {
                             writer.prompt(*run, at, prompt, None)?;
                         }
