@@ -12,7 +12,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         bridge::bridge,
         controls::provider_overview,
         controls::provider_probe,
-        controls::run_cancel,
+        controls::journey_cancel,
         controls::run_overview,
         controls::journey_resume,
         controls::route_start,

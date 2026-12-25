@@ -45,7 +45,7 @@ export class Recorded {
     const { providers, views, calls } = session.controls;
     if (cmd === "provider_overview") return providers;
     if (cmd === "run_overview") return views[this.controlled];
-    if (cmd === "route_start" || cmd === "journey_resume" || cmd === "run_cancel") {
+    if (cmd === "route_start" || cmd === "journey_resume" || cmd === "journey_cancel") {
       // The host took exactly this call when the recording was made, in this order.
       const next = calls[this.controlled];
       if (next?.cmd === cmd && canonical(next.args) === canonical(args)) {

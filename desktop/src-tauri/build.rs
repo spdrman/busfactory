@@ -9,7 +9,7 @@ fn main() {
             "fixture_start",
             "provider_overview",
             "provider_probe",
-            "run_cancel",
+            "journey_cancel",
             "run_overview",
             "journey_resume",
             "route_start",

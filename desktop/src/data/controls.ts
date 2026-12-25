@@ -14,8 +14,8 @@ export const controlsApi = {
   probe: (id: string) => invoke<ProbeDto>("provider_probe", { id }),
   runs: () => invoke<ControlsDto>("run_overview"),
   start: (route: string, task: string) => invoke<void>("route_start", { route, task }),
-  resume: (run: string, answer: Answer | null) => invoke<void>("journey_resume", { run, answer }),
-  cancel: (run: string) => invoke<void>("run_cancel", { run }),
+  resume: (journey: string, answer: Answer | null) => invoke<void>("journey_resume", { journey, answer }),
+  cancel: (journey: string) => invoke<void>("journey_cancel", { journey }),
 };
 
 export type ControlsApi = typeof controlsApi;

@@ -355,7 +355,7 @@ fn controlling(root: &Path, project: &Path) -> Value {
     drop(run);
     call(
         "journey_resume",
-        json!({ "run": first, "answer": { "kind": "approve", "stop": stop.key, "holds": holds } }),
+        json!({ "journey": first, "answer": { "kind": "approve", "stop": stop.key, "holds": holds } }),
         controls.overview(),
     );
 
@@ -376,7 +376,7 @@ fn controlling(root: &Path, project: &Path) -> Value {
     live.apply(Input::Cancel { by: "you".into() }).unwrap();
     drop(live);
     let cancelled = until(&controls, idle);
-    call("run_cancel", json!({ "run": second }), cancelled);
+    call("journey_cancel", json!({ "journey": second }), cancelled);
 
     let providers = busfactory_bridge::controls::providers(&dirs);
     let text = json!({ "providers": providers, "views": views, "calls": calls }).to_string();

@@ -19,8 +19,8 @@ pub async fn provider_probe(
 }
 
 #[tauri::command(async)]
-pub fn run_cancel(host: tauri::State<'_, Controls>, run: String) -> Result<(), String> {
-    host.cancel(&run)
+pub fn journey_cancel(host: tauri::State<'_, Controls>, journey: String) -> Result<(), String> {
+    host.cancel(&journey)
 }
 
 #[tauri::command(async)]
@@ -31,10 +31,10 @@ pub fn run_overview(host: tauri::State<'_, Controls>) -> ControlsDto {
 #[tauri::command(async)]
 pub fn journey_resume(
     host: tauri::State<'_, Controls>,
-    run: String,
+    journey: String,
     answer: Option<Answer>,
 ) -> Result<(), String> {
-    host.resume(&run, answer)
+    host.resume(&journey, answer)
 }
 
 #[tauri::command(async)]
