@@ -12,7 +12,7 @@ use common::mcp_client::{McpClient, Protocol};
 use common::{busfactory, stderr};
 use serde_json::{json, Value};
 
-const READ_TOOLS: [&str; 10] = [
+const READ_TOOLS: [&str; 9] = [
     "recorded_runs_replay",
     "recorded_runs_compare",
     "recorded_runs_repro",
@@ -20,7 +20,6 @@ const READ_TOOLS: [&str; 10] = [
     "saved_session_log",
     "saved_session_replay",
     "saved_session_resume",
-    "saved_session_export",
     "driver_validate",
     "skill_validate",
 ];
@@ -129,7 +128,7 @@ fn the_read_tools_are_listed_by_default_and_the_two_that_act_are_not() {
                 .unwrap_or_else(|| panic!("{protocol:?}: {name} is not listed"));
             assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
         }
-        for name in ["driver_eval", "config_edit"] {
+        for name in ["driver_eval", "config_edit", "saved_session_export"] {
             assert!(
                 !listed.iter().any(|t| t["name"] == name),
                 "{protocol:?}: {name} is listed"
@@ -144,17 +143,28 @@ fn the_read_tools_are_listed_by_default_and_the_two_that_act_are_not() {
         let mut client = McpClient::start(
             home.path(),
             protocol,
-            &["--allow", "driver-eval", "--allow", "config-edit"],
+            &[
+                "--allow",
+                "driver-eval",
+                "--allow",
+                "config-edit",
+                "--allow",
+                "session-transcript",
+            ],
         );
         let listed = client.list_tools();
-        for name in ["driver_eval", "config_edit"] {
+        for name in ["driver_eval", "config_edit", "saved_session_export"] {
             let tool = listed
                 .iter()
                 .find(|t| t["name"] == name)
                 .unwrap_or_else(|| {
                     panic!("{protocol:?}: {name} is not listed with its capability")
                 });
-            assert_eq!(tool["annotations"]["readOnlyHint"], false, "{name}");
+            assert_eq!(
+                tool["annotations"]["readOnlyHint"],
+                name == "saved_session_export",
+                "{name}"
+            );
         }
         client.finish();
     }
@@ -288,7 +298,7 @@ fn a_run_that_does_not_exist_and_a_root_nobody_may_name_are_refused() {
 fn session_log_replay_resume_and_export_answer_what_the_command_prints() {
     let home = xdg_temp();
     let id = session(home.path());
-    let mut client = McpClient::v2026_07_28(home.path(), &[]);
+    let mut client = McpClient::v2026_07_28(home.path(), &["--allow", "session-transcript"]);
 
     let log = answer(&mut client, "saved_session_log", json!({ "id": id }));
     let printed = cli(home.path(), &["session", "log", &id]);

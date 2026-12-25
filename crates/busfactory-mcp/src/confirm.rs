@@ -226,6 +226,10 @@ impl Server {
             t if crate::depot_fleet::is_ours(t) => {
                 crate::depot_fleet::confirm_message(t, args, name)
             }
+            "depot_lab_host" => format!(
+                "Confirm: probe the hosts of the inventory by running these commands on this machine, from the workspace's inventory file:\n{}",
+                self.lab_plan(args).unwrap_or_default()
+            ),
             t if crate::depot_admin::is_ours(t) => {
                 format!("Confirm: {}.", crate::depot_admin::announce(t, args))
             }
@@ -279,6 +283,9 @@ impl Server {
             return Some(id);
         }
         if crate::depot_admin::is_ours(tool) {
+            if tool == "depot_lab_host" {
+                self.lab_plan(args)?;
+            }
             return Some(tool.to_owned());
         }
         // A command tool without a name of its own (init, config init) retypes the tool's name.
@@ -421,11 +428,38 @@ impl Server {
             return None;
         }
         let declared = context.client_capabilities().and_then(|c| c.elicitation);
-        if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
-            return None;
-        }
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
         let started = Instant::now();
+        if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
+            if !matches!(
+                tool,
+                "depot_restart"
+                    | "depot_backup_restore"
+                    | "depot_failover"
+                    | "depot_state_move"
+                    | "depot_config_set"
+                    | "depot_cache_drop"
+                    | "depot_lab_host"
+            ) {
+                return None;
+            }
+            self.audit.record(
+                client,
+                addr,
+                "confirm/refused",
+                Some(tool),
+                None,
+                None,
+                &args,
+                false,
+                started.elapsed(),
+            );
+            return Some(CallToolResponse::from(CallToolResult::error(vec![
+                ContentBlock::text(format!(
+                    "{tool} has to be confirmed by a person and this client cannot be asked (it did not declare elicitation), so nothing was done. A person can start the server with --confirm never to run it without being asked"
+                )),
+            ])));
+        }
         let Some(form) = self.confirmation_form(tool, &args) else {
             self.audit.record(
                 client,

@@ -100,7 +100,7 @@ These sit on the default surface too, each with the same `readOnlyHint`, an `out
 | `saved_session_log {id}` | `session log` | the commits of a saved session, oldest first, at most 1000 |
 | `saved_session_replay {id}` | `session replay` | `{hash}`, as `--json session replay` |
 | `saved_session_resume {id, run?, message?}` | `session resume` | loads the session in memory and answers the summary `--json session resume` prints; `run` and `message` are refused as the command refuses them |
-| `saved_session_export {id, format?}` | `session export` | the transcripts as Markdown or redacted JSON lines, cut at 64 KiB; it returns the text and writes no `export/` file |
+| `saved_session_export {id, format?}` | `session export` | only with `--allow session-transcript`, since it returns conversation text. The transcripts as Markdown or redacted JSON lines, cut at 64 KiB; it returns the text and writes no `export/` file |
 | `driver_validate {path?}`, `skill_validate` | `driver validate`, `skill validate` | the report of `--json driver validate` and `--json skill validate`; findings are an answer, so a report with `ok: false` is not an error. They run the `busfactory` binary of this server, because the check needs the providers of the build |
 | `config_path`, `config_show`, `config_validate` | `config path`, `config show`, `config validate` | where the config lives, the merged config, and whether the files load (`ok: false` with the reason when not) |
 | `timetable_print {name?, bin?}` | `timetable print` | the crontab line, launchd plist and systemd units of a `[[timetable]]`. Installs and writes nothing; `bin` has to be an absolute path |
@@ -486,6 +486,7 @@ permission prompt or an elicitation. Channels (`--dangerously-load-development-c
 * **What is asked.** A form with one field, the route name, which you have to retype exactly. For `session_send`, `session_command`, `session_cancel` and `session_permission` it is the last 8 characters of the live session's id (its random part), which the form shows. For `route_run` under a cost cap it also holds `max_cost_usd`, with the cap as its maximum, so the cost line of a run is in front of you before it starts. Only `accept` with the exact name goes on. `decline`, `cancel`, a different name or a cost that is missing or over the cap ends the call as an `isError` and nothing is written or started. The form never asks for a credential, and the answer is compared on the server.
 * **How, per protocol.** A `2025-11-25` client gets an `elicitation/create` request in the middle of the call. A `2026-07-28` client gets an `input_required` result (multi round-trip requests, MRTR) carrying a `requestState`, and retries the same call with its answer. The `requestState` is sealed with an HMAC under a key made when the process starts and never stored. It is bound to the tool, the exact arguments and the client, it is good once for 10 minutes, and a state that was edited, expired, replayed or taken from another client is one `isError`.
 * **Turning it off.** `busfactory mcp --confirm never` skips the form, for scripted use where nobody is there to answer. The flags stay the only gate. The default is `--confirm elicit`.
+* **Tools that need a person.** `depot_restart`, `depot_backup_restore`, `depot_failover`, `depot_state_move`, `depot_config_set`, `depot_cache_drop` and `depot_lab_host` are never run for a client that did not declare `elicitation`: the answer is an `isError` that says so, with a `confirm/refused` line in the audit log, and nothing is done. Only a person who starts the server with `--confirm never` gets them unasked. The other confirmed tools keep the rule above.
 
 Each ask and each refusal leaves a `confirm/ask` or `confirm/refused` line in the audit log.
 
@@ -568,7 +569,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `account revoke` | - | - | forgets a key, and no key crosses MCP | - |
 | `session list` | `saved_session_list` | `default` (read-only) | - | - |
 | `session show` | `saved_session_show` | `default` (read-only) | - | - |
-| `session export` | `saved_session_export` | `default` (read-only) | - | - |
+| `session export` | `saved_session_export` | `session-transcript` | - | - |
 | `session log` | `saved_session_log` | `default` (read-only) | - | - |
 | `session replay` | `saved_session_replay` | `default` (read-only) | - | - |
 | `session resume` | `saved_session_resume` | `default` (read-only) | - | - |
@@ -715,7 +716,7 @@ The depot config needs `client.url` and `client.token_file`, the same as the com
 
 ### Coordinator and maintenance tools (#799)
 
-These run from the machine the server was started on, with the depot config and operator token it has, and return the same JSON as the command with `--json`, through the same functions (not by starting `busfactory`). They need `--depot` and `--allow depot-control`, except `depot_report`, which only needs the fleet. Without the capability a tool is not listed and a call is `-32602`. The five that change something (`depot_restart`, `depot_state_move`, `depot_config_set`, `depot_backup_restore`, `depot_failover`) ask for confirmation like the other write tools: the form says what will happen and the user retypes the tool name. Nothing secret is in an answer, an error or the audit line, and `depot_config_set` never echoes the value.
+These run from the machine the server was started on, with the depot config and operator token it has, and return the same JSON as the command with `--json`, through the same functions (not by starting `busfactory`). They need `--depot` and `--allow depot-control`, except `depot_report`, which only needs the fleet. Without the capability a tool is not listed and a call is `-32602`. The five that change something (`depot_restart`, `depot_state_move`, `depot_config_set`, `depot_backup_restore`, `depot_failover`) and `depot_lab_host` ask for confirmation like the other write tools: the form says what will happen and the user retypes the tool name. These six and `depot_cache_drop` are refused for a client that cannot be asked, unless a person started the server with `--confirm never` (see Confirmation). Nothing secret is in an answer, an error or the audit line, and `depot_config_set` never echoes the value.
 
 | Tool | Takes | Gives |
 |---|---|---|
@@ -735,7 +736,7 @@ These run from the machine the server was started on, with the depot config and 
 
 * `backup` has to be a directory inside `server.backup.to` (by name or absolute path); `inventory`, `iscsi_config` and the folder of `pointer_file` have to be inside the workspace roots. A path outside is `permission_denied` and nothing runs. `depot_backup_drill` always uses a temporary scratch directory.
 * The host, unit and volume values are checked before anything runs (no leading dash, no spaces, no `:`), and `docker` is `docker` or `ssh <host> docker` only.
-* `depot_lab_host` runs the `docker` command each host of the inventory names, so only point it at an inventory you trust. It has no `env` option: the shell assignments are for `tools/depot-lab/up.sh`.
+* `depot_lab_host` runs the `docker` command each host of the inventory names, so it asks first and the form lists the exact commands per host (`<docker> info --format '{{json .}}'`, `<docker> ps -q`, `<docker> inspect <the ids ps printed>`, and `not probed` for an excluded host). An inventory of more than 20 hosts, or one that does not read, gets no form and nothing runs. It has no `env` option: the shell assignments are for `tools/depot-lab/up.sh`.
 * A coordinator that refuses (no operator token, not the manager) answers `isError` with the coordinator's own code and sentence, and nothing changes.
 * `busfactory depot probe` (the loop a guard runs on a bus to report that bus's load) is left out on purpose: it reports as a bus, so an MCP client calling it would be a second source of one bus's numbers, and it never ends. `depot_probe_hosts` is the read-only look from here.
 

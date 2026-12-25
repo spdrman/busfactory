@@ -14,6 +14,10 @@ use crate::{arguments, schema, Server, DRAFT_2020_12};
 #[async_trait]
 pub trait DepotAdmin: Send + Sync {
     async fn run(&self, tool: &str, args: &Map<String, Value>) -> Result<Value, DepotError>;
+
+    fn plan(&self, _tool: &str, _args: &Map<String, Value>) -> Result<String, String> {
+        Ok(String::new())
+    }
 }
 
 const TOOLS: [(&str, bool, bool, &str); 13] = [
@@ -485,6 +489,13 @@ impl From<DepotError> for Refused {
 }
 
 impl Server {
+    pub(crate) fn lab_plan(&self, args: &Value) -> Option<String> {
+        let depot = self.depot.as_ref()?;
+        let admin = self.admin.as_ref()?;
+        let given = checked(depot, &self.project, "depot_lab_host", args).ok()?;
+        admin.plan("depot_lab_host", &given).ok()
+    }
+
     pub fn with_depot_admin(mut self, admin: Arc<dyn DepotAdmin>) -> Self {
         self.admin = Some(admin);
         self.shared

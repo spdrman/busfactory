@@ -71,6 +71,42 @@ pub fn candidates(inventory: &Inventory, today: &str, ask: &Ask<'_>) -> Vec<Cand
         .collect()
 }
 
+fn today() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    civil_date(seconds)
+}
+
+pub fn plan(inventory: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(inventory)
+        .map_err(|e| format!("cannot read {}: {e}", inventory.display()))?;
+    let inventory = Inventory::from_toml(&text).map_err(|e| format!("the host inventory: {e}"))?;
+    if inventory.hosts.len() > 20 {
+        return Err("the inventory names more than 20 hosts".into());
+    }
+    let today = today();
+    let mut lines = Vec::new();
+    for (name, entry) in &inventory.hosts {
+        let Some(policy) = inventory.policy(name) else {
+            continue;
+        };
+        if policy
+            .excluded
+            .as_ref()
+            .is_some_and(|exclusion| exclusion_active(exclusion, &today))
+        {
+            lines.push(format!("{name}: not probed, it is excluded"));
+            continue;
+        }
+        let docker = entry.docker.as_deref().unwrap_or("docker");
+        lines.push(format!(
+            "{name}: {docker} info --format '{{{{json .}}}}'; {docker} ps -q; {docker} inspect <the ids ps printed>"
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
 pub fn pick(
     inventory: &Path,
     one_off_privileged_ok: bool,
@@ -96,10 +132,7 @@ pub fn pick(
             Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
         }
     };
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let today = civil_date(seconds);
+    let today = today();
     let found = candidates(&inventory, &today, &ask);
     match choose(&lab_needs(), &found, &today, one_off_privileged_ok) {
         Ok(choice) => Ok((choice, inventory)),

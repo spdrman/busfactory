@@ -51,7 +51,7 @@ const RETYPE_COMMAND: [&str; 18] = [
     "session_prune",
     "extensions_test",
 ];
-const RETYPE_DEPOT: [&str; 9] = [
+const RETYPE_DEPOT: [&str; 10] = [
     "depot_yard_maintain",
     "depot_bus_check_out",
     "depot_guard_update",
@@ -61,6 +61,7 @@ const RETYPE_DEPOT: [&str; 9] = [
     "depot_config_set",
     "depot_backup_restore",
     "depot_failover",
+    "depot_lab_host",
 ];
 const DEPOT_ADMIN: [&str; 12] = [
     "depot_reload",
@@ -129,6 +130,9 @@ fn needs_today(name: &str) -> Needs {
         })
     {
         return Needs::Cap(c);
+    }
+    if name == "saved_session_export" {
+        return Needs::Cap("session-transcript");
     }
     if let Some(c) = cap("session-list", &["session_list"])
         .or_else(|| cap("session-status", &["session_status"]))

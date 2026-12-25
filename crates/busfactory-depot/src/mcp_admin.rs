@@ -54,6 +54,15 @@ impl Admin {
 
 #[async_trait]
 impl DepotAdmin for Admin {
+    fn plan(&self, tool: &str, args: &Map<String, Value>) -> Result<String, String> {
+        match tool {
+            "depot_lab_host" => {
+                crate::lab_hosts::plan(&path(args, "inventory").unwrap_or_default())
+            }
+            _ => Ok(String::new()),
+        }
+    }
+
     async fn run(&self, tool: &str, args: &Map<String, Value>) -> Result<Value, DepotError> {
         match tool {
             "depot_reload" => Ok(json!(crate::restart::reload(&self.client().await?).await?)),

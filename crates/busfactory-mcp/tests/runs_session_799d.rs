@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 const KEY: &str = "live-credential-4d5e6f7a8b";
 const SESSION: &str = "01J9ZQ8X3K5M7N2P4R6T8V0W2Y";
 
-const READ: [&str; 10] = [
+const READ: [&str; 9] = [
     "recorded_runs_replay",
     "recorded_runs_compare",
     "recorded_runs_repro",
@@ -26,7 +26,6 @@ const READ: [&str; 10] = [
     "saved_session_log",
     "saved_session_replay",
     "saved_session_resume",
-    "saved_session_export",
     "driver_validate",
     "skill_validate",
 ];
@@ -63,6 +62,10 @@ fn every_read_tool_has_an_always_row_and_every_gated_one_a_row_with_its_capabili
         assert!(!client_can(cap), "{cap} is the keyboard's");
     }
     assert!(TABLE.iter().filter(|r| READ.contains(&r.name)).count() == READ.len());
+    let export = by_name("saved_session_export").unwrap();
+    assert_eq!(export.needs, Needs::Cap("session-transcript"));
+    assert_eq!(export.confirmation, Confirmation::None);
+    assert!(ALL.contains(&"session-transcript"));
 }
 
 #[test]
@@ -118,8 +121,28 @@ fn a_secret_in_an_edit_is_refused_and_is_in_neither_the_result_nor_the_audit() {
 }
 
 #[test]
-fn an_export_longer_than_the_cap_is_cut_and_says_so() {
+fn the_export_is_hidden_and_refused_without_the_transcript_capability() {
     let (server, home) = common::server(Caps::default(), Redactor::new());
+    assert!(!names(&server).contains(&"saved_session_export".to_string()));
+    assert!(call(&server, "saved_session_export", json!({ "id": SESSION })).is_err());
+    assert!(!home
+        .paths
+        .state
+        .join("sessions")
+        .join(SESSION)
+        .join("export")
+        .exists());
+    let mut caps = Caps::default();
+    caps.allow("session-transcript").unwrap();
+    let (server, _home) = common::server(caps, Redactor::new());
+    assert!(names(&server).contains(&"saved_session_export".to_string()));
+}
+
+#[test]
+fn an_export_longer_than_the_cap_is_cut_and_says_so() {
+    let mut caps = Caps::default();
+    caps.allow("session-transcript").unwrap();
+    let (server, home) = common::server(caps, Redactor::new());
     let dir = home.paths.state.join("sessions").join(SESSION);
     let run = dir.join("runs/R1");
     fs::create_dir_all(&run).unwrap();

@@ -134,16 +134,19 @@ impl Fleet {
     }
 
     fn mcp(&self, config: &Path, path: Option<&str>) -> McpClient {
-        let mut cmd = mcp_command(
-            &self.dir,
-            &[
-                "--depot",
-                "--config",
-                config.to_str().unwrap(),
-                "--allow",
-                "depot-control",
-            ],
-        );
+        self.mcp_with(config, path, &["--confirm", "never"])
+    }
+
+    fn mcp_with(&self, config: &Path, path: Option<&str>, more: &[&str]) -> McpClient {
+        let mut flags = vec![
+            "--depot",
+            "--config",
+            config.to_str().unwrap(),
+            "--allow",
+            "depot-control",
+        ];
+        flags.extend(more);
+        let mut cmd = mcp_command(&self.dir, &flags);
         cmd.env_remove("DEPOT_CONFIG").current_dir(&self.work);
         if let Some(path) = path {
             cmd.env("PATH", path);
@@ -516,4 +519,106 @@ fn restart_off_the_manager_is_refused_before_the_reason_is_recorded_799() {
     );
     let (_, entries) = f.cli(&config, None, &["audit", "--since", "1h"]);
     assert!(!entries.to_string().contains("restart_intent"), "{entries}");
+}
+
+#[test]
+fn a_client_that_cannot_be_asked_is_refused_for_the_tools_that_need_a_person_and_nothing_changes_799(
+) {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let before = std::fs::read(&config).unwrap();
+    let marker = f.dir.join("docker-ran");
+    let docker = script(&f.dir, "marking-docker", &format!("touch {marker:?}"));
+    let inventory = f.work.join("hosts.toml");
+    std::fs::write(
+        &inventory,
+        format!("[hosts.big]\nclass = \"pc\"\nprivileged_lab = true\ndocker = {docker:?}\n"),
+    )
+    .unwrap();
+    let restored = f.dir.join("restored");
+    let moved = f.dir.join("moved");
+    let backup = f.the_backup();
+    let mut c = f.mcp_with(&config, None, &[]);
+    let listed: Vec<String> = c
+        .list_tools()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    let calls = [
+        ("depot_restart", json!({"reason": "test"})),
+        (
+            "depot_backup_restore",
+            json!({"backup": backup, "state_dir": restored}),
+        ),
+        (
+            "depot_failover",
+            json!({"target_host": "new.example", "state_dir": restored, "restore_dir": restored, "new_url": "https://new.example:1", "dry_run": true}),
+        ),
+        ("depot_state_move", json!({"to": moved})),
+        (
+            "depot_config_set",
+            json!({"key": "client.url", "value": "https://two.example:1"}),
+        ),
+        ("depot_cache_drop", json!({"key": "k"})),
+        ("depot_lab_host", json!({"inventory": inventory})),
+    ];
+    for (tool, args) in calls {
+        assert!(listed.iter().any(|n| n == tool), "{tool} is not listed");
+        let reply = refusal(&mut c, tool, args);
+        let text = reply["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("cannot be asked"), "{tool}: {text}");
+        assert!(text.contains("--confirm never"), "{tool}: {text}");
+    }
+    assert!(!restored.exists() && !moved.exists() && !marker.exists());
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+    c.finish();
+}
+
+#[test]
+fn a_person_who_started_the_server_with_confirm_never_gets_the_tools_unasked_799() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let restored = f.dir.join("restored");
+    let mut c = f.mcp(&config, None);
+    let reply = answer(
+        &mut c,
+        "depot_backup_restore",
+        json!({"backup": f.the_backup(), "state_dir": restored}),
+    );
+    assert!(reply.is_object(), "{reply}");
+    assert!(restored.exists());
+    c.finish();
+}
+
+#[test]
+fn lab_host_shows_the_exact_commands_of_every_host_before_it_runs_any_799() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let marker = f.dir.join("docker-ran");
+    let docker = script(&f.dir, "marking-docker", &format!("touch {marker:?}"));
+    let inventory = f.work.join("hosts.toml");
+    std::fs::write(
+        &inventory,
+        format!(
+            "[hosts.big]\nclass = \"pc\"\nprivileged_lab = true\ndocker = {docker:?}\n\n[hosts.small]\nclass = \"pc\"\nprivileged_lab = true\ndocker = \"ssh small docker\"\n"
+        ),
+    )
+    .unwrap();
+    let mut c = f.mcp_with(&config, None, &[]);
+    c.capabilities = json!({ "elicitation": { "form": {} } });
+    let reply = c
+        .call("depot_lab_host", json!({"inventory": inventory}))
+        .unwrap();
+    let shown = reply.to_string();
+    assert!(shown.contains("ssh small docker info --format"), "{shown}");
+    assert!(shown.contains("ssh small docker ps -q"), "{shown}");
+    assert!(
+        shown.contains(&format!("{} info --format", docker.display())),
+        "{shown}"
+    );
+    assert!(!marker.exists(), "a command ran before the answer");
+    c.finish();
 }

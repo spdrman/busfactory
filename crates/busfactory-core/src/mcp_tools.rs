@@ -265,7 +265,7 @@ pub static TABLE: [Row; 135] = [
     row(
         ToolId::SavedSessionExport,
         "saved_session_export",
-        Needs::Always,
+        Needs::Cap("session-transcript"),
     ),
     row(ToolId::DriverValidate, "driver_validate", Needs::Always),
     row(ToolId::SkillValidate, "skill_validate", Needs::Always),
@@ -763,11 +763,14 @@ pub static TABLE: [Row; 135] = [
             Needs::HostsCap("depot-control"),
         )
     },
-    row(
-        ToolId::DepotLabHost,
-        "depot_lab_host",
-        Needs::HostsCap("depot-control"),
-    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::DepotLabHost,
+            "depot_lab_host",
+            Needs::HostsCap("depot-control"),
+        )
+    },
     row(
         ToolId::DepotDiskProbe,
         "depot_disk_probe",
