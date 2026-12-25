@@ -3,9 +3,9 @@ use busfactory_depot_core::backend::{service_name, LABEL_FLEET, LABEL_MANAGED, L
 use busfactory_depot_core::config::ReapMode;
 use busfactory_depot_core::{TicketId, TripId};
 
-use super::cleaning::within;
+use super::cleaning::{within, ReadLimit, BUS_CALL_TIMEOUT};
 use super::{lock, Coordinator};
-use crate::cleanup::Exited;
+use crate::cleanup::{BusDocker, Exited};
 
 const REAP_EVERY_MS: u64 = 300_000;
 const SERVICE_LABEL: &str = "depot.service";
@@ -48,13 +48,18 @@ impl Coordinator {
             state.last_ms = Some(now);
         }
         let min_age_ms = config.cleanup.reap_min_age_minutes.saturating_mul(60_000);
-        let limit = std::time::Duration::from_millis(config.limits.docker_call_timeout_ms);
+        let reads = std::time::Duration::from_millis(config.limits.docker_call_timeout_ms);
         let mut found = Vec::new();
         for hostname in self.engine_hostnames() {
             let Some(bus) = self.engine_for(&hostname) else {
                 continue;
             };
-            let listed = within("list exited containers", limit, bus.exited()).await;
+            let listed = ReadLimit {
+                bus: bus.as_ref(),
+                limit: reads,
+            }
+            .exited()
+            .await;
             let exited = match listed {
                 Ok(exited) => exited,
                 Err(why) => {
@@ -82,7 +87,7 @@ impl Coordinator {
                 }
                 let removed = within(
                     "remove an exited container",
-                    limit,
+                    BUS_CALL_TIMEOUT,
                     bus.remove_container(&container.id),
                 )
                 .await;

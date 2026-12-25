@@ -6,11 +6,59 @@ use busfactory_depot_core::resources::parse_bytes;
 use busfactory_depot_core::TripId;
 
 use super::{lock, Coordinator};
-use crate::cleanup::{after_task, reap_stopped, sweep, trim_images, BusDocker, Janitor};
+use crate::cleanup::{
+    after_task, reap_stopped, sweep, trim_images, BusDocker, Exited, ImageInfo, Janitor, Resource,
+};
 use crate::store;
 
 const SWEEP_EVERY_MS: u64 = 300_000;
 const TRIM_EVERY_MS: u64 = 3_600_000;
+pub(super) const BUS_CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub(super) struct ReadLimit<'a> {
+    pub(super) bus: &'a dyn BusDocker,
+    pub(super) limit: Duration,
+}
+
+#[async_trait::async_trait]
+impl BusDocker for ReadLimit<'_> {
+    async fn images(&self) -> Result<Vec<ImageInfo>, String> {
+        within("list images", self.limit, self.bus.images()).await
+    }
+
+    async fn remove_image(&self, id: &str) -> Result<(), String> {
+        self.bus.remove_image(id).await
+    }
+
+    async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
+        within(
+            "list stopped containers",
+            self.limit,
+            self.bus.stopped_containers(),
+        )
+        .await
+    }
+
+    async fn remove_container(&self, id: &str) -> Result<(), String> {
+        self.bus.remove_container(id).await
+    }
+
+    async fn remove_volume(&self, id: &str) -> Result<(), String> {
+        self.bus.remove_volume(id).await
+    }
+
+    async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String> {
+        within("list leftovers", self.limit, self.bus.leftovers(service)).await
+    }
+
+    async fn keep_volumes(&self) -> Result<Vec<Resource>, String> {
+        within("list kept volumes", self.limit, self.bus.keep_volumes()).await
+    }
+
+    async fn exited(&self) -> Result<Vec<Exited>, String> {
+        within("list exited containers", self.limit, self.bus.exited()).await
+    }
+}
 
 pub(super) async fn within<T>(
     step: &str,
@@ -89,8 +137,16 @@ impl Coordinator {
     }
 
     async fn clean_bus(&self, service: &str, trip: TripId, hostname: &str, bus: &dyn BusDocker) {
-        let limit = Duration::from_millis(self.config().limits.docker_call_timeout_ms);
-        let done = within("clean up after the task", limit, after_task(bus, service)).await;
+        let bus = ReadLimit {
+            bus,
+            limit: Duration::from_millis(self.config().limits.docker_call_timeout_ms),
+        };
+        let done = within(
+            "clean up after the task",
+            BUS_CALL_TIMEOUT,
+            after_task(&bus, service),
+        )
+        .await;
         let id = trip.to_string();
         match done {
             Ok(freed) => {
@@ -154,15 +210,19 @@ impl Coordinator {
         self.retry_unfinished_cleanups(&janitor).await;
         let mut live = lock(&self.live_services).clone();
         live.extend(lock(&self.holding).keys().cloned());
-        let limit = Duration::from_millis(self.config().limits.docker_call_timeout_ms);
+        let reads = Duration::from_millis(self.config().limits.docker_call_timeout_ms);
         let live = &live;
         let policy = &janitor.policy;
         futures_util::future::join_all(janitor.buses.iter().map(|(hostname, bus)| async move {
+            let bus = ReadLimit {
+                bus: bus.as_ref(),
+                limit: reads,
+            };
             if trim {
                 let trimmed = within(
                     "trim the image store",
-                    limit,
-                    trim_images(bus.as_ref(), policy),
+                    BUS_CALL_TIMEOUT,
+                    trim_images(&bus, policy),
                 )
                 .await;
                 match trimmed {
@@ -177,8 +237,8 @@ impl Coordinator {
             }
             let reaped = within(
                 "look for exited containers",
-                limit,
-                reap_stopped(bus.as_ref(), live),
+                BUS_CALL_TIMEOUT,
+                reap_stopped(&bus, live),
             )
             .await;
             match reaped {
@@ -196,8 +256,8 @@ impl Coordinator {
             }
             let swept = within(
                 "sweep the bus below the free-space floor",
-                limit,
-                sweep(bus.as_ref(), policy, shortfall, live),
+                BUS_CALL_TIMEOUT,
+                sweep(&bus, policy, shortfall, live),
             )
             .await;
             if let Ok(report) = &swept {

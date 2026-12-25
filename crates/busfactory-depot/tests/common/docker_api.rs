@@ -39,6 +39,7 @@ pub struct Api {
     pub volumes: Vec<Value>,
     pub volumes_down: bool,
     pub delays: Vec<(&'static str, std::time::Duration)>,
+    pub late: Vec<(&'static str, std::time::Duration)>,
 }
 
 pub type Shared = Arc<Mutex<Api>>;
@@ -293,13 +294,19 @@ pub async fn serve(api: Shared) -> String {
                         if let Some(wait) = wait {
                             tokio::time::sleep(wait).await;
                         }
-                        Ok::<_, hyper::Error>(answer(
-                            &api,
-                            &method,
-                            &path,
-                            uri.query().unwrap_or(""),
-                            &body,
-                        ))
+                        let response =
+                            answer(&api, &method, &path, uri.query().unwrap_or(""), &body);
+                        let late = api
+                            .lock()
+                            .unwrap()
+                            .late
+                            .iter()
+                            .find(|(call, _)| asked.starts_with(call))
+                            .map(|(_, wait)| *wait);
+                        if let Some(wait) = late {
+                            tokio::time::sleep(wait).await;
+                        }
+                        Ok::<_, hyper::Error>(response)
                     }
                 });
                 let _ = hyper::server::conn::http1::Builder::new()

@@ -127,6 +127,7 @@ fn busy_fleet() -> FleetStatus {
         pass_duration_ms: Some(850),
         pass_duration_ms_p50: None,
         pass_duration_ms_p95: None,
+        stale_reads: Vec::new(),
         memory_peak_percent_of_reserved_day: Spread {
             count: 5,
             p50: 50,

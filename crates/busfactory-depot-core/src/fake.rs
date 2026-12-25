@@ -29,6 +29,7 @@ struct State {
     stalled: bool,
     delays: std::collections::HashMap<&'static str, std::time::Duration>,
     slowest_call: Option<(String, u64)>,
+    stale_reads: Vec<(String, u64)>,
     calls: u64,
     pulls: BTreeMap<(String, String), Pull>,
     failing_pulls: bool,
@@ -269,6 +270,13 @@ impl FakeBackend {
 
     pub fn set_unavailable(&self, unavailable: bool) {
         self.lock().unavailable = unavailable;
+    }
+
+    pub fn set_stale_reads(&self, reads: &[(&str, u64)]) {
+        self.lock().stale_reads = reads
+            .iter()
+            .map(|(call, age_ms)| ((*call).to_string(), *age_ms))
+            .collect();
     }
 
     pub fn delay(&self, call: &'static str, by: std::time::Duration) {
@@ -606,6 +614,10 @@ impl Backend for FakeBackend {
 
     fn take_slowest_call(&self) -> Option<(String, u64)> {
         self.lock().slowest_call.take()
+    }
+
+    fn stale_reads(&self) -> Vec<(String, u64)> {
+        self.lock().stale_reads.clone()
     }
 
     fn doubtful(&self, name: &str) -> Vec<String> {

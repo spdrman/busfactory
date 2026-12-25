@@ -434,6 +434,7 @@ pub struct Limits {
     pub max_auto_retries_per_hour: u32,
     pub pass_budget_ms: u64,
     pub docker_call_timeout_ms: u64,
+    pub manager_stale_seconds: u64,
 }
 
 impl Default for Limits {
@@ -463,6 +464,7 @@ impl Default for Limits {
             max_auto_retries_per_hour: 20,
             pass_budget_ms: 2_000,
             docker_call_timeout_ms: 5_000,
+            manager_stale_seconds: 30,
         }
     }
 }
@@ -933,6 +935,11 @@ impl DepotConfig {
         if self.limits.docker_call_timeout_ms == 0 {
             return Err(invalid(
                 "limits.docker_call_timeout_ms must be at least 1".into(),
+            ));
+        }
+        if self.limits.manager_stale_seconds == 0 {
+            return Err(invalid(
+                "limits.manager_stale_seconds must be at least 1".into(),
             ));
         }
         if self.limits.queue_timeout_seconds == 0

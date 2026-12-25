@@ -283,6 +283,10 @@ pub trait Backend: Send + Sync {
         None
     }
 
+    fn stale_reads(&self) -> Vec<(String, u64)> {
+        Vec::new()
+    }
+
     async fn settle_work_volumes(&self) -> Result<(), BackendError> {
         Ok(())
     }

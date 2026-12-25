@@ -486,6 +486,8 @@ pub struct FleetStatus {
     pub pass_duration_ms_p50: Option<u64>,
     #[serde(default)]
     pub pass_duration_ms_p95: Option<u64>,
+    #[serde(default)]
+    pub stale_reads: Vec<String>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub buses: Vec<BusUse>,
     #[serde(default)]
@@ -550,6 +552,9 @@ impl FleetStatus {
                 self.memory_peak_percent_of_reserved_day.count
             ),
         ];
+        if !self.stale_reads.is_empty() {
+            lines.push(format!("stale reads {}", self.stale_reads.join(", ")));
+        }
         for w in &self.buses {
             lines.push(format!(
                 "{:<20} {} cpu, {:.1} GiB  reserved {}  binds first {}",

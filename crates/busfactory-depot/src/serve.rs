@@ -32,6 +32,9 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
             .with_bus_engines(config.fleet.bus_engines.clone())
             .with_call_timeout(std::time::Duration::from_millis(
                 config.limits.docker_call_timeout_ms,
+            ))
+            .with_stale_limit(std::time::Duration::from_secs(
+                config.limits.manager_stale_seconds,
             ));
         let coordinator = Coordinator::open(
             config,
