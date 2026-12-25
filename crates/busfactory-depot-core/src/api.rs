@@ -482,6 +482,10 @@ pub struct FleetStatus {
     pub cancelled_before_start_day: u32,
     pub stuck_removals: u64,
     pub pass_duration_ms: Option<u64>,
+    #[serde(default)]
+    pub pass_duration_ms_p50: Option<u64>,
+    #[serde(default)]
+    pub pass_duration_ms_p95: Option<u64>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub buses: Vec<BusUse>,
     #[serde(default)]

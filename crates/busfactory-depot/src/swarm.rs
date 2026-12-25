@@ -65,6 +65,7 @@ pub struct SwarmBackend {
     manager_takes_passengers: bool,
     roles: Mutex<HashMap<String, Role>>,
     engines: HashMap<String, String>,
+    call_timeout: Duration,
 }
 
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(120);
@@ -343,7 +344,13 @@ impl SwarmBackend {
             manager_takes_passengers: true,
             roles: Mutex::default(),
             engines: HashMap::new(),
+            call_timeout: Duration::from_secs(5),
         }
+    }
+
+    pub fn with_call_timeout(mut self, limit: Duration) -> Self {
+        self.call_timeout = limit;
+        self
     }
 
     pub fn with_manager_takes_passengers(mut self, takes: bool) -> Self {

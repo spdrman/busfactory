@@ -433,6 +433,7 @@ pub struct Limits {
     pub max_auto_retries: u32,
     pub max_auto_retries_per_hour: u32,
     pub pass_budget_ms: u64,
+    pub docker_call_timeout_ms: u64,
 }
 
 impl Default for Limits {
@@ -461,6 +462,7 @@ impl Default for Limits {
             max_auto_retries: 2,
             max_auto_retries_per_hour: 20,
             pass_budget_ms: 2_000,
+            docker_call_timeout_ms: 5_000,
         }
     }
 }
