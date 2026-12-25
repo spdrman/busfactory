@@ -1,6 +1,6 @@
 ---
 name: busfactory-mcp
-description: Use when the user wants to see or drive a running busfactory terminal session from Claude Code (list sessions, read status, send a prompt, run a slash command, cancel, read the transcript, show a panel, attach). Explains the accept stop and the keyboard commands that switch the controls on.
+description: Use when the user wants to see or drive a running busfactory terminal session from Claude Code (list sessions, read status, send a prompt, run a slash command, cancel, read the transcript, show a panel, attach). Explains the accept step and the keyboard commands that switch the controls on.
 ---
 
 # Driving a running busfactory over MCP

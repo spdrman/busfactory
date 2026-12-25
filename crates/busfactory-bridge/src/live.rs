@@ -538,7 +538,7 @@ impl Bridge {
         if e.kind != EventKind::ArtifactCreated {
             return Err(err(
                 ErrorCode::BadRequest,
-                format!("event {event_id} of {run} is not a artifact"),
+                format!("event {event_id} of {run} is not an artifact"),
             ));
         }
         let name = e.data["name"].as_str().map(str::to_owned);

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/route/plan-v1.json",
-  "title": "busfactory route plan v1",
+  "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/route/plan-v2.json",
+  "title": "busfactory route plan v2",
   "description": "What `busfactory route plan --dry-run --json` prints and the MCP tool `route_plan` returns: the compiled plan of a route (#283). Every value comes from the route file and the driver definitions; nothing comes from the host, the clock or a run, so the same input compiles to the same bytes anywhere. plan_hash is the sha256 of the plan's canonical JSON (keys sorted, no whitespace) without the plan_hash key. Content hashes read CRLF as LF.",
   "type": "object",
   "additionalProperties": false,

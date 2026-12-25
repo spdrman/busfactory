@@ -48,7 +48,7 @@ struct Queue<'a> {
     shift: Option<ShiftId>,
     model: Option<&'a str>,
     account: Option<&'a str>,
-    /// Starts from the conversation of `parent`, whose driver it shifts.
+    /// Starts from the conversation of `parent`, whose driver it runs.
     fork: bool,
 }
 

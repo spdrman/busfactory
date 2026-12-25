@@ -370,8 +370,8 @@ fn a_driver_handoff_to_another_account_waits_for_consent() {
 
 #[test]
 fn the_journey_budget_and_wall_clock_stop_the_journey_with_an_escalation() {
-    // Four journeys is the chain's static worst case (two stops, one retry), so the plan compiles. A
-    // restart after an interruption is a journey the static count does not know about.
+    // Four shifts is the chain's static worst case (two stops, one retry), so the plan compiles. A
+    // restart after an interruption is a shift the static count does not know about.
     let text = READ_CHAIN.to_owned() + "\n[limits]\nmax_driver_shifts = 4\nmax_wall_seconds = 60\n";
     let mut s = RouteScheduler::new(&plan_of(&text)).unwrap();
     same_account(&mut s, &["a", "b"]);
@@ -391,7 +391,7 @@ fn the_journey_budget_and_wall_clock_stop_the_journey_with_an_escalation() {
     .unwrap();
     assert_eq!(started(&s.advance()), ["a"]);
     s.report("a", ok()).unwrap();
-    // Four journeys are spent, so the retry of b is not started.
+    // Four shifts are spent, so the retry of b is not started.
     assert!(started(&s.advance()).is_empty());
     assert!(s
         .events()

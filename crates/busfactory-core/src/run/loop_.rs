@@ -67,7 +67,7 @@ pub enum ShiftMail {
     /// message before the next request.
     ChildFinished(String),
     /// A tool call the shift makes at its next turn boundary in place of a request, with the
-    /// result in hand afterwards: `/fix <text>` typed while the lead shifts is a `route` call.
+    /// result in hand afterwards: `/fix <text>` typed while the lead is on shift is a `route` call.
     Call {
         tool: smol_str::SmolStr,
         input: serde_json::Value,

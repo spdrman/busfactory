@@ -386,7 +386,7 @@ fn connections_parents_and_native_stops_compile_to_typed_connections_fan_out_and
             ("lead".into(), "audit".into(), "busfactory_managed".into())
         ]
     );
-    // Native subagents run inside the vendor process; busfactory starts two journeys.
+    // Native subagents run inside the vendor process; busfactory starts two shifts.
     assert_eq!(plan["envelope"]["worst_case_driver_shifts"], 2);
 }
 

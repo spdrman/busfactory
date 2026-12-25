@@ -123,14 +123,14 @@ fn the_graph_fixtures_pass_the_v1_schema_and_closed_sets_are_enforced() {
     }
 }
 
-/// #283: the committed plans fit `plan-v1.json`, a journey manifest of each fits
-/// `journey-manifest-v1.json`, the Jev fixtures fit the two Jev schemas, and every one of these
+/// #283: the committed plans fit `plan-v2.json`, a journey manifest of each fits
+/// `journey-manifest-v2.json`, the Jev fixtures fit the two Jev schemas, and every one of these
 /// schemas is one the checker understands in full.
 #[test]
 fn plans_manifests_and_jev_records_fit_their_schemas() {
     use busfactory_core::route::manifest::{journey_manifest, JourneyFacts};
-    let plan_schema = load_from("route", "plan-v1");
-    let manifest_schema = load_from("route", "journey-manifest-v1");
+    let plan_schema = load_from("route", "plan-v2");
+    let manifest_schema = load_from("route", "journey-manifest-v2");
     let (request, decision) = (
         load_from("jev", "decision-request-v1"),
         load_from("jev", "decision-v1"),
