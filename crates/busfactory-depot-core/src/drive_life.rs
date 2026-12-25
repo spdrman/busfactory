@@ -203,13 +203,21 @@ fn counted(table: &[Value], names: &[(&str, u64)]) -> Option<u64> {
 }
 
 fn is_virtual(device: &str, doc: &Value) -> bool {
-    let said: String = ["model_name", "vendor", "product"]
-        .iter()
-        .filter_map(|key| doc[key].as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let said: String = [
+        "model_name",
+        "vendor",
+        "product",
+        "scsi_vendor",
+        "scsi_product",
+        "scsi_model_name",
+    ]
+    .iter()
+    .filter_map(|key| doc[key].as_str())
+    .collect::<Vec<_>>()
+    .join(" ");
     device.starts_with("vd")
         || device.starts_with("xvd")
+        || doc["scsi_transport_protocol"]["name"].as_str() == Some("iSCSI")
         || VIRTUAL_MARKS.iter().any(|mark| said.contains(mark))
 }
 
@@ -224,7 +232,7 @@ pub fn parse_smartctl(text: &str) -> Result<DriveReading, String> {
         .as_str()
         .ok_or("the smartctl output names no device")?;
     let device = clean(name.strip_prefix("/dev/").unwrap_or(name));
-    let model = ["model_name", "product"]
+    let model = ["model_name", "scsi_model_name", "product"]
         .iter()
         .find_map(|key| doc[key].as_str())
         .map(clean);
