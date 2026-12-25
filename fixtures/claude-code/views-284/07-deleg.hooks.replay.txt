@@ -15,11 +15,11 @@ replay of 07-deleg.hooks: 42 recorded events, offline (no provider, no process; 
 #14 observed cli_stream: driver a1d31999c4945865c message chunk
 #15 observed cli_stream: driver_stopped confirms #5; no change
 #16 observed cli_stream: driver_stopped confirms #5; no change
-#17 observed cli_stream: usage reported (agent)
+#17 observed cli_stream: usage reported (driver)
 #18 observed cli_stream: driver a2b043bb27fdf0eb2 message chunk
 #19 observed cli_stream: driver_stopped confirms #8; no change
 #20 observed cli_stream: driver_stopped confirms #8; no change
-#21 observed cli_stream: usage reported (agent)
+#21 observed cli_stream: usage reported (driver)
 #22 unavailable cli_stream: gap: reasoning_not_exposed
 #23 observed cli_stream: driver 66c1b90b-108d-44ea-93e8-7ca746d289c7 message chunk
 #24 observed cli_stream: usage reported (attempt)

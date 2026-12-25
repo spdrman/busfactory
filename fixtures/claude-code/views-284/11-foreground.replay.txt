@@ -14,13 +14,13 @@ replay of 11-foreground: 27 recorded events, offline (no provider, no process; t
 #13 observed cli_stream: driver a8462ecb2e68a2980 message chunk
 #14 observed cli_stream: driver a8462ecb2e68a2980 stopped: completed
 #15 observed cli_stream: driver_stopped confirms #14; no change
-#16 observed cli_stream: usage reported (agent)
+#16 observed cli_stream: usage reported (driver)
 #17 observed cli_stream: driver_stopped confirms #14; no change
 #18 unavailable cli_stream: gap: reasoning_not_exposed
 #19 observed cli_stream: driver a51dc098ebaef1926 message chunk
 #20 observed cli_stream: driver a51dc098ebaef1926 stopped: completed
 #21 observed cli_stream: driver_stopped confirms #20; no change
-#22 observed cli_stream: usage reported (agent)
+#22 observed cli_stream: usage reported (driver)
 #23 observed cli_stream: driver_stopped confirms #20; no change
 #24 observed cli_stream: driver 20d7adb0-33a7-4cb1-b8b8-661dcf32e384 message chunk
 #25 observed cli_stream: usage reported (attempt)

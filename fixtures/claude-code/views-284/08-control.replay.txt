@@ -17,10 +17,10 @@ replay of 08-control: 28 recorded events, offline (no provider, no process; the 
 #16 observed cli_stream: driver afece359be7524b1b message chunk
 #17 observed cli_stream: driver_stopped confirms #8; no change
 #18 observed cli_stream: driver_stopped confirms #8; no change
-#19 observed cli_stream: usage reported (agent)
+#19 observed cli_stream: usage reported (driver)
 #20 observed cli_stream: driver_stopped confirms #5; no change
 #21 observed cli_stream: driver_stopped confirms #5; no change
-#22 observed cli_stream: usage reported (agent)
+#22 observed cli_stream: usage reported (driver)
 #23 observed cli_stream: usage reported (attempt)
 #24 observed cli_stream: usage reported (attempt)
 #25 observed cli_stream: driver ad2fb91a-964e-4b20-811b-f4dca1e293ba message chunk

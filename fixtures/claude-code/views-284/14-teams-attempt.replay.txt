@@ -13,14 +13,14 @@ replay of 14-teams-attempt: 27 recorded events, offline (no provider, no process
 #12 observed cli_stream: driver ade48dcb641796c9f message chunk
 #13 observed cli_stream: driver ade48dcb641796c9f stopped: completed
 #14 observed cli_stream: driver_stopped confirms #13; no change
-#15 observed cli_stream: usage reported (agent)
+#15 observed cli_stream: usage reported (driver)
 #16 observed cli_stream: driver_stopped confirms #13; no change
 #17 observed cli_stream: driver a391cce54df4a1000 starts tool toolu_01XjAVV3tU2k7XVja1gaqApd Read
 #18 observed cli_stream: tool toolu_01XjAVV3tU2k7XVja1gaqApd completed
 #19 observed cli_stream: driver a391cce54df4a1000 message chunk
 #20 observed cli_stream: driver a391cce54df4a1000 stopped: completed
 #21 observed cli_stream: driver_stopped confirms #20; no change
-#22 observed cli_stream: usage reported (agent)
+#22 observed cli_stream: usage reported (driver)
 #23 observed cli_stream: driver_stopped confirms #20; no change
 #24 observed cli_stream: driver bc9a5a7b-f4e2-45ed-be44-db448b78d6aa message chunk
 #25 observed cli_stream: usage reported (attempt)
