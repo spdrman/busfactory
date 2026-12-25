@@ -67,16 +67,16 @@ impl Server {
             },
             // Handles this process gave out and nothing else: an id from disk or from another
             // process is not in the table, so it is as unknown as any other string.
-            ["runs", run, rest @ ..] if self.caps().run && matches!(rest, [] | ["log"]) => {
+            ["executions", execution, rest @ ..] if self.caps().run && matches!(rest, [] | ["log"]) => {
                 let runs = self.runs.as_ref().ok_or_else(unknown)?;
                 if !rest.is_empty() {
                     let max = busfactory_core::config::Limits::default().result_max_bytes;
                     let text = runs
-                        .log_text(run, &self.redactor, max)
+                        .log_text(execution, &self.redactor, max)
                         .ok_or_else(unknown)?;
                     Ok(("text/plain", text))
                 } else {
-                    let mut body = runs.body(run, &self.redactor).ok_or_else(unknown)?;
+                    let mut body = runs.body(execution, &self.redactor).ok_or_else(unknown)?;
                     body.as_object_mut().map(|o| o.remove("tail"));
                     json(body)
                 }
