@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-25
+
+The fleet copes with a slow manager and a full disk: passengers keep starting when Docker takes seconds to answer, and a bus that runs out of disk is held before it breaks. Update the coordinator first, then the guards one bus at a time, then the clients. Look at `busfactory depot buses` after each guard: a bus below the free-space floor is held from then on.
+
 ### Fixed (depot)
 
 * `depot run --register` no longer fails now and then with "a client named busfactory-depot is already connected". That was its own check a moment earlier, and it waits up to two seconds for it to be gone.
