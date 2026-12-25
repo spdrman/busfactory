@@ -234,21 +234,32 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
                 .ask(
                     "proof passenger",
                     manager,
-                    &format!("docker service ps {proof} --no-trunc --format '{{{{.CurrentState}}}} {{{{.Error}}}}' | head -n 1"),
+                    &format!("docker service ps {proof} --no-trunc --format '{{{{.CurrentState}}}} {{{{.Error}}}}' | head -n 3"),
                     None,
                 )
                 .await?;
-            if last.starts_with("Complete") {
+            if last.lines().next().is_some_and(|newest| newest.starts_with("Complete")) {
                 return Ok(());
             }
-            if last.starts_with("Failed") || last.starts_with("Rejected") {
+            if last
+                .lines()
+                .any(|task| task.starts_with("Failed") || task.starts_with("Rejected"))
+            {
                 break;
             }
             tokio::time::sleep(delay).await;
         }
+        let output = shell
+            .run(manager, &format!("docker service logs {proof} --tail 5 2>&1"))
+            .await
+            .unwrap_or_default();
         Err(run.fail(
             "proof passenger",
-            format!("{proof} did not complete: {}", last.trim()),
+            format!(
+                "{proof} did not complete: {} (output: {})",
+                last.trim(),
+                output.trim()
+            ),
         ))
     }
     .await;
