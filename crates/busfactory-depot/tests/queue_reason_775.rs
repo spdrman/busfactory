@@ -110,3 +110,34 @@ async fn the_reason_names_what_is_short_on_the_bus_that_could_take_the_passenger
     let reason = rig.reason(waiting);
     assert!(reason.contains("big: cpu (wants 3, free 0)"), "{reason}");
 }
+
+#[tokio::test]
+async fn the_placement_of_a_bus_that_lacks_the_label_has_no_score_775() {
+    let (rig, waiting) = queued_for_the_labelled_bus().await;
+    let status = rig.coordinator.status(&alice(), waiting).unwrap();
+    let placement = serde_json::to_value(status.placement.unwrap()).unwrap();
+    let colima = placement["buses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|bus| bus["bus"] == "colima")
+        .unwrap();
+    assert_eq!(
+        colima["remarks"],
+        serde_json::json!(["colima lacks big-disk"])
+    );
+    assert!(colima.get("score").is_none(), "{colima}");
+}
+
+#[tokio::test]
+async fn describe_does_not_say_a_bus_without_the_label_has_room_775() {
+    let (rig, waiting) = queued_for_the_labelled_bus().await;
+    let status = rig.coordinator.status(&alice(), waiting).unwrap();
+    let lines = busfactory_depot::commands::describe_lines(&status).join("\n");
+    let colima = lines
+        .lines()
+        .find(|l| l.starts_with("bus     colima"))
+        .unwrap();
+    assert!(!colima.contains("has room now"), "{lines}");
+    assert!(colima.contains("colima lacks big-disk"), "{lines}");
+}
