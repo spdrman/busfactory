@@ -170,7 +170,7 @@ impl Effects {
             }
         }
         for v in read(NAVIGATOR_QUEUE) {
-            if let Some(f) = get(v, "fork").and_then(as_i64) {
+            if let Some(f) = get(v, "junction").and_then(as_i64) {
                 found.push((
                     format!("navigator:{f}").into(),
                     Effect::Navigator(v.clone()),

@@ -510,7 +510,7 @@ impl Tool for Bash {
             &self.pass_env,
             &self.project_dir,
             &self.session,
-            &cx.run.to_string(),
+            &cx.shift.to_string(),
         );
         let routed = self.switchboard_rule(&i.command)?;
         let script = routed

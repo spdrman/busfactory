@@ -555,7 +555,7 @@ pub fn cases() -> Vec<Case> {
             name: "NavigatorAnswered",
             setup: setup_navigator,
             msg: Msg::NavigatorAnswered {
-                fork: JunctionId(7),
+                junction: JunctionId(7),
                 question: NavigatorQuestion {
                     kind: "which_file".into(),
                     context: t.clone(),

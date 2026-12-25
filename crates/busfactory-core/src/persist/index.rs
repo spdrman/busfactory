@@ -232,7 +232,7 @@ impl Index {
                  WHERE session_id = ?1 ORDER BY id",
             )
             .map_err(io_err)?;
-        let shifts = stmt
+        let runs = stmt
             .query_map([id], |r| {
                 Ok(json!({
                     "id": r.get::<_, String>(0)?,

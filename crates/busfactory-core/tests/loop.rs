@@ -162,7 +162,7 @@ fn the_seven_effect_nodes_each_start_their_effect() {
     poke(
         &mut a,
         "model:navigator:queue",
-        Value::List(vec![map([("fork", Value::I64(3))])].into()),
+        Value::List(vec![map([("junction", Value::I64(3))])].into()),
     );
     a.step(Msg::Tick).unwrap();
     // 5 checkpoint:pending

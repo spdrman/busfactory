@@ -196,8 +196,8 @@ pub fn glitch_freedom<G: Graph>(mk: fn() -> G) {
         &k("model:b"),
         compute(move |t| Value::I64(int(t.get(x)) * 2)),
     );
-    let shifts = Arc::new(AtomicUsize::new(0));
-    let counted = shifts.clone();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let counted = runs.clone();
     let d = g.derived(
         &k("model:d"),
         compute(move |t| {
@@ -208,11 +208,11 @@ pub fn glitch_freedom<G: Graph>(mk: fn() -> G) {
     let seen: Rc<RefCell<Vec<Value>>> = Rc::default();
     let sink = seen.clone();
     g.subscribe(d, Box::new(move |v, _| sink.borrow_mut().push(v.clone())));
-    let base = shifts.load(Ordering::SeqCst);
+    let base = runs.load(Ordering::SeqCst);
     for i in 1..=20i64 {
         g.commit("tick", &[(x, Value::I64(i))]).unwrap();
         assert_eq!(
-            shifts.load(Ordering::SeqCst),
+            runs.load(Ordering::SeqCst),
             base + i as usize,
             "d settles once per commit"
         );
@@ -395,8 +395,8 @@ pub fn dynamic_dependencies<G: Graph>(mk: fn() -> G) {
     let flag = g.input(&k("model:flag"), Value::Bool(true));
     let a = g.input(&k("model:a"), Value::I64(1));
     let b = g.input(&k("model:b"), Value::I64(2));
-    let shifts = Arc::new(AtomicUsize::new(0));
-    let counted = shifts.clone();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let counted = runs.clone();
     let d = g.derived(
         &k("model:d"),
         compute(move |t| {
@@ -409,7 +409,7 @@ pub fn dynamic_dependencies<G: Graph>(mk: fn() -> G) {
             t.get(pick).clone()
         }),
     );
-    let shifts = || shifts.load(Ordering::SeqCst);
+    let runs = || runs.load(Ordering::SeqCst);
     assert_eq!(g.dependencies(d), vec![flag, a]);
     let start = runs();
 

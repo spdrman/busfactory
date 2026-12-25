@@ -38,7 +38,7 @@ pub struct RunRoute {
     /// stop goes to the one session there is and an attached chain stays on the chain runner.
     pool: Option<Arc<crate::attach_pool::Shared>>,
     /// The journeys started without a lead (#530), oldest first, each with the token that cancels it.
-    shifts: std::sync::Mutex<Vec<(LeadlessJourney, CancellationToken)>>,
+    journeys: std::sync::Mutex<Vec<(LeadlessJourney, CancellationToken)>>,
 }
 
 impl RunRoute {
@@ -266,7 +266,7 @@ impl Host<'_> {
             background: false,
             isolation,
             parent: Some(self.parent),
-            journey: Some(journey),
+            shift: Some(journey),
             model: model.map(str::to_owned),
             account: None,
         });
@@ -512,7 +512,7 @@ impl Tool for RunRoute {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: RouteInput = input(v)?;
-        self.start(Some(cx.journey), cx.journey, &cx.tx, &cx.cancel, i.name, i.input, &mut None, None)
+        self.start(Some(cx.shift), cx.shift, &cx.tx, &cx.cancel, i.name, i.input, &mut None, None)
             .await
     }
 }

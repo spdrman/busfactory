@@ -1661,14 +1661,14 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             }
         }
         Msg::NavigatorAnswered {
-            fork,
+            junction,
             question,
             answer,
         } => {
             let junctions = as_i64(r.cur(NAVIGATOR_JUNCTIONS))
                 .unwrap_or(0)
                 .max(junction.0 as i64);
-            r.put(NAVIGATOR_JUNCTIONS, n(forks));
+            r.put(NAVIGATOR_JUNCTIONS, n(junctions));
             r.put(
                 navigator_last(question.kind.as_str()),
                 map([
@@ -1684,7 +1684,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             );
             let queue: Vec<Value> = as_list(r.cur(NAVIGATOR_QUEUE))
                 .iter()
-                .filter(|q| get(q, "fork").and_then(as_i64) != Some(fork.0 as i64))
+                .filter(|q| get(q, "junction").and_then(as_i64) != Some(junction.0 as i64))
                 .cloned()
                 .collect();
             r.put(NAVIGATOR_QUEUE, list(queue));

@@ -109,7 +109,7 @@ pub fn msg_to_json(msg: &Msg) -> Option<Value> {
             "exit_code": outcome.exit_code, "message": outcome.message,
         }),
         Msg::NavigatorAnswered {
-            fork,
+            junction,
             question,
             answer,
         } => json!({
@@ -195,7 +195,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
     let shift = || shift_id(v, "shift");
     Ok(match text(v, "msg")? {
         "ShiftStarted" => Msg::ShiftStarted {
-            shift: run()?,
+            shift: shift()?,
             driver: text(v, "driver")?
                 .parse()
                 .map_err(|e| format!("driver: {e}"))?,
@@ -208,7 +208,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             account: crate::ids::AccountName(text(v, "account")?.into()),
         },
         "Stream" => Msg::Stream {
-            shift: run()?,
+            shift: shift()?,
             chunks: field(v, "chunks")?
                 .as_array()
                 .ok_or("chunks")?
@@ -217,7 +217,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
                 .collect::<Result<_, _>>()?,
         },
         "ToolCallRequested" => Msg::ToolCallRequested {
-            shift: run()?,
+            shift: shift()?,
             call: ToolCall {
                 id: call_id(v, "call")?,
                 name: text(v, "name")?.into(),
@@ -226,7 +226,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             },
         },
         "ToolCallFinished" => Msg::ToolCallFinished {
-            shift: run()?,
+            shift: shift()?,
             call_id: call_id(v, "call")?,
             result: ToolResult {
                 content: "?".repeat(field(v, "content_len")?.as_u64().ok_or("len")? as usize),
@@ -240,16 +240,16 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             let mut result: ShiftResult = from_value(v, "result")?;
             result.summary = "?".repeat(field(r, "summary_len")?.as_u64().ok_or("len")? as usize);
             Msg::ShiftFinished {
-                shift: run()?,
+                shift: shift()?,
                 result,
             }
         }
         "ShiftFailed" => Msg::ShiftFailed {
-            shift: run()?,
+            shift: shift()?,
             error: from_value::<ShiftError>(v, "error")?,
         },
         "UsageUpdate" => Msg::UsageUpdate {
-            shift: run()?,
+            shift: shift()?,
             usage: from_value(v, "usage")?,
         },
         "PermissionNeeded" => Msg::PermissionNeeded {
@@ -258,7 +258,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
                 driver: text(v, "driver")?
                     .parse()
                     .map_err(|e| format!("driver: {e}"))?,
-                shift: run()?,
+                shift: shift()?,
                 call: call_id(v, "call")?,
                 tool: text(v, "tool")?.into(),
                 summary: text(v, "summary")?.into(),
@@ -272,7 +272,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
         "HookFired" => Msg::HookFired {
             shift: match field(v, "run")? {
                 Value::Null => None,
-                _ => Some(run()?),
+                _ => Some(shift()?),
             },
             event: from_value::<HookEvent>(v, "event")?,
             outcome: HookOutcome {
@@ -305,7 +305,7 @@ pub fn msg_from_json(v: &Value) -> Result<Msg, String> {
             detail: text(v, "detail")?.into(),
         },
         "Compacted" => Msg::Compacted {
-            shift: run()?,
+            shift: shift()?,
             pre_tokens: field(v, "pre_tokens")?.as_u64().ok_or("pre_tokens")?,
         },
         "TransferWritten" => Msg::TransferWritten {

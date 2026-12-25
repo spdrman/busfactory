@@ -68,7 +68,7 @@ impl Pane {
     pub fn as_str(self) -> &'static str {
         match self {
             Pane::Instructor => "instructor",
-            Pane::Forks => "forks",
+            Pane::Junctions => "junctions",
             Pane::Cards => "cards",
             Pane::Log => "log",
             Pane::Input => "input",
@@ -733,7 +733,7 @@ pub enum Msg {
         outcome: HookOutcome,
     },
     NavigatorAnswered {
-        fork: JunctionId,
+        junction: JunctionId,
         question: NavigatorQuestion,
         answer: NavigatorAnswer,
     },
@@ -995,7 +995,7 @@ impl Msg {
                 junction, question, ..
             } => map([
                 ("msg", name),
-                ("fork", n(fork.0)),
+                ("junction", n(junction.0)),
                 ("kind", s(question.kind.as_str())),
             ]),
             Msg::InstructorSpoke {

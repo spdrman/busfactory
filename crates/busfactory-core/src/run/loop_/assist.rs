@@ -48,7 +48,7 @@ fn head(text: &str, max: usize) -> &str {
 impl Task<'_> {
     /// The shift starts: it gets its place in the shift log.
     pub(super) fn logbook_begin(&self, conv: &Conversation) {
-        if let Some(a) = self.deps.assist.as_deref().filter(|a| an.instructor.is_some()) {
+        if let Some(a) = self.deps.assist.as_deref().filter(|a| a.instructor.is_some()) {
             let c = self.cfg;
             a.shift_log.begin(
                 c.shift,
@@ -62,7 +62,7 @@ impl Task<'_> {
 
     /// Takes in what the conversation gained.
     pub(super) fn sync(&self, conv: &Conversation) {
-        if let Some(a) = self.deps.assist.as_deref().filter(|a| an.instructor.is_some()) {
+        if let Some(a) = self.deps.assist.as_deref().filter(|a| a.instructor.is_some()) {
             a.shift_log.sync(self.cfg.shift, &conv.messages);
         }
     }
@@ -130,7 +130,7 @@ impl<'a> LeadAssist<'a> {
             return None;
         }
         self.used += 1;
-        let fork = self.assist.next_junction();
+        let junction = self.assist.next_junction();
         match navigator::ask(&navigator, &q, t.cancel).await {
             Ok(answer) => {
                 self.spent += answer.latency;
@@ -141,7 +141,7 @@ impl<'a> LeadAssist<'a> {
                     turn_ms = self.spent.as_millis() as u64,
                 );
                 t.send(Msg::NavigatorAnswered {
-                    fork,
+                    junction,
                     question: q,
                     answer: answer.clone(),
                 })

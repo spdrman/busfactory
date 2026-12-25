@@ -26,7 +26,7 @@ fn every_registered_key_is_in_a_known_namespace_and_layers_hold() {
     let mut a = app();
     running(&mut a);
     a.step(Msg::NavigatorAnswered {
-        fork: JunctionId(1),
+        junction: JunctionId(1),
         question: NavigatorQuestion {
             kind: "which_file".into(),
             context: String::new(),
