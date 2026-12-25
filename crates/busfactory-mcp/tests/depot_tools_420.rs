@@ -20,7 +20,7 @@ use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
 use serde_json::{json, Value};
 
-const TOOLS: [&str; 12] = [
+const TOOLS: [&str; 19] = [
     "depot_submit",
     "depot_status",
     "depot_passengers",
@@ -33,6 +33,23 @@ const TOOLS: [&str; 12] = [
     "depot_cache_list",
     "depot_parcels",
     "depot_fetch_parcel",
+    "depot_yard_maintain",
+    "depot_bus_check_in",
+    "depot_bus_check_out",
+    "depot_bus_role",
+    "depot_guard_update",
+    "depot_cache_status",
+    "depot_cache_drop",
+];
+const CONTROLLING: [&str; 8] = [
+    "depot_cancel",
+    "depot_retry",
+    "depot_yard_maintain",
+    "depot_bus_check_in",
+    "depot_bus_check_out",
+    "depot_bus_role",
+    "depot_guard_update",
+    "depot_cache_drop",
 ];
 
 struct Rig {
@@ -170,7 +187,7 @@ fn cancel_and_retry_need_depot_control() {
         .collect();
     let without: Vec<&str> = TOOLS
         .into_iter()
-        .filter(|n| !["depot_cancel", "depot_retry"].contains(n))
+        .filter(|n| !CONTROLLING.contains(n))
         .collect();
     assert_eq!(names, without);
 
