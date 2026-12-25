@@ -680,6 +680,10 @@ impl SwarmBackend {
                         let mut slots = slots.lock().unwrap_or_else(PoisonError::into_inner);
                         let slot = slots.entry(key).or_default();
                         let wanted = !slot.running()
+                            && slot
+                                .answer
+                                .as_ref()
+                                .is_some_and(|a| a.started.elapsed() >= refresh_after)
                             && slot.asked.is_some_and(|at| at.elapsed() <= stale_limit * 4);
                         wanted.then(|| {
                             let (sender, receiver) = tokio::sync::watch::channel(None);

@@ -286,6 +286,34 @@ async fn the_limit_of_a_read_for_one_service_is_the_flight_limit_not_the_call_li
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_renewal_of_an_answer_adds_no_reads_while_passes_keep_it_fresh_793() {
+    let infos = |r: &Rig| {
+        let api = r.api.lock().unwrap();
+        api.calls
+            .iter()
+            .filter(|call| call.starts_with("GET /info"))
+            .count()
+    };
+    let busy = rig_with_limits(8, 100, 1_000, |_| {}).await;
+    let began = Instant::now();
+    let mut passes = 0;
+    while began.elapsed() < Duration::from_secs(6) {
+        busy.c.reconcile().await.unwrap();
+        passes += 1;
+        tokio::time::sleep(ms(40)).await;
+    }
+    let read = infos(&busy);
+    assert!(read <= passes + 2, "{read} reads for {passes} passes");
+
+    let quiet = rig_with_limits(8, 100, 1_000, |_| {}).await;
+    quiet.c.reconcile().await.unwrap();
+    let first = infos(&quiet);
+    tokio::time::sleep(ms(1_700)).await;
+    let renewed = infos(&quiet) - first;
+    assert!((1..=4).contains(&renewed), "{renewed} renewals in 1.7 s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_pass_reads_docker_info_once_793() {
     let r = rig(8, |_| {}).await;
     for _ in 0..3 {
