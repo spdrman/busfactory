@@ -396,6 +396,29 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
                 if let Action::Restart { reason } = &action {
                     return crate::restart::restart(&client, reason).await;
                 }
+                if let Action::Reload = &action {
+                    return match client.reload().await {
+                        Ok(done) => {
+                            if json {
+                                println!("{}", serde_json::to_string(&done).unwrap_or_default());
+                            } else {
+                                println!(
+                                    "reloaded the config, changed: {}",
+                                    if done.changed.is_empty() { "nothing".to_owned() } else { done.changed.join(", ") }
+                                );
+                                if !done.restart_needed.is_empty() {
+                                    println!("these need a restart: {}", done.restart_needed.join(", "));
+                                }
+                            }
+                            Ok(0)
+                        }
+                        Err(e) if e.code == ErrorCode::CoordinatorUnavailable => Err(DepotError::new(
+                            e.code,
+                            format!("{} (on the manager, docker kill --signal=HUP {} does the same by signal)", e.message, crate::restart::CONTAINER),
+                        )),
+                        Err(e) => Err(e),
+                    };
+                }
                 act(
                     action,
                     &config,

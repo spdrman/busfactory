@@ -117,7 +117,7 @@ pub enum Action {
     /// Buses, their capacity and their seat reservations
     Buses,
     #[command(
-        about = "Make the running coordinator re-read its config file (run on the manager; --config is a path inside the container, default /depot/config.toml)"
+        about = "Make the running coordinator re-read its config file, through its API (needs an operator token, no Docker CLI)"
     )]
     Reload,
     #[command(
@@ -684,7 +684,6 @@ pub fn run(cli: DepotCli) -> u8 {
         Some(Action::State(StateAction::Move { to, blobs })) => {
             crate::state_move::run(cli.config.as_deref(), &to, blobs.as_deref(), cli.json)
         }
-        Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
         Some(Action::Tune {
             seat_reservations: false,
             ..
