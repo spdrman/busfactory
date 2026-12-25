@@ -44,8 +44,8 @@ impl SessionLink for Fake {
         self.sent.lock().unwrap().push(request.clone());
         match request["op"].as_str() {
             Some("next_stop") => Ok(json!({"stop": self.stop.lock().unwrap().take()})),
-            Some("attached_route_run") => Ok(json!({"run": "run-01A", "state": "running"})),
-            Some("attached_journey_status") => Ok(json!({"runs": [{"run": "run-01A", "stops": [
+            Some("attached_route_run") => Ok(json!({"journey": "run-01A", "state": "running"})),
+            Some("attached_journey_status") => Ok(json!({"journeys": [{"journey": "run-01A", "stops": [
                 {"stop": "plan", "state": "done", "summary": format!("found {KEY}")},
                 {"stop": "build", "state": "running"}]}]})),
             _ => Ok(json!({"ok": true})),
@@ -115,9 +115,9 @@ fn j531_the_schemas_are_closed_and_say_what_each_tool_needs() {
     assert_eq!(run["additionalProperties"], false);
     let status = schema("attached_journey_status");
     assert_eq!(status["required"], json!([]));
-    assert_eq!(status["properties"]["run"]["type"], "string");
+    assert_eq!(status["properties"]["journey"]["type"], "string");
     assert_eq!(status["additionalProperties"], false);
-    assert_eq!(schema("attached_journey_cancel")["required"], json!(["run"]));
+    assert_eq!(schema("attached_journey_cancel")["required"], json!(["journey"]));
     assert_eq!(schema("attached_journey_resume")["required"], json!(["journey_id"]));
     assert!(tool(&s, "attached_journey_status").annotations.unwrap().read_only_hint == Some(true));
     for t in ["attached_route_run", "attached_journey_cancel", "attached_journey_resume"] {
@@ -132,7 +132,7 @@ fn j531_run_goes_down_as_one_request_with_the_input_redacted() {
     let (s, _home, fake) = server(&["attach-run"], redactor);
     let r = call(&s, "attached_route_run", json!({"name": "xldatagrid-attached", "input": format!("ship it {KEY}")})).unwrap();
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
-    assert_eq!(r.structured_content.as_ref().unwrap()["run"], "run-01A");
+    assert_eq!(r.structured_content.as_ref().unwrap()["journey"], "run-01A");
     let sent = fake.sent.lock().unwrap();
     let ask = sent.iter().find(|q| q["op"] == "attached_route_run").expect("an attached_route_run request");
     assert_eq!(ask["name"], "xldatagrid-attached");
@@ -166,20 +166,20 @@ fn j531_status_cancel_and_resume_are_one_request_each_and_the_answer_is_redacted
     let redactor = Redactor::new();
     redactor.register(&AccountName("work".into()), KEY);
     let (s, _home, fake) = server(&["attach-run"], redactor);
-    let r = call(&s, "attached_journey_status", json!({"run": "run-01A"})).unwrap();
+    let r = call(&s, "attached_journey_status", json!({"journey": "run-01A"})).unwrap();
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert!(!text(&r).contains(KEY), "a stop summary carried the key: {}", text(&r));
-    assert_eq!(r.structured_content.as_ref().unwrap()["runs"][0]["stops"][1]["state"], "running");
+    assert_eq!(r.structured_content.as_ref().unwrap()["journeys"][0]["stops"][1]["state"], "running");
     call(&s, "attached_journey_status", json!({})).unwrap();
-    call(&s, "attached_journey_cancel", json!({"run": "run-01A"})).unwrap();
+    call(&s, "attached_journey_cancel", json!({"journey": "run-01A"})).unwrap();
     call(&s, "attached_journey_resume", json!({"journey_id": "01JCRUN0000000000000000001"})).unwrap();
     let sent = fake.sent.lock().unwrap();
     let ops: Vec<_> = sent.iter().map(|q| q["op"].as_str().unwrap().to_owned()).filter(|o| o.starts_with("attached_")).collect();
     assert_eq!(ops, ["attached_journey_status", "attached_journey_status", "attached_journey_cancel", "attached_journey_resume"]);
     let status: Vec<_> = sent.iter().filter(|q| q["op"] == "attached_journey_status").collect();
-    assert_eq!(status[0]["run"], "run-01A");
-    assert!(status[1].get("run").is_none_or(Value::is_null));
-    assert_eq!(sent.iter().find(|q| q["op"] == "attached_journey_cancel").unwrap()["run"], "run-01A");
+    assert_eq!(status[0]["journey"], "run-01A");
+    assert!(status[1].get("journey").is_none_or(Value::is_null));
+    assert_eq!(sent.iter().find(|q| q["op"] == "attached_journey_cancel").unwrap()["journey"], "run-01A");
     assert_eq!(sent.iter().find(|q| q["op"] == "attached_journey_resume").unwrap()["journey_id"], "01JCRUN0000000000000000001");
 }
 
@@ -198,7 +198,7 @@ fn j531_while_a_stop_is_in_flight_starting_or_resuming_is_a_loop_but_watching_an
         assert!(text(&r).contains("would loop (stop st-01A is in flight on this attachment)"), "{t}: {}", text(&r));
     }
     assert_eq!(fake.sent.lock().unwrap().len(), before, "a refused call sends nothing");
-    for (t, a) in [("attached_journey_status", json!({})), ("attached_journey_cancel", json!({"run": "run-01A"}))] {
+    for (t, a) in [("attached_journey_status", json!({})), ("attached_journey_cancel", json!({"journey": "run-01A"}))] {
         assert_ne!(call(&s, t, a).unwrap().is_error, Some(true), "{t} is not a loop");
     }
 }
@@ -222,7 +222,7 @@ fn j531_start_and_resume_ask_the_user_and_status_does_not() {
     assert_eq!(schema["properties"]["name"]["minLength"], 4);
     assert!(schema["properties"].get("max_cost_usd").is_none(), "an attached stop has no cost cap (docs/MCP.md)");
     assert!(s.confirmation_form("attached_journey_resume", &json!({"journey_id": "01JCRUN0000000000000000001"})).is_some());
-    assert!(s.confirmation_form("attached_journey_cancel", &json!({"run": "run-01A"})).is_some());
+    assert!(s.confirmation_form("attached_journey_cancel", &json!({"journey": "run-01A"})).is_some());
     assert!(s.confirmation_form("attached_journey_status", &json!({})).is_none());
 }
 

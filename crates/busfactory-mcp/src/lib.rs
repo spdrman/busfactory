@@ -447,7 +447,7 @@ impl Server {
         };
         let ok = result.as_ref().is_ok_and(|r| r.is_error != Some(true));
         let run = run.or_else(|| {
-            let given = args.get("run")?.as_str()?;
+            let given = args.get("execution")?.as_str()?;
             (given.starts_with("run-") && given.len() <= 40).then(|| given.to_owned())
         });
         self.audit.record(
@@ -506,7 +506,7 @@ impl Server {
         }
         let id = args
             .as_ref()
-            .and_then(|a| a.get("run"))
+            .and_then(|a| a.get("execution"))
             .and_then(Value::as_str)
             .map(str::to_owned);
         let wait_ms = args

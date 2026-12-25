@@ -38,12 +38,12 @@ fn bypass_is_unreachable_through_mcp_even_with_busfactory_i_know() {
     let started = rt
         .block_on(server.call_async(None, None, "route_run", args, Instant::now()))
         .unwrap();
-    let run = serde_json::to_value(started).unwrap()["structuredContent"]["run"]
+    let run = serde_json::to_value(started).unwrap()["structuredContent"]["execution"]
         .as_str()
         .unwrap()
         .to_owned();
     for _ in 0..50 {
-        let args = json!({ "run": run, "wait_ms": 1000 }).as_object().cloned();
+        let args = json!({ "execution": run, "wait_ms": 1000 }).as_object().cloned();
         let body = rt
             .block_on(server.call_async(None, None, "execution_status", args, Instant::now()))
             .unwrap();

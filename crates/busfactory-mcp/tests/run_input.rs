@@ -66,12 +66,12 @@ impl Rig {
             json!({ "name": "ship", "scope": "project", "input": input }),
         );
         assert_ne!(started["isError"], true, "{started}");
-        let run = started["structuredContent"]["run"]
+        let run = started["structuredContent"]["execution"]
             .as_str()
             .unwrap()
             .to_owned();
         for _ in 0..100 {
-            let r = self.call("execution_status", json!({ "run": run, "wait_ms": 2000 }));
+            let r = self.call("execution_status", json!({ "execution": run, "wait_ms": 2000 }));
             if !r["structuredContent"]["exit_code"].is_null() {
                 return r["structuredContent"].clone();
             }

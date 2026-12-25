@@ -77,7 +77,7 @@ fn review_route_embeds_the_file_escaped() {
 #[test]
 fn explain_run_says_runs_are_off_without_the_flag() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
-    let text = prompt(&server, "explain_execution", json!({ "run": "01ABC" })).unwrap();
+    let text = prompt(&server, "explain_execution", json!({ "execution": "01ABC" })).unwrap();
     assert!(
         text.contains("Runs are not enabled on this server"),
         "{text}"

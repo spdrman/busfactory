@@ -225,7 +225,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         "$schema": DRAFT_2020_12,
         "type": "object",
         "properties": {
-            "run": handle,
+            "execution": handle,
             "status": { "type": "string" },
             "stop": { "type": ["integer", "null"] },
             "attempts": { "type": "array", "items": attempt },
@@ -237,7 +237,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "route_scheduler": scheduler,
             "distribution": { "type": "object" },
         },
-        "required": ["run", "status", "stop", "attempts", "usage", "exit_code", "session", "tail", "verified"],
+        "required": ["execution", "status", "stop", "attempts", "usage", "exit_code", "session", "tail", "verified"],
         "additionalProperties": false,
     }));
     vec![
@@ -261,11 +261,11 @@ pub(crate) fn tools() -> Vec<Tool> {
             "$schema": DRAFT_2020_12,
             "type": "object",
             "properties": {
-                "run": handle,
+                "execution": handle,
                 "status": { "type": "string" },
                 "session": { "type": ["string", "null"] },
             },
-            "required": ["run", "status", "session"],
+            "required": ["execution", "status", "session"],
             "additionalProperties": false,
         })))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(false).idempotent(false).open_world(true)),
@@ -287,11 +287,11 @@ pub(crate) fn tools() -> Vec<Tool> {
             "$schema": DRAFT_2020_12,
             "type": "object",
             "properties": {
-                "run": handle,
+                "execution": handle,
                 "status": { "type": "string" },
                 "session": { "type": ["string", "null"] },
             },
-            "required": ["run", "status", "session"],
+            "required": ["execution", "status", "session"],
             "additionalProperties": false,
         })))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(false).idempotent(false).open_world(true)),
@@ -302,10 +302,10 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "$schema": DRAFT_2020_12,
                 "type": "object",
                 "properties": {
-                    "run": handle,
+                    "execution": handle,
                     "wait_ms": { "type": "integer", "minimum": 0 },
                 },
-                "required": ["run"],
+                "required": ["execution"],
                 "additionalProperties": false,
             })),
         )
@@ -317,8 +317,8 @@ pub(crate) fn tools() -> Vec<Tool> {
             schema(json!({
                 "$schema": DRAFT_2020_12,
                 "type": "object",
-                "properties": { "run": handle },
-                "required": ["run"],
+                "properties": { "execution": handle },
+                "required": ["execution"],
                 "additionalProperties": false,
             })),
         )
@@ -342,11 +342,11 @@ pub(crate) fn tools() -> Vec<Tool> {
             "$schema": DRAFT_2020_12,
             "type": "object",
             "properties": {
-                "run": handle,
+                "execution": handle,
                 "status": { "type": "string" },
                 "session": { "type": ["string", "null"] },
             },
-            "required": ["run", "status", "session"],
+            "required": ["execution", "status", "session"],
             "additionalProperties": false,
         })))
         .with_annotations(ToolAnnotations::new().read_only(false).destructive(false).idempotent(false).open_world(true)),
@@ -496,7 +496,7 @@ impl View {
     fn apply(&mut self, ev: &Value, stops: &[String], redactor: &Redactor) -> bool {
         let raw_of = |k: &str| ev.get(k).and_then(Value::as_str).map(str::to_owned);
         let str_of = |k: &str| raw_of(k).map(|t| redactor.redact(&t).into_owned());
-        let run = str_of("run");
+        let run = str_of("shift");
         match ev.get("type").and_then(Value::as_str) {
             Some("ShiftStarted") if self.lead.is_none() => {
                 self.lead = run;
@@ -818,7 +818,7 @@ impl Runs {
             })
             .collect();
         let mut body = json!({
-            "run": id,
+            "execution": id,
             "status": v.status,
             "stop": v.stop,
             "attempts": attempts,
@@ -1322,7 +1322,7 @@ impl Server {
             Err(why) => Ok(self.fail(why)),
             Ok(id) => {
                 *run = Some(id.clone());
-                Ok(self.done(json!({ "run": id, "status": "starting", "session": null })))
+                Ok(self.done(json!({ "execution": id, "status": "starting", "session": null })))
             }
         }
     }
@@ -1380,14 +1380,14 @@ impl Server {
         } else {
             &[]
         };
-        let map = arguments(name, args, &["run"], optional)?;
+        let map = arguments(name, args, &["execution"], optional)?;
         if map.get("wait_ms").is_some_and(|w| w.as_u64().is_none()) {
             return Err(ErrorData::invalid_params(
                 "execution_status: wait_ms is a whole number of milliseconds",
                 None,
             ));
         }
-        let id = text(name, map, "run")?;
+        let id = text(name, map, "execution")?;
         let Some(runs) = &self.runs else {
             return Ok(self.fail("this server was started without a way to run routes"));
         };
@@ -1507,17 +1507,17 @@ mod tests {
         let stops = ["plan".to_owned()];
         for (event, want) in [
             (
-                json!({ "type": "ShiftFinished", "run": "L1", "status": "completed", "summary": "s", "verified": true }),
+                json!({ "type": "ShiftFinished", "shift": "L1", "status": "completed", "summary": "s", "verified": true }),
                 true,
             ),
             (
-                json!({ "type": "ShiftFinished", "run": "L1", "status": "completed", "summary": "s" }),
+                json!({ "type": "ShiftFinished", "shift": "L1", "status": "completed", "summary": "s" }),
                 false,
             ),
         ] {
             let mut v = view();
             v.apply(
-                &json!({ "type": "ShiftStarted", "run": "L1", "driver": "lead" }),
+                &json!({ "type": "ShiftStarted", "shift": "L1", "driver": "lead" }),
                 &stops,
                 &redactor,
             );
@@ -1532,10 +1532,10 @@ mod tests {
         let mut v = view();
         let stops = ["plan".to_owned()];
         for ev in [
-            json!({ "type": "ShiftStarted", "run": "L1", "driver": "lead" }),
-            json!({ "type": "ShiftStarted", "run": "C1", "driver": KEY }),
-            json!({ "type": "ShiftFailed", "run": "C1", "message": format!("failed with {KEY}") }),
-            json!({ "type": "ShiftFinished", "run": "C1", "status": KEY, "summary": "s" }),
+            json!({ "type": "ShiftStarted", "shift": "L1", "driver": "lead" }),
+            json!({ "type": "ShiftStarted", "shift": "C1", "driver": KEY }),
+            json!({ "type": "ShiftFailed", "shift": "C1", "message": format!("failed with {KEY}") }),
+            json!({ "type": "ShiftFinished", "shift": "C1", "status": KEY, "summary": "s" }),
             json!({ "type": "SessionEnd", "session": KEY, "exit_code": 1 }),
         ] {
             v.apply(&ev, &stops, &redactor);

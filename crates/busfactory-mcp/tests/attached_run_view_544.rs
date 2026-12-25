@@ -31,8 +31,8 @@ impl SessionLink for Fake {
                 json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}),
             ),
             Some("status") => Ok(json!({"attached_queue": []})),
-            Some("attached_journey_status") if request["run"] == RUN => Ok(json!({"runs": [
-                {"run": RUN, "route": "pool-fanout", "state": "running", "journal": JOURNAL}
+            Some("attached_journey_status") if request["journey"] == RUN => Ok(json!({"journeys": [
+                {"journey": RUN, "route": "pool-fanout", "state": "running", "journal": JOURNAL}
             ]})),
             Some("attached_journey_status") => Err("no journey".into()),
             _ => {
@@ -62,7 +62,7 @@ fn show(s: &busfactory_mcp::Server, args: Value) -> rmcp::model::CallToolResult 
 #[test]
 fn j544_an_attached_run_id_is_accepted_and_the_screen_is_told_which_journal_to_follow() {
     let (s, _home, link) = server();
-    let r = show(&s, json!({"name": "pool-fanout", "run": RUN, "pin": true}));
+    let r = show(&s, json!({"name": "pool-fanout", "journey": RUN, "pin": true}));
     assert_ne!(r.is_error, Some(true), "{r:?}");
     let sent = link.sent.lock().unwrap().clone();
     let flow = &sent[0]["flow"];
@@ -74,7 +74,7 @@ fn j544_an_attached_run_id_is_accepted_and_the_screen_is_told_which_journal_to_f
 #[test]
 fn j544_a_run_of_another_route_is_not_shown_as_this_one() {
     let (s, _home, link) = server();
-    let r = show(&s, json!({"name": "other", "run": RUN}));
+    let r = show(&s, json!({"name": "other", "journey": RUN}));
     assert_eq!(r.is_error, Some(true), "{r:?}");
     assert!(link.sent.lock().unwrap().is_empty());
 }
@@ -82,7 +82,7 @@ fn j544_a_run_of_another_route_is_not_shown_as_this_one() {
 #[test]
 fn j544_an_id_nobody_knows_is_still_refused() {
     let (s, _home, link) = server();
-    let r = show(&s, json!({"name": "pool-fanout", "run": "nope"}));
+    let r = show(&s, json!({"name": "pool-fanout", "journey": "nope"}));
     assert_eq!(r.is_error, Some(true), "{r:?}");
     assert!(link.sent.lock().unwrap().is_empty());
 }

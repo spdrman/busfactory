@@ -79,7 +79,7 @@ impl AuditLog {
             "addr": addr.map(|a| a.to_string()),
             "method": method,
             "tool": tool,
-            "run": run,
+            "execution": run,
             "args": args,
             "ok": ok,
             "ms": took.as_millis() as u64,

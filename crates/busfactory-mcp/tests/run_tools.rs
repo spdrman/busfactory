@@ -77,7 +77,7 @@ impl Rig {
     fn status(&self, run: &str, wait_ms: u64) -> Value {
         let r = self.call(
             "execution_status",
-            json!({ "run": run, "wait_ms": wait_ms }),
+            json!({ "execution": run, "wait_ms": wait_ms }),
             Instant::now(),
         );
         assert_ne!(r["isError"], true, "{r}");
@@ -118,7 +118,7 @@ fn message(r: &Value) -> String {
 
 fn shift_id(started: &Value) -> String {
     assert_ne!(started["isError"], true, "{started}");
-    started["structuredContent"]["run"]
+    started["structuredContent"]["execution"]
         .as_str()
         .unwrap()
         .to_owned()
@@ -145,7 +145,7 @@ fn run_tools_need_the_flag_and_the_session_starts_lazily() {
             .call(
                 None,
                 tool,
-                json!({ "run": "x" }).as_object().cloned(),
+                json!({ "execution": "x" }).as_object().cloned(),
                 Instant::now(),
             )
             .unwrap_err();
@@ -176,7 +176,7 @@ fn run_tools_need_the_flag_and_the_session_starts_lazily() {
     // A status for a handle nobody gave out is an error that says so.
     let r = rig.call(
         "execution_status",
-        json!({ "run": "run_nope" }),
+        json!({ "execution": "run_nope" }),
         Instant::now(),
     );
     assert!(is_error(&r) && message(&r).contains("no run"), "{r}");
@@ -264,7 +264,7 @@ fn wait_ms_is_capped_and_returns_early_on_change() {
         matches!(body["status"].as_str(), Some("starting" | "running")),
         "{body}"
     );
-    rig.call("execution_cancel", json!({ "run": run }), Instant::now());
+    rig.call("execution_cancel", json!({ "execution": run }), Instant::now());
 
     // Early return: with a long cap, a wait that spans the child's first event comes back as
     // soon as it arrives, long before the wait is spent.
@@ -278,7 +278,7 @@ fn wait_ms_is_capped_and_returns_early_on_change() {
         "waited {:?}",
         began.elapsed()
     );
-    rig.call("execution_cancel", json!({ "run": run }), Instant::now());
+    rig.call("execution_cancel", json!({ "execution": run }), Instant::now());
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn the_run_count_and_concurrency_caps_hold() {
         is_error(&second) && message(&second).contains("most at once"),
         "{second}"
     );
-    rig.call("execution_cancel", json!({ "run": first }), Instant::now());
+    rig.call("execution_cancel", json!({ "execution": first }), Instant::now());
 
     // The count: with 3, the fourth is an error. Each call is a minute apart for the rate limit.
     let rig = rig_with(|c| {
@@ -398,7 +398,7 @@ fn cancel_is_idempotent_and_ends_a_running_chain() {
     let rig = rig();
     let run = shift_id(&rig.start("slow"));
     rig.until(&run, |b| b["status"] == "running");
-    let cancelled = rig.call("execution_cancel", json!({ "run": run }), Instant::now());
+    let cancelled = rig.call("execution_cancel", json!({ "execution": run }), Instant::now());
     assert_ne!(cancelled["isError"], true, "{cancelled}");
     let body = &cancelled["structuredContent"];
     assert_eq!(
@@ -407,13 +407,13 @@ fn cancel_is_idempotent_and_ends_a_running_chain() {
         "{body}"
     );
     // Again on the finished run: the same answer.
-    let again = rig.call("execution_cancel", json!({ "run": run }), Instant::now());
+    let again = rig.call("execution_cancel", json!({ "execution": run }), Instant::now());
     assert_eq!(again["structuredContent"]["status"], "cancelled");
     assert_eq!(again["structuredContent"]["exit_code"], 7);
     // An unknown handle is an error that says so.
     let unknown = rig.call(
         "execution_cancel",
-        json!({ "run": "run_nope" }),
+        json!({ "execution": "run_nope" }),
         Instant::now(),
     );
     assert!(
@@ -571,7 +571,7 @@ fn driver_run_counts_against_the_same_caps_as_route_run() {
         is_error(&again) && message(&again).contains("--max-concurrent-runs"),
         "{again}"
     );
-    rig.call("execution_cancel", json!({ "run": held }), Instant::now());
+    rig.call("execution_cancel", json!({ "execution": held }), Instant::now());
 
     // --max-cost-usd: what finished shifts spent is gone from the cap, whichever tool started them.
     let rig = rig_with(|c| c.max_cost_usd = 0.05);

@@ -23,11 +23,11 @@ const TOOLS: [(&str, &str); 11] = [
     ("stop_ack", "Tell busfactory you have begun the stop you pulled with next_stop. Once per stop. If the user cancelled the stop the answer says interrupt: stop work on it and do not send a result."),
     ("stop_tool_call", "Report one tool call you made for the stop you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the stop the answer says interrupt: stop work on it."),
     ("attached_route_run", "Start a route whose stops all run on this attached session, in the live busfactory session, with no provider account. busfactory queues the stops and you pull them with next_stop, in plan order, and answer each with stop_result. It asks the user to confirm first, and needs the session to have been started with --control-attach and this session accepted. Poll with attached_journey_status."),
-    ("attached_journey_status", "Where an attached route run stands: each stop's state, the stop you hold now, and the pool of attached sessions. Without run, every run of the live session. Read-only."),
-    ("attached_journey_cancel", "Cancel an attached route run: the stops not started are dropped and a stop you hold is interrupted (you see it on your next stop_ack, stop_tool_call or next_stop). Cancel is final: a cancelled run cannot be resumed."),
-    ("attached_journey_resume", "Carry on an attached route run whose busfactory session went down, from its journal (journey_id is the journal id the status answer shows), with the stops it already finished left alone. Only a run whose session went down continues: a completed, failed or cancelled run is refused. reconcile says, for each stop that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
+    ("attached_journey_status", "Where an attached journey stands: each stop's state, the stop you hold now, and the pool of attached sessions. Without journey, every journey of the live session. Read-only."),
+    ("attached_journey_cancel", "Cancel an attached journey: the stops not started are dropped and a stop you hold is interrupted (you see it on your next stop_ack, stop_tool_call or next_stop). Cancel is final: a cancelled journey cannot be resumed."),
+    ("attached_journey_resume", "Carry on an attached journey whose busfactory session went down, from its journal (journey_id is the journal id the status answer shows), with the stops it already finished left alone. Only a journey whose session went down continues: a completed, failed or cancelled journey is refused. reconcile says, for each stop that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
     ("session_present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
-    ("route_show_in_session", "Show a route on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over stops, drivers, models and runtimes. With run (a scheduled run's id from execution_status) it adds each stop's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /route unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
+    ("route_show_in_session", "Show a route on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over stops, drivers, models and runtimes. With journey (the handle of an attached journey, or of a scheduled execution from execution_status) it adds each stop's state. With pin true the diagram stays on the main screen through Esc and follows the journey, until the user types /route unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
 ];
 
 const USAGE_KEYS: [&str; 3] = ["input_tokens", "output_tokens", "model"];
@@ -70,8 +70,8 @@ fn input_schema(tool: &str) -> Value {
             vec!["name"],
         ),
         "attached_journey_status" | "attached_journey_cancel" => (
-            json!({ "run": string }),
-            if tool == "attached_journey_cancel" { vec!["run"] } else { vec![] },
+            json!({ "journey": string }),
+            if tool == "attached_journey_cancel" { vec!["journey"] } else { vec![] },
         ),
         "attached_journey_resume" => (
             json!({
@@ -90,7 +90,7 @@ fn input_schema(tool: &str) -> Value {
             vec!["title"],
         ),
         "route_show_in_session" => (
-            json!({ "name": string, "run": string, "pin": { "type": "boolean" } }),
+            json!({ "name": string, "journey": string, "pin": { "type": "boolean" } }),
             vec!["name"],
         ),
         _ => (json!({}), vec![]),
@@ -331,16 +331,16 @@ impl Server {
                 json!({ "op": "attached_route_run", "name": wf, "input": self.redactor.redact(input) })
             }
             "attached_journey_status" => {
-                let m = arguments(name, args, &[], &["run"])?;
+                let m = arguments(name, args, &[], &["journey"])?;
                 let mut request = json!({ "op": "attached_journey_status" });
-                if m.contains_key("run") {
-                    request["run"] = json!(text(name, m, "run")?);
+                if m.contains_key("journey") {
+                    request["journey"] = json!(text(name, m, "journey")?);
                 }
                 request
             }
             "attached_journey_cancel" => {
-                let m = arguments(name, args, &["run"], &[])?;
-                json!({ "op": "attached_journey_cancel", "run": text(name, m, "run")? })
+                let m = arguments(name, args, &["journey"], &[])?;
+                json!({ "op": "attached_journey_cancel", "journey": text(name, m, "journey")? })
             }
             "attached_journey_resume" => {
                 let m = arguments(name, args, &["journey_id"], &["reconcile"])?;
@@ -376,7 +376,7 @@ impl Server {
                 json!({ "op": "attached_journey_resume", "journey_id": text(name, m, "journey_id")?, "reconcile": reconcile })
             }
             "route_show_in_session" => {
-                let m = arguments(name, args, &["name"], &["run", "pin"])?;
+                let m = arguments(name, args, &["name"], &["journey", "pin"])?;
                 let pin = match m.get("pin") {
                     None => false,
                     Some(Value::Bool(b)) => *b,
@@ -388,7 +388,7 @@ impl Server {
                     }
                 };
                 use busfactory_core::route::distribution::{distribution, flow, panel};
-                let (view, numbers, mut diagram) = match m.get("run").and_then(Value::as_str) {
+                let (view, numbers, mut diagram) = match m.get("journey").and_then(Value::as_str) {
                     None => match self.compiled(name, m)? {
                         Ok(plan) => (
                             panel(&plan, None),
@@ -409,18 +409,18 @@ impl Server {
                                 .and_then(|link| {
                                     link.call_quick(
                                         name,
-                                        json!({ "op": "attached_journey_status", "run": id }),
+                                        json!({ "op": "attached_journey_status", "journey": id }),
                                     )
                                     .ok()
                                 })
-                                .map(|answer| answer["runs"][0].clone())
-                                .filter(|row| row["run"] == id);
+                                .map(|answer| answer["journeys"][0].clone())
+                                .filter(|row| row["journey"] == id);
                             let Some(row) = row else {
-                                return Ok(self.fail("no run with that handle (it is unknown, or from another server process)"));
+                                return Ok(self.fail("no journey with that handle (it is unknown, or from another server process)"));
                             };
                             if row["route"] != m["name"] {
                                 return Ok(self.fail(format!(
-                                    "run {id} is a run of {}, not of {}",
+                                    "journey {id} is a journey of {}, not of {}",
                                     row["route"].as_str().unwrap_or("another route"),
                                     m["name"].as_str().unwrap_or("that route")
                                 )));
@@ -437,11 +437,11 @@ impl Server {
                         }
                         Some(mut body) => {
                             let Some(plan) = self.pinned_plan(&body, name) else {
-                                return Ok(self.fail("that run has no stop view: only a run on the route scheduler does, see execution_status"));
+                                return Ok(self.fail("that journey has no stop view: only a journey on the route scheduler does, see execution_status"));
                             };
                             if plan["route"]["name"] != m["name"] {
                                 return Ok(self.fail(format!(
-                                    "run {id} is a run of {}, not of {}",
+                                    "journey {id} is a journey of {}, not of {}",
                                     plan["route"]["name"]
                                         .as_str()
                                         .unwrap_or("another route"),

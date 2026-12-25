@@ -38,7 +38,7 @@ pub fn list() -> Vec<Prompt> {
         Prompt::new(
             "explain_execution",
             Some("Explain a run this server started."),
-            Some(vec![arg("run", "The run's handle.", true)]),
+            Some(vec![arg("execution", "The execution handle.", true)]),
         ),
     ]
 }
@@ -78,7 +78,7 @@ impl Server {
         let allowed: &[&str] = match name {
             "author_route" => &["goal", "scope"],
             "review_route" => &["name", "scope"],
-            "explain_execution" => &["run"],
+            "explain_execution" => &["execution"],
             _ => return Err(ErrorData::invalid_params("unknown prompt", None)),
         };
         if args.keys().any(|k| !allowed.contains(&k.as_str())) {
@@ -177,17 +177,17 @@ impl Server {
                 )
             }
             _ => {
-                let run = need("run")?;
+                let run = need("execution")?;
                 if !self.caps().run {
                     "Runs are not enabled on this server. It was started without `--allow run`, so there is no run to explain.".to_owned()
                 } else if run.len() > 40
                     || !run.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
                 {
-                    return Err(bad("run is a handle from this server"));
+                    return Err(bad("execution is a handle from this server"));
                 } else {
                     fill(
                         include_str!("../prompts/explain_execution.md"),
-                        &[("run", run.to_owned())],
+                        &[("execution", run.to_owned())],
                     )
                 }
             }

@@ -68,12 +68,12 @@ impl Rig {
             json!({ "name": "ship", "scope": "project", "input": input }),
         );
         assert_ne!(started["isError"], true, "{started}");
-        let run = started["structuredContent"]["run"]
+        let run = started["structuredContent"]["execution"]
             .as_str()
             .unwrap()
             .to_owned();
         for _ in 0..100 {
-            let r = self.call("execution_status", json!({ "run": run, "wait_ms": 2000 }));
+            let r = self.call("execution_status", json!({ "execution": run, "wait_ms": 2000 }));
             if !r["structuredContent"]["exit_code"].is_null() {
                 return (run, r["structuredContent"].clone());
             }
@@ -351,7 +351,7 @@ fn a_read_in_the_middle_of_a_run_shows_none_of_a_key_whose_pieces_have_both_arri
         "route_run",
         json!({ "name": "ship", "scope": "project", "input": format!("splitlive:{KEY}") }),
     );
-    let run = started["structuredContent"]["run"]
+    let run = started["structuredContent"]["execution"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -359,7 +359,7 @@ fn a_read_in_the_middle_of_a_run_shows_none_of_a_key_whose_pieces_have_both_arri
     // pieces is the documented residual, and this test does not cover it.
     let mut status = Value::Null;
     for _ in 0..50 {
-        let r = rig.call("execution_status", json!({ "run": run, "wait_ms": 1000 }));
+        let r = rig.call("execution_status", json!({ "execution": run, "wait_ms": 1000 }));
         status = r["structuredContent"].clone();
         if status["tail"]
             .as_str()
@@ -375,7 +375,7 @@ fn a_read_in_the_middle_of_a_run_shows_none_of_a_key_whose_pieces_have_both_arri
     for (what, text) in [("log", log), ("status", json), ("tool", status.to_string())] {
         assert_no_piece(&format!("mid-run {what}"), &text);
     }
-    rig.call("execution_cancel", json!({ "run": run }));
+    rig.call("execution_cancel", json!({ "execution": run }));
 }
 
 #[test]
