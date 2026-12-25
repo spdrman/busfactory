@@ -560,3 +560,63 @@ async fn a_queued_any_passenger_still_runs_after_the_image_of_the_other_arch_is_
     assert_eq!(backend.creates(), 1);
     drop(dir);
 }
+
+fn pinned_to(fleet: &Fleet, key: &str, cpus: u64, arch: Arch) -> TicketId {
+    let image = if arch == Arch::Arm64 {
+        "rust-arm64"
+    } else {
+        "rust"
+    };
+    let request = fleet
+        .config
+        .request(PassengerSpec {
+            image: Some(image.into()),
+            platform: Some(Platform { arch }),
+            ..spec(key, cpus)
+        })
+        .unwrap();
+    fleet.submit(&request)
+}
+
+#[tokio::test]
+async fn a_keyed_job_with_a_warm_cache_on_both_arches_takes_the_free_warm_bus_805() {
+    let fleet = keyed_fleet(None, Some(size(4, 8)), None);
+    let first = fleet.keyed_any("first", "k");
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(first).as_deref(), Some("arm"));
+    fleet.coordinator.cancel(&alice(), first).unwrap();
+    fleet.tick().await;
+    fleet
+        .backend
+        .add_bus_info(bus("amd", Arch::Amd64, size(4, 8)));
+    let fill = pinned_to(&fleet, "fill-arm", 4, Arch::Arm64);
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(fill).as_deref(), Some("arm"));
+    let second = fleet.keyed_any("second", "k");
+    fleet.tick().await;
+    fleet.clock.advance(121_000);
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(second).as_deref(), Some("amd"));
+    fleet.coordinator.cancel(&alice(), second).unwrap();
+    fleet.coordinator.cancel(&alice(), fill).unwrap();
+    fleet.tick().await;
+    let fill = pinned_to(&fleet, "fill-amd", 4, Arch::Amd64);
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(fill).as_deref(), Some("amd"));
+    let third = fleet.keyed_any("third", "k");
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(third).as_deref(), Some("arm"));
+}
+
+#[tokio::test]
+async fn the_queue_says_when_one_arch_can_never_hold_a_wide_portable_job_805() {
+    let fleet = fleet(Some(size(8, 32)), Some(size(6, 32)), None);
+    let fill = pinned_to(&fleet, "fill", 8, Arch::Amd64);
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(fill).as_deref(), Some("amd"));
+    let wide = fleet.submit(&fleet.config.request(spec("wide", 8)).unwrap());
+    fleet.tick().await;
+    assert_eq!(fleet.state(wide), PassengerState::Queued);
+    let reason = fleet.status(wide).reason.unwrap_or_default();
+    assert!(reason.contains("arm can never hold"), "{reason}");
+}

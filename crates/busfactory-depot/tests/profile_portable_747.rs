@@ -462,3 +462,21 @@ async fn a_client_without_an_image_list_keeps_its_pinned_passengers_as_they_were
         assert_eq!(request.platform.arch, Arch::Amd64, "{flags:?}");
     }
 }
+
+#[tokio::test]
+async fn an_explicit_any_over_a_pinned_or_gpu_profile_reads_the_fleets_images_805() {
+    for profile in ["pin-amd", "portable-gpu"] {
+        let request = submitted_with(&[], &["--profile", profile, "--platform", "any"]).await;
+        assert_eq!(request.alternatives.len(), 2, "{profile}");
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_any_over_a_pinned_profile_with_the_clients_own_images_805() {
+    let request = submitted_with(
+        &[("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)],
+        &["--profile", "pin-amd", "--platform", "any"],
+    )
+    .await;
+    assert_eq!(request.alternatives.len(), 2);
+}

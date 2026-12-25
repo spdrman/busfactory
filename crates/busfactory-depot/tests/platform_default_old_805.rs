@@ -117,3 +117,45 @@ fn the_help_text_says_any_is_the_default_805() {
         .to_string();
     assert!(help.contains("default: any"), "{help}");
 }
+
+fn image(arch: Arch) -> Image {
+    Image {
+        reference: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
+        platform: Platform { arch },
+        toolchains: Vec::new(),
+    }
+}
+
+#[test]
+fn no_line_when_the_image_list_was_not_read_805() {
+    let (request, note) = DepotConfig::default().request_noted(spec()).unwrap();
+    assert!(request.alternatives.is_empty());
+    assert_eq!(note, None);
+}
+
+#[test]
+fn no_line_for_a_mistyped_alias_805() {
+    let (_, note) = config()
+        .request_noted(PassengerSpec {
+            image: Some("rsut".into()),
+            ..spec()
+        })
+        .unwrap();
+    assert_eq!(note, None);
+}
+
+#[test]
+fn no_line_for_a_live_arch_alias_that_does_not_end_in_the_arch_805() {
+    let mut config = config();
+    config
+        .images
+        .insert("pw-arm64-next".into(), image(Arch::Arm64));
+    let (request, note) = config
+        .request_noted(PassengerSpec {
+            image: Some("pw-arm64-next".into()),
+            ..spec()
+        })
+        .unwrap();
+    assert_eq!(request.platform.arch, Arch::Arm64);
+    assert_eq!(note, None);
+}
