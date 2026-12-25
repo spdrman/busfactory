@@ -370,13 +370,27 @@ fn reading_drives_is_off_in_the_config_until_a_bus_switches_it_on_764() {
     assert!(off.buses["n1"].drive_tbw.is_empty());
     assert_eq!(off.fleet.smartctl_image, None);
     let on = DepotConfig::parse(
-        "[fleet]\nsmartctl_image = \"registry.local/smartctl@sha256:aa\"\n[buses.n1]\ndrive_counters = true\n[buses.n1.drive_tbw]\nnvme0n1 = 600.0\n",
+        &format!("[fleet]\nsmartctl_image = \"registry.local/smartctl@sha256:{}\"\n[buses.n1]\ndrive_counters = true\n[buses.n1.drive_tbw]\nnvme0n1 = 600.0\n", "a".repeat(64)),
     )
     .unwrap();
     assert!(on.buses["n1"].drive_counters);
     assert_eq!(on.buses["n1"].drive_tbw["nvme0n1"], 600.0);
     assert_eq!(
         on.fleet.smartctl_image.as_deref(),
-        Some("registry.local/smartctl@sha256:aa")
+        Some(format!("registry.local/smartctl@sha256:{}", "a".repeat(64)).as_str())
     );
+}
+
+#[test]
+fn a_smartctl_image_without_a_digest_is_refused_with_a_clear_message_764() {
+    for reference in [
+        "registry.local/smartctl:latest",
+        "registry.local/smartctl@sha256:aa",
+        "registry.local/smartctl",
+    ] {
+        let text = format!("[fleet]\nsmartctl_image = \"{reference}\"\n");
+        let refusal = DepotConfig::parse(&text).unwrap_err().to_string();
+        assert!(refusal.contains("fleet.smartctl_image"), "{refusal}");
+        assert!(refusal.contains("@sha256:"), "{refusal}");
+    }
 }
