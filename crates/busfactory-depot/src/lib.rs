@@ -29,6 +29,7 @@ mod io_watch;
 pub mod join;
 mod journal_health;
 mod lab_hosts;
+pub mod mcp_admin;
 pub mod register;
 pub mod reload;
 mod removal;

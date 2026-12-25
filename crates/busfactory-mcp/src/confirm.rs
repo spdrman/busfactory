@@ -154,6 +154,10 @@ impl Server {
                 "Session",
                 "Type the session id shown above again to confirm.",
             ),
+            false if crate::depot_admin::is_ours(tool) => (
+                "Tool name",
+                "Type the tool name shown above again to confirm.",
+            ),
             false if crate::depot_fleet::is_ours(tool) || crate::cmd::changes(tool) => {
                 ("Name", "Type the name shown above again to confirm.")
             }
@@ -218,6 +222,9 @@ impl Server {
             t if crate::depot_fleet::is_ours(t) => {
                 crate::depot_fleet::confirm_message(t, args, name)
             }
+            t if crate::depot_admin::is_ours(t) => {
+                format!("Confirm: {}.", crate::depot_admin::announce(t, args))
+            }
             t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
             "route_update" => format!("Confirm: overwrite the route {name}."),
             _ => format!("Confirm: create the route {name}."),
@@ -255,6 +262,9 @@ impl Server {
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned);
         }
+        if crate::depot_admin::is_ours(tool) {
+            return Some(tool.to_owned());
+        }
         // A command tool without a name of its own (init, config init) retypes the tool's name.
         let own = args
             .get("name")
@@ -287,6 +297,7 @@ impl Server {
         if typed.is_none() || typed != want.as_deref() {
             return Err(match session_gated(tool) {
                 true => "the id typed in the confirmation is not the session's, so nothing was sent".into(),
+                false if crate::depot_admin::is_ours(tool) => "the tool name typed in the confirmation is not the tool's, so nothing was done".into(),
                 false if crate::depot_fleet::is_ours(tool) => "the name typed in the confirmation is not the one asked for, so nothing was changed".into(),
                 false if crate::cmd::changes(tool) => "the name typed in the confirmation is not the one asked for, so nothing was started".into(),
                 false if tool == "driver_run" => "the name typed in the confirmation is not the driver's name, so nothing was started".into(),

@@ -188,7 +188,11 @@ pub(crate) fn string<'a>(
         .transpose()
 }
 
-fn strings(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Vec<String>, ErrorData> {
+pub(crate) fn strings(
+    tool: &str,
+    map: &Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, ErrorData> {
     let Some(value) = map.get(key) else {
         return Ok(Vec::new());
     };
@@ -248,7 +252,11 @@ fn invalid(message: String) -> DepotError {
 }
 
 /// The directory `path` (relative to `project`) really is, which has to be inside a root.
-fn inside_roots(depot: &Depot, project: &Path, path: &Path) -> Result<PathBuf, DepotError> {
+pub(crate) fn inside_roots(
+    depot: &Depot,
+    project: &Path,
+    path: &Path,
+) -> Result<PathBuf, DepotError> {
     let real = project
         .join(path)
         .canonicalize()
@@ -679,6 +687,9 @@ impl Server {
                 "what the setup flow did on the hosts, in part written by the hosts themselves",
                 answered,
             ));
+        }
+        if crate::depot_admin::is_ours(name) {
+            return self.admin_tool(depot, name, args).await;
         }
         let answered = if crate::depot_fleet::is_ours(name) {
             crate::depot_fleet::answer(depot, self.fleet.as_ref(), name, args).await
