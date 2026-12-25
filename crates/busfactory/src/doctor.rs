@@ -466,6 +466,45 @@ mod tests {
         assert!(c.detail.contains("work"));
     }
 
+    #[test]
+    fn a_valid_signature_passes_and_names_the_program_769() {
+        let exe = Path::new("/opt/homebrew/bin/busfactory");
+        let c = signature_check(exe, Ok(()));
+        assert!(c.ok, "{}", c.detail);
+        assert_eq!(c.name, "signature");
+        assert!(c.detail.contains("/opt/homebrew/bin/busfactory"), "{}", c.detail);
+    }
+
+    #[test]
+    fn an_invalid_signature_fails_names_the_program_and_the_fix_769() {
+        let exe = Path::new("/opt/homebrew/bin/busfactory");
+        let c = signature_check(exe, Err("a sealed resource is missing or invalid".into()));
+        assert!(!c.ok);
+        assert_eq!(c.name, "signature");
+        assert!(c.detail.contains("/opt/homebrew/bin/busfactory"), "{}", c.detail);
+        assert!(c.detail.contains("a sealed resource is missing or invalid"), "{}", c.detail);
+        assert!(c.detail.contains("invalid"), "{}", c.detail);
+        assert!(
+            c.detail.contains("codesign --force --sign - /opt/homebrew/bin/busfactory"),
+            "{}",
+            c.detail
+        );
+        assert!(c.detail.contains("install.sh"), "{}", c.detail);
+    }
+
+    #[test]
+    fn the_message_does_not_claim_the_program_can_report_its_own_kill_769() {
+        let c = signature_check(Path::new("/x/busfactory"), Err("invalid".into()));
+        assert!(!c.detail.contains("killed at start"), "{}", c.detail);
+        assert!(c.detail.contains("exit 137") || c.detail.contains("no message"), "{}", c.detail);
+    }
+
+    #[test]
+    fn only_macos_gets_a_signature_row_769() {
+        let rows = platform_signature_rows(Path::new("/x/busfactory"), |_| Err("invalid".into()));
+        assert_eq!(rows.len(), usize::from(cfg!(target_os = "macos")));
+    }
+
     fn account(name: &str, provider: &str, url: Option<&str>) -> config::Account {
         config::Account {
             name: name.into(),

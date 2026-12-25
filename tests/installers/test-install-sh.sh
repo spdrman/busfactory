@@ -167,6 +167,39 @@ EOF
 
   # 12. nothing credential-shaped in the installers
   refuse "installer text has no credential handling" sh -c "grep -v '^ *#' '$repo/install.sh' '$repo/install.ps1' | grep -v 'token.actions.githubusercontent.com' | grep -v 'This script never reads' | grep -Ei 'password|secret|credential|api[_-]?key|token|netrc|keychain|ssh'"
+
+  cat >"$t/shim/codesign" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$CODESIGN_LOG"
+[ -n "${CODESIGN_FAIL:-}" ] && exit 1
+exit 0
+EOF
+  chmod +x "$t/shim/codesign"
+
+  : >"$t/codesign.log"
+  run n BUSFACTORY_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=arm64 CODESIGN_LOG="$t/codesign.log"
+  expect "macOS install signs the staged file with an ad hoc identity before the rename" grep -q -- "--force --sign - $t/n/.local/bin/.busfactory.new" "$t/codesign.log"
+  expect "macOS install verifies the staged file after signing" grep -q -- "--verify .*$t/n/.local/bin/.busfactory.new" "$t/codesign.log"
+  refuse "the installed path itself is never signed in place" grep -q -- " $t/n/.local/bin/busfactory$" "$t/codesign.log"
+
+  : >"$t/codesign.log"
+  run n2 BUSFACTORY_VERSION=0.1.0 CODESIGN_LOG="$t/codesign.log"
+  expect "Linux install never calls codesign" test ! -s "$t/codesign.log"
+
+  run n3 BUSFACTORY_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=arm64 CODESIGN_LOG="$t/codesign.log"
+  before=$(cat "$t/n3/.local/bin/busfactory")
+  : >"$t/codesign.log"
+  refuse "a failed signing aborts the install" run n3 BUSFACTORY_VERSION=0.1.1 FAKE_S=Darwin FAKE_M=arm64 CODESIGN_LOG="$t/codesign.log" CODESIGN_FAIL=1
+  expect "the failed signing is reported" has "could not sign" "$t/n3.out"
+  expect "the old binary is untouched after a failed signing" test "$(cat "$t/n3/.local/bin/busfactory")" = "$before"
+  expect "no staging file is left after a failed signing" test "$(ls -A "$t/n3/.local/bin")" = "busfactory"
+
+  run n4 BUSFACTORY_VERSION=0.1.0
+  ln "$t/n4/.local/bin/busfactory" "$t/n4/running"
+  old=$(cat "$t/n4/running")
+  run n4 BUSFACTORY_VERSION=0.1.1 BUSFACTORY_INSTALL_DIR="$t/n4/.local/bin"
+  expect "an upgrade replaces the file and never writes into the old one" test "$(cat "$t/n4/running")" = "$old"
+  expect "the upgrade is in place at the install path" test "$("$t/n4/.local/bin/busfactory")" = "busfactory 0.1.1 x86_64-unknown-linux-musl"
 }
 
 echo "1..$n"
