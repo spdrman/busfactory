@@ -4,7 +4,7 @@ const ARM64: &str = "192.168.0.10:5000/depot-guard@sha256:324c0523aa976e81f8f16d
 
 fn every_update_detaches(command: &str) {
     let updates: Vec<&str> = command.split("docker service update").skip(1).collect();
-    assert_eq!(updates.len(), 4, "{command}");
+    assert_eq!(updates.len(), 1, "{command}");
     for rest in updates {
         assert!(
             rest.starts_with(" --detach "),

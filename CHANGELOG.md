@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Fixed (depot)
+
+* `busfactory depot guard update <bus>` is now one `docker service update` that carries the image and only the secret and configs the guard is missing, read from `docker service inspect` first, so a guard that already has them gets no secret or config flag at all. It used to take the token and both configs off in three calls with the output thrown away and then add them back, and when one removal failed the last call was refused with "config references 'depot-ca' and 'depot-ca' have a conflicting target" and the guard was left with its old image and no token or config, restarting every five seconds (#796). A refused update now changes nothing and prints Docker's error, and the command waits up to two minutes for the new guard to come up and fails with the task's error when it does not. A paused bus still returns at once, with a line saying the guard starts when the bus is resumed. A guard the old command left without its token or config is healed by running `guard update` again. A secret or config attached at another path than the guard expects stops the command before it changes anything.
+
 ## [0.4.2] - 2026-12-25
 
 The fleet copes with a slow manager and a full disk: passengers keep starting when Docker takes seconds to answer, and a bus that runs out of disk is held before it breaks. Update the coordinator first, then the guards one bus at a time, then the clients. Look at `busfactory depot buses` after each guard: a bus below the free-space floor is held from then on.

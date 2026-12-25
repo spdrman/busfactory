@@ -14,10 +14,11 @@ if [ "$2" = inspect ]; then
       [ -e "$d/updated" ] || exit 0
       n=$(cat "$d/polls"); n=$((n+1)); echo $n > "$d/polls"
       case "$outcome" in
-        completed) [ $n -ge 2 ] && echo completed || echo updating;;
-        paused) [ $n -ge 2 ] && echo paused || echo updating;;
-        *) echo updating;;
+        completed) [ $n -ge 2 ] && echo "completed started-1" || echo "updating started-1";;
+        paused) [ $n -ge 2 ] && echo "paused started-1" || echo "updating started-1";;
+        *) echo "updating started-1";;
       esac;;
+    *UpdateStatus.StartedAt*) echo started-0;;
     *UpdateStatus.Message*) echo "update paused due to failure or early termination of task t1";;
     *) grep -E '^(secret|config|mount) ' "$d/spec";;
   esac

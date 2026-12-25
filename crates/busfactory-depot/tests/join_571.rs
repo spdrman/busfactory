@@ -386,11 +386,15 @@ async fn a_guard_image_makes_the_guard_run_the_probe_for_its_own_bus_667() {
         "{update}"
     );
     assert!(
-        update.contains("--secret-add source=depot-guard-token,target=depot-guard-token"),
+        update.contains("need secret depot-guard-token depot-guard-token"),
         "{update}"
     );
     assert!(
-        update.contains("--config-add source=depot-guard-config,target=/etc/depot/config.toml"),
+        update.contains("need config depot-guard-config /etc/depot/config.toml"),
+        "{update}"
+    );
+    assert!(
+        update.contains("need config depot-ca /etc/depot/ca.pem"),
         "{update}"
     );
 }
