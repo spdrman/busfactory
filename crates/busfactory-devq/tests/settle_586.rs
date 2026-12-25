@@ -172,6 +172,7 @@ async fn a_stuck_removal_warns_once_not_on_every_pass() {
     });
     let pool = pool();
     let job = pool.stuck_cancel("a", false).await;
+    pool.clock.advance(121_000);
     for _ in 0..6 {
         pool.tick().await;
     }
