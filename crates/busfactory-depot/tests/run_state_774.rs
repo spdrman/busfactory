@@ -5,15 +5,17 @@ use async_trait::async_trait;
 use busfactory_depot::cli::{Action, PassengerArgs};
 use busfactory_depot::commands::run_with;
 use busfactory_depot_core::api::{
-    BusesResponse, CancelResponse, FleetStatus, ImagesResponse, ListPage, ListQuery, LogPage, ParcelList,
-    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    BusesResponse, CancelResponse, FleetStatus, ImagesResponse, ListPage, ListQuery, LogPage,
+    ParcelList, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
+    WaitResponse,
 };
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_depot_core::{
-    DepotError, OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest, PassengerState, PassengerStatus, TicketId,
+    DepotError, OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest, PassengerState,
+    PassengerStatus, TicketId,
 };
 
 const CHILD: &str = "BUSFACTORY_RUN_STATE_CHILD_774";
@@ -41,7 +43,13 @@ impl Scripted {
         if status.state.is_settled() {
             return;
         }
-        for state in [PassengerState::Queued, PassengerState::Submitted, PassengerState::Running, PassengerState::Collecting, PassengerState::Succeeded] {
+        for state in [
+            PassengerState::Queued,
+            PassengerState::Submitted,
+            PassengerState::Running,
+            PassengerState::Collecting,
+            PassengerState::Succeeded,
+        ] {
             let _ = self.inner.set_state(passenger, state, None);
         }
         self.inner
@@ -61,7 +69,11 @@ impl Scripted {
 
 #[async_trait]
 impl DepotClient for Scripted {
-    async fn stage(&self, manifest: &LuggageManifest, archive: &Path) -> Result<StageResponse, DepotError> {
+    async fn stage(
+        &self,
+        manifest: &LuggageManifest,
+        archive: &Path,
+    ) -> Result<StageResponse, DepotError> {
         self.inner.stage(manifest, archive).await
     }
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
@@ -82,7 +94,11 @@ impl DepotClient for Scripted {
     async fn wait(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
         self.inner.wait(passenger, timeout_ms).await
     }
-    async fn wait_change(&self, passenger: TicketId, _timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+    async fn wait_change(
+        &self,
+        passenger: TicketId,
+        _timeout_ms: u64,
+    ) -> Result<WaitResponse, DepotError> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         let Some((state, reason)) = step(call) else {
             self.settle(passenger).await;
@@ -93,17 +109,33 @@ impl DepotClient for Scripted {
         shown.trip.state = state;
         shown.reason = reason.map(str::to_owned);
         shown.trip.bus_id = (state == PassengerState::Running).then(|| "w1".to_owned());
-        Ok(WaitResponse { passenger: shown, terminal: false })
+        Ok(WaitResponse {
+            passenger: shown,
+            terminal: false,
+        })
     }
-    async fn wait_many(&self, passengers: &[TicketId], all: bool, timeout_ms: u64) -> Result<WaitManyResponse, DepotError> {
+    async fn wait_many(
+        &self,
+        passengers: &[TicketId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DepotError> {
         self.inner.wait_many(passengers, all, timeout_ms).await
     }
-    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
+    async fn logs(
+        &self,
+        passenger: TicketId,
+        cursor: u64,
+        max_bytes: u32,
+    ) -> Result<LogPage, DepotError> {
         if step(self.calls.load(Ordering::SeqCst)).is_none() {
             self.settle(passenger).await;
         }
         let page = self.inner.logs(passenger, cursor, max_bytes).await?;
-        Ok(LogPage { eof: page.eof && step(self.calls.load(Ordering::SeqCst)).is_none(), ..page })
+        Ok(LogPage {
+            eof: page.eof && step(self.calls.load(Ordering::SeqCst)).is_none(),
+            ..page
+        })
     }
     async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
         self.inner.fleet_status().await
@@ -114,7 +146,11 @@ impl DepotClient for Scripted {
     async fn cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
         self.inner.cancel(passenger).await
     }
-    async fn retry(&self, passenger: TicketId, acknowledge_unknown: bool) -> Result<RetryResponse, DepotError> {
+    async fn retry(
+        &self,
+        passenger: TicketId,
+        acknowledge_unknown: bool,
+    ) -> Result<RetryResponse, DepotError> {
         self.inner.retry(passenger, acknowledge_unknown).await
     }
     async fn buses(&self) -> Result<BusesResponse, DepotError> {
@@ -150,7 +186,10 @@ async fn run_state_child_774() {
         },
     );
     config.client.workspace_roots = vec![dir.path().to_path_buf()];
-    let scripted = Scripted { inner: FakeClient::new(config.clone()), calls: AtomicU32::new(0) };
+    let scripted = Scripted {
+        inner: FakeClient::new(config.clone()),
+        calls: AtomicU32::new(0),
+    };
     let args = PassengerArgs {
         image: Some("rust".into()),
         cpu: Some("1".into()),
@@ -159,13 +198,28 @@ async fn run_state_child_774() {
         argv: vec!["true".into()],
         ..PassengerArgs::default()
     };
-    let code = run_with(Action::Run { passenger: args, cancel_on_interrupt: false }, &config, &scripted, false, dir.path()).await;
+    let code = run_with(
+        Action::Run {
+            passenger: args,
+            cancel_on_interrupt: false,
+        },
+        &config,
+        &scripted,
+        false,
+        dir.path(),
+    )
+    .await;
     assert_eq!(code, 0);
 }
 
 fn what_run_printed() -> Vec<String> {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "run_state_child_774", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "run_state_child_774",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(CHILD, "1")
         .output()
         .unwrap();
@@ -177,7 +231,10 @@ fn what_run_printed() -> Vec<String> {
 #[test]
 fn run_prints_a_line_when_the_passenger_starts_running_and_names_the_bus_774() {
     let lines = what_run_printed();
-    let running: Vec<&String> = lines.iter().filter(|line| line.contains("running on w1")).collect();
+    let running: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.contains("running on w1"))
+        .collect();
     assert_eq!(running.len(), 1, "{lines:#?}");
 }
 
@@ -187,8 +244,17 @@ fn run_prints_a_queued_reason_again_when_it_changed_but_not_within_thirty_second
     let count = |text: &str| lines.iter().filter(|line| line.contains(text)).count();
     assert_eq!(count("number 4 in the queue"), 1, "{lines:#?}");
     assert_eq!(count("number 1 in the queue"), 1, "{lines:#?}");
-    let four = lines.iter().position(|line| line.contains("number 4 in the queue")).unwrap();
-    let one = lines.iter().position(|line| line.contains("number 1 in the queue")).unwrap();
-    let running = lines.iter().position(|line| line.contains("running on w1")).unwrap_or(usize::MAX);
+    let four = lines
+        .iter()
+        .position(|line| line.contains("number 4 in the queue"))
+        .unwrap();
+    let one = lines
+        .iter()
+        .position(|line| line.contains("number 1 in the queue"))
+        .unwrap();
+    let running = lines
+        .iter()
+        .position(|line| line.contains("running on w1"))
+        .unwrap_or(usize::MAX);
     assert!(four < one && one < running, "{lines:#?}");
 }
