@@ -42,6 +42,27 @@ const RETYPE_COMMAND: [&str; 16] = [
     "session_prune",
     "extensions_test",
 ];
+const RETYPE_DEPOT: [&str; 5] = [
+    "depot_restart",
+    "depot_state_move",
+    "depot_config_set",
+    "depot_backup_restore",
+    "depot_failover",
+];
+const DEPOT_ADMIN: [&str; 12] = [
+    "depot_reload",
+    "depot_restart",
+    "depot_audit",
+    "depot_tune",
+    "depot_state_move",
+    "depot_config_set",
+    "depot_backup_status",
+    "depot_backup_drill",
+    "depot_backup_restore",
+    "depot_failover",
+    "depot_lab_host",
+    "depot_disk_probe",
+];
 const EVERY_TIME: [&str; 2] = ["route_create", "route_update"];
 const COST_CAPPED: [&str; 3] = ["route_run", "journey_resume", "driver_run"];
 const LOOP_GUARDED: [&str; 8] = [
@@ -125,6 +146,12 @@ fn needs_today(name: &str) -> Needs {
     if ["capability_allow", "capability_deny"].contains(&name) {
         return Needs::Changeable;
     }
+    if DEPOT_ADMIN.contains(&name) {
+        return Needs::HostsCap("depot-control");
+    }
+    if name == "depot_report" {
+        return Needs::Hosts;
+    }
     if ["depot_cancel", "depot_retry"].contains(&name) {
         return Needs::DepotCap("depot-control");
     }
@@ -190,8 +217,10 @@ fn every_capability_a_row_needs_is_a_known_one() {
 fn today_s_gates_are_pinned_for_every_tool() {
     for row in TABLE {
         let n = row.name;
-        let retype =
-            RETYPE_ROUTE.contains(&n) || RETYPE_SESSION.contains(&n) || RETYPE_COMMAND.contains(&n);
+        let retype = RETYPE_ROUTE.contains(&n)
+            || RETYPE_SESSION.contains(&n)
+            || RETYPE_COMMAND.contains(&n)
+            || RETYPE_DEPOT.contains(&n);
         let confirmation = match (EVERY_TIME.contains(&n), retype) {
             (true, _) => Confirmation::RetypeEveryTime,
             (false, true) => Confirmation::Retype,
@@ -221,6 +250,7 @@ fn today_s_gates_are_pinned_for_every_tool() {
         .iter()
         .chain(&RETYPE_SESSION)
         .chain(&RETYPE_COMMAND)
+        .chain(&RETYPE_DEPOT)
         .chain(&COST_CAPPED)
         .chain(&LOOP_GUARDED)
     {

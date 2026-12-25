@@ -178,7 +178,7 @@ fn bad(message: String) -> ErrorData {
 }
 
 /// The optional string at `key`.
-fn string<'a>(
+pub(crate) fn string<'a>(
     tool: &str,
     map: &'a Map<String, Value>,
     key: &str,
@@ -188,7 +188,11 @@ fn string<'a>(
         .transpose()
 }
 
-fn strings(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Vec<String>, ErrorData> {
+pub(crate) fn strings(
+    tool: &str,
+    map: &Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, ErrorData> {
     let Some(value) = map.get(key) else {
         return Ok(Vec::new());
     };
@@ -198,14 +202,14 @@ fn strings(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Vec<String
         .ok_or_else(|| bad(format!("{tool}: {key} must be a list of strings")))
 }
 
-fn flag(tool: &str, map: &Map<String, Value>, key: &str) -> Result<bool, ErrorData> {
+pub(crate) fn flag(tool: &str, map: &Map<String, Value>, key: &str) -> Result<bool, ErrorData> {
     map.get(key).map_or(Ok(false), |v| {
         v.as_bool()
             .ok_or_else(|| bad(format!("{tool}: {key} must be true or false")))
     })
 }
 
-fn number(
+pub(crate) fn number(
     tool: &str,
     map: &Map<String, Value>,
     key: &str,
@@ -248,7 +252,11 @@ fn invalid(message: String) -> DepotError {
 }
 
 /// The directory `path` (relative to `project`) really is, which has to be inside a root.
-fn inside_roots(depot: &Depot, project: &Path, path: &Path) -> Result<PathBuf, DepotError> {
+pub(crate) fn inside_roots(
+    depot: &Depot,
+    project: &Path,
+    path: &Path,
+) -> Result<PathBuf, DepotError> {
     let real = project
         .join(path)
         .canonicalize()
@@ -674,6 +682,9 @@ impl Server {
                 "what the setup flow did on the hosts, in part written by the hosts themselves",
                 answered,
             ));
+        }
+        if crate::depot_admin::is_ours(name) {
+            return self.admin_tool(depot, name, args).await;
         }
         match answer(depot, &self.project, client, name, args).await {
             Ok(value) => Ok(self.data_result(

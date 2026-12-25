@@ -64,6 +64,13 @@ fn fleet(dir: &Path) -> Fleet {
     config.server.state_dir = state.clone();
     config.server.bus_url = Some(format!("http://{address}"));
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
+    let served = dir.join("served.toml");
+    std::fs::write(
+        &served,
+        format!("[server]\nstate_dir = {state:?}\nbus_url = \"http://{address}\"\n"),
+    )
+    .unwrap();
+    coordinator.set_config_path(Some(served));
     runtime.spawn(server::serve(
         coordinator.clone(),
         tokens,
@@ -74,7 +81,14 @@ fn fleet(dir: &Path) -> Fleet {
     runtime.spawn(async move { running.run().await });
 
     let backups = dir.join("backups");
-    backup::take(&state, &state, &backups.join(backup::dir_name(NOW_MS)), "local", NOW_MS).unwrap();
+    backup::take(
+        &state,
+        &state,
+        &backups.join(backup::dir_name(NOW_MS)),
+        "local",
+        NOW_MS,
+    )
+    .unwrap();
 
     let work = dir.join("work");
     std::fs::create_dir_all(&work).unwrap();
@@ -122,7 +136,13 @@ impl Fleet {
     fn mcp(&self, config: &Path, path: Option<&str>) -> McpClient {
         let mut cmd = mcp_command(
             &self.dir,
-            &["--depot", "--config", config.to_str().unwrap(), "--allow", "depot-control"],
+            &[
+                "--depot",
+                "--config",
+                config.to_str().unwrap(),
+                "--allow",
+                "depot-control",
+            ],
         );
         cmd.env_remove("DEPOT_CONFIG").current_dir(&self.work);
         if let Some(path) = path {
@@ -133,7 +153,10 @@ impl Fleet {
 
     fn cli(&self, config: &Path, path: Option<&str>, args: &[&str]) -> (i32, Value) {
         let mut cmd = common::command(&self.dir);
-        cmd.args(["depot", "--config"]).arg(config).arg("--json").args(args);
+        cmd.args(["depot", "--config"])
+            .arg(config)
+            .arg("--json")
+            .args(args);
         if let Some(path) = path {
             cmd.env("PATH", path);
         }
@@ -150,13 +173,17 @@ impl Fleet {
 }
 
 fn answer(client: &mut McpClient, tool: &str, args: Value) -> Value {
-    let reply = client.call(tool, args).unwrap_or_else(|e| panic!("{tool}: {e:?}"));
+    let reply = client
+        .call(tool, args)
+        .unwrap_or_else(|e| panic!("{tool}: {e:?}"));
     assert_ne!(reply["isError"], true, "{tool}: {reply}");
     reply["structuredContent"].clone()
 }
 
 fn refusal(client: &mut McpClient, tool: &str, args: Value) -> Value {
-    let reply = client.call(tool, args).unwrap_or_else(|e| panic!("{tool}: {e:?}"));
+    let reply = client
+        .call(tool, args)
+        .unwrap_or_else(|e| panic!("{tool}: {e:?}"));
     assert_eq!(reply["isError"], true, "{tool}: {reply}");
     serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
 }
@@ -193,7 +220,10 @@ fn backup_drill_is_the_json_of_the_cli_799() {
     let (code, cli) = f.cli(&config, None, &["backup-drill", backup.to_str().unwrap()]);
     assert_eq!(code, 0);
     let mut c = f.mcp(&config, None);
-    assert_eq!(answer(&mut c, "depot_backup_drill", json!({"backup": backup})), cli);
+    assert_eq!(
+        answer(&mut c, "depot_backup_drill", json!({"backup": backup})),
+        cli
+    );
 }
 
 #[test]
@@ -206,18 +236,30 @@ fn backup_restore_is_the_json_of_the_cli_and_a_refused_one_writes_nothing_799() 
     let (code, cli) = f.cli(
         &config,
         None,
-        &["backup-restore", backup.to_str().unwrap(), by_cli.to_str().unwrap()],
+        &[
+            "backup-restore",
+            backup.to_str().unwrap(),
+            by_cli.to_str().unwrap(),
+        ],
     );
     assert_eq!(code, 0);
     let mut c = f.mcp(&config, None);
-    let tool = answer(&mut c, "depot_backup_restore", json!({"backup": backup, "state_dir": by_mcp}));
+    let tool = answer(
+        &mut c,
+        "depot_backup_restore",
+        json!({"backup": backup, "state_dir": by_mcp}),
+    );
     assert_eq!(tool, cli);
     assert!(by_cli.join("journal.sqlite").is_file() && by_mcp.join("journal.sqlite").is_file());
 
     let refused = f.dir.join("never");
     let elsewhere = f.dir.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    let body = refusal(&mut c, "depot_backup_restore", json!({"backup": elsewhere, "state_dir": refused}));
+    let body = refusal(
+        &mut c,
+        "depot_backup_restore",
+        json!({"backup": elsewhere, "state_dir": refused}),
+    );
     assert_eq!(body["code"], "permission_denied");
     assert!(!refused.exists());
 }
@@ -274,13 +316,20 @@ fn state_move_is_the_json_of_the_cli_799() {
         f.config("move-b", OPERATOR, &state_b),
     );
     let (to_a, to_b) = (f.dir.join("fast-a"), f.dir.join("fast-b"));
-    let (code, cli) = f.cli(&config_a, None, &["state", "move", "--to", to_a.to_str().unwrap()]);
+    let (code, cli) = f.cli(
+        &config_a,
+        None,
+        &["state", "move", "--to", to_a.to_str().unwrap()],
+    );
     assert_eq!(code, 0);
     let mut c = f.mcp(&config_b, None);
     assert_eq!(answer(&mut c, "depot_state_move", json!({"to": to_b})), cli);
     assert!(to_b.join("journal.sqlite").is_file());
     assert!(f.dir.join("state-b.superseded").is_dir());
-    assert_eq!(DepotConfig::load(Some(&config_b)).unwrap().server.state_dir, to_b);
+    assert_eq!(
+        DepotConfig::load(Some(&config_b)).unwrap().server.state_dir,
+        to_b
+    );
 }
 
 #[test]
@@ -288,16 +337,30 @@ fn config_set_is_the_json_of_the_cli_and_a_key_outside_client_changes_nothing_79
     let home = xdg_temp();
     let f = fleet(home.path());
     let config = f.operator();
-    let (code, cli) = f.cli(&config, None, &["config", "set", "client.url", "http://one.example:1"]);
+    let (code, cli) = f.cli(
+        &config,
+        None,
+        &["config", "set", "client.url", "https://one.example:1"],
+    );
     assert_eq!(code, 0);
     let mut c = f.mcp(&config, None);
-    let tool = answer(&mut c, "depot_config_set", json!({"key": "client.url", "value": "http://one.example:1"}));
+    let tool = answer(
+        &mut c,
+        "depot_config_set",
+        json!({"key": "client.url", "value": "https://one.example:1"}),
+    );
     assert_eq!(tool, cli);
     let before = std::fs::read_to_string(&config).unwrap();
-    let e = c.call("depot_config_set", json!({"key": "server.state_dir", "value": "/x"}));
+    let e = c.call(
+        "depot_config_set",
+        json!({"key": "server.state_dir", "value": "/x"}),
+    );
     assert!(e.is_err(), "{e:?}");
     assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
-    assert!(!format!("{tool}").contains("one.example"), "the value is not echoed: {tool}");
+    assert!(
+        !format!("{tool}").contains("one.example"),
+        "the value is not echoed: {tool}"
+    );
 }
 
 #[test]
@@ -313,14 +376,30 @@ fn lab_host_is_the_json_of_the_cli_799() {
     let inventory = f.work.join("hosts.toml");
     std::fs::write(
         &inventory,
-        format!("[hosts.big]\nclass = \"pc\"\nprivileged_lab = true\ndocker = {:?}\n", docker),
+        format!(
+            "[hosts.big]\nclass = \"pc\"\nprivileged_lab = true\ndocker = {:?}\n",
+            docker
+        ),
     )
     .unwrap();
-    let (code, cli) = f.cli(&config, None, &["lab-host", "--inventory", inventory.to_str().unwrap(), "--privileged-ok"]);
+    let (code, cli) = f.cli(
+        &config,
+        None,
+        &[
+            "lab-host",
+            "--inventory",
+            inventory.to_str().unwrap(),
+            "--privileged-ok",
+        ],
+    );
     assert_eq!(code, 0, "{cli}");
     assert_eq!(cli["host"], "big");
     let mut c = f.mcp(&config, None);
-    let tool = answer(&mut c, "depot_lab_host", json!({"inventory": inventory, "privileged_ok": true}));
+    let tool = answer(
+        &mut c,
+        "depot_lab_host",
+        json!({"inventory": inventory, "privileged_ok": true}),
+    );
     assert_eq!(tool, cli);
 }
 
@@ -342,11 +421,21 @@ fn disk_probe_is_the_json_of_the_cli_799() {
     let (code, cli) = f.cli(
         &config,
         Some(&path),
-        &["disk-probe", "--volume", volume.to_str().unwrap(), "--rounds", "50"],
+        &[
+            "disk-probe",
+            "--volume",
+            volume.to_str().unwrap(),
+            "--rounds",
+            "50",
+        ],
     );
     assert_eq!(code, 0, "{cli}");
     let mut c = f.mcp(&config, Some(&path));
-    let tool = answer(&mut c, "depot_disk_probe", json!({"volumes": [volume], "rounds": 50}));
+    let tool = answer(
+        &mut c,
+        "depot_disk_probe",
+        json!({"volumes": [volume], "rounds": 50}),
+    );
     assert_eq!(tool, cli);
 }
 
@@ -368,8 +457,19 @@ fn reload_audit_report_and_tune_are_the_json_of_the_cli_799() {
     let tool = answer(&mut c, "depot_report", json!({}));
     assert_eq!(without_time(tool), without_time(cli));
 
-    let (_, cli) = f.cli(&config, None, &["tune", "--seat-reservations", "--days", "14"]);
-    assert_eq!(answer(&mut c, "depot_tune", json!({"seat_reservations": true, "days": 14})), cli);
+    let (_, cli) = f.cli(
+        &config,
+        None,
+        &["tune", "--seat-reservations", "--days", "14"],
+    );
+    assert_eq!(
+        answer(
+            &mut c,
+            "depot_tune",
+            json!({"seat_reservations": true, "days": 14})
+        ),
+        cli
+    );
 
     let (code, cli) = f.cli(&config, None, &["tune"]);
     assert_eq!(code, 0, "{cli}");
@@ -383,10 +483,16 @@ fn without_an_operator_token_reload_and_audit_are_refused_and_change_nothing_799
     let plain = f.config("plain", PLAIN, &f.state);
     let operator = f.operator();
     let mut c = f.mcp(&plain, None);
-    for (tool, args) in [("depot_reload", json!({})), ("depot_audit", json!({"since": "1h"}))] {
+    for (tool, args) in [
+        ("depot_reload", json!({})),
+        ("depot_audit", json!({"since": "1h"})),
+    ] {
         let body = refusal(&mut c, tool, args);
         assert_eq!(body["code"], "permission_denied", "{tool}");
-        assert!(body["message"].as_str().unwrap().contains("operator"), "{tool}: {body}");
+        assert!(
+            body["message"].as_str().unwrap().contains("operator"),
+            "{tool}: {body}"
+        );
     }
     let (_, entries) = f.cli(&operator, None, &["audit", "--since", "1h"]);
     assert!(
@@ -404,7 +510,10 @@ fn restart_off_the_manager_is_refused_before_the_reason_is_recorded_799() {
     std::fs::create_dir_all(&empty).unwrap();
     let mut c = f.mcp(&config, Some(empty.to_str().unwrap()));
     let body = refusal(&mut c, "depot_restart", json!({"reason": "testing"}));
-    assert!(body["message"].as_str().unwrap().contains("manager"), "{body}");
+    assert!(
+        body["message"].as_str().unwrap().contains("manager"),
+        "{body}"
+    );
     let (_, entries) = f.cli(&config, None, &["audit", "--since", "1h"]);
     assert!(!entries.to_string().contains("restart_intent"), "{entries}");
 }

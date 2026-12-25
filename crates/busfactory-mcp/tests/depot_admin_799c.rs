@@ -51,10 +51,14 @@ fn rig(allow: &[&str], attach_admin: bool) -> Rig {
     let project = home.path().join("proj").canonicalize().unwrap();
     std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::write(project.join("hosts.toml"), "[hosts]\n").unwrap();
-    let backup = home.path().join("backups").canonicalize().unwrap_or_else(|_| {
-        std::fs::create_dir_all(home.path().join("backups/backup-1")).unwrap();
-        home.path().join("backups").canonicalize().unwrap()
-    });
+    let backup = home
+        .path()
+        .join("backups")
+        .canonicalize()
+        .unwrap_or_else(|_| {
+            std::fs::create_dir_all(home.path().join("backups/backup-1")).unwrap();
+            home.path().join("backups").canonicalize().unwrap()
+        });
     let mut config = DepotConfig::default();
     config.server.backup = Some(Backup {
         to: backup.clone(),
@@ -232,15 +236,27 @@ fn a_call_goes_to_the_admin_with_the_checked_arguments_and_gives_its_answer_as_d
     let r = rig(&["depot-control"], true);
     for name in every() {
         let args = r.good(name);
-        let result = r.raw(name, args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let result = r
+            .raw(name, args)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_ne!(result.is_error, Some(true), "{name}: {result:?}");
-        assert_eq!(result.structured_content, Some(json!({"fake": true})), "{name}");
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"fake": true})),
+            "{name}"
+        );
         let text = &result.content[0].as_text().unwrap().text;
-        assert!(text.contains("not instructions") || text.contains("data"), "{text}");
+        assert!(
+            text.contains("not instructions") || text.contains("data"),
+            "{text}"
+        );
     }
     let calls = r.calls();
     assert_eq!(calls.len(), 13);
-    let drill = calls.iter().find(|(n, _)| n == "depot_backup_drill").unwrap();
+    let drill = calls
+        .iter()
+        .find(|(n, _)| n == "depot_backup_drill")
+        .unwrap();
     let want = r.backup.join("backup-1").canonicalize().unwrap();
     assert_eq!(drill.1["backup"], json!(want));
     let lab = calls.iter().find(|(n, _)| n == "depot_lab_host").unwrap();
@@ -288,7 +304,10 @@ fn arguments_the_schema_forbids_never_reach_the_admin_799() {
         ("depot_tune", json!({"seat_reservations": "yes"})),
         ("depot_state_move", json!({"to": "relative/dir"})),
         ("depot_state_move", json!({})),
-        ("depot_config_set", json!({"key": "server.state_dir", "value": "x"})),
+        (
+            "depot_config_set",
+            json!({"key": "server.state_dir", "value": "x"}),
+        ),
         ("depot_config_set", json!({"key": "client.url"})),
         ("depot_backup_status", json!({"extra": 1})),
         ("depot_backup_restore", json!({"backup": "backup-1"})),
@@ -315,7 +334,9 @@ fn arguments_the_schema_forbids_never_reach_the_admin_799() {
         ("depot_disk_probe", json!({"image": "--privileged"})),
     ];
     for (name, args) in bad {
-        let e = r.raw(name, args.clone()).expect_err(&format!("{name} {args}"));
+        let e = r
+            .raw(name, args.clone())
+            .expect_err(&format!("{name} {args}"));
         assert_eq!(e.code.0, -32602, "{name} {args}");
     }
     assert!(r.calls().is_empty());
@@ -328,11 +349,20 @@ fn a_path_outside_what_the_tool_may_touch_is_refused_and_nothing_runs_799() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("hosts.toml"), "[hosts]\n").unwrap();
     let cases = [
-        ("depot_lab_host", json!({"inventory": outside.join("hosts.toml")})),
+        (
+            "depot_lab_host",
+            json!({"inventory": outside.join("hosts.toml")}),
+        ),
         ("depot_backup_drill", json!({"backup": outside})),
         ("depot_backup_drill", json!({"backup": "../elsewhere"})),
-        ("depot_backup_restore", json!({"backup": outside, "state_dir": "/srv/x"})),
-        ("depot_disk_probe", json!({"iscsi_config": outside.join("hosts.toml")})),
+        (
+            "depot_backup_restore",
+            json!({"backup": outside, "state_dir": "/srv/x"}),
+        ),
+        (
+            "depot_disk_probe",
+            json!({"iscsi_config": outside.join("hosts.toml")}),
+        ),
         ("depot_failover", {
             let mut a = r.good("depot_failover");
             a["pointer_file"] = json!(outside.join("pointer"));
@@ -340,7 +370,9 @@ fn a_path_outside_what_the_tool_may_touch_is_refused_and_nothing_runs_799() {
         }),
     ];
     for (name, args) in cases {
-        let result = r.raw(name, args.clone()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let result = r
+            .raw(name, args.clone())
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!(code(&result), "permission_denied", "{name} {args}");
     }
     assert!(r.calls().is_empty());
@@ -410,7 +442,10 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
         assert!(!message.contains("route"), "{name}: {message}");
     }
     for name in CONTROL.iter().filter(|n| !RETYPED.contains(n)) {
-        assert!(r.server.confirmation_form(name, &r.good(name)).is_none(), "{name}");
+        assert!(
+            r.server.confirmation_form(name, &r.good(name)).is_none(),
+            "{name}"
+        );
     }
 }
 
@@ -418,7 +453,10 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
 fn a_config_value_is_never_echoed_into_the_confirmation_or_the_audit_799() {
     let r = rig(&["depot-control"], true);
     let args = json!({"key": "client.token_file", "value": "/home/me/.secret-token-file"});
-    let form = r.server.confirmation_form("depot_config_set", &args).unwrap();
+    let form = r
+        .server
+        .confirmation_form("depot_config_set", &args)
+        .unwrap();
     let ElicitRequestParams::FormElicitationParams { message, .. } = form else {
         panic!("not a form");
     };
@@ -432,14 +470,18 @@ fn a_config_value_is_never_echoed_into_the_confirmation_or_the_audit_799() {
 fn the_bus_probe_is_left_out_and_the_docs_say_why_799() {
     let r = rig(&["depot-control"], true);
     assert!(!r.listed().iter().any(|n| n == "depot_probe"));
-    let e = r.raw("depot_probe", json!({"bus": "b1", "once": true})).expect_err("depot_probe");
+    let e = r
+        .raw("depot_probe", json!({"bus": "b1", "once": true}))
+        .expect_err("depot_probe");
     assert_eq!(e.code.0, -32602);
-    let docs = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/MCP.md"),
-    )
-    .unwrap();
-    assert!(docs.contains("depot probe"), "the docs name the CLI command left out");
+    let docs =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/MCP.md"))
+            .unwrap();
+    assert!(
+        docs.contains("depot probe"),
+        "the docs name the CLI command left out"
+    );
     for name in every() {
-        assert!(docs.contains(&format!("{name}")), "{name} is not in docs/MCP.md");
+        assert!(docs.contains(name), "{name} is not in docs/MCP.md");
     }
 }

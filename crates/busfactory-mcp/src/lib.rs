@@ -949,6 +949,7 @@ pub(crate) fn every_tool() -> Vec<Tool> {
     tools.extend(session::tools());
     tools.extend(attach::tools());
     tools.extend(depot::tools());
+    tools.extend(depot_admin::tools());
     tools.push(hosts::tool());
     tools.extend(setup::tools());
     tools.extend(cmd::tools());

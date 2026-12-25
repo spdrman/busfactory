@@ -691,6 +691,32 @@ The depot config needs `client.url` and `client.token_file`, the same as the com
 * A refusal by depot is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
 * `depot_probe_hosts` only reads: it runs `docker info` on each listed host (over `ssh` with BatchMode, or locally) and tries a TCP connect to the ports. Host names and ssh targets are checked before anything runs, so one cannot start with a dash or carry spaces. Hosts are probed side by side and a dead host is a row with its reason, never an error for the others. No other tool touches Docker, mounts a host path or asks for privileges.
 
+### Coordinator and maintenance tools (#799)
+
+These run from the machine the server was started on, with the depot config and operator token it has, and return the same JSON as the command with `--json`, through the same functions (not by starting `busfactory`). They need `--depot` and `--allow depot-control`, except `depot_report`, which only needs the fleet. Without the capability a tool is not listed and a call is `-32602`. The five that change something (`depot_restart`, `depot_state_move`, `depot_config_set`, `depot_backup_restore`, `depot_failover`) ask for confirmation like the other write tools: the form says what will happen and the user retypes the tool name. Nothing secret is in an answer, an error or the audit line, and `depot_config_set` never echoes the value.
+
+| Tool | Takes | Gives |
+|---|---|---|
+| `depot_reload` | | `changed`, `restart_needed` (operator token) |
+| `depot_restart` | `reason` | `restarted`, `reason`, `warning`. Only on the manager, where the container runs; anywhere else it is refused before the reason is recorded |
+| `depot_audit` | `since` (90s, 30m, 24h; default 1h) | the audit entries (operator token) |
+| `depot_report` | | the periodic fleet report |
+| `depot_tune` | `seat_reservations`, `days` | the timeout tuning for 7 and 30 days from the journal on this machine, or with `seat_reservations` the per-class report |
+| `depot_state_move` | `to`, `blobs` (absolute) | `passengers`, `trips`; the old directory is kept as `.superseded`; stop the coordinator first |
+| `depot_config_set` | `key` (client.url, client.token_file or client.ca_file), `value` | `key`, `path` |
+| `depot_backup_status` | | `last_backup_ms`, `last_drill_ms`, `last_drill_ok`, `last_passing_drill_ms`, `late` |
+| `depot_backup_drill` | `backup` | `passengers`, `files` |
+| `depot_backup_restore` | `backup`, `state_dir` | `passengers`, `files`; files already there are kept as `.superseded` |
+| `depot_failover` | `target_host`, `state_dir`, `restore_dir`, `new_url`; `old_host`, `unit`, `pointer_file`, `dry_run` | with `dry_run` the `steps`, otherwise what was `done` |
+| `depot_lab_host` | `inventory`; `privileged_ok` | `host`, `cpu_sets`, `why` |
+| `depot_disk_probe` | `volumes`, `image`, `rounds`, `docker`, `iscsi_config` | `volumes`, `ranking`, `chosen`, `pinned`, `failures` |
+
+* `backup` has to be a directory inside `server.backup.to` (by name or absolute path); `inventory`, `iscsi_config` and the folder of `pointer_file` have to be inside the workspace roots. A path outside is `permission_denied` and nothing runs. `depot_backup_drill` always uses a temporary scratch directory.
+* The host, unit and volume values are checked before anything runs (no leading dash, no spaces, no `:`), and `docker` is `docker` or `ssh <host> docker` only.
+* `depot_lab_host` runs the `docker` command each host of the inventory names, so only point it at an inventory you trust. It has no `env` option: the shell assignments are for `tools/depot-lab/up.sh`.
+* A coordinator that refuses (no operator token, not the manager) answers `isError` with the coordinator's own code and sentence, and nothing changes.
+* `busfactory depot probe` (the loop a guard runs on a bus to report that bus's load) is left out on purpose: it reports as a bus, so an MCP client calling it would be a second source of one bus's numbers, and it never ends. `depot_probe_hosts` is the read-only look from here.
+
 ### Registering a passenger with the open session (#551)
 
 A shell client that submitted a depot passenger can tell the open session about it on the control socket with one op, `depot_register {ticket, trip, submitter, profile, argv, workspace}` (all required, `ticket` not empty, `argv` an array of strings). The session keeps the entry in a table keyed by `ticket` (at most 256) and answers whether it took it. It follows the socket's rules: the same user, the token file, the first-line hello, one controlling client at a time, the line cap, and the per-minute limits, where a register counts as a change like `send`. A second register for the same `ticket` changes nothing and returns the entry that is already there, so a retried call never lists a passenger twice.

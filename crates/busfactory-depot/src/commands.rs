@@ -94,6 +94,19 @@ pub fn audit_line(entry: &crate::audit::Entry) -> String {
     )
 }
 
+pub(crate) async fn audit_entries(
+    config: &DepotConfig,
+    since: &str,
+) -> Result<Vec<crate::audit::Entry>, DepotError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    HttpClient::connect_following(config)
+        .await?
+        .audit(audit_floor_ms(since, now)?)
+        .await
+}
+
 fn show_audit(
     since: &str,
     config_path: Option<&Path>,
@@ -110,15 +123,7 @@ fn show_audit(
                 .enable_all()
                 .build()
                 .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?;
-            runtime.block_on(async {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis() as u64);
-                HttpClient::connect_following(&config)
-                    .await?
-                    .audit(audit_floor_ms(since, now)?)
-                    .await
-            })
+            runtime.block_on(audit_entries(&config, since))
         });
     match done {
         Ok(entries) => {
@@ -407,30 +412,33 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
                     return probe(&client, bus, Path::new("/proc"), *interval, *once, gpu).await;
                 }
                 if let Action::Restart { reason } = &action {
-                    return crate::restart::restart(&client, reason).await;
+                    let done = crate::restart::restart(&client, reason).await?;
+                    if let Some(warning) = done["warning"].as_str() {
+                        eprintln!("depot: warning: {warning}");
+                    }
+                    if json {
+                        println!("{done}");
+                    }
+                    return Ok(0);
                 }
                 if let Action::Reload = &action {
-                    return match client.reload().await {
-                        Ok(done) => {
-                            if json {
-                                println!("{}", serde_json::to_string(&done).unwrap_or_default());
+                    let done = crate::restart::reload(&client).await?;
+                    if json {
+                        println!("{}", serde_json::to_string(&done).unwrap_or_default());
+                    } else {
+                        println!(
+                            "reloaded the config, changed: {}",
+                            if done.changed.is_empty() {
+                                "nothing".to_owned()
                             } else {
-                                println!(
-                                    "reloaded the config, changed: {}",
-                                    if done.changed.is_empty() { "nothing".to_owned() } else { done.changed.join(", ") }
-                                );
-                                if !done.restart_needed.is_empty() {
-                                    println!("these need a restart: {}", done.restart_needed.join(", "));
-                                }
+                                done.changed.join(", ")
                             }
-                            Ok(0)
+                        );
+                        if !done.restart_needed.is_empty() {
+                            println!("these need a restart: {}", done.restart_needed.join(", "));
                         }
-                        Err(e) if e.code == ErrorCode::CoordinatorUnavailable => Err(DepotError::new(
-                            e.code,
-                            format!("{} (on the manager, docker kill --signal=HUP {} does the same by signal)", e.message, crate::restart::CONTAINER),
-                        )),
-                        Err(e) => Err(e),
-                    };
+                    }
+                    return Ok(0);
                 }
                 act(
                     action,

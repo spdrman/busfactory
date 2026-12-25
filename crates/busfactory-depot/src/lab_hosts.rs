@@ -71,21 +71,18 @@ pub fn candidates(inventory: &Inventory, today: &str, ask: &Ask<'_>) -> Vec<Cand
         .collect()
 }
 
-pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool) -> u8 {
-    let text = match std::fs::read_to_string(inventory) {
-        Ok(text) => text,
-        Err(e) => {
-            eprintln!("depot: cannot read {}: {e}", inventory.display());
-            return exit::VALIDATION;
-        }
-    };
-    let inventory = match Inventory::from_toml(&text) {
-        Ok(inventory) => inventory,
-        Err(e) => {
-            eprintln!("depot: the host inventory: {e}");
-            return exit::VALIDATION;
-        }
-    };
+pub fn pick(
+    inventory: &Path,
+    one_off_privileged_ok: bool,
+) -> Result<(busfactory_depot_core::lab_host::Choice, Inventory), (u8, Vec<String>)> {
+    let text = std::fs::read_to_string(inventory).map_err(|e| {
+        (
+            exit::VALIDATION,
+            vec![format!("cannot read {}: {e}", inventory.display())],
+        )
+    })?;
+    let inventory = Inventory::from_toml(&text)
+        .map_err(|e| (exit::VALIDATION, vec![format!("the host inventory: {e}")]))?;
     let ask = |docker: &str, args: &[String]| -> Result<String, String> {
         let words: Vec<&str> = docker.split_whitespace().collect();
         let output = Command::new(words[0])
@@ -105,7 +102,24 @@ pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool)
     let today = civil_date(seconds);
     let found = candidates(&inventory, &today, &ask);
     match choose(&lab_needs(), &found, &today, one_off_privileged_ok) {
-        Ok(choice) => {
+        Ok(choice) => Ok((choice, inventory)),
+        Err(refusals) => Err((
+            exit::INFRASTRUCTURE,
+            refusals
+                .iter()
+                .map(|r| format!("{}: {}", r.host, r.reason))
+                .collect(),
+        )),
+    }
+}
+
+pub fn choice_json(choice: &busfactory_depot_core::lab_host::Choice) -> serde_json::Value {
+    serde_json::json!({"host": choice.host, "cpu_sets": choice.cpu_sets, "why": choice.why})
+}
+
+pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool) -> u8 {
+    match pick(inventory, one_off_privileged_ok) {
+        Ok((choice, inventory)) => {
             let entry = &inventory.hosts[&choice.host];
             if env {
                 print!(
@@ -113,10 +127,7 @@ pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool)
                     env_lines(&choice, entry.docker.as_deref(), entry.privileged_lab)
                 );
             } else if json {
-                println!(
-                    "{}",
-                    serde_json::json!({"host": choice.host, "cpu_sets": choice.cpu_sets, "why": choice.why})
-                );
+                println!("{}", choice_json(&choice));
             } else {
                 println!(
                     "{} (CPU sets {})",
@@ -126,11 +137,15 @@ pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool)
             }
             0
         }
-        Err(refusals) => {
-            for refusal in &refusals {
-                eprintln!("{}: {}", refusal.host, refusal.reason);
-            }
-            exit::INFRASTRUCTURE
+        Err((code, lines)) => {
+            lines.iter().for_each(|line| {
+                if code == exit::VALIDATION {
+                    eprintln!("depot: {line}");
+                } else {
+                    eprintln!("{line}");
+                }
+            });
+            code
         }
     }
 }
