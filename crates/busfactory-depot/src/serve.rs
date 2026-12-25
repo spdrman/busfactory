@@ -29,7 +29,13 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DepotError> {
             .with_reserve(config.server_reserve()?.unwrap_or_default())
             .with_manager_takes_passengers(config.fleet.manager_takes_passengers)
             .with_bus_roles(config.bus_roles())
-            .with_bus_engines(config.fleet.bus_engines.clone());
+            .with_bus_engines(config.fleet.bus_engines.clone())
+            .with_call_timeout(std::time::Duration::from_millis(
+                config.limits.docker_call_timeout_ms,
+            ))
+            .with_stale_limit(std::time::Duration::from_secs(
+                config.limits.manager_stale_seconds,
+            ));
         let coordinator = Coordinator::open(
             config,
             fleet_locks.as_deref(),

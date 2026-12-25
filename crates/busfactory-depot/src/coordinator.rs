@@ -72,6 +72,8 @@ const TICK: Duration = Duration::from_secs(1);
 const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const STALLED_PASSES: usize = 3;
+const PASS_WINDOW: usize = 200;
+const PLACEMENT_READ_MAX_MS: u64 = 10_000;
 
 type OverBudget = Option<(u64, busfactory_depot_core::slow_pass::SlowPass)>;
 const AUTO_RETRY_BASE_MS: i64 = 30_000;
@@ -89,6 +91,8 @@ pub struct Coordinator {
     held_touches: Mutex<Option<Vec<TicketId>>>,
     last_heartbeat_ms: Mutex<Option<u64>>,
     recent_passes_ms: Mutex<VecDeque<u64>>,
+    pass_window_ms: Mutex<VecDeque<u64>>,
+    stale_reads: Mutex<Vec<(String, u64)>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
     over_budget: Mutex<OverBudget>,
@@ -450,6 +454,8 @@ impl Coordinator {
             held_touches: Mutex::default(),
             last_heartbeat_ms: Mutex::new(None),
             recent_passes_ms: Mutex::default(),
+            pass_window_ms: Mutex::default(),
+            stale_reads: Mutex::default(),
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
             over_budget: Mutex::default(),
@@ -1079,6 +1085,11 @@ impl Coordinator {
             recent.pop_front();
         }
         recent.push_back(duration_ms);
+        let mut window = lock(&self.pass_window_ms);
+        if window.len() == PASS_WINDOW {
+            window.pop_front();
+        }
+        window.push_back(duration_ms);
     }
 
     fn heartbeat(&self) {
@@ -2371,6 +2382,13 @@ impl Coordinator {
             .filter(|since| removal::is_stuck(**since, now))
             .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
+        let passes = fleet::spread(lock(&self.pass_window_ms).iter().copied().collect());
+        status.pass_duration_ms_p50 = (passes.count > 0).then_some(passes.p50);
+        status.pass_duration_ms_p95 = (passes.count > 0).then_some(passes.p95);
+        status.stale_reads = lock(&self.stale_reads)
+            .iter()
+            .map(|(call, age_ms)| format!("{call} {} s old", age_ms / 1000))
+            .collect();
         status.buses = reply.buses.iter().map(fleet::bus_use).collect();
         status.report_fields = busfactory_depot_core::api::REPORT_FIELDS
             .iter()
@@ -2872,6 +2890,8 @@ impl Coordinator {
         let fleet_observation = self.backend.fleet_observation().await;
         timings.push((Phase::Observation, elapsed_ms(listing)));
         let fleet_observation = fleet_observation.map_err(backend_error)?;
+        let stale = self.backend.stale_reads();
+        *lock(&self.stale_reads) = stale.clone();
         let followed = std::time::Instant::now();
         let outstanding: Vec<PassengerState> = PassengerState::ALL
             .into_iter()
@@ -2894,6 +2914,9 @@ impl Coordinator {
                 record.passenger.id,
                 record.passenger.trip.number,
             );
+            if !stale.is_empty() && !services.contains_key(&name) {
+                continue;
+            }
             let decided = stops.len();
             match self
                 .follow(&record, &buses, services.get(&name).cloned(), &mut stops)
@@ -2919,7 +2942,20 @@ impl Coordinator {
         self.record_observed()?;
         timings.push((Phase::Follow, elapsed_ms(followed)));
         let dispatched = std::time::Instant::now();
-        let placed = self.dispatch(&buses).await;
+        let oldest_read_ms = stale.iter().map(|(_, age_ms)| *age_ms).max().unwrap_or(0);
+        let placed = if oldest_read_ms > PLACEMENT_READ_MAX_MS {
+            let held = format!(
+                "nothing is placed: the manager's answer is {} s old",
+                oldest_read_ms / 1000
+            );
+            if self.news("placement-stale", &held) {
+                tracing::warn!(oldest_read_ms, "{held}");
+            }
+            Ok(())
+        } else {
+            self.settled("placement-stale");
+            self.dispatch(&buses).await
+        };
         timings.push((Phase::Dispatch, elapsed_ms(dispatched)));
         let ran_before: Vec<(Phase, u64)> = lock(&self.phase_ran)
             .iter()
