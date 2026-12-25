@@ -153,7 +153,7 @@ fn spread(mut values: Vec<u64>) -> Spread {
     Spread { count: u32::try_from(n).unwrap_or(u32::MAX), p50: at(50), p95: at(95) }
 }
 
-fn bus(now: u64, w: &BusInfo, buses: &BusesResponse, fleet: &FleetStatus, passengers: &[PassengerStatus]) -> BusReport {
+fn bus_report(now: u64, w: &BusInfo, buses: &BusesResponse, fleet: &FleetStatus, passengers: &[PassengerStatus]) -> BusReport {
     let here = || {
         passengers.iter()
             .filter(|j| j.trip.bus_id.as_deref() == Some(w.id.as_str()))
@@ -204,7 +204,7 @@ fn bus(now: u64, w: &BusInfo, buses: &BusesResponse, fleet: &FleetStatus, passen
     }
 }
 
-fn idle_flags(now: u64, buses: &[BusReport], buses: &[BusInfo], passengers: &[PassengerStatus]) -> Vec<Flag> {
+fn idle_flags(now: u64, reports: &[BusReport], buses: &[BusInfo], passengers: &[PassengerStatus]) -> Vec<Flag> {
     let general = |w: &BusInfo| w.eligible && w.availability == Availability::Ready && w.exclusive.is_empty();
     let waiting: Vec<&PassengerStatus> = passengers
         .iter()
@@ -212,7 +212,7 @@ fn idle_flags(now: u64, buses: &[BusReport], buses: &[BusInfo], passengers: &[Pa
         .filter(|j| now.saturating_sub(j.trip.created_at_ms) >= MINUTE_MS)
         .collect();
     let mut flags = Vec::new();
-    for idle in buses {
+    for idle in reports {
         let Some(bus) = buses.iter().find(|w| w.id == idle.id) else {
             continue;
         };
@@ -220,7 +220,7 @@ fn idle_flags(now: u64, buses: &[BusReport], buses: &[BusInfo], passengers: &[Pa
         if idle_for < 30 * MINUTE_MS || !bus.eligible || bus.availability != Availability::Ready {
             continue;
         }
-        let bound = buses.iter().find(|n| {
+        let bound = reports.iter().find(|n| {
             general(bus)
                 && n.id != idle.id
                 && n.reserved_memory_percent.is_some_and(|p| p >= 90)
@@ -281,8 +281,8 @@ pub fn build(
     cache: Option<&CacheStatus>,
     passengers: &[PassengerStatus],
 ) -> FleetReport {
-    let mut buses: Vec<BusReport> = buses.buses.iter().map(|w| bus(now, w, buses, fleet, passengers)).collect();
-    buses.sort_by(|a, b| (&a.hostname, &a.id).cmp(&(&b.hostname, &b.id)));
+    let mut reports: Vec<BusReport> = buses.buses.iter().map(|w| bus_report(now, w, buses, fleet, passengers)).collect();
+    reports.sort_by(|a, b| (&a.hostname, &a.id).cmp(&(&b.hostname, &b.id)));
 
     let mut per_arch: BTreeMap<String, ArchPassengers> = ["amd64", "arm64"]
         .into_iter()
@@ -305,7 +305,7 @@ pub fn build(
         }
     }
 
-    let mut flags = idle_flags(now, &buses, &buses.buses, passengers);
+    let mut flags = idle_flags(now, &reports, &buses.buses, passengers);
     flags.extend(queue.cache_chains.iter().filter(|c| c.is_long()).map(|c| Flag {
         kind: FlagKind::CacheKeyChain,
         bus: None,
@@ -335,7 +335,7 @@ pub fn build(
     FleetReport {
         schema: 1,
         observed_at_ms: now,
-        buses,
+        buses: reports,
         passes: PassReport {
             last_ms: fleet.pass_duration_ms,
             held: queue.held.clone(),

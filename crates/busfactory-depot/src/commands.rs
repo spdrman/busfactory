@@ -690,7 +690,7 @@ async fn act(
                 }
                 if let Some(head) = &reply.head {
                     say("head of the queue:");
-                    for line in bus_lines(head) {
+                    for line in placement_lines(head) {
                         say(&line);
                     }
                 }
@@ -983,7 +983,7 @@ pub fn cache_lines(status: &busfactory_depot_core::api::CacheStatus) -> Vec<Stri
     lines
 }
 
-fn bus_lines(placement: &Placement) -> Vec<String> {
+fn placement_lines(placement: &Placement) -> Vec<String> {
     placement
         .buses
         .iter()
@@ -1121,7 +1121,7 @@ pub fn describe_lines(passenger: &PassengerStatus) -> Vec<String> {
         if let Some(position) = placement.queue_position {
             say(&format!("queue    number {position}"));
         }
-        for line in bus_lines(placement) {
+        for line in placement_lines(placement) {
             say(&line);
         }
     }

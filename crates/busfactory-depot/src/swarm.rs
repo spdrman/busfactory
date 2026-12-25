@@ -772,7 +772,7 @@ impl SwarmBackend {
 
     fn describe(
         &self,
-        buses: Vec<models::Bus>,
+        buses: Vec<models::Node>,
         guards: &HashSet<String>,
         tasks: &[Task],
         local_bus: Option<&String>,
@@ -1123,7 +1123,7 @@ impl Backend for SwarmBackend {
             .map_err(unavailable("docker info"))?;
         let version = info.server_version.unwrap_or_default();
         let manager = info.swarm.is_some_and(|s| {
-            s.local_bus_state == Some(models::LocalNodeState::ACTIVE)
+            s.local_node_state == Some(models::LocalNodeState::ACTIVE)
                 && s.control_available == Some(true)
         });
         if !manager {

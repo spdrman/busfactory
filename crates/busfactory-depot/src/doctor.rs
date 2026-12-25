@@ -677,7 +677,7 @@ fn held_retries(passengers: &[PassengerStatus]) -> Option<Check> {
     })
 }
 
-fn bus(bus: BusInfo, mut why: Vec<String>) -> Bus {
+fn bus_row(bus: BusInfo, mut why: Vec<String>) -> Bus {
     match bus.availability {
         Availability::Ready => {}
         Availability::Draining => why.push("drained or paused".into()),
@@ -692,17 +692,17 @@ fn bus(bus: BusInfo, mut why: Vec<String>) -> Bus {
     }
 }
 
-fn from_coordinator(buses: Vec<BusInfo>) -> (Vec<Bus>, Vec<Platform>) {
+fn from_coordinator(reported: Vec<BusInfo>) -> (Vec<Bus>, Vec<Platform>) {
     let mut buses = Vec::new();
     let mut takers = Vec::new();
-    for bus in buses {
+    for bus in reported {
         let platform = bus.platform;
         let why = bus.ineligible_reasons.clone();
-        let n = bus(bus, why);
-        if n.not_taking_passengers.is_empty() {
+        let row = bus_row(bus, why);
+        if row.not_taking_passengers.is_empty() {
             takers.push(platform);
         }
-        buses.push(n);
+        buses.push(row);
     }
     (buses, takers)
 }
@@ -934,11 +934,11 @@ pub async fn examine(config: &DepotConfig) -> Report {
                 every_bus.push(bus.clone());
                 let platform = bus.platform;
                 seen_buses.push(bus.clone());
-                let n = bus(bus, why);
-                if n.not_taking_passengers.is_empty() {
+                let row = bus_row(bus, why);
+                if row.not_taking_passengers.is_empty() {
                     takers.push(platform);
                 }
-                buses.push(n);
+                buses.push(row);
             }
         }
         (_, Some(reply)) => {

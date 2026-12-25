@@ -3689,7 +3689,7 @@ impl Coordinator {
             })
             .collect();
         let mut heavy_used = self.heavy_in_use(&placed, buses);
-        let mut buses: Vec<Bus> = buses
+        let mut slots: Vec<Bus> = buses
             .iter()
             .filter(|w| {
                 w.eligible
@@ -3886,13 +3886,13 @@ impl Coordinator {
             holders.retain(|holder| avoid.as_deref() != Some(holder.as_str()));
             let holder = holders
                 .iter()
-                .find(|h| buses.iter().any(|n| n.id == **h))
+                .find(|h| slots.iter().any(|n| n.id == **h))
                 .or(holders.first())
                 .cloned();
             let preferred = tally
                 .preferred(&self.config().fleet.arch_share)
                 .filter(|_| !passenger.request.alternatives.is_empty());
-            let pick = |want: ResourceRequest, gap: u64| buses
+            let pick = |want: ResourceRequest, gap: u64| slots
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
@@ -3929,8 +3929,8 @@ impl Coordinator {
                 let young = now.saturating_sub(passenger.created_at_ms)
                     < self.config().cache.affinity_wait_seconds * 1000;
                 young
-                    && chosen.is_some_and(|i| buses[i].id != **holder)
-                    && buses.iter().any(|n| n.id == **holder)
+                    && chosen.is_some_and(|i| slots[i].id != **holder)
+                    && slots.iter().any(|n| n.id == **holder)
             });
             let chosen = chosen.filter(|_| holder_waited_for.is_none());
             let Some(i) = chosen else {
@@ -3938,7 +3938,7 @@ impl Coordinator {
                     key_holder.entry(key).or_insert(passenger.id);
                 }
                 if waiting == 0 {
-                    let shadows: Vec<Option<(u64, ResourceRequest)>> = buses
+                    let shadows: Vec<Option<(u64, ResourceRequest)>> = slots
                         .iter()
                         .map(|n| {
                             if !arches.contains(&n.platform.arch)
@@ -3968,13 +3968,13 @@ impl Coordinator {
                         .filter_map(|(i, s)| s.map(|s| (i, s)))
                         .min_by_key(|(_, (end, _))| *end);
                     if let Some((i, barrier)) = soonest {
-                        buses[i].barrier = Some(barrier);
+                        slots[i].barrier = Some(barrier);
                     }
                 }
                 waiting += 1;
                 let mut reason =
                     format!("number {waiting} in the queue, waiting for room on a bus");
-                for n in buses.iter().filter(|n| arches.contains(&n.platform.arch)) {
+                for n in slots.iter().filter(|n| arches.contains(&n.platform.arch)) {
                     if let Some(wait) = disk_wait(n) {
                         reason.push_str(&format!("; {wait}"));
                     }
@@ -4042,7 +4042,7 @@ impl Coordinator {
                 passenger.request.reserve_memory_bytes = None;
                 made_whole.push(passenger.id);
             }
-            let bus = &mut buses[i];
+            let bus = &mut slots[i];
             bus.free = minus(bus.free, want);
             bus.disk_free = bus.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             bus.gpus_free = bus.gpus_free.saturating_sub(gpus);

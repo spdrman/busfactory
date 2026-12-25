@@ -45,22 +45,22 @@ pub fn names_of<'a>(bus: &'a BusInfo, buses: &[BusInfo]) -> Vec<&'a str> {
     let label = bus
         .host
         .as_deref()
-        .filter(|label| buses.iter().filter(|w| w.host.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(label))).count() == 1);
+        .filter(|label| buses.iter().filter(|b| b.host.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(label))).count() == 1);
     std::iter::once(bus.hostname.as_str()).chain(label).collect()
 }
 
-pub fn target(bus: &str, buses: &[BusInfo], services: &[String]) -> (String, Option<Arch>) {
-    let labelled: Vec<&BusInfo> = buses.iter().filter(|w| w.host.as_deref().is_some_and(|label| label.eq_ignore_ascii_case(bus))).collect();
-    let bus = buses.iter().find(|w| w.hostname.eq_ignore_ascii_case(bus)).or(match labelled[..] {
+pub fn target(name: &str, buses: &[BusInfo], services: &[String]) -> (String, Option<Arch>) {
+    let labelled: Vec<&BusInfo> = buses.iter().filter(|b| b.host.as_deref().is_some_and(|label| label.eq_ignore_ascii_case(name))).collect();
+    let bus = buses.iter().find(|b| b.hostname.eq_ignore_ascii_case(name)).or(match labelled[..] {
         [one] => Some(one),
         _ => None,
     });
-    let names: Vec<&str> = std::iter::once(bus).chain(bus.map(|w| names_of(w, buses)).unwrap_or_default()).collect();
+    let names: Vec<&str> = std::iter::once(name).chain(bus.map(|b| names_of(b, buses)).unwrap_or_default()).collect();
     let guard = names
         .iter()
         .find_map(|name| services.iter().find_map(|s| s.strip_prefix("depot-guard-").filter(|listed| listed.eq_ignore_ascii_case(name))))
-        .unwrap_or(bus);
-    (guard.to_owned(), bus.map(|w| w.platform.arch))
+        .unwrap_or(name);
+    (guard.to_owned(), bus.map(|b| b.platform.arch))
 }
 
 pub fn image_for(arch: Option<Arch>, images: &BTreeMap<String, String>, single: Option<&str>) -> Option<String> {
