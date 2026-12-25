@@ -1,0 +1,713 @@
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use busfactory_core::live::{
+    Ask, Asked, Caps, Change, CliEnd, CliEvent, CliState, JourneyEvent, Journeys, Link, LiveCap,
+    PermissionMode, Refusal, Slots, StopRun,
+};
+use busfactory_core::route::sched::JourneyState;
+use busfactory_core::route::{HostError, StopOutcome};
+use busfactory_core::ShiftStatus;
+use busfactory_testkit::live_cli::{FakeCliHost, Play};
+use serde_json::{json, Value};
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct TestLink {
+    asks: Mutex<BTreeMap<Uuid, mpsc::Sender<Asked>>>,
+    bound: Mutex<Vec<Uuid>>,
+}
+
+impl Link for TestLink {
+    fn open(
+        &self,
+        cli: Uuid,
+        _: &[LiveCap],
+        asked: mpsc::Sender<Asked>,
+    ) -> std::io::Result<PathBuf> {
+        self.asks.lock().unwrap().insert(cli, asked);
+        Ok(PathBuf::from("/state/mcp.json"))
+    }
+
+    fn bind(&self, cli: Uuid, _: u32) {
+        self.bound.lock().unwrap().push(cli);
+    }
+
+    fn close(&self, cli: Uuid) {
+        self.asks.lock().unwrap().remove(&cli);
+    }
+}
+
+fn caps(journeys: usize, shifts: usize, clis_per_account: usize) -> Caps {
+    Caps {
+        journeys,
+        shifts,
+        clis_per_account,
+    }
+}
+
+struct Rig {
+    journeys: Arc<Journeys>,
+    host: Arc<FakeCliHost>,
+    link: Arc<TestLink>,
+}
+
+fn rig_in(state: &Path, scripts: Vec<Vec<Play>>, caps: Caps) -> Rig {
+    let host = Arc::new(FakeCliHost::new(scripts));
+    let link = Arc::new(TestLink::default());
+    let mut journeys = Journeys::new(host.clone(), link.clone(), Slots::new(state).unwrap(), caps);
+    journeys.grace = Duration::ZERO;
+    journeys.poll = Duration::from_millis(10);
+    journeys.gate_wait = Duration::from_millis(250);
+    Rig {
+        journeys: Arc::new(journeys),
+        host,
+        link,
+    }
+}
+
+fn rig(scripts: Vec<Vec<Play>>, caps: Caps) -> (Rig, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    (rig_in(dir.path(), scripts, caps), dir)
+}
+
+fn hook(name: &str) -> Play {
+    Play::Hook(json!({ "hook_event_name": name }))
+}
+
+fn open_script() -> Vec<Play> {
+    vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        Play::AwaitPerson,
+        hook("Stop"),
+    ]
+}
+
+fn scripts(n: usize) -> Vec<Vec<Play>> {
+    (0..n).map(|_| open_script()).collect()
+}
+
+fn run(stop: &str, cwd: &str) -> StopRun {
+    StopRun {
+        stop: stop.to_owned(),
+        attempt: 1,
+        prompt: "the task".to_owned(),
+        exe: PathBuf::from("/opt/claude"),
+        cwd: PathBuf::from(cwd),
+        env: Vec::new(),
+        model: None,
+        permission_mode: PermissionMode::default(),
+        caps: vec![LiveCap::DepotRead],
+        account: "main".to_owned(),
+        writes: false,
+    }
+}
+
+type Ran = JoinHandle<Result<StopOutcome, HostError>>;
+
+fn spawn(r: &Rig, journey: u128, run: StopRun) -> Ran {
+    let journeys = r.journeys.clone();
+    tokio::spawn(async move {
+        journeys
+            .run_stop(Uuid::from_u128(journey), run, &CancellationToken::new())
+            .await
+    })
+}
+
+fn begin(r: &Rig, journey: u128) {
+    r.journeys
+        .begin(Uuid::from_u128(journey), "fix", Path::new("/repo"))
+        .unwrap();
+}
+
+async fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    for _ in 0..400 {
+        if ready() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("never happened: {what}");
+}
+
+async fn started(r: &Rig, n: usize) {
+    until("the CLIs started", || r.host.started().len() >= n).await;
+}
+
+async fn ask(r: &Rig, cli: Uuid, ask: Ask) -> Result<Value, String> {
+    let tx = r.link.asks.lock().unwrap()[&cli].clone();
+    let (reply, answer) = oneshot::channel();
+    tx.send(Asked { cli, ask, reply }).await.unwrap();
+    answer.await.unwrap()
+}
+
+fn cli_id(r: &Rig, n: usize) -> Uuid {
+    r.host.started()[n].launch.cli
+}
+
+async fn complete(r: &Rig, cli: Uuid, summary: &str) {
+    let done = Ask::Result {
+        completed: true,
+        summary: summary.to_owned(),
+    };
+    ask(r, cli, done).await.unwrap();
+    let fake = r
+        .host
+        .started()
+        .into_iter()
+        .find(|c| c.launch.cli == cli)
+        .unwrap();
+    use busfactory_core::live::LiveCli;
+    fake.person_typed(b"x").await.unwrap();
+}
+
+async fn waited(ran: Ran) -> Result<StopOutcome, HostError> {
+    tokio::time::timeout(Duration::from_secs(3), ran)
+        .await
+        .expect("the stop ended")
+        .unwrap()
+}
+
+fn clis(r: &Rig, journey: u128) -> BTreeMap<Uuid, CliState> {
+    r.journeys.snapshot()[&Uuid::from_u128(journey)]
+        .clis
+        .iter()
+        .map(|(id, row)| (*id, row.state.clone()))
+        .collect()
+}
+
+fn ended(state: &CliState) -> bool {
+    matches!(state, CliState::Ended { .. })
+}
+
+async fn prompts_seen(events: &mut broadcast::Receiver<JourneyEvent>, n: usize) {
+    let mut seen = 0;
+    while seen < n {
+        let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+            .await
+            .expect("a prompt was seen")
+            .unwrap();
+        if matches!(
+            event.change,
+            Change::Cli {
+                event: CliEvent::PromptSeen { .. },
+                ..
+            }
+        ) {
+            seen += 1;
+        }
+    }
+}
+
+#[tokio::test]
+async fn three_journeys_with_two_clis_each_go_on_at_once_and_stopping_one_leaves_the_others() {
+    let (r, _dir) = rig(scripts(6), caps(4, 8, 8));
+    let mut events = r.journeys.subscribe();
+    let mut ran: Vec<(u128, Ran)> = Vec::new();
+    for j in 1..=3u128 {
+        begin(&r, j);
+        for s in 0..2 {
+            ran.push((
+                j,
+                spawn(&r, j, run(&format!("s{s}"), &format!("/repo/{j}{s}"))),
+            ));
+        }
+    }
+    started(&r, 6).await;
+    for j in 1..=3 {
+        let states = clis(&r, j);
+        assert_eq!(states.len(), 2);
+        assert!(states.values().all(|s| !ended(s)), "{states:?}");
+    }
+    assert_eq!(r.link.bound.lock().unwrap().len(), 6);
+
+    r.journeys.stop(Uuid::from_u128(1)).await;
+    assert!(clis(&r, 1).values().all(ended));
+    for j in [2, 3] {
+        assert!(
+            clis(&r, j).values().all(|s| !ended(s)),
+            "journey {j} was left alone"
+        );
+    }
+    let mut rest = Vec::new();
+    for (j, task) in ran {
+        if j == 1 {
+            assert_eq!(waited(task).await, Err(HostError::Cancelled));
+        } else {
+            rest.push(task);
+        }
+    }
+    for j in [2, 3] {
+        for cli in clis(&r, j).into_keys() {
+            complete(&r, cli, "fine").await;
+        }
+    }
+    for task in rest {
+        assert_eq!(waited(task).await.unwrap().status, ShiftStatus::Completed);
+    }
+
+    let mut kinds = (0, 0);
+    while let Ok(event) = events.try_recv() {
+        match event.change {
+            Change::Started { .. } => kinds.0 += 1,
+            Change::CliStarted { .. } => kinds.1 += 1,
+            _ => {}
+        }
+    }
+    assert_eq!(kinds, (3, 6));
+}
+
+#[tokio::test]
+async fn the_fifth_journey_is_refused_with_the_limits_name_until_one_ends() {
+    let (r, _dir) = rig(Vec::new(), caps(4, 8, 8));
+    for j in 1..=4 {
+        begin(&r, j);
+    }
+    let refused = r
+        .journeys
+        .begin(Uuid::from_u128(5), "fix", Path::new("/repo"))
+        .unwrap_err();
+    assert_eq!(refused, Refusal::Journeys { live: 4, max: 4 });
+    assert!(refused.to_string().contains("limits.max_live_journeys"));
+    assert!(!r.journeys.snapshot().contains_key(&Uuid::from_u128(5)));
+    r.journeys
+        .finish(Uuid::from_u128(2), JourneyState::Completed);
+    begin(&r, 5);
+}
+
+#[tokio::test]
+async fn a_cli_past_a_limit_waits_with_the_reason_and_starts_when_one_ends() {
+    let (r, _dir) = rig(scripts(3), caps(4, 2, 4));
+    begin(&r, 1);
+    let tasks: Vec<Ran> = (0..3)
+        .map(|s| spawn(&r, 1, run(&format!("s{s}"), &format!("/repo/{s}"))))
+        .collect();
+    started(&r, 2).await;
+    until("one waits", || r.journeys.waiting().len() == 1).await;
+    let (journey, stop, why) = r.journeys.waiting().remove(0);
+    assert_eq!((journey, stop.as_str()), (Uuid::from_u128(1), "s2"));
+    assert_eq!(why, Refusal::Shifts { live: 2, max: 2 });
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(r.host.started().len(), 2);
+
+    complete(&r, cli_id(&r, 0), "one").await;
+    started(&r, 3).await;
+    assert!(r.journeys.waiting().is_empty());
+    complete(&r, cli_id(&r, 1), "two").await;
+    complete(&r, cli_id(&r, 2), "three").await;
+    for task in tasks {
+        waited(task).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_account_limit_holds_one_stop_back_and_lets_another_account_pass() {
+    let (r, _dir) = rig(scripts(4), caps(4, 8, 1));
+    begin(&r, 1);
+    let first = spawn(&r, 1, run("a1", "/repo/1"));
+    started(&r, 1).await;
+    let second = spawn(&r, 1, run("a2", "/repo/2"));
+    until("the second waits", || r.journeys.waiting().len() == 1).await;
+    assert!(matches!(
+        r.journeys.waiting()[0].2,
+        Refusal::Account { max: 1, .. }
+    ));
+    let mut other = run("b1", "/repo/3");
+    other.account = "other".to_owned();
+    let third = spawn(&r, 1, other);
+    started(&r, 2).await;
+    assert_eq!(r.journeys.waiting().len(), 1);
+    complete(&r, cli_id(&r, 0), "a1").await;
+    started(&r, 3).await;
+    complete(&r, cli_id(&r, 1), "b1").await;
+    complete(&r, cli_id(&r, 2), "a2").await;
+    for task in [first, second, third] {
+        waited(task).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn waiting_stops_start_in_the_order_they_became_ready() {
+    let (r, _dir) = rig(scripts(4), caps(4, 1, 4));
+    begin(&r, 1);
+    let first = spawn(&r, 1, run("s0", "/repo/0"));
+    started(&r, 1).await;
+    let mut tasks = vec![first];
+    for s in 1..=3 {
+        tasks.push(spawn(&r, 1, run(&format!("s{s}"), &format!("/repo/{s}"))));
+        until("it waits", || r.journeys.waiting().len() == s).await;
+    }
+    for (n, expect) in ["s1", "s2", "s3"].into_iter().enumerate() {
+        complete(&r, cli_id(&r, n), "ok").await;
+        started(&r, n + 2).await;
+        let row = &r.journeys.snapshot()[&Uuid::from_u128(1)].clis[&cli_id(&r, n + 1)];
+        assert_eq!(row.stop, expect);
+    }
+    complete(&r, cli_id(&r, 3), "ok").await;
+    for task in tasks {
+        waited(task).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn two_processes_together_do_not_pass_a_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = rig_in(dir.path(), scripts(1), caps(1, 1, 4));
+    let b = rig_in(dir.path(), scripts(1), caps(1, 1, 4));
+    begin(&a, 1);
+    let refused = b
+        .journeys
+        .begin(Uuid::from_u128(2), "fix", Path::new("/repo"))
+        .unwrap_err();
+    assert!(
+        matches!(refused, Refusal::Journeys { max: 1, .. }),
+        "{refused:?}"
+    );
+    assert!(refused.to_string().contains("limits.max_live_journeys"));
+
+    let roomy = |state: &Path, n| rig_in(state, scripts(n), caps(4, 1, 4));
+    let (a, b) = (roomy(dir.path(), 1), roomy(dir.path(), 1));
+    begin(&a, 1);
+    begin(&b, 2);
+    let first = spawn(&a, 1, run("s0", "/repo/0"));
+    started(&a, 1).await;
+    let second = spawn(&b, 2, run("s0", "/repo/1"));
+    until("the other process waits", || {
+        b.journeys.waiting().len() == 1
+    })
+    .await;
+    assert!(matches!(
+        b.journeys.waiting()[0].2,
+        Refusal::Shifts { max: 1, .. }
+    ));
+    assert!(b.host.started().is_empty());
+    complete(&a, cli_id(&a, 0), "ok").await;
+    started(&b, 1).await;
+    complete(&b, cli_id(&b, 0), "ok").await;
+    waited(first).await.unwrap();
+    waited(second).await.unwrap();
+}
+
+#[test]
+fn slots_are_numbered_by_key_and_come_back_when_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let slots = Slots::new(dir.path()).unwrap();
+    let one = slots.take("cli", "", 2).unwrap().unwrap();
+    let two = slots.take("cli", "", 2).unwrap().unwrap();
+    assert!(slots.take("cli", "", 2).unwrap().is_none());
+    assert!(slots.take("account", "main", 1).unwrap().is_some());
+    drop(one);
+    assert!(slots.take("cli", "", 2).unwrap().is_some());
+    drop(two);
+}
+
+#[test]
+fn slot_holder() {
+    let Ok(state) = std::env::var("SLOT_HOLDER_STATE") else {
+        return;
+    };
+    let _slot = Slots::new(Path::new(&state))
+        .unwrap()
+        .take("cli", "", 1)
+        .unwrap()
+        .unwrap();
+    println!("held");
+    std::thread::sleep(Duration::from_secs(120));
+}
+
+#[test]
+fn a_killed_process_gives_its_slots_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let slots = Slots::new(dir.path()).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "slot_holder",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .env("SLOT_HOLDER_STATE", dir.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    assert!(
+        lines.any(|l| l.unwrap().ends_with("held")),
+        "the holder never held a slot"
+    );
+    assert!(slots.take("cli", "", 1).unwrap().is_none());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(slots.take("cli", "", 1).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn two_writing_stops_never_share_a_checkout_and_a_reader_does_not_wait() {
+    let (r, _dir) = rig(scripts(3), caps(4, 8, 8));
+    begin(&r, 1);
+    begin(&r, 2);
+    let mut writes = run("w", "/repo/same");
+    writes.writes = true;
+    let first = spawn(&r, 1, writes.clone());
+    started(&r, 1).await;
+    let second = spawn(&r, 2, writes);
+    until("the second writer waits", || {
+        r.journeys.waiting().len() == 1
+    })
+    .await;
+    assert!(matches!(
+        r.journeys.waiting()[0].2,
+        Refusal::Checkout { .. }
+    ));
+    let reader = spawn(&r, 2, run("r", "/repo/same"));
+    started(&r, 2).await;
+    assert_eq!(r.journeys.waiting().len(), 1);
+    complete(&r, cli_id(&r, 0), "ok").await;
+    started(&r, 3).await;
+    complete(&r, cli_id(&r, 1), "ok").await;
+    complete(&r, cli_id(&r, 2), "ok").await;
+    for task in [first, second, reader] {
+        waited(task).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_turn_without_stop_result_gets_one_reminder_then_waits_for_a_person_and_never_counts_as_done(
+) {
+    let script = vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        hook("Stop"),
+        Play::AwaitPrompt,
+        hook("Stop"),
+    ];
+    let (r, _dir) = rig(vec![script], caps(4, 8, 8));
+    begin(&r, 1);
+    let mut events = r.journeys.subscribe();
+    let mut task = spawn(&r, 1, run("s0", "/repo/0"));
+    prompts_seen(&mut events, 2).await;
+    let cli = cli_id(&r, 0);
+    until("a person is asked for", || {
+        r.journeys.snapshot()[&Uuid::from_u128(1)].clis[&cli]
+            .asks
+            .is_some()
+    })
+    .await;
+    let asks = r.journeys.snapshot()[&Uuid::from_u128(1)].clis[&cli]
+        .asks
+        .clone()
+        .unwrap();
+    assert!(asks.contains("person"), "{asks}");
+    assert!(tokio::time::timeout(Duration::from_millis(150), &mut task)
+        .await
+        .is_err());
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(
+                event.change,
+                Change::Cli {
+                    event: CliEvent::PromptSeen { .. },
+                    ..
+                }
+            ),
+            "a third prompt was typed"
+        );
+    }
+    ask(
+        &r,
+        cli,
+        Ask::Result {
+            completed: true,
+            summary: "found it".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    let out = waited(task).await.unwrap();
+    assert_eq!(
+        (out.status, out.summary.as_str()),
+        (ShiftStatus::Completed, "found it")
+    );
+}
+
+#[tokio::test]
+async fn rate_limit_and_server_error_follow_on_fail_and_authentication_failed_does_not_retry() {
+    let failing = |error: &str| {
+        vec![
+            hook("SessionStart"),
+            Play::AwaitPrompt,
+            Play::Hook(json!({ "hook_event_name": "StopFailure", "error": error })),
+        ]
+    };
+    let errors = ["rate_limit", "server_error", "authentication_failed"];
+    let (r, _dir) = rig(errors.iter().map(|e| failing(e)).collect(), caps(4, 8, 8));
+    begin(&r, 1);
+    for (n, error) in errors.into_iter().enumerate() {
+        let out = waited(spawn(&r, 1, run(&format!("s{n}"), &format!("/repo/{n}")))).await;
+        match (error, out) {
+            ("authentication_failed", Err(HostError::Stop(why))) => assert!(why.contains(error)),
+            ("rate_limit" | "server_error", Err(HostError::Failed(why))) => {
+                assert!(why.contains(error), "{why}");
+            }
+            (_, other) => panic!("{error}: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cli_that_ends_before_its_result_has_crashed_whatever_its_exit_code() {
+    let script = vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        Play::Exit(CliEnd::Exited { code: 0 }),
+    ];
+    let (r, _dir) = rig(vec![script], caps(4, 8, 8));
+    begin(&r, 1);
+    match waited(spawn(&r, 1, run("s0", "/repo/0"))).await {
+        Err(HostError::Failed(why)) => assert!(why.contains("crashed"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_first_stop_result_counts_and_a_failed_one_fails_the_stop() {
+    let (r, _dir) = rig(scripts(2), caps(4, 8, 8));
+    begin(&r, 1);
+    let ok = spawn(&r, 1, run("s0", "/repo/0"));
+    let failed = spawn(&r, 1, run("s1", "/repo/1"));
+    started(&r, 2).await;
+    let first = |completed, summary: &str| Ask::Result {
+        completed,
+        summary: summary.to_owned(),
+    };
+    let (a, b) = (cli_id(&r, 0), cli_id(&r, 1));
+    ask(&r, a, first(true, "done")).await.unwrap();
+    assert!(ask(&r, a, first(false, "late")).await.is_err());
+    ask(&r, b, first(false, "tests red")).await.unwrap();
+    use busfactory_core::live::LiveCli;
+    for fake in r.host.started() {
+        fake.person_typed(b"x").await.unwrap();
+    }
+    let ok = waited(ok).await.unwrap();
+    assert_eq!(
+        (ok.status, ok.summary.as_str()),
+        (ShiftStatus::Completed, "done")
+    );
+    let bad = waited(failed).await.unwrap();
+    assert_eq!(
+        (bad.status, bad.summary.as_str()),
+        (ShiftStatus::Failed, "tests red")
+    );
+}
+
+#[tokio::test]
+async fn next_stop_gives_the_task_again_and_then_says_there_is_nothing_more_and_a_note_reaches_the_tab(
+) {
+    let (r, _dir) = rig(scripts(1), caps(4, 8, 8));
+    begin(&r, 1);
+    let task = spawn(&r, 1, run("s0", "/repo/0"));
+    started(&r, 1).await;
+    let cli = cli_id(&r, 0);
+    let again = ask(&r, cli, Ask::NextStop {}).await.unwrap();
+    assert_eq!(again["prompt"], "the task");
+    let status = ask(&r, cli, Ask::Status {}).await.unwrap();
+    assert_eq!(status["own"]["stop"], "s0");
+    ask(
+        &r,
+        cli,
+        Ask::Note {
+            text: "reading".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        r.journeys.snapshot()[&Uuid::from_u128(1)].clis[&cli]
+            .note
+            .as_deref(),
+        Some("reading")
+    );
+    let done = Ask::Result {
+        completed: true,
+        summary: "ok".to_owned(),
+    };
+    ask(&r, cli, done).await.unwrap();
+    let after = ask(&r, cli, Ask::NextStop {}).await.unwrap();
+    assert!(after["prompt"].is_null());
+    assert!(after["message"].as_str().unwrap().contains("nothing more"));
+    use busfactory_core::live::LiveCli;
+    r.host.started()[0].person_typed(b"x").await.unwrap();
+    waited(task).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_gate_question_waits_for_the_person_and_a_slow_answer_is_typed_as_the_next_prompt() {
+    let script = vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        Play::AwaitPerson,
+        hook("Stop"),
+        Play::AwaitPrompt,
+        hook("Stop"),
+        Play::AwaitPrompt,
+        hook("Stop"),
+    ];
+    let (r, _dir) = rig(vec![script], caps(4, 8, 8));
+    begin(&r, 1);
+    let mut events = r.journeys.subscribe();
+    let task = spawn(&r, 1, run("s0", "/repo/0"));
+    started(&r, 1).await;
+    let cli = cli_id(&r, 0);
+    prompts_seen(&mut events, 1).await;
+    let tx = r.link.asks.lock().unwrap()[&cli].clone();
+    let quick = tokio::spawn(async move {
+        let (reply, answer) = oneshot::channel();
+        let question = "ship it?".to_owned();
+        tx.send(Asked {
+            cli,
+            ask: Ask::Gate { question },
+            reply,
+        })
+        .await
+        .unwrap();
+        answer.await.unwrap()
+    });
+    until("the question shows", || {
+        r.journeys.snapshot()[&Uuid::from_u128(1)].clis[&cli]
+            .asks
+            .as_deref()
+            == Some("ship it?")
+    })
+    .await;
+    assert!(r.journeys.answer(cli, "yes"));
+    assert_eq!(quick.await.unwrap().unwrap()["answer"], "yes");
+    assert!(r.journeys.snapshot()[&Uuid::from_u128(1)].clis[&cli]
+        .asks
+        .is_none());
+
+    let slow = ask(
+        &r,
+        cli,
+        Ask::Gate {
+            question: "and now?".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(slow["pending"], true);
+    assert!(r.journeys.answer(cli, "later"));
+    use busfactory_core::live::LiveCli;
+    r.host.started()[0].person_typed(b"x").await.unwrap();
+    prompts_seen(&mut events, 2).await;
+    r.journeys.stop(Uuid::from_u128(1)).await;
+    assert_eq!(waited(task).await, Err(HostError::Cancelled));
+}
