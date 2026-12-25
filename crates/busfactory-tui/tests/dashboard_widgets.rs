@@ -1260,7 +1260,7 @@ fn x_dismisses_a_finished_card_and_stops_a_running_one() {
     assert!(r.text().contains("✓ done"));
     // Card 0 is finished: `x` takes its card away and the running one stays.
     let msgs = names(&r.press('x'));
-    assert!(msgs[0].starts_with("Command(Cancel { run: "), "{msgs:?}");
+    assert!(msgs[0].starts_with("Command(Cancel { shift: "), "{msgs:?}");
     assert_eq!(r.ui.drawn.cards, 1);
     assert!(!r.text().contains("✓ done"));
     assert_eq!(r.int(busfactory_core::state::SELECTED_CARD), Some(0));

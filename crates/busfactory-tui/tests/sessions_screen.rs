@@ -22,7 +22,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn lister() -> Result<Vec<u8>, String> {
-    std::fs::read(fixture("drivers.json")).map_err(|e| e.to_string())
+    std::fs::read(fixture("agents.json")).map_err(|e| e.to_string())
 }
 
 fn rig() -> Rig {

@@ -648,7 +648,7 @@ fn menu(t: &mut Tracker) -> Value {
                 "cancel" => live,
                 "resume" => st == Some(ShiftStatus::Partial),
                 "copy_result" => matches!(st, Some(ShiftStatus::Completed | ShiftStatus::Partial)),
-                "junction" => st.is_some(),
+                "fork" => st.is_some(),
                 _ => true,
             };
             map([

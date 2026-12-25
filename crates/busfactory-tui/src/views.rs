@@ -890,8 +890,8 @@ mod tests {
             fuzzy("a c", "accounts screen").is_some(),
             "spaces in the needle are ignored"
         );
-        let word_start = fuzzy("s", "drivers screen").unwrap();
-        let mid = fuzzy("g", "drivers screen").unwrap();
+        let word_start = fuzzy("d", "drivers screen").unwrap();
+        let mid = fuzzy("v", "drivers screen").unwrap();
         assert!(word_start != mid);
     }
 }

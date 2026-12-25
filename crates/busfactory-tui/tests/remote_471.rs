@@ -211,7 +211,7 @@ fn j471_every_slash_command_is_runnable_or_refused_with_a_tool() {
     // (name, a line that exercises it, the text its refusal must carry; "" means it runs)
     let table: &[(&str, &str, &str)] = &[
         ("fork", "/fork look at the cache", ""),
-        ("assign_driver", "/assign explore find the call sites", ""),
+        ("assign", "/assign explore find the call sites", ""),
         ("compact", "/compact", ""),
         ("clear", "/clear", "no MCP tool covers"),
         ("transfer", "/transfer", "transfer_create"),

@@ -94,7 +94,7 @@ fn retry_is_only_offered_on_failed_or_partial() {
         let sent = type_line(&mut r, "/retry @grep");
         assert_eq!(
             sent,
-            [format!("Command(Retry {{ run: {:?} }})", shift_id(2))],
+            [format!("Command(Retry {{ shift: {:?} }})", shift_id(2))],
             "{status}"
         );
         set_status(&mut r, 2, status);

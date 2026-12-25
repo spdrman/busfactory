@@ -99,14 +99,14 @@ fn disabled() {
     }
 }
 
-/// The menu of a partial run, with the pointer on Junction.
+/// The menu of a partial run, with the pointer on Fork.
 #[test]
 fn menu_open() {
     for (name, theme) in THEMES {
         let mut r = rig(theme);
         let (c, row) = r.centre(HitId::Card(1));
         r.right_down(c, row);
-        let (x, y) = r.find("Junction").unwrap();
+        let (x, y) = r.find("Fork").unwrap();
         r.hover(x + 1, y);
         shot("menu", name, &r);
     }

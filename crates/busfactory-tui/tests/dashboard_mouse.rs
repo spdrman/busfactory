@@ -51,7 +51,7 @@ fn rig() -> Rig {
 const ITEMS: [&str; 8] = [
     "Open transcript",
     "Cancel",
-    "Junction",
+    "Fork",
     "Resume",
     "Copy id",
     "Copy result",
@@ -163,7 +163,7 @@ fn right_click_on_a_card_selects_it_and_opens_the_menu_with_all_eight_items() {
         &msgs[..2],
         ["Ui(Focus(Cards))", "Ui(Select(Cards, Index(1)))"]
     );
-    assert!(msgs[2].starts_with("Ui(OpenMenu { run: "), "{msgs:?}");
+    assert!(msgs[2].starts_with("Ui(OpenMenu { shift: "), "{msgs:?}");
     assert_eq!(r.int(SELECTED_CARD), Some(1));
     for label in ITEMS {
         assert!(r.text().contains(label), "{label}: {}", r.text());
@@ -179,7 +179,7 @@ fn items_that_do_not_apply_are_shown_disabled_not_hidden() {
     for label in ITEMS {
         assert!(r.text().contains(label), "{label} is still there");
     }
-    for on in ["Open transcript", "Cancel", "Junction", "Copy id"] {
+    for on in ["Open transcript", "Cancel", "Fork", "Copy id"] {
         assert_eq!(r.cell_of(on).fg, TH.fg, "{on}");
     }
     for off in ["Resume", "Copy result"] {
@@ -221,7 +221,7 @@ fn a_click_outside_closes_the_menu_and_does_not_reach_what_is_behind() {
         &msgs[..2],
         ["Ui(Focus(Cards))", "Ui(Select(Cards, Index(2)))"]
     );
-    assert!(msgs[2].starts_with("Ui(OpenMenu { run: "), "{msgs:?}");
+    assert!(msgs[2].starts_with("Ui(OpenMenu { shift: "), "{msgs:?}");
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn choosing_an_item_sends_its_command_and_closes_the_menu() {
         names(&r.click(HitId::MenuItem(2)))
     };
     assert!(
-        msgs[0].starts_with("Command(Junction { prompt: "),
+        msgs[0].starts_with("Command(Fork { prompt: "),
         "{msgs:?}"
     );
 }
@@ -291,9 +291,9 @@ fn with_the_mouse_off_the_menu_is_reached_by_m_and_chosen_with_the_keys() {
     r.key(KeyCode::Tab);
     assert_eq!(r.int(SELECTED_CARD), Some(0));
     let msgs = names(&r.press('m'));
-    assert!(msgs[0].starts_with("Ui(OpenMenu { run: "), "{msgs:?}");
+    assert!(msgs[0].starts_with("Ui(OpenMenu { shift: "), "{msgs:?}");
     assert!(r.text().contains("Open transcript"));
-    // Down skips what does not apply: Cancel, Junction, then past Resume to Copy id.
+    // Down skips what does not apply: Cancel, Fork, then past Resume to Copy id.
     assert_eq!(names(&r.key(KeyCode::Down)), ["Ui(MenuSelect(1))"]);
     assert_eq!(names(&r.key(KeyCode::Down)), ["Ui(MenuSelect(2))"]);
     assert_eq!(names(&r.press('j')), ["Ui(MenuSelect(4))"]);
