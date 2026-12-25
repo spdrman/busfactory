@@ -1229,7 +1229,7 @@ pub fn status_bar(
     // the logbook needs the room.
     let alerting = !as_list(get(v, "alerts").unwrap_or(&Value::Null)).is_empty();
     let (mut x, gap) = match area.width {
-        _ if alerting => (1, 2),
+        _ if alerting => (1, 1),
         w if w >= LOGBOOK_COLS => (2, 3),
         w if w >= 98 => (2, 6),
         _ => (1, 2),
