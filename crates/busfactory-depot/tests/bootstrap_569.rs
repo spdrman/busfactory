@@ -62,9 +62,9 @@ async fn handshake(m: &Material, ca: &str, server_name: &str) -> bool {
     let connector = TlsConnector::from(Arc::new(client));
     let name = ServerName::try_from(server_name.to_owned()).unwrap();
     let serving = tokio::spawn(async move { acceptor.accept(b).await.is_ok() });
-    let connected = connector.connect(name, a).await.is_ok();
+    let connected = connector.connect(name, a).await;
     let served = serving.await.unwrap();
-    connected && served
+    connected.is_ok() && served
 }
 
 #[tokio::test]

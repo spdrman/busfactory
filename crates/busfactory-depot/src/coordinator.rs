@@ -3546,7 +3546,18 @@ impl Coordinator {
             Ok(()) => {
                 self.settled(name);
                 if let Some((job, attempt)) = attempt {
-                    if store::clear_leftover(&lock(&self.db), &attempt)? {
+                    let stamped: bool = self
+                        .readers
+                        .get()?
+                        .query_row(
+                            "SELECT instr(COALESCE(reason, ''), ?2) > 0 FROM attempts WHERE id = ?1",
+                            params![attempt, removal::STAMP],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(internal)?
+                        .unwrap_or(false);
+                    if stamped && store::clear_leftover(&lock(&self.db), &attempt)? {
                         self.touch(job);
                     }
                 }

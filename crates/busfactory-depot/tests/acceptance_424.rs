@@ -115,6 +115,7 @@ async fn a_job_that_fits_only_the_sum_of_two_workers_waits() {
     assert_eq!(rig.state(split), JobState::Queued);
     assert_eq!(rig.status(split).attempt.worker_id, None);
 
+    rig.report(&second, &second.exited(&rig, 0)).await;
     rig.finish(&second, 0).await;
     assert_eq!(rig.state(split), JobState::Running);
 }
