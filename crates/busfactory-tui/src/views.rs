@@ -879,7 +879,7 @@ mod tests {
         assert!(fuzzy("dvr", "drivers screen").is_some());
         assert!(fuzzy("vrd", "drivers screen").is_none());
         let tight = fuzzy("driver", "drivers screen").unwrap();
-        let loose = fuzzy("driver", "a great enterprise").unwrap();
+        let loose = fuzzy("driver", "dust rain in village every rainy").unwrap();
         assert!(tight > loose, "{tight} vs {loose}");
         assert_eq!(fuzzy("", "anything"), Some(0));
         assert!(

@@ -1062,7 +1062,7 @@ fn passengers(buf: &mut Buffer, body: &mut Lines, d: &Depot, th: &Theme) {
         _ => (0, 7, 0, 15),
     };
     let widths = [
-        (Column::Passenger, 8),
+        (Column::Passenger, 10),
         (Column::State, state_w),
         (Column::Duration, dur_w),
         (Column::Bus, bus_w),

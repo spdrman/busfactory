@@ -14,12 +14,12 @@ pub const MIN_ROWS: u16 = 24;
 pub const RAIL_COLS: u16 = 98;
 pub const COMPACT_ROWS: u16 = 30;
 /// The status bar shows the logbook segment from this width.
-pub const LOGBOOK_COLS: u16 = 100;
+pub const LOGBOOK_COLS: u16 = 108;
 /// The rail's width when drawn in full, and the least a dragged border may leave it.
 pub const RAIL_FULL: u16 = 22;
 const STRIP: u16 = 3;
-/// The centre column (the 40-column boxes) is never squeezed below this.
-const CENTRE_MIN: u16 = 40;
+/// The centre column (the 48-column boxes) is never squeezed below this.
+const CENTRE_MIN: u16 = 48;
 /// The log box: border plus the 3 rows of a compact terminal, and the main area keeps this many.
 const LOG_MIN: u16 = 5;
 const MAIN_MIN: u16 = 14;
@@ -267,7 +267,7 @@ mod tests {
         );
         assert_eq!(narrow.rail.width, 22);
         assert!(narrow.centre.height >= 14, "{:?}", narrow.centre);
-        // A terminal just wide enough leaves the centre its 40 columns.
+        // A terminal just wide enough leaves the centre its 48 columns.
         let tight = areas(
             Rect::new(0, 0, 98, 46),
             &Layout {
@@ -276,7 +276,7 @@ mod tests {
             },
             false,
         );
-        assert!(tight.centre.width >= 40 - 1, "{:?}", tight.centre);
+        assert!(tight.centre.width >= 48 - 1, "{:?}", tight.centre);
     }
 
     #[test]

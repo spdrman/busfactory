@@ -313,7 +313,7 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     }
     let journal = journal.expect("the run kept a journal");
 
-    command(&mut r, &format!("/route pin fleet-fanout {shift_id}"), &files);
+    command(&mut r, &format!("/route pin pool-fanout {shift_id}"), &files);
     assert_eq!(r.ui.flow.as_ref().and_then(|f| f.run.clone()), Some(journal), "{}", r.text());
 
     let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first stop");

@@ -51,7 +51,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
     };
     // Only a scheduler run keeps a journal to follow; a chain's runs are the cards of the usual
     // diagram, which stays.
-    let scheduled = |name: &str| found(name).is_some_and(|w| w.runner() == Ok("scheduler"));
+    let scheduled = |name: &str| found(name).is_some_and(|w| w.runner() == Ok("route_scheduler"));
     match m.inner() {
         Msg::Command(Command::RouteFile(RouteFile::Unpin)) => {
             // Only a pinned pane is unpinned; a transient diagram is closed with Esc.
@@ -73,7 +73,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
                     return toast(ui, &format!("no run {run} to draw a timeline of"));
                 };
                 let mut flow = route::distribution::flow(&plan, Some(&seen));
-                flow["run"] = seen["shift_id"].clone();
+                flow["journey"] = seen["journey_id"].clone();
                 let over = ui.flow.as_ref().is_some_and(|f| f.pinned);
                 ui.open_flow(&flow, None);
                 if let Some(f) = if over { ui.over.as_mut() } else { ui.flow.as_mut() } {
@@ -135,7 +135,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Route
                     ui.toast = Some((said, std::time::Instant::now()));
                     return;
                 };
-                flow["run"] = journal.into();
+                flow["journey"] = journal.into();
             }
             ui.open_flow(&flow, None);
         }
@@ -201,7 +201,7 @@ pub fn apply<G: Graph>(
             }
             // The same answer the CLI and MCP give (#499): the runner, or why neither can start it.
             match found.runner() {
-                Ok("scheduler") => line = format!("{line}, runs on the scheduler"),
+                Ok("route_scheduler") => line = format!("{line}, runs on the route scheduler"),
                 Ok(_) => {}
                 Err(why) => line = format!("{line}; not runnable: {why}"),
             }

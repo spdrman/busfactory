@@ -1275,7 +1275,7 @@ pub fn routes(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &Poi
             None => {
                 // #499: a chain is the usual case and says nothing; the scheduler's routes say so.
                 let runner = match get(row, "runner").and_then(|r| r.as_text()) {
-                    Some("scheduler") => "(scheduler) ",
+                    Some("route_scheduler") => "(route scheduler) ",
                     _ => "",
                 };
                 column(

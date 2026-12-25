@@ -132,7 +132,7 @@ impl FlowView {
         (!stops.is_empty()).then(|| Self {
             name: word(&flow["name"]).unwrap_or_default(),
             state: word(&flow["state"]),
-            run: word(&flow["run"]),
+            run: word(&flow["journey"]),
             pinned: flow["pin"] == true,
             links,
             groups,
@@ -235,7 +235,7 @@ impl Ui {
             {
                 self.awaited_journey = None;
                 let mut flow = distribution::flow(&plan, Some(&view));
-                flow["run"] = view["shift_id"].clone();
+                flow["journey"] = view["journey_id"].clone();
                 // A pinned pane follows the run it was waiting for, as it was left.
                 let kept = self.flow.take().filter(|f| f.pinned);
                 self.flow = FlowView::parse(&flow).map(|now| match kept {

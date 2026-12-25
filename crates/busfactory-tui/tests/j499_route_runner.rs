@@ -71,7 +71,7 @@ fn j499_a_scheduler_route_is_a_row_with_its_runner_and_no_error() {
     answer(&mut r, &files, "/route list");
     let w = row(&r, "planviewer");
     assert_eq!(get(&w, "error"), Some(&busfactory_graph::Value::Null), "{w:?}");
-    assert_eq!(get(&w, "runner").and_then(as_str), Some("scheduler"), "{w:?}");
+    assert_eq!(get(&w, "runner").and_then(as_str), Some("route_scheduler"), "{w:?}");
     assert_eq!(get(&row(&r, "review"), "runner").and_then(as_str), Some("chain"));
 }
 
@@ -93,7 +93,7 @@ fn j499_the_routes_screen_shows_the_runner_not_an_error() {
     answer(&mut r, &files, "/route list");
     let text = r.text();
     let line = text.lines().find(|l| l.contains("planviewer")).unwrap_or_else(|| panic!("{text}"));
-    assert!(line.contains("scheduler"), "{line}");
+    assert!(line.contains("route scheduler"), "{line}");
     assert!(!line.contains("not runnable") && !line.contains("nothing was started"), "{line}");
     let hosted = text.lines().find(|l| l.contains("hosted")).unwrap_or_else(|| panic!("{text}"));
     assert!(hosted.contains("not runnable"), "{hosted}");
@@ -105,7 +105,7 @@ fn j499_show_says_which_runner_and_no_error_for_a_scheduler_route() {
     let (mut r, files) = rig_in(root.path());
     answer(&mut r, &files, "/route show planviewer");
     let text = r.text();
-    assert!(text.contains("scheduler"), "{text}");
+    assert!(text.contains("route scheduler"), "{text}");
     assert!(!text.contains("not runnable"), "{text}");
 }
 
@@ -131,10 +131,10 @@ fn j499_the_session_command_list_and_show_carry_runner_and_no_error() {
     let all = out["routes"].as_array().unwrap();
     let w = all.iter().find(|w| w["name"] == "planviewer").unwrap();
     assert!(w["error"].is_null(), "{out}");
-    assert_eq!(w["runner"], "scheduler", "{out}");
+    assert_eq!(w["runner"], "route_scheduler", "{out}");
     let one = call(&mut r, "/route show planviewer").unwrap();
     assert!(one["route"]["error"].is_null(), "{one}");
-    assert_eq!(one["route"]["runner"], "scheduler", "{one}");
+    assert_eq!(one["route"]["runner"], "route_scheduler", "{one}");
     let h = all.iter().find(|w| w["name"] == "hosted").unwrap();
     assert!(h["error"].as_str().unwrap().contains("openrouter"), "{out}");
 }

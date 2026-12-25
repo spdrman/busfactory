@@ -224,7 +224,7 @@ pub(crate) fn centre(
     th: &Theme,
     (compact, first_card, tick): (bool, usize, i64),
 ) -> Centre {
-    const W: u16 = 40;
+    const W: u16 = 48;
     let narrow = |r: Rect| Rect {
         x: r.x + r.width.saturating_sub(W) / 2,
         width: r.width.min(W),

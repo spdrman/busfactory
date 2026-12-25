@@ -107,7 +107,7 @@ fn ctrl_r_swaps_the_diagram_for_the_routing_matrix_and_back() {
     let (id, plan) = run_of_the_fan_out(root.path());
     let mut r = rig(root.path());
     let mut flow = distribution::flow(&plan, None);
-    flow["run"] = json!(id);
+    flow["journey"] = json!(id);
     r.ui.open_flow(&flow, None);
     r.settle();
     assert!(!r.text().contains("placement matrix"), "{}", r.text());

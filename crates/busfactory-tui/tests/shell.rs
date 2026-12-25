@@ -84,8 +84,8 @@ fn the_rail_is_a_strip_under_98_columns_and_a_opens_it() {
 }
 
 #[test]
-fn the_logbook_segment_needs_100_columns() {
-    for (cols, shown) in [(99, false), (100, true), (120, true)] {
+fn the_logbook_segment_needs_108_columns() {
+    for (cols, shown) in [(107, false), (108, true), (120, true)] {
         let mut app = replay_app();
         app.step(Msg::Command(Command::LogbookUpdate {
             section: "goal".into(),
