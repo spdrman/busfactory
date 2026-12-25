@@ -18,6 +18,8 @@ mod read;
 pub mod resources;
 mod run;
 mod session;
+#[cfg(test)]
+mod table_tests;
 mod tools_cap;
 mod write;
 

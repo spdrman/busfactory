@@ -47,11 +47,11 @@ enum Kind {
 /// One command: its tool, its capability, what follows `busfactory`, its arguments (name, kind,
 /// required) and whether it changes anything.
 pub(crate) struct Cmd {
-    tool: &'static str,
+    pub(crate) tool: &'static str,
     pub(crate) cap: &'static str,
     argv: &'static [&'static str],
     args: &'static [(&'static str, Kind, bool)],
-    writes: bool,
+    pub(crate) writes: bool,
     /// Whether it deletes, prunes or overwrites, or runs with a force or apply flag.
     destructive: bool,
     about: &'static str,

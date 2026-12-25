@@ -62,13 +62,15 @@ fn claude_code_tool_names_become_the_busfactory_ones_in_both_lists() {
 }
 
 #[test]
-fn a_name_with_no_counterpart_warns_when_read_and_in_validate_and_is_not_an_error() {
+fn a_name_with_no_counterpart_is_an_error_that_names_it_when_read_and_in_validate() {
     let text =
         "---\nname: a\ndescription: d\ntools: [Read, TodoWrite, NotebookEdit, WebSearch]\n---\nB";
-    let (_, w) = def(text);
-    for name in ["todowrite", "notebookedit", "websearch"] {
-        assert!(w.iter().any(|m| m.contains(name)), "{name} in {w:?}");
-    }
+    let source = DefSource {
+        path: None,
+        scope: Scope::Project,
+    };
+    let err = busfactory_core::agent::def::parse(text, source).unwrap_err();
+    assert!(err.to_string().contains("todowrite"), "{err}");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("coordinator_390");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("cc.md");
@@ -79,9 +81,9 @@ fn a_name_with_no_counterpart_warns_when_read_and_in_validate_and_is_not_an_erro
         project_dir: &dir,
     };
     let r = validate_path(&file, &cx);
-    assert!(r.ok && r.errors.is_empty(), "{r:?}");
+    assert!(!r.ok, "{r:?}");
     assert_eq!(
-        r.warnings
+        r.errors
             .iter()
             .filter(|f| f.message.contains("todowrite"))
             .count(),
