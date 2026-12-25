@@ -175,7 +175,7 @@ Three short flows...
 
 ## depot
 
-`busfactory depot` queues builds and tests on a pool of your own machines (Docker Swarm), from your uncommitted worktree, and gives you the output, the exit code and the files back. It's a preview: I've only run it on a two node lab. Start at [docs/depot/INSTALL.md](docs/depot/INSTALL.md); [docs/depot/ACCEPTANCE.md](docs/depot/ACCEPTANCE.md) says what's been checked and what hasn't.
+`busfactory depot` queues builds and tests on a pool of your own machines (Docker Swarm), from your uncommitted worktree, and gives you the output, the exit code and the files back. It's a preview: I've only run it on a two node lab. Start at [docs/depot/INSTALL.md](docs/depot/INSTALL.md); [docs/depot/ACCEPTANCE.md](docs/depot/ACCEPTANCE.md) says what's been checked and what hasn't. The transit words used here (Bus, Passenger, Route, Journey and the rest) are explained in [docs/LEXICON.md](docs/LEXICON.md).
 
 ## Layout
 
