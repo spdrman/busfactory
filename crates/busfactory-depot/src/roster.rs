@@ -66,9 +66,16 @@ pub fn all(db: &Connection) -> Result<Vec<Member>, DepotError> {
             Ok(Member {
                 hostname: r.get(0)?,
                 standing: match r.get::<_, String>(1)?.as_str() {
+                    "in" => Standing::In,
                     "out" => Standing::Out,
                     "maintenance" => Standing::Maintenance,
-                    _ => Standing::In,
+                    other => {
+                        tracing::warn!(
+                            standing = other,
+                            "unknown bus standing in the roster, reading it as maintenance"
+                        );
+                        Standing::Maintenance
+                    }
                 },
                 why: r.get(2)?,
                 actor: r.get(3)?,
@@ -281,6 +288,18 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_standing_this_version_does_not_know_reads_as_maintenance() {
+        let (_dir, db) = journal();
+        db.execute(
+            "INSERT INTO roster (hostname, standing, why, actor, at_ms) VALUES ('MARS', 'paused', 'x', 'rom', 1)",
+            [],
+        )
+        .unwrap();
+        let members = all(&db).unwrap();
+        assert_eq!(members[0].standing, Standing::Maintenance);
     }
 
     #[test]

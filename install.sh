@@ -120,7 +120,7 @@ main() {
 
   tar -xzf "$tmp/$archive" -C "$tmp" "busfactory-$target/busfactory" || fail "unexpected archive layout"
   mkdir -p "$dir"
-  staged="$dir/.busfactory.new.$"
+  staged="$dir/.busfactory.new.$$"
   trap 'rm -rf "$tmp" "$staged"' EXIT INT TERM
   cp "$tmp/busfactory-$target/busfactory" "$staged"
   chmod 755 "$staged"

@@ -14,11 +14,12 @@ use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_depot_core::{
-    DepotError, OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest, PassengerState,
-    PassengerStatus, TicketId,
+    Availability, DepotError, OomEvidence, OutcomeKind, PassengerOutcome, PassengerRequest,
+    PassengerState, PassengerStatus, Platform, ResourceRequest, TicketId,
 };
 
 const CHILD: &str = "BUSFACTORY_RUN_STATE_CHILD_774";
+const SWARM_NODE_ID: &str = "x7k2m9p4q8r1s5t3u6v0w2y1z";
 const QUEUED_FOUR: &str = "number 4 in the queue, waiting for room on a bus";
 const QUEUED_ONE: &str = "number 1 in the queue, waiting for room on a bus";
 
@@ -108,7 +109,7 @@ impl DepotClient for Scripted {
         shown.state = state;
         shown.trip.state = state;
         shown.reason = reason.map(str::to_owned);
-        shown.trip.bus_id = (state == PassengerState::Running).then(|| "w1".to_owned());
+        shown.trip.bus_id = (state == PassengerState::Running).then(|| SWARM_NODE_ID.to_owned());
         Ok(WaitResponse {
             passenger: shown,
             terminal: false,
@@ -186,8 +187,20 @@ async fn run_state_child_774() {
         },
     );
     config.client.workspace_roots = vec![dir.path().to_path_buf()];
+    let inner = FakeClient::new(config.clone());
+    inner.set_buses(vec![serde_json::from_value(serde_json::json!({
+        "id": SWARM_NODE_ID,
+        "hostname": "w1",
+        "platform": Platform::default(),
+        "eligible": true,
+        "availability": Availability::Ready,
+        "total": ResourceRequest { nano_cpus: 8_000_000_000, memory_bytes: 16 << 30 },
+        "reserved": null,
+        "observed_at_ms": 0,
+    }))
+    .unwrap()]);
     let scripted = Scripted {
-        inner: FakeClient::new(config.clone()),
+        inner,
         calls: AtomicU32::new(0),
     };
     let args = PassengerArgs {
@@ -236,6 +249,10 @@ fn run_prints_a_line_when_the_passenger_starts_running_and_names_the_bus_774() {
         .filter(|line| line.contains("running on w1"))
         .collect();
     assert_eq!(running.len(), 1, "{lines:#?}");
+    assert!(
+        lines.iter().all(|line| !line.contains(SWARM_NODE_ID)),
+        "{lines:#?}"
+    );
 }
 
 #[test]

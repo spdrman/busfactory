@@ -18,7 +18,8 @@ use busfactory_depot_core::ResourceRequest;
 use rig::{rig_with, Rig};
 use serde_json::Value;
 
-const IMAGE: &str = "registry.local/smartctl@sha256:aa";
+const IMAGE: &str =
+    "registry.local/smartctl@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TB: u64 = 1_000_000_000_000;
 
 #[derive(Default)]

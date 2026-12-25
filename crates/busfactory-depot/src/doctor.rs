@@ -61,6 +61,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("control-eligible", "the coordinator's own bus takes passengers", "busfactory depot bus role <bus> control keeps passengers off the bus that runs the coordinator, busfactory depot bus role <bus> bus (with server.reserve) lets it take passengers, which is also how to undo doctor --fix control-eligible, except that the fix sets a bus the roster has in to out, so after the bus role run busfactory depot bus check-in <bus>"),
     ("no-load-report", "a guard does not report load, so placement is blind", "the operator runs busfactory depot guard update <bus> on the manager, because it needs the docker CLI there and the coordinator's container has none, then watches busfactory depot buses for the load column; a bus with no depot-guard service gets one first, from the depot-setup join step or with docker service create as docs/depot/INSTALL.md shows"),
     ("io-attribution", "io pressure stays high and nobody can say who writes, because the guard has no cgroup mount", "the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly depot-guard-<bus> on the manager (the mount is read-only and the probe only reads io.stat), then busfactory depot buses during the next plateau names the top users"),
+    ("disk-floor", "a bus is held because its Docker disk is under limits.disk_floor_percent or the byte floor", "busfactory depot buses names the free space; free space on the bus (docker system prune there, or busfactory depot cache drop <key>), or set limits.disk_floor_bytes and run busfactory depot reload; update the guards one bus at a time so only one bus is checked against the floor at once"),
     ("drive-wear", "a disk of a bus has less than a year of writes left at the rate it is used, is past its rated writes, or reports a failing health check", "busfactory depot buses for the numbers per disk, then plan the replacement before the years run out; a rating in [buses.<name>.drive_tbw] for the disk replaces the table's"),
     ("drive-reader", "drive counters are switched on for a bus but nothing is read, because the smartctl image or the bus's engine address is missing", "set fleet.smartctl_image to an image that has smartctl and pull it on the bus, give the bus an address in fleet.bus_engines (a restart picks that one up), then busfactory depot reload"),
     ("automatic-retries", "passengers retry again and again, or the retry brake holds them", "busfactory depot buses and busfactory depot passengers to see which bus or image is failing passengers; limits.max_auto_retries_per_hour is the brake holding retries back"),
@@ -292,6 +293,32 @@ fn load_report_checks(
                 ),
                 fix,
             )
+        })
+        .collect()
+}
+
+fn disk_floor_checks(config: &DepotConfig, buses: &[BusInfo]) -> Vec<Check> {
+    let limits = &config.limits;
+    buses
+        .iter()
+        .filter_map(|w| {
+            let figures = w.disk.filter(|disk| disk.free.is_some() && disk.total.is_some());
+            match figures {
+                Some(disk) => disk
+                    .below_floor(
+                        limits.disk_floor_percent,
+                        limits.floor_bytes(disk.total.unwrap_or(0)),
+                    )
+                    .map(|why| check("disk floor", Verdict::Warn, format!("{} is held: {why}", w.hostname))),
+                None => Some(check(
+                    "disk floor",
+                    Verdict::Ok,
+                    format!(
+                        "{} has no disk figures yet, so the free-space floor ({}% free, or limits.disk_floor_bytes) is not checked; it applies as soon as its guard reports, so free that much on the bus first",
+                        w.hostname, limits.disk_floor_percent
+                    ),
+                )),
+            }
         })
         .collect()
 }
@@ -1175,6 +1202,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
     ));
     checks.extend(io_attribution_checks(&every_bus, &io_top));
     checks.extend(drive_checks(config, &every_bus, &drive_life));
+    checks.extend(disk_floor_checks(config, &every_bus));
     if !buses.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
@@ -2783,6 +2811,54 @@ mod tests {
         assemble(&reading, Some(&rated), &[1_000_000_000_000; 4], 1)
     }
 
+    fn with_disk(free_gib: u64, total_gib: u64) -> BusInfo {
+        BusInfo {
+            disk: Some(busfactory_depot_core::bus::DiskInfo {
+                free: Some(free_gib << 30),
+                total: Some(total_gib << 30),
+                ..Default::default()
+            }),
+            ..bus(true, &[])
+        }
+    }
+
+    #[test]
+    fn a_bus_under_the_free_space_floor_is_a_warning_with_the_numbers_793() {
+        let held = with_disk(90, 1000);
+        let checks = disk_floor_checks(&DepotConfig::default(), &[held]);
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].verdict, Verdict::Warn);
+        assert!(checks[0].detail.starts_with("h "), "{}", checks[0].detail);
+        assert!(
+            checks[0].detail.contains("free-space floor"),
+            "{}",
+            checks[0].detail
+        );
+    }
+
+    #[test]
+    fn a_bus_with_room_or_with_no_disk_figures_is_not_a_warning_793() {
+        let roomy = with_disk(400, 1000);
+        let silent = bus(true, &[]);
+        let checks = disk_floor_checks(&DepotConfig::default(), &[roomy, silent]);
+        assert!(
+            checks.iter().all(|c| c.verdict == Verdict::Ok),
+            "{checks:?}"
+        );
+    }
+
+    #[test]
+    fn a_bus_without_figures_is_named_as_one_the_floor_cannot_be_checked_for_yet_793() {
+        let checks = disk_floor_checks(&DepotConfig::default(), &[bus(true, &[])]);
+        assert_eq!(checks.len(), 1);
+        assert!(checks[0].detail.contains("h "), "{}", checks[0].detail);
+        assert!(
+            checks[0].detail.contains("no disk figures"),
+            "{}",
+            checks[0].detail
+        );
+    }
+
     fn drive_config(image: bool, engine: bool) -> DepotConfig {
         let mut config = DepotConfig::default();
         config.buses.insert(
@@ -2793,7 +2869,8 @@ mod tests {
             },
         );
         if image {
-            config.fleet.smartctl_image = Some("registry.local/smartctl@sha256:aa".into());
+            config.fleet.smartctl_image =
+                Some(format!("registry.local/smartctl@sha256:{}", "a".repeat(64)));
         }
         if engine {
             config

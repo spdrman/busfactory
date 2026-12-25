@@ -979,6 +979,18 @@ impl DepotConfig {
                     .into(),
             ));
         }
+        if let Some(reference) = &self.fleet.smartctl_image {
+            let pinned = reference
+                .split_once("@sha256:")
+                .is_some_and(|(repo, digest)| {
+                    !repo.is_empty() && crate::luggage::is_digest(digest)
+                });
+            if !pinned {
+                return Err(invalid(format!(
+                    "fleet.smartctl_image must be pinned as `repository@sha256:<64 hex digits>`, because the container gets raw disk access and a tag can move; got {reference:?}"
+                )));
+            }
+        }
         for (name, image) in &self.images {
             let pinned = image
                 .reference

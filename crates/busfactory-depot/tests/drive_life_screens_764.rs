@@ -217,7 +217,8 @@ impl BusDocker for Reader {
 #[tokio::test]
 async fn the_metrics_endpoint_serves_the_disks_of_a_bus_that_switched_it_on_764() {
     let rig = rig_with(|config, _| {
-        config.fleet.smartctl_image = Some("registry.local/smartctl@sha256:aa".into());
+        config.fleet.smartctl_image =
+            Some(format!("registry.local/smartctl@sha256:{}", "a".repeat(64)));
         config.buses.insert(
             "w1".into(),
             Bus {

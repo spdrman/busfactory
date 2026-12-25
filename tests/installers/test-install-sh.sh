@@ -192,6 +192,8 @@ EOF
   refuse "a staged file that verifies is never signed again" grep -q -- "--sign" "$t/codesign.log"
   expect "a staged file that verifies is installed" test -x "$t/n/.local/bin/busfactory"
 
+  expect "the staged file is named after the process id of the installer" grep -Eq -- "--verify .*/\.busfactory\.new\.[0-9]+$" "$t/codesign.log"
+
   : >"$t/codesign.log"
   run n1 BUSFACTORY_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=arm64 CODESIGN_LOG="$t/codesign.log" CODESIGN_INVALID=1
   expect "a staged file that does not verify is signed ad hoc" grep -q -- "--force --sign - $t/n1/.local/bin/.busfactory.new" "$t/codesign.log"
