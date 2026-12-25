@@ -257,7 +257,7 @@ fn list_and_show_never_draw_an_escape_sequence_from_a_route() {
     let (mut r, files) = rig_in(root.path());
     let dir = root.path().join("project/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
-    let flow = "description = \"ok\\u001b]0;pwned\\u0007\\u001b[2J\"\n[[stop]]\nagent = \"explore\"\nprompt = \"look\\u001b[31m at {{input}}\"\n";
+    let flow = "description = \"ok\\u001b]0;pwned\\u0007\\u001b[2J\"\n[[stop]]\ndriver = \"explore\"\nprompt = \"look\\u001b[31m at {{input}}\"\n";
     std::fs::write(dir.join("esc.toml"), flow).unwrap();
     line(&mut r, &files, "/route list");
     let rows = r

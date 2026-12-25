@@ -104,8 +104,8 @@ fn j531_a_start_of_a_route_that_does_not_exist_is_refused_and_logged_with_the_cl
 // run against a scripted attached client is crates/busfactory-core/tests/leadless_530.rs.
 
 const ALL_ATTACHED: &str = "description = \"Two attached stops\"\n\n\
-    [[stop]]\nid = \"one\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
-    [[stop]]\nid = \"two\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"Two {{prev.summary}}\"\n";
+    [[stop]]\nid = \"one\"\ndriver = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
+    [[stop]]\nid = \"two\"\ndriver = \"explore\"\nruntime = \"attached\"\nprompt = \"Two {{prev.summary}}\"\n";
 
 fn with_route(name: &str, text: &str) -> Rig {
     use busfactory_core::{route, App, Msg};
@@ -167,8 +167,8 @@ fn j531_status_answers_with_the_pool_the_queue_and_the_attached_sessions() {
 }
 
 const MIXED: &str = "description = \"One attached stop, one on busfactory\"\n\n\
-    [[stop]]\nid = \"one\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
-    [[stop]]\nid = \"two\"\nagent = \"explore\"\nprompt = \"Two {{prev.summary}}\"\n";
+    [[stop]]\nid = \"one\"\ndriver = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
+    [[stop]]\nid = \"two\"\ndriver = \"explore\"\nprompt = \"Two {{prev.summary}}\"\n";
 
 #[test]
 fn j531_a_start_of_a_route_with_a_busfactory_stop_is_refused_and_sends_nothing() {
@@ -247,5 +247,5 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
         Ask::AttachedJourneyResume { shift_id: uuid::Uuid::nil().to_string(), reconcile: vec![("find".into(), true)] },
     )
     .unwrap_err();
-    assert!(why.contains("no scheduler"), "{why}");
+    assert!(why.contains("no route scheduler"), "{why}");
 }

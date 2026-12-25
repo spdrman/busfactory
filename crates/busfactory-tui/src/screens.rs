@@ -616,7 +616,7 @@ pub fn drivers(
                 ("new", "n", "New", true),
                 ("edit", "e", "Edit", !rows.is_empty()),
                 ("validate", "v", "Validate", !rows.is_empty()),
-                ("assign_driver", "d", "AssignDriver now", !rows.is_empty()),
+                ("assign_driver", "d", "Assign now", !rows.is_empty()),
                 ("cancel", "Esc", "Close", true),
             ],
             th,
@@ -1064,7 +1064,7 @@ pub fn confirm(
     Placed { area, hits }
 }
 
-/// The `/status` modal: label and value rows from `view:run_status`.
+/// The `/status` modal: label and value rows from `view:shift_status`.
 pub fn run_status(
     buf: &mut Buffer,
     full: Rect,

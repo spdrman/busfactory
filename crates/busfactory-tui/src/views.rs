@@ -17,7 +17,7 @@ pub const PALETTE: &str = "view:palette";
 pub const DRIVERS: &str = "view:drivers";
 pub const ACCOUNTS_VIEW: &str = "view:accounts";
 pub const TRANSCRIPT: &str = "view:transcript";
-pub const RUN_STATUS: &str = "view:run_status";
+pub const RUN_STATUS: &str = "view:shift_status";
 pub const COST: &str = "view:cost";
 pub const MODELS: &str = "view:models";
 pub const PROVIDERS: &str = "view:providers";
@@ -706,7 +706,7 @@ pub fn session_cost(t: &mut Tracker) -> f64 {
     ids.iter().map(|id| shift_cost(t, id)).sum()
 }
 
-/// `view:run_status`: the rows of the `/status` modal, `{title, rows: [{k, v}]}`. Null unless the
+/// `view:shift_status`: the rows of the `/status` modal, `{title, rows: [{k, v}]}`. Null unless the
 /// modal is `status:<run>`, `status:instructor` or `status:navigator`.
 pub fn run_status(t: &mut Tracker) -> Value {
     let Some(what) = t
@@ -876,8 +876,8 @@ mod tests {
 
     #[test]
     fn fuzzy_needs_the_letters_in_order_and_prefers_tight_matches() {
-        assert!(fuzzy("agt", "drivers screen").is_some());
-        assert!(fuzzy("tga", "drivers screen").is_none());
+        assert!(fuzzy("dvr", "drivers screen").is_some());
+        assert!(fuzzy("vrd", "drivers screen").is_none());
         let tight = fuzzy("driver", "drivers screen").unwrap();
         let loose = fuzzy("driver", "a great enterprise").unwrap();
         assert!(tight > loose, "{tight} vs {loose}");

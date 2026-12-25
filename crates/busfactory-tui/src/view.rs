@@ -14,7 +14,7 @@ use busfactory_graph::{Graph, NodeKey, Tracker, Value};
 pub const HEADER: &str = "view:header";
 pub const RAIL: &str = "view:instructor_rail";
 pub const LEAD_BOX: &str = "view:lead_box";
-pub const ASSIGN_ROW: &str = "view:assign_row";
+pub const ASSIGN_ROW: &str = "view:assign_driver_row";
 pub const JUNCTION_LAYER: &str = "view:junction_layer";
 pub const CARDS: &str = "view:cards";
 pub const RETURN_BOX: &str = "view:return_box";

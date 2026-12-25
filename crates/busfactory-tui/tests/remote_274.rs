@@ -867,12 +867,12 @@ mod rig {
         start(app, seq, driver, Role::Driver, "Haiku 5.5");
         poke(
             app,
-            &format!("model:run:{}:progress", shift_id(seq)),
+            &format!("model:shift:{}:progress", shift_id(seq)),
             Value::F64(progress),
         );
         poke(
             app,
-            &format!("model:run:{}:status", shift_id(seq)),
+            &format!("model:shift:{}:status", shift_id(seq)),
             Value::Str(status.into()),
         );
     }

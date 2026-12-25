@@ -152,7 +152,7 @@ fn animating_clears_when_the_last_run_stops() {
     for seq in 1..=3 {
         poke(
             &mut app,
-            &format!("model:run:{}:status", shift_id(seq)),
+            &format!("model:shift:{}:status", shift_id(seq)),
             Value::Str("completed".into()),
         );
     }

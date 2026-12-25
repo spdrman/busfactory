@@ -38,13 +38,13 @@ fn status(
 ) {
     poke(
         app,
-        &format!("model:run:{}:status", shift_id(seq)),
+        &format!("model:shift:{}:status", shift_id(seq)),
         Value::Str(st.into()),
     );
     if let Some(p) = p {
         poke(
             app,
-            &format!("model:run:{}:progress", shift_id(seq)),
+            &format!("model:shift:{}:progress", shift_id(seq)),
             Value::F64(p),
         );
     }
@@ -101,7 +101,7 @@ fn f04_same_error_twice_purple_search_card() {
     let mut app = base();
     poke(
         &mut app,
-        &format!("model:run:{}:error", shift_id(2)),
+        &format!("model:shift:{}:error", shift_id(2)),
         map([
             ("kind", s("provider")),
             ("message", s("boom")),

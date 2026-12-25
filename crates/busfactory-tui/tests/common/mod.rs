@@ -263,13 +263,13 @@ pub fn driver(
     if let Some(p) = progress {
         poke(
             app,
-            &format!("model:run:{}:progress", shift_id(seq)),
+            &format!("model:shift:{}:progress", shift_id(seq)),
             Value::F64(p),
         );
     }
     poke(
         app,
-        &format!("model:run:{}:status", shift_id(seq)),
+        &format!("model:shift:{}:status", shift_id(seq)),
         Value::Str(status.into()),
     );
 }
@@ -282,7 +282,7 @@ pub fn ticks(app: &mut App<MiniGraph>, n: u32) {
 
 /// One more key of the shift's meta, e.g. `effort`.
 pub fn meta(app: &mut App<MiniGraph>, seq: u128, key: &str, v: Value) {
-    let node = format!("model:run:{}:meta", shift_id(seq));
+    let node = format!("model:shift:{}:meta", shift_id(seq));
     let old = app.graph.read_key(&node).unwrap().clone();
     poke(
         app,

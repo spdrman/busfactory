@@ -89,7 +89,7 @@ fn j494_a_send_that_starts_a_run_returns_that_runs_id_at_position_zero() {
 #[test]
 fn j494_a_send_to_an_idle_lead_is_not_queued() {
     let (mut app, mut ui) = rig();
-    poke(&mut app, &format!("model:run:{}:status", shift_id(1)), Value::Str("completed".into()));
+    poke(&mut app, &format!("model:shift:{}:status", shift_id(1)), Value::Str("completed".into()));
     let a = send(&mut app, &mut ui, "again");
     assert_eq!(a["run"], shift_id(1).to_string(), "{a}");
     assert_eq!(a["lead_busy"], false, "{a}");
@@ -101,6 +101,6 @@ fn j494_a_send_to_an_idle_lead_is_not_queued() {
 fn j494_the_queue_empties_once_the_lead_is_done() {
     let (mut app, mut ui) = rig();
     send(&mut app, &mut ui, "first");
-    poke(&mut app, &format!("model:run:{}:status", shift_id(1)), Value::Str("completed".into()));
+    poke(&mut app, &format!("model:shift:{}:status", shift_id(1)), Value::Str("completed".into()));
     assert_eq!(status(&mut app, &mut ui)["queued"], serde_json::json!([]));
 }

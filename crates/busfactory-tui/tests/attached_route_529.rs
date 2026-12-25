@@ -10,12 +10,12 @@ use common::*;
 use crossterm::event::KeyCode as K;
 
 const ALL_ATTACHED: &str = "description = \"Seven attached stops, shortened\"\n\n\
-    [[stop]]\nid = \"one\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
-    [[stop]]\nid = \"two\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"Two {{prev.summary}}\"\n";
+    [[stop]]\nid = \"one\"\ndriver = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
+    [[stop]]\nid = \"two\"\ndriver = \"explore\"\nruntime = \"attached\"\nprompt = \"Two {{prev.summary}}\"\n";
 
 const MIXED: &str = "description = \"One attached, one not\"\n\n\
-    [[stop]]\nid = \"one\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
-    [[stop]]\nid = \"two\"\nagent = \"explore\"\nprompt = \"Two {{prev.summary}}\"\n";
+    [[stop]]\nid = \"one\"\ndriver = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
+    [[stop]]\nid = \"two\"\ndriver = \"explore\"\nprompt = \"Two {{prev.summary}}\"\n";
 
 /// A fresh install: only the built-in fake account, no run, and the routes on disk loaded.
 fn fresh(files: &[(&str, &str)]) -> Rig {

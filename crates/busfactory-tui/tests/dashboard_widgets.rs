@@ -430,7 +430,7 @@ fn poke_status(
 ) {
     busfactory_testkit::tui::poke(
         app,
-        &format!("model:run:{}:status", shift_id(seq)),
+        &format!("model:shift:{}:status", shift_id(seq)),
         Value::Str(st.into()),
     );
 }

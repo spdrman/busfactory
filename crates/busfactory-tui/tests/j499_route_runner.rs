@@ -18,14 +18,14 @@ use crossterm::event::KeyCode as K;
 use serde_json::Value as Json;
 
 const SCHEDULED: &str = "description = \"Plan, then build in a worktree\"\n\n\
-    [[stop]]\nid = \"plan\"\nagent = \"plan\"\nprompt = \"Plan {{input}}\"\n\n\
-    [[stop]]\nid = \"build\"\nagent = \"explore\"\nparent = \"plan\"\nisolation = \"git_worktree\"\n\
+    [[stop]]\nid = \"plan\"\ndriver = \"plan\"\nprompt = \"Plan {{input}}\"\n\n\
+    [[stop]]\nid = \"build\"\ndriver = \"explore\"\nparent = \"plan\"\nisolation = \"git_worktree\"\n\
     prompt = \"Build {{prev.summary}}\"\n";
 const CHAIN: &str = "description = \"Look, then plan\"\n\n\
-    [[stop]]\nagent = \"explore\"\nprompt = \"Look at {{input}}\"\n\n\
-    [[stop]]\nagent = \"plan\"\nprompt = \"Plan {{prev.summary}}\"\n";
+    [[stop]]\ndriver = \"explore\"\nprompt = \"Look at {{input}}\"\n\n\
+    [[stop]]\ndriver = \"plan\"\nprompt = \"Plan {{prev.summary}}\"\n";
 const NEITHER: &str = "description = \"One stop on openrouter\"\n\n\
-    [[stop]]\nagent = \"plan\"\nruntime = \"openrouter\"\nprompt = \"Plan this: {{input}}\"\n";
+    [[stop]]\ndriver = \"plan\"\nruntime = \"openrouter\"\nprompt = \"Plan this: {{input}}\"\n";
 
 fn rig_in(root: &Path) -> (Rig, RouteFiles) {
     let mut app = session();

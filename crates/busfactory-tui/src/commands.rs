@@ -190,7 +190,7 @@ pub const REGISTRY: &[Spec] = &[
         },
     },
     Spec {
-        name: "assign_driver",
+        name: "assign",
         args: "<driver> <assignment>",
         help: "start a background shift of a driver",
         asks: "",
@@ -1060,7 +1060,7 @@ impl Env<'_> {
         if let Some(st) = state {
             let retryable = matches!(st, ShiftStatus::Failed | ShiftStatus::Partial);
             if (missing(RETRYABLE) && !retryable) || (missing(FINISHED) && !st.is_terminal()) {
-                return Some(format!("the run is {}", st.as_value()));
+                return Some(format!("the shift is {}", st.as_value()));
             }
         }
         if missing(ACCOUNTS) && !self.accounts {
@@ -1926,7 +1926,7 @@ mod tests {
             ("/status", "Command(OpenScreen(ShiftStatus({})))"),
             (
                 "/message hi",
-                "Command(SendMessage { run: {}, text: \"hi\" })",
+                "Command(SendMessage { shift: {}, text: \"hi\" })",
             ),
         ];
         for (line, want) in rows {
@@ -1990,7 +1990,7 @@ mod tests {
         );
         assert_eq!(
             sent("/resume @grep go on", &e),
-            "BAD /resume is not available: the run is running"
+            "BAD /resume is not available: the shift is running"
         );
         assert!(sent("/resume @review go on", &e).contains("message: \"go on\""));
         assert!(sent("/resume @review", &e).contains("message: \"continue\""));
@@ -2020,7 +2020,7 @@ mod tests {
         );
         assert_eq!(
             sent("/cancel @instructor", &e),
-            "BAD /cancel takes a run, not a seat"
+            "BAD /cancel takes a shift, not a seat"
         );
         assert_eq!(sent("/cost", &e), "Command(OpenScreen(Cost))");
         let focused = Env {

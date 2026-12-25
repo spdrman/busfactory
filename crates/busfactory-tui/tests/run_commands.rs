@@ -40,13 +40,13 @@ fn usage(r: &mut Rig, seq: u128, input: i64, cost: f64) {
         ("cache_write", n(10)),
         ("cost_usd", Value::F64(cost)),
     ]);
-    poke(&mut r.app, &format!("model:run:{}:usage", shift_id(seq)), u);
+    poke(&mut r.app, &format!("model:shift:{}:usage", shift_id(seq)), u);
 }
 
 fn set_status(r: &mut Rig, seq: u128, status: &str) {
     poke(
         &mut r.app,
-        &format!("model:run:{}:status", shift_id(seq)),
+        &format!("model:shift:{}:status", shift_id(seq)),
         Value::Str(status.into()),
     );
 }
@@ -113,7 +113,7 @@ fn status_modal_matches_the_graph() {
     usage(&mut r, 2, 1200, 0.042);
     type_line(&mut r, "/status @grep");
     assert_eq!(modal(&r), Some(format!("status:{}", shift_id(2))));
-    let view = r.app.graph.read_key("view:run_status").unwrap().clone();
+    let view = r.app.graph.read_key("view:shift_status").unwrap().clone();
     let row = |k: &str| {
         let rows = busfactory_core::state::value::as_list(get(&view, "rows").unwrap()).to_vec();
         let hit = rows

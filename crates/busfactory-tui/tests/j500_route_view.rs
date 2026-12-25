@@ -12,9 +12,9 @@ use common::*;
 use crossterm::event::KeyCode as K;
 
 const FAN: &str = "description = \"Plan, two lanes, join\"\n\n\
-    [[stop]]\nid = \"plan\"\nagent = \"plan\"\nprompt = \"Plan {{input}}\"\n\n\
-    [[stop]]\nid = \"left\"\nagent = \"explore\"\nparent = \"plan\"\nprompt = \"Left of {{prev.summary}}\"\n\n\
-    [[stop]]\nid = \"right\"\nagent = \"explore\"\nparent = \"plan\"\nprompt = \"Right of {{prev.summary}}\"\n\n\
+    [[stop]]\nid = \"plan\"\ndriver = \"plan\"\nprompt = \"Plan {{input}}\"\n\n\
+    [[stop]]\nid = \"left\"\ndriver = \"explore\"\nparent = \"plan\"\nprompt = \"Left of {{prev.summary}}\"\n\n\
+    [[stop]]\nid = \"right\"\ndriver = \"explore\"\nparent = \"plan\"\nprompt = \"Right of {{prev.summary}}\"\n\n\
     [limits]\nmax_parallel = 2\n";
 
 #[test]
