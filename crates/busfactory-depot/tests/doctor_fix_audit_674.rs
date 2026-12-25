@@ -119,7 +119,7 @@ async fn control_eligible_fix_sets_the_role_and_is_audited_674() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn label_drift_fix_is_refused_for_a_bus_the_roster_has_out_674() {
-    let fleet = fleet(&[]);
+    let fleet = fleet(&[("MARS", fleet_rig::size(4, 8))]);
     let address = fleet.serve().await;
     let config = config_for(&fleet, address, "op");
     let out = BusChange {
@@ -148,7 +148,7 @@ async fn label_drift_fix_is_refused_for_a_bus_the_roster_has_out_674() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn label_drift_fix_runs_for_a_bus_the_roster_has_in_and_is_audited_674() {
-    let fleet = fleet(&[]);
+    let fleet = fleet(&[("MARS", fleet_rig::size(4, 8))]);
     let address = fleet.serve().await;
     let config = config_for(&fleet, address, "op");
     let member = BusChange {

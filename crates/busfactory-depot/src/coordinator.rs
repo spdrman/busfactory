@@ -567,6 +567,46 @@ impl Coordinator {
         Ok(())
     }
 
+    pub(crate) async fn bus_named(
+        &self,
+        name: &str,
+        must_exist: bool,
+    ) -> Result<String, DepotError> {
+        let live = self.backend.buses().await.ok().map(|buses| {
+            buses
+                .into_iter()
+                .map(|bus| bus.hostname)
+                .collect::<Vec<_>>()
+        });
+        let config = self.config();
+        let mut known: Vec<String> = live.iter().flatten().cloned().collect();
+        known.extend(self.roster()?.into_iter().map(|member| member.hostname));
+        known.extend(config.fleet.expected_buses.iter().cloned());
+        known.extend(config.buses.keys().cloned());
+        if let Some(found) = known.iter().find(|bus| bus.eq_ignore_ascii_case(name)) {
+            return Ok(found.clone());
+        }
+        if must_exist && live.is_some() {
+            let mut listed: Vec<String> = Vec::new();
+            for bus in known {
+                if !listed.iter().any(|seen| seen.eq_ignore_ascii_case(&bus)) {
+                    listed.push(bus);
+                }
+            }
+            listed.sort_by_key(|bus| bus.to_ascii_lowercase());
+            let said = if listed.is_empty() {
+                "there are no buses".to_owned()
+            } else {
+                format!("the buses are {}", listed.join(", "))
+            };
+            return Err(DepotError::new(
+                ErrorCode::NotFound,
+                format!("no bus named {name}; {said}"),
+            ));
+        }
+        Ok(name.to_owned())
+    }
+
     pub async fn set_role(
         &self,
         who: &Principal,
@@ -574,7 +614,8 @@ impl Coordinator {
         change: &roster::RoleChange,
     ) -> Result<(), DepotError> {
         Self::operator_naming_a_host(who, name)?;
-        self.change_role(who, name, change, None).await
+        let name = self.bus_named(name, false).await?;
+        self.change_role(who, &name, change, None).await
     }
 
     async fn change_role(
@@ -654,6 +695,8 @@ impl Coordinator {
         lease: &RoleLeaseChange,
     ) -> Result<(), DepotError> {
         Self::operator_naming_a_host(who, name)?;
+        let name = self.bus_named(name, false).await?;
+        let name = name.as_str();
         if lease.for_seconds == 0 || lease.for_seconds > role_lease::MAX_LEASE_SECONDS {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
@@ -753,6 +796,8 @@ impl Coordinator {
         change: &roster::BusChange,
     ) -> Result<usize, DepotError> {
         Self::operator_naming_a_host(who, name)?;
+        let name = self.bus_named(name, true).await?;
+        let name = name.as_str();
         if change.standing == roster::Standing::In {
             let config = self.config();
             let by_role = config.bus_roles().any(|(bus, role)| {
