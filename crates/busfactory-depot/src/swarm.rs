@@ -745,7 +745,7 @@ impl SwarmBackend {
 
     /// Every bus as [`Backend::buses`] reports it, with why the ineligible ones are not
     /// eligible, for `doctor` (#414).
-    pub async fn buses(&self) -> Result<Vec<(BusInfo, Vec<String>)>, BackendError> {
+    pub async fn explained_buses(&self) -> Result<Vec<(BusInfo, Vec<String>)>, BackendError> {
         let docker = self.docker().await?;
         let buses = docker
             .list_nodes(None)
@@ -1136,7 +1136,7 @@ impl Backend for SwarmBackend {
     }
 
     async fn buses(&self) -> Result<Vec<BusInfo>, BackendError> {
-        Ok(self.buses().await?.into_iter().map(|(w, _)| w).collect())
+        Ok(self.explained_buses().await?.into_iter().map(|(w, _)| w).collect())
     }
 
     async fn other_coordinator_services(&self) -> Result<Vec<String>, BackendError> {

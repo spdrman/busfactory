@@ -110,7 +110,7 @@ impl Fleet {
     }
 }
 
-fn bus<'a>(status: &'a Value, bus: &str) -> &'a Value {
+fn placed_on<'a>(status: &'a Value, bus: &str) -> &'a Value {
     status["placement"]["buses"]
         .as_array()
         .unwrap_or_else(|| panic!("no placement: {status}"))
@@ -136,12 +136,12 @@ async fn a_waiting_passenger_says_which_resource_is_short_on_which_bus() {
     fleet.tick().await;
     let status = fleet.status(passenger);
     assert_eq!(status["state"], "queued");
-    assert_eq!(kinds(bus(&status, "small-cpu")), ["cpu"]);
-    let cpu = &bus(&status, "small-cpu")["blockers"][0];
+    assert_eq!(kinds(placed_on(&status, "small-cpu")), ["cpu"]);
+    let cpu = &placed_on(&status, "small-cpu")["blockers"][0];
     assert_eq!(cpu["wanted_nano_cpus"], 2_000_000_000u64);
     assert_eq!(cpu["free_nano_cpus"], 1_000_000_000u64);
-    assert_eq!(kinds(bus(&status, "small-memory")), ["memory"]);
-    let memory = &bus(&status, "small-memory")["blockers"][0];
+    assert_eq!(kinds(placed_on(&status, "small-memory")), ["memory"]);
+    let memory = &placed_on(&status, "small-memory")["blockers"][0];
     assert_eq!(memory["wanted_bytes"], 4 * GIB);
     assert_eq!(memory["free_bytes"], 2 * GIB);
 }
@@ -155,7 +155,7 @@ async fn a_bus_that_could_take_the_passenger_has_no_blockers() {
     assert_eq!(fleet.status(first)["state"], "running");
     assert!(fleet.status(first).get("placement").is_none());
     let waiting = fleet.status(second);
-    assert_eq!(kinds(bus(&waiting, "w1")), ["cpu"]);
+    assert_eq!(kinds(placed_on(&waiting, "w1")), ["cpu"]);
 }
 
 #[tokio::test]
@@ -208,12 +208,12 @@ async fn a_bus_of_the_other_platform_or_not_in_the_fleet_or_down_says_so() {
     fleet.tick().await;
     let status = fleet.status(passenger);
     assert_eq!(status["state"], "queued");
-    assert_eq!(kinds(bus(&status, "arm")), ["platform"]);
-    assert_eq!(bus(&status, "arm")["blockers"][0]["wanted"]["arch"], "amd64");
-    assert_eq!(bus(&status, "arm")["blockers"][0]["bus"]["arch"], "arm64");
-    assert_eq!(kinds(bus(&status, "outside")), ["not_eligible"]);
-    assert_eq!(kinds(bus(&status, "down")), ["not_ready"]);
-    assert_eq!(kinds(bus(&status, "amd")), ["cpu"]);
+    assert_eq!(kinds(placed_on(&status, "arm")), ["platform"]);
+    assert_eq!(placed_on(&status, "arm")["blockers"][0]["wanted"]["arch"], "amd64");
+    assert_eq!(placed_on(&status, "arm")["blockers"][0]["bus"]["arch"], "arm64");
+    assert_eq!(kinds(placed_on(&status, "outside")), ["not_eligible"]);
+    assert_eq!(kinds(placed_on(&status, "down")), ["not_ready"]);
+    assert_eq!(kinds(placed_on(&status, "amd")), ["cpu"]);
 }
 
 #[tokio::test]

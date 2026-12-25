@@ -919,7 +919,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
     }
     let mut every_bus: Vec<BusInfo> = Vec::new();
     let explained = match &local {
-        Ok(_) => Some(timed(swarm.buses()).await),
+        Ok(_) => Some(timed(swarm.explained_buses()).await),
         Err(_) => None,
     };
     let reported: Vec<BusInfo> = seen.iter().flat_map(|s| s.buses.clone()).collect();

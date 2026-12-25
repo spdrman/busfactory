@@ -125,8 +125,8 @@ async fn the_guided_setup_turns_two_bare_buses_into_a_fleet_that_ran_a_passenger
     for name in &names {
         assert!(services.contains(&format!("depot-guard-{name}")), "no guard for {name}: {services}");
     }
-    let buses = shell.run(manager, "docker node ls --format '{{.Hostname}} {{.Status}} {{.Availability}}'").await.unwrap();
-    println!("swarm nodes:\n{nodes}");
+    let swarm_nodes = shell.run(manager, "docker node ls --format '{{.Hostname}} {{.Status}} {{.Availability}}'").await.unwrap();
+    println!("swarm nodes:\n{swarm_nodes}");
     let labelled = shell.run(manager, "docker node ls -q --filter node.label=depot.enabled=true").await.unwrap();
     assert_eq!(labelled.lines().count(), names.len(), "{labelled}");
 }

@@ -52,9 +52,9 @@ fn rig_with(live: bool, fail_register: bool) -> Rig {
         rt.spawn(async move {
             while let Some(event) = rx.recv().await {
                 if let Remote::Call { ask, reply, .. } = event {
-                    if let Ask::DepotRegister { passenger, trip, submitter, profile, argv, workspace } = &ask {
+                    if let Ask::DepotRegister { ticket, trip, submitter, profile, argv, workspace } = &ask {
                         log.lock().unwrap().push(json!({
-                            "passenger": passenger, "trip": trip, "submitter": submitter,
+                            "ticket": ticket, "trip": trip, "submitter": submitter,
                             "profile": profile, "argv": argv, "workspace": workspace
                         }));
                     }
@@ -154,7 +154,7 @@ fn j552_a_submit_with_register_tells_the_session_what_it_submitted() {
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0]["submitter"], "claude-a");
     assert_eq!(seen[0]["argv"], json!(["cargo", "test"]));
-    assert!(!seen[0]["passenger"].as_str().unwrap().is_empty());
+    assert!(!seen[0]["ticket"].as_str().unwrap().is_empty());
     assert!(!seen[0]["trip"].as_str().unwrap().is_empty());
     assert!(seen[0]["workspace"].as_str().unwrap().contains(rig.source.path().file_name().unwrap().to_str().unwrap()));
 }

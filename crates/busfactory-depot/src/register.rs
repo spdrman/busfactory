@@ -79,7 +79,7 @@ impl Pending {
             CLIENT,
             json!({
                 "op": "depot_register",
-                "passenger": reply.ticket_id.to_string(),
+                "ticket": reply.ticket_id.to_string(),
                 "trip": reply.trip_id.to_string(),
                 "submitter": self.submitter,
                 "profile": self.profile,
