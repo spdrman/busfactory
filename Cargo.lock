@@ -633,6 +633,7 @@ dependencies = [
  "async-trait",
  "hmac 0.12.1",
  "ignore",
+ "regex",
  "schemars",
  "serde",
  "serde_json",

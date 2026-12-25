@@ -248,6 +248,7 @@ impl HttpClient {
                 gpu,
                 hardware: None,
                 io_top: None,
+                disk_rates: Vec::new(),
             },
         )
         .await

@@ -2258,6 +2258,14 @@ impl Coordinator {
         lock(&self.io_watch).sampling(bus)
     }
 
+    pub async fn read_drives(&self) {
+        unimplemented!()
+    }
+
+    pub fn report_disk_rates(&self, bus: &str, rates: Vec<busfactory_depot_core::io_attribution::DiskRate>) {
+        unimplemented!("{bus} {rates:?}")
+    }
+
     pub fn report_hardware(&self, bus: &str, hardware: Hardware) {
         const MAX_BUSES: usize = 256;
         let mut known = lock(&self.hardware);
@@ -2485,6 +2493,7 @@ impl Coordinator {
         let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &buses);
         BusesResponse {
             io_top,
+            drive_life: BTreeMap::new(),
             buses,
             observed_at_ms: now,
             backend_healthy: backend_error.is_none(),

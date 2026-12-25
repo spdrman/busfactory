@@ -17,6 +17,24 @@ pub struct IoUser {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiskRate {
+    pub device: String,
+    pub read_bytes_per_s: u64,
+    pub write_bytes_per_s: u64,
+    pub read_ops_per_s: u64,
+    pub write_ops_per_s: u64,
+}
+
+pub fn disk_rates(
+    before: &str,
+    after: &str,
+    elapsed_ms: u64,
+    counted: impl Fn(&str) -> bool,
+) -> Vec<DiskRate> {
+    unimplemented!("{before} {after} {elapsed_ms} {}", counted("x"))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct IoTop {
     pub read_bytes_per_s: u64,
     pub write_bytes_per_s: u64,

@@ -1011,6 +1011,7 @@ pub async fn probe(
                 gpu,
                 hardware: Some(hardware),
                 io_top: None,
+                disk_rates: Vec::new(),
             };
             return client.send_report(bus, &report).await.map(|_| 0);
         }
@@ -1037,6 +1038,7 @@ pub async fn probe(
             gpu: None,
             hardware: Some(hardware.clone()),
             io_top,
+            disk_rates: Vec::new(),
         };
         sample_io = match client.send_report(bus, &report).await {
             Ok(asked) => asked,
@@ -1061,7 +1063,7 @@ pub async fn probe(
                     let gpu = GpuProbe::from_query(answer, expected);
                     if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
                         let load = BusLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
-                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
+                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None, disk_rates: Vec::new() };
                         if let Err(e) = client.send_report(bus, &report).await {
                             eprintln!("depot probe: {}", plain(&e.message));
                         }

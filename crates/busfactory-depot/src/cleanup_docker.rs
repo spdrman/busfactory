@@ -70,6 +70,10 @@ pub fn janitor(
     }))
 }
 
+pub fn smartctl_container(image: &str, devices: &[String]) -> bollard::models::ContainerCreateBody {
+    unimplemented!("{image} {devices:?}")
+}
+
 fn text<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{what}: {e}")
 }

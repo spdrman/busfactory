@@ -294,6 +294,14 @@ fn load_report_checks(
         .collect()
 }
 
+fn drive_checks(
+    config: &DepotConfig,
+    buses: &[BusInfo],
+    life: &BTreeMap<String, Vec<busfactory_depot_core::drive_life::DriveLife>>,
+) -> Vec<Check> {
+    unimplemented!("{config:?} {buses:?} {life:?}")
+}
+
 fn io_attribution_checks(
     buses: &[BusInfo],
     io_top: &BTreeMap<String, busfactory_depot_core::io_attribution::IoTop>,
@@ -2695,6 +2703,95 @@ mod tests {
             cache_engine_checks(&stale, true, Some(&[]), &[bus(true, &[])]).len(),
             1
         );
+    }
+
+
+    fn life(device: &str, healthy: Option<bool>, left_tb: u64) -> busfactory_depot_core::drive_life::DriveLife {
+        use busfactory_depot_core::drive_life::{assemble, DriveKind, DriveReading, Rated, RatingSource};
+        let reading = DriveReading {
+            device: device.into(),
+            kind: DriveKind::Nvme,
+            model: None,
+            read_bytes: Some(1),
+            written_bytes: Some((600 - left_tb) * 1_000_000_000_000),
+            read_ops: None,
+            write_ops: None,
+            wear_percent: None,
+            power_on_hours: Some(10_000),
+            healthy,
+        };
+        let rated = Rated {
+            tbw_tb: 600.0,
+            source: RatingSource::Table,
+            url: None,
+        };
+        assemble(&reading, Some(&rated), &[1_000_000_000_000; 4], 1)
+    }
+
+    fn drive_config(image: bool, engine: bool) -> DepotConfig {
+        let mut config = DepotConfig::default();
+        config.buses.insert(
+            "h".into(),
+            busfactory_depot_core::config::Bus {
+                drive_counters: true,
+                ..Default::default()
+            },
+        );
+        if image {
+            config.fleet.smartctl_image = Some("registry.local/smartctl@sha256:aa".into());
+        }
+        if engine {
+            config
+                .fleet
+                .bus_engines
+                .insert("h".into(), "unix:///run/depot-engines/h.sock".into());
+        }
+        config
+    }
+
+    #[test]
+    fn a_drive_under_a_year_left_or_with_a_failing_check_is_a_warning_naming_the_disk_764() {
+        let life_by_bus = BTreeMap::from([(
+            "n".to_string(),
+            vec![
+                life("nvme0n1", Some(true), 500),
+                life("nvme1n1", Some(true), 10),
+                life("sda", Some(false), 500),
+            ],
+        )]);
+        let checks = drive_checks(&drive_config(true, true), &[bus(true, &[])], &life_by_bus);
+        assert_eq!(checks.len(), 2, "{:?}", checks.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert!(checks.iter().all(|c| c.verdict == Verdict::Warn));
+        assert!(checks[0].detail.contains("nvme1n1"), "{}", checks[0].detail);
+        assert!(checks[0].detail.contains("year"), "{}", checks[0].detail);
+        assert!(checks[1].detail.contains("sda"), "{}", checks[1].detail);
+        assert!(checks[1].detail.contains("health check"), "{}", checks[1].detail);
+        assert!(checks.iter().all(|c| !c.fix.is_empty()));
+    }
+
+    #[test]
+    fn healthy_drives_with_years_to_spare_are_not_a_warning_764() {
+        let life_by_bus = BTreeMap::from([("n".to_string(), vec![life("nvme0n1", Some(true), 500)])]);
+        assert!(drive_checks(&drive_config(true, true), &[bus(true, &[])], &life_by_bus).is_empty());
+    }
+
+    #[test]
+    fn a_bus_with_the_switch_on_but_no_image_or_no_engine_says_why_nothing_is_read_764() {
+        let none = BTreeMap::new();
+        let no_image = drive_checks(&drive_config(false, true), &[bus(true, &[])], &none);
+        assert_eq!(no_image.len(), 1);
+        assert!(no_image[0].detail.contains("smartctl_image"), "{}", no_image[0].detail);
+        let no_engine = drive_checks(&drive_config(true, false), &[bus(true, &[])], &none);
+        assert_eq!(no_engine.len(), 1);
+        assert!(no_engine[0].detail.contains("bus_engines"), "{}", no_engine[0].detail);
+        assert!(drive_checks(&drive_config(true, true), &[bus(true, &[])], &none).is_empty());
+    }
+
+    #[test]
+    fn a_bus_with_the_switch_off_is_never_a_drive_warning_764() {
+        let life_by_bus = BTreeMap::from([("n".to_string(), vec![life("sda", Some(false), 5)])]);
+        assert!(drive_checks(&DepotConfig::default(), &[bus(true, &[])], &BTreeMap::new()).is_empty());
+        assert!(drive_checks(&DepotConfig::default(), &[bus(true, &[])], &life_by_bus).is_empty());
     }
 
     #[test]
