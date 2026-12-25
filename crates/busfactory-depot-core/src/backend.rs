@@ -283,6 +283,18 @@ pub trait Backend: Send + Sync {
         None
     }
 
+    fn stale_reads(&self) -> Vec<(String, u64)> {
+        Vec::new()
+    }
+
+    fn not_yet_listed(&self) -> std::collections::HashSet<String> {
+        std::collections::HashSet::new()
+    }
+
+    fn placement_wait(&self) -> Option<String> {
+        (!self.stale_reads().is_empty()).then(|| "waiting for an answer from the manager".into())
+    }
+
     async fn settle_work_volumes(&self) -> Result<(), BackendError> {
         Ok(())
     }

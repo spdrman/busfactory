@@ -99,6 +99,7 @@ fn a_finished_passenger_gets_a_one_line_outcome_596() {
 
 fn busy_fleet() -> FleetStatus {
     FleetStatus {
+        placement_wait: None,
         observed_at_ms: 1,
         queue: [("queued".to_string(), 2), ("running".to_string(), 3)].into(),
         oldest_pending_age_ms: Some(125_000),
@@ -125,6 +126,9 @@ fn busy_fleet() -> FleetStatus {
         cancelled_before_start_day: 1,
         stuck_removals: 4,
         pass_duration_ms: Some(850),
+        pass_duration_ms_p50: None,
+        pass_duration_ms_p95: None,
+        stale_reads: Vec::new(),
         memory_peak_percent_of_reserved_day: Spread {
             count: 5,
             p50: 50,

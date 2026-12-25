@@ -5,6 +5,46 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Fixed (depot)
+
+* `depot run --register` no longer fails now and then with "a client named busfactory-depot is already connected". That was its own check a moment earlier, and it waits up to two seconds for it to be gone.
+* `busfactory depot reload` now asks the coordinator over its API, so it works from any client without a Docker CLI, and prints the keys that changed and the ones that need a restart (#772).
+* `busfactory depot run` prints `running on <bus>` with the bus's name when a passenger starts, and prints a queued passenger's reason again when it changed, at most every 30 seconds (#774).
+* A bus now reports how full its Docker disk is, `buses` shows it, and a bus below the free-space floor is held and the queue says `waits for disk on <bus>` (#771, #773). The floor is 10% of the disk or the byte floor, so after a guard update a big disk with less than 10% free is held too: `busfactory doctor` has a `disk-floor` check, and docs/depot/OPERATIONS.md says how to update the guards one bus at a time.
+* `limits.disk_floor_bytes` no longer has a fixed default: unless you set it, the floor is the smaller of 20GiB and a quarter of the disk, so a small bus is no longer drained for good (#771).
+* A disk budget under `[buses.<name>]` is found even when another table of the same bus holds only a role, and `buses` shows it right after a reload (#770).
+* A queued passenger's reason says what it really waits for, and it is not rewritten while only the free bytes of a disk move (#775).
+* A passenger that only fits a bus in maintenance waits queued until the bus is checked in again, where it used to end as unschedulable (#766).
+
+### Added (depot)
+
+* A bus can report the lifetime reads, writes, wear and years left of its disks (#764). It is off until the bus sets `drive_counters = true` and `fleet.smartctl_image` names an image pinned by digest, and `buses`, the bus detail screen, the periodic report, `/metrics` and `doctor` show it.
+* `busfactory depot buses` says who holds the seats on each bus and shows the measured cpu use next to the reserved share (#767).
+* `busfactory doctor --depot` has a `disk-floor` check that warns for a bus held under the free-space floor and names the buses that send no disk figures yet.
+
+### Changed (depot)
+
+* `busfactory depot yard maintain <bus>` drains the bus: it takes no new passengers, the ones riding there finish, and the label comes off when the last one is done. `--now` keeps the old immediate behaviour (#765).
+* The commands that take a bus name ignore letter case, and a name nothing knows is answered with `not_found` and the names that exist, without writing anything (#768).
+* Every Docker call of a reconcile pass has a time limit (`limits.docker_call_timeout_ms`, 5000), so one slow call no longer holds the whole pass, and `status` shows `stale reads` when an old answer was used (#776). A read of the manager is not cancelled at the limit: it finishes in the background and its answer is used when it lands. A manager whose calls take 7, 20 or 60 s places passengers, only slower.
+* Nothing is placed unless the four answers started within `limits.manager_stale_seconds` and the service and task lists started after this coordinator's last create, remove or label change (#776). The queue reason is kept, `status` shows the wait, and `waits for an answer from the manager` is journalled only after a minute. `limits.manager_stale_seconds` is 150 now (it was 30), and the fleet turns unhealthy in `health`, `buses` and `status` when no usable answer is left or a read fails.
+* `yard maintain` waits at most ten pass budgets for a running pass and then answers `coordinator_unavailable` without changing anything; `--now` does not wait (#765).
+* The janitor runs in its own loop and never touches a container of a passenger that is outstanding, so a slow removal no longer holds a pass (#776). The lists that ask Docker for sizes keep their 120 s limit.
+* The other reads of one service (list secrets, inspect, its tasks, the bus list of a create) wait up to 75 s and are no longer cut at 5 s, so passengers start and finish on a manager whose calls take 7 s; a passenger whose service was created after the list started is not judged missing on that list; docker info is read once per pass, and the wall time a pass itself waits for reads no longer counts toward the `control plane degraded` hold, while `p50` and `p95` stay real pass durations (#776). A passenger is judged gone on any list that started after its create, so a service that vanished settles on a manager with 7 s calls; a cancel, stop or timeout waits up to 150 s for a task list that started after it; answers are renewed in the background so the fleet stays healthy during a long pass. A create, secret, label or remove write is no longer cancelled at the call limit: it goes on in the background, once per name, and a create that was lost is looked up by name before it is repeated. The janitor reads the journal again before each removal. `remove` and `inspect` always ask for a fresh task list, and `reload` says that `limits.docker_call_timeout_ms` and `limits.manager_stale_seconds` need a restart (#776, #772).
+
+### Fixed
+
+* `install.sh` checks the macOS signature of the staged binary and signs it ad hoc only when it does not verify, so an install no longer leaves a program that macOS kills at start (#769).
+
+### Added
+
+* `busfactory doctor` has a `signature` check on macOS that fails and names the program when its code signature does not verify, with the `codesign` line that fixes it (#769).
+
+### Changed
+
+* An unknown key in `config.toml` now lists every unknown key with its line and the closest known name, instead of stopping at the first one (#790).
+* `busfactory doctor` has a `config folders` row that names folders in the config directory busfactory does not read. It is a warning and does not change the exit code.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

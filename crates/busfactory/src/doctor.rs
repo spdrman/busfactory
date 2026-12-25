@@ -42,6 +42,21 @@ pub fn build_id() -> String {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn signature_check(exe: &Path, verdict: Result<(), String>) -> Check {
+    let path = exe.display();
+    match verdict {
+        Ok(()) => check("signature", true, format!("{path} has a valid code signature")),
+        Err(why) => check(
+            "signature",
+            false,
+            format!(
+                "{path} has an invalid code signature ({why}). macOS kills a program like this at start, usually with exit 137 and no message, and the program cannot report that itself. Reinstall with install.sh, or run: codesign --force --sign - {path}"
+            ),
+        ),
+    }
+}
+
 fn config_check(g: &Global, paths: &Paths) -> (Check, Option<Config>) {
     let project = g
         .project_dir()
@@ -240,6 +255,38 @@ fn dirs_check(paths: &Paths) -> Check {
     }
 }
 
+fn config_folders_check(paths: &Paths) -> Check {
+    let read = [
+        "drivers",
+        "skills",
+        "routes",
+        "providers",
+        "extension-registry",
+        "depot",
+    ];
+    let mut unread: Vec<String> = std::fs::read_dir(&paths.config)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| !read.contains(&name.as_str()))
+        .collect();
+    unread.sort();
+    if unread.is_empty() {
+        check("config folders", true, "every folder is read")
+    } else {
+        check(
+            "config folders",
+            true,
+            format!(
+                "warning: not read by busfactory, move what you still need: {}",
+                unread.join(", ")
+            ),
+        )
+    }
+}
+
 /// The live numbers C2.3 writes next to the session while it runs (`memory.json`).
 fn session_check(paths: &Paths, id: &str) -> Check {
     if id.parse::<SessionId>().is_err() {
@@ -411,7 +458,21 @@ pub fn doctor(
         worktree_check(&paths),
         index_check(&paths),
         dirs_check(&paths),
+        config_folders_check(&paths),
     ];
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = std::env::current_exe() {
+        let verdict = std::process::Command::new("/usr/bin/codesign")
+            .arg("--verify")
+            .arg(&exe)
+            .output()
+            .map_err(|e| format!("cannot run codesign: {e}"))
+            .and_then(|out| match out.status.success() {
+                true => Ok(()),
+                false => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
+            });
+        checks.push(signature_check(&exe, verdict));
+    }
     // The provider rows follow the config row.
     checks.splice(2..2, providers_check(cfg.as_ref(), &paths.cache, now));
     if let Some(id) = session {
@@ -464,6 +525,56 @@ mod tests {
         let c = store_check(&gone, Some(&cfg));
         assert!(!c.ok, "{}", c.detail);
         assert!(c.detail.contains("work"));
+    }
+
+    #[test]
+    fn a_valid_signature_passes_and_names_the_program_769() {
+        let exe = Path::new("/opt/homebrew/bin/busfactory");
+        let c = signature_check(exe, Ok(()));
+        assert!(c.ok, "{}", c.detail);
+        assert_eq!(c.name, "signature");
+        assert!(
+            c.detail.contains("/opt/homebrew/bin/busfactory"),
+            "{}",
+            c.detail
+        );
+    }
+
+    #[test]
+    fn an_invalid_signature_fails_names_the_program_and_the_fix_769() {
+        let exe = Path::new("/opt/homebrew/bin/busfactory");
+        let c = signature_check(exe, Err("a sealed resource is missing or invalid".into()));
+        assert!(!c.ok);
+        assert_eq!(c.name, "signature");
+        assert!(
+            c.detail.contains("/opt/homebrew/bin/busfactory"),
+            "{}",
+            c.detail
+        );
+        assert!(
+            c.detail.contains("a sealed resource is missing or invalid"),
+            "{}",
+            c.detail
+        );
+        assert!(c.detail.contains("invalid"), "{}", c.detail);
+        assert!(
+            c.detail
+                .contains("codesign --force --sign - /opt/homebrew/bin/busfactory"),
+            "{}",
+            c.detail
+        );
+        assert!(c.detail.contains("install.sh"), "{}", c.detail);
+    }
+
+    #[test]
+    fn the_message_does_not_claim_the_program_can_report_its_own_kill_769() {
+        let c = signature_check(Path::new("/x/busfactory"), Err("invalid".into()));
+        assert!(!c.detail.contains("killed at start"), "{}", c.detail);
+        assert!(
+            c.detail.contains("exit 137") || c.detail.contains("no message"),
+            "{}",
+            c.detail
+        );
     }
 
     fn account(name: &str, provider: &str, url: Option<&str>) -> config::Account {

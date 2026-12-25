@@ -57,6 +57,8 @@ mod arch_share;
 mod budget;
 mod cache;
 mod cleaning;
+mod drain;
+mod drives;
 mod fleet;
 mod fleet_watch;
 mod gc;
@@ -64,12 +66,17 @@ mod headroom;
 mod reap;
 mod runner;
 mod seat_reservations;
+mod seats;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
 const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const STALLED_PASSES: usize = 3;
+const PASS_WINDOW: usize = 200;
+const MAINTAIN_WAIT_PASS_BUDGETS: u32 = 10;
+const WAITS_FOR_ANSWER: &str = "waits for an answer from the manager";
+const WAITS_FOR_ANSWER_AFTER_MS: u64 = 60_000;
 
 type OverBudget = Option<(u64, busfactory_depot_core::slow_pass::SlowPass)>;
 const AUTO_RETRY_BASE_MS: i64 = 30_000;
@@ -87,6 +94,9 @@ pub struct Coordinator {
     held_touches: Mutex<Option<Vec<TicketId>>>,
     last_heartbeat_ms: Mutex<Option<u64>>,
     recent_passes_ms: Mutex<VecDeque<u64>>,
+    pass_window_ms: Mutex<VecDeque<u64>>,
+    stale_reads: Mutex<Vec<(String, u64)>>,
+    placement_held: Mutex<Option<(u64, String)>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
     over_budget: Mutex<OverBudget>,
@@ -108,10 +118,13 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (BusLoad, u64)>>,
+    disks: Mutex<HashMap<String, (u64, u64, u64)>>,
+    load_history: Mutex<busfactory_depot_core::seats::LoadHistory>,
     hold_log: crate::holdback::HoldLog,
     mem_available: Mutex<HashMap<String, (u64, u64)>>,
     backoff: Mutex<busfactory_depot_core::headroom::Backoff>,
     hardware: Mutex<HashMap<String, Hardware>>,
+    disk_rates: Mutex<HashMap<String, (Vec<busfactory_depot_core::io_attribution::DiskRate>, u64)>>,
     io_watch: Mutex<crate::io_watch::IoWatch>,
     readers: store::Readers,
     /// What passenger tokens are made from; see [`runner`].
@@ -121,7 +134,7 @@ pub struct Coordinator {
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
     config_path: Mutex<Option<PathBuf>>,
     last_cleanup_ms: Mutex<Option<u64>>,
-    live_services: Mutex<std::collections::HashSet<String>>,
+    live_services: Mutex<Option<(std::collections::HashSet<String>, std::time::Instant)>>,
     uncleaned: Mutex<HashMap<String, (TripId, String)>>,
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_depot_core::api::LastSweep>>,
     reaping: Mutex<reap::Reaping>,
@@ -446,6 +459,9 @@ impl Coordinator {
             held_touches: Mutex::default(),
             last_heartbeat_ms: Mutex::new(None),
             recent_passes_ms: Mutex::default(),
+            pass_window_ms: Mutex::default(),
+            stale_reads: Mutex::default(),
+            placement_held: Mutex::default(),
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
             over_budget: Mutex::default(),
@@ -465,10 +481,13 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            disks: Mutex::default(),
+            load_history: Mutex::default(),
             hold_log: Default::default(),
             mem_available: Mutex::default(),
             backoff: Mutex::new(backoff),
             hardware: Mutex::default(),
+            disk_rates: Mutex::default(),
             io_watch: Mutex::default(),
             readers,
             janitor: Mutex::default(),
@@ -561,6 +580,61 @@ impl Coordinator {
         Ok(())
     }
 
+    pub(crate) async fn bus_named(
+        &self,
+        name: &str,
+        must_exist: bool,
+    ) -> Result<String, DepotError> {
+        let live = self.backend.buses().await.ok();
+        if let Some(buses) = &live {
+            if let Some(bus) = buses
+                .iter()
+                .find(|bus| bus.hostname.eq_ignore_ascii_case(name))
+            {
+                return Ok(bus.hostname.clone());
+            }
+            let mut shown = buses.iter().filter(|bus| {
+                bus.host
+                    .as_deref()
+                    .is_some_and(|host| host.eq_ignore_ascii_case(name))
+            });
+            if let (Some(bus), None) = (shown.next(), shown.next()) {
+                return Ok(bus.hostname.clone());
+            }
+        }
+        let config = self.config();
+        let mut known: Vec<String> = live
+            .iter()
+            .flatten()
+            .map(|bus| bus.hostname.clone())
+            .collect();
+        known.extend(self.roster()?.into_iter().map(|member| member.hostname));
+        known.extend(config.fleet.expected_buses.iter().cloned());
+        known.extend(config.buses.keys().cloned());
+        if let Some(found) = known.iter().find(|bus| bus.eq_ignore_ascii_case(name)) {
+            return Ok(found.clone());
+        }
+        if must_exist && live.is_some() {
+            let mut listed: Vec<String> = Vec::new();
+            for bus in known {
+                if !listed.iter().any(|seen| seen.eq_ignore_ascii_case(&bus)) {
+                    listed.push(bus);
+                }
+            }
+            listed.sort_by_key(|bus| bus.to_ascii_lowercase());
+            let said = if listed.is_empty() {
+                "there are no buses".to_owned()
+            } else {
+                format!("the buses are {}", listed.join(", "))
+            };
+            return Err(DepotError::new(
+                ErrorCode::NotFound,
+                format!("no bus named {name}; {said}"),
+            ));
+        }
+        Ok(name.to_owned())
+    }
+
     pub async fn set_role(
         &self,
         who: &Principal,
@@ -568,7 +642,8 @@ impl Coordinator {
         change: &roster::RoleChange,
     ) -> Result<(), DepotError> {
         Self::operator_naming_a_host(who, name)?;
-        self.change_role(who, name, change, None).await
+        let name = self.bus_named(name, false).await?;
+        self.change_role(who, &name, change, None).await
     }
 
     async fn change_role(
@@ -579,6 +654,21 @@ impl Coordinator {
         lease: Option<&RoleLeaseChange>,
     ) -> Result<(), DepotError> {
         use busfactory_depot_core::config::Role;
+        let hostname = match self.backend.buses().await {
+            Ok(buses) if !buses.iter().any(|w| w.hostname.eq_ignore_ascii_case(name)) => {
+                let mut named = buses.iter().filter(|w| {
+                    w.host
+                        .as_deref()
+                        .is_some_and(|host| host.eq_ignore_ascii_case(name))
+                });
+                named
+                    .next()
+                    .filter(|_| named.next().is_none())
+                    .map(|w| w.hostname.clone())
+            }
+            _ => None,
+        };
+        let name = hostname.as_deref().unwrap_or(name);
         if change.role == Role::Bus && self.config().server.reserve.is_none() {
             let buses = self.backend.buses().await.map_err(|e| {
                 DepotError::new(
@@ -633,6 +723,8 @@ impl Coordinator {
         lease: &RoleLeaseChange,
     ) -> Result<(), DepotError> {
         Self::operator_naming_a_host(who, name)?;
+        let name = self.bus_named(name, false).await?;
+        let name = name.as_str();
         if lease.for_seconds == 0 || lease.for_seconds > role_lease::MAX_LEASE_SECONDS {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
@@ -730,8 +822,10 @@ impl Coordinator {
         who: &Principal,
         name: &str,
         change: &roster::BusChange,
-    ) -> Result<(), DepotError> {
+    ) -> Result<usize, DepotError> {
         Self::operator_naming_a_host(who, name)?;
+        let name = self.bus_named(name, true).await?;
+        let name = name.as_str();
         if change.standing == roster::Standing::In {
             let config = self.config();
             let by_role = config.bus_roles().any(|(bus, role)| {
@@ -750,6 +844,24 @@ impl Coordinator {
                 ));
             }
         }
+        let draining = change.standing == roster::Standing::Maintenance && !change.now;
+        let _pass = match draining {
+            true => {
+                let patience = Duration::from_millis(self.config().limits.pass_budget_ms)
+                    * MAINTAIN_WAIT_PASS_BUDGETS;
+                let held = tokio::time::timeout(patience, self.tick.lock()).await;
+                Some(held.map_err(|_| {
+                    DepotError::new(
+                        ErrorCode::CoordinatorUnavailable,
+                        format!(
+                            "a reconcile pass is still running after {} s, so {name} was not changed; try again in a minute, or use --now to skip the wait",
+                            patience.as_secs()
+                        ),
+                    )
+                })?)
+            }
+            false => None,
+        };
         let _labels = self.label_changes.lock().await;
         {
             let db = lock(&self.db);
@@ -765,13 +877,33 @@ impl Coordinator {
             role_lease::bus_changed_by_hand(&tx, name)?;
             tx.commit().map_err(internal)?;
         }
+        let riding = match draining {
+            true => self.riding_on(name).await.map_err(|e| {
+                DepotError::new(
+                    ErrorCode::ManagerUnavailable,
+                    format!("{}; {name} is held for maintenance and keeps its label until a pass can count who rides", e.message),
+                )
+            })?,
+            false => 0,
+        };
+        if riding > 0 {
+            self.audit(
+                &who.name,
+                "bus_drain",
+                name,
+                serde_json::json!({ "riding": riding, "why": change.why }),
+            );
+            return Ok(riding);
+        }
         let applied = match change.standing {
             roster::Standing::In => self.backend.restore_node_label(name).await,
             roster::Standing::Out | roster::Standing::Maintenance => {
                 self.backend.drop_node_label(name).await
             }
         };
-        applied.map_err(|e| DepotError::new(ErrorCode::ManagerUnavailable, e.message))
+        applied
+            .map(|()| 0)
+            .map_err(|e| DepotError::new(ErrorCode::ManagerUnavailable, e.message))
     }
 
     pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {
@@ -837,12 +969,39 @@ impl Coordinator {
                 serde_json::json!({ "changed": reloaded.changed, "restart_needed": reloaded.restart_needed }),
             );
         }
+        let config = self.config();
+        for w in lock(&self.seen_buses).iter_mut() {
+            let budget = budget_of(&config, w);
+            let disk = DiskInfo {
+                budget,
+                ..w.disk.unwrap_or_default()
+            };
+            w.disk = (budget.is_some()
+                || disk.reserved > 0
+                || disk.free.is_some()
+                || disk.total.is_some())
+            .then_some(disk);
+        }
         self.wake.notify_one();
         Ok(reloaded)
     }
 
     pub async fn run(&self) {
-        tokio::join!(self.dispatch_loop(), self.upkeep_loop(), self.reap_loop());
+        tokio::join!(
+            self.dispatch_loop(),
+            self.upkeep_loop(),
+            self.reap_loop(),
+            self.cleanup_loop(),
+            self.drive_loop()
+        );
+    }
+
+    async fn drive_loop(&self) {
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        loop {
+            self.read_drives().await;
+            tokio::time::sleep(Duration::from_secs(600)).await;
+        }
     }
 
     async fn upkeep_loop(&self) {
@@ -966,12 +1125,17 @@ impl Coordinator {
         Some((line, slow))
     }
 
-    pub(crate) fn note_pass(&self, duration_ms: u64) {
+    pub(crate) fn note_pass(&self, duration_ms: u64, waited_on_reads_ms: u64) {
         let mut recent = lock(&self.recent_passes_ms);
         if recent.len() == STALLED_PASSES {
             recent.pop_front();
         }
-        recent.push_back(duration_ms);
+        recent.push_back(duration_ms.saturating_sub(waited_on_reads_ms));
+        let mut window = lock(&self.pass_window_ms);
+        if window.len() == PASS_WINDOW {
+            window.pop_front();
+        }
+        window.push_back(duration_ms);
     }
 
     fn heartbeat(&self) {
@@ -1525,7 +1689,7 @@ impl Coordinator {
             .iter()
             .map(|w| {
                 let arm = arms.iter().find(|a| a.platform == w.platform);
-                bus_fit(&self.config().fleet, w, arm.unwrap_or(&arms[0]))
+                bus_fit(&self.config(), w, arm.unwrap_or(&arms[0]))
             })
             .collect();
         Placement {
@@ -2175,22 +2339,54 @@ impl Coordinator {
             .unwrap_or_default()
     }
 
+    fn floor_hold(&self, bus: &BusInfo) -> Option<String> {
+        let limits = &self.config().limits;
+        let disk = bus.disk?;
+        let mut why = disk.below_floor(
+            limits.disk_floor_percent,
+            limits.floor_bytes(disk.total.unwrap_or(0)),
+        )?;
+        if let Some(cache) = bus.disk_cache_bytes {
+            why.push_str(&format!(
+                ", {} of it held by saved build caches",
+                format_bytes(cache)
+            ));
+        }
+        Some(why)
+    }
+
     fn overlay_disk(&self, buses: &mut [BusInfo], placed: &[Record]) {
         let config = self.config();
-        let limits = &config.limits;
-        let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
+        let now = self.clock.now_ms();
+        let reports = lock(&self.disks).clone();
+        let cached = self
+            .readers
+            .get()
+            .and_then(|db| store::cache_bytes_by_bus(&db))
+            .unwrap_or_default();
         for w in buses {
-            let budget = [w.display_name(), w.hostname.as_str(), w.id.as_str()]
-                .into_iter()
-                .find_map(|name| config.buses.get(name))
-                .and_then(|bus| parse_bytes(bus.disk.as_deref()?).ok());
+            let budget = budget_of(&config, w);
+            w.disk_cache_bytes = cached
+                .get(&w.id)
+                .or_else(|| cached.get(&w.hostname))
+                .copied()
+                .filter(|bytes| *bytes > 0);
             let reserved: u64 = placed
                 .iter()
                 .map(|r| &r.passenger)
                 .filter(|passenger| passenger.trip.bus_id.as_deref() == Some(w.id.as_str()))
                 .filter_map(|passenger| passenger.request.disk_bytes)
                 .sum();
-            let seen = w.disk.unwrap_or_default();
+            let mut seen = w.disk.unwrap_or_default();
+            if let Some((free, total, _)) = reports
+                .get(&w.id)
+                .filter(|(_, _, at)| now.saturating_sub(*at) <= LOAD_TTL_MS)
+            {
+                seen.free = Some(*free);
+                seen.total = Some(*total);
+            }
+            w.disk_note = (seen.free.is_none() || seen.total.is_none())
+                .then(|| "disk not reported".to_owned());
             if budget.is_none() && reserved == 0 && seen.free.is_none() && seen.total.is_none() {
                 continue;
             }
@@ -2201,7 +2397,7 @@ impl Coordinator {
             };
             w.disk = Some(disk);
             if w.availability == Availability::Ready {
-                if let Some(why) = disk.below_floor(limits.disk_floor_percent, floor_bytes) {
+                if let Some(why) = self.floor_hold(w) {
                     w.availability = Availability::Draining;
                     w.availability_reason.get_or_insert(why);
                 }
@@ -2210,7 +2406,7 @@ impl Coordinator {
     }
 
     async fn fleet_buses(&self) -> Result<Vec<BusInfo>, BackendError> {
-        Ok(self.with_disk(self.with_loads(self.backend.buses().await?)))
+        Ok(self.with_maintenance(self.with_disk(self.with_loads(self.backend.buses().await?))))
     }
 
     fn with_disk(&self, mut buses: Vec<BusInfo>) -> Vec<BusInfo> {
@@ -2232,6 +2428,16 @@ impl Coordinator {
             .filter(|since| removal::is_stuck(**since, now))
             .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
+        let passes = fleet::spread(lock(&self.pass_window_ms).iter().copied().collect());
+        status.pass_duration_ms_p50 = (passes.count > 0).then_some(passes.p50);
+        status.pass_duration_ms_p95 = (passes.count > 0).then_some(passes.p95);
+        status.stale_reads = lock(&self.stale_reads)
+            .iter()
+            .map(|(call, age_ms)| format!("{call} {} s old", age_ms / 1000))
+            .collect();
+        status.placement_wait = lock(&self.placement_held)
+            .as_ref()
+            .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));
         status.buses = reply.buses.iter().map(fleet::bus_use).collect();
         status.report_fields = busfactory_depot_core::api::REPORT_FIELDS
             .iter()
@@ -2240,9 +2446,16 @@ impl Coordinator {
         status
     }
 
+    pub fn report_disk(&self, bus: &str, free: u64, total: u64) {
+        lock(&self.disks).insert(bus.to_string(), (free, total, self.clock.now_ms()));
+    }
+
     pub fn report_load(&self, bus: &str, load: BusLoad) {
         let now = self.clock.now_ms();
         lock(&self.loads).insert(bus.to_string(), (load, now));
+        if let Some(busy) = load.cpu_busy_pct {
+            lock(&self.load_history).record(bus, now, busy);
+        }
         let change =
             lock(&self.io_watch).observe(bus, now, load.io_pct, LOAD_TTL_MS, &self.config().fleet);
         if let Some(detail) = change {
@@ -2483,8 +2696,11 @@ impl Coordinator {
         let seen = buses.clone();
         let (gone, fleet_now, fleet_peak_24h) = self.bus_summary(&buses, now).unwrap_or_default();
         let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &buses);
+        let seats = self.seats(&buses);
         BusesResponse {
             io_top,
+            drive_life: self.drive_life(&buses),
+            seats,
             buses,
             observed_at_ms: now,
             backend_healthy: backend_error.is_none(),
@@ -2608,10 +2824,14 @@ impl Coordinator {
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
         let commits_before = self.journal_commits();
         let mut timings: Vec<(Phase, u64)> = Vec::new();
-        let result = self.pass(started, &mut timings).await;
+        let waits: Arc<Mutex<crate::swarm::PassWaits>> = Arc::default();
+        let result = crate::swarm::PASS_WAITS
+            .scope(waits.clone(), self.pass(started, &mut timings))
+            .await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         *lock(&self.last_pass_ms) = Some(duration_ms);
-        self.note_pass(duration_ms);
+        let waited_on_reads = u64::try_from(lock(&waits).total().as_millis()).unwrap_or(u64::MAX);
+        self.note_pass(duration_ms, waited_on_reads);
         let slowest_call = self.backend.take_slowest_call();
         let slow = (duration_ms >= self.config().limits.pass_budget_ms).then(|| {
             let timed = |wanted: Phase| {
@@ -2680,6 +2900,39 @@ impl Coordinator {
         result
     }
 
+    fn wait_for_answer(&self) -> Result<(), DepotError> {
+        let queued = store::in_states(&*self.readers.get()?, &[PassengerState::Queued])?;
+        let changing: Vec<TripId> = queued
+            .iter()
+            .filter(|r| {
+                steady_reason(r.passenger.reason.as_deref().unwrap_or_default()) != WAITS_FOR_ANSWER
+            })
+            .map(|r| r.passenger.trip.id)
+            .collect();
+        if changing.is_empty() {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        let _held = TouchHold::hold(self);
+        for trip in changing {
+            let change = Change {
+                reason: Some(WAITS_FOR_ANSWER),
+                ..Change::default()
+            };
+            self.advance(&tx, trip, PassengerState::Queued, change)?;
+        }
+        tx.commit().map_err(internal)
+    }
+
+    fn set_backend_error(&self, now: Option<String>) {
+        let mut error = lock(&self.backend_error);
+        if *error != now {
+            *error = now;
+            self.touch_all();
+        }
+    }
+
     async fn watch_membership(&self) {
         let now = self.clock.now_ms();
         {
@@ -2709,13 +2962,8 @@ impl Coordinator {
         let asked = std::time::Instant::now();
         let health = self.backend.health().await;
         timings.push((Phase::Health, elapsed_ms(asked)));
-        {
-            let mut error = lock(&self.backend_error);
-            let now = health.as_ref().err().map(|e| e.message.clone());
-            if *error != now {
-                *error = now;
-                self.touch_all();
-            }
+        if let Err(e) = &health {
+            self.set_backend_error(Some(e.message.clone()));
         }
         if health.is_err() {
             for phase in [Phase::Expire, Phase::Gc] {
@@ -2727,21 +2975,33 @@ impl Coordinator {
         let listing = std::time::Instant::now();
         let fleet_observation = self.backend.fleet_observation().await;
         timings.push((Phase::Observation, elapsed_ms(listing)));
+        self.set_backend_error(fleet_observation.as_ref().err().map(|e| e.message.clone()));
         let fleet_observation = fleet_observation.map_err(backend_error)?;
+        let stale = self.backend.stale_reads();
+        let placement_wait = self.backend.placement_wait();
+        let unlisted = self.backend.not_yet_listed();
+        *lock(&self.stale_reads) = stale.clone();
         let followed = std::time::Instant::now();
         let outstanding: Vec<PassengerState> = PassengerState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
         let records = store::in_states(&*self.readers.get()?, &outstanding)?;
-        let buses = self.with_disk(self.with_loads(fleet_observation.buses));
+        let buses = self.with_maintenance(self.with_disk(self.with_loads(fleet_observation.buses)));
         *lock(&self.seen_buses) = buses.clone();
         let services: HashMap<String, ServiceObservation> = fleet_observation
             .services
             .into_iter()
             .map(|s| (s.name.clone(), s))
             .collect();
-        *lock(&self.live_services) = services.keys().cloned().collect();
+        *lock(&self.live_services) = Some((
+            services
+                .keys()
+                .cloned()
+                .chain(unlisted.iter().cloned())
+                .collect(),
+            std::time::Instant::now(),
+        ));
         let mut stops = Vec::new();
         for record in records {
             let key = record.passenger.id.to_string();
@@ -2750,6 +3010,9 @@ impl Coordinator {
                 record.passenger.id,
                 record.passenger.trip.number,
             );
+            if unlisted.contains(&name) && !services.contains_key(&name) {
+                continue;
+            }
             let decided = stops.len();
             match self
                 .follow(&record, &buses, services.get(&name).cloned(), &mut stops)
@@ -2775,7 +3038,26 @@ impl Coordinator {
         self.record_observed()?;
         timings.push((Phase::Follow, elapsed_ms(followed)));
         let dispatched = std::time::Instant::now();
-        let placed = self.dispatch(&buses).await;
+        let placed = if let Some(why) = placement_wait {
+            let now = self.clock.now_ms();
+            let since = {
+                let mut held = lock(&self.placement_held);
+                let since = held.as_ref().map_or(now, |(since, _)| *since);
+                *held = Some((since, why.clone()));
+                since
+            };
+            if self.news("placement-stale", &why) {
+                tracing::warn!("nothing is placed: {why}");
+            }
+            match now.saturating_sub(since) >= WAITS_FOR_ANSWER_AFTER_MS {
+                true => self.wait_for_answer(),
+                false => Ok(()),
+            }
+        } else {
+            *lock(&self.placement_held) = None;
+            self.settled("placement-stale");
+            self.dispatch(&buses).await
+        };
         timings.push((Phase::Dispatch, elapsed_ms(dispatched)));
         let ran_before: Vec<(Phase, u64)> = lock(&self.phase_ran)
             .iter()
@@ -2828,12 +3110,9 @@ impl Coordinator {
                 }
                 swept
             }
-            Phase::Cleanup => {
-                self.cleanup_pass().await;
-                Ok(())
-            }
             Phase::Watch => {
                 self.watch_fleet(buses).await;
+                self.finish_drains(buses).await;
                 self.watch_output().await;
                 Ok(())
             }
@@ -3540,7 +3819,7 @@ impl Coordinator {
                     Some(deadline())
                 }
                 Some("stop:unschedulable") => Some(unschedulable(
-                    &never_fits(buses, &self.expected(), &passenger.request)
+                    &never_fits(buses, &self.holding_later(), &passenger.request)
                         .unwrap_or_else(|| "no bus can ever fit this passenger".to_string()),
                 )),
                 Some("stop:infrastructure_failed") => Some(refused(
@@ -3677,7 +3956,8 @@ impl Coordinator {
                 }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                if let Some(message) = never_fits(buses, &self.expected(), &passenger.request) {
+                if let Some(message) = never_fits(buses, &self.holding_later(), &passenger.request)
+                {
                     stops.push(unschedulable(&message));
                     return Ok(());
                 }
@@ -4200,7 +4480,7 @@ impl Coordinator {
                 }
                 continue;
             }
-            if let Some(message) = never_fits(buses, &self.expected(), &passenger.request) {
+            if let Some(message) = never_fits(buses, &self.holding_later(), &passenger.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
                     Some(ErrorCode::Unschedulable),
@@ -4384,6 +4664,55 @@ impl Coordinator {
                 let mut reason =
                     format!("number {waiting} in the queue, waiting for room on a bus");
                 for n in slots.iter().filter(|n| arches.contains(&n.platform.arch)) {
+                    let missing: Vec<&str> = requires
+                        .iter()
+                        .filter(|r| !n.labels.contains(r))
+                        .map(String::as_str)
+                        .collect();
+                    let kept_for: Vec<&str> = n
+                        .exclusive
+                        .iter()
+                        .filter(|e| !requires.contains(e))
+                        .map(String::as_str)
+                        .collect();
+                    if !missing.is_empty() {
+                        reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
+                    }
+                    if !kept_for.is_empty() {
+                        reason.push_str(&format!(
+                            "; {} takes only passengers that require {}",
+                            n.name,
+                            kept_for.join(", ")
+                        ));
+                    }
+                    if !missing.is_empty() || !kept_for.is_empty() {
+                        continue;
+                    }
+                    let mut short = Vec::new();
+                    if want.nano_cpus > n.free.nano_cpus {
+                        short.push(format!(
+                            "cpu (wants {}, free {})",
+                            format_cpu(want.nano_cpus),
+                            format_cpu(n.free.nano_cpus)
+                        ));
+                    }
+                    if want.memory_bytes > n.free.memory_bytes {
+                        short.push(format!(
+                            "memory (wants {}, free {})",
+                            format_memory(want.memory_bytes),
+                            format_memory(n.free.memory_bytes)
+                        ));
+                    }
+                    if let Some((wanted, free)) = disk_short(n) {
+                        short.push(format!(
+                            "disk (wants {}, budget left {})",
+                            format_bytes(wanted),
+                            format_bytes(free)
+                        ));
+                    }
+                    if !short.is_empty() {
+                        reason.push_str(&format!("; {}: {}", n.name, short.join(", ")));
+                    }
                     if let Some(wait) = disk_wait(n) {
                         reason.push_str(&format!("; {wait}"));
                     }
@@ -4393,27 +4722,6 @@ impl Coordinator {
                     if let Some(wait) = overcommit_wait(n, gap) {
                         reason.push_str(&format!("; {wait}"));
                     }
-                    let missing: Vec<&str> = requires
-                        .iter()
-                        .filter(|r| !n.labels.contains(r))
-                        .map(String::as_str)
-                        .collect();
-                    if !missing.is_empty() {
-                        reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
-                    }
-                    let kept_for: Vec<&str> = n
-                        .exclusive
-                        .iter()
-                        .filter(|e| !requires.contains(e))
-                        .map(String::as_str)
-                        .collect();
-                    if !kept_for.is_empty() {
-                        reason.push_str(&format!(
-                            "; {} takes only passengers that require {}",
-                            n.name,
-                            kept_for.join(", ")
-                        ));
-                    }
                     if let (true, Some(fault)) = (gpus > 0, &n.gpu_fault) {
                         reason.push_str(&format!("; {} gpu probe failed: {fault}", n.name));
                     } else if gpus > n.gpus_free && n.gpus > 0 {
@@ -4421,6 +4729,16 @@ impl Coordinator {
                             "; {} has {} of {} GPUs free",
                             n.name, n.gpus_free, n.gpus
                         ));
+                    }
+                }
+                for n in buses.iter().filter(|n| {
+                    n.eligible
+                        && n.availability == Availability::Draining
+                        && arches.contains(&n.platform.arch)
+                        && requires.iter().all(|r| n.labels.contains(r))
+                }) {
+                    if let Some(why) = self.floor_hold(n) {
+                        reason.push_str(&format!("; waits for disk on {} ({why})", n.hostname));
                     }
                 }
                 if let Some(holder) = holder_waited_for {
@@ -4433,8 +4751,10 @@ impl Coordinator {
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
                 }
-                for (name, why) in out_buses_holding(buses, &self.expected(), &passenger.request) {
-                    reason.push_str(&format!("; waits for {name} (out: {why})"));
+                for (name, why) in
+                    out_buses_holding(buses, &self.holding_later(), &passenger.request)
+                {
+                    reason.push_str(&format!("; waits for {name} ({why})"));
                 }
                 if steady_reason(passenger.reason.as_deref().unwrap_or_default())
                     != steady_reason(&reason)
@@ -4899,6 +5219,8 @@ fn steady_reason(reason: &str) -> String {
         .strip_prefix("number ")
         .and_then(|r| r.split_once(" in the queue, "))
         .map_or(reason, |(_, rest)| rest);
+    let rest = without_between(rest, "free-space floor: ", " (floor ");
+    let rest = without_between(&rest, ", ", " of it held by saved build caches");
     [
         "io pressure ",
         "memory pressure ",
@@ -4909,7 +5231,7 @@ fn steady_reason(reason: &str) -> String {
         "%, load ",
     ]
     .into_iter()
-    .fold(rest.to_string(), |text, marker| {
+    .fold(rest, |text, marker| {
         let mut steady = String::new();
         let mut tail = text.as_str();
         while let Some(at) = tail.find(marker) {
@@ -4920,6 +5242,16 @@ fn steady_reason(reason: &str) -> String {
         steady.push_str(tail);
         steady
     })
+}
+
+fn without_between(text: &str, from: &str, to: &str) -> String {
+    let Some(end) = text.find(to) else {
+        return text.to_owned();
+    };
+    match text[..end].rfind(from) {
+        Some(start) => format!("{}{}", &text[..start + from.len()], &text[end..]),
+        None => text.to_owned(),
+    }
 }
 
 fn with_position(reason: &str, position: u32) -> String {
@@ -4965,7 +5297,7 @@ fn placement_score(
     }
 }
 
-fn bus_fit(fleet: &Fleet, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
+fn bus_fit(config: &DepotConfig, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
     let mut blockers = Vec::new();
     if !bus.eligible {
         blockers.push(Blocker::NotEligible);
@@ -5008,39 +5340,67 @@ fn bus_fit(fleet: &Fleet, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
             });
         }
     }
-    let score = blockers.is_empty().then(|| {
+    let mut remarks = Vec::new();
+    let missing: Vec<&str> = bus.missing(&request.requires).map(String::as_str).collect();
+    if !missing.is_empty() {
+        remarks.push(format!("{} lacks {}", bus.hostname, missing.join(", ")));
+    }
+    let kept_for: Vec<&str> = bus
+        .exclusive
+        .iter()
+        .filter(|e| !request.requires.contains(e))
+        .map(String::as_str)
+        .collect();
+    if !kept_for.is_empty() {
+        remarks.push(format!(
+            "{} takes only passengers that require {}",
+            bus.hostname,
+            kept_for.join(", ")
+        ));
+    }
+    if config.is_control(bus) {
+        remarks.push(format!(
+            "{} is a control bus and takes no passengers",
+            bus.hostname
+        ));
+    }
+    let score = (blockers.is_empty() && remarks.is_empty()).then(|| {
         let left = ResourceRequest {
             nano_cpus: free_cpus.saturating_sub(request.resources.nano_cpus),
             memory_bytes: free_bytes.saturating_sub(request.resources.memory_bytes),
         };
-        placement_score(fleet, bus.total, left, bus.load)
+        placement_score(&config.fleet, bus.total, left, bus.load)
     });
     BusFit {
         bus: bus.id.clone(),
         blockers,
+        remarks,
         score,
     }
 }
 
 fn on_roster<'a>(
     buses: &'a [BusInfo],
-    expected: &'a [String],
+    holding_later: &'a [(String, roster::Standing)],
 ) -> impl Iterator<Item = &'a BusInfo> {
-    buses
-        .iter()
-        .filter(move |w| w.eligible || expected.iter().any(|n| n.eq_ignore_ascii_case(&w.hostname)))
+    buses.iter().filter(move |w| {
+        w.eligible
+            || holding_later
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(&w.hostname))
+    })
 }
 
 fn out_buses_holding(
     buses: &[BusInfo],
-    expected: &[String],
+    holding_later: &[(String, roster::Standing)],
     request: &PassengerRequest,
 ) -> Vec<(String, String)> {
     if !request.alternatives.is_empty() {
         return request
             .arms()
             .iter()
-            .flat_map(|arm| out_buses_holding(buses, expected, arm))
+            .flat_map(|arm| out_buses_holding(buses, holding_later, arm))
             .collect();
     }
     if buses.iter().any(|w| {
@@ -5053,7 +5413,7 @@ fn out_buses_holding(
     }) {
         return Vec::new();
     }
-    on_roster(buses, expected)
+    on_roster(buses, holding_later)
         .filter(|w| !w.eligible)
         .filter(|w| {
             w.could_hold(
@@ -5063,27 +5423,43 @@ fn out_buses_holding(
                 request.gpus,
             )
         })
-        .map(|w| (w.hostname.clone(), w.ineligible_reasons.join(", ")))
+        .map(|w| {
+            let in_maintenance = holding_later.iter().any(|(name, standing)| {
+                *standing == roster::Standing::Maintenance && name.eq_ignore_ascii_case(&w.hostname)
+            });
+            let why = if in_maintenance {
+                "in maintenance".to_string()
+            } else {
+                format!("out: {}", w.ineligible_reasons.join(", "))
+            };
+            (w.hostname.clone(), why)
+        })
         .collect()
+}
+
+fn budget_of(config: &DepotConfig, bus: &BusInfo) -> Option<u64> {
+    [bus.hostname.as_str(), bus.id.as_str(), bus.display_name()]
+        .into_iter()
+        .find_map(|name| parse_bytes(config.buses.get(name)?.disk.as_deref()?).ok())
 }
 
 fn never_fits(
     buses: &[BusInfo],
-    expected: &[String],
+    holding_later: &[(String, roster::Standing)],
     request: &PassengerRequest,
 ) -> Option<String> {
     if !request.alternatives.is_empty() {
         let reasons: Vec<Option<String>> = request
             .arms()
             .iter()
-            .map(|arm| never_fits(buses, expected, arm))
+            .map(|arm| never_fits(buses, holding_later, arm))
             .collect();
         return reasons
             .iter()
             .all(Option::is_some)
             .then(|| reasons.into_iter().flatten().collect::<Vec<_>>().join("; "));
     }
-    let mut eligible = on_roster(buses, expected).peekable();
+    let mut eligible = on_roster(buses, holding_later).peekable();
     eligible.peek()?;
     let eligible: Vec<&BusInfo> = eligible.collect();
     let holds = |w: &&BusInfo, requires: &[String], gpus: u32| {
@@ -5171,6 +5547,30 @@ mod tests {
     use busfactory_depot_core::fake::FakeBackend;
 
     use super::*;
+
+    #[test]
+    fn a_floor_reason_does_not_change_while_only_the_free_bytes_move_793() {
+        let held = |free_mib: u64, cache_mib: u64| {
+            let disk = busfactory_depot_core::bus::DiskInfo {
+                free: Some(free_mib << 20),
+                total: Some(20_000 << 20),
+                ..Default::default()
+            };
+            let why = disk.below_floor(10, 5_000 << 20).unwrap();
+            format!(
+                "number 2 in the queue, waits for disk on n1 ({why}, {} of it held by saved build caches)",
+                format_bytes(cache_mib << 20)
+            )
+        };
+        assert_eq!(
+            steady_reason(&held(4_813, 1_001)),
+            steady_reason(&held(4_790, 1_007))
+        );
+        assert_ne!(
+            steady_reason(&held(4_813, 1_001)),
+            steady_reason("waits for disk on n2 (disk not reported)")
+        );
+    }
 
     #[test]
     fn reads_do_not_wait_behind_a_write_in_progress() {
@@ -5312,23 +5712,23 @@ mod tests {
     #[test]
     fn three_slow_passes_in_a_row_degrade_the_control_plane_670() {
         let (_dir, _clock, _backend, coordinator) = open_fleet();
-        coordinator.note_pass(5_100);
-        coordinator.note_pass(7_000);
+        coordinator.note_pass(5_100, 0);
+        coordinator.note_pass(7_000, 0);
         assert_eq!(coordinator.degraded(), None);
-        coordinator.note_pass(18_622);
+        coordinator.note_pass(18_622, 0);
         let why = coordinator.degraded().unwrap();
         assert!(why.contains("3 passes"), "{why}");
-        coordinator.note_pass(300);
+        coordinator.note_pass(300, 0);
         assert_eq!(coordinator.degraded(), None);
     }
 
     #[test]
     fn two_slow_passes_and_a_fast_one_do_not_degrade_670() {
         let (_dir, _clock, _backend, coordinator) = open_fleet();
-        coordinator.note_pass(6_000);
-        coordinator.note_pass(300);
-        coordinator.note_pass(6_000);
-        coordinator.note_pass(6_000);
+        coordinator.note_pass(6_000, 0);
+        coordinator.note_pass(300, 0);
+        coordinator.note_pass(6_000, 0);
+        coordinator.note_pass(6_000, 0);
         assert_eq!(coordinator.degraded(), None);
     }
 
@@ -5337,7 +5737,7 @@ mod tests {
         let (_dir, _clock, backend, coordinator) = open_fleet();
         let passenger = submit(&coordinator, "k");
         for ms in [5_100, 7_000, 18_622] {
-            coordinator.note_pass(ms);
+            coordinator.note_pass(ms, 0);
         }
         let held = "held: control plane degraded (3 passes in a row over 5 s)";
         let status = coordinator.status(&alice(), passenger).unwrap();

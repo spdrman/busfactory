@@ -17,7 +17,7 @@ use busfactory_depot_core::luggage::{pack, LuggageLimits, PackOptions};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::LogStream;
 use busfactory_depot_core::request::{is_env_name, MAX_EXTRA_LUGGAGE};
-use busfactory_depot_core::resources::{format_bytes, format_memory, parse_bytes};
+use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_depot_core::GpuProbe;
 use busfactory_depot_core::{
     Arch, Blocker, DepotError, ErrorCode, ParcelPattern, PassengerState, PassengerStatus,
@@ -30,6 +30,7 @@ use crate::client::{download_parcel, HttpClient};
 use crate::register;
 
 const RECONNECT: Duration = Duration::from_secs(60);
+const REASON_AGAIN: Duration = Duration::from_secs(30);
 const INTERRUPTED: u8 = 130;
 
 fn say(line: &str) {
@@ -138,6 +139,7 @@ fn change_bus(
     name: &str,
     standing: crate::roster::Standing,
     why: &str,
+    now: bool,
     config_path: Option<&Path>,
     json: bool,
 ) -> u8 {
@@ -151,8 +153,9 @@ fn change_bus(
         let change = crate::roster::BusChange {
             standing,
             why: why.to_owned(),
+            now,
         };
-        runtime.block_on(async {
+        let riding = runtime.block_on(async {
             HttpClient::connect_following(&config)
                 .await?
                 .set_bus(name, &change)
@@ -162,11 +165,15 @@ fn change_bus(
             (Some(file), Standing::Out) => crate::buses::remove_from_config(file, name),
             _ => Ok(false),
         }
+        .map(|listed| (listed, riding))
     });
     match done {
-        Ok(listed) => {
+        Ok((listed, riding)) => {
             let said = match standing {
                 Standing::In => format!("{name} is in the fleet: its label is on and the roster says in"),
+                Standing::Maintenance if riding > 0 => format!(
+                    "{name} is draining: it takes no new passengers, {riding} still riding; its label comes off when the last one is done, busfactory depot yard maintain {name} --now stops them at once"
+                ),
                 Standing::Maintenance => format!(
                     "{name} is in maintenance: its label is off and the roster keeps it; busfactory depot bus check-in {name} brings it back"
                 ),
@@ -177,7 +184,7 @@ fn change_bus(
             };
             if json {
                 say_json(
-                    &serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed }),
+                    &serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed, "riding": riding }),
                 );
             } else {
                 say(&said);
@@ -337,19 +344,21 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
     if let Action::Bus(_) | Action::Yard(_) = &action {
         use crate::cli::{BusAction, YardAction};
         use crate::roster::Standing;
-        let (name, standing, why) = match &action {
+        let (name, standing, why, now) = match &action {
             Action::Bus(BusAction::Role {
                 name,
                 role,
                 why,
                 lease,
             }) => return change_role(name, *role, why, lease.as_deref(), config, json),
-            Action::Bus(BusAction::CheckIn { name, why }) => (name, Standing::In, why),
-            Action::Bus(BusAction::CheckOut { name, why }) => (name, Standing::Out, why),
-            Action::Yard(YardAction::Maintain { name, why }) => (name, Standing::Maintenance, why),
+            Action::Bus(BusAction::CheckIn { name, why }) => (name, Standing::In, why, &false),
+            Action::Bus(BusAction::CheckOut { name, why }) => (name, Standing::Out, why, &false),
+            Action::Yard(YardAction::Maintain { name, why, now }) => {
+                (name, Standing::Maintenance, why, now)
+            }
             _ => unreachable!(),
         };
-        return change_bus(name, standing, why, config, json);
+        return change_bus(name, standing, why, *now, config, json);
     }
     if let Action::Audit { since } = &action {
         return show_audit(since, config, coordinator, json);
@@ -386,6 +395,29 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
                 }
                 if let Action::Restart { reason } = &action {
                     return crate::restart::restart(&client, reason).await;
+                }
+                if let Action::Reload = &action {
+                    return match client.reload().await {
+                        Ok(done) => {
+                            if json {
+                                println!("{}", serde_json::to_string(&done).unwrap_or_default());
+                            } else {
+                                println!(
+                                    "reloaded the config, changed: {}",
+                                    if done.changed.is_empty() { "nothing".to_owned() } else { done.changed.join(", ") }
+                                );
+                                if !done.restart_needed.is_empty() {
+                                    println!("these need a restart: {}", done.restart_needed.join(", "));
+                                }
+                            }
+                            Ok(0)
+                        }
+                        Err(e) if e.code == ErrorCode::CoordinatorUnavailable => Err(DepotError::new(
+                            e.code,
+                            format!("{} (on the manager, docker kill --signal=HUP {} does the same by signal)", e.message, crate::restart::CONTAINER),
+                        )),
+                        Err(e) => Err(e),
+                    };
                 }
                 act(
                     action,
@@ -877,11 +909,74 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
                 f64::from(l.load1_x100) / 100.0
             )
         });
+        let seats = reply.seats.get(&w.id).map_or_else(String::new, |seats| {
+            let reserved = match (&w.reserved, seats.holders.is_empty()) {
+                (Some(held), false) if w.total.nano_cpus > 0 => format!(
+                    "  reserved cpu {}% ({} of {})",
+                    (held.nano_cpus * 100 + w.total.nano_cpus / 2) / w.total.nano_cpus,
+                    format_cpu(held.nano_cpus),
+                    format_cpu(w.total.nano_cpus)
+                ),
+                _ => String::new(),
+            };
+            let measured = seats.measured.map_or_else(String::new, |m| {
+                format!(
+                    "  measured p95 {}% over {}m",
+                    m.cpu_busy_p95_pct,
+                    m.window_seconds / 60
+                )
+            });
+            let holders = seats
+                .holders
+                .iter()
+                .map(|h| {
+                    let who = [h.driver.as_deref(), h.project.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    let cache = h
+                        .cache_key
+                        .as_deref()
+                        .map_or_else(String::new, |key| format!(" cache {}", plain(key)));
+                    format!(
+                        "{} {}{cache} {} cpu",
+                        h.id,
+                        plain(&who),
+                        format_cpu(h.reserved.nano_cpus)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let holders = if holders.is_empty() {
+                holders
+            } else {
+                format!("  seats: {holders}")
+            };
+            format!("{reserved}{measured}{holders}")
+        });
         let io = reply
             .io_top
             .get(&w.id)
             .map_or_else(String::new, |top| format!("  {}", plain(&top.describe())));
-        let why = format!("{reason}{note}{measured}{io}{gpus}{tags}");
+        let space = match (
+            w.disk.and_then(|d| d.free.zip(d.total)),
+            w.disk_note.as_deref(),
+            w.disk_cache_bytes,
+        ) {
+            (Some((free, total)), _, cache) => format!(
+                "  disk {} free of {}{}",
+                format_bytes(free),
+                format_bytes(total),
+                cache.map_or_else(String::new, |c| format!(
+                    ", {} in saved caches",
+                    format_bytes(c)
+                ))
+            ),
+            (None, Some(note), _) => format!("  {note}"),
+            (None, None, _) => String::new(),
+        };
+        let why = format!("{reason}{note}{space}{measured}{seats}{io}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
@@ -893,6 +988,24 @@ pub fn bus_lines(reply: &BusesResponse) -> Vec<String> {
             disk_cell(w.disk.as_ref()),
             w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
         ));
+        for drive in reply.drive_life.get(&w.id).into_iter().flatten() {
+            let rate = drive.rate.as_ref().map_or_else(String::new, |r| {
+                format!(
+                    "  now read {:.1} write {:.1} MB/s, {} read {} write ops/s",
+                    r.read_bytes_per_s as f64 / 1e6,
+                    r.write_bytes_per_s as f64 / 1e6,
+                    r.read_ops_per_s,
+                    r.write_ops_per_s
+                )
+            });
+            let warning = drive
+                .warning()
+                .map_or_else(String::new, |why| format!("  WARNING: {why}"));
+            lines.push(format!(
+                "  drive {}{rate}{warning}",
+                plain(&drive.describe())
+            ));
+        }
     }
     lines
 }
@@ -921,6 +1034,20 @@ pub fn read_load(proc_root: &Path) -> Option<BusLoad> {
     )
 }
 
+#[cfg(unix)]
+pub fn disk_figures(path: &Path) -> Option<(u64, u64)> {
+    let stat = rustix::fs::statvfs(path).ok()?;
+    Some((
+        stat.f_bavail.saturating_mul(stat.f_frsize),
+        stat.f_blocks.saturating_mul(stat.f_frsize),
+    ))
+}
+
+#[cfg(not(unix))]
+pub fn disk_figures(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
 fn read_mem_available(proc_root: &Path) -> Option<u64> {
     let meminfo = std::fs::read_to_string(proc_root.join("meminfo")).ok()?;
     busfactory_depot_core::hardware::memory_available_bytes(&meminfo)
@@ -938,6 +1065,7 @@ pub async fn probe(
     let mut timed_out_before = false;
     let mut sample_io = false;
     let mut io_before = None;
+    let mut previous_disks: Option<(String, u64)> = None;
     let started = std::time::Instant::now();
     let sys_root = proc_root
         .parent()
@@ -1005,12 +1133,16 @@ pub async fn probe(
                 }
                 None => None,
             };
+            let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
             let report = LoadReport {
                 load,
                 mem_available_bytes: read_mem_available(proc_root),
+                disk_free_bytes,
+                disk_total_bytes,
                 gpu,
                 hardware: Some(hardware),
                 io_top: None,
+                disk_rates: Vec::new(),
             };
             return client.send_report(bus, &report).await.map(|_| 0);
         }
@@ -1031,12 +1163,30 @@ pub async fn probe(
             io_before = None;
             None
         };
+        let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
+        let diskstats = std::fs::read_to_string(proc_root.join("diskstats")).ok();
+        let tick_ms = started.elapsed().as_millis() as u64;
+        let disk_rates = previous_disks
+            .as_ref()
+            .zip(diskstats.as_deref())
+            .map_or_else(Vec::new, |((before, at_ms), after)| {
+                busfactory_depot_core::io_attribution::disk_rates(
+                    before,
+                    after,
+                    tick_ms.saturating_sub(*at_ms),
+                    |name| hardware.storage.iter().any(|device| device.name == name),
+                )
+            });
+        previous_disks = diskstats.map(|text| (text, tick_ms));
         let report = LoadReport {
             load,
             mem_available_bytes: read_mem_available(proc_root),
+            disk_free_bytes,
+            disk_total_bytes,
             gpu: None,
             hardware: Some(hardware.clone()),
             io_top,
+            disk_rates,
         };
         sample_io = match client.send_report(bus, &report).await {
             Ok(asked) => asked,
@@ -1061,7 +1211,8 @@ pub async fn probe(
                     let gpu = GpuProbe::from_query(answer, expected);
                     if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
                         let load = BusLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
-                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
+                        let (disk_free_bytes, disk_total_bytes) = disk_figures(Path::new("/")).unzip();
+                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), disk_free_bytes, disk_total_bytes, gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None, disk_rates: Vec::new() };
                         if let Err(e) = client.send_report(bus, &report).await {
                             eprintln!("depot probe: {}", plain(&e.message));
                         }
@@ -1144,12 +1295,13 @@ fn placement_lines(placement: &Placement) -> Vec<String> {
         .buses
         .iter()
         .map(|bus| {
-            let why = if bus.blockers.is_empty() {
+            let why = if bus.blockers.is_empty() && bus.remarks.is_empty() {
                 "has room now".to_string()
             } else {
                 bus.blockers
                     .iter()
                     .map(blocker)
+                    .chain(bus.remarks.iter().map(|r| plain(r)))
                     .collect::<Vec<_>>()
                     .join(", ")
             };
@@ -1642,6 +1794,7 @@ async fn follow(
     let mut lost: Option<tokio::time::Instant> = None;
     let mut reached = false;
     let mut state: Option<PassengerState> = None;
+    let mut told: Option<(Option<String>, tokio::time::Instant)> = None;
     let mut cut = false;
     loop {
         let page = match client.logs(passenger, cursor, MAX_LOG_PAGE_BYTES).await {
@@ -1677,10 +1830,30 @@ async fn follow(
             let asked = tokio::time::Instant::now();
             match client.wait_change(passenger, MAX_WAIT_MS).await {
                 Ok(now) => {
-                    if to == To::Streams && state != Some(now.passenger.state) {
+                    let changed = state != Some(now.passenger.state);
+                    let reworded = told.as_ref().is_some_and(|(reason, at)| {
+                        *reason != now.passenger.reason && at.elapsed() >= REASON_AGAIN
+                    });
+                    if to == To::Streams && (changed || reworded) {
                         state = Some(now.passenger.state);
-                        if let Some(reason) = &now.passenger.reason {
-                            eprintln!("depot: {}: {}", now.passenger.state.as_str(), plain(reason));
+                        told = Some((now.passenger.reason.clone(), tokio::time::Instant::now()));
+                        let name = now.passenger.state.as_str();
+                        match (&now.passenger.trip.bus_id, &now.passenger.reason) {
+                            (Some(bus), _) if now.passenger.state == PassengerState::Running => {
+                                let named = client.buses().await.ok().and_then(|reply| {
+                                    reply
+                                        .buses
+                                        .iter()
+                                        .find(|listed| listed.id == *bus)
+                                        .map(|listed| listed.display_name().to_owned())
+                                });
+                                eprintln!(
+                                    "depot: {name} on {}",
+                                    plain(named.as_deref().unwrap_or(bus))
+                                );
+                            }
+                            (_, Some(reason)) => eprintln!("depot: {name}: {}", plain(reason)),
+                            _ => eprintln!("depot: {name}"),
                         }
                     }
                 }

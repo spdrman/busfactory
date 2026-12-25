@@ -29,6 +29,60 @@ fn first_line(said: &str) -> &str {
         .unwrap_or("no output")
 }
 
+pub async fn run_container(
+    docker: &Docker,
+    body: ContainerCreateBody,
+    what: &str,
+    limit: Duration,
+) -> Result<String, String> {
+    let made = docker
+        .create_container(None, body)
+        .await
+        .map_err(|e| format!("{what} failed: {}", first_line(&e.to_string())))?;
+    let outcome = tokio::time::timeout(limit, finish(docker, &made.id, what))
+        .await
+        .unwrap_or_else(|_| Err(format!("{what} failed: no answer in {}s", limit.as_secs())));
+    let gone = RemoveContainerOptionsBuilder::new().force(true).build();
+    let _ = docker.remove_container(&made.id, Some(gone)).await;
+    outcome
+}
+
+async fn finish(docker: &Docker, id: &str, what: &str) -> Result<String, String> {
+    docker
+        .start_container(id, None)
+        .await
+        .map_err(|e| format!("{what} failed: {}", first_line(&e.to_string())))?;
+    let code = match docker.wait_container(id, None).next().await {
+        Some(Ok(done)) => done.status_code,
+        Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
+        Some(Err(e)) => return Err(format!("{what} failed: {}", first_line(&e.to_string()))),
+        None => {
+            return Err(format!(
+                "{what} failed: the container's wait ended without an answer"
+            ))
+        }
+    };
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    let options = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
+    let mut logs = docker.logs(id, Some(options));
+    while let Some(Ok(chunk)) = logs.next().await {
+        match chunk {
+            LogOutput::StdErr { message } => stderr.push_str(&String::from_utf8_lossy(&message)),
+            other => stdout.push_str(&String::from_utf8_lossy(&other.into_bytes())),
+        }
+    }
+    if code == 0 {
+        return Ok(stdout);
+    }
+    let said = if stderr.trim().is_empty() {
+        &stdout
+    } else {
+        &stderr
+    };
+    Err(format!("{what} failed: {}", first_line(said)))
+}
+
 impl DockerCards {
     async fn run(&self, docker: &Docker) -> Result<String, String> {
         let body = ContainerCreateBody {
@@ -44,65 +98,7 @@ impl DockerCards {
             }),
             ..Default::default()
         };
-        let made = docker
-            .create_container(None, body)
-            .await
-            .map_err(|e| format!("the card query failed: {}", first_line(&e.to_string())))?;
-        let outcome = tokio::time::timeout(QUERY_TIMEOUT, self.finish(docker, &made.id))
-            .await
-            .unwrap_or_else(|_| {
-                Err(format!(
-                    "the card query failed: no answer in {}s",
-                    QUERY_TIMEOUT.as_secs()
-                ))
-            });
-        let gone = RemoveContainerOptionsBuilder::new().force(true).build();
-        let _ = docker.remove_container(&made.id, Some(gone)).await;
-        outcome
-    }
-
-    async fn finish(&self, docker: &Docker, id: &str) -> Result<String, String> {
-        docker
-            .start_container(id, None)
-            .await
-            .map_err(|e| format!("the card query failed: {}", first_line(&e.to_string())))?;
-        let code = match docker.wait_container(id, None).next().await {
-            Some(Ok(done)) => done.status_code,
-            Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
-            Some(Err(e)) => {
-                return Err(format!(
-                    "the card query failed: {}",
-                    first_line(&e.to_string())
-                ))
-            }
-            None => {
-                return Err(
-                    "the card query failed: the container's wait ended without an answer"
-                        .to_owned(),
-                )
-            }
-        };
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        let options = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
-        let mut logs = docker.logs(id, Some(options));
-        while let Some(Ok(chunk)) = logs.next().await {
-            match chunk {
-                LogOutput::StdErr { message } => {
-                    stderr.push_str(&String::from_utf8_lossy(&message))
-                }
-                other => stdout.push_str(&String::from_utf8_lossy(&other.into_bytes())),
-            }
-        }
-        if code == 0 {
-            return Ok(stdout);
-        }
-        let said = if stderr.trim().is_empty() {
-            &stdout
-        } else {
-            &stderr
-        };
-        Err(format!("the card query failed: {}", first_line(said)))
+        run_container(docker, body, "the card query", QUERY_TIMEOUT).await
     }
 }
 

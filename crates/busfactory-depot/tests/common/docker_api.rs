@@ -39,6 +39,7 @@ pub struct Api {
     pub volumes: Vec<Value>,
     pub volumes_down: bool,
     pub delays: Vec<(&'static str, std::time::Duration)>,
+    pub late: Vec<(&'static str, std::time::Duration)>,
 }
 
 pub type Shared = Arc<Mutex<Api>>;
@@ -293,13 +294,19 @@ pub async fn serve(api: Shared) -> String {
                         if let Some(wait) = wait {
                             tokio::time::sleep(wait).await;
                         }
-                        Ok::<_, hyper::Error>(answer(
-                            &api,
-                            &method,
-                            &path,
-                            uri.query().unwrap_or(""),
-                            &body,
-                        ))
+                        let response =
+                            answer(&api, &method, &path, uri.query().unwrap_or(""), &body);
+                        let late = api
+                            .lock()
+                            .unwrap()
+                            .late
+                            .iter()
+                            .find(|(call, _)| asked.starts_with(call))
+                            .map(|(_, wait)| *wait);
+                        if let Some(wait) = late {
+                            tokio::time::sleep(wait).await;
+                        }
+                        Ok::<_, hyper::Error>(response)
                     }
                 });
                 let _ = hyper::server::conn::http1::Builder::new()
@@ -309,4 +316,24 @@ pub async fn serve(api: Shared) -> String {
         }
     });
     address
+}
+
+#[allow(dead_code)]
+pub fn set_slow(api: &mut Api, calls: Vec<(&'static str, std::time::Duration)>) {
+    match std::env::var_os("DEPOT_STUB_STATE_AT_START") {
+        Some(_) => {
+            api.late = calls;
+            api.delays.clear();
+        }
+        None => {
+            api.delays = calls;
+            api.late.clear();
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub fn clear_slow(api: &mut Api) {
+    api.delays.clear();
+    api.late.clear();
 }

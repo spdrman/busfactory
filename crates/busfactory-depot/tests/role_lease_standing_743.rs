@@ -159,6 +159,7 @@ async fn put(c: &Coordinator, host: &str, standing: Standing) {
         &BusChange {
             standing,
             why: "by hand".into(),
+            now: false,
         },
     )
     .await

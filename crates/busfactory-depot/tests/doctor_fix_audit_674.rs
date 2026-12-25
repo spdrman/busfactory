@@ -119,12 +119,13 @@ async fn control_eligible_fix_sets_the_role_and_is_audited_674() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn label_drift_fix_is_refused_for_a_bus_the_roster_has_out_674() {
-    let fleet = fleet(&[]);
+    let fleet = fleet(&[("MARS", fleet_rig::size(4, 8))]);
     let address = fleet.serve().await;
     let config = config_for(&fleet, address, "op");
     let out = BusChange {
         standing: Standing::Out,
         why: "maintenance".into(),
+        now: false,
     };
     HttpClient::connect(&config)
         .unwrap()
@@ -147,12 +148,13 @@ async fn label_drift_fix_is_refused_for_a_bus_the_roster_has_out_674() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn label_drift_fix_runs_for_a_bus_the_roster_has_in_and_is_audited_674() {
-    let fleet = fleet(&[]);
+    let fleet = fleet(&[("MARS", fleet_rig::size(4, 8))]);
     let address = fleet.serve().await;
     let config = config_for(&fleet, address, "op");
     let member = BusChange {
         standing: Standing::In,
         why: "joined".into(),
+        now: false,
     };
     HttpClient::connect(&config)
         .unwrap()
@@ -212,6 +214,7 @@ async fn label_drift_fix_calls_swarm_with_its_hostname_when_the_roster_key_diffe
     let member = BusChange {
         standing: Standing::In,
         why: "joined".into(),
+        now: false,
     };
     let _ = HttpClient::connect(&config)
         .unwrap()
@@ -360,6 +363,7 @@ async fn roster_config_diff_fix_leaves_a_bus_in_maintenance_or_out_alone_674() {
             &BusChange {
                 standing: Standing::Maintenance,
                 why: "disk swap".into(),
+                now: false,
             },
         )
         .await
@@ -370,6 +374,7 @@ async fn roster_config_diff_fix_leaves_a_bus_in_maintenance_or_out_alone_674() {
             &BusChange {
                 standing: Standing::Out,
                 why: "retired".into(),
+                now: false,
             },
         )
         .await
@@ -432,6 +437,8 @@ async fn roster_config_diff_fix_never_adds_the_coordinator_s_control_bus_674() {
         guard: None,
         held_back: None,
         hosts_coordinator: true,
+        disk_note: None,
+        disk_cache_bytes: None,
         host: None,
         availability_reason: None,
         disk: None,

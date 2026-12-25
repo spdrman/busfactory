@@ -313,7 +313,7 @@ impl Coordinator {
             .unwrap_or_default();
         let mut ids: Vec<String> = buses
             .iter()
-            .filter(|w| w.id == bus || w.hostname == bus)
+            .filter(|w| w.id == bus || w.hostname.eq_ignore_ascii_case(bus))
             .map(|w| w.id.clone())
             .collect();
         ids.push(bus.to_string());
@@ -323,8 +323,14 @@ impl Coordinator {
         for id in &ids {
             gone.extend(store::forget_bus_copies(&lock(&self.db), id)?);
         }
-        let known_bus = !buses.is_empty() && buses.iter().any(|w| w.id == bus || w.hostname == bus)
-            || self.engine_hostnames().iter().any(|h| h == bus);
+        let known_bus = !buses.is_empty()
+            && buses
+                .iter()
+                .any(|w| w.id == bus || w.hostname.eq_ignore_ascii_case(bus))
+            || self
+                .engine_hostnames()
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(bus));
         if gone.is_empty() && !known_bus {
             return Err(DepotError::new(
                 ErrorCode::NotFound,

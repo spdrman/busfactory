@@ -29,6 +29,8 @@ struct State {
     stalled: bool,
     delays: std::collections::HashMap<&'static str, std::time::Duration>,
     slowest_call: Option<(String, u64)>,
+    stale_reads: Vec<(String, u64)>,
+    not_yet_listed: std::collections::HashSet<String>,
     calls: u64,
     pulls: BTreeMap<(String, String), Pull>,
     failing_pulls: bool,
@@ -43,6 +45,7 @@ struct State {
     resumers: Vec<std::task::Waker>,
     doubtful: BTreeMap<String, Vec<String>>,
     foreign: Vec<(String, Vec<String>, Vec<String>)>,
+    labels_dropped: Vec<String>,
 }
 
 struct Service {
@@ -218,6 +221,8 @@ impl FakeBackend {
             guard: None,
             held_back: None,
             hosts_coordinator: false,
+            disk_note: None,
+            disk_cache_bytes: None,
             load: None,
         });
         state.place();
@@ -267,8 +272,38 @@ impl FakeBackend {
         state.place();
     }
 
+    pub fn set_label_present(&self, id: &str, present: bool) {
+        Self::label(&mut self.lock(), |bus| bus.id == id, present);
+    }
+
+    fn label(state: &mut State, wanted: impl Fn(&BusInfo) -> bool, present: bool) {
+        const NO_LABEL: &str = "no bus label depot.enabled=true";
+        for bus in state.buses.iter_mut().filter(|bus| wanted(bus)) {
+            bus.ineligible_reasons.retain(|reason| reason != NO_LABEL);
+            if !present {
+                bus.ineligible_reasons.push(NO_LABEL.to_owned());
+            }
+            bus.eligible = bus.ineligible_reasons.is_empty();
+        }
+    }
+
+    pub fn labels_dropped(&self) -> Vec<String> {
+        self.lock().labels_dropped.clone()
+    }
+
     pub fn set_unavailable(&self, unavailable: bool) {
         self.lock().unavailable = unavailable;
+    }
+
+    pub fn set_not_yet_listed(&self, names: &[&str]) {
+        self.lock().not_yet_listed = names.iter().map(|n| (*n).to_string()).collect();
+    }
+
+    pub fn set_stale_reads(&self, reads: &[(&str, u64)]) {
+        self.lock().stale_reads = reads
+            .iter()
+            .map(|(call, age_ms)| ((*call).to_string(), *age_ms))
+            .collect();
     }
 
     pub fn delay(&self, call: &'static str, by: std::time::Duration) {
@@ -449,11 +484,17 @@ impl FakeBackend {
 #[async_trait]
 impl Backend for FakeBackend {
     async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.exact_bus(hostname)
+        self.exact_bus(hostname)?;
+        Self::label(&mut self.lock(), |bus| bus.hostname == hostname, true);
+        Ok(())
     }
 
     async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.exact_bus(hostname)
+        self.exact_bus(hostname)?;
+        let mut state = self.lock();
+        state.labels_dropped.push(hostname.to_owned());
+        Self::label(&mut state, |bus| bus.hostname == hostname, false);
+        Ok(())
     }
 
     async fn health(&self) -> Result<String, BackendError> {
@@ -606,6 +647,14 @@ impl Backend for FakeBackend {
 
     fn take_slowest_call(&self) -> Option<(String, u64)> {
         self.lock().slowest_call.take()
+    }
+
+    fn not_yet_listed(&self) -> std::collections::HashSet<String> {
+        self.lock().not_yet_listed.clone()
+    }
+
+    fn stale_reads(&self) -> Vec<(String, u64)> {
+        self.lock().stale_reads.clone()
     }
 
     fn doubtful(&self, name: &str) -> Vec<String> {

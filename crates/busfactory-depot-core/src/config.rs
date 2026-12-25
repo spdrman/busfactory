@@ -119,6 +119,8 @@ pub struct Bus {
     pub work_volume: Option<BTreeMap<String, String>>,
     pub disk_slots: Option<u32>,
     pub disk_group: Option<String>,
+    pub drive_counters: bool,
+    pub drive_tbw: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +156,7 @@ pub struct Fleet {
     pub arch_share: BTreeMap<Arch, f64>,
     pub io_attribution_percent: u32,
     pub io_attribution_minutes: u64,
+    pub smartctl_image: Option<String>,
 }
 
 impl Fleet {
@@ -205,6 +208,7 @@ impl Default for Fleet {
             arch_share: BTreeMap::new(),
             io_attribution_percent: 15,
             io_attribution_minutes: 5,
+            smartctl_image: None,
         }
     }
 }
@@ -429,10 +433,21 @@ pub struct Limits {
     pub report_grace_seconds: u64,
     pub max_disk: Option<String>,
     pub disk_floor_percent: u8,
-    pub disk_floor_bytes: String,
+    pub disk_floor_bytes: Option<String>,
     pub max_auto_retries: u32,
     pub max_auto_retries_per_hour: u32,
     pub pass_budget_ms: u64,
+    pub docker_call_timeout_ms: u64,
+    pub manager_stale_seconds: u64,
+}
+
+impl Limits {
+    pub fn floor_bytes(&self, total: u64) -> u64 {
+        match &self.disk_floor_bytes {
+            Some(set) => parse_bytes(set).unwrap_or(0),
+            None => (20 << 30).min(total / 4),
+        }
+    }
 }
 
 impl Default for Limits {
@@ -457,10 +472,12 @@ impl Default for Limits {
             report_grace_seconds: 21_600,
             max_disk: None,
             disk_floor_percent: 10,
-            disk_floor_bytes: "20GiB".into(),
+            disk_floor_bytes: None,
             max_auto_retries: 2,
             max_auto_retries_per_hour: 20,
             pass_budget_ms: 2_000,
+            docker_call_timeout_ms: 5_000,
+            manager_stale_seconds: 150,
         }
     }
 }
@@ -906,8 +923,9 @@ impl DepotConfig {
         if let Some(max) = &self.limits.max_disk {
             parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
         }
-        parse_bytes(&self.limits.disk_floor_bytes)
-            .map_err(|e| invalid(format!("limits.disk_floor_bytes: {e}")))?;
+        if let Some(floor) = &self.limits.disk_floor_bytes {
+            parse_bytes(floor).map_err(|e| invalid(format!("limits.disk_floor_bytes: {e}")))?;
+        }
         if self.limits.disk_floor_percent > 100 {
             return Err(invalid(
                 "limits.disk_floor_percent is a percentage from 0 to 100".into(),
@@ -927,6 +945,16 @@ impl DepotConfig {
             .map_err(|e| invalid(format!("cache.max_bytes_per_bus: {e}")))?;
         if self.limits.pass_budget_ms == 0 {
             return Err(invalid("limits.pass_budget_ms must be at least 1".into()));
+        }
+        if self.limits.docker_call_timeout_ms == 0 {
+            return Err(invalid(
+                "limits.docker_call_timeout_ms must be at least 1".into(),
+            ));
+        }
+        if self.limits.manager_stale_seconds == 0 {
+            return Err(invalid(
+                "limits.manager_stale_seconds must be at least 1".into(),
+            ));
         }
         if self.limits.queue_timeout_seconds == 0
             || self.limits.cancel_confirm_seconds == 0
@@ -950,6 +978,18 @@ impl DepotConfig {
                 "limits.report_retry_seconds must be at least 1 and no more than limits.report_grace_seconds"
                     .into(),
             ));
+        }
+        if let Some(reference) = &self.fleet.smartctl_image {
+            let pinned = reference
+                .split_once("@sha256:")
+                .is_some_and(|(repo, digest)| {
+                    !repo.is_empty() && crate::luggage::is_digest(digest)
+                });
+            if !pinned {
+                return Err(invalid(format!(
+                    "fleet.smartctl_image must be pinned as `repository@sha256:<64 hex digits>`, because the container gets raw disk access and a tag can move; got {reference:?}"
+                )));
+            }
         }
         for (name, image) in &self.images {
             let pinned = image
@@ -1120,6 +1160,8 @@ impl DepotConfig {
                         | "fleet.node_label"
                         | "fleet.bus_engines"
                         | "fleet.manager_takes_passengers"
+                        | "limits.docker_call_timeout_ms"
+                        | "limits.manager_stale_seconds"
                 )
                 || (key.starts_with("buses.") && key.ends_with(".role"))
         };

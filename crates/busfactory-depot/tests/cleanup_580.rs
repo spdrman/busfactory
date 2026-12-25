@@ -170,7 +170,9 @@ async fn trim_never_touches_an_image_that_is_not_the_fleets_own_runner_image() {
 async fn with_no_shortfall_a_sweep_removes_nothing() {
     let n = Bus::default();
     n.state.lock().unwrap().images = vec![image("old", "registry:5000/depot-rust", "ddd", GB, 1)];
-    let report = sweep(&n, &policy(), 0, &HashSet::new()).await.unwrap();
+    let report = sweep(&n, &policy(), 0, &|| Some(HashSet::new()))
+        .await
+        .unwrap();
     assert!(report.removed.is_empty());
     assert!(n.state.lock().unwrap().calls.is_empty());
 }
@@ -190,7 +192,9 @@ async fn a_sweep_takes_the_oldest_unapproved_images_first_and_stops_once_the_sho
         ];
         s.containers = vec![resource("c1", GB)];
     }
-    let report = sweep(&n, &policy(), 5 * GB, &HashSet::new()).await.unwrap();
+    let report = sweep(&n, &policy(), 5 * GB, &|| Some(HashSet::new()))
+        .await
+        .unwrap();
     assert_eq!(ids(&n), ["approved", "newer"]);
     assert_eq!(report.freed, 6 * GB);
     assert_eq!(n.state.lock().unwrap().containers.len(), 1);
@@ -205,7 +209,9 @@ async fn when_images_are_not_enough_it_goes_on_to_the_fleets_stopped_containers_
         s.containers = vec![resource("c1", 4 * GB), resource("c2", 2 * GB)];
         s.volumes = vec![resource("v1", 5 * GB)];
     }
-    let report = sweep(&n, &policy(), 4 * GB, &HashSet::new()).await.unwrap();
+    let report = sweep(&n, &policy(), 4 * GB, &|| Some(HashSet::new()))
+        .await
+        .unwrap();
     let kinds: Vec<&str> = report.removed.iter().map(|r| r.kind).collect();
     assert_eq!(kinds, ["image", "container"]);
     let s = n.state.lock().unwrap();
@@ -223,7 +229,7 @@ async fn a_removal_that_fails_is_reported_and_the_sweep_carries_on() {
         s.containers = vec![resource("c1", 12 * GB)];
         s.fail = vec!["old".into()];
     }
-    let report = sweep(&n, &policy(), 10 * GB, &HashSet::new())
+    let report = sweep(&n, &policy(), 10 * GB, &|| Some(HashSet::new()))
         .await
         .unwrap();
     assert_eq!(report.failed.len(), 1);
@@ -311,7 +317,9 @@ async fn a_stopped_container_whose_service_still_exists_is_left_for_its_logs() {
     gone.service = Some("depot-lab-j0-1".into());
     n.state.lock().unwrap().containers = vec![live, gone];
     let services = HashSet::from(["depot-lab-j1-1".to_owned()]);
-    let report = sweep(&n, &policy(), 10 * GB, &services).await.unwrap();
+    let report = sweep(&n, &policy(), 10 * GB, &|| Some(services.clone()))
+        .await
+        .unwrap();
     assert_eq!(
         report
             .removed

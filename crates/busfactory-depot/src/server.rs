@@ -320,6 +320,9 @@ impl Api {
     async fn take_load(&self, bus: &str, request: Request<Incoming>) -> Result<Reply, DepotError> {
         let report: LoadReport = read_json(request.into_body(), MAX_JSON_BYTES).await?;
         self.coordinator.report_load(bus, report.load);
+        if let Some((free, total)) = report.disk_free_bytes.zip(report.disk_total_bytes) {
+            self.coordinator.report_disk(bus, free, total);
+        }
         if let Some(bytes) = report.mem_available_bytes {
             self.coordinator.report_memory_available(bus, bytes);
         }
@@ -331,6 +334,9 @@ impl Api {
         }
         if let Some(top) = report.io_top {
             self.coordinator.report_io_top(bus, top);
+        }
+        if !report.disk_rates.is_empty() {
+            self.coordinator.report_disk_rates(bus, report.disk_rates);
         }
         ok(&serde_json::json!({ "sample_io": self.coordinator.sampling_io(bus) }))
     }
@@ -413,8 +419,8 @@ impl Api {
             (&Method::POST, ["v1", "buses", name]) => {
                 let change: crate::roster::BusChange =
                     read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                c.set_bus(&who, name, &change).await?;
-                Ok(bytes(Bytes::new()))
+                let riding = c.set_bus(&who, name, &change).await?;
+                ok(&serde_json::json!({ "riding": riding }))
             }
             (&Method::POST, ["v1", "buses", name, "role"]) => {
                 let change: crate::roster::RoleChange =
@@ -473,7 +479,9 @@ impl Api {
                 ok(&c.seat_reservations(&who, days)?)
             }
             (&Method::GET, ["metrics"]) => {
-                let mut reply = bytes(c.fleet_status().await.prometheus());
+                let mut text = c.fleet_status().await.prometheus();
+                text.push_str(&c.drive_metrics().await);
+                let mut reply = bytes(text);
                 reply.headers_mut().insert(
                     header::CONTENT_TYPE,
                     header::HeaderValue::from_static("text/plain; version=0.0.4"),

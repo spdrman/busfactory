@@ -72,9 +72,14 @@ async fn the_docker_calls_touch_only_what_the_fleet_made_on_a_real_engine() {
         keep_last: 0,
         fleet_repos: vec!["registry.local/depot-rust".into()],
     };
-    let report = sweep(bus.as_ref(), &policy, u64::MAX, &Default::default())
-        .await
-        .unwrap();
+    let report = sweep(
+        bus.as_ref(),
+        &policy,
+        u64::MAX,
+        &|| Some(Default::default()),
+    )
+    .await
+    .unwrap();
     println!(
         "sweep removed {:?} failed {:?}",
         report

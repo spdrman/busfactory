@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use busfactory_control::Link;
 use busfactory_depot_core::api::SubmitResponse;
@@ -75,18 +76,27 @@ impl Pending {
         let Some(link) = self.link else {
             return Ok(false);
         };
-        let told = link.call(
-            CLIENT,
-            json!({
-                "op": "depot_register",
-                "ticket": reply.ticket_id.to_string(),
-                "trip": reply.trip_id.to_string(),
-                "submitter": self.submitter,
-                "profile": self.profile,
-                "argv": self.argv,
-                "workspace": workspace,
-            }),
-        );
+        let request = json!({
+            "op": "depot_register",
+            "ticket": reply.ticket_id.to_string(),
+            "trip": reply.trip_id.to_string(),
+            "submitter": self.submitter,
+            "profile": self.profile,
+            "argv": self.argv,
+            "workspace": workspace,
+        });
+        let own_check_gone_by = Instant::now() + Duration::from_secs(2);
+        let told = loop {
+            match link.call(CLIENT, request.clone()) {
+                Err(why)
+                    if why.starts_with("refused: a client named")
+                        && Instant::now() < own_check_gone_by =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                told => break told,
+            }
+        };
         match (told, self.mode) {
             (Ok(_), _) => Ok(true),
             (Err(why), Some(RegisterMode::Optional)) => {

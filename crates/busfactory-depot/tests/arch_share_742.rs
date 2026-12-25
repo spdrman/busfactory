@@ -50,6 +50,8 @@ fn bus(id: &str, arch: Arch, total: ResourceRequest) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
         host: None,
         availability_reason: None,
         disk: None,

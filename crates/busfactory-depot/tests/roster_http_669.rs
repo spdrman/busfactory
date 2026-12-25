@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use busfactory_depot::client::HttpClient;
 use busfactory_depot::roster::{BusChange, RoleChange, Standing};
 use busfactory_depot_core::config::{DepotConfig, Role};
-use fleet_rig::{fleet, token};
+use fleet_rig::{fleet, size, token};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 async fn send(address: SocketAddr, method: &str, path: &str, who: &str, body: &str) -> String {
@@ -33,7 +33,7 @@ fn client(fleet: &fleet_rig::Fleet, address: SocketAddr, who: &str) -> HttpClien
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn changing_a_bus_is_for_operators_only_669() {
-    let fleet = fleet(&[]);
+    let fleet = fleet(&[("MARS", size(1, 1))]);
     let address = fleet.serve().await;
     let body = r#"{"standing":"maintenance","why":"disk swap"}"#;
     assert!(send(address, "POST", "/v1/buses/MARS", "alice", body)
@@ -46,7 +46,7 @@ async fn changing_a_bus_is_for_operators_only_669() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bus_change_by_the_client_shows_in_the_roster_read_back_669() {
-    let fleet = fleet(&[]);
+    let fleet = fleet(&[("HIGARA", size(1, 1))]);
     let address = fleet.serve().await;
     let op = client(&fleet, address, "op");
     op.set_bus(
@@ -54,6 +54,7 @@ async fn a_bus_change_by_the_client_shows_in_the_roster_read_back_669() {
         &BusChange {
             standing: Standing::Out,
             why: "retired".into(),
+            now: false,
         },
     )
     .await

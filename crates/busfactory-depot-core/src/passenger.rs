@@ -38,6 +38,8 @@ pub enum Blocker {
 pub struct BusFit {
     pub bus: String,
     pub blockers: Vec<Blocker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remarks: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<BusScore>,
 }

@@ -329,6 +329,43 @@ fn j552_a_register_leaves_the_session_free_while_the_passenger_goes_on() {
 }
 
 #[test]
+fn j552_a_register_waits_for_its_own_check_to_be_gone_from_the_session() {
+    let rig = rig(true);
+    let pending = busfactory_depot::register::before(
+        &passenger(&rig, Some(RegisterMode::Required)),
+        &rig.dir,
+    )
+    .unwrap();
+    assert!(free_for(&rig, "busfactory-depot"));
+    let lingering = Link::new(rig.dir.clone(), None);
+    let held = (0..60).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        busfactory_mcp::SessionLink::call(
+            &lingering,
+            "busfactory-depot",
+            json!({"op": "transcript", "limit": 1}),
+        )
+        .is_ok()
+    });
+    assert!(held);
+    let gone = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(lingering);
+    });
+    let reply: busfactory_depot_core::api::SubmitResponse = serde_json::from_value(json!({
+        "ticket_id": "019a0000-0000-7000-8000-000000000001",
+        "trip_id": "019b0000-0000-7000-8000-000000000001",
+        "state": "queued",
+        "luggage": null,
+        "deduplicated": false
+    }))
+    .unwrap();
+    assert_eq!(pending.after(&reply, "/work/app"), Ok(true));
+    assert_eq!(rig.seen.lock().unwrap().len(), 1);
+    gone.join().unwrap();
+}
+
+#[test]
 fn j552_a_session_with_another_register_in_flight_is_busy() {
     let rig = rig(true);
     let other = Link::new(rig.dir.clone(), None);

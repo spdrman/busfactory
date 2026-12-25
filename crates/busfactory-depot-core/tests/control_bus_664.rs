@@ -27,6 +27,8 @@ fn coordinator_bus(eligible: bool) -> BusInfo {
         held_back: None,
         guard: None,
         hosts_coordinator: true,
+        disk_note: None,
+        disk_cache_bytes: None,
         host: None,
         availability_reason: None,
         disk: None,

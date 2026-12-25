@@ -71,6 +71,12 @@ pub trait BusDocker: Send + Sync {
     async fn exited(&self) -> Result<Vec<Exited>, String> {
         Ok(Vec::new())
     }
+    async fn read_drives(&self, image: &str, devices: &[String]) -> Result<String, String> {
+        Err(format!(
+            "this engine cannot read {} drives with {image}",
+            devices.len()
+        ))
+    }
 }
 
 pub fn fleet_repos<'a>(references: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -168,7 +174,7 @@ pub async fn sweep(
     bus: &dyn BusDocker,
     policy: &Policy,
     shortfall: u64,
-    live: &HashSet<String>,
+    live: &(dyn Fn() -> Option<HashSet<String>> + Sync),
 ) -> Result<SweepReport, String> {
     let mut report = SweepReport::default();
     if shortfall == 0 {
@@ -182,7 +188,7 @@ pub async fn sweep(
 
 pub async fn reap_stopped(
     bus: &dyn BusDocker,
-    live: &HashSet<String>,
+    live: &(dyn Fn() -> Option<HashSet<String>> + Sync),
 ) -> Result<SweepReport, String> {
     let mut report = SweepReport::default();
     drop_stopped(bus, live, u64::MAX, &mut report).await?;
@@ -191,7 +197,7 @@ pub async fn reap_stopped(
 
 async fn drop_stopped(
     bus: &dyn BusDocker,
-    live: &HashSet<String>,
+    live: &(dyn Fn() -> Option<HashSet<String>> + Sync),
     enough: u64,
     report: &mut SweepReport,
 ) -> Result<(), String> {
@@ -199,10 +205,13 @@ async fn drop_stopped(
         if report.freed >= enough {
             break;
         }
+        let Some(riding) = live() else {
+            break;
+        };
         if container
             .service
             .as_ref()
-            .is_some_and(|service| live.contains(service))
+            .is_some_and(|service| riding.contains(service))
         {
             continue;
         }

@@ -101,7 +101,7 @@ fn rig() -> Rig {
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.limits.disk_floor_percent = 20;
-    config.limits.disk_floor_bytes = "1B".into();
+    config.limits.disk_floor_bytes = Some("1B".into());
     config.images.insert(
         "rust".into(),
         Image {

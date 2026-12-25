@@ -388,6 +388,10 @@ pub struct BusesResponse {
     pub limits: Option<FleetLimits>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub io_top: BTreeMap<String, crate::io_attribution::IoTop>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drive_life: BTreeMap<String, Vec<crate::drive_life::DriveLife>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub seats: BTreeMap<String, crate::seats::BusSeats>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -448,7 +452,7 @@ fn span(ms: u64) -> String {
     }
 }
 
-fn label(text: &str) -> String {
+pub(crate) fn label(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
@@ -482,6 +486,14 @@ pub struct FleetStatus {
     pub cancelled_before_start_day: u32,
     pub stuck_removals: u64,
     pub pass_duration_ms: Option<u64>,
+    #[serde(default)]
+    pub pass_duration_ms_p50: Option<u64>,
+    #[serde(default)]
+    pub pass_duration_ms_p95: Option<u64>,
+    #[serde(default)]
+    pub stale_reads: Vec<String>,
+    #[serde(default)]
+    pub placement_wait: Option<String>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub buses: Vec<BusUse>,
     #[serde(default)]
@@ -530,9 +542,14 @@ impl FleetStatus {
             ),
             format!("stuck removals now {}", self.stuck_removals),
             format!(
-                "last pass {}",
+                "last pass {}{}",
                 self.pass_duration_ms
-                    .map_or_else(|| "not yet".to_string(), |ms| format!("{ms}ms"))
+                    .map_or_else(|| "not yet".to_string(), |ms| format!("{ms}ms")),
+                self.pass_duration_ms_p50
+                    .zip(self.pass_duration_ms_p95)
+                    .map_or_else(String::new, |(p50, p95)| format!(
+                        ", p50 {p50}ms p95 {p95}ms"
+                    ))
             ),
             format!(
                 "memory peak p50 {}% p95 {}% of reserved (24h, n={})",
@@ -541,6 +558,12 @@ impl FleetStatus {
                 self.memory_peak_percent_of_reserved_day.count
             ),
         ];
+        if !self.stale_reads.is_empty() {
+            lines.push(format!("stale reads {}", self.stale_reads.join(", ")));
+        }
+        if let Some(wait) = &self.placement_wait {
+            lines.push(format!("nothing is placed: {wait}"));
+        }
         for w in &self.buses {
             lines.push(format!(
                 "{:<20} {} cpu, {:.1} GiB  reserved {}  binds first {}",
@@ -595,6 +618,17 @@ impl FleetStatus {
                 "depot_pass_duration_seconds {}",
                 ms as f64 / 1000.0
             ));
+        }
+        for (quantile, ms) in [
+            ("0.5", self.pass_duration_ms_p50),
+            ("0.95", self.pass_duration_ms_p95),
+        ] {
+            if let Some(ms) = ms {
+                out.push(format!(
+                    "depot_pass_duration_seconds{{quantile=\"{quantile}\"}} {}",
+                    ms as f64 / 1000.0
+                ));
+            }
         }
         for (quantile, percent) in [
             ("0.5", self.memory_peak_percent_of_reserved_day.p50),

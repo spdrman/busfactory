@@ -90,6 +90,8 @@ fn bus(
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
         host: None,
         availability_reason: None,
         disk: None,
@@ -186,6 +188,8 @@ fn fleet(argv: &[&str]) -> DepotView {
             reapable: Vec::new(),
             limits: None,
             io_top: Default::default(),
+            drive_life: Default::default(),
+            seats: Default::default(),
         },
         observed_at_ms: T0,
     }

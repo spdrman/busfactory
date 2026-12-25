@@ -186,7 +186,7 @@ async fn a_bus_below_the_free_space_floor_takes_no_new_passengers_and_says_why()
 async fn the_floor_is_a_percentage_and_a_byte_count_and_either_one_trips_it() {
     let fleet = fleet_with(|c| {
         c.limits.disk_floor_percent = 30;
-        c.limits.disk_floor_bytes = "1GiB".into();
+        c.limits.disk_floor_bytes = Some("1GiB".into());
     });
     fleet.backend.set_disk("w1", 25 * GIB, 100 * GIB);
     let passenger = fleet.submit("a", None);
@@ -195,7 +195,7 @@ async fn the_floor_is_a_percentage_and_a_byte_count_and_either_one_trips_it() {
 
     let by_bytes = fleet_with(|c| {
         c.limits.disk_floor_percent = 1;
-        c.limits.disk_floor_bytes = "30GiB".into();
+        c.limits.disk_floor_bytes = Some("30GiB".into());
     });
     by_bytes.backend.set_disk("w1", 25 * GIB, 1000 * GIB);
     let passenger = by_bytes.submit("a", None);
