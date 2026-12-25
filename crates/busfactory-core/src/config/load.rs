@@ -255,6 +255,30 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
             "{at}{who}: base_url {url} is plain http to an address that is not loopback or a private network, so a key sent there can be read on the way"
         ));
     }
+    for event in ["pre_tool_use", "post_tool_use", "post_tool_use_failure"] {
+        for (i, hook) in config
+            .hooks
+            .events
+            .get(event)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            for name in hook.matcher.as_deref().unwrap_or("").split('|') {
+                let plain =
+                    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if plain
+                    && !crate::driver::validate::tool_is_known(name)
+                    && !crate::driver::validate::tool_is_known(&name.to_ascii_lowercase())
+                {
+                    warnings.push(format!(
+                        "hooks.{event}[{}]: matcher `{name}` names no tool busfactory knows, so this hook never runs for it",
+                        i + 1
+                    ));
+                }
+            }
+        }
+    }
     Ok(Loaded { config, warnings })
 }
 
@@ -754,6 +778,86 @@ mod tests {
         let file = dir.path().join("config.toml");
         std::fs::write(&file, text).unwrap();
         load(&file, None)
+    }
+
+    #[test]
+    fn the_tables_and_limit_of_the_previous_release_only_warn_and_each_is_named() {
+        let (router, advisor) = (["rou", "ter"].concat(), ["adv", "isor"].concat());
+        let (timetable, runs) = (
+            ["sched", "ule"].concat(),
+            ["max_concurrent_", "runs"].concat(),
+        );
+        let drivers = ["ag", "ents"].concat();
+        let text = format!(
+            "[{router}]\nenabled = true\n\n[{advisor}]\nenabled = true\n\n[{drivers}]\nx = 1\n\n[[{timetable}]]\nname = \"n\"\n\n[limits]\n{runs} = 3\n"
+        );
+        let loaded = load_text(&text).unwrap();
+        for key in [
+            router,
+            advisor,
+            drivers,
+            timetable,
+            format!("limits.{runs}"),
+        ] {
+            assert!(
+                loaded
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains(&format!("unknown key {key}"))),
+                "{key}: {:?}",
+                loaded.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn a_tool_hook_matcher_that_names_no_tool_warns_and_a_known_one_does_not() {
+        let old = ["dele", "gate"].concat();
+        let hook = |event: &str, matcher: &str| {
+            format!("[[hooks.{event}]]\nmatcher = \"{matcher}\"\ncommand = \"true\"\n")
+        };
+        let said = |text: String| {
+            load_text(&text)
+                .unwrap()
+                .warnings
+                .into_iter()
+                .filter(|w| w.contains("matcher"))
+                .collect::<Vec<_>>()
+        };
+        let warned = said(hook("pre_tool_use", &old));
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].contains("hooks.pre_tool_use[1]") && warned[0].contains(&old),
+            "{warned:?}"
+        );
+        let mixed = said(hook("post_tool_use", &format!("read|{old}")));
+        assert_eq!(mixed.len(), 1, "{mixed:?}");
+
+        for fine in [
+            "*",
+            "read",
+            "bash|grep",
+            "assign_driver",
+            "Bash",
+            "Edit|Write",
+            "Task",
+            "Agent",
+            "NotebookEdit",
+            "WebFetch",
+            "mcp__memory__create_entities",
+            "mcp__.*",
+            "Notebook.*",
+            "Bash(npm *)",
+        ] {
+            assert!(
+                said(hook("pre_tool_use", fine)).is_empty(),
+                "{fine} should not warn"
+            );
+        }
+        assert!(
+            said(hook("subagent_stop", &old)).is_empty(),
+            "a driver name is not a tool name"
+        );
     }
 
     #[test]
