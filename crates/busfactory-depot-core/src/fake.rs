@@ -30,7 +30,7 @@ struct State {
     delays: std::collections::HashMap<&'static str, std::time::Duration>,
     slowest_call: Option<(String, u64)>,
     stale_reads: Vec<(String, u64)>,
-    waits_on_reads_ms: u64,
+    not_yet_listed: std::collections::HashSet<String>,
     calls: u64,
     pulls: BTreeMap<(String, String), Pull>,
     failing_pulls: bool,
@@ -295,8 +295,8 @@ impl FakeBackend {
         self.lock().unavailable = unavailable;
     }
 
-    pub fn set_waits_on_reads_ms(&self, ms: u64) {
-        self.lock().waits_on_reads_ms = ms;
+    pub fn set_not_yet_listed(&self, names: &[&str]) {
+        self.lock().not_yet_listed = names.iter().map(|n| (*n).to_string()).collect();
     }
 
     pub fn set_stale_reads(&self, reads: &[(&str, u64)]) {
@@ -649,8 +649,8 @@ impl Backend for FakeBackend {
         self.lock().slowest_call.take()
     }
 
-    fn take_waited_ms(&self) -> u64 {
-        self.lock().waits_on_reads_ms
+    fn not_yet_listed(&self) -> std::collections::HashSet<String> {
+        self.lock().not_yet_listed.clone()
     }
 
     fn stale_reads(&self) -> Vec<(String, u64)> {

@@ -23,7 +23,8 @@ fn maintenance(now: bool) -> BusChange {
 }
 
 #[tokio::test]
-async fn the_label_of_a_draining_bus_stays_while_a_stale_list_hides_its_passenger_776() {
+async fn the_label_of_a_draining_bus_stays_while_a_list_older_than_its_create_hides_its_passenger_776(
+) {
     let fleet = fleet(&[("w1", size(4, 8))]);
     let riding = fleet.submit("riding", 1);
     fleet.tick().await;
@@ -35,12 +36,13 @@ async fn the_label_of_a_draining_bus_stays_while_a_stale_list_hides_its_passenge
         .unwrap();
     let name = fleet.backend.list_owned().await.unwrap()[0].name.clone();
     fleet.backend.remove(&name).await.unwrap();
-    fleet.backend.set_stale_reads(&[("list services", 3_000)]);
+    fleet.backend.set_not_yet_listed(&[&name]);
     fleet.tick().await;
     fleet.tick().await;
     assert_eq!(fleet.state(riding), PassengerState::Running);
     assert!(fleet.backend.labels_dropped().is_empty());
-    fleet.backend.set_stale_reads(&[]);
+    fleet.backend.set_not_yet_listed(&[]);
+    fleet.backend.set_stale_reads(&[("list services", 3_000)]);
     fleet.tick().await;
     fleet.tick().await;
     assert_eq!(fleet.state(riding), PassengerState::OutcomeUnknown);

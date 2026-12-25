@@ -142,7 +142,7 @@ async fn nothing_is_placed_on_a_fallback_answer_whatever_its_age_776() {
 }
 
 #[tokio::test]
-async fn a_passenger_missing_from_a_stale_list_is_not_judged_gone_776() {
+async fn a_passenger_missing_from_a_list_that_started_before_its_create_is_not_judged_gone_776() {
     let fleet = fleet_rig::fleet(&[("w1", fleet_rig::size(4, 8))]);
     let passenger = fleet.submit("a", 1);
     fleet.tick().await;
@@ -150,11 +150,12 @@ async fn a_passenger_missing_from_a_stale_list_is_not_judged_gone_776() {
     assert_eq!(fleet.state(passenger), PassengerState::Running);
     let name = fleet.backend.list_owned().await.unwrap()[0].name.clone();
     fleet.backend.remove(&name).await.unwrap();
-    fleet.backend.set_stale_reads(&[("list services", 3_000)]);
+    fleet.backend.set_not_yet_listed(&[&name]);
     fleet.tick().await;
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::Running);
-    fleet.backend.set_stale_reads(&[]);
+    fleet.backend.set_not_yet_listed(&[]);
+    fleet.backend.set_stale_reads(&[("list services", 3_000)]);
     fleet.tick().await;
     fleet.tick().await;
     assert_eq!(fleet.state(passenger), PassengerState::OutcomeUnknown);

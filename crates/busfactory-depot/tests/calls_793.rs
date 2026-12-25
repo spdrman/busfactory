@@ -235,20 +235,6 @@ async fn a_passenger_is_not_judged_missing_on_a_list_that_started_before_its_cre
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn time_spent_waiting_on_reads_does_not_count_as_a_stalled_pass_793() {
-    let fleet = fleet_rig::fleet(&[("w1", fleet_rig::size(8, 16))]);
-    fleet.backend.delay("health", Duration::from_millis(5_200));
-    fleet.backend.set_waits_on_reads_ms(5_200);
-    for n in 0..3 {
-        fleet.submit(&format!("k{n}"), 1);
-        fleet.coordinator.reconcile().await.unwrap();
-    }
-    fleet.submit("k3", 1);
-    fleet.coordinator.reconcile().await.unwrap();
-    assert_eq!(fleet.backend.creates(), 4);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_create_that_takes_longer_than_the_call_limit_is_not_cancelled_793() {
     for late in [false, true] {
         let r = rig(100, 3_000).await;

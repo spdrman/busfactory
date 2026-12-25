@@ -73,9 +73,53 @@ pub struct SwarmBackend {
     unsure: Arc<Mutex<HashSet<String>>>,
     done_writes: Arc<Mutex<HashMap<String, std::time::Instant>>>,
     not_yet_listed: Mutex<HashSet<String>>,
-    waited_ms: AtomicU64,
     pass_info: Mutex<Option<(models::SystemInfo, std::time::Instant)>>,
     placement_wait: Mutex<Option<String>>,
+}
+
+#[derive(Default)]
+pub struct PassWaits {
+    open: usize,
+    since: Option<std::time::Instant>,
+    total: Duration,
+}
+
+impl PassWaits {
+    pub fn total(&self) -> Duration {
+        self.total + self.since.map_or(Duration::ZERO, |since| since.elapsed())
+    }
+}
+
+tokio::task_local! {
+    pub static PASS_WAITS: Arc<Mutex<PassWaits>>;
+}
+
+struct Waiting(Option<Arc<Mutex<PassWaits>>>);
+
+impl Waiting {
+    fn start() -> Self {
+        let waits = PASS_WAITS.try_with(Arc::clone).ok();
+        if let Some(waits) = &waits {
+            let mut waits = waits.lock().unwrap_or_else(PoisonError::into_inner);
+            waits.open += 1;
+            waits.since.get_or_insert_with(std::time::Instant::now);
+        }
+        Self(waits)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Some(waits) = &self.0 {
+            let mut waits = waits.lock().unwrap_or_else(PoisonError::into_inner);
+            waits.open -= 1;
+            if waits.open == 0 {
+                if let Some(since) = waits.since.take() {
+                    waits.total += since.elapsed();
+                }
+            }
+        }
+    }
 }
 
 type Writing = tokio::sync::watch::Receiver<Option<Result<(), Arc<Error>>>>;
@@ -105,6 +149,7 @@ struct Slot {
     answer: Option<Landed>,
     flight: Option<Flight>,
     wanted: bool,
+    asked: Option<std::time::Instant>,
 }
 
 struct Landed {
@@ -420,7 +465,6 @@ impl SwarmBackend {
             unsure: Arc::default(),
             done_writes: Arc::default(),
             not_yet_listed: Mutex::default(),
-            waited_ms: AtomicU64::new(0),
             pass_info: Mutex::default(),
             placement_wait: Mutex::default(),
         }
@@ -495,7 +539,6 @@ impl SwarmBackend {
 
     fn note_call(&self, call: &str, began: std::time::Instant) {
         let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.waited_ms.fetch_add(ms, Ordering::Relaxed);
         let mut slowest = self.slowest_call.lock().unwrap_or_else(|e| e.into_inner());
         if slowest.as_ref().is_none_or(|(_, kept)| ms > *kept) {
             *slowest = Some((call.to_string(), ms));
@@ -520,6 +563,7 @@ impl SwarmBackend {
         call: &str,
         running: impl std::future::Future<Output = Result<T, Error>>,
     ) -> Result<T, Error> {
+        let _waiting = Waiting::start();
         let began = std::time::Instant::now();
         let answer = match tokio::time::timeout(self.flight_limit(), running).await {
             Ok(answer) => answer,
@@ -596,6 +640,8 @@ impl SwarmBackend {
         let slots = Arc::clone(&self.slots);
         let docker = docker.clone();
         let limit = self.flight_limit();
+        let stale_limit = self.stale_limit;
+        let refresh_after = self.stale_limit / 2;
         tokio::spawn(async move {
             let (mut sender, mut started) = (sender, started);
             loop {
@@ -625,7 +671,24 @@ impl SwarmBackend {
                     });
                     (outcome, next)
                 };
+                let landed = matches!(outcome, Outcome::Landed);
                 let _ = sender.send(Some(outcome));
+                let next = match next {
+                    Some(next) => Some(next),
+                    None if landed => {
+                        tokio::time::sleep(refresh_after.saturating_sub(started.elapsed())).await;
+                        let mut slots = slots.lock().unwrap_or_else(PoisonError::into_inner);
+                        let slot = slots.entry(key).or_default();
+                        let wanted = !slot.running()
+                            && slot.asked.is_some_and(|at| at.elapsed() <= stale_limit * 4);
+                        wanted.then(|| {
+                            let (sender, receiver) = tokio::sync::watch::channel(None);
+                            slot.flight = Some(Flight { outcome: receiver });
+                            (sender, std::time::Instant::now())
+                        })
+                    }
+                    None => None,
+                };
                 match next {
                     Some((next_sender, next_started)) => {
                         sender = next_sender;
@@ -644,6 +707,7 @@ impl SwarmBackend {
     {
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         let slot = slots.entry(key).or_default();
+        slot.asked = Some(std::time::Instant::now());
         if !slot.running() {
             self.launch(slot, key, docker, fetch);
         }
@@ -660,14 +724,20 @@ impl SwarmBackend {
     where
         T: Clone + Send + Sync + 'static,
     {
+        let _waiting = Waiting::start();
         let began = std::time::Instant::now();
-        let deadline = tokio::time::Instant::now() + self.call_timeout;
+        let deadline = tokio::time::Instant::now()
+            + match not_before {
+                Some(_) => self.flight_limit() * 2,
+                None => self.call_timeout,
+            };
         let mut cut_off = false;
         let mut dead_flights = 0;
         let answered = loop {
             let mut flight = {
                 let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
                 let slot = slots.entry(key).or_default();
+                slot.asked = Some(std::time::Instant::now());
                 if let Some(found) =
                     not_before.and_then(|since| slot.latest::<T>().filter(|(_, at)| *at >= since))
                 {
@@ -1834,10 +1904,6 @@ impl Backend for SwarmBackend {
             .collect();
         stale.sort();
         stale
-    }
-
-    fn take_waited_ms(&self) -> u64 {
-        self.waited_ms.swap(0, Ordering::Relaxed)
     }
 
     fn not_yet_listed(&self) -> HashSet<String> {
