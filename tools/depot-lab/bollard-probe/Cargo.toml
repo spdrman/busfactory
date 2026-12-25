@@ -1,4 +1,4 @@
-# Throwaway probe for #410: can bollard build on the workspace toolchain and drive a Swarm job?
+# Throwaway probe for #410: can bollard build on the workspace toolchain and drive a Swarm passenger?
 [package]
 name = "bollard-probe"
 version = "0.0.0"

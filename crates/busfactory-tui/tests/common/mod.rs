@@ -217,10 +217,10 @@ pub fn names(msgs: &[Msg]) -> Vec<String> {
 
 use busfactory_core::{Command, Isolation, Role};
 use busfactory_graph::Value;
-use busfactory_testkit::tui::{poke, run_id, start, NOW};
+use busfactory_testkit::tui::{poke, shift_id, start, NOW};
 use ratatui::layout::Rect;
 
-/// A session with the views registered, the router named `jev`, and a lead, but no workers.
+/// A session with the views registered, the navigator named `jev`, and a lead, but no drivers.
 pub fn session() -> App<MiniGraph> {
     let mut app = App::new(MiniGraph::new(), || NOW);
     let keys = busfactory_tui::register(&mut app.graph, app.store.clone());
@@ -239,17 +239,17 @@ pub fn session() -> App<MiniGraph> {
     app
 }
 
-/// Worker `seq` (2 and up, in order) with its task, progress and status word.
-pub fn worker(
+/// Driver `seq` (2 and up, in order) with its task, progress and status word.
+pub fn driver(
     app: &mut App<MiniGraph>,
     seq: u128,
-    agent: &str,
+    driver: &str,
     task: &str,
     progress: Option<f64>,
     status: &str,
 ) {
-    app.step(Msg::Command(Command::Delegate {
-        agent: agent.parse().unwrap(),
+    app.step(Msg::Command(Command::AssignDriver {
+        driver: driver.parse().unwrap(),
         prompt: task.into(),
         background: false,
         isolation: Isolation::None,
@@ -259,17 +259,17 @@ pub fn worker(
         account: None,
     }))
     .unwrap();
-    start(app, seq, agent, Role::Worker, "Haiku 5.5");
+    start(app, seq, driver, Role::Driver, "Haiku 5.5");
     if let Some(p) = progress {
         poke(
             app,
-            &format!("model:run:{}:progress", run_id(seq)),
+            &format!("model:run:{}:progress", shift_id(seq)),
             Value::F64(p),
         );
     }
     poke(
         app,
-        &format!("model:run:{}:status", run_id(seq)),
+        &format!("model:run:{}:status", shift_id(seq)),
         Value::Str(status.into()),
     );
 }
@@ -280,9 +280,9 @@ pub fn ticks(app: &mut App<MiniGraph>, n: u32) {
     }
 }
 
-/// One more key of the run's meta, e.g. `effort`.
+/// One more key of the shift's meta, e.g. `effort`.
 pub fn meta(app: &mut App<MiniGraph>, seq: u128, key: &str, v: Value) {
-    let node = format!("model:run:{}:meta", run_id(seq));
+    let node = format!("model:run:{}:meta", shift_id(seq));
     let old = app.graph.read_key(&node).unwrap().clone();
     poke(
         app,
@@ -401,8 +401,8 @@ pub fn assert_crop(frame: &Frame, area: Rect, name: &str, styles: bool) {
 // ---- C1.3 -----------------------------------------------------------------------------------
 
 use busfactory_core::{
-    AgentDef, DefSource, PermissionId, PermissionRequest, RunResult, RunStatus, Scope, ToolCall,
-    ToolCallId, ToolResult, Usage,
+    DefSource, DriverDef, PermissionId, PermissionRequest, Scope, ShiftResult, ShiftStatus,
+    ToolCall, ToolCallId, ToolResult, Usage,
 };
 
 pub fn call_id(n: u128) -> ToolCallId {
@@ -411,7 +411,7 @@ pub fn call_id(n: u128) -> ToolCallId {
 
 pub fn text_stream(app: &mut App<MiniGraph>, seq: u128, text: &str) {
     app.step(Msg::Stream {
-        run: run_id(seq),
+        run: shift_id(seq),
         chunks: vec![busfactory_provider::StreamChunk::TextDelta(text.into())],
     })
     .unwrap();
@@ -428,7 +428,7 @@ pub fn tool_call(
     content: &str,
 ) {
     app.step(Msg::ToolCallRequested {
-        run: run_id(seq),
+        run: shift_id(seq),
         call: ToolCall {
             id: call_id(n),
             name: name.into(),
@@ -438,7 +438,7 @@ pub fn tool_call(
     })
     .unwrap();
     app.step(Msg::ToolCallFinished {
-        run: run_id(seq),
+        run: shift_id(seq),
         call_id: call_id(n),
         result: ToolResult {
             content: content.into(),
@@ -464,22 +464,22 @@ pub fn tool_app() -> App<MiniGraph> {
     );
     text_stream(&mut app, 1, "All green. Compacting before the next step.");
     app.step(Msg::Compacted {
-        run: run_id(1),
+        run: shift_id(1),
         pre_tokens: 167_000,
     })
     .unwrap();
     text_stream(&mut app, 1, "Done.");
-    app.step(Msg::Command(Command::OpenTranscript(run_id(1))))
+    app.step(Msg::Command(Command::OpenTranscript(shift_id(1))))
         .unwrap();
     app
 }
 
-pub fn finish(app: &mut App<MiniGraph>, seq: u128, status: RunStatus) {
-    app.step(Msg::RunFinished {
-        run: run_id(seq),
-        result: RunResult {
-            run_id: run_id(seq),
-            agent: "worker".parse().unwrap(),
+pub fn finish(app: &mut App<MiniGraph>, seq: u128, status: ShiftStatus) {
+    app.step(Msg::ShiftFinished {
+        run: shift_id(seq),
+        result: ShiftResult {
+            shift_id: shift_id(seq),
+            driver: "driver".parse().unwrap(),
             status,
             turns: 1,
             usage: Usage::default(),
@@ -495,10 +495,10 @@ pub fn finish(app: &mut App<MiniGraph>, seq: u128, status: RunStatus) {
 }
 
 pub fn fail(app: &mut App<MiniGraph>, seq: u128, retryable: bool) {
-    app.step(Msg::RunFailed {
-        run: run_id(seq),
-        error: busfactory_core::RunError {
-            kind: busfactory_core::RunErrorKind::Provider,
+    app.step(Msg::ShiftFailed {
+        run: shift_id(seq),
+        error: busfactory_core::ShiftError {
+            kind: busfactory_core::ShiftErrorKind::Provider,
             message: "rate limited".into(),
             retryable,
         },
@@ -509,7 +509,7 @@ pub fn fail(app: &mut App<MiniGraph>, seq: u128, retryable: bool) {
 pub fn ask(
     app: &mut App<MiniGraph>,
     seq: u128,
-    agent: &str,
+    driver: &str,
     n: u128,
     summary: &str,
 ) -> PermissionId {
@@ -517,8 +517,8 @@ pub fn ask(
     app.step(Msg::PermissionNeeded {
         request: PermissionRequest {
             id,
-            agent: agent.parse().unwrap(),
-            run: run_id(seq),
+            driver: driver.parse().unwrap(),
+            run: shift_id(seq),
             call: call_id(n),
             tool: "bash".into(),
             summary: summary.into(),
@@ -528,19 +528,19 @@ pub fn ask(
     id
 }
 
-pub fn defs(names: &[&str]) -> Vec<AgentDef> {
+pub fn defs(names: &[&str]) -> Vec<DriverDef> {
     names
         .iter()
         .map(|n| {
-            let src = format!("---\nname: {n}\ndescription: the {n} agent\nrole: worker\nmodel: haiku\ntools: [read, grep]\n---\nYou are {n}. Map the repo and report.\nSecond line.\n");
-            let source = DefSource { path: Some(format!("/p/.busfactory/agents/{n}.md").into()), scope: Scope::Project };
+            let src = format!("---\nname: {n}\ndescription: the {n} driver\nrole: driver\nmodel: haiku\ntools: [read, grep]\n---\nYou are {n}. Map the repo and report.\nSecond line.\n");
+            let source = DefSource { path: Some(format!("/p/.busfactory/drivers/{n}.md").into()), scope: Scope::Project };
             busfactory_core::agent::def::parse(&src, source).unwrap().0
         })
         .collect()
 }
 
-pub fn with_agents(app: &mut App<MiniGraph>, names: &[&str]) {
-    app.step(Msg::AgentsReloaded {
+pub fn with_drivers(app: &mut App<MiniGraph>, names: &[&str]) {
+    app.step(Msg::DriversReloaded {
         defs: defs(names),
         warnings: vec![],
     })

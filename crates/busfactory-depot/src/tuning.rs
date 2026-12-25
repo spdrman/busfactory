@@ -1,6 +1,6 @@
 use busfactory_depot_core::config::{discover, DepotConfig};
 use busfactory_depot_core::outcome::exit;
-use busfactory_depot_core::tuning::{tune, AttemptTimes, Knobs, Spread, Tuning};
+use busfactory_depot_core::tuning::{tune, Knobs, Spread, TripTimes, Tuning};
 use busfactory_depot_core::{DepotError, ErrorCode};
 use rusqlite::Connection;
 
@@ -11,26 +11,26 @@ pub const PROPOSED_START_TIMEOUT_S: u64 = 600;
 const DAY_MS: u64 = 86_400_000;
 const OUTAGE_PREFIX: &str = "outage:";
 
-fn first_event(db: &Connection, attempt: &str, states: &[&str]) -> Result<Option<u64>, DepotError> {
+fn first_event(db: &Connection, trip: &str, states: &[&str]) -> Result<Option<u64>, DepotError> {
     let list = states
         .iter()
         .map(|s| format!("'{s}'"))
         .collect::<Vec<_>>()
         .join(", ");
     db.query_row(
-        &format!("SELECT MIN(at_ms) FROM events WHERE attempt_id = ?1 AND state IN ({list})"),
-        [attempt],
+        &format!("SELECT MIN(at_ms) FROM events WHERE trip_id = ?1 AND state IN ({list})"),
+        [trip],
         |r| r.get::<_, Option<i64>>(0),
     )
     .map(|ms| ms.map(|ms| ms as u64))
     .map_err(internal)
 }
 
-pub fn load_attempts(db: &Connection, since_ms: u64) -> Result<Vec<AttemptTimes>, DepotError> {
+pub fn load_trips(db: &Connection, since_ms: u64) -> Result<Vec<TripTimes>, DepotError> {
     let mut statement = db
         .prepare(
             "SELECT a.id, a.state, a.created_ms, a.started_ms, a.finished_ms, a.report, j.request
-             FROM attempts a JOIN jobs j ON j.id = a.job_id
+             FROM trips a JOIN passengers j ON j.id = a.ticket_id
              WHERE a.finished_ms IS NOT NULL AND a.finished_ms >= ?1
              ORDER BY a.created_ms, a.id",
         )
@@ -58,7 +58,7 @@ pub fn load_attempts(db: &Connection, since_ms: u64) -> Result<Vec<AttemptTimes>
         let reported = report
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
             .and_then(|report| report["finished_at_ms"].as_u64());
-        found.push(AttemptTimes {
+        found.push(TripTimes {
             profile: request["profile"].as_str().unwrap_or("default").to_string(),
             queue_wait_s: submitted.map_or(0.0, |at| seconds(created, at)),
             to_running_s: submitted.zip(running).map(|(from, to)| seconds(from, to)),
@@ -116,15 +116,15 @@ pub fn load_outages(db: &Connection, since_ms: u64) -> Result<Vec<f64>, DepotErr
     Ok(found)
 }
 
-pub fn knobs(config: &DepotConfig, attempts: &[AttemptTimes]) -> Knobs {
+pub fn knobs(config: &DepotConfig, trips: &[TripTimes]) -> Knobs {
     let mut timeouts: Vec<(String, u64)> = Vec::new();
-    for attempt in attempts {
+    for trip in trips {
         match timeouts
             .iter_mut()
-            .find(|(profile, _)| *profile == attempt.profile)
+            .find(|(profile, _)| *profile == trip.profile)
         {
-            Some(known) => known.1 = attempt.execution_timeout_s,
-            None => timeouts.push((attempt.profile.clone(), attempt.execution_timeout_s)),
+            Some(known) => known.1 = trip.execution_timeout_s,
+            None => timeouts.push((trip.profile.clone(), trip.execution_timeout_s)),
         }
     }
     Knobs {
@@ -141,9 +141,9 @@ pub fn warnings(
     now_ms: u64,
 ) -> Result<Vec<String>, DepotError> {
     let since = now_ms.saturating_sub(7 * DAY_MS);
-    let attempts = load_attempts(db, since)?;
+    let trips = load_trips(db, since)?;
     let outages = load_outages(db, since)?;
-    Ok(tune(&attempts, &outages, &knobs(config, &attempts)).warnings)
+    Ok(tune(&trips, &outages, &knobs(config, &trips)).warnings)
 }
 
 fn spread_text(label: &str, spread: Option<Spread>) -> String {
@@ -157,7 +157,7 @@ fn spread_text(label: &str, spread: Option<Spread>) -> String {
 }
 
 pub fn render(days: u64, tuning: &Tuning) -> String {
-    let mut text = format!("last {days} days: {} attempts\n", tuning.attempts);
+    let mut text = format!("last {days} days: {} trips\n", tuning.trips);
     text.push_str(&spread_text("queue wait", tuning.queue_wait));
     text.push_str(&spread_text("time to running", tuning.to_running));
     text.push_str(&spread_text("report latency", tuning.report_latency));
@@ -210,9 +210,9 @@ pub fn run(config: Option<&std::path::Path>, json: bool) -> u8 {
     let mut windows = Vec::new();
     for days in [7u64, 30] {
         let since = now.saturating_sub(days * DAY_MS);
-        let loaded = load_attempts(&db, since).and_then(|attempts| {
+        let loaded = load_trips(&db, since).and_then(|trips| {
             let outages = load_outages(&db, since)?;
-            let tuning = tune(&attempts, &outages, &knobs(&config, &attempts));
+            let tuning = tune(&trips, &outages, &knobs(&config, &trips));
             Ok(tuning)
         });
         match loaded {
@@ -253,7 +253,7 @@ mod tests {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn attempt(
+    fn trip(
         db: &Connection,
         n: u32,
         state: &str,
@@ -264,26 +264,26 @@ mod tests {
         report_finished: Option<u64>,
         timeout: u64,
     ) {
-        let (job, att) = (format!("job-{n}"), format!("att-{n}"));
+        let (passenger, att) = (format!("passenger-{n}"), format!("att-{n}"));
         let ms = |v: Option<u64>| v.map(|v| v as i64);
         let (created, submitted, running, finished) =
             (created as i64, ms(submitted), ms(running), ms(finished));
         let request = format!(r#"{{"execution_timeout_seconds":{timeout},"profile":"rust"}}"#);
         db.execute(
-            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms) VALUES (?1, 'ci', ?1, ?2, ?3, ?4)",
-            params![job, request, att, created],
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms) VALUES (?1, 'ci', ?1, ?2, ?3, ?4)",
+            params![passenger, request, att, created],
         )
         .unwrap();
         let report = report_finished.map(|ms| format!(r#"{{"finished_at_ms":{ms}}}"#));
         db.execute(
-            "INSERT INTO attempts (id, job_id, number, state, created_ms, updated_ms, started_ms, finished_ms, report) VALUES (?1, ?2, 1, ?3, ?4, ?4, ?5, ?6, ?7)",
-            params![att, job, state, created, running, finished, report],
+            "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms, started_ms, finished_ms, report) VALUES (?1, ?2, 1, ?3, ?4, ?4, ?5, ?6, ?7)",
+            params![att, passenger, state, created, running, finished, report],
         )
         .unwrap();
         for (state, at) in [("submitted", submitted), ("running", running)] {
             if let Some(at) = at {
                 db.execute(
-                    "INSERT INTO events (id, attempt_id, at_ms, state) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO events (id, trip_id, at_ms, state) VALUES (?1, ?2, ?3, ?4)",
                     params![format!("{att}-{state}"), att, at, state],
                 )
                 .unwrap();
@@ -292,9 +292,9 @@ mod tests {
     }
 
     #[test]
-    fn durations_come_from_the_journal_for_attempts_that_ended() {
+    fn durations_come_from_the_journal_for_trips_that_ended() {
         let (_dir, db) = journal();
-        attempt(
+        trip(
             &db,
             1,
             "succeeded",
@@ -305,7 +305,7 @@ mod tests {
             Some(138_000),
             1800,
         );
-        attempt(
+        trip(
             &db,
             2,
             "timed_out",
@@ -316,8 +316,8 @@ mod tests {
             None,
             1800,
         );
-        attempt(&db, 3, "queued", 2_000, None, None, None, None, 1800);
-        let found = load_attempts(&db, 0).unwrap();
+        trip(&db, 3, "queued", 2_000, None, None, None, None, 1800);
+        let found = load_trips(&db, 0).unwrap();
         assert_eq!(found.len(), 2);
         let first = &found[0];
         assert_eq!(first.profile, "rust");
@@ -334,9 +334,9 @@ mod tests {
     }
 
     #[test]
-    fn only_attempts_that_ended_inside_the_window_count() {
+    fn only_trips_that_ended_inside_the_window_count() {
         let (_dir, db) = journal();
-        attempt(
+        trip(
             &db,
             1,
             "succeeded",
@@ -347,7 +347,7 @@ mod tests {
             None,
             60,
         );
-        attempt(
+        trip(
             &db,
             2,
             "succeeded",
@@ -358,7 +358,7 @@ mod tests {
             None,
             60,
         );
-        assert_eq!(load_attempts(&db, 5_000).unwrap().len(), 1);
+        assert_eq!(load_trips(&db, 5_000).unwrap().len(), 1);
     }
 
     #[test]
@@ -393,7 +393,7 @@ mod tests {
     fn knobs_read_the_config_and_the_profiles_seen() {
         let mut config = DepotConfig::default();
         config.server.report_wait_seconds = Some(21_600);
-        let attempts = [AttemptTimes {
+        let trips = [TripTimes {
             profile: "rust".into(),
             queue_wait_s: 1.0,
             to_running_s: Some(1.0),
@@ -402,7 +402,7 @@ mod tests {
             report_latency_s: None,
             timed_out: false,
         }];
-        let k = knobs(&config, &attempts);
+        let k = knobs(&config, &trips);
         assert_eq!(k.report_wait_s, 21_600);
         assert_eq!(k.start_timeout_s, PROPOSED_START_TIMEOUT_S);
         assert_eq!(k.queue_timeout_s, config.limits.queue_timeout_seconds);
@@ -416,7 +416,7 @@ mod tests {
         let (_dir, db) = journal();
         for n in 1..=5 {
             let base = u64::from(n) * 1_000;
-            attempt(
+            trip(
                 &db,
                 n,
                 "succeeded",
@@ -431,7 +431,7 @@ mod tests {
         let found = warnings(&db, &DepotConfig::default(), 10 * DAY_MS).unwrap();
         assert!(
             found.is_empty(),
-            "attempts older than the window do not count: {found:?}"
+            "trips older than the window do not count: {found:?}"
         );
         let found = warnings(&db, &DepotConfig::default(), 1_600_000 + 3_000).unwrap();
         assert!(
@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn the_tune_text_names_every_knob_and_its_reason() {
         let (_dir, db) = journal();
-        attempt(
+        trip(
             &db,
             1,
             "succeeded",
@@ -457,10 +457,10 @@ mod tests {
             Some(101_000),
             1800,
         );
-        let found = load_attempts(&db, 0).unwrap();
+        let found = load_trips(&db, 0).unwrap();
         let t = tune(&found, &[], &knobs(&DepotConfig::default(), &found));
         let text = render(7, &t);
-        assert!(text.starts_with("last 7 days: 1 attempts"), "{text}");
+        assert!(text.starts_with("last 7 days: 1 trips"), "{text}");
         assert!(text.contains("report_wait"));
         assert!(text.contains("execution_timeout rust"));
         assert!(text.contains("p50"));

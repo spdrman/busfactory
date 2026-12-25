@@ -1,4 +1,4 @@
-//! The `bash` tool (09 section 3): `sh -c` on the blocking pool, in its own process group so a
+//! The `bash` tool (09 section 3): `sh -c` on the blocking fleet, in its own process group so a
 //! cancel reaches grandchildren, with a timeout, a tail-kept output cap and a scrubbed
 //! environment. Which commands may start is decided before this runs (`ToolExecutor`); this
 //! file only runs what it is given.
@@ -20,8 +20,8 @@ use super::lock;
 use super::policy::spec_matches;
 use super::sandbox::Sandbox;
 use super::shell;
-use crate::agent::PermissionMode;
-use crate::config::{DepotRoute, SandboxKind, Tools};
+use crate::config::{DepotSwitchboard, SandboxKind, Tools};
+use crate::driver::PermissionMode;
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 
 /// How often a running command is checked for exit, timeout and cancel.
@@ -59,7 +59,7 @@ pub(crate) fn scrubbed_env(
         project_dir.to_string_lossy().into_owned(),
     ));
     out.push(("BUSFACTORY_SESSION_ID".into(), session.to_owned()));
-    out.push(("BUSFACTORY_RUN_ID".into(), run.to_owned()));
+    out.push(("BUSFACTORY_SHIFT_ID".into(), run.to_owned()));
     out
 }
 
@@ -264,7 +264,7 @@ pub struct Bash {
 /// `[tools] depot_*` and the busfactory binary routed commands are handed to.
 struct Depot {
     program: PathBuf,
-    routes: Vec<DepotRoute>,
+    switchboard_rules: Vec<DepotSwitchboard>,
     local: Vec<String>,
     timeout_secs: u32,
 }
@@ -299,12 +299,12 @@ impl Bash {
         self
     }
 
-    /// Sends the commands `[[tools.depot_route]]` names to the depot pool through
-    /// `program depot run`. With no route configured nothing changes.
+    /// Sends the commands `[[tools.depot_switchboard]]` names to the depot fleet through
+    /// `program depot run`. With no switchboard_rule configured nothing changes.
     pub fn with_depot(mut self, program: PathBuf, tools: &Tools) -> Self {
-        self.depot = (!tools.depot_route.is_empty()).then(|| Depot {
+        self.depot = (!tools.depot_switchboard.is_empty()).then(|| Depot {
             program,
-            routes: tools.depot_route.clone(),
+            switchboard_rules: tools.depot_switchboard.clone(),
             local: tools.depot_local.clone(),
             timeout_secs: tools.depot_timeout_secs,
         });
@@ -315,7 +315,7 @@ impl Bash {
     /// here. Only a command on its own, or one behind `cd DIR &&`, can be rewritten; a routed
     /// command anywhere else is refused, because running the line as written would run it here.
     /// Its redirections stay with the local shell.
-    fn route(&self, command: &str) -> Result<Option<(String, &str)>, ToolError> {
+    fn switchboard_rule(&self, command: &str) -> Result<Option<(String, &str)>, ToolError> {
         let Some(depot) = &self.depot else {
             return Ok(None);
         };
@@ -324,19 +324,19 @@ impl Bash {
         };
         let parts =
             shell::split(command).map_err(|why| refuse(format!("ambiguous command: {why}")))?;
-        let routed: Vec<(usize, &DepotRoute)> = parts
+        let routed: Vec<(usize, &DepotSwitchboard)> = parts
             .iter()
             .enumerate()
             .filter(|(_, part)| !depot.local.iter().any(|spec| spec_matches(spec, part)))
             .filter_map(|(i, part)| {
-                let route = depot
-                    .routes
+                let switchboard_rule = depot
+                    .switchboard_rules
                     .iter()
                     .find(|r| spec_matches(&r.pattern, part))?;
-                Some((i, route))
+                Some((i, switchboard_rule))
             })
             .collect();
-        let Some(&(at, route)) = routed.first() else {
+        let Some(&(at, switchboard_rule)) = routed.first() else {
             return Ok(None);
         };
         // Parts are the commands with assignments dropped, so a text that equals its part
@@ -352,7 +352,7 @@ impl Bash {
         };
         let Some((cd, run)) = split else {
             return Err(refuse(format!(
-                "`{}` goes to the depot pool, so run it on its own or as `cd DIR && ...`, with no \
+                "`{}` goes to the depot fleet, so run it on its own or as `cd DIR && ...`, with no \
                  pipes, other commands or leading variable assignments (redirections are fine, and \
                  long output is already cut to its tail)",
                 parts[at]
@@ -364,7 +364,7 @@ impl Bash {
             format!("{}&& ", cd.trim_start())
         };
         let program = depot.program.to_string_lossy().replace('\'', r"'\''");
-        let platform = route
+        let platform = switchboard_rule
             .platform
             .as_deref()
             .map(|p| format!(" --platform {p}"))
@@ -372,10 +372,10 @@ impl Bash {
         Ok(Some((
             format!(
                 "{cd}'{program}' depot run --profile {}{platform} -- {}",
-                route.profile,
+                switchboard_rule.profile,
                 run.trim()
             ),
-            &route.profile,
+            &switchboard_rule.profile,
         )))
     }
 
@@ -465,12 +465,12 @@ impl Tool for Bash {
         );
         if let Some(depot) = &self.depot {
             let patterns: Vec<String> = depot
-                .routes
+                .switchboard_rules
                 .iter()
                 .map(|r| format!("`{}`", r.pattern))
                 .collect();
             description.push_str(&format!(
-                " Commands matching {} run on the depot pool, not on this machine: give each one \
+                " Commands matching {} run on the depot fleet, not on this machine: give each one \
                  on its own or as `cd DIR && ...`. If depot fails, report that; do not try to run \
                  the command locally another way.",
                 patterns.join(", ")
@@ -512,7 +512,7 @@ impl Tool for Bash {
             &self.session,
             &cx.run.to_string(),
         );
-        let routed = self.route(&i.command)?;
+        let routed = self.switchboard_rule(&i.command)?;
         let script = routed
             .as_ref()
             .map_or(i.command.as_str(), |(script, _)| script);

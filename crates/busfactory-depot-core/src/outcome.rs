@@ -1,4 +1,4 @@
-//! How an attempt ended. The structured fields are authoritative; the wrapper exit codes are a
+//! How a trip ended. The structured fields are authoritative; the wrapper exit codes are a
 //! convenience for shells and can collide with a command's own codes.
 
 use schemars::JsonSchema;
@@ -19,7 +19,7 @@ pub mod exit {
     pub const UNKNOWN: u8 = 207;
     /// The action exists on the command line but this build has no body for it.
     pub const NOT_BUILT: u8 = 208;
-    /// `wait` gave up first. The job goes on; this says nothing about how it will end.
+    /// `wait` gave up first. The passenger goes on; this says nothing about how it will end.
     pub const WAIT_EXPIRED: u8 = 209;
     pub const NO_SESSION: u8 = 210;
     pub const SESSION_BUSY: u8 = 211;
@@ -38,7 +38,7 @@ pub enum OutcomeKind {
     Unknown,
 }
 
-/// Memory kills cannot always be proven from outside the worker.
+/// Memory kills cannot always be proven from outside the bus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OomEvidence {
@@ -49,7 +49,7 @@ pub enum OomEvidence {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobOutcome {
+pub struct PassengerOutcome {
     pub outcome: OutcomeKind,
     /// The command's own exit code, when it ran and that is known.
     pub command_exit_code: Option<i32>,
@@ -60,7 +60,7 @@ pub struct JobOutcome {
     pub oom: OomEvidence,
 }
 
-impl JobOutcome {
+impl PassengerOutcome {
     pub fn summary(&self) -> String {
         let kind = match (self.outcome, self.command_exit_code) {
             (OutcomeKind::CommandFailed, Some(code)) => return format!("failed (exit {code})"),

@@ -14,8 +14,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         controls::provider_probe,
         controls::run_cancel,
         controls::run_overview,
-        controls::workflow_resume,
-        controls::workflow_start,
+        controls::journey_resume,
+        controls::route_start,
         designer::designer,
         fixture::fixture_start
     ]

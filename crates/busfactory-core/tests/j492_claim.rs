@@ -82,7 +82,7 @@ fn j492_a_second_process_does_not_collect_a_token_accepted_while_the_client_was_
 fn j492_a_panel_accepted_while_the_client_was_away_is_not_shown_to_a_second_process() {
     let t = Instant::now();
     let present = |a: &mut Attachments, claim: Option<&str>, at: Duration| {
-        a.present("probe", "plan", "three steps", &[], &[], claim, t + at)
+        a.present("probe", "plan", "three stops", &[], &[], claim, t + at)
     };
     let mut a = Attachments::new(false, true);
     let Shown::Pending { code, .. } = present(&mut a, None, Duration::ZERO).unwrap() else {
@@ -109,7 +109,7 @@ fn j492_the_claim_brings_the_panel_back_with_its_token() {
     let mut a = Attachments::new(false, true);
     // asks and leaves: the claim is in the Pending answer of the panel.
     let Shown::Pending { code, claim } = a
-        .present("probe", "plan", "three steps", &[], &[], None, t)
+        .present("probe", "plan", "three stops", &[], &[], None, t)
         .unwrap()
     else {
         panic!("the first panel waits for the keyboard");
@@ -118,7 +118,7 @@ fn j492_the_claim_brings_the_panel_back_with_its_token() {
     a.accept(&code, t).unwrap();
     let claim = claim.expect("the first answer carries a claim");
     let shown = a
-        .present("probe", "plan", "three steps", &[], &[], Some(&claim), t + Duration::from_secs(5))
+        .present("probe", "plan", "three stops", &[], &[], Some(&claim), t + Duration::from_secs(5))
         .unwrap();
     assert!(matches!(shown, Shown::Now(_)));
     assert!(a.presenting("probe"));

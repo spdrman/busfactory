@@ -1,6 +1,6 @@
 //! #274: what a client of `busfactory mcp` sends into a live session carries a tag, `via: "mcp"` and
-//! the client's name, in the session log, the run's meta, `model:last_msg`, the commit log and
-//! the run's transcript. What the user typed carries none, and both go through the same reducer
+//! the client's name, in the session log, the shift's meta, `model:last_msg`, the commit log and
+//! the shift's transcript. What the user typed carries none, and both go through the same reducer
 //! arms.
 
 use std::path::Path;
@@ -10,8 +10,8 @@ use busfactory_core::config::Persist;
 use busfactory_core::persist::commits;
 use busfactory_core::persist::session::SessionWriter;
 use busfactory_core::state::value::{as_list, as_str, get};
-use busfactory_core::state::{run_key, LAST_MSG, RUNS_ORDER};
-use busfactory_core::{AccountName, App, ClientEvent, ModelId, Msg, Redactor, Role, RunId};
+use busfactory_core::state::{shift_key, LAST_MSG, SHIFTS_ORDER};
+use busfactory_core::{AccountName, App, ClientEvent, ModelId, Msg, Redactor, Role, ShiftId};
 use busfactory_graph::mini::MiniGraph;
 use busfactory_graph::{Graph, Value};
 use busfactory_testkit::xdg_temp;
@@ -33,15 +33,15 @@ fn prompt(text: &str) -> Msg {
     Msg::SubmitPrompt { text: text.into() }
 }
 
-fn lead_of(a: &App<MiniGraph>) -> RunId {
-    let order = as_list(a.graph.read_key(RUNS_ORDER).unwrap());
+fn lead_of(a: &App<MiniGraph>) -> ShiftId {
+    let order = as_list(a.graph.read_key(SHIFTS_ORDER).unwrap());
     as_str(&order[0]).unwrap().parse().unwrap()
 }
 
-fn started(run: RunId) -> Msg {
-    Msg::RunStarted {
-        run,
-        agent: "lead".parse().unwrap(),
+fn started(shift: ShiftId) -> Msg {
+    Msg::ShiftStarted {
+        shift,
+        driver: "lead".parse().unwrap(),
         role: Role::Lead,
         parent: None,
         model: ModelId("claude-sonnet-4-5".into()),
@@ -57,19 +57,19 @@ fn tag(v: &Value) -> (Option<&str>, Option<&str>) {
 }
 
 #[test]
-fn a_client_prompt_is_tagged_in_the_log_the_run_meta_and_the_last_msg() {
+fn a_client_prompt_is_tagged_in_the_log_the_shift_meta_and_the_last_msg() {
     let mut a = app();
     a.step(via(prompt("map the repo"))).unwrap();
-    let run = lead_of(&a);
-    let meta = a.graph.read_key(&run_key(run, "meta")).unwrap().clone();
+    let shift = lead_of(&a);
+    let meta = a.graph.read_key(&shift_key(shift, "meta")).unwrap().clone();
     assert_eq!(tag(&meta), (Some("mcp"), Some("editor")), "{meta:?}");
-    // The run keeps the tag once it has started.
-    a.step(started(run)).unwrap();
-    let meta = a.graph.read_key(&run_key(run, "meta")).unwrap().clone();
+    // The shift keeps the tag once it has started.
+    a.step(started(shift)).unwrap();
+    let meta = a.graph.read_key(&shift_key(shift, "meta")).unwrap().clone();
     assert_eq!(tag(&meta), (Some("mcp"), Some("editor")), "{meta:?}");
 
     let last = a.graph.read_key(LAST_MSG).unwrap().clone();
-    assert_eq!(get(&last, "msg").and_then(as_str), Some("RunStarted"));
+    assert_eq!(get(&last, "msg").and_then(as_str), Some("ShiftStarted"));
     a.step(via(prompt("and the tests"))).unwrap();
     let last = a.graph.read_key(LAST_MSG).unwrap().clone();
     // The intent is the message the keyboard would have sent; the tag sits next to it.
@@ -93,12 +93,12 @@ fn a_typed_prompt_carries_no_tag_and_takes_the_same_arms() {
     sent.step(via(prompt("map the repo"))).unwrap();
 
     let (t, s) = (lead_of(&typed), lead_of(&sent));
-    let meta_t = typed.graph.read_key(&run_key(t, "meta")).unwrap().clone();
-    let meta_s = sent.graph.read_key(&run_key(s, "meta")).unwrap().clone();
+    let meta_t = typed.graph.read_key(&shift_key(t, "meta")).unwrap().clone();
+    let meta_s = sent.graph.read_key(&shift_key(s, "meta")).unwrap().clone();
     assert_eq!(tag(&meta_t), (None, None));
-    // Everything but the tag is the same run.
+    // Everything but the tag is the same shift.
     for field in [
-        "agent",
+        "driver",
         "role",
         "prompt",
         "label",
@@ -150,12 +150,12 @@ fn drive(w: &mut SessionWriter, app: &mut App<MiniGraph>, msgs: impl IntoIterato
 }
 
 fn transcript(dir: &Path) -> Vec<serde_json::Value> {
-    let runs: Vec<_> = std::fs::read_dir(dir.join("runs"))
+    let shifts: Vec<_> = std::fs::read_dir(dir.join("runs"))
         .unwrap()
         .flatten()
         .collect();
-    assert_eq!(runs.len(), 1);
-    std::fs::read_to_string(runs[0].path().join("transcript.jsonl"))
+    assert_eq!(shifts.len(), 1);
+    std::fs::read_to_string(shifts[0].path().join("transcript.jsonl"))
         .unwrap()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -169,10 +169,10 @@ fn the_transcript_and_the_commit_log_say_which_lines_a_client_sent() {
     let mut w =
         SessionWriter::open(dir.path(), Redactor::new(), &Persist::default(), 64 * 1024).unwrap();
     drive(&mut w, &mut a, [via(prompt("map the repo"))]);
-    let run = lead_of(&a);
-    drive(&mut w, &mut a, [started(run)]);
-    // What the loop does after `RunStarted`: the task, with the tag the run's meta carries.
-    w.prompt(run, SystemTime::now(), "map the repo", Some("editor"))
+    let shift = lead_of(&a);
+    drive(&mut w, &mut a, [started(shift)]);
+    // What the loop does after `ShiftStarted`: the task, with the tag the shift's meta carries.
+    w.prompt(shift, SystemTime::now(), "map the repo", Some("editor"))
         .unwrap();
     // A message to the running lead, from the client and then from the keyboard.
     drive(

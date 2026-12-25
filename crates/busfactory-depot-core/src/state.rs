@@ -1,12 +1,12 @@
-//! The lifecycle (spec section 3.4). A [`JobState`] belongs to one attempt; a job shows the state
-//! of its latest attempt, and a retry is a new attempt starting at `queued`.
+//! The lifecycle (spec section 3.4). A [`PassengerState`] belongs to one trip; a passenger shows the state
+//! of its latest trip, and a retry is a new trip starting at `queued`.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum JobState {
+pub enum PassengerState {
     Staging,
     Queued,
     Submitted,
@@ -24,7 +24,7 @@ pub enum JobState {
     OutcomeUnknown,
 }
 
-impl JobState {
+impl PassengerState {
     pub const ALL: [Self; 15] = [
         Self::Staging,
         Self::Queued,
@@ -43,7 +43,7 @@ impl JobState {
         Self::OutcomeUnknown,
     ];
 
-    /// Nothing will ever change this attempt again.
+    /// Nothing will ever change this trip again.
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
@@ -62,7 +62,7 @@ impl JobState {
         self.is_terminal() || self == Self::OutcomeUnknown
     }
 
-    /// Whether a Swarm service exists or may exist for this attempt, which is what the
+    /// Whether a Swarm service exists or may exist for this trip, which is what the
     /// outstanding-service ceiling counts.
     pub fn is_outstanding(self) -> bool {
         matches!(
@@ -80,7 +80,7 @@ impl JobState {
     /// The transition table. `succeeded` and `failed` are reachable only through `collecting`,
     /// so a result is never reported before it was collected.
     pub fn can_become(self, next: Self) -> bool {
-        use JobState as S;
+        use PassengerState as S;
         if self == next || self.is_terminal() {
             return false;
         }
@@ -140,7 +140,7 @@ impl JobState {
     }
 }
 
-impl std::str::FromStr for JobState {
+impl std::str::FromStr for PassengerState {
     type Err = crate::DepotError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::ALL

@@ -1,6 +1,6 @@
 {
-  "job_id": "019a0000-0000-7000-8000-000000000001",
-  "attempt_id": "019a0000-0000-7000-8000-000000000002",
+  "ticket_id": "019a0000-0000-7000-8000-000000000001",
+  "trip_id": "019a0000-0000-7000-8000-000000000002",
   "termination": "exited",
   "command_exit_code": 0,
   "signal": null,
@@ -8,7 +8,7 @@
   "finished_at_ms": 3000,
   "last_log_seq": 1,
   "logs_truncated": false,
-  "artifacts": [
+  "parcels": [
     {
       "id": "1",
       "name": "target/release/app",
@@ -16,7 +16,7 @@
       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   ],
-  "missing_artifacts": [],
+  "missing_parcels": [],
   "oom_killed": false,
   "cpu_usec": null,
   "message": null,

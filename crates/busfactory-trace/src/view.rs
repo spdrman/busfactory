@@ -382,7 +382,7 @@ pub(crate) fn edge_line(e: &Edge) -> String {
 struct Facts<'a> {
     rec: &'a Recorded,
     p: Projection,
-    /// (attempt, agent) -> message chunks counted (not corroborations).
+    /// (attempt, driver) -> message chunks counted (not corroborations).
     messages: HashMap<(Uuid, String), usize>,
     /// (attempt, tool use) -> the reason a `tool_failed` gave (`permission_denied`, ...).
     denied: HashMap<(Uuid, String), String>,
@@ -409,7 +409,7 @@ impl<'a> Facts<'a> {
             }
             match e.kind {
                 EventKind::MessageChunk => {
-                    if let Some(a) = &e.agent_id {
+                    if let Some(a) = &e.driver_id {
                         *messages.entry((e.attempt_id, a.clone())).or_default() += 1;
                     }
                 }
@@ -433,8 +433,8 @@ impl<'a> Facts<'a> {
         }
     }
 
-    fn message_note(&self, attempt: Uuid, agent: &str) -> String {
-        match self.messages.get(&(attempt, agent.to_owned())) {
+    fn message_note(&self, attempt: Uuid, driver: &str) -> String {
+        match self.messages.get(&(attempt, driver.to_owned())) {
             Some(n) => format!("messages {n} observed"),
             None => "messages none recorded (unavailable)".into(),
         }
@@ -479,7 +479,7 @@ pub enum RunState {
 pub struct RunRow {
     /// The run directory's name, cleaned.
     pub id: String,
-    pub workflow_run_id: Option<Uuid>,
+    pub journey_id: Option<Uuid>,
     pub provider: Option<String>,
     pub state: RunState,
     pub requires_reconciliation: bool,
@@ -487,7 +487,7 @@ pub struct RunRow {
     pub last_seen: Option<String>,
     pub events: usize,
     pub attempts: usize,
-    pub agents: usize,
+    pub drivers: usize,
     pub tools: usize,
     /// Delegation edges by level: observed, correlated, inferred, unavailable.
     pub edges: [usize; 4],
@@ -555,7 +555,7 @@ impl RunRow {
         let seen: Vec<&str> = rec.events.iter().map(|e| e.observed_at.as_str()).collect();
         Self {
             id: clean(id, 160),
-            workflow_run_id: rec.events.first().map(|e| e.workflow_run_id),
+            journey_id: rec.events.first().map(|e| e.journey_id),
             provider: rec
                 .events
                 .iter()
@@ -567,7 +567,7 @@ impl RunRow {
             last_seen: seen.iter().max().map(|s| clean(s, 160)),
             events: rec.events.len(),
             attempts: p.attempts.len(),
-            agents: p.agents.len(),
+            drivers: p.drivers.len(),
             tools: p.tools.len(),
             edges,
             gaps: p.gaps.len(),
@@ -671,7 +671,7 @@ pub fn render_fleet(rows: &[RunRow]) -> String {
     let _ = writeln!(
         s,
         "{:<28} {:<12} {:>6} {:>6} {:>6} {:<16} {:>5} {:<32} {:<24} QUALITY",
-        "RUN", "STATE", "EVENTS", "AGENTS", "TOOLS", "EDGES o/c/i/u", "GAPS", "COST", "LAST SEEN"
+        "RUN", "STATE", "EVENTS", "DRIVERS", "TOOLS", "EDGES o/c/i/u", "GAPS", "COST", "LAST SEEN"
     );
     for r in rows {
         let mut state = wire(r.state);
@@ -700,7 +700,7 @@ pub fn render_fleet(rows: &[RunRow]) -> String {
             r.id,
             state,
             r.events,
-            r.agents,
+            r.drivers,
             r.tools,
             format!(
                 "{}/{}/{}/{}",
@@ -720,7 +720,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
     fn header(s: &mut String, rec: &Recorded, name: &str) {
         let _ = writeln!(s, "run {}", clean(name, 160));
         if let Some(e) = rec.events.first() {
-            let _ = writeln!(s, "  workflow run {}", e.workflow_run_id);
+            let _ = writeln!(s, "  route run {}", e.journey_id);
         }
         let providers: BTreeSet<String> = rec
             .events
@@ -760,7 +760,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
         let _ = writeln!(s, "  {LEVELS_LEGEND}");
     }
 
-    /// The planned graph, from `plan.json`, with what the trace shows of each step.
+    /// The planned graph, from `plan.json`, with what the trace shows of each stop.
     fn plan_section(s: &mut String, rec: &Recorded) {
         s.push_str("plan (the definition graph: intent, not proof of execution)\n");
         let Some(plan) = &rec.plan else {
@@ -783,29 +783,29 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
         let scheduled: HashMap<String, u64> = rec
             .events
             .iter()
-            .filter(|e| e.kind == EventKind::StepScheduled && e.corroborates.is_none())
-            .filter_map(|e| Some((data_str(e, "step")?.to_owned(), e.position)))
+            .filter(|e| e.kind == EventKind::StopScheduled && e.corroborates.is_none())
+            .filter_map(|e| Some((data_str(e, "stop")?.to_owned(), e.position)))
             .collect();
-        let steps = plan
-            .get("steps")
+        let stops = plan
+            .get("stops")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
-        if steps.is_empty() {
-            s.push_str("  no steps in plan.json\n");
+        if stops.is_empty() {
+            s.push_str("  no stops in plan.json\n");
         }
-        if steps.len() > 500 {
-            let _ = writeln!(s, "  {} steps; the first 500 follow", steps.len());
+        if stops.len() > 500 {
+            let _ = writeln!(s, "  {} stops; the first 500 follow", stops.len());
         }
-        for st in steps.iter().take(500) {
+        for st in stops.iter().take(500) {
             let key = st.get("key").and_then(Value::as_str).unwrap_or("-");
             let seen = scheduled
                 .get(key)
                 .map_or_else(|| "not in the trace".into(), |q| format!("scheduled #{q}"));
             let _ = writeln!(
                 s,
-                "  step {} agent {} {}/{} prompt {}  {seen}",
+                "  stop {} driver {} {}/{} prompt {}  {seen}",
                 clean(key, 160),
-                text(st, "agent"),
+                text(st, "driver"),
                 text(st, "mode"),
                 text(st, "runtime"),
                 st.get("prompt")
@@ -836,7 +836,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
     }
 
     /// The execution graph: per attempt, the lead and every child it delegated to, with the edge's
-    /// level and sources, the tools each agent ran, and whatever cannot be placed.
+    /// level and sources, the tools each driver ran, and whatever cannot be placed.
     fn execution_section(s: &mut String, x: &Facts) {
         fn indent(depth: usize) -> String {
             /// Indentation stops growing past this depth; deeper nodes say their depth instead.
@@ -849,15 +849,15 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
         }
 
         s.push_str("execution (what the trace shows)\n");
-        if x.p.attempts.is_empty() && x.p.agents.is_empty() && x.p.tools.is_empty() {
+        if x.p.attempts.is_empty() && x.p.drivers.is_empty() && x.p.tools.is_empty() {
             s.push_str("  no attempt recorded\n");
         }
-        // Attempts in the order the projection met them, then any attempt that only agents or tools
+        // Attempts in the order the projection met them, then any attempt that only drivers or tools
         // name (its start and end were never recorded).
         let mut ids: Vec<Uuid> = x.p.attempts.iter().map(|a| a.attempt_id).collect();
         let mut have: HashSet<Uuid> = ids.iter().copied().collect();
         for id in
-            x.p.agents
+            x.p.drivers
                 .iter()
                 .map(|n| n.attempt_id)
                 .chain(x.p.tools.iter().map(|t| t.attempt_id))
@@ -871,9 +871,9 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
         for a in &x.p.attempts {
             attempt_of.entry(a.attempt_id).or_insert(a);
         }
-        let mut agents_of: HashMap<Uuid, Vec<&crate::AgentNode>> = HashMap::new();
-        for n in &x.p.agents {
-            agents_of.entry(n.attempt_id).or_default().push(n);
+        let mut drivers_of: HashMap<Uuid, Vec<&crate::DriverNode>> = HashMap::new();
+        for n in &x.p.drivers {
+            drivers_of.entry(n.attempt_id).or_default().push(n);
         }
         let mut edges_of: HashMap<Uuid, Vec<&Edge>> = HashMap::new();
         for e in &x.p.edges {
@@ -923,9 +923,9 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                     "  lineage: provider-native, as the CLI's stream and hooks show it\n",
                 ),
             }
-            let agents: &[&crate::AgentNode] = agents_of.get(&attempt).map_or(&[], Vec::as_slice);
+            let drivers: &[&crate::DriverNode] = drivers_of.get(&attempt).map_or(&[], Vec::as_slice);
             let edges: &[&Edge] = edges_of.get(&attempt).map_or(&[], Vec::as_slice);
-            let known: HashSet<&str> = agents.iter().map(|n| n.agent_id.as_str()).collect();
+            let known: HashSet<&str> = drivers.iter().map(|n| n.driver_id.as_str()).collect();
             let mut children: HashMap<&str, Vec<&Edge>> = HashMap::new();
             let mut edge_of: HashMap<&str, &Edge> = HashMap::new();
             for e in edges {
@@ -941,15 +941,15 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
             let mut tools: HashMap<&str, Vec<&crate::ToolNode>> = HashMap::new();
             let mut loose_tools = Vec::new();
             for t in tools_of.get(&attempt).map_or(&[][..], Vec::as_slice) {
-                match t.agent_id.as_deref().filter(|id| known.contains(id)) {
+                match t.driver_id.as_deref().filter(|id| known.contains(id)) {
                     Some(id) => tools.entry(id).or_default().push(*t),
                     None => loose_tools.push(*t),
                 }
             }
-            // Roots: agents no known parent delegated to.
-            let roots: Vec<&str> = agents
+            // Roots: drivers no known parent delegated to.
+            let roots: Vec<&str> = drivers
                 .iter()
-                .map(|n| n.agent_id.as_str())
+                .map(|n| n.driver_id.as_str())
                 .filter(|id| {
                     edge_of
                         .get(id)
@@ -957,22 +957,22 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                         .is_none_or(|p| !known.contains(p) || p == *id)
                 })
                 .collect();
-            let node: HashMap<&str, &&crate::AgentNode> =
-                agents.iter().map(|n| (n.agent_id.as_str(), n)).collect();
+            let node: HashMap<&str, &&crate::DriverNode> =
+                drivers.iter().map(|n| (n.driver_id.as_str(), n)).collect();
             let mut seen: HashSet<&str> = HashSet::new();
             let mut stack: Vec<(&str, usize)> = roots.iter().rev().map(|r| (*r, 0)).collect();
             // After the roots, whatever is left sits on a cycle of parent links: each such component
-            // starts from its first agent in trace order, under its own heading.
+            // starts from its first driver in trace order, under its own heading.
             let mut next_left = 0;
             let mut cycle_heading = false;
             loop {
                 let Some((id, depth)) = stack.pop() else {
-                    while next_left < agents.len()
-                        && seen.contains(agents[next_left].agent_id.as_str())
+                    while next_left < drivers.len()
+                        && seen.contains(drivers[next_left].driver_id.as_str())
                     {
                         next_left += 1;
                     }
-                    let Some(n) = agents.get(next_left) else {
+                    let Some(n) = drivers.get(next_left) else {
                         break;
                     };
                     if !cycle_heading {
@@ -981,7 +981,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                             "  not reachable from a root (the parent links form a cycle):\n",
                         );
                     }
-                    stack.push((n.agent_id.as_str(), 1));
+                    stack.push((n.driver_id.as_str(), 1));
                     continue;
                 };
                 if !seen.insert(id) {
@@ -995,7 +995,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                     .map_or_else(|| "role unknown".into(), |t| clean(t, 160));
                 let _ = writeln!(
                     s,
-                    "  {pad}agent {} {role}, {}  {}  [{}]",
+                    "  {pad}driver {} {role}, {}  {}  [{}]",
                     clean(id, 160),
                     n.status
                         .as_deref()
@@ -1038,7 +1038,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                 }
             }
             if !loose_tools.is_empty() {
-                s.push_str("  tools with no known agent:\n");
+                s.push_str("  tools with no known driver:\n");
                 for t in loose_tools {
                     let _ = writeln!(s, "  | {}", x.tool_line(t));
                 }
@@ -1068,10 +1068,10 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
     plan_section(&mut s, rec);
     execution_section(&mut s, &x);
     if !rec.attached.is_empty() {
-        s.push_str("attached steps (counts reported by the attached session)\n");
+        s.push_str("attached stops (counts reported by the attached session)\n");
         for row in &rec.attached {
             let text = |k: &str| clean(row[k].as_str().unwrap_or("?"), 160);
-            let _ = writeln!(s, "  {} ({}) {}: {}", text("step"), text("agent"), text("state"), text("telemetry"));
+            let _ = writeln!(s, "  {} ({}) {}: {}", text("stop"), text("driver"), text("state"), text("telemetry"));
         }
     }
     gaps_section(&mut s, &x.p);
@@ -1081,7 +1081,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
 /// Which timeline rows to show. Each field that is set has to match.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
-    pub agent: Option<String>,
+    pub driver: Option<String>,
     pub tool: Option<String>,
     pub kind: Option<EventKind>,
     pub level: Option<Visibility>,
@@ -1116,9 +1116,9 @@ pub fn timeline(rec: &Recorded, filter: &Filter) -> String {
     let mut shown = 0usize;
     for e in order {
         if filter
-            .agent
+            .driver
             .as_deref()
-            .is_some_and(|a| e.agent_id.as_deref() != Some(a))
+            .is_some_and(|a| e.driver_id.as_deref() != Some(a))
             || filter
                 .tool
                 .as_deref()
@@ -1143,14 +1143,14 @@ pub fn timeline(rec: &Recorded, filter: &Filter) -> String {
         let n = note(e);
         let _ = writeln!(
             s,
-            "#{} {} {} {} {} {} agent={}{tool}{}{corr}",
+            "#{} {} {} {} {} {} driver={}{tool}{}{corr}",
             e.position,
             clean(&e.observed_at, 160),
             opt(e.occurred_at.as_deref()),
             wire(e.kind),
             wire(e.visibility),
             wire(e.origin),
-            opt(e.agent_id.as_deref()),
+            opt(e.driver_id.as_deref()),
             if n.is_empty() {
                 String::new()
             } else {
@@ -1411,18 +1411,18 @@ pub fn elapsed(events: &[&TraceEvent]) -> String {
     }
 }
 
-/// The inspector for one agent, tool use or attempt: who it is, how it is linked, what it did,
+/// The inspector for one driver, tool use or attempt: who it is, how it is linked, what it did,
 /// its usage with sources, its gaps, and every event behind it. `None` when nothing has that id.
 pub fn inspect(rec: &Recorded, node: &str) -> Option<String> {
     let x = Facts::of(rec);
     let mut s = String::new();
-    for a in x.p.agents.iter().filter(|a| a.agent_id == node) {
+    for a in x.p.drivers.iter().filter(|a| a.driver_id == node) {
         let mine: Vec<&TraceEvent> = rec
             .events
             .iter()
-            .filter(|e| e.attempt_id == a.attempt_id && e.agent_id.as_deref() == Some(node))
+            .filter(|e| e.attempt_id == a.attempt_id && e.driver_id.as_deref() == Some(node))
             .collect();
-        let _ = writeln!(s, "agent {}", clean(node, 160));
+        let _ = writeln!(s, "driver {}", clean(node, 160));
         let _ = writeln!(s, "  attempt {}", a.attempt_id);
         let _ = writeln!(s, "  role {}", opt(a.role.as_deref()));
         let _ = writeln!(
@@ -1459,7 +1459,7 @@ pub fn inspect(rec: &Recorded, node: &str) -> Option<String> {
         let _ = writeln!(s, "  elapsed {}", elapsed(&mine));
         if let Some(init) = mine
             .iter()
-            .find(|e| e.kind == EventKind::AgentStarted && e.corroborates.is_none())
+            .find(|e| e.kind == EventKind::DriverStarted && e.corroborates.is_none())
         {
             for k in ["model", "cli_version", "permission_mode"] {
                 if let Some(v) = data_str(init, k) {
@@ -1487,7 +1487,7 @@ pub fn inspect(rec: &Recorded, node: &str) -> Option<String> {
             })
             .collect();
         if usage.is_empty() {
-            s.push_str("  usage: not reported for this agent (unknown)\n");
+            s.push_str("  usage: not reported for this driver (unknown)\n");
         }
         for u in usage {
             let ms: Vec<Metric> =
@@ -1499,7 +1499,7 @@ pub fn inspect(rec: &Recorded, node: &str) -> Option<String> {
         let tools: Vec<String> =
             x.p.tools
                 .iter()
-                .filter(|t| t.attempt_id == a.attempt_id && t.agent_id.as_deref() == Some(node))
+                .filter(|t| t.attempt_id == a.attempt_id && t.driver_id.as_deref() == Some(node))
                 .map(|t| x.tool_line(t))
                 .collect();
         if tools.is_empty() {
@@ -1524,7 +1524,7 @@ pub fn inspect(rec: &Recorded, node: &str) -> Option<String> {
             .collect();
         let _ = writeln!(s, "{}", x.tool_line(t));
         let _ = writeln!(s, "  attempt {}", t.attempt_id);
-        let _ = writeln!(s, "  agent {}", opt(t.agent_id.as_deref()));
+        let _ = writeln!(s, "  driver {}", opt(t.driver_id.as_deref()));
         let _ = writeln!(s, "  elapsed {}", elapsed(&mine));
         payloads(&mut s, &x, &mine, "input and output");
         permission_and_gaps(&mut s, &mine);
@@ -1570,9 +1570,9 @@ pub fn inspect(rec: &Recorded, node: &str) -> Option<String> {
         }
         let _ = writeln!(
             s,
-            "  {} events, {} agents",
+            "  {} events, {} drivers",
             mine.len(),
-            x.p.agents
+            x.p.drivers
                 .iter()
                 .filter(|n| n.attempt_id == a.attempt_id)
                 .count()
@@ -1661,7 +1661,7 @@ pub fn event(rec: &Recorded, sequence: u64) -> Option<String> {
 pub fn replay(rec: &Recorded, name: &str) -> String {
     /// What one event changes, in words.
     fn transition(e: &TraceEvent, x: &Facts) -> String {
-        let agent = opt(e.agent_id.as_deref());
+        let driver = opt(e.driver_id.as_deref());
         let tool = opt(e.native.tool_use_id.as_deref());
         if let Some(c) = e.corroborates {
             let what = x
@@ -1679,36 +1679,36 @@ pub fn replay(rec: &Recorded, name: &str) -> String {
                     opt(data_str(e, "status"))
                 )
             }
-            EventKind::AgentStarted => match (
-                e.parent_agent_id.as_deref(),
+            EventKind::DriverStarted => match (
+                e.parent_driver_id.as_deref(),
                 e.parent_tool_use_id.as_deref(),
             ) {
                 (None, None) => format!(
-                    "agent {agent} started as {}",
+                    "driver {driver} started as {}",
                     opt(data_str(e, "role").or(data_str(e, "subagent_type")))
                 ),
                 (p, via) => format!(
-                    "agent {agent} started, child of {} via {}",
+                    "driver {driver} started, child of {} via {}",
                     opt(p),
                     opt(via)
                 ),
             },
-            EventKind::AgentStopped => {
-                format!("agent {agent} stopped: {}", opt(data_str(e, "status")))
+            EventKind::DriverStopped => {
+                format!("driver {driver} stopped: {}", opt(data_str(e, "status")))
             }
             EventKind::TaskDelegated => {
                 format!(
-                    "agent {agent} delegates via {tool} ({})",
+                    "driver {driver} delegates via {tool} ({})",
                     opt(data_str(e, "subagent_type"))
                 )
             }
             EventKind::ToolStarted => format!(
-                "agent {agent} starts tool {tool} {}",
+                "driver {driver} starts tool {tool} {}",
                 opt(data_str(e, "tool"))
             ),
             EventKind::ToolCompleted => format!("tool {tool} completed"),
             EventKind::ToolFailed => format!("tool {tool} failed: {}", opt(data_str(e, "reason"))),
-            EventKind::MessageChunk => format!("agent {agent} message chunk"),
+            EventKind::MessageChunk => format!("driver {driver} message chunk"),
             EventKind::UsageReported => format!("usage reported ({})", opt(data_str(e, "scope"))),
             EventKind::GapDetected => format!("gap: {}", opt(data_str(e, "reason"))),
             EventKind::TraceWarning => format!("warning: {}", opt(data_str(e, "reason"))),

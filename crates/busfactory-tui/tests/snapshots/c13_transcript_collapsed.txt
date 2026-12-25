@@ -3,7 +3,7 @@
 │ │ edits + runs tests                                                                           │
 │ I'll run the tests first.                                                                      │
 │ ▸ bash  cargo test  (1.2 s, 4 KiB)                                                             │
-│ All green. Compacting before the next step.                                                    │
+│ All green. Compacting before the next stop.                                                    │
 │ ⌁ compacted at 167k                                                                            │
 │ Done.                                                                                          │
 │                                                                                                │

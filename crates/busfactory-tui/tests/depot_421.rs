@@ -1,4 +1,4 @@
-//! #421: the depot screen. Workers and the queue as the pool reports them, reservations that are
+//! #421: the depot screen. Buses and the queue as the fleet reports them, seat reservations that are
 //! never called use, a connection state in words, and snapshots at three sizes
 //! (`tests/snapshots/depot_421_*.txt`; `BUSFACTORY_UPDATE_SNAPSHOTS=1` rewrites them).
 
@@ -8,13 +8,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use busfactory_core::*;
-use busfactory_depot_core::api::WorkersResponse;
+use busfactory_depot_core::api::BusesResponse;
 use busfactory_depot_core::client::DepotClient;
-use busfactory_depot_core::config::{DepotConfig, JobSpec};
+use busfactory_depot_core::config::{DepotConfig, PassengerSpec};
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::{
-    Arch, AttemptStatus, Availability, DepotError, ErrorCode, JobState, JobStatus, Platform,
-    ResourceRequest, WorkerInfo,
+    Arch, TripStatus, Availability, DepotError, ErrorCode, PassengerState, PassengerStatus, Platform,
+    ResourceRequest, BusInfo,
 };
 use busfactory_tui::app::{terminal_events, CtrlC};
 use busfactory_tui::depot::{fetch, spawn, Depot, Effect, DepotView, Update};
@@ -28,40 +28,40 @@ fn res(cpu: &str, memory: &str) -> ResourceRequest {
     ResourceRequest::parse(cpu, memory).unwrap()
 }
 
-fn job(
+fn passenger(
     n: u32,
-    state: JobState,
+    state: PassengerState,
     argv: &[&str],
-    worker: Option<&str>,
+    bus: Option<&str>,
     reason: Option<&str>,
-) -> JobStatus {
+) -> PassengerStatus {
     let request = DepotConfig::default()
-        .request(JobSpec {
+        .request(PassengerSpec {
             argv: argv.iter().map(|a| (*a).to_owned()).collect(),
             cpu: Some("2".into()),
             memory: Some("4GiB".into()),
             idempotency_key: Some(format!("k{n}")),
             project: Some("busfactory".into()),
-            ..JobSpec::default()
+            ..PassengerSpec::default()
         })
         .unwrap();
     let id = format!("019a000000007000800000000000{n:04}")
         .parse()
         .unwrap();
     let created = T0 - u64::from(100 - n) * 60_000;
-    JobStatus {
+    PassengerStatus {
         id,
         state,
         reason: reason.map(str::to_owned),
-        attempt: AttemptStatus {
+        trip: TripStatus {
             id: format!("019b000000007000800000000000{n:04}")
                 .parse()
                 .unwrap(),
             number: 1,
             state,
-            worker_id: worker.map(str::to_owned),
+            bus_id: bus.map(str::to_owned),
             created_at_ms: created,
-            started_at_ms: worker.map(|_| created + 5_000),
+            started_at_ms: bus.map(|_| created + 5_000),
             finished_at_ms: state.is_terminal().then_some(created + 65_000),
             outcome: None,
             freed_bytes: None,
@@ -81,13 +81,13 @@ fn job(
     }
 }
 
-fn worker(
+fn bus(
     id: &str,
     host: &str,
     availability: Availability,
     reserved: Option<ResourceRequest>,
-) -> WorkerInfo {
-    WorkerInfo {
+) -> BusInfo {
+    BusInfo {
         id: id.into(),
         hostname: host.into(),
         platform: Platform { arch: Arch::Amd64 },
@@ -113,51 +113,51 @@ fn worker(
     }
 }
 
-fn pool() -> DepotView {
+fn fleet() -> DepotView {
     DepotView {
-        jobs: vec![
-            job(
+        passengers: vec![
+            passenger(
                 5,
-                JobState::PendingCapacity,
+                PassengerState::PendingCapacity,
                 &["cargo", "test", "--workspace"],
                 None,
-                Some("no worker has 2 cpu free"),
+                Some("no bus has 2 cpu free"),
             ),
-            job(
+            passenger(
                 4,
-                JobState::Running,
+                PassengerState::Running,
                 &["cargo", "build", "--release"],
                 Some("w1"),
                 None,
             ),
-            job(
+            passenger(
                 3,
-                JobState::OutcomeUnknown,
+                PassengerState::OutcomeUnknown,
                 &["make", "e2e"],
                 Some("w2"),
-                Some("the worker stopped answering"),
+                Some("the bus stopped answering"),
             ),
-            job(
+            passenger(
                 2,
-                JobState::Failed,
+                PassengerState::Failed,
                 &["cargo", "clippy"],
                 Some("w1"),
                 Some("exit status 101"),
             ),
-            job(
+            passenger(
                 1,
-                JobState::Succeeded,
+                PassengerState::Succeeded,
                 &["cargo", "fmt", "--check"],
                 Some("w2"),
                 None,
             ),
         ],
         more: false,
-        workers: WorkersResponse {
-            workers: vec![
-                worker("w1", "mars", Availability::Ready, Some(res("6", "8GiB"))),
-                worker("w2", "nas", Availability::Ready, None),
-                worker(
+        buses: BusesResponse {
+            buses: vec![
+                bus("w1", "mars", Availability::Ready, Some(res("6", "8GiB"))),
+                bus("w2", "nas", Availability::Ready, None),
+                bus(
                     "w3",
                     "mercury",
                     Availability::Down,
@@ -167,7 +167,7 @@ fn pool() -> DepotView {
             observed_at_ms: T0,
             backend_healthy: true,
             backend_error: None,
-            ..WorkersResponse::default()
+            ..BusesResponse::default()
         },
         observed_at_ms: T0,
     }
@@ -183,8 +183,8 @@ fn open(size: (u16, u16), theme: Theme) -> Rig {
     r
 }
 
-fn show(r: &mut Rig, pool: DepotView) {
-    r.ui.depot.apply(Update::Pool(Ok(pool)));
+fn show(r: &mut Rig, fleet: DepotView) {
+    r.ui.depot.apply(Update::Fleet(Ok(fleet)));
     r.settle();
 }
 
@@ -197,7 +197,7 @@ fn key(d: &mut Depot, code: KeyCode) -> Option<Effect> {
     })
 }
 
-fn snapshot(r: &Rig, name: &str) {
+fn luggage(r: &Rig, name: &str) {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/snapshots");
     busfactory_testkit::tui::check_snapshot(dir, name, ".txt", &r.text());
 }
@@ -210,18 +210,18 @@ fn the_screen_at_80x24_120x40_and_narrow() {
         ((50, 24), "depot_421_narrow"),
     ] {
         let mut r = open(size, Theme::recording());
-        show(&mut r, pool());
-        snapshot(&r, name);
+        show(&mut r, fleet());
+        luggage(&r, name);
     }
 }
 
 #[test]
-fn a_host_label_and_a_pause_reason_are_on_the_worker_row() {
+fn a_host_label_and_a_pause_reason_are_on_the_bus_row() {
     let mut r = open((120, 40), Theme::recording());
-    let mut p = pool();
-    p.workers.workers[0].host = Some("benchhost".into());
-    p.workers.workers[0].availability_reason = Some("benchmark".into());
-    let hostname = p.workers.workers[0].hostname.clone();
+    let mut p = fleet();
+    p.buses.buses[0].host = Some("benchhost".into());
+    p.buses.buses[0].availability_reason = Some("benchmark".into());
+    let hostname = p.buses.buses[0].hostname.clone();
     show(&mut r, p);
     let text = r.text();
     assert!(text.contains("benchhost"), "{text}");
@@ -230,17 +230,17 @@ fn a_host_label_and_a_pause_reason_are_on_the_worker_row() {
 }
 
 #[test]
-fn capacity_pending_jobs_assignments_reasons_and_ages_are_on_screen() {
+fn capacity_pending_passengers_assignments_reasons_and_ages_are_on_screen() {
     let mut r = open((120, 40), Theme::recording());
-    show(&mut r, pool());
+    show(&mut r, fleet());
     let text = r.text();
-    // Eligible and ready: mars and nas; mercury is down. nas's reservations are unknown.
+    // Eligible and ready: mars and nas; mercury is down. nas's seat reservations are unknown.
     for want in [
-        "eligible 16 cpu 32GiB on 2 of 3 workers",
+        "eligible 16 cpu 32GiB on 2 of 3 buses",
         "reserved on them: 6 cpu 8GiB (+ 1 unknown)",
-        "jobs: 1 waiting, 1 running, 3 settled",
+        "passengers: 1 waiting, 1 running, 3 settled",
         "pending_capacity",
-        "no worker has 2 cpu free",
+        "no bus has 2 cpu free",
         "mars",
         "6/8 cpu",
         "?/8 cpu",
@@ -251,7 +251,7 @@ fn capacity_pending_jobs_assignments_reasons_and_ages_are_on_screen() {
         assert!(text.contains(want), "{want:?} is not on screen:\n{text}");
     }
     assert!(
-        text.contains("bars are declared reservations, not measured use"),
+        text.contains("bars are declared seat reservations, not measured use"),
         "{text}"
     );
     for banned in ["utili", "usage", "load"] {
@@ -266,7 +266,7 @@ fn capacity_pending_jobs_assignments_reasons_and_ages_are_on_screen() {
 fn disconnected_stale_and_unhealthy_are_words_and_old_data_stays() {
     let mut r = open((120, 40), Theme::mono());
     assert!(r.text().contains("connecting"), "{}", r.text());
-    r.ui.depot.apply(Update::Pool(Err(DepotError::new(
+    r.ui.depot.apply(Update::Fleet(Err(DepotError::new(
         ErrorCode::CoordinatorUnavailable,
         "cannot reach the coordinator",
     ))));
@@ -279,11 +279,11 @@ fn disconnected_stale_and_unhealthy_are_words_and_old_data_stays() {
     );
     assert!(
         !r.text().contains("eligible 0"),
-        "no numbers before the pool ever answered:\n{}",
+        "no numbers before the fleet ever answered:\n{}",
         r.text()
     );
 
-    show(&mut r, pool());
+    show(&mut r, fleet());
     assert!(
         r.text().contains("connected, updated 0s ago"),
         "{}",
@@ -296,7 +296,7 @@ fn disconnected_stale_and_unhealthy_are_words_and_old_data_stays() {
         "{}",
         r.text()
     );
-    r.ui.depot.apply(Update::Pool(Err(DepotError::new(
+    r.ui.depot.apply(Update::Fleet(Err(DepotError::new(
         ErrorCode::CoordinatorUnavailable,
         "gone",
     ))));
@@ -308,17 +308,17 @@ fn disconnected_stale_and_unhealthy_are_words_and_old_data_stays() {
     );
     assert!(text.contains("cargo build --release"), "{text}");
 
-    let mut sick = pool();
-    sick.workers.backend_healthy = false;
-    sick.workers.backend_error = Some("manager unreachable".into());
+    let mut sick = fleet();
+    sick.buses.backend_healthy = false;
+    sick.buses.backend_error = Some("manager unreachable".into());
     show(&mut r, sick);
     assert!(r.text().contains("BACKEND UNHEALTHY"), "{}", r.text());
 }
 
 #[test]
-fn filter_sort_and_show_change_the_table_and_the_selection_follows_the_job() {
+fn filter_sort_and_show_change_the_table_and_the_selection_follows_the_passenger() {
     let mut d = Depot::default();
-    d.apply(Update::Pool(Ok(pool())));
+    d.apply(Update::Fleet(Ok(fleet())));
     let ids = |d: &Depot| {
         let tail = |s: String| s[s.len() - 4..].to_owned();
         d.visible()
@@ -337,15 +337,15 @@ fn filter_sort_and_show_change_the_table_and_the_selection_follows_the_job() {
     assert_eq!(
         d.selected(),
         Some(chosen),
-        "sorting keeps the job, not the row"
+        "sorting keeps the passenger, not the row"
     );
 
-    // A refresh that adds a newer job does not move the selection onto it.
-    let mut newer = pool();
+    // A refresh that adds a newer passenger does not move the selection onto it.
+    let mut newer = fleet();
     newer
-        .jobs
-        .insert(0, job(9, JobState::Queued, &["true"], None, None));
-    d.apply(Update::Pool(Ok(newer)));
+        .passengers
+        .insert(0, passenger(9, PassengerState::Queued, &["true"], None, None));
+    d.apply(Update::Fleet(Ok(newer)));
     assert_eq!(d.selected(), Some(chosen));
 
     key(&mut d, KeyCode::Char('f'));
@@ -373,17 +373,17 @@ fn filter_sort_and_show_change_the_table_and_the_selection_follows_the_job() {
 }
 
 #[test]
-fn what_the_pool_sends_cannot_drive_the_terminal() {
+fn what_the_fleet_sends_cannot_drive_the_terminal() {
     let mut r = open((120, 40), Theme::recording());
-    let mut p = pool();
-    p.jobs[0] = job(
+    let mut p = fleet();
+    p.passengers[0] = passenger(
         5,
-        JobState::Queued,
+        PassengerState::Queued,
         &["echo", "\u{1b}]0;pwned\u{7}\u{1b}[2J\u{202e}"],
         None,
         Some("\u{1b}[31mred"),
     );
-    p.workers.workers[0].hostname = "ma\u{1b}[2Jrs".into();
+    p.buses.buses[0].hostname = "ma\u{1b}[2Jrs".into();
     show(&mut r, p);
     let text = r.text();
     assert!(
@@ -402,20 +402,20 @@ fn ascii_draws_only_ascii_and_the_selection_has_a_mark() {
     let mut theme = Theme::mono();
     theme.ascii = true;
     let mut r = open((120, 40), theme);
-    show(&mut r, pool());
+    show(&mut r, fleet());
     let text = r.text();
     assert!(text.is_ascii(), "{text}");
     assert!(text.lines().any(|l| l.contains("> 00000005")), "{text}");
     assert!(
         text.contains("[====="),
-        "reservation bars survive ascii:\n{text}"
+        "seat_reservation bars survive ascii:\n{text}"
     );
 }
 
 #[test]
 fn the_dashboard_loop_gives_the_screen_its_keys_and_esc_closes_it() {
     let mut r = open((120, 40), Theme::recording());
-    show(&mut r, pool());
+    show(&mut r, fleet());
     let mut ctrl_c = CtrlC::default();
     let mut send = |r: &mut Rig, ev: Event| {
         let mut step = |app: &mut App<busfactory_graph::mini::MiniGraph>, m: Msg| app.step(m);
@@ -453,11 +453,11 @@ fn the_dashboard_loop_gives_the_screen_its_keys_and_esc_closes_it() {
     assert_eq!(send(&mut r, press(K::Char('r'))).depot, [Effect::Refresh]);
     send(&mut r, press(K::Esc));
     assert_eq!(modal(&r), None);
-    assert!(!r.text().contains("bars are declared reservations"));
+    assert!(!r.text().contains("bars are declared seat_reservations"));
 }
 
 #[test]
-fn the_io_task_asks_only_while_the_screen_is_open_and_never_changes_a_job() {
+fn the_io_task_asks_only_while_the_screen_is_open_and_never_changes_a_passenger() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .start_paused(true)
@@ -466,63 +466,63 @@ fn the_io_task_asks_only_while_the_screen_is_open_and_never_changes_a_job() {
     rt.block_on(async {
         let client = Arc::new(FakeClient::default());
         let request = DepotConfig::default()
-            .request(JobSpec { argv: vec!["cargo".into(), "test".into()], profile: Some("unit-test".into()), ..JobSpec::default() })
+            .request(PassengerSpec { argv: vec!["cargo".into(), "test".into()], profile: Some("unit-test".into()), ..PassengerSpec::default() })
             .unwrap();
-        let id = client.submit(&request).await.unwrap().job_id;
+        let id = client.submit(&request).await.unwrap().ticket_id;
         let mut link = spawn(client.clone(), Duration::from_secs(2));
         let quiet = tokio::time::timeout(Duration::from_secs(30), link.updates.recv()).await;
         assert!(quiet.is_err(), "nothing is asked while the screen is closed");
 
         link.set_open(true);
-        let Some(Update::Pool(Ok(p))) = link.updates.recv().await else { panic!("no pool") };
-        assert_eq!(p.jobs.len(), 1);
+        let Some(Update::Fleet(Ok(p))) = link.updates.recv().await else { panic!("no fleet") };
+        assert_eq!(p.passengers.len(), 1);
         client.set_unavailable(true);
         link.send(Effect::Refresh);
         let mut said = link.updates.recv().await;
-        while matches!(said, Some(Update::Pool(Ok(_)))) {
+        while matches!(said, Some(Update::Fleet(Ok(_)))) {
             said = link.updates.recv().await;
         }
-        assert!(matches!(said, Some(Update::Pool(Err(ref e))) if e.code == ErrorCode::CoordinatorUnavailable), "{said:?}");
+        assert!(matches!(said, Some(Update::Fleet(Err(ref e))) if e.code == ErrorCode::CoordinatorUnavailable), "{said:?}");
 
         client.set_unavailable(false);
         link.set_open(false);
         drop(link);
-        assert_eq!(client.status(id).await.unwrap().state, JobState::Queued);
-        assert_eq!(fetch(&*client).await.unwrap().jobs.len(), 1);
+        assert_eq!(client.status(id).await.unwrap().state, PassengerState::Queued);
+        assert_eq!(fetch(&*client).await.unwrap().passengers.len(), 1);
     });
 }
 
 #[test]
-fn an_ineligible_worker_shows_why_next_to_the_word_and_a_degraded_pool_shows_in_the_header_599() {
+fn an_ineligible_bus_shows_why_next_to_the_word_and_a_degraded_fleet_shows_in_the_header_599() {
     let mut r = open((120, 40), Theme::recording());
-    let mut p = pool();
-    p.workers.workers[1].eligible = false;
-    p.workers.workers[1].ineligible_reasons = vec!["no node label depot.enabled=true".into()];
-    p.workers.degraded = vec![busfactory_depot_core::pool_watch::Degraded { hostname: "nas".into(), why: vec!["no node label depot.enabled=true".into()] }];
+    let mut p = fleet();
+    p.buses.buses[1].eligible = false;
+    p.buses.buses[1].ineligible_reasons = vec!["no bus label depot.enabled=true".into()];
+    p.buses.degraded = vec![busfactory_depot_core::fleet_watch::Degraded { hostname: "nas".into(), why: vec!["no bus label depot.enabled=true".into()] }];
     show(&mut r, p);
     let text = r.text();
-    assert!(text.contains("POOL DEGRADED"), "{text}");
+    assert!(text.contains("FLEET DEGRADED"), "{text}");
     assert!(text.contains("nas"), "{text}");
     let row = text.lines().find(|l| l.contains("nas") && l.contains("ineligible")).expect("a row for nas");
-    assert!(row.contains("no node label"), "{row}");
+    assert!(row.contains("no bus label"), "{row}");
 }
 
 #[test]
-fn a_pool_with_nothing_degraded_has_no_banner_599() {
+fn a_fleet_with_nothing_degraded_has_no_banner_599() {
     let mut r = open((120, 40), Theme::recording());
-    show(&mut r, pool());
-    assert!(!r.text().contains("POOL DEGRADED"));
+    show(&mut r, fleet());
+    assert!(!r.text().contains("FLEET DEGRADED"));
 }
 
 #[test]
 fn every_memory_figure_is_whole_gib_and_kib_never_shows_582() {
     let mut r = open((120, 40), Theme::recording());
-    let mut p = pool();
-    let sized = |id: &str, host: &str, cpu: &str, kib: &str, reserved: ResourceRequest| WorkerInfo {
+    let mut p = fleet();
+    let sized = |id: &str, host: &str, cpu: &str, kib: &str, reserved: ResourceRequest| BusInfo {
         total: res(cpu, kib),
-        ..worker(id, host, Availability::Ready, Some(reserved))
+        ..bus(id, host, Availability::Ready, Some(reserved))
     };
-    p.workers.workers = vec![
+    p.buses.buses = vec![
         sized("w1", "mars", "8", "28504420KiB", res("4", "26GiB")),
         sized("w2", "higara", "8", "28444264KiB", res("1", "6MiB")),
         sized("w3", "colima", "4", "8026004KiB", res("0.5", "6144KiB")),
@@ -533,7 +533,7 @@ fn every_memory_figure_is_whole_gib_and_kib_never_shows_582() {
     assert!(!text.contains("MiB"), "MiB on screen:\n{text}");
     assert!(!text.contains("0B"), "0B on screen:\n{text}");
     for want in [
-        "eligible 20 cpu 62GiB on 3 of 3 workers",
+        "eligible 20 cpu 62GiB on 3 of 3 buses",
         "26GiB/27GiB",
         "0GiB/27GiB",
         "0GiB/8GiB",

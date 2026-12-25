@@ -1,0 +1,351 @@
+schema_version = "1"
+name = "planviewer"
+revision = "1.0.0"
+description = "Read, connection and plan a change, work it in thirteen lanes of two stops, review, fix and merge"
+
+[[stop]]
+id = "read"
+driver = "explore"
+prompt = "Read the request: {{input}}"
+
+[[stop]]
+id = "connection"
+driver = "general"
+prompt = "Connection it"
+
+[[stop]]
+id = "plan"
+driver = "plan"
+prompt = "Plan the lanes"
+
+[[stop]]
+id = "lane01h"
+driver = "explore"
+prompt = "Lane 01: find what to change"
+
+[[stop]]
+id = "lane02h"
+driver = "explore"
+prompt = "Lane 02: find what to change"
+
+[[stop]]
+id = "lane03h"
+driver = "explore"
+prompt = "Lane 03: find what to change"
+
+[[stop]]
+id = "lane04h"
+driver = "explore"
+prompt = "Lane 04: find what to change"
+
+[[stop]]
+id = "lane05h"
+driver = "explore"
+prompt = "Lane 05: find what to change"
+
+[[stop]]
+id = "lane06h"
+driver = "explore"
+prompt = "Lane 06: find what to change"
+
+[[stop]]
+id = "lane07h"
+driver = "explore"
+prompt = "Lane 07: find what to change"
+
+[[stop]]
+id = "lane08h"
+driver = "explore"
+prompt = "Lane 08: find what to change"
+
+[[stop]]
+id = "lane09h"
+driver = "explore"
+prompt = "Lane 09: find what to change"
+
+[[stop]]
+id = "lane10h"
+driver = "explore"
+prompt = "Lane 10: find what to change"
+
+[[stop]]
+id = "lane11h"
+driver = "explore"
+prompt = "Lane 11: find what to change"
+
+[[stop]]
+id = "lane12h"
+driver = "explore"
+prompt = "Lane 12: find what to change"
+
+[[stop]]
+id = "lane13h"
+driver = "explore"
+prompt = "Lane 13: find what to change"
+
+[[stop]]
+id = "lane01s"
+driver = "general"
+prompt = "Lane 01: change it"
+
+[[stop]]
+id = "lane02s"
+driver = "general"
+prompt = "Lane 02: change it"
+
+[[stop]]
+id = "lane03s"
+driver = "general"
+prompt = "Lane 03: change it"
+
+[[stop]]
+id = "lane04s"
+driver = "general"
+prompt = "Lane 04: change it"
+
+[[stop]]
+id = "lane05s"
+driver = "general"
+prompt = "Lane 05: change it"
+
+[[stop]]
+id = "lane06s"
+driver = "general"
+prompt = "Lane 06: change it"
+
+[[stop]]
+id = "lane07s"
+driver = "general"
+prompt = "Lane 07: change it"
+
+[[stop]]
+id = "lane08s"
+driver = "general"
+prompt = "Lane 08: change it"
+
+[[stop]]
+id = "lane09s"
+driver = "general"
+prompt = "Lane 09: change it"
+
+[[stop]]
+id = "lane10s"
+driver = "general"
+prompt = "Lane 10: change it"
+
+[[stop]]
+id = "lane11s"
+driver = "general"
+prompt = "Lane 11: change it"
+
+[[stop]]
+id = "lane12s"
+driver = "general"
+prompt = "Lane 12: change it"
+
+[[stop]]
+id = "lane13s"
+driver = "general"
+prompt = "Lane 13: change it"
+
+[[stop]]
+id = "review"
+driver = "general"
+prompt = "Review the lanes"
+
+[[stop]]
+id = "fix"
+driver = "general"
+prompt = "Fix what the review found"
+
+[[stop]]
+id = "merge"
+driver = "general"
+prompt = "Merge"
+
+[[connection]]
+from = "read"
+to = "connection"
+
+[[connection]]
+from = "connection"
+to = "plan"
+
+[[connection]]
+from = "connection"
+to = "merge"
+when = "connection.failed"
+
+[[connection]]
+from = "plan"
+to = "lane01h"
+
+[[connection]]
+from = "plan"
+to = "lane02h"
+
+[[connection]]
+from = "plan"
+to = "lane03h"
+
+[[connection]]
+from = "plan"
+to = "lane04h"
+
+[[connection]]
+from = "plan"
+to = "lane05h"
+
+[[connection]]
+from = "plan"
+to = "lane06h"
+
+[[connection]]
+from = "plan"
+to = "lane07h"
+
+[[connection]]
+from = "plan"
+to = "lane08h"
+
+[[connection]]
+from = "plan"
+to = "lane09h"
+
+[[connection]]
+from = "plan"
+to = "lane10h"
+
+[[connection]]
+from = "plan"
+to = "lane11h"
+
+[[connection]]
+from = "plan"
+to = "lane12h"
+
+[[connection]]
+from = "plan"
+to = "lane13h"
+
+[[connection]]
+from = "lane01h"
+to = "lane01s"
+
+[[connection]]
+from = "lane02h"
+to = "lane02s"
+
+[[connection]]
+from = "lane03h"
+to = "lane03s"
+
+[[connection]]
+from = "lane04h"
+to = "lane04s"
+
+[[connection]]
+from = "lane05h"
+to = "lane05s"
+
+[[connection]]
+from = "lane06h"
+to = "lane06s"
+
+[[connection]]
+from = "lane07h"
+to = "lane07s"
+
+[[connection]]
+from = "lane08h"
+to = "lane08s"
+
+[[connection]]
+from = "lane09h"
+to = "lane09s"
+
+[[connection]]
+from = "lane10h"
+to = "lane10s"
+
+[[connection]]
+from = "lane11h"
+to = "lane11s"
+
+[[connection]]
+from = "lane12h"
+to = "lane12s"
+
+[[connection]]
+from = "lane13h"
+to = "lane13s"
+
+[[connection]]
+from = "lane01s"
+to = "review"
+
+[[connection]]
+from = "lane02s"
+to = "review"
+
+[[connection]]
+from = "lane03s"
+to = "review"
+
+[[connection]]
+from = "lane04s"
+to = "review"
+
+[[connection]]
+from = "lane05s"
+to = "review"
+
+[[connection]]
+from = "lane06s"
+to = "review"
+
+[[connection]]
+from = "lane07s"
+to = "review"
+
+[[connection]]
+from = "lane08s"
+to = "review"
+
+[[connection]]
+from = "lane09s"
+to = "review"
+
+[[connection]]
+from = "lane10s"
+to = "review"
+
+[[connection]]
+from = "lane11s"
+to = "review"
+
+[[connection]]
+from = "lane12s"
+to = "review"
+
+[[connection]]
+from = "lane13s"
+to = "review"
+
+[[connection]]
+from = "review"
+to = "fix"
+when = "review.failed"
+
+[[connection]]
+from = "review"
+to = "merge"
+
+[[connection]]
+from = "fix"
+to = "review"
+max_iterations = 3
+
+[limits]
+max_driver_shifts = 64
+max_parallel = 13

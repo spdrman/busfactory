@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 fn attempt() -> AttemptRef {
     AttemptRef {
-        workflow_run_id: Uuid::from_u128(1),
+        journey_id: Uuid::from_u128(1),
         attempt_id: Uuid::from_u128(2),
         parent_attempt_id: None,
         provider_extension: "org.busfactory.test".into(),
@@ -52,45 +52,45 @@ fn delegation() -> Vec<TraceEvent> {
     use Origin::*;
     use Visibility::*;
     let mut t = T(Vec::new());
-    t.push(AttemptStarted, BusfactoryScheduler, Observed, |_| {});
-    t.push(AgentStarted, CliStream, Observed, |e| {
-        e.agent_id = Some("lead".into());
+    t.push(AttemptStarted, BusfactoryRouteScheduler, Observed, |_| {});
+    t.push(DriverStarted, CliStream, Observed, |e| {
+        e.driver_id = Some("lead".into());
         e.data = json!({ "role": "lead" });
     });
     t.push(TaskDelegated, CliStream, Observed, |e| {
-        e.agent_id = Some("lead".into());
+        e.driver_id = Some("lead".into());
         e.native.tool_use_id = Some("toolu_A".into());
         e.data = json!({ "subagent_type": "reader-a" });
     });
-    let child = t.push(AgentStarted, CliStream, Observed, |e| {
-        e.agent_id = Some("child".into());
-        e.parent_agent_id = Some("lead".into());
+    let child = t.push(DriverStarted, CliStream, Observed, |e| {
+        e.driver_id = Some("child".into());
+        e.parent_driver_id = Some("lead".into());
         e.parent_tool_use_id = Some("toolu_A".into());
         e.data = json!({ "role": "reader-a" });
     });
-    t.push(AgentStarted, Hook, Correlated, |e| {
-        e.agent_id = Some("child".into());
+    t.push(DriverStarted, Hook, Correlated, |e| {
+        e.driver_id = Some("child".into());
         e.corroborates = Some(child);
     });
     let tool = t.push(ToolStarted, CliStream, Observed, |e| {
-        e.agent_id = Some("child".into());
+        e.driver_id = Some("child".into());
         e.native.tool_use_id = Some("toolu_R".into());
         e.data = json!({ "tool": "Read" });
     });
     t.push(ToolStarted, Hook, Correlated, |e| {
-        e.agent_id = Some("child".into());
+        e.driver_id = Some("child".into());
         e.native.tool_use_id = Some("toolu_R".into());
         e.corroborates = Some(tool);
     });
     t.push(ToolCompleted, CliStream, Observed, |e| {
-        e.agent_id = Some("child".into());
+        e.driver_id = Some("child".into());
         e.native.tool_use_id = Some("toolu_R".into());
     });
-    t.push(AgentStopped, CliStream, Observed, |e| {
-        e.agent_id = Some("child".into());
+    t.push(DriverStopped, CliStream, Observed, |e| {
+        e.driver_id = Some("child".into());
         e.data = json!({ "status": "completed" });
     });
-    t.push(AttemptCompleted, BusfactoryScheduler, Observed, |e| {
+    t.push(AttemptCompleted, BusfactoryRouteScheduler, Observed, |e| {
         e.data = json!({ "status": "completed", "requires_reconciliation": false });
     });
     t.0
@@ -99,7 +99,7 @@ fn delegation() -> Vec<TraceEvent> {
 #[test]
 fn the_graph_follows_lead_to_child_to_tool_and_counts_each_fact_once() {
     let p = project(&delegation());
-    assert_eq!(p.agents.len(), 2);
+    assert_eq!(p.drivers.len(), 2);
     assert_eq!(
         p.tools.len(),
         1,
@@ -107,7 +107,11 @@ fn the_graph_follows_lead_to_child_to_tool_and_counts_each_fact_once() {
     );
     let tool = &p.tools[0];
     assert_eq!(
-        (tool.name.as_deref(), tool.outcome, tool.agent_id.as_deref()),
+        (
+            tool.name.as_deref(),
+            tool.outcome,
+            tool.driver_id.as_deref()
+        ),
         (Some("Read"), ToolOutcome::Completed, Some("child"))
     );
     assert_eq!(tool.evidence.len(), 3);
@@ -151,11 +155,11 @@ fn projection_and_rendering_do_not_depend_on_input_order() {
 fn a_child_nothing_links_to_a_parent_is_an_unavailable_edge_and_a_gap() {
     let mut t = T(Vec::new());
     t.push(
-        EventKind::AgentStarted,
+        EventKind::DriverStarted,
         Origin::Hook,
         Visibility::Observed,
         |e| {
-            e.agent_id = Some("orphan".into());
+            e.driver_id = Some("orphan".into());
         },
     );
     let p = project(&t.0);
@@ -212,7 +216,7 @@ fn a_tool_that_never_finished_is_unknown_not_failed() {
     );
     t.push(
         EventKind::AttemptFailed,
-        Origin::BusfactoryScheduler,
+        Origin::BusfactoryRouteScheduler,
         Visibility::Observed,
         |e| {
             e.data = json!({ "status": "interrupted", "requires_reconciliation": true });

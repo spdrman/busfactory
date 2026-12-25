@@ -1,6 +1,6 @@
-//! A pool as a client sees it, in memory, for the CLI, MCP and screen tests. It applies the same
+//! A fleet as a client sees it, in memory, for the CLI, MCP and screen tests. It applies the same
 //! admission, idempotency, transition and retry rules as the contracts say the coordinator does.
-//! Tests move jobs by hand; `wait` returns at once.
+//! Tests move passengers by hand; `wait` returns at once.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -10,23 +10,23 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
-    PoolStatus, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
+    ParcelInfo, ParcelList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
+    FleetStatus, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
     WaitResponse,
-    WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_JOBS,
+    BusesResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_PASSENGERS,
 };
 use crate::client::DepotClient;
 use crate::clock::{Clock, FakeClock};
 use crate::config::{DepotConfig, Image};
 use crate::error::{DepotError, ErrorCode};
-use crate::id::{AttemptId, JobId};
-use crate::job::{AttemptStatus, JobStatus};
-use crate::outcome::JobOutcome;
+use crate::id::{TripId, TicketId};
+use crate::passenger::{TripStatus, PassengerStatus};
+use crate::outcome::PassengerOutcome;
 use crate::report::{LogChunk, LogStream};
-use crate::request::JobRequest;
-use crate::snapshot::LuggageManifest;
-use crate::state::JobState;
-use crate::worker::WorkerInfo;
+use crate::request::PassengerRequest;
+use crate::luggage::LuggageManifest;
+use crate::state::PassengerState;
+use crate::bus::BusInfo;
 
 pub struct FakeClient {
     pub clock: FakeClock,
@@ -36,23 +36,23 @@ pub struct FakeClient {
 
 #[derive(Default)]
 struct State {
-    jobs: BTreeMap<JobId, Job>,
-    keys: BTreeMap<String, JobId>,
-    snapshots: Vec<String>,
-    workers: Vec<WorkerInfo>,
+    passengers: BTreeMap<TicketId, Passenger>,
+    keys: BTreeMap<String, TicketId>,
+    luggage: Vec<String>,
+    buses: Vec<BusInfo>,
     cache: Option<crate::api::CacheStatus>,
     dropped: Vec<crate::api::CacheDrop>,
     down: bool,
     refused: BTreeMap<&'static str, ErrorCode>,
 }
 
-struct Job {
-    status: JobStatus,
+struct Passenger {
+    status: PassengerStatus,
     logs: Vec<LogChunk>,
-    artifacts: Vec<(ArtifactInfo, Vec<u8>)>,
+    parcels: Vec<(ParcelInfo, Vec<u8>)>,
 }
 
-/// A pool with one approved image, `rust`.
+/// A fleet with one approved image, `rust`.
 impl Default for FakeClient {
     fn default() -> Self {
         let mut config = DepotConfig::default();
@@ -68,8 +68,8 @@ impl Default for FakeClient {
     }
 }
 
-fn not_found(job: JobId) -> DepotError {
-    DepotError::new(ErrorCode::NotFound, format!("no job {job}"))
+fn not_found(passenger: TicketId) -> DepotError {
+    DepotError::new(ErrorCode::NotFound, format!("no passenger {passenger}"))
 }
 
 impl FakeClient {
@@ -98,10 +98,10 @@ impl FakeClient {
         Ok(state)
     }
 
-    fn change<T>(&self, job: JobId, f: impl FnOnce(&mut Job, u64) -> T) -> Result<T, DepotError> {
+    fn change<T>(&self, passenger: TicketId, f: impl FnOnce(&mut Passenger, u64) -> T) -> Result<T, DepotError> {
         let now = self.clock.now_ms();
         let mut state = self.lock();
-        let j = state.jobs.get_mut(&job).ok_or_else(|| not_found(job))?;
+        let j = state.passengers.get_mut(&passenger).ok_or_else(|| not_found(passenger))?;
         Ok(f(j, now))
     }
 
@@ -130,18 +130,18 @@ impl FakeClient {
         self.lock().down = down;
     }
 
-    pub fn set_workers(&self, workers: Vec<WorkerInfo>) {
-        self.lock().workers = workers;
+    pub fn set_buses(&self, buses: Vec<BusInfo>) {
+        self.lock().buses = buses;
     }
 
-    /// Moves a job along the transition table; a move the table forbids is an error.
+    /// Moves a passenger along the transition table; a move the table forbids is an error.
     pub fn set_state(
         &self,
-        job: JobId,
-        next: JobState,
+        passenger: TicketId,
+        next: PassengerState,
         reason: Option<&str>,
     ) -> Result<(), DepotError> {
-        self.change(job, |j, now| {
+        self.change(passenger, |j, now| {
             let s = &mut j.status;
             if !s.state.can_become(next) {
                 return Err(DepotError::new(
@@ -150,29 +150,29 @@ impl FakeClient {
                 ));
             }
             s.state = next;
-            s.attempt.state = next;
+            s.trip.state = next;
             s.reason = reason.map(str::to_owned);
             s.updated_at_ms = now;
-            if next == JobState::Running {
-                s.attempt.started_at_ms = Some(now);
+            if next == PassengerState::Running {
+                s.trip.started_at_ms = Some(now);
             }
             if next.is_terminal() {
-                s.attempt.finished_at_ms = Some(now);
+                s.trip.finished_at_ms = Some(now);
             }
             Ok(())
         })?
     }
 
-    pub fn set_worker(&self, job: JobId, worker: &str) -> Result<(), DepotError> {
-        self.change(job, |j, _| j.status.attempt.worker_id = Some(worker.into()))
+    pub fn set_bus(&self, passenger: TicketId, bus: &str) -> Result<(), DepotError> {
+        self.change(passenger, |j, _| j.status.trip.bus_id = Some(bus.into()))
     }
 
-    pub fn set_outcome(&self, job: JobId, outcome: JobOutcome) -> Result<(), DepotError> {
-        self.change(job, |j, _| j.status.attempt.outcome = Some(outcome))
+    pub fn set_outcome(&self, passenger: TicketId, outcome: PassengerOutcome) -> Result<(), DepotError> {
+        self.change(passenger, |j, _| j.status.trip.outcome = Some(outcome))
     }
 
-    pub fn push_log(&self, job: JobId, stream: LogStream, data: &str) -> Result<(), DepotError> {
-        self.change(job, |j, now| {
+    pub fn push_log(&self, passenger: TicketId, stream: LogStream, data: &str) -> Result<(), DepotError> {
+        self.change(passenger, |j, now| {
             let seq = j.logs.len() as u64 + 1;
             j.logs.push(LogChunk {
                 seq,
@@ -183,11 +183,11 @@ impl FakeClient {
         })
     }
 
-    pub fn add_artifact(&self, job: JobId, name: &str, bytes: &[u8]) -> Result<(), DepotError> {
+    pub fn add_parcel(&self, passenger: TicketId, name: &str, bytes: &[u8]) -> Result<(), DepotError> {
         use sha2::{Digest, Sha256};
-        self.change(job, |j, _| {
-            let info = ArtifactInfo {
-                id: (j.artifacts.len() + 1).to_string(),
+        self.change(passenger, |j, _| {
+            let info = ParcelInfo {
+                id: (j.parcels.len() + 1).to_string(),
                 name: name.into(),
                 size: bytes.len() as u64,
                 sha256: Sha256::digest(bytes)
@@ -195,16 +195,16 @@ impl FakeClient {
                     .map(|b| format!("{b:02x}"))
                     .collect(),
             };
-            j.artifacts.push((info, bytes.to_vec()));
+            j.parcels.push((info, bytes.to_vec()));
         })
     }
 
-    fn attempt(number: u32, now: u64) -> AttemptStatus {
-        AttemptStatus {
-            id: AttemptId::new(),
+    fn trip(number: u32, now: u64) -> TripStatus {
+        TripStatus {
+            id: TripId::new(),
             number,
-            state: JobState::Queued,
-            worker_id: None,
+            state: PassengerState::Queued,
+            bus_id: None,
             created_at_ms: now,
             started_at_ms: None,
             finished_at_ms: None,
@@ -229,9 +229,9 @@ impl DepotClient for FakeClient {
     ) -> Result<StageResponse, DepotError> {
         let digest = manifest.digest();
         let mut state = self.up()?;
-        let already_present = state.snapshots.contains(&digest);
+        let already_present = state.luggage.contains(&digest);
         if !already_present {
-            state.snapshots.push(digest.clone());
+            state.luggage.push(digest.clone());
         }
         Ok(StageResponse {
             digest,
@@ -239,58 +239,58 @@ impl DepotClient for FakeClient {
         })
     }
 
-    async fn submit(&self, request: &JobRequest) -> Result<SubmitResponse, DepotError> {
+    async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
         self.config.admit(request)?;
         let now = self.clock.now_ms();
         let mut state = self.up()?;
         if let Some(id) = state.keys.get(&request.idempotency_key).copied() {
-            let s = &state.jobs[&id].status;
+            let s = &state.passengers[&id].status;
             if s.request != *request {
                 return Err(DepotError::new(
                     ErrorCode::IdempotencyConflict,
                     format!(
-                        "idempotency key {:?} was used for a different request (job {id})",
+                        "idempotency key {:?} was used for a different request (passenger {id})",
                         request.idempotency_key
                     ),
                 ));
             }
             return Ok(SubmitResponse {
-                job_id: id,
-                attempt_id: s.attempt.id,
+                ticket_id: id,
+                trip_id: s.trip.id,
                 state: s.state,
-                snapshot: request.snapshot.clone(),
+                luggage: request.luggage.clone(),
                 deduplicated: true,
                 hint: None,
             });
         }
         if request
-            .snapshot
+            .luggage
             .as_ref()
-            .is_some_and(|d| !state.snapshots.contains(d))
+            .is_some_and(|d| !state.luggage.contains(d))
         {
             return Err(DepotError::new(
-                ErrorCode::SnapshotInvalid,
-                "that snapshot was never staged",
+                ErrorCode::LuggageInvalid,
+                "that luggage was never staged",
             ));
         }
-        if state.jobs.len() >= self.config.pool.max_accepted_jobs as usize {
+        if state.passengers.len() >= self.config.fleet.max_accepted_passengers as usize {
             return Err(DepotError::new(
                 ErrorCode::QuotaExceeded,
-                "the pool's job limit is reached",
+                "the fleet's passenger limit is reached",
             ));
         }
-        let id = JobId::new();
-        let attempt = Self::attempt(1, now);
-        let attempt_id = attempt.id;
+        let id = TicketId::new();
+        let trip = Self::trip(1, now);
+        let trip_id = trip.id;
         state.keys.insert(request.idempotency_key.clone(), id);
-        state.jobs.insert(
+        state.passengers.insert(
             id,
-            Job {
-                status: JobStatus {
+            Passenger {
+                status: PassengerStatus {
                     id,
-                    state: JobState::Queued,
+                    state: PassengerState::Queued,
                     reason: None,
-                    attempt,
+                    trip,
                     request: request.clone(),
                     principal: "local".into(),
                     created_at_ms: now,
@@ -299,25 +299,25 @@ impl DepotClient for FakeClient {
                     placement: None,
                 },
                 logs: Vec::new(),
-                artifacts: Vec::new(),
+                parcels: Vec::new(),
             },
         );
         Ok(SubmitResponse {
-            job_id: id,
-            attempt_id,
-            state: JobState::Queued,
-            snapshot: request.snapshot.clone(),
+            ticket_id: id,
+            trip_id,
+            state: PassengerState::Queued,
+            luggage: request.luggage.clone(),
             deduplicated: false,
             hint: None,
         })
     }
 
-    async fn status(&self, job: JobId) -> Result<JobStatus, DepotError> {
+    async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
         self.up()?
-            .jobs
-            .get(&job)
+            .passengers
+            .get(&passenger)
             .map(|j| j.status.clone())
-            .ok_or_else(|| not_found(job))
+            .ok_or_else(|| not_found(passenger))
     }
 
     async fn list(&self, query: &ListQuery) -> Result<ListPage, DepotError> {
@@ -327,54 +327,54 @@ impl DepotClient for FakeClient {
             .unwrap_or(DEFAULT_LIST_LIMIT)
             .clamp(1, MAX_LIST_LIMIT) as usize;
         let mut matches = state
-            .jobs
+            .passengers
             .values()
             .rev()
             .map(|j| &j.status)
             .filter(|s| query.cursor.is_none_or(|c| s.id < c))
             .filter(|s| query.state.is_none_or(|v| s.state == v))
             .filter(|s| query.project.is_none() || s.request.project == query.project)
-            .filter(|s| query.agent.is_none() || s.request.agent == query.agent);
-        let jobs: Vec<JobStatus> = matches.by_ref().take(limit).cloned().collect();
-        let next_cursor = matches.next().and(jobs.last().map(|j| j.id));
+            .filter(|s| query.driver.is_none() || s.request.driver == query.driver);
+        let passengers: Vec<PassengerStatus> = matches.by_ref().take(limit).cloned().collect();
+        let next_cursor = matches.next().and(passengers.last().map(|j| j.id));
         Ok(ListPage {
-            jobs,
+            passengers,
             next_cursor,
             observed_at_ms: self.clock.now_ms(),
-            workers: Vec::new(),
+            buses: Vec::new(),
         })
     }
 
-    async fn wait(&self, job: JobId, _timeout_ms: u64) -> Result<WaitResponse, DepotError> {
-        let job = self.status(job).await?;
+    async fn wait(&self, passenger: TicketId, _timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+        let passenger = self.status(passenger).await?;
         Ok(WaitResponse {
-            terminal: job.state.is_settled(),
-            job,
+            terminal: passenger.state.is_settled(),
+            passenger,
         })
     }
 
-    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
-        self.wait(job, timeout_ms).await
+    async fn wait_change(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+        self.wait(passenger, timeout_ms).await
     }
 
     async fn wait_many(
         &self,
-        jobs: &[JobId],
+        passengers: &[TicketId],
         all: bool,
         _timeout_ms: u64,
     ) -> Result<WaitManyResponse, DepotError> {
-        if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+        if passengers.is_empty() || passengers.len() > MAX_WAIT_PASSENGERS {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
-                format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+                format!("wait for between 1 and {MAX_WAIT_PASSENGERS} passengers at a time"),
             ));
         }
         let mut waits = Vec::new();
-        for job in jobs {
-            let job = self.status(*job).await?;
+        for passenger in passengers {
+            let passenger = self.status(*passenger).await?;
             waits.push(WaitResponse {
-                terminal: job.state.is_settled(),
-                job,
+                terminal: passenger.state.is_settled(),
+                passenger,
             });
         }
         let done = if all {
@@ -382,12 +382,12 @@ impl DepotClient for FakeClient {
         } else {
             waits.iter().any(|w| w.terminal)
         };
-        Ok(WaitManyResponse { jobs: waits, done })
+        Ok(WaitManyResponse { passengers: waits, done })
     }
 
-    async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
+    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
         let state = self.up()?;
-        let j = state.jobs.get(&job).ok_or_else(|| not_found(job))?;
+        let j = state.passengers.get(&passenger).ok_or_else(|| not_found(passenger))?;
         let mut left = max_bytes as usize;
         let mut chunks = Vec::new();
         let mut next_cursor = cursor;
@@ -408,79 +408,79 @@ impl DepotClient for FakeClient {
         })
     }
 
-    async fn cancel(&self, job: JobId) -> Result<CancelResponse, DepotError> {
-        let state = self.status(job).await?.state;
-        // Asking again, or asking about a finished job, changes nothing.
-        if state.can_become(JobState::CancelRequested) {
-            self.set_state(job, JobState::CancelRequested, None)?;
+    async fn cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
+        let state = self.status(passenger).await?.state;
+        // Asking again, or asking about a finished passenger, changes nothing.
+        if state.can_become(PassengerState::CancelRequested) {
+            self.set_state(passenger, PassengerState::CancelRequested, None)?;
         }
         Ok(CancelResponse {
-            job_id: job,
-            state: self.status(job).await?.state,
+            ticket_id: passenger,
+            state: self.status(passenger).await?.state,
         })
     }
 
-    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DepotError> {
-        self.cancel(job).await
+    async fn force_cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
+        self.cancel(passenger).await
     }
 
     async fn retry(
         &self,
-        job: JobId,
+        passenger: TicketId,
         acknowledge_unknown: bool,
     ) -> Result<RetryResponse, DepotError> {
-        let status = self.status(job).await?;
+        let status = self.status(passenger).await?;
         if !status.state.is_settled() {
             return Err(DepotError::new(
                 ErrorCode::InvalidState,
                 format!(
-                    "job {job} is still {}; cancel it or wait for it before a retry",
+                    "passenger {passenger} is still {}; cancel it or wait for it before a retry",
                     status.state.as_str()
                 ),
             ));
         }
-        let unknown = status.state == JobState::OutcomeUnknown;
+        let unknown = status.state == PassengerState::OutcomeUnknown;
         if unknown && !acknowledge_unknown {
             return Err(DepotError::new(
                 ErrorCode::RetryNeedsAcknowledge,
-                format!("the outcome of job {job} is unknown and the command may already have run; acknowledge that to retry"),
+                format!("the outcome of passenger {passenger} is unknown and the command may already have run; acknowledge that to retry"),
             ));
         }
-        self.change(job, |j, now| {
-            let attempt = Self::attempt(status.attempt.number + 1, now);
+        self.change(passenger, |j, now| {
+            let trip = Self::trip(status.trip.number + 1, now);
             let response = RetryResponse {
-                job_id: job,
-                attempt_id: attempt.id,
-                attempt_number: attempt.number,
-                previous_attempt_id: status.attempt.id,
+                ticket_id: passenger,
+                trip_id: trip.id,
+                trip_number: trip.number,
+                previous_trip_id: status.trip.id,
                 previous_outcome_unknown: unknown,
             };
-            j.status.attempt = attempt;
-            j.status.state = JobState::Queued;
+            j.status.trip = trip;
+            j.status.state = PassengerState::Queued;
             j.status.reason = None;
             j.status.updated_at_ms = now;
             j.logs.clear();
-            j.artifacts.clear();
+            j.parcels.clear();
             response
         })
     }
 
-    async fn workers(&self) -> Result<WorkersResponse, DepotError> {
-        Ok(WorkersResponse {
-            workers: self.answer("workers")?.workers.clone(),
+    async fn buses(&self) -> Result<BusesResponse, DepotError> {
+        Ok(BusesResponse {
+            buses: self.answer("buses")?.buses.clone(),
             observed_at_ms: self.clock.now_ms(),
             backend_healthy: true,
             backend_error: None,
-            ..WorkersResponse::default()
+            ..BusesResponse::default()
         })
     }
 
-    async fn pool_status(&self) -> Result<PoolStatus, DepotError> {
+    async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
         drop(self.answer("status")?);
-        Ok(PoolStatus {
+        Ok(FleetStatus {
             observed_at_ms: self.clock.now_ms(),
             report_fields: crate::api::REPORT_FIELDS.iter().map(|f| (*f).to_string()).collect(),
-            ..PoolStatus::default()
+            ..FleetStatus::default()
         })
     }
 
@@ -490,8 +490,8 @@ impl DepotClient for FakeClient {
             leftovers: Vec::new(),
             over_budget: Vec::new(),
             idle_days: 7,
-            max_bytes_per_node: 0,
-            engine_nodes: None,
+            max_bytes_per_bus: 0,
+            engine_buses: None,
         }))
     }
 
@@ -504,25 +504,25 @@ impl DepotClient for FakeClient {
             return Err(DepotError::new(ErrorCode::NotFound, "no such cache key"));
         }
         state.dropped.push(drop.clone());
-        Ok(crate::api::CacheDropped { keys: drop.key.iter().cloned().collect(), volumes: 0, bytes: 0, jobs_cancelled: 0, destroying: Vec::new() })
+        Ok(crate::api::CacheDropped { keys: drop.key.iter().cloned().collect(), volumes: 0, bytes: 0, passengers_cancelled: 0, destroying: Vec::new() })
     }
 
     async fn queue(&self) -> Result<QueueResponse, DepotError> {
         let state = self.answer("queue")?;
-        let queued: Vec<JobStatus> = state
-            .jobs
+        let queued: Vec<PassengerStatus> = state
+            .passengers
             .values()
             .map(|j| j.status.clone())
-            .filter(|s| s.state == JobState::Queued)
+            .filter(|s| s.state == PassengerState::Queued)
             .collect();
         let outstanding = state
-            .jobs
+            .passengers
             .values()
             .filter(|j| j.status.state.is_outstanding())
             .count();
         Ok(QueueResponse::build(
             &self.config,
-            &state.workers,
+            &state.buses,
             &queued,
             None,
             outstanding,
@@ -537,35 +537,35 @@ impl DepotClient for FakeClient {
         })
     }
 
-    async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DepotError> {
+    async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError> {
         let state = self.up()?;
-        let j = state.jobs.get(&job).ok_or_else(|| not_found(job))?;
-        Ok(ArtifactList {
-            artifacts: j.artifacts.iter().map(|a| a.0.clone()).collect(),
+        let j = state.passengers.get(&passenger).ok_or_else(|| not_found(passenger))?;
+        Ok(ParcelList {
+            parcels: j.parcels.iter().map(|a| a.0.clone()).collect(),
         })
     }
 
-    async fn fetch_artifact(
+    async fn fetch_parcel(
         &self,
-        job: JobId,
-        artifact: &str,
+        passenger: TicketId,
+        parcel: &str,
         out: &mut (dyn Write + Send),
     ) -> Result<(), DepotError> {
         let bytes = {
             let state = self.up()?;
-            let j = state.jobs.get(&job).ok_or_else(|| not_found(job))?;
-            j.artifacts
+            let j = state.passengers.get(&passenger).ok_or_else(|| not_found(passenger))?;
+            j.parcels
                 .iter()
-                .find(|a| a.0.id == artifact)
+                .find(|a| a.0.id == parcel)
                 .map(|a| a.1.clone())
                 .ok_or_else(|| {
                     DepotError::new(
                         ErrorCode::NotFound,
-                        format!("job {job} has no artifact {artifact:?}"),
+                        format!("passenger {passenger} has no parcel {parcel:?}"),
                     )
                 })?
         };
         out.write_all(&bytes)
-            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("writing the artifact: {e}")))
+            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("writing the parcel: {e}")))
     }
 }

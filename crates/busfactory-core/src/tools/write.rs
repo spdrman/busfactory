@@ -12,7 +12,7 @@ use ulid::Ulid;
 
 use super::policy::resolve_for_write;
 use super::readonly::{blocking, input};
-use crate::agent::PermissionMode;
+use crate::driver::PermissionMode;
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 
 /// `Ask` until the mode says edits are fine.

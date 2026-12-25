@@ -4,9 +4,9 @@ use busfactory_depot::auth::Principal;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::backend::{service_name, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::config::{DepotConfig, Image, Node};
+use busfactory_depot_core::config::{DepotConfig, Image, Bus};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{GpuProbe, JobId, JobRequest, JobState, ResourceRequest, WorkerInfo};
+use busfactory_depot_core::{GpuProbe, TicketId, PassengerRequest, PassengerState, ResourceRequest, BusInfo};
 
 const GIB: u64 = 1 << 30;
 
@@ -24,26 +24,26 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     clock: Arc<FakeClock>,
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(workers: &[(&str, u32, u32)]) -> Pool {
+fn fleet(buses: &[(&str, u32, u32)]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     let mut config = DepotConfig::default();
-    for (id, declared, advertised) in workers {
-        backend.add_worker(id, size(8, 16));
+    for (id, declared, advertised) in buses {
+        backend.add_bus(id, size(8, 16));
         backend.set_gpus(id, *advertised);
-        config.nodes.insert(
+        config.buses.insert(
             (*id).into(),
-            Node {
+            Bus {
                 gpus: *declared,
-                ..Node::default()
+                ..Bus::default()
             },
         );
     }
@@ -57,7 +57,7 @@ fn pool(workers: &[(&str, u32, u32)]) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
-    Pool {
+    Fleet {
         clock,
         _dir: dir,
         backend,
@@ -65,7 +65,7 @@ fn pool(workers: &[(&str, u32, u32)]) -> Pool {
     }
 }
 
-fn request(key: &str, gpus: u32) -> JobRequest {
+fn request(key: &str, gpus: u32) -> PassengerRequest {
     let mut wanted = serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -79,21 +79,21 @@ fn request(key: &str, gpus: u32) -> JobRequest {
     serde_json::from_value(wanted).unwrap()
 }
 
-impl Pool {
-    fn submit(&self, key: &str, gpus: u32) -> JobId {
+impl Fleet {
+    fn submit(&self, key: &str, gpus: u32) -> TicketId {
         self.coordinator
             .submit(&alice(), &request(key, gpus))
             .unwrap()
-            .job_id
+            .ticket_id
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
-    fn reason(&self, job: JobId) -> String {
+    fn reason(&self, passenger: TicketId) -> String {
         self.coordinator
-            .status(&alice(), job)
+            .status(&alice(), passenger)
             .unwrap()
             .reason
             .unwrap_or_default()
@@ -104,118 +104,118 @@ impl Pool {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    fn handed_over(&self, job: JobId) -> Option<ServiceSpec> {
-        self.backend.spec(&service_name("local", job, 1))
+    fn handed_over(&self, passenger: TicketId) -> Option<ServiceSpec> {
+        self.backend.spec(&service_name("local", passenger, 1))
     }
 
-    async fn worker(&self, id: &str) -> WorkerInfo {
-        let reply = self.coordinator.workers().await;
-        reply.workers.into_iter().find(|w| w.id == id).unwrap()
+    async fn bus(&self, id: &str) -> BusInfo {
+        let reply = self.coordinator.buses().await;
+        reply.buses.into_iter().find(|w| w.id == id).unwrap()
     }
 }
 
 #[tokio::test]
-async fn a_gpu_job_goes_to_the_worker_that_has_a_card_and_asks_swarm_for_it() {
-    let pool = pool(&[("plain", 0, 0), ("mars", 1, 1)]);
-    let job = pool.submit("a", 1);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
-    let spec = pool.handed_over(job).unwrap();
+async fn a_gpu_passenger_goes_to_the_bus_that_has_a_card_and_asks_swarm_for_it() {
+    let fleet = fleet(&[("plain", 0, 0), ("mars", 1, 1)]);
+    let passenger = fleet.submit("a", 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
+    let spec = fleet.handed_over(passenger).unwrap();
     assert_eq!(spec.gpus, 1);
     assert!(spec.constraints.iter().any(|c| c == "node.id==mars"));
 }
 
 #[tokio::test]
-async fn a_job_without_gpus_reserves_none_and_asks_for_none() {
-    let pool = pool(&[("mars", 1, 1)]);
-    let job = pool.submit("a", 0);
-    pool.tick().await;
-    assert_eq!(pool.handed_over(job).unwrap().gpus, 0);
-    assert_eq!(pool.worker("mars").await.gpus.reserved, 0);
+async fn a_passenger_without_gpus_reserves_none_and_asks_for_none() {
+    let fleet = fleet(&[("mars", 1, 1)]);
+    let passenger = fleet.submit("a", 0);
+    fleet.tick().await;
+    assert_eq!(fleet.handed_over(passenger).unwrap().gpus, 0);
+    assert_eq!(fleet.bus("mars").await.gpus.reserved, 0);
 }
 
 #[tokio::test]
 async fn cards_run_out_like_cpu_and_memory() {
-    let pool = pool(&[("mars", 2, 2)]);
-    let first = pool.submit("first", 1);
-    let second = pool.submit("second", 1);
-    let third = pool.submit("third", 1);
-    pool.tick().await;
-    assert_eq!(pool.state(first), JobState::Running);
-    assert_eq!(pool.state(second), JobState::Running);
-    assert_eq!(pool.state(third), JobState::Queued);
-    assert!(pool.handed_over(third).is_none());
-    let reason = pool.reason(third);
+    let fleet = fleet(&[("mars", 2, 2)]);
+    let first = fleet.submit("first", 1);
+    let second = fleet.submit("second", 1);
+    let third = fleet.submit("third", 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(first), PassengerState::Running);
+    assert_eq!(fleet.state(second), PassengerState::Running);
+    assert_eq!(fleet.state(third), PassengerState::Queued);
+    assert!(fleet.handed_over(third).is_none());
+    let reason = fleet.reason(third);
     assert!(reason.contains("mars has 0 of 2 GPUs free"), "{reason}");
 
-    pool.backend.finish(&service_name("local", first, 1), 0);
-    pool.tick().await;
-    assert_eq!(pool.state(third), JobState::Running);
+    fleet.backend.finish(&service_name("local", first, 1), 0);
+    fleet.tick().await;
+    assert_eq!(fleet.state(third), PassengerState::Running);
 }
 
 #[tokio::test]
-async fn the_worker_snapshot_counts_cards_in_use() {
-    let pool = pool(&[("mars", 2, 2)]);
-    pool.submit("a", 1);
-    pool.tick().await;
-    let worker = pool.worker("mars").await;
-    assert_eq!((worker.gpus.total, worker.gpus.reserved), (2, 1));
-    assert_eq!(worker.gpus.problem, None);
+async fn the_bus_observation_counts_cards_in_use() {
+    let fleet = fleet(&[("mars", 2, 2)]);
+    fleet.submit("a", 1);
+    fleet.tick().await;
+    let bus = fleet.bus("mars").await;
+    assert_eq!((bus.gpus.total, bus.gpus.reserved), (2, 1));
+    assert_eq!(bus.gpus.problem, None);
 }
 
 #[tokio::test]
-async fn a_job_that_wants_more_cards_than_any_worker_has_is_unschedulable() {
-    let pool = pool(&[("plain", 0, 0), ("mars", 1, 1)]);
-    let job = pool.submit("a", 2);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Unschedulable);
-    let reason = pool.reason(job);
+async fn a_passenger_that_wants_more_cards_than_any_bus_has_is_unschedulable() {
+    let fleet = fleet(&[("plain", 0, 0), ("mars", 1, 1)]);
+    let passenger = fleet.submit("a", 2);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);
+    let reason = fleet.reason(passenger);
     assert!(reason.contains("2 GPUs"), "{reason}");
-    assert!(pool.handed_over(job).is_none());
+    assert!(fleet.handed_over(passenger).is_none());
 }
 
 #[tokio::test]
-async fn a_pool_with_no_cards_cannot_run_a_gpu_job() {
-    let pool = pool(&[("plain", 0, 0)]);
-    let job = pool.submit("a", 1);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Unschedulable);
+async fn a_fleet_with_no_cards_cannot_run_a_gpu_passenger() {
+    let fleet = fleet(&[("plain", 0, 0)]);
+    let passenger = fleet.submit("a", 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Unschedulable);
 }
 
 #[tokio::test]
-async fn a_worker_whose_cards_vanished_is_not_eligible_for_gpu_jobs() {
-    let pool = pool(&[("mars", 1, 0)]);
-    let worker = pool.worker("mars").await;
-    assert_eq!(worker.gpus.total, 0);
-    let problem = worker.gpus.problem.unwrap();
+async fn a_bus_whose_cards_vanished_is_not_eligible_for_gpu_passengers() {
+    let fleet = fleet(&[("mars", 1, 0)]);
+    let bus = fleet.bus("mars").await;
+    assert_eq!(bus.gpus.total, 0);
+    let problem = bus.gpus.problem.unwrap();
     assert!(problem.contains("declared 1"), "{problem}");
     assert!(problem.contains("advertises 0"), "{problem}");
 
-    let gpu_job = pool.submit("gpu", 1);
-    let cpu_job = pool.submit("cpu", 0);
-    pool.tick().await;
-    assert_eq!(pool.state(gpu_job), JobState::Unschedulable);
-    assert!(pool.reason(gpu_job).contains("declared 1"));
-    assert_eq!(pool.state(cpu_job), JobState::Running);
+    let gpu_passenger = fleet.submit("gpu", 1);
+    let cpu_passenger = fleet.submit("cpu", 0);
+    fleet.tick().await;
+    assert_eq!(fleet.state(gpu_passenger), PassengerState::Unschedulable);
+    assert!(fleet.reason(gpu_passenger).contains("declared 1"));
+    assert_eq!(fleet.state(cpu_passenger), PassengerState::Running);
 }
 
 #[tokio::test]
 async fn a_card_swarm_advertises_is_used_even_when_the_config_does_not_declare_it() {
-    let pool = pool(&[("mars", 0, 1)]);
-    let job = pool.submit("a", 1);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
+    let fleet = fleet(&[("mars", 0, 1)]);
+    let passenger = fleet.submit("a", 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
 }
 
 #[tokio::test]
-async fn status_says_which_gpu_the_job_got() {
-    let pool = pool(&[("mars", 1, 1)]);
-    let job = pool.submit("a", 1);
-    pool.tick().await;
-    pool.backend
-        .assign_gpus(&service_name("local", job, 1), &["GPU-4f2a"]);
-    pool.tick().await;
-    assert!(pool.reason(job).contains("GPU-4f2a"), "{}", pool.reason(job));
+async fn status_says_which_gpu_the_passenger_got() {
+    let fleet = fleet(&[("mars", 1, 1)]);
+    let passenger = fleet.submit("a", 1);
+    fleet.tick().await;
+    fleet.backend
+        .assign_gpus(&service_name("local", passenger, 1), &["GPU-4f2a"]);
+    fleet.tick().await;
+    assert!(fleet.reason(passenger).contains("GPU-4f2a"), "{}", fleet.reason(passenger));
 }
 
 fn failing(why: &str) -> GpuProbe {
@@ -233,59 +233,59 @@ fn healthy(cards: &[&str]) -> GpuProbe {
 }
 
 #[tokio::test]
-async fn a_failed_probe_stops_gpu_jobs_going_to_the_node_and_says_why() {
-    let pool = pool(&[("mars", 1, 1)]);
+async fn a_failed_probe_stops_gpu_passengers_going_to_the_bus_and_says_why() {
+    let fleet = fleet(&[("mars", 1, 1)]);
     let why = "the card query failed: Driver/library version mismatch";
-    pool.coordinator.report_gpu("mars", failing(why));
-    let gpu_job = pool.submit("gpu", 1);
-    let cpu_job = pool.submit("cpu", 0);
-    pool.tick().await;
-    assert_eq!(pool.state(gpu_job), JobState::Queued);
-    assert!(pool.handed_over(gpu_job).is_none());
-    let reason = pool.reason(gpu_job);
+    fleet.coordinator.report_gpu("mars", failing(why));
+    let gpu_passenger = fleet.submit("gpu", 1);
+    let cpu_passenger = fleet.submit("cpu", 0);
+    fleet.tick().await;
+    assert_eq!(fleet.state(gpu_passenger), PassengerState::Queued);
+    assert!(fleet.handed_over(gpu_passenger).is_none());
+    let reason = fleet.reason(gpu_passenger);
     assert!(reason.contains(&format!("mars gpu probe failed: {why}")), "{reason}");
-    assert_eq!(pool.state(cpu_job), JobState::Running);
-    assert_eq!(pool.worker("mars").await.gpus.unhealthy.as_deref(), Some(why));
+    assert_eq!(fleet.state(cpu_passenger), PassengerState::Running);
+    assert_eq!(fleet.bus("mars").await.gpus.unhealthy.as_deref(), Some(why));
 }
 
 #[tokio::test]
-async fn the_next_passing_probe_lets_the_waiting_job_go() {
-    let pool = pool(&[("mars", 1, 1)]);
-    pool.coordinator.report_gpu("mars", failing("driver gone"));
-    let job = pool.submit("gpu", 1);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Queued);
-    pool.coordinator.report_gpu("mars", healthy(&["GPU-4f2a"]));
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
-    assert_eq!(pool.worker("mars").await.gpus.unhealthy, None);
+async fn the_next_passing_probe_lets_the_waiting_passenger_go() {
+    let fleet = fleet(&[("mars", 1, 1)]);
+    fleet.coordinator.report_gpu("mars", failing("driver gone"));
+    let passenger = fleet.submit("gpu", 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Queued);
+    fleet.coordinator.report_gpu("mars", healthy(&["GPU-4f2a"]));
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
+    assert_eq!(fleet.bus("mars").await.gpus.unhealthy, None);
 }
 
 #[tokio::test]
-async fn a_failure_that_nobody_has_repeated_for_minutes_is_not_held_against_the_node() {
-    let pool = pool(&[("mars", 1, 1)]);
-    pool.coordinator.report_gpu("mars", failing("driver gone"));
-    pool.clock.advance(181_000);
-    let job = pool.submit("gpu", 1);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
+async fn a_failure_that_nobody_has_repeated_for_minutes_is_not_held_against_the_bus() {
+    let fleet = fleet(&[("mars", 1, 1)]);
+    fleet.coordinator.report_gpu("mars", failing("driver gone"));
+    fleet.clock.advance(181_000);
+    let passenger = fleet.submit("gpu", 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
 }
 
 #[tokio::test]
-async fn a_probe_that_sees_fewer_cards_than_the_node_has_counts_as_failed() {
-    let pool = pool(&[("mars", 2, 2)]);
-    pool.coordinator.report_gpu("mars", healthy(&["GPU-4f2a"]));
-    let job = pool.submit("gpu", 1);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Queued);
-    let unhealthy = pool.worker("mars").await.gpus.unhealthy.unwrap();
+async fn a_probe_that_sees_fewer_cards_than_the_bus_has_counts_as_failed() {
+    let fleet = fleet(&[("mars", 2, 2)]);
+    fleet.coordinator.report_gpu("mars", healthy(&["GPU-4f2a"]));
+    let passenger = fleet.submit("gpu", 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Queued);
+    let unhealthy = fleet.bus("mars").await.gpus.unhealthy.unwrap();
     assert!(unhealthy.contains("1 of 2"), "{unhealthy}");
 }
 
 #[tokio::test]
-async fn a_node_nobody_probed_is_still_trusted() {
-    let pool = pool(&[("mars", 1, 1)]);
-    let job = pool.submit("gpu", 1);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Running);
+async fn a_bus_nobody_probed_is_still_trusted() {
+    let fleet = fleet(&[("mars", 1, 1)]);
+    let passenger = fleet.submit("gpu", 1);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
 }

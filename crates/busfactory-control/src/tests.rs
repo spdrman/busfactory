@@ -393,23 +393,23 @@ fn past_the_rate_limit_a_change_is_answered_with_an_error() {
 }
 
 #[test]
-fn step_reports_are_not_session_changes_and_do_not_use_up_the_change_limit() {
+fn stop_reports_are_not_session_changes_and_do_not_use_up_the_change_limit() {
     let (_l, ep) = live("01JCSTEPS0000000000000000A");
     let (mut s, mut r) = hello(&ep);
     for i in 0..CHANGES_PER_MINUTE * 2 {
         let op = if i % 2 == 0 {
-            json!({"id": i, "op": "step_ack", "token": "st-1"})
+            json!({"id": i, "op": "stop_ack", "token": "st-1"})
         } else {
-            json!({"id": i, "op": "step_tool_call", "token": "st-1", "name": "Read"})
+            json!({"id": i, "op": "stop_tool_call", "token": "st-1", "name": "Read"})
         };
         let v = ask_line(&mut s, &mut r, op);
         assert_eq!(v["ok"], true, "report {i} was limited: {v}");
     }
-    // The step's own result is a change and still has its full allowance.
+    // The stop's own result is a change and still has its full allowance.
     let v = ask_line(
         &mut s,
         &mut r,
-        json!({"id": 99, "op": "step_result", "token": "st-1", "status": "done", "summary": "ok"}),
+        json!({"id": 99, "op": "stop_result", "token": "st-1", "status": "done", "summary": "ok"}),
     );
     assert_eq!(v["ok"], true, "{v}");
 }
@@ -474,25 +474,25 @@ fn j531_the_attached_run_requests_reach_the_session_as_their_own_asks() {
     let (l, _ep) = live("01JCLINK00000000000000000D");
     let link = Link::new(l.dir.clone(), None);
     let ask = |req: Value| link.call("editor", req).unwrap()["ask"].as_str().unwrap().to_owned();
-    let run = ask(json!({"op": "attached_run", "name": "all-attached", "input": "go"}));
-    assert!(run.starts_with("AttachedRun") && run.contains("all-attached") && run.contains("go"), "{run}");
-    assert!(ask(json!({"op": "attached_run_status"})).contains("AttachedRunStatus { run: None }"));
-    assert!(ask(json!({"op": "attached_run_status", "run": "run-01A"})).contains("run-01A"));
-    assert!(ask(json!({"op": "attached_run_cancel", "run": "run-01A"})).starts_with("AttachedRunCancel"));
-    assert!(ask(json!({"op": "attached_run_resume", "run_id": "01JCRUN0000000000000000001"})).starts_with("AttachedRunResume"));
-    let resumed = ask(json!({"op": "attached_run_resume", "run_id": "j", "reconcile": [{"step": "find", "applied": true}]}));
+    let run = ask(json!({"op": "attached_route_run", "name": "all-attached", "input": "go"}));
+    assert!(run.starts_with("AttachedRouteRun") && run.contains("all-attached") && run.contains("go"), "{run}");
+    assert!(ask(json!({"op": "attached_journey_status"})).contains("AttachedJourneyStatus { run: None }"));
+    assert!(ask(json!({"op": "attached_journey_status", "run": "run-01A"})).contains("run-01A"));
+    assert!(ask(json!({"op": "attached_journey_cancel", "run": "run-01A"})).starts_with("AttachedJourneyCancel"));
+    assert!(ask(json!({"op": "attached_journey_resume", "journey_id": "01JCRUN0000000000000000001"})).starts_with("AttachedJourneyResume"));
+    let resumed = ask(json!({"op": "attached_journey_resume", "journey_id": "j", "reconcile": [{"stop": "find", "applied": true}]}));
     assert!(resumed.contains("(\"find\", true)"), "{resumed}");
     // The fields are required where the ask needs them.
-    assert!(link.call("editor", json!({"op": "attached_run"})).is_err());
-    assert!(link.call("editor", json!({"op": "attached_run_cancel"})).is_err());
-    assert!(link.call("editor", json!({"op": "attached_run_resume"})).is_err());
+    assert!(link.call("editor", json!({"op": "attached_route_run"})).is_err());
+    assert!(link.call("editor", json!({"op": "attached_journey_cancel"})).is_err());
+    assert!(link.call("editor", json!({"op": "attached_journey_resume"})).is_err());
 }
 
 #[test]
 fn j531_an_attached_run_request_does_not_take_the_controller_slot() {
     let (l, _ep) = live("01JCLINK00000000000000000E");
     let link = Link::new(l.dir.clone(), None);
-    link.call("editor", json!({"op": "attached_run", "name": "w"})).unwrap();
+    link.call("editor", json!({"op": "attached_route_run", "name": "w"})).unwrap();
     assert!(
         !l.seen.lock().unwrap().iter().any(|s| s.starts_with("controls editor")),
         "attach never takes the slot: {:?}",

@@ -42,7 +42,7 @@ fn session(rt: &Rt, run: &Path, id: &str, seen: Seen) -> Endpoint {
                 Remote::Controls { client } => format!("controls {client}"),
                 Remote::Call { client, ask, reply } => {
                     let said = format!("{ask:?}");
-                    let _ = reply.send(Ok(json!({"lead": {"agent": "lead"}, "ask": said})));
+                    let _ = reply.send(Ok(json!({"lead": {"driver": "lead"}, "ask": said})));
                     format!("call {client} {said}")
                 }
             };
@@ -137,7 +137,7 @@ fn busfactory_mcp_drives_a_live_session_through_its_socket() {
         let status = c.call("session_status", json!({})).expect("session_status");
         assert_ne!(status["isError"], true, "{p:?}: {status}");
         assert_eq!(
-            status["structuredContent"]["lead"]["agent"], "lead",
+            status["structuredContent"]["lead"]["driver"], "lead",
             "{status}"
         );
         let sent = c

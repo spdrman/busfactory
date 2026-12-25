@@ -40,7 +40,7 @@ fn j493_a_missing_token_file_starts_the_server_without_the_depot_tools() {
     assert!(text.contains(config.to_str().unwrap()), "{text}");
     assert!(text.contains("depot tools are off"), "{text}");
     assert!(
-        !text.contains("sends the workspace to a worker pool"),
+        !text.contains("sends the workspace to a bus fleet"),
         "{text}"
     );
     let tools = c.list_tools();
@@ -60,7 +60,7 @@ fn j493_a_depot_call_is_refused_with_the_reason() {
     let mut c = start(home.path(), &config, &["--allow", "depot-control"]);
     c.initialize_legacy().expect("initialize");
     for tool in ["depot_status", "depot_cancel"] {
-        let reply: Value = c.call(tool, json!({"job_id": "j1"})).expect(tool);
+        let reply: Value = c.call(tool, json!({"ticket_id": "j1"})).expect(tool);
         assert_eq!(reply["isError"], true, "{tool}: {reply}");
         let text = reply["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("client.token_file"), "{tool}: {text}");

@@ -90,7 +90,7 @@ fn requests(rig: &Rig) -> Vec<serde_json::Value> {
         .unwrap()
         .block_on(rig.fake.list(&ListQuery::default()))
         .unwrap()
-        .jobs
+        .passengers
         .into_iter()
         .map(|j| serde_json::to_value(j.request).unwrap())
         .collect()
@@ -125,7 +125,7 @@ fn a_pr_without_its_repo_does_not_parse_697() {
 }
 
 #[test]
-fn a_pr_with_a_different_key_or_a_repo_without_a_pr_is_refused_before_a_job_exists_697() {
+fn a_pr_with_a_different_key_or_a_repo_without_a_pr_is_refused_before_a_passenger_exists_697() {
     let rig = rig();
     assert_ne!(
         submit(
@@ -188,7 +188,7 @@ fn with_branch_profile(rig: &mut Rig) {
 }
 
 #[test]
-fn a_branch_profile_keys_the_job_by_the_checked_out_branch_697() {
+fn a_branch_profile_keys_the_passenger_by_the_checked_out_branch_697() {
     let mut rig = rig();
     with_branch_profile(&mut rig);
     on_branch(&rig, "feature/x");

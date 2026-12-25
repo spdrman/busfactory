@@ -1,4 +1,4 @@
-//! #417: the real runner against the real coordinator over HTTP, on a fake pool. The test plays the
+//! #417: the real runner against the real coordinator over HTTP, on a fake fleet. The test plays the
 //! engine: it starts the runner with what the service spec says, then ends the task with the
 //! runner's exit code.
 #![cfg(unix)]
@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use busfactory_depot::auth::{Principal, Tokens};
-use busfactory_depot::client::{download_artifact, HttpClient};
+use busfactory_depot::client::{download_parcel, HttpClient};
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot_core::backend::service_name;
@@ -14,11 +14,13 @@ use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::snapshot::{pack, PackOptions};
-use busfactory_depot_core::{ErrorCode, JobId, JobRequest, JobState, JobStatus, ResourceRequest};
+use busfactory_depot_core::luggage::{pack, PackOptions};
+use busfactory_depot_core::{
+    ErrorCode, PassengerRequest, PassengerState, PassengerStatus, ResourceRequest, TicketId,
+};
 use tempfile::TempDir;
 
-struct Pool {
+struct Fleet {
     dir: TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
@@ -32,11 +34,11 @@ fn operator() -> Principal {
     }
 }
 
-async fn pool() -> Pool {
+async fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(busfactory_depot_core::clock::FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 8_000_000_000,
@@ -47,8 +49,8 @@ async fn pool() -> Pool {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
-    config.server.worker_url = Some(url.clone());
-    config.limits.max_artifacts_per_job = "1MiB".into();
+    config.server.bus_url = Some(url.clone());
+    config.limits.max_parcels_per_passenger = "1MiB".into();
     config.images.insert(
         "rust".into(),
         Image {
@@ -68,7 +70,7 @@ async fn pool() -> Pool {
         listener,
         std::future::pending(),
     ));
-    Pool {
+    Fleet {
         client: HttpClient::connect(&config).unwrap(),
         dir,
         backend,
@@ -76,15 +78,15 @@ async fn pool() -> Pool {
     }
 }
 
-impl Pool {
-    /// Runs one job through the real runner and returns how it settled.
-    async fn run(&self, request: serde_json::Value) -> (JobId, JobStatus) {
-        let request: JobRequest = serde_json::from_value(request).unwrap();
-        let job = self.client.submit(&request).await.unwrap().job_id;
+impl Fleet {
+    /// Runs one passenger through the real runner and returns how it settled.
+    async fn run(&self, request: serde_json::Value) -> (TicketId, PassengerStatus) {
+        let request: PassengerRequest = serde_json::from_value(request).unwrap();
+        let passenger = self.client.submit(&request).await.unwrap().ticket_id;
         self.coordinator.reconcile().await.unwrap();
-        let name = service_name("local", job, 1);
+        let name = service_name("local", passenger, 1);
         let spec = self.backend.spec(&name).expect("a service");
-        let run = self.dir.path().join(job.to_string());
+        let run = self.dir.path().join(passenger.to_string());
         std::fs::create_dir_all(&run).unwrap();
         std::fs::write(run.join("token"), spec.secrets[0].data.as_ref().unwrap()).unwrap();
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_depot-runner"))
@@ -98,28 +100,31 @@ impl Pool {
             .unwrap();
         self.backend.finish(&name, output.status.code().unwrap());
         self.coordinator.reconcile().await.unwrap();
-        (job, self.coordinator.status(&operator(), job).unwrap())
+        (
+            passenger,
+            self.coordinator.status(&operator(), passenger).unwrap(),
+        )
     }
 }
 
-fn request(key: &str, script: &str, artifacts: serde_json::Value) -> serde_json::Value {
+fn request(key: &str, script: &str, parcels: serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "argv": ["sh", "-c", script],
         "image": "rust",
         "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
         "execution_timeout_seconds": 60,
         "idempotency_key": key,
-        "artifacts": artifacts,
+        "parcels": parcels,
     })
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn source_goes_up_output_and_artifacts_come_back() {
-    let pool = pool().await;
-    let tree = pool.dir.path().join("tree");
+async fn source_goes_up_output_and_parcels_come_back() {
+    let fleet = fleet().await;
+    let tree = fleet.dir.path().join("tree");
     std::fs::create_dir_all(&tree).unwrap();
     std::fs::write(tree.join("input"), "from the worktree\n").unwrap();
-    let archive = pool.dir.path().join("a.tar.zst");
+    let archive = fleet.dir.path().join("a.tar.zst");
     let packed = pack(
         &tree,
         &archive,
@@ -130,7 +135,7 @@ async fn source_goes_up_output_and_artifacts_come_back() {
         },
     )
     .unwrap();
-    let digest = pool
+    let digest = fleet
         .client
         .stage(&packed.manifest, &archive)
         .await
@@ -143,68 +148,76 @@ async fn source_goes_up_output_and_artifacts_come_back() {
          ln -s /etc/hostname out/leak",
         serde_json::json!([{"glob": "out/**", "required": true}]),
     );
-    wanted["snapshot"] = digest.into();
-    let (job, status) = pool.run(wanted).await;
+    wanted["luggage"] = digest.into();
+    let (passenger, status) = fleet.run(wanted).await;
     assert_eq!(
         status.state,
-        JobState::Succeeded,
+        PassengerState::Succeeded,
         "{:?}",
-        status.attempt.outcome
+        status.trip.outcome
     );
-    let logs = pool.client.logs(job, 0, 65536).await.unwrap();
+    let logs = fleet.client.logs(passenger, 0, 65536).await.unwrap();
     assert!(logs.eof && !logs.truncated);
     let text: String = logs.chunks.iter().map(|c| c.data.as_str()).collect();
     assert!(text.contains("from the worktree") && text.contains("oops"));
-    let listed = pool.client.artifacts(job).await.unwrap().artifacts;
+    let listed = fleet.client.parcels(passenger).await.unwrap().parcels;
     assert_eq!(
         listed.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
         ["out/deep/copy"]
     );
-    let got = download_artifact(&pool.client, job, &listed[0], &pool.dir.path().join("got"))
-        .await
-        .unwrap();
+    let got = download_parcel(
+        &fleet.client,
+        passenger,
+        &listed[0],
+        &fleet.dir.path().join("got"),
+    )
+    .await
+    .unwrap();
     assert_eq!(std::fs::read_to_string(got).unwrap(), "from the worktree\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn failures_keep_their_exit_code_and_a_missing_or_oversized_artifact_is_not_success() {
-    let pool = pool().await;
+async fn failures_keep_their_exit_code_and_a_missing_or_oversized_parcel_is_not_success() {
+    let fleet = fleet().await;
     let required = serde_json::json!([{"glob": "result", "required": true}]);
 
-    let (job, status) = pool
+    let (passenger, status) = fleet
         .run(request(
             "fail",
             "echo partial > result; exit 5",
             required.clone(),
         ))
         .await;
-    assert_eq!(status.state, JobState::Failed);
-    assert_eq!(status.attempt.outcome.unwrap().command_exit_code, Some(5));
+    assert_eq!(status.state, PassengerState::Failed);
+    assert_eq!(status.trip.outcome.unwrap().command_exit_code, Some(5));
     // Collected even though the command failed.
-    assert_eq!(pool.client.artifacts(job).await.unwrap().artifacts.len(), 1);
+    assert_eq!(
+        fleet.client.parcels(passenger).await.unwrap().parcels.len(),
+        1
+    );
 
-    let (_, status) = pool.run(request("none", "true", required.clone())).await;
-    assert_eq!(status.state, JobState::Failed);
-    let outcome = status.attempt.outcome.unwrap();
+    let (_, status) = fleet.run(request("none", "true", required.clone())).await;
+    assert_eq!(status.state, PassengerState::Failed);
+    let outcome = status.trip.outcome.unwrap();
     assert_eq!(outcome.command_exit_code, Some(0));
-    assert_eq!(outcome.error_code, Some(ErrorCode::ArtifactMissing));
+    assert_eq!(outcome.error_code, Some(ErrorCode::ParcelMissing));
 
-    let (job, status) = pool
+    let (passenger, status) = fleet
         .run(request(
             "big",
             "head -c 2000000 /dev/zero > result",
             required,
         ))
         .await;
-    assert_eq!(status.state, JobState::InfrastructureFailed);
-    let outcome = status.attempt.outcome.unwrap();
-    assert_eq!(outcome.error_code, Some(ErrorCode::ArtifactMissing));
-    assert!(outcome.message.unwrap().contains("artifact limit"));
-    assert!(pool
+    assert_eq!(status.state, PassengerState::InfrastructureFailed);
+    let outcome = status.trip.outcome.unwrap();
+    assert_eq!(outcome.error_code, Some(ErrorCode::ParcelMissing));
+    assert!(outcome.message.unwrap().contains("parcel limit"));
+    assert!(fleet
         .client
-        .artifacts(job)
+        .parcels(passenger)
         .await
         .unwrap()
-        .artifacts
+        .parcels
         .is_empty());
 }

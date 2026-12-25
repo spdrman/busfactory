@@ -1,0 +1,7 @@
+{
+  "forward_reference.toml": {"ok": false, "errors": [{"stop": 1, "field": null, "message": "`stops.general.summary` names a stop that does not come before this one"}], "warnings": []},
+  "prev_in_first_stop.toml": {"ok": false, "errors": [{"stop": 1, "field": null, "message": "the first stop has no `{{prev.summary}}`"}], "warnings": []},
+  "unclosed_template.toml": {"ok": false, "errors": [{"stop": 1, "field": null, "message": "a `{{` is never closed"}], "warnings": []},
+  "unknown_driver.toml": {"ok": false, "errors": [{"stop": 2, "field": "driver", "message": "no driver named `ghost` in the roster"}], "warnings": []},
+  "unknown_template.toml": {"ok": false, "errors": [{"stop": 1, "field": null, "message": "unknown template `{{inpt}}`"}], "warnings": []}
+}

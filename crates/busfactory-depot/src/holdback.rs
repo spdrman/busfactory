@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use busfactory_depot_core::worker::NodeLoad;
+use busfactory_depot_core::bus::BusLoad;
 use serde_json::Value;
 
 const QUIET_MS: u64 = 120_000;
@@ -21,14 +21,14 @@ pub struct HoldLog {
 impl HoldLog {
     pub fn observe(
         &self,
-        node: &str,
+        bus: &str,
         reason: Option<&str>,
-        reading: Option<&NodeLoad>,
+        reading: Option<&BusLoad>,
         now_ms: u64,
     ) -> Option<(&'static str, String, Value)> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(reading) = reading.and_then(|r| serde_json::to_value(r).ok()) {
-            for held in open.iter_mut().filter(|((of, _), _)| of == node) {
+            for held in open.iter_mut().filter(|((of, _), _)| of == bus) {
                 held.1.reading = reading.clone();
             }
         }
@@ -39,7 +39,7 @@ impl HoldLog {
             .next()
             .unwrap_or_default()
             .to_owned();
-        if let Some(held) = open.get_mut(&(node.to_owned(), cause.clone())) {
+        if let Some(held) = open.get_mut(&(bus.to_owned(), cause.clone())) {
             held.last_ms = now_ms;
             return None;
         }
@@ -50,9 +50,9 @@ impl HoldLog {
             since_ms: now_ms,
             last_ms: now_ms,
         };
-        open.insert((node.to_owned(), cause), held);
+        open.insert((bus.to_owned(), cause), held);
         detail["reason"] = reason.into();
-        Some(("hold_back_start", node.to_owned(), detail))
+        Some(("hold_back_start", bus.to_owned(), detail))
     }
 
     pub fn ended(&self, now_ms: u64) -> Vec<(&'static str, String, Value)> {

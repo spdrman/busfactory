@@ -1,5 +1,5 @@
-//! Create one replicated job through bollard with everything depot needs on it, watch it, read its logs,
-//! remove it. Talks plain HTTP to the lab manager's loopback API; the only argument is the job image.
+//! Create one replicated passenger through bollard with everything depot needs on it, watch it, read its logs,
+//! remove it. Talks plain HTTP to the lab manager's loopback API; the only argument is the passenger image.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -30,10 +30,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         version.api_version,
         docker.client_version()
     );
-    for node in docker.list_nodes(None).await? {
-        let description = node.description.unwrap_or_default();
+    for bus in docker.list_nodes(None).await? {
+        let description = bus.description.unwrap_or_default();
         println!(
-            "node {:?} resources {:?}",
+            "bus {:?} resources {:?}",
             description.hostname, description.resources
         );
     }
@@ -44,7 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         name: Some(NAME.into()),
         labels: Some(HashMap::from([
             ("depot.managed".into(), "true".into()),
-            ("depot.pool".into(), "lab".into()),
+            ("depot.fleet".into(), "lab".into()),
         ])),
         mode: Some(ServiceSpecMode {
             replicated_job: Some(ServiceSpecModeReplicatedJob {

@@ -6,9 +6,9 @@ depot follows the workspace: Rust 1.89, `deny.toml` as it is, one `Cargo.lock`. 
 
 | Crate | Holds | Network and async runtime |
 |---|---|---|
-| `busfactory-depot-core` | types, lifecycle, config, `Backend` and `DepotClient` traits and their fakes, snapshot and runner report shapes | none |
+| `busfactory-depot-core` | types, lifecycle, config, `Backend` and `DepotClient` traits and their fakes, luggage and runner report shapes | none |
 | `busfactory-depot` | CLI, and later the coordinator, store, Swarm backend and HTTP client | yes |
-| `busfactory-depot-runner` | the `depot-runner` binary in worker images | yes |
+| `busfactory-depot-runner` | the `depot-runner` binary in bus images | yes |
 
 The crates keep the `busfactory-` prefix like the rest of the repo. There is no `depot` executable.
 
@@ -25,4 +25,4 @@ I resolved with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback`, so only ve
 - HTTP is `hyper` 1 (server) and `reqwest` 0.12 (client), the stack the repo has. No `axum`.
 - SQLite is `rusqlite` with the bundled library, as in `busfactory-core`. No `sqlx`.
 - TLS is rustls with ring (docs/BUILD.md). No OpenSSL.
-- No `insta`: screen snapshots follow the repo's `tests/snapshots/*.txt`.
+- No `insta`: screen luggage follow the repo's `tests/luggage/*.txt`.

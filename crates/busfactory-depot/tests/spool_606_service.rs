@@ -6,7 +6,7 @@ use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobRequest, ResourceRequest};
+use busfactory_depot_core::{PassengerRequest, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -14,13 +14,13 @@ fn rig(change: impl FnOnce(&mut DepotConfig)) -> (tempfile::TempDir, Arc<FakeBac
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB },
     );
     let mut config = DepotConfig::default();
     config.server.state_dir = dir.path().join("state");
-    config.server.worker_url = Some("https://coordinator:8787".into());
+    config.server.bus_url = Some("https://coordinator:8787".into());
     config.images.insert(
         "rust".into(),
         Image {
@@ -34,7 +34,7 @@ fn rig(change: impl FnOnce(&mut DepotConfig)) -> (tempfile::TempDir, Arc<FakeBac
     (dir, backend, coordinator)
 }
 
-fn request() -> JobRequest {
+fn request() -> PassengerRequest {
     serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -56,14 +56,14 @@ async fn every_runner_gets_only_its_own_subdirectory_of_the_spool() {
     for key in ["k1", "k2"] {
         let mut wanted = request();
         wanted.idempotency_key = key.into();
-        let job = coordinator.submit(&who, &wanted).unwrap().job_id;
+        let passenger = coordinator.submit(&who, &wanted).unwrap().ticket_id;
         coordinator.reconcile().await.unwrap();
-        let spec = backend.spec(&service_name("local", job, 1)).unwrap();
-        let attempt = spec.attempt_id.to_string();
-        let source = parent.join(&attempt);
+        let spec = backend.spec(&service_name("local", passenger, 1)).unwrap();
+        let trip = spec.trip_id.to_string();
+        let source = parent.join(&trip);
         assert_eq!(spec.binds, [(source.display().to_string(), "/spool".to_string())]);
         assert_eq!(spec.env["DEPOT_SPOOL_DIR"], "/spool");
-        assert!(source.is_dir(), "the job's own directory is made before it starts");
+        assert!(source.is_dir(), "the passenger's own directory is made before it starts");
         assert_eq!(std::fs::metadata(&source).unwrap().permissions().mode() & 0o777, 0o777);
         seen.push(source);
     }
@@ -74,9 +74,9 @@ async fn every_runner_gets_only_its_own_subdirectory_of_the_spool() {
 async fn without_one_nothing_is_mounted() {
     let (_dir, backend, coordinator) = rig(|_| {});
     let who = Principal { name: "alice".into(), operator: false };
-    let job = coordinator.submit(&who, &request()).unwrap().job_id;
+    let passenger = coordinator.submit(&who, &request()).unwrap().ticket_id;
     coordinator.reconcile().await.unwrap();
-    let spec = backend.spec(&service_name("local", job, 1)).unwrap();
+    let spec = backend.spec(&service_name("local", passenger, 1)).unwrap();
     assert!(spec.binds.is_empty());
     assert!(!spec.env.contains_key("DEPOT_SPOOL_DIR"));
 }

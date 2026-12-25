@@ -5,18 +5,18 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use busfactory_depot_core::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, DiscoveryResponse, ImagesResponse, ListPage,
-    ListQuery, LogPage, PoolStatus, QueueResponse, RetryRequest, RetryResponse, StageResponse,
-    SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
+    ParcelInfo, ParcelList, CancelResponse, DiscoveryResponse, ImagesResponse, ListPage,
+    ListQuery, LogPage, FleetStatus, QueueResponse, RetryRequest, RetryResponse, StageResponse,
+    SubmitResponse, WaitManyResponse, WaitResponse, BusesResponse, MAX_WAIT_MS,
 };
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::report::{PROTOCOL_HEADER, PROTOCOL_VERSION};
 use busfactory_depot_core::request::is_safe_relative;
-use busfactory_depot_core::snapshot::LuggageManifest;
-use busfactory_depot_core::worker::NodeLoad;
+use busfactory_depot_core::luggage::LuggageManifest;
+use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::{
-    AttemptId, DepotError, ErrorCode, GpuProbe, JobId, JobRequest, JobStatus, LoadReport,
+    TripId, DepotError, ErrorCode, GpuProbe, TicketId, PassengerRequest, PassengerStatus, LoadReport,
 };
 use reqwest::{header, Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
@@ -24,24 +24,24 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
-pub async fn download_artifact(
+pub async fn download_parcel(
     client: &dyn DepotClient,
-    job: JobId,
-    artifact: &ArtifactInfo,
+    passenger: TicketId,
+    parcel: &ParcelInfo,
     into: &Path,
 ) -> Result<PathBuf, DepotError> {
     let refused = |why: String| {
         DepotError::new(
             ErrorCode::InvalidArgument,
-            format!("artifact {:?}: {why}", artifact.name),
+            format!("parcel {:?}: {why}", parcel.name),
         )
     };
     let io = |e: std::io::Error| refused(e.to_string());
-    let name = Path::new(&artifact.name);
+    let name = Path::new(&parcel.name);
     let plain = name
         .components()
         .all(|c| matches!(c, std::path::Component::Normal(_)));
-    if !is_safe_relative(&artifact.name) || !plain {
+    if !is_safe_relative(&parcel.name) || !plain {
         return Err(refused("that name leaves the destination".into()));
     }
     let target = into.join(name);
@@ -60,7 +60,7 @@ pub async fn download_artifact(
     if std::fs::symlink_metadata(&target).is_ok() {
         return Err(refused(format!("{} already exists", target.display())));
     }
-    let temp = dir.join(format!(".depot-{}", AttemptId::new()));
+    let temp = dir.join(format!(".depot-{}", TripId::new()));
     let mut out = Hashed {
         file: std::fs::OpenOptions::new()
             .write(true)
@@ -68,9 +68,9 @@ pub async fn download_artifact(
             .open(&temp)
             .map_err(io)?,
         hash: Sha256::new(),
-        left: artifact.size,
+        left: parcel.size,
     };
-    let fetched = client.fetch_artifact(job, &artifact.id, &mut out).await;
+    let fetched = client.fetch_parcel(passenger, &parcel.id, &mut out).await;
     let got: String = out
         .hash
         .finalize()
@@ -78,7 +78,7 @@ pub async fn download_artifact(
         .map(|b| format!("{b:02x}"))
         .collect();
     let checked = fetched.and_then(|()| {
-        if out.left != 0 || got != artifact.sha256 {
+        if out.left != 0 || got != parcel.sha256 {
             return Err(refused("what arrived does not match its digest".into()));
         }
         std::fs::hard_link(&temp, &target).map_err(io)
@@ -96,7 +96,7 @@ struct Hashed {
 impl Write for Hashed {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         let Some(left) = self.left.checked_sub(data.len() as u64) else {
-            return Err(std::io::Error::other("more bytes than the artifact has"));
+            return Err(std::io::Error::other("more bytes than the parcel has"));
         };
         self.file.write_all(data)?;
         self.hash.update(data);
@@ -161,7 +161,7 @@ impl HttpClient {
             .ok()
             .filter(|_| config.client.ca_file.is_some() && moved.starts_with("https://"));
         match there {
-            Some(there) if matches!(tokio::time::timeout(PROBE, there.workers()).await, Ok(Ok(_))) => {
+            Some(there) if matches!(tokio::time::timeout(PROBE, there.buses()).await, Ok(Ok(_))) => {
                 eprintln!(
                     "depot: the coordinator at {} says it moved to {moved}, so I am using that; to keep it, run: busfactory depot config set client.url {moved}",
                     home.base
@@ -235,17 +235,17 @@ impl HttpClient {
 
     pub async fn report_load(
         &self,
-        node: &str,
-        load: &NodeLoad,
+        bus: &str,
+        load: &BusLoad,
         gpu: Option<GpuProbe>,
     ) -> Result<(), DepotError> {
-        self.send_report(node, &LoadReport { load: *load, mem_available_bytes: None, gpu, hardware: None, io_top: None }).await.map(drop)
+        self.send_report(bus, &LoadReport { load: *load, mem_available_bytes: None, gpu, hardware: None, io_top: None }).await.map(drop)
     }
 
-    pub async fn send_report(&self, node: &str, report: &LoadReport) -> Result<bool, DepotError> {
+    pub async fn send_report(&self, bus: &str, report: &LoadReport) -> Result<bool, DepotError> {
         let body = serde_json::to_vec(report)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("load: {e}")))?;
-        let answer = Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
+        let answer = Self::send(self.call(Method::POST, &["buses", bus, "load"]).body(body))
             .await?
             .bytes()
             .await
@@ -270,22 +270,22 @@ impl HttpClient {
         Self::json(self.call(Method::GET, &["roster"])).await
     }
 
-    pub async fn set_node(&self, name: &str, change: &crate::roster::NodeChange) -> Result<(), DepotError> {
+    pub async fn set_bus(&self, name: &str, change: &crate::roster::BusChange) -> Result<(), DepotError> {
         let body = serde_json::to_vec(change)
-            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("node: {e}")))?;
-        Self::send(self.call(Method::POST, &["nodes", name]).body(body)).await.map(drop)
+            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("bus: {e}")))?;
+        Self::send(self.call(Method::POST, &["buses", name]).body(body)).await.map(drop)
     }
 
     pub async fn set_role(&self, name: &str, change: &crate::roster::RoleChange) -> Result<(), DepotError> {
         let body = serde_json::to_vec(change)
-            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("node: {e}")))?;
-        Self::send(self.call(Method::POST, &["nodes", name, "role"]).body(body)).await.map(drop)
+            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("bus: {e}")))?;
+        Self::send(self.call(Method::POST, &["buses", name, "role"]).body(body)).await.map(drop)
     }
 
     pub async fn lease_role(&self, name: &str, lease: &crate::role_lease::RoleLeaseChange) -> Result<(), DepotError> {
         let body = serde_json::to_vec(lease)
-            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("node: {e}")))?;
-        Self::send(self.call(Method::POST, &["nodes", name, "role-lease"]).body(body)).await.map(drop)
+            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("bus: {e}")))?;
+        Self::send(self.call(Method::POST, &["buses", name, "role-lease"]).body(body)).await.map(drop)
     }
 
     pub async fn pending_reload(&self) -> Result<crate::restart::ConfigChanges, DepotError> {
@@ -349,7 +349,7 @@ impl DepotClient for HttpClient {
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("manifest: {e}")))?;
         let io = |e: std::io::Error| {
             DepotError::new(
-                ErrorCode::SnapshotInvalid,
+                ErrorCode::LuggageInvalid,
                 format!("cannot read {}: {e}", archive.display()),
             )
         };
@@ -361,57 +361,57 @@ impl DepotClient for HttpClient {
         let body =
             reqwest::Body::wrap_stream(ReaderStream::new(std::io::Cursor::new(head).chain(file)));
         let request = self
-            .call(Method::PUT, &["snapshots", &digest])
+            .call(Method::PUT, &["luggage", &digest])
             .header(header::CONTENT_LENGTH, length)
             .body(body);
         Self::json(request).await
     }
 
-    async fn submit(&self, request: &JobRequest) -> Result<SubmitResponse, DepotError> {
+    async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
         let body = serde_json::to_vec(request)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("request: {e}")))?;
-        Self::json(self.call(Method::POST, &["jobs"]).body(body)).await.map_err(|e| {
+        Self::json(self.call(Method::POST, &["passengers"]).body(body)).await.map_err(|e| {
             if e.message.contains("unknown field `alternatives`") {
                 return DepotError::new(
                     ErrorCode::InvalidArgument,
-                    "this pool's coordinator is older than this client and cannot place --platform any as one job; update the coordinator, or pin --platform amd64 or arm64",
+                    "this fleet's coordinator is older than this client and cannot place --platform any as one passenger; update the coordinator, or pin --platform amd64 or arm64",
                 );
             }
             e
         })
     }
 
-    async fn status(&self, job: JobId) -> Result<JobStatus, DepotError> {
-        Self::json(self.call(Method::GET, &["jobs", &job.to_string()])).await
+    async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
+        Self::json(self.call(Method::GET, &["passengers", &passenger.to_string()])).await
     }
 
     async fn list(&self, query: &ListQuery) -> Result<ListPage, DepotError> {
         let pairs: Vec<(&str, String)> = [
             ("state", query.state.map(|s| s.as_str().to_string())),
             ("project", query.project.clone()),
-            ("agent", query.agent.clone()),
+            ("driver", query.driver.clone()),
             ("cursor", query.cursor.map(|c| c.to_string())),
             ("limit", query.limit.map(|l| l.to_string())),
         ]
         .into_iter()
         .filter_map(|(k, v)| v.map(|v| (k, v)))
         .collect();
-        Self::json(self.call(Method::GET, &["jobs"]).query(&pairs)).await
+        Self::json(self.call(Method::GET, &["passengers"]).query(&pairs)).await
     }
 
-    async fn wait(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+    async fn wait(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
         let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
         let request = self
-            .call(Method::GET, &["jobs", &job.to_string(), "wait"])
+            .call(Method::GET, &["passengers", &passenger.to_string(), "wait"])
             .query(&[("timeout_ms", timeout_ms)])
             .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
         Self::json(request).await
     }
 
-    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
+    async fn wait_change(&self, passenger: TicketId, timeout_ms: u64) -> Result<WaitResponse, DepotError> {
         let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
         let request = self
-            .call(Method::GET, &["jobs", &job.to_string(), "wait"])
+            .call(Method::GET, &["passengers", &passenger.to_string(), "wait"])
             .query(&[("timeout_ms", timeout_ms.to_string()), ("until", "change".into())])
             .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
         Self::json(request).await
@@ -419,16 +419,16 @@ impl DepotClient for HttpClient {
 
     async fn wait_many(
         &self,
-        jobs: &[JobId],
+        passengers: &[TicketId],
         all: bool,
         timeout_ms: u64,
     ) -> Result<WaitManyResponse, DepotError> {
         let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
-        let ids: Vec<String> = jobs.iter().map(JobId::to_string).collect();
+        let ids: Vec<String> = passengers.iter().map(TicketId::to_string).collect();
         let request = self
-            .call(Method::GET, &["jobs", "wait"])
+            .call(Method::GET, &["passengers", "wait"])
             .query(&[
-                ("jobs", ids.join(",")),
+                ("passengers", ids.join(",")),
                 ("mode", if all { "all" } else { "any" }.to_string()),
                 ("timeout_ms", timeout_ms.to_string()),
             ])
@@ -436,27 +436,27 @@ impl DepotClient for HttpClient {
         Self::json(request).await
     }
 
-    async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
+    async fn logs(&self, passenger: TicketId, cursor: u64, max_bytes: u32) -> Result<LogPage, DepotError> {
         let request = self
-            .call(Method::GET, &["jobs", &job.to_string(), "logs"])
+            .call(Method::GET, &["passengers", &passenger.to_string(), "logs"])
             .query(&[("cursor", cursor), ("max_bytes", u64::from(max_bytes))]);
         Self::json(request).await
     }
 
-    async fn cancel(&self, job: JobId) -> Result<CancelResponse, DepotError> {
-        Self::json(self.call(Method::POST, &["jobs", &job.to_string(), "cancel"])).await
+    async fn cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
+        Self::json(self.call(Method::POST, &["passengers", &passenger.to_string(), "cancel"])).await
     }
 
-    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DepotError> {
+    async fn force_cancel(&self, passenger: TicketId) -> Result<CancelResponse, DepotError> {
         let request = self
-            .call(Method::POST, &["jobs", &job.to_string(), "cancel"])
+            .call(Method::POST, &["passengers", &passenger.to_string(), "cancel"])
             .query(&[("force", "true")]);
         Self::json(request).await
     }
 
     async fn retry(
         &self,
-        job: JobId,
+        passenger: TicketId,
         acknowledge_unknown: bool,
     ) -> Result<RetryResponse, DepotError> {
         let body = serde_json::to_vec(&RetryRequest {
@@ -464,14 +464,14 @@ impl DepotClient for HttpClient {
         })
         .map_err(|e| DepotError::new(ErrorCode::Internal, format!("request: {e}")))?;
         Self::json(
-            self.call(Method::POST, &["jobs", &job.to_string(), "retry"])
+            self.call(Method::POST, &["passengers", &passenger.to_string(), "retry"])
                 .body(body),
         )
         .await
     }
 
-    async fn workers(&self) -> Result<WorkersResponse, DepotError> {
-        Self::json(self.call(Method::GET, &["workers"])).await
+    async fn buses(&self) -> Result<BusesResponse, DepotError> {
+        Self::json(self.call(Method::GET, &["buses"])).await
     }
 
     async fn queue(&self) -> Result<QueueResponse, DepotError> {
@@ -495,39 +495,39 @@ impl DepotClient for HttpClient {
         Self::json(self.call(Method::GET, &["images"])).await
     }
 
-    async fn pool_status(&self) -> Result<PoolStatus, DepotError> {
-        Self::json(self.call(Method::GET, &["pool"])).await
+    async fn fleet_status(&self) -> Result<FleetStatus, DepotError> {
+        Self::json(self.call(Method::GET, &["fleet"])).await
     }
 
-    async fn reservations(
+    async fn seat_reservations(
         &self,
         days: u32,
-    ) -> Result<busfactory_depot_core::reservations::ReservationReport, DepotError> {
+    ) -> Result<busfactory_depot_core::seat_reservations::SeatReservationReport, DepotError> {
         Self::json(
-            self.call(Method::GET, &["reservations"])
+            self.call(Method::GET, &["seat_reservations"])
                 .query(&[("days", days)]),
         )
         .await
     }
 
-    async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DepotError> {
-        Self::json(self.call(Method::GET, &["jobs", &job.to_string(), "artifacts"])).await
+    async fn parcels(&self, passenger: TicketId) -> Result<ParcelList, DepotError> {
+        Self::json(self.call(Method::GET, &["passengers", &passenger.to_string(), "parcels"])).await
     }
 
-    async fn fetch_artifact(
+    async fn fetch_parcel(
         &self,
-        job: JobId,
-        artifact: &str,
+        passenger: TicketId,
+        parcel: &str,
         out: &mut (dyn Write + Send),
     ) -> Result<(), DepotError> {
         let request = self.call(
             Method::GET,
-            &["jobs", &job.to_string(), "artifacts", artifact],
+            &["passengers", &passenger.to_string(), "parcels", parcel],
         );
         let mut response = Self::send(request).await?;
         while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
             out.write_all(&chunk).map_err(|e| {
-                DepotError::new(ErrorCode::Internal, format!("writing the artifact: {e}"))
+                DepotError::new(ErrorCode::Internal, format!("writing the parcel: {e}"))
             })?;
         }
         Ok(())

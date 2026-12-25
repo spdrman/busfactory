@@ -1,11 +1,11 @@
-//! #322 (Phase 1 spike): the attachment registry. An agent session that is already open attaches
-//! to the live busfactory session, pulls a step, and returns a result. Everything here is the rule
-//! the screen and the socket rely on: opt-in, the keyboard's acceptance, one step at a time, a
+//! #322 (Phase 1 spike): the attachment registry. A driver session that is already open attaches
+//! to the live busfactory session, pulls a stop, and returns a result. Everything here is the rule
+//! the screen and the socket rely on: opt-in, the keyboard's acceptance, one stop at a time, a
 //! deadline, a decline that is a result, nothing late accepted, and no loops.
 
 use std::time::{Duration, Instant};
 
-use busfactory_core::attach::{Accepted, Attachments, Interrupt, Shown, StepState, MAX_LINEAGE};
+use busfactory_core::attach::{Accepted, Attachments, Interrupt, Shown, StopState, MAX_LINEAGE};
 
 fn pending_code(a: &mut Attachments, client: &str, now: Instant) -> String {
     let out = a
@@ -42,7 +42,7 @@ fn attaching_needs_the_session_opt_in_and_the_keyboard() {
     let mut a = Attachments::new(true, false);
     let code = pending_code(&mut a, "claude-code", now);
     assert_eq!(code.len(), 4);
-    // Until the keyboard accepts, nothing is attached and no step can go.
+    // Until the keyboard accepts, nothing is attached and no stop can go.
     assert!(a.attached().is_none());
     assert!(a
         .dispatch(None, "review", "look at it", Duration::from_secs(60), now)
@@ -105,7 +105,7 @@ fn a_second_client_attaches_next_to_the_first_and_the_same_client_just_hears_it_
 }
 
 #[test]
-fn a_step_goes_out_through_a_pull_and_a_result_comes_back_with_evidence() {
+fn a_stop_goes_out_through_a_pull_and_a_result_comes_back_with_evidence() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
@@ -118,18 +118,18 @@ fn a_step_goes_out_through_a_pull_and_a_result_comes_back_with_evidence() {
         )
         .unwrap();
     assert!(token.starts_with("st-"));
-    assert_eq!(a.steps()[0].state, StepState::Queued);
+    assert_eq!(a.stops()[0].state, StopState::Queued);
 
-    let pulled = a.next_step("claude-code", now).unwrap();
-    assert_eq!(pulled["step"]["token"], token.as_str());
-    assert_eq!(pulled["step"]["prompt"], "review the diff");
-    assert_eq!(pulled["step"]["lineage"][0], a.lineage());
-    assert_eq!(a.steps()[0].state, StepState::Delivered);
+    let pulled = a.next_stop("claude-code", now).unwrap();
+    assert_eq!(pulled["stop"]["token"], token.as_str());
+    assert_eq!(pulled["stop"]["prompt"], "review the diff");
+    assert_eq!(pulled["stop"]["lineage"][0], a.lineage());
+    assert_eq!(a.stops()[0].state, StopState::Delivered);
     // Nothing else is waiting.
-    assert!(a.next_step("claude-code", now).unwrap()["step"].is_null());
+    assert!(a.next_stop("claude-code", now).unwrap()["stop"].is_null());
 
     let done = a
-        .step_result(
+        .stop_result(
             "claude-code",
             &token,
             "done",
@@ -137,7 +137,7 @@ fn a_step_goes_out_through_a_pull_and_a_result_comes_back_with_evidence() {
             now + Duration::from_secs(3),
         )
         .unwrap();
-    assert_eq!(a.steps()[0].state, StepState::Done);
+    assert_eq!(a.stops()[0].state, StopState::Done);
     let ev = &done["evidence"];
     assert_eq!(ev["dispatched"]["visibility"], "observed");
     assert_eq!(ev["received"]["visibility"], "observed");
@@ -153,7 +153,7 @@ fn a_step_goes_out_through_a_pull_and_a_result_comes_back_with_evidence() {
 }
 
 #[test]
-fn a_step_is_for_the_attachment_that_holds_it_and_one_is_in_flight_at_a_time() {
+fn a_stop_is_for_the_attachment_that_holds_it_and_one_is_in_flight_at_a_time() {
     let now = Instant::now();
     let mut a = attached(now);
     let first = a
@@ -164,35 +164,35 @@ fn a_step_is_for_the_attachment_that_holds_it_and_one_is_in_flight_at_a_time() {
         .unwrap_err();
     assert!(busy.contains("busy") && busy.contains(&first), "{busy}");
     // Only the attached client pulls and answers.
-    assert!(a.next_step("other", now).is_err());
-    a.next_step("claude-code", now).unwrap();
-    assert!(a.step_result("other", &first, "done", "x", now).is_err());
+    assert!(a.next_stop("other", now).is_err());
+    a.next_stop("claude-code", now).unwrap();
+    assert!(a.stop_result("other", &first, "done", "x", now).is_err());
     assert!(a
-        .step_result("claude-code", "st-NOPE", "done", "x", now)
+        .stop_result("claude-code", "st-NOPE", "done", "x", now)
         .is_err());
 }
 
 #[test]
-fn the_agent_may_decline_and_it_is_a_result_not_a_retry() {
+fn the_driver_may_decline_and_it_is_a_result_not_a_retry() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
         .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
-    a.next_step("claude-code", now).unwrap();
-    a.step_result("claude-code", &token, "declined", "not in this repo", now)
+    a.next_stop("claude-code", now).unwrap();
+    a.stop_result("claude-code", &token, "declined", "not in this repo", now)
         .unwrap();
-    assert_eq!(a.steps()[0].state, StepState::Declined);
-    assert_eq!(a.steps()[0].summary, "not in this repo");
+    assert_eq!(a.stops()[0].state, StopState::Declined);
+    assert_eq!(a.stops()[0].summary, "not in this repo");
     // Never handed to the same session again.
-    assert!(a.next_step("claude-code", now).unwrap()["step"].is_null());
+    assert!(a.next_stop("claude-code", now).unwrap()["stop"].is_null());
     // A status outside the three is refused.
     let t2 = a
         .dispatch(None, "again", "x", Duration::from_secs(60), now)
         .unwrap();
-    a.next_step("claude-code", now).unwrap();
+    a.next_stop("claude-code", now).unwrap();
     assert!(a
-        .step_result("claude-code", &t2, "approved", "x", now)
+        .stop_result("claude-code", &t2, "approved", "x", now)
         .is_err());
 }
 
@@ -203,32 +203,32 @@ fn a_used_token_is_refused() {
     let token = a
         .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
-    a.next_step("claude-code", now).unwrap();
-    a.step_result("claude-code", &token, "done", "ok", now)
+    a.next_stop("claude-code", now).unwrap();
+    a.stop_result("claude-code", &token, "done", "ok", now)
         .unwrap();
     let why = a
-        .step_result("claude-code", &token, "done", "again", now)
+        .stop_result("claude-code", &token, "done", "again", now)
         .unwrap_err();
     assert!(why.contains("already"), "{why}");
 }
 
 #[test]
-fn a_deadline_times_the_step_out_and_a_late_result_is_refused() {
+fn a_deadline_times_the_stop_out_and_a_late_result_is_refused() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
         .dispatch(None, "review", "do it", Duration::from_secs(30), now)
         .unwrap();
-    a.next_step("claude-code", now).unwrap();
+    a.next_stop("claude-code", now).unwrap();
     let late = now + Duration::from_secs(31);
     let notes = a.expire(late);
     assert!(notes.iter().any(|n| n.contains("timed_out")), "{notes:?}");
-    assert_eq!(a.steps()[0].state, StepState::TimedOut);
+    assert_eq!(a.stops()[0].state, StopState::TimedOut);
     let why = a
-        .step_result("claude-code", &token, "done", "too late", late)
+        .stop_result("claude-code", &token, "done", "too late", late)
         .unwrap_err();
     assert!(why.contains("timed_out"), "{why}");
-    // The attachment is free for the next step.
+    // The attachment is free for the next stop.
     a.dispatch(None, "next", "go", Duration::from_secs(30), late)
         .unwrap();
 }
@@ -240,9 +240,9 @@ fn a_late_result_is_refused_even_when_nobody_ticked_the_clock() {
     let token = a
         .dispatch(None, "review", "do it", Duration::from_secs(30), now)
         .unwrap();
-    a.next_step("claude-code", now).unwrap();
+    a.next_stop("claude-code", now).unwrap();
     let why = a
-        .step_result(
+        .stop_result(
             "claude-code",
             &token,
             "done",
@@ -254,41 +254,41 @@ fn a_late_result_is_refused_even_when_nobody_ticked_the_clock() {
 }
 
 #[test]
-fn cancel_marks_the_step_and_refuses_the_result_and_queues_an_interrupt() {
+fn cancel_marks_the_stop_and_refuses_the_result_and_queues_an_interrupt() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
         .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
-    a.next_step("claude-code", now).unwrap();
+    a.next_stop("claude-code", now).unwrap();
     let said = a.cancel(now).unwrap();
     assert!(said.contains("interrupt queued"), "{said}");
-    assert_eq!(a.steps()[0].state, StepState::Cancelled);
+    assert_eq!(a.stops()[0].state, StopState::Cancelled);
     assert!(a
-        .step_result("claude-code", &token, "done", "x", now)
+        .stop_result("claude-code", &token, "done", "x", now)
         .unwrap_err()
         .contains("cancelled"));
     assert!(a.cancel(now).is_err(), "nothing in flight");
 }
 
 #[test]
-fn a_session_that_goes_away_fails_its_steps_as_unavailable_and_is_removed() {
+fn a_session_that_goes_away_fails_its_stops_as_unavailable_and_is_removed() {
     let now = Instant::now();
     let mut a = attached(now);
     a.dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
-    a.next_step("claude-code", now).unwrap();
+    a.next_stop("claude-code", now).unwrap();
     let notes = a.detach("claude-code");
     assert!(!notes.is_empty());
     assert!(a.attached().is_none());
-    assert_eq!(a.steps()[0].state, StepState::Unavailable);
+    assert_eq!(a.stops()[0].state, StopState::Unavailable);
     assert!(a
         .dispatch(None, "x", "y", Duration::from_secs(60), now)
         .is_err());
 }
 
 #[test]
-fn a_step_in_flight_stops_its_own_session_from_starting_work() {
+fn a_stop_in_flight_stops_its_own_session_from_starting_work() {
     let now = Instant::now();
     let mut a = attached(now);
     assert!(a.in_flight("claude-code").is_none());
@@ -300,8 +300,8 @@ fn a_step_in_flight_stops_its_own_session_from_starting_work() {
         .expect("queued counts as in flight");
     assert_eq!(held.token, token);
     assert!(a.in_flight("someone else").is_none());
-    a.next_step("claude-code", now).unwrap();
-    a.step_result("claude-code", &token, "done", "ok", now)
+    a.next_stop("claude-code", now).unwrap();
+    a.stop_result("claude-code", &token, "done", "ok", now)
         .unwrap();
     assert!(a.in_flight("claude-code").is_none());
 }
@@ -337,7 +337,7 @@ fn the_first_present_asks_the_keyboard_and_later_ones_show_at_once() {
 
     let mut a = Attachments::new(false, true);
     let Shown::Pending { code, .. } = a
-        .present("claude-code", "plan", "three steps", &[], &[], None, now)
+        .present("claude-code", "plan", "three stops", &[], &[], None, now)
         .unwrap()
     else {
         panic!("the first use is confirmed first")
@@ -347,7 +347,7 @@ fn the_first_present_asks_the_keyboard_and_later_ones_show_at_once() {
     };
     assert_eq!(
         (p.client.as_str(), p.title.as_str(), p.message.as_str()),
-        ("claude-code", "plan", "three steps")
+        ("claude-code", "plan", "three stops")
     );
     assert!(matches!(
         a.present("claude-code", "again", "m", &[], &[], None, now)
@@ -405,31 +405,31 @@ fn a_panel_is_plain_capped_text_with_no_control_characters() {
     assert!(p.rows[0][0].starts_with("ok") && p.rows[0][0].contains("done"));
 }
 
-// #346: step_ack, tool-call correlation and the interrupt, on the pull leg.
+// #346: stop_ack, tool-call correlation and the interrupt, on the pull leg.
 
 fn pulled(now: Instant) -> (Attachments, String) {
     let mut a = attached(now);
     let token = a
         .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
-    a.next_step("claude-code", now).unwrap();
+    a.next_stop("claude-code", now).unwrap();
     (a, token)
 }
 
 #[test]
-fn a_step_ack_marks_the_step_started_once_and_shows_in_the_evidence() {
+fn a_stop_ack_marks_the_stop_started_once_and_shows_in_the_evidence() {
     let now = Instant::now();
     let (mut a, token) = pulled(now);
     assert_eq!(
-        a.step_ack("claude-code", &token, now).unwrap()["state"],
+        a.stop_ack("claude-code", &token, now).unwrap()["state"],
         "started"
     );
     assert!(a
-        .step_ack("claude-code", &token, now)
+        .stop_ack("claude-code", &token, now)
         .unwrap_err()
         .contains("already acknowledged"));
     let out = a
-        .step_result(
+        .stop_result(
             "claude-code",
             &token,
             "done",
@@ -438,32 +438,32 @@ fn a_step_ack_marks_the_step_started_once_and_shows_in_the_evidence() {
         )
         .unwrap();
     assert_eq!(out["evidence"]["started"]["visibility"], "observed");
-    assert_eq!(out["evidence"]["started"]["source"], "step_ack");
+    assert_eq!(out["evidence"]["started"]["source"], "stop_ack");
 }
 
 #[test]
-fn a_step_ack_needs_the_holder_a_known_token_and_a_pulled_step() {
+fn a_stop_ack_needs_the_holder_a_known_token_and_a_pulled_stop() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
         .dispatch(None, "review", "x", Duration::from_secs(60), now)
         .unwrap();
     assert!(a
-        .step_ack("claude-code", &token, now)
+        .stop_ack("claude-code", &token, now)
         .unwrap_err()
         .contains("was pulled"));
-    a.next_step("claude-code", now).unwrap();
+    a.next_stop("claude-code", now).unwrap();
     assert!(a
-        .step_ack("someone-else", &token, now)
+        .stop_ack("someone-else", &token, now)
         .unwrap_err()
         .contains("refused"));
     assert!(a
-        .step_ack("claude-code", "st-nope", now)
+        .stop_ack("claude-code", "st-nope", now)
         .unwrap_err()
-        .contains("no step"));
+        .contains("no stop"));
     let mut off = Attachments::new(true, false);
     assert!(off
-        .step_ack("claude-code", &token, now)
+        .stop_ack("claude-code", &token, now)
         .unwrap_err()
         .contains("not attached"));
 }
@@ -481,9 +481,9 @@ fn reported_tool_calls_are_correlated_by_token_capped_and_cleaned() {
     assert!(a
         .tool_call("claude-code", "st-nope", "Read", now)
         .unwrap_err()
-        .contains("no step"));
+        .contains("no stop"));
     let out = a
-        .step_result("claude-code", &token, "done", "ok", now)
+        .stop_result("claude-code", &token, "done", "ok", now)
         .unwrap();
     let ev = &out["evidence"]["tool_calls"];
     assert_eq!(ev["visibility"], "correlated", "{ev}");
@@ -494,7 +494,7 @@ fn reported_tool_calls_are_correlated_by_token_capped_and_cleaned() {
         "names are capped, the count is not"
     );
     assert_eq!(ev["names"][1], "Ba[31msh", "control characters are dropped");
-    // A step that ended takes no more reports.
+    // A stop that ended takes no more reports.
     assert!(a
         .tool_call("claude-code", &token, "Read", now)
         .unwrap_err()
@@ -502,11 +502,11 @@ fn reported_tool_calls_are_correlated_by_token_capped_and_cleaned() {
 }
 
 #[test]
-fn a_step_with_no_reported_calls_says_unavailable_not_zero() {
+fn a_stop_with_no_reported_calls_says_unavailable_not_zero() {
     let now = Instant::now();
     let (mut a, token) = pulled(now);
     let out = a
-        .step_result("claude-code", &token, "done", "ok", now)
+        .stop_result("claude-code", &token, "done", "ok", now)
         .unwrap();
     assert_eq!(out["evidence"]["tool_calls"]["visibility"], "unavailable");
     assert_eq!(out["evidence"]["started"]["visibility"], "unavailable");
@@ -516,32 +516,32 @@ fn a_step_with_no_reported_calls_says_unavailable_not_zero() {
 fn a_cancel_after_the_pull_is_an_interrupt_the_session_sees_once() {
     let now = Instant::now();
     let (mut a, token) = pulled(now);
-    a.step_ack("claude-code", &token, now).unwrap();
-    assert_eq!(a.steps()[0].interrupt, Interrupt::None);
+    a.stop_ack("claude-code", &token, now).unwrap();
+    assert_eq!(a.stops()[0].interrupt, Interrupt::None);
     a.cancel(now).unwrap();
-    assert_eq!(a.steps()[0].interrupt, Interrupt::Pending);
+    assert_eq!(a.stops()[0].interrupt, Interrupt::Pending);
     let seen = a.tool_call("claude-code", &token, "Read", now).unwrap();
     assert_eq!(seen["interrupt"], true, "{seen}");
-    assert_eq!(a.steps()[0].interrupt, Interrupt::Seen);
+    assert_eq!(a.stops()[0].interrupt, Interrupt::Seen);
     // Shown once; after that it is an ordinary refusal, and a result is still refused.
     assert!(a
         .tool_call("claude-code", &token, "Read", now)
         .unwrap_err()
         .contains("cancelled"));
     assert!(a
-        .step_result("claude-code", &token, "done", "x", now)
+        .stop_result("claude-code", &token, "done", "x", now)
         .unwrap_err()
         .contains("cancelled"));
 }
 
 #[test]
-fn an_interrupt_can_also_arrive_with_next_step() {
+fn an_interrupt_can_also_arrive_with_next_stop() {
     let now = Instant::now();
     let (mut a, token) = pulled(now);
     a.cancel(now).unwrap();
-    let out = a.next_step("claude-code", now).unwrap();
+    let out = a.next_stop("claude-code", now).unwrap();
     assert_eq!(out["interrupt"]["token"], token.as_str());
-    assert!(a.next_step("claude-code", now).unwrap()["interrupt"].is_null());
+    assert!(a.next_stop("claude-code", now).unwrap()["interrupt"].is_null());
 }
 
 #[test]
@@ -552,8 +552,8 @@ fn a_cancel_before_the_pull_has_nothing_to_interrupt() {
         .unwrap();
     let said = a.cancel(now).unwrap();
     assert!(said.contains("before the session pulled it"), "{said}");
-    assert_eq!(a.steps()[0].interrupt, Interrupt::None);
-    assert!(a.next_step("claude-code", now).unwrap()["step"].is_null());
+    assert_eq!(a.stops()[0].interrupt, Interrupt::None);
+    assert!(a.next_stop("claude-code", now).unwrap()["stop"].is_null());
 }
 
 #[test]
@@ -561,13 +561,13 @@ fn an_interrupt_the_old_client_never_saw_is_not_handed_to_the_next_one() {
     let now = Instant::now();
     let (mut a, _token) = pulled(now);
     a.cancel(now).unwrap();
-    assert_eq!(a.steps()[0].interrupt, Interrupt::Pending);
+    assert_eq!(a.stops()[0].interrupt, Interrupt::Pending);
     a.detach("claude-code");
-    assert_eq!(a.steps()[0].interrupt, Interrupt::Seen);
+    assert_eq!(a.stops()[0].interrupt, Interrupt::Seen);
     let code = pending_code(&mut a, "other-client", now);
     a.accept(&code, now).unwrap();
     assert!(
-        a.next_step("other-client", now).unwrap()["interrupt"].is_null(),
+        a.next_stop("other-client", now).unwrap()["interrupt"].is_null(),
         "the next client got the old client's interrupt"
     );
 }
@@ -579,7 +579,7 @@ fn a_reported_tool_name_is_cut_to_forty_characters() {
     a.tool_call("claude-code", &token, &"x".repeat(100), now)
         .unwrap();
     let out = a
-        .step_result("claude-code", &token, "done", "ok", now)
+        .stop_result("claude-code", &token, "done", "ok", now)
         .unwrap();
     assert_eq!(
         out["evidence"]["tool_calls"]["names"][0]

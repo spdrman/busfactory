@@ -1,0 +1,11 @@
+# expect: stop 1: parent `b` is not a stop that comes before this one
+[[stop]]
+id = "a"
+driver = "plan"
+parent = "b"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q"

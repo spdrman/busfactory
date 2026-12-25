@@ -5,26 +5,26 @@ use busfactory_depot_core::api::{
     CacheDrop, CacheDropped, CacheKeyInfo, CacheLeftover, CacheOverBudget, CacheStatus,
 };
 use busfactory_depot_core::resources::parse_bytes;
-use busfactory_depot_core::worker::Availability;
-use busfactory_depot_core::{DepotError, ErrorCode, JobState};
+use busfactory_depot_core::bus::Availability;
+use busfactory_depot_core::{DepotError, ErrorCode, PassengerState};
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::{lock, Coordinator};
-use crate::cleanup::NodeDocker;
+use crate::cleanup::BusDocker;
 use crate::auth::Principal;
 use crate::store;
 
 const DAY_MS: u64 = 86_400_000;
 const SWEEP_EVERY_MS: u64 = 60_000;
 const UNVERIFIED_AFTER_MS: u64 = 600_000;
-const NODE_CALL: Duration = Duration::from_secs(15);
+const BUS_CALL: Duration = Duration::from_secs(15);
 
 async fn within<T>(call: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
-    tokio::time::timeout(NODE_CALL, call)
+    tokio::time::timeout(BUS_CALL, call)
         .await
-        .unwrap_or_else(|_| Err(format!("no answer within {}s", NODE_CALL.as_secs())))
+        .unwrap_or_else(|_| Err(format!("no answer within {}s", BUS_CALL.as_secs())))
 }
 
 type Identity = (String, String, String);
@@ -35,21 +35,21 @@ fn identity(key: &CacheKeyInfo) -> Identity {
 
 impl Coordinator {
     fn busy_keys(&self) -> Result<HashSet<Identity>, DepotError> {
-        let states: Vec<JobState> = JobState::ALL
+        let states: Vec<PassengerState> = PassengerState::ALL
             .into_iter()
-            .filter(|s| s.is_outstanding() || *s == JobState::Queued)
+            .filter(|s| s.is_outstanding() || *s == PassengerState::Queued)
             .collect();
         Ok(store::in_states(&*self.readers.get()?, &states)?
             .into_iter()
             .filter_map(|r| {
-                let key = r.job.request.cache_key.clone()?;
+                let key = r.passenger.request.cache_key.clone()?;
                 Some(
-                    r.job
+                    r.passenger
                         .request
                         .arches()
                         .into_iter()
                         .map(move |arch| {
-                            (r.job.principal.clone(), arch.as_str().to_string(), key.clone())
+                            (r.passenger.principal.clone(), arch.as_str().to_string(), key.clone())
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -60,53 +60,53 @@ impl Coordinator {
 
     fn cache_budget(&self) -> (u64, u64) {
         let config = self.config();
-        let max = parse_bytes(&config.cache.max_bytes_per_node).unwrap_or(u64::MAX);
+        let max = parse_bytes(&config.cache.max_bytes_per_bus).unwrap_or(u64::MAX);
         (u64::from(config.cache.idle_days) * DAY_MS, max)
     }
 
-    pub(super) fn engine_for(&self, hostname: &str) -> Option<Arc<dyn NodeDocker>> {
+    pub(super) fn engine_for(&self, hostname: &str) -> Option<Arc<dyn BusDocker>> {
         if let Some(engine) = lock(&self.janitor)
             .as_ref()
-            .and_then(|janitor| janitor.nodes.get(hostname).cloned())
+            .and_then(|janitor| janitor.buses.get(hostname).cloned())
         {
             return Some(engine);
         }
         let config = self.config();
-        let url = config.pool.node_engines.get(hostname)?;
+        let url = config.fleet.bus_engines.get(hostname)?;
         let urls = BTreeMap::from([(hostname.to_string(), url.clone())]);
-        crate::cleanup_docker::connect(&urls, &config.pool.name)
+        crate::cleanup_docker::connect(&urls, &config.fleet.name)
             .ok()?
             .remove(hostname)
     }
 
     pub(super) fn engine_hostnames(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.config().pool.node_engines.keys().cloned().collect();
+        let mut names: Vec<String> = self.config().fleet.bus_engines.keys().cloned().collect();
         if let Some(janitor) = lock(&self.janitor).as_ref() {
-            names.extend(janitor.nodes.keys().cloned());
+            names.extend(janitor.buses.keys().cloned());
         }
         names.sort();
         names.dedup();
         names
     }
 
-    async fn node_hostname(&self, node: &str) -> String {
-        let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
+    async fn bus_hostname(&self, bus: &str) -> String {
+        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
             .await
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default();
-        workers
+        buses
             .into_iter()
-            .find(|w| w.id == node)
-            .map_or_else(|| node.to_string(), |w| w.hostname)
+            .find(|w| w.id == bus)
+            .map_or_else(|| bus.to_string(), |w| w.hostname)
     }
 
-    async fn remove_copy(&self, node: &str, volume: &str) -> Result<(), String> {
-        let hostname = self.node_hostname(node).await;
+    async fn remove_copy(&self, bus: &str, volume: &str) -> Result<(), String> {
+        let hostname = self.bus_hostname(bus).await;
         match self.engine_for(&hostname) {
             Some(engine) => within(engine.remove_volume(volume)).await,
             None => Err(format!(
-                "neither [cleanup] docker_hosts nor pool.node_engines has an address for {hostname}, so {volume} stays"
+                "neither [cleanup] docker_hosts nor fleet.bus_engines has an address for {hostname}, so {volume} stays"
             )),
         }
     }
@@ -115,9 +115,9 @@ impl Coordinator {
         let known: HashSet<(&str, &str)> = keys
             .iter()
             .flat_map(|k| &k.copies)
-            .map(|c| (c.node.as_str(), c.volume.as_str()))
+            .map(|c| (c.bus.as_str(), c.volume.as_str()))
             .collect();
-        let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
+        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
             .await
             .ok()
             .and_then(Result::ok)
@@ -127,7 +127,7 @@ impl Coordinator {
             let Some(engine) = self.engine_for(&hostname) else {
                 continue;
             };
-            let id = workers
+            let id = buses
                 .iter()
                 .find(|w| w.hostname == hostname)
                 .map_or(hostname.clone(), |w| w.id.clone());
@@ -161,25 +161,25 @@ impl Coordinator {
             key.busy = busy.contains(&identity(key));
         }
         let (idle_ms, max_bytes) = self.cache_budget();
-        let mut per_node: BTreeMap<String, u64> = BTreeMap::new();
+        let mut per_bus: BTreeMap<String, u64> = BTreeMap::new();
         for copy in keys.iter().flat_map(|k| &k.copies) {
-            *per_node.entry(copy.node.clone()).or_default() += copy.bytes;
+            *per_bus.entry(copy.bus.clone()).or_default() += copy.bytes;
         }
         let leftovers = if who.operator {
             self.leftover_volumes(&keys)
                 .await
                 .into_iter()
-                .map(|(node, volume)| CacheLeftover { node, volume })
+                .map(|(bus, volume)| CacheLeftover { bus, volume })
                 .collect()
         } else {
             Vec::new()
         };
         let over_budget = if who.operator {
-            per_node
+            per_bus
                 .into_iter()
                 .filter(|(_, bytes)| *bytes > max_bytes)
-                .map(|(node, bytes)| CacheOverBudget {
-                    node,
+                .map(|(bus, bytes)| CacheOverBudget {
+                    bus,
                     bytes,
                     max_bytes,
                 })
@@ -193,8 +193,8 @@ impl Coordinator {
             leftovers,
             over_budget,
             idle_days: u32::try_from(idle_ms / DAY_MS).unwrap_or(u32::MAX),
-            max_bytes_per_node: max_bytes,
-            engine_nodes: Some(self.engine_hostnames()),
+            max_bytes_per_bus: max_bytes,
+            engine_buses: Some(self.engine_hostnames()),
         })
     }
 
@@ -203,13 +203,13 @@ impl Coordinator {
         who: &Principal,
         drop: &CacheDrop,
     ) -> Result<CacheDropped, DepotError> {
-        if let Some(node) = &drop.forget_node {
-            return self.forget_node(who, node).await;
+        if let Some(bus) = &drop.forget_bus {
+            return self.forget_bus(who, bus).await;
         }
         if drop.key.is_none() && drop.pr.is_none() {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
-                "name the cache key, or the pull request number (with --repo when more than one repository uses the pool)",
+                "name the cache key, or the pull request number (with --repo when more than one repository uses the fleet)",
             ));
         }
         if drop.pr.is_some() && drop.repo.is_none() {
@@ -246,16 +246,16 @@ impl Coordinator {
         if let Some(key) = matching.iter().find(|k| busy.contains(&identity(k))) {
             return Err(DepotError::new(
                 ErrorCode::InvalidState,
-                format!("cache key {} has a job queued or running; cancel it or wait, then drop the key", key.key),
+                format!("cache key {} has a passenger queued or running; cancel it or wait, then drop the key", key.key),
             ));
         }
         let (mut volumes, mut bytes) = (0u32, 0u64);
         for key in &matching {
             for copy in &key.copies {
-                self.remove_copy(&copy.node, &copy.volume).await.map_err(|why| {
+                self.remove_copy(&copy.bus, &copy.volume).await.map_err(|why| {
                     DepotError::new(
                         ErrorCode::BackendError,
-                        format!("could not remove {} on {}: {why}; the key stays, run the drop again", copy.volume, copy.node),
+                        format!("could not remove {} on {}: {why}; the key stays, run the drop again", copy.volume, copy.bus),
                     )
                 })?;
                 store::forget_cache_copy(
@@ -263,7 +263,7 @@ impl Coordinator {
                     &key.principal,
                     &key.platform,
                     &key.key,
-                    &copy.node,
+                    &copy.bus,
                 )?;
                 volumes += 1;
                 bytes += copy.bytes;
@@ -278,7 +278,7 @@ impl Coordinator {
                     "platform": key.platform,
                     "pr": key.pr,
                     "repo": key.repo,
-                    "volumes": key.copies.iter().map(|c| format!("{}:{}", c.node, c.volume)).collect::<Vec<_>>(),
+                    "volumes": key.copies.iter().map(|c| format!("{}:{}", c.bus, c.volume)).collect::<Vec<_>>(),
                     "bytes": key.copies.iter().map(|c| c.bytes).sum::<u64>(),
                     "reason": drop.reason,
                 }),
@@ -288,48 +288,48 @@ impl Coordinator {
             keys: matching.into_iter().map(|k| k.key).collect(),
             volumes,
             bytes,
-            jobs_cancelled: 0,
+            passengers_cancelled: 0,
             destroying: Vec::new(),
         })
     }
 
-    async fn forget_node(&self, who: &Principal, node: &str) -> Result<CacheDropped, DepotError> {
+    async fn forget_bus(&self, who: &Principal, bus: &str) -> Result<CacheDropped, DepotError> {
         if !who.operator {
             return Err(DepotError::new(
                 ErrorCode::PermissionDenied,
-                "only an operator forgets the cache copies of a node",
+                "only an operator forgets the cache copies of a bus",
             ));
         }
-        let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
+        let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
             .await
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default();
-        let mut ids: Vec<String> = workers
+        let mut ids: Vec<String> = buses
             .iter()
-            .filter(|w| w.id == node || w.hostname == node)
+            .filter(|w| w.id == bus || w.hostname == bus)
             .map(|w| w.id.clone())
             .collect();
-        ids.push(node.to_string());
+        ids.push(bus.to_string());
         ids.sort();
         ids.dedup();
         let mut gone = Vec::new();
         for id in &ids {
-            gone.extend(store::forget_node_copies(&lock(&self.db), id)?);
+            gone.extend(store::forget_bus_copies(&lock(&self.db), id)?);
         }
-        let known_node = !workers.is_empty() && workers.iter().any(|w| w.id == node || w.hostname == node)
-            || self.engine_hostnames().iter().any(|h| h == node);
-        if gone.is_empty() && !known_node {
+        let known_bus = !buses.is_empty() && buses.iter().any(|w| w.id == bus || w.hostname == bus)
+            || self.engine_hostnames().iter().any(|h| h == bus);
+        if gone.is_empty() && !known_bus {
             return Err(DepotError::new(
                 ErrorCode::NotFound,
-                format!("no cache copy sits on a node called {node}; give the node's name or its swarm id as busfactory depot cache list shows it"),
+                format!("no cache copy sits on a bus called {bus}; give the bus's name or its swarm id as busfactory depot cache list shows it"),
             ));
         }
-        store::mark_nodes_forgotten(&lock(&self.db), &ids, self.clock.now_ms())?;
+        store::mark_buses_forgotten(&lock(&self.db), &ids, self.clock.now_ms())?;
         self.audit(
             &who.name,
-            "cache_forget_node",
-            node,
+            "cache_forget_bus",
+            bus,
             serde_json::json!({
                 "copies": gone.iter().map(|(key, volume)| format!("{key}:{volume}")).collect::<Vec<_>>(),
             }),
@@ -338,27 +338,27 @@ impl Coordinator {
             keys: gone.iter().map(|(key, _)| key.clone()).collect(),
             volumes: u32::try_from(gone.len()).unwrap_or(u32::MAX),
             bytes: 0,
-            jobs_cancelled: 0,
+            passengers_cancelled: 0,
             destroying: Vec::new(),
         })
     }
 
-    fn jobs_on(
+    fn passengers_on(
         &self,
         key: &CacheKeyInfo,
-    ) -> Result<Vec<(busfactory_depot_core::JobId, JobState)>, DepotError> {
-        let states: Vec<JobState> = JobState::ALL
+    ) -> Result<Vec<(busfactory_depot_core::TicketId, PassengerState)>, DepotError> {
+        let states: Vec<PassengerState> = PassengerState::ALL
             .into_iter()
-            .filter(|s| s.is_outstanding() || *s == JobState::Queued)
+            .filter(|s| s.is_outstanding() || *s == PassengerState::Queued)
             .collect();
         Ok(store::in_states(&*self.readers.get()?, &states)?
             .into_iter()
             .filter(|r| {
-                r.job.principal == key.principal
-                    && r.job.request.cache_key.as_deref() == Some(key.key.as_str())
-                    && r.job.request.arches().iter().any(|a| a.as_str() == key.platform)
+                r.passenger.principal == key.principal
+                    && r.passenger.request.cache_key.as_deref() == Some(key.key.as_str())
+                    && r.passenger.request.arches().iter().any(|a| a.as_str() == key.platform)
             })
-            .map(|r| (r.job.id, r.job.state))
+            .map(|r| (r.passenger.id, r.passenger.state))
             .collect())
     }
 
@@ -389,13 +389,13 @@ impl Coordinator {
                 name: key.principal.clone(),
                 operator: true,
             };
-            let jobs = self.jobs_on(key)?;
-            for (job, _) in &jobs {
-                self.cancel_with(&owner, *job, Some(&message))?;
+            let passengers = self.passengers_on(key)?;
+            for (passenger, _) in &passengers {
+                self.cancel_with(&owner, *passenger, Some(&message))?;
             }
             volumes += u32::try_from(key.copies.len()).unwrap_or(u32::MAX);
             bytes += key.copies.iter().map(|c| c.bytes).sum::<u64>();
-            cancelled += u32::try_from(jobs.len()).unwrap_or(u32::MAX);
+            cancelled += u32::try_from(passengers.len()).unwrap_or(u32::MAX);
             named.push(key.key.clone());
             self.audit(
                 actor,
@@ -409,9 +409,9 @@ impl Coordinator {
                     "reason": reason,
                     "trigger": trigger,
                     "volumes": key.copies.iter().map(|c| c.volume.clone()).collect::<Vec<_>>(),
-                    "nodes": key.copies.iter().map(|c| c.node.clone()).collect::<Vec<_>>(),
+                    "buses": key.copies.iter().map(|c| c.bus.clone()).collect::<Vec<_>>(),
                     "bytes": key.copies.iter().map(|c| c.bytes).sum::<u64>(),
-                    "jobs_cancelled": jobs.iter().map(|(job, _)| job.to_string()).collect::<Vec<_>>(),
+                    "passengers_cancelled": passengers.iter().map(|(passenger, _)| passenger.to_string()).collect::<Vec<_>>(),
                 }),
             );
         }
@@ -426,7 +426,7 @@ impl Coordinator {
             keys: named,
             volumes,
             bytes,
-            jobs_cancelled: cancelled,
+            passengers_cancelled: cancelled,
             destroying,
         })
     }
@@ -453,9 +453,9 @@ impl Coordinator {
                 "cache key destroyed: PR #{} {reason}",
                 info.pr.map_or_else(|| key.clone(), |pr| pr.to_string())
             );
-            for (job, state) in self.jobs_on(info)? {
-                if state != JobState::CancelRequested {
-                    self.cancel_with(&owner, job, Some(&message))?;
+            for (passenger, state) in self.passengers_on(info)? {
+                if state != PassengerState::CancelRequested {
+                    self.cancel_with(&owner, passenger, Some(&message))?;
                 }
             }
             if busy.contains(&(principal.clone(), platform.clone(), key.clone())) {
@@ -464,32 +464,32 @@ impl Coordinator {
             let mut left = 0;
             let mut unverified: Vec<String> = Vec::new();
             for copy in &info.copies {
-                match self.remove_copy(&copy.node, &copy.volume).await {
+                match self.remove_copy(&copy.bus, &copy.volume).await {
                     Ok(()) => {
                         store::forget_cache_copy(
                             &lock(&self.db),
                             &principal,
                             &platform,
                             &key,
-                            &copy.node,
+                            &copy.bus,
                         )?;
                     }
                     Err(why) => {
                         left += 1;
-                        tracing::warn!(key = %key, node = %copy.node, volume = %copy.volume, "cache copy not destroyed yet: {why}");
+                        tracing::warn!(key = %key, bus = %copy.bus, volume = %copy.volume, "cache copy not destroyed yet: {why}");
                     }
                 }
             }
             if left == 0 {
                 let name = busfactory_depot_core::cache::keep_volume(
-                    &self.config().pool.name,
+                    &self.config().fleet.name,
                     &principal,
                     &platform,
                     &key,
                 );
                 let mut stray = Vec::new();
-                let forgotten = store::forgotten_nodes(&*self.readers.get()?)?;
-                let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
+                let forgotten = store::forgotten_buses(&*self.readers.get()?)?;
+                let buses = tokio::time::timeout(BUS_CALL, self.backend.buses())
                     .await
                     .ok()
                     .and_then(Result::ok)
@@ -500,17 +500,17 @@ impl Coordinator {
                     .saturating_sub(info.destroy_started_ms.unwrap_or(0))
                     >= UNVERIFIED_AFTER_MS;
                 for hostname in self.engine_hostnames() {
-                    let id = workers
+                    let id = buses
                         .iter()
                         .find(|w| w.hostname == hostname)
                         .map_or(hostname.clone(), |w| w.id.clone());
                     let marked = forgotten.contains(&id) || forgotten.contains(&hostname);
-                    let back = workers.iter().any(|w| {
+                    let back = buses.iter().any(|w| {
                         w.hostname == hostname
                             && matches!(w.availability, Availability::Ready | Availability::Draining)
                     });
                     if marked && back {
-                        store::unforget_nodes(&lock(&self.db), &[id.clone(), hostname.clone()])?;
+                        store::unforget_buses(&lock(&self.db), &[id.clone(), hostname.clone()])?;
                     } else if marked {
                         continue;
                     }
@@ -520,13 +520,13 @@ impl Coordinator {
                     match within(engine.keep_volumes()).await {
                         Ok(listed) if listed.iter().any(|v| v.name == name) => {
                             if let Err(why) = within(engine.remove_volume(&name)).await {
-                                tracing::warn!(key = %key, node = %hostname, "leftover cache volume not removed: {why}");
+                                tracing::warn!(key = %key, bus = %hostname, "leftover cache volume not removed: {why}");
                             }
                             stray.push(format!("{hostname}:{name}"));
                         }
                         Ok(_) => {}
                         Err(why) => {
-                            tracing::warn!(key = %key, node = %hostname, "could not list the volumes to confirm the destroy: {why}");
+                            tracing::warn!(key = %key, bus = %hostname, "could not list the volumes to confirm the destroy: {why}");
                             if grace_over {
                                 unverified.push(hostname.clone());
                             } else {
@@ -559,7 +559,7 @@ impl Coordinator {
                         serde_json::json!({
                             "principal": principal,
                             "platform": platform,
-                            "nodes": unverified,
+                            "buses": unverified,
                         }),
                     );
                 }
@@ -663,7 +663,7 @@ impl Coordinator {
             .cloned()
             .collect();
         let mut going: Vec<(&CacheKeyInfo, usize)> = Vec::new();
-        let mut per_node: HashMap<&str, u64> = HashMap::new();
+        let mut per_bus: HashMap<&str, u64> = HashMap::new();
         for key in &keys {
             for (at, copy) in key.copies.iter().enumerate() {
                 let idle = !busy.contains(&identity(key))
@@ -671,7 +671,7 @@ impl Coordinator {
                 if copy.doomed || idle {
                     going.push((key, at));
                 } else {
-                    *per_node.entry(copy.node.as_str()).or_default() += copy.bytes;
+                    *per_bus.entry(copy.bus.as_str()).or_default() += copy.bytes;
                 }
             }
         }
@@ -684,7 +684,7 @@ impl Coordinator {
         oldest.sort_by_key(|(k, at)| k.copies[*at].last_used_ms);
         for (key, at) in oldest {
             let copy = &key.copies[at];
-            let total = per_node.entry(copy.node.as_str()).or_default();
+            let total = per_bus.entry(copy.bus.as_str()).or_default();
             if *total > max_bytes {
                 *total -= copy.bytes;
                 going.push((key, at));
@@ -692,14 +692,14 @@ impl Coordinator {
         }
         for (key, at) in going {
             let copy = &key.copies[at];
-            match self.remove_copy(&copy.node, &copy.volume).await {
+            match self.remove_copy(&copy.bus, &copy.volume).await {
                 Ok(()) => {
                     store::forget_cache_copy(
                         &lock(&self.db),
                         &key.principal,
                         &key.platform,
                         &key.key,
-                        &copy.node,
+                        &copy.bus,
                     )?;
                     self.audit(
                         "coordinator",
@@ -707,7 +707,7 @@ impl Coordinator {
                         &key.key,
                         serde_json::json!({
                             "principal": key.principal,
-                            "node": copy.node,
+                            "bus": copy.bus,
                             "volume": copy.volume,
                             "bytes": copy.bytes,
                             "doomed": copy.doomed,
@@ -715,20 +715,20 @@ impl Coordinator {
                     );
                 }
                 Err(why) => {
-                    tracing::warn!(key = %key.key, node = %copy.node, volume = %copy.volume, "cache copy not removed: {why}");
+                    tracing::warn!(key = %key.key, bus = %copy.bus, volume = %copy.volume, "cache copy not removed: {why}");
                 }
             }
         }
-        for (node, volume) in self.leftover_volumes(&all).await {
-            match self.remove_copy(&node, &volume).await {
+        for (bus, volume) in self.leftover_volumes(&all).await {
+            match self.remove_copy(&bus, &volume).await {
                 Ok(()) => self.audit(
                     "coordinator",
                     "cache_orphan_removed",
                     &volume,
-                    serde_json::json!({ "node": node, "volume": volume }),
+                    serde_json::json!({ "bus": bus, "volume": volume }),
                 ),
                 Err(why) => {
-                    tracing::warn!(node = %node, volume = %volume, "cache volume with no key not removed: {why}");
+                    tracing::warn!(bus = %bus, volume = %volume, "cache volume with no key not removed: {why}");
                 }
             }
         }

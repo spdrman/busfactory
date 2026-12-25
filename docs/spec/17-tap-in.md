@@ -22,7 +22,7 @@ busfactory sessions fork <session> <text>      a copy of the session as a run bu
 | --- | --- | --- |
 | `claude agents --json` (documented) | the list: session id, job id, name, cwd, kind, start time, state | what the CLI says |
 | `<config>/sessions/*.json` (local, not documented) | a pid (and a version, if a file has one) for a session the command listed | only as a fallback, never adds a session |
-| hook events (command hooks that post to a loopback endpoint) | agents started and stopped, tool calls, delegations | `observed`, only from the moment the hooks were installed |
+| hook events (command hooks that post to a loopback endpoint) | drivers started and stopped, tool calls, delegations | `observed`, only from the moment the hooks were installed |
 | `tasks/<session>/*.json` and `plans/*.md` | what the session wrote down | `intent`, not proof; a plan is matched by time and labelled `inferred` |
 | the transcript tail (opt-in) | recent message text, tool call count | `unstable-format`, version gated, never stored |
 

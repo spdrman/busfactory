@@ -10,33 +10,33 @@ use busfactory_depot_core::backend::{service_name, Backend, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{AttemptId, JobId, JobRequest, ResourceRequest};
-use docker_api::{node, service, task, Api, Shared};
+use busfactory_depot_core::{TripId, TicketId, PassengerRequest, ResourceRequest};
+use docker_api::{bus, service, task, Api, Shared};
 use serde_json::json;
 
 const GIB: u64 = 1 << 30;
-const ENGINE: &str = "[pool]\nnode_engines = { w1 = \"tcp://127.0.0.1:1\" }\n";
+const ENGINE: &str = "[fleet]\nbus_engines = { w1 = \"tcp://127.0.0.1:1\" }\n";
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(worker_url: Option<&str>, nodes: &str) -> Pool {
+fn fleet(bus_url: Option<&str>, buses: &str) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 16_000_000_000,
             memory_bytes: 32 * GIB,
         },
     );
-    let mut config = DepotConfig::parse(nodes).unwrap();
+    let mut config = DepotConfig::parse(buses).unwrap();
     config.server.state_dir = dir.path().join("state");
-    config.server.worker_url = worker_url.map(str::to_string);
+    config.server.bus_url = bus_url.map(str::to_string);
     config.images.insert(
         "rust".into(),
         Image {
@@ -46,15 +46,15 @@ fn pool(worker_url: Option<&str>, nodes: &str) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         backend,
         coordinator,
     }
 }
 
-async fn handed_over(pool: &Pool) -> ServiceSpec {
-    let request: JobRequest = serde_json::from_value(json!({
+async fn handed_over(fleet: &Fleet) -> ServiceSpec {
+    let request: PassengerRequest = serde_json::from_value(json!({
         "argv": ["cargo", "test"],
         "image": "rust",
         "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
@@ -66,63 +66,63 @@ async fn handed_over(pool: &Pool) -> ServiceSpec {
         name: "alice".into(),
         operator: false,
     };
-    let job = pool.coordinator.submit(&who, &request).unwrap().job_id;
-    pool.coordinator.reconcile().await.unwrap();
-    pool.coordinator.reconcile().await.unwrap();
-    pool.backend
-        .spec(&service_name("local", job, 1))
-        .expect("the job was handed over")
+    let passenger = fleet.coordinator.submit(&who, &request).unwrap().ticket_id;
+    fleet.coordinator.reconcile().await.unwrap();
+    fleet.coordinator.reconcile().await.unwrap();
+    fleet.backend
+        .spec(&service_name("local", passenger, 1))
+        .expect("the passenger was handed over")
 }
 
 #[tokio::test]
-async fn a_runner_job_gets_its_own_work_volume_at_work() {
-    let pool = pool(Some("https://coordinator.local:8787"), ENGINE);
-    let spec = handed_over(&pool).await;
+async fn a_runner_passenger_gets_its_own_work_volume_at_work() {
+    let fleet = fleet(Some("https://coordinator.local:8787"), ENGINE);
+    let spec = handed_over(&fleet).await;
     let work: Vec<_> = spec.caches.iter().filter(|m| m.target == "/work").collect();
     assert_eq!(work.len(), 1, "{:?}", spec.caches);
-    assert_eq!(work[0].volume, format!("depot-work-{}", spec.attempt_id));
+    assert_eq!(work[0].volume, format!("depot-work-{}", spec.trip_id));
     assert_eq!(spec.env["DEPOT_WORK_DIR"], "/work");
 }
 
 #[tokio::test]
-async fn a_runner_pool_that_cannot_reach_the_node_engine_creates_no_work_volume() {
-    let pool = pool(Some("https://coordinator.local:8787"), "");
-    let spec = handed_over(&pool).await;
+async fn a_runner_fleet_that_cannot_reach_the_bus_engine_creates_no_work_volume() {
+    let fleet = fleet(Some("https://coordinator.local:8787"), "");
+    let spec = handed_over(&fleet).await;
     assert!(spec.caches.iter().all(|m| m.target != "/work"), "{:?}", spec.caches);
     assert!(!spec.env.contains_key("DEPOT_WORK_DIR"));
     assert!(!spec.env.contains_key("DEPOT_WORK_OWNED"));
 }
 
 #[tokio::test]
-async fn a_node_the_clean_up_can_reach_gets_a_work_volume_without_node_engines() {
+async fn a_bus_the_clean_up_can_reach_gets_a_work_volume_without_bus_engines() {
     use busfactory_depot::cleanup::{Janitor, Policy};
-    let pool = pool(Some("https://coordinator.local:8787"), "");
-    let nodes = busfactory_depot::cleanup_docker::connect(
+    let fleet = fleet(Some("https://coordinator.local:8787"), "");
+    let buses = busfactory_depot::cleanup_docker::connect(
         &std::collections::BTreeMap::from([("w1".to_string(), "tcp://127.0.0.1:1".to_string())]),
         "local",
     )
     .unwrap();
-    pool.coordinator.set_janitor(Janitor {
-        nodes,
-        policy: Policy { approved: Vec::new(), keep_last: 0, pool_repos: Vec::new() },
+    fleet.coordinator.set_janitor(Janitor {
+        buses,
+        policy: Policy { approved: Vec::new(), keep_last: 0, fleet_repos: Vec::new() },
     });
-    let spec = handed_over(&pool).await;
+    let spec = handed_over(&fleet).await;
     assert_eq!(spec.caches.iter().filter(|m| m.target == "/work").count(), 1);
 }
 
 #[tokio::test]
-async fn a_pool_without_runners_gets_no_work_volume() {
-    let pool = pool(None, "");
-    let spec = handed_over(&pool).await;
+async fn a_fleet_without_runners_gets_no_work_volume() {
+    let fleet = fleet(None, "");
+    let spec = handed_over(&fleet).await;
     assert!(spec.caches.iter().all(|m| m.target != "/work"), "{:?}", spec.caches);
     assert!(!spec.env.contains_key("DEPOT_WORK_DIR"));
 }
 
 #[tokio::test]
-async fn the_node_the_job_lands_on_decides_how_the_work_volume_is_made() {
-    let nodes = format!("[nodes.w1]\nwork_volume = {{ type = \"ext4\", device = \"/dev/sdc1\" }}\n{ENGINE}");
-    let pool = pool(Some("https://coordinator.local:8787"), &nodes);
-    let spec = handed_over(&pool).await;
+async fn the_bus_the_passenger_lands_on_decides_how_the_work_volume_is_made() {
+    let buses = format!("[buses.w1]\nwork_volume = {{ type = \"ext4\", device = \"/dev/sdc1\" }}\n{ENGINE}");
+    let fleet = fleet(Some("https://coordinator.local:8787"), &buses);
+    let spec = handed_over(&fleet).await;
     let work = spec.caches.iter().find(|m| m.target == "/work").expect("a work volume");
     let options = serde_json::to_value(work).unwrap();
     assert_eq!(options["options"]["device"], "/dev/sdc1", "{options}");
@@ -130,25 +130,25 @@ async fn the_node_the_job_lands_on_decides_how_the_work_volume_is_made() {
 }
 
 #[tokio::test]
-async fn a_node_with_no_declaration_gets_a_plain_volume() {
-    let nodes = format!("[nodes.other]\ndisk = \"1GiB\"\n{ENGINE}");
-    let pool = pool(Some("https://coordinator.local:8787"), &nodes);
-    let spec = handed_over(&pool).await;
+async fn a_bus_with_no_declaration_gets_a_plain_volume() {
+    let buses = format!("[buses.other]\ndisk = \"1GiB\"\n{ENGINE}");
+    let fleet = fleet(Some("https://coordinator.local:8787"), &buses);
+    let spec = handed_over(&fleet).await;
     let work = spec.caches.iter().find(|m| m.target == "/work").expect("a work volume");
     assert!(serde_json::to_value(work).unwrap()["options"].is_null());
 }
 
-fn work_spec(attempt: AttemptId) -> ServiceSpec {
+fn work_spec(trip: TripId) -> ServiceSpec {
     let mount = json!({
-        "volume": format!("depot-work-{attempt}"),
+        "volume": format!("depot-work-{trip}"),
         "target": "/work",
         "options": {"type": "tmpfs", "device": "tmpfs", "o": "size=2g"},
     });
     ServiceSpec {
-        pool: "local".into(),
-        job_id: JobId::new(),
-        attempt_id: attempt,
-        attempt_number: 1,
+        fleet: "local".into(),
+        ticket_id: TicketId::new(),
+        trip_id: trip,
+        trip_number: 1,
         image: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
         command: vec!["depot-runner".into()],
         env: Default::default(),
@@ -165,19 +165,19 @@ fn work_spec(attempt: AttemptId) -> ServiceSpec {
 }
 
 #[tokio::test]
-async fn swarm_makes_the_work_volume_with_the_nodes_local_driver_options() {
+async fn swarm_makes_the_work_volume_with_the_buses_local_driver_options() {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
-    let attempt = AttemptId::new();
-    backend.create(&work_spec(attempt)).await.unwrap();
+    let trip = TripId::new();
+    backend.create(&work_spec(trip)).await.unwrap();
     let sent = api.lock().unwrap().created.remove(0);
     let mount = &sent["TaskTemplate"]["ContainerSpec"]["Mounts"][0];
-    assert_eq!(mount["Source"], format!("depot-work-{attempt}"));
+    assert_eq!(mount["Source"], format!("depot-work-{trip}"));
     assert_eq!(mount["Target"], "/work");
     let driver = &mount["VolumeOptions"]["DriverConfig"];
     assert_eq!(driver["Name"], "local");
@@ -188,12 +188,12 @@ async fn swarm_makes_the_work_volume_with_the_nodes_local_driver_options() {
 }
 
 #[tokio::test]
-async fn removing_the_service_removes_its_work_volume_from_the_node() {
-    let attempt = AttemptId::new();
-    let name = "depot-local-job-1";
+async fn removing_the_service_removes_its_work_volume_from_the_bus() {
+    let trip = TripId::new();
+    let name = "depot-local-passenger-1";
     let live = service(
         name,
-        json!({"depot.managed": "true", "depot.pool": "local", "depot.attempt": attempt.to_string()}),
+        json!({"depot.managed": "true", "depot.fleet": "local", "depot.trip": trip.to_string()}),
     );
     let mut finished = task(&live, "complete", "n1", "");
     finished["DesiredState"] = json!("shutdown");
@@ -201,17 +201,17 @@ async fn removing_the_service_removes_its_work_volume_from_the_node() {
     let engine_address = docker_api::serve(engine.clone()).await;
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         services: vec![live],
         tasks: vec![finished],
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
-        .with_node_engines([("n1".to_string(), engine_address)]);
+        .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.remove(name).await.unwrap();
     assert_eq!(
         engine.lock().unwrap().removed_volumes,
-        [format!("depot-work-{attempt}")]
+        [format!("depot-work-{trip}")]
     );
 }

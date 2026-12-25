@@ -91,8 +91,8 @@ fn no_bridge_dto_has_a_field_for_a_credential_a_payload_or_a_path_310() {
     let mut fields = BTreeSet::new();
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
-        // The designer's drafts are the person's own workflow file, which the UI edits (#309): a
-        // step has a prompt and an output kind. Nothing recorded from a run uses these types.
+        // The designer's drafts are the person's own route file, which the UI edits (#309): a
+        // stop has a prompt and an output kind. Nothing recorded from a run uses these types.
         if entry.file_name().to_string_lossy().starts_with("Draft") {
             continue;
         }
@@ -114,7 +114,7 @@ fn no_bridge_dto_has_a_field_for_a_credential_a_payload_or_a_path_310() {
             }
         }
     }
-    for known in ["event_id", "agent_id", "tool_use_id", "sources"] {
+    for known in ["event_id", "driver_id", "tool_use_id", "sources"] {
         assert!(
             fields.contains(known),
             "the scan missed {known}: {fields:?}"
@@ -171,8 +171,8 @@ fn no_reply_for_the_fixture_carries_a_credential_a_raw_line_or_a_path_310() {
         wire += &ask(
             &host,
             Source::Fixture,
-            json!({ "cmd": "agent_tools", "run": run, "attempt_id": n["attempt_id"],
-                    "agent_id": n["agent_id"], "offset": 0 }),
+            json!({ "cmd": "driver_tools", "run": run, "attempt_id": n["attempt_id"],
+                    "driver_id": n["driver_id"], "offset": 0 }),
         )
         .to_string();
     }
@@ -189,7 +189,7 @@ fn no_reply_for_the_fixture_carries_a_credential_a_raw_line_or_a_path_310() {
         "authorization",
         "/opt/homebrew",
         "/spike/work",
-        "use the agent tool",
+        "use the driver tool",
         root.path().to_str().unwrap(),
     ] {
         assert!(

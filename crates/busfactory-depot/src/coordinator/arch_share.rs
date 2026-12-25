@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use busfactory_depot_core::{Arch, DepotError, JobRequest};
+use busfactory_depot_core::{Arch, DepotError, PassengerRequest};
 use rusqlite::{params, Connection};
 
 use crate::store::internal;
@@ -24,8 +24,8 @@ impl Tally {
         }
         let mut statement = db
             .prepare(
-                "SELECT j.request FROM jobs j JOIN attempts a ON a.id = j.attempt_id
-                 WHERE a.worker_id IS NOT NULL AND a.created_ms >= ?1
+                "SELECT j.request FROM passengers j JOIN trips a ON a.id = j.trip_id
+                 WHERE a.bus_id IS NOT NULL AND a.created_ms >= ?1
                    AND j.request LIKE '%\"alternatives\"%'",
             )
             .map_err(internal)?;
@@ -33,7 +33,8 @@ impl Tally {
             .query_map(params![since_ms as i64], |r| r.get::<_, String>(0))
             .map_err(internal)?;
         for text in requests {
-            if let Ok(request) = serde_json::from_str::<JobRequest>(&text.map_err(internal)?) {
+            if let Ok(request) = serde_json::from_str::<PassengerRequest>(&text.map_err(internal)?)
+            {
                 if !request.alternatives.is_empty() {
                     tally.note(request.platform.arch);
                 }

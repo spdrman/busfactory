@@ -1,4 +1,4 @@
-//! B2.2 from the command line: resuming a run from its saved conversation, and a worker that
+//! B2.2 from the command line: resuming a run from its saved conversation, and a driver that
 //! works in its own worktree.
 
 mod common;
@@ -22,13 +22,13 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(ok, "git {args:?}");
 }
 
-/// `home/proj` as a repository with one commit, and a `scribe` agent that works in a worktree.
+/// `home/proj` as a repository with one commit, and a `scribe` driver that works in a worktree.
 fn project(home: &Path) -> PathBuf {
     let proj = home.join("proj");
-    let agents = proj.join(".busfactory/agents");
-    fs::create_dir_all(&agents).unwrap();
+    let drivers = proj.join(".busfactory/drivers");
+    fs::create_dir_all(&drivers).unwrap();
     fs::write(
-        agents.join("scribe.md"),
+        drivers.join("scribe.md"),
         "---\nname: scribe\ndescription: Writes files.\nisolation: worktree\ntools: [write]\npermission_mode: accept_edits\n---\nWrite what you are asked to.\n",
     )
     .unwrap();
@@ -51,14 +51,14 @@ fn kept(home: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn delegate_to_scribe(home: &Path, script: &str) -> std::process::Output {
+fn assign_to_scribe(home: &Path, script: &str) -> std::process::Output {
     let file = home.join("s.ron");
     fs::write(&file, script).unwrap();
     command(home)
         .env("BUSFACTORY_I_KNOW", "1")
         .args(["run", "--json", "--permission-mode", "bypass", "--script"])
         .arg(&file)
-        .arg("@agent-scribe write made.txt")
+        .arg("@driver-scribe write made.txt")
         .output()
         .unwrap()
 }
@@ -67,7 +67,7 @@ fn delegate_to_scribe(home: &Path, script: &str) -> std::process::Output {
 fn a_worker_writes_in_its_worktree_and_the_project_tree_is_unchanged() {
     let home = xdg_temp();
     let proj = project(home.path());
-    let out = delegate_to_scribe(
+    let out = assign_to_scribe(
         home.path(),
         r#"[ToolCall(name: "write", input: {"path": "made.txt", "content": "hi\n"}), Stop(ToolUse), Text("wrote it"), Stop(EndTurn), Text("all done")]"#,
     );
@@ -105,7 +105,7 @@ fn a_worker_writes_in_its_worktree_and_the_project_tree_is_unchanged() {
 fn a_clean_worktree_is_removed_when_the_run_ends() {
     let home = xdg_temp();
     let proj = project(home.path());
-    let out = delegate_to_scribe(
+    let out = assign_to_scribe(
         home.path(),
         r#"[Text("nothing to write"), Stop(EndTurn), Text("all done")]"#,
     );
@@ -126,7 +126,7 @@ fn outside_a_repository_the_isolated_run_fails_cleanly() {
     let home = xdg_temp();
     let proj = project(home.path());
     fs::remove_dir_all(proj.join(".git")).unwrap();
-    let out = delegate_to_scribe(
+    let out = assign_to_scribe(
         home.path(),
         r#"[Text("never runs"), Text("lead carries on")]"#,
     );
@@ -149,7 +149,7 @@ fn session_resume_continues_a_run_with_its_history() {
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     let lines = ndjson(&out);
-    let run = lines.iter().find(|l| l["type"] == "RunStarted").unwrap()["run"]
+    let run = lines.iter().find(|l| l["type"] == "ShiftStarted").unwrap()["run"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -174,7 +174,7 @@ fn session_resume_continues_a_run_with_its_history() {
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     let lines = ndjson(&out);
-    let done = lines.iter().find(|l| l["type"] == "RunFinished").unwrap();
+    let done = lines.iter().find(|l| l["type"] == "ShiftFinished").unwrap();
     assert_eq!(done["summary"], "resumed ok");
     assert_eq!(done["run"], run.as_str());
     assert_eq!(lines.last().unwrap()["session"], session.as_str());

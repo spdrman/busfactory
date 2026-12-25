@@ -1,168 +1,184 @@
-//! The manager goes away, a worker is lost, status goes stale.
+//! The manager goes away, a bus is lost, status goes stale.
 
 use std::collections::BTreeSet;
 
 use busfactory_depot_core::backend::{Backend, TaskState};
-use busfactory_depot_core::{ErrorCode, JobState};
+use busfactory_depot_core::{ErrorCode, PassengerState};
 
 use super::invariants::History;
-use super::{operator, pool, pool_with, size};
+use super::{fleet, fleet_with, operator, size};
 
 #[tokio::test]
 async fn a_manager_outage_places_nothing_and_concludes_nothing() {
-    let pool = pool();
+    let fleet = fleet();
     let mut history = History::default();
-    let (done, dropped, waiting) = (pool.submit("a"), pool.submit("b"), pool.submit("c"));
-    pool.tick(2).await;
-    assert_eq!(pool.state(waiting), JobState::Queued);
-    pool.look(&mut history).await;
+    let (done, dropped, waiting) = (fleet.submit("a"), fleet.submit("b"), fleet.submit("c"));
+    fleet.tick(2).await;
+    assert_eq!(fleet.state(waiting), PassengerState::Queued);
+    fleet.look(&mut history).await;
 
-    pool.chaos.set_down(true);
+    fleet.chaos.set_down(true);
     // The command ends and a cancel arrives while nobody can ask the manager.
-    pool.fake.finish(&pool.name(done), 0);
-    let asked = pool.coordinator.cancel(&operator(), dropped).unwrap();
-    assert_eq!(asked.state, JobState::CancelRequested);
-    let late = pool.submit("d");
-    pool.tick(3).await;
-    pool.look(&mut history).await;
-    assert!(!pool.coordinator.health().backend_healthy);
-    assert!(!pool.coordinator.workers().await.backend_healthy);
-    assert_eq!(pool.state(done), JobState::Running);
-    assert_eq!(pool.state(dropped), JobState::CancelRequested);
-    assert_eq!(pool.state(late), JobState::Queued);
-    assert_eq!(pool.fake.creates(), 2);
+    fleet.fake.finish(&fleet.name(done), 0);
+    let asked = fleet.coordinator.cancel(&operator(), dropped).unwrap();
+    assert_eq!(asked.state, PassengerState::CancelRequested);
+    let late = fleet.submit("d");
+    fleet.tick(3).await;
+    fleet.look(&mut history).await;
+    assert!(!fleet.coordinator.health().backend_healthy);
+    assert!(!fleet.coordinator.buses().await.backend_healthy);
+    assert_eq!(fleet.state(done), PassengerState::Running);
+    assert_eq!(fleet.state(dropped), PassengerState::CancelRequested);
+    assert_eq!(fleet.state(late), PassengerState::Queued);
+    assert_eq!(fleet.fake.creates(), 2);
 
-    pool.chaos.set_down(false);
-    pool.tick(3).await;
-    pool.look(&mut history).await;
-    assert_eq!(pool.state(done), JobState::Succeeded);
-    assert_eq!(pool.state(dropped), JobState::Cancelled);
-    assert_eq!(pool.state(waiting), JobState::Running);
-    assert_eq!(pool.state(late), JobState::Running);
-    assert_eq!(pool.fake.creates(), 4);
+    fleet.chaos.set_down(false);
+    fleet.tick(3).await;
+    fleet.look(&mut history).await;
+    assert_eq!(fleet.state(done), PassengerState::Succeeded);
+    assert_eq!(fleet.state(dropped), PassengerState::Cancelled);
+    assert_eq!(fleet.state(waiting), PassengerState::Running);
+    assert_eq!(fleet.state(late), PassengerState::Running);
+    assert_eq!(fleet.fake.creates(), 4);
     assert_eq!(history.violations, BTreeSet::new());
 }
 
 #[tokio::test]
-async fn a_lost_worker_is_unknown_until_somebody_retries() {
-    let pool = pool();
+async fn a_lost_bus_is_unknown_until_somebody_retries() {
+    let fleet = fleet();
     let mut history = History::default();
-    let job = pool.submit("a");
-    let first = pool.name(job);
-    pool.tick(2).await;
-    pool.look(&mut history).await;
-    pool.fake.set_task(&first, TaskState::Orphaned, None);
-    pool.tick(2).await;
-    pool.clock.advance(600_000);
-    pool.tick(3).await;
-    pool.look(&mut history).await;
-    assert_eq!(pool.state(job), JobState::OutcomeUnknown);
-    assert_eq!(pool.fake.creates(), 1);
+    let passenger = fleet.submit("a");
+    let first = fleet.name(passenger);
+    fleet.tick(2).await;
+    fleet.look(&mut history).await;
+    fleet.fake.set_task(&first, TaskState::Orphaned, None);
+    fleet.tick(2).await;
+    fleet.clock.advance(600_000);
+    fleet.tick(3).await;
+    fleet.look(&mut history).await;
+    assert_eq!(fleet.state(passenger), PassengerState::OutcomeUnknown);
+    assert_eq!(fleet.fake.creates(), 1);
 
-    let refused = pool.coordinator.retry(&operator(), job, false).unwrap_err();
+    let refused = fleet
+        .coordinator
+        .retry(&operator(), passenger, false)
+        .unwrap_err();
     assert_eq!(refused.code, ErrorCode::RetryNeedsAcknowledge);
-    pool.coordinator.retry(&operator(), job, true).unwrap();
-    history.retried(job);
-    pool.tick(3).await;
-    pool.look(&mut history).await;
-    assert_eq!(pool.state(job), JobState::Running);
-    assert_eq!(pool.fake.creates(), 2);
-    // The replaced attempt's service is cleared away.
-    assert!(pool.fake.inspect(&first).await.unwrap().is_none());
+    fleet
+        .coordinator
+        .retry(&operator(), passenger, true)
+        .unwrap();
+    history.retried(passenger);
+    fleet.tick(3).await;
+    fleet.look(&mut history).await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
+    assert_eq!(fleet.fake.creates(), 2);
+    // The replaced trip's service is cleared away.
+    assert!(fleet.fake.inspect(&first).await.unwrap().is_none());
     assert_eq!(history.violations, BTreeSet::new());
 }
 
 #[tokio::test]
 async fn stale_status_delays_a_result_and_never_invents_one() {
-    let pool = pool();
+    let fleet = fleet();
     let mut history = History::default();
-    let job = pool.submit("a");
-    let name = pool.name(job);
-    pool.tick(2).await;
-    pool.chaos.set_stale(true);
-    pool.fake.finish(&name, 1);
-    pool.tick(3).await;
-    pool.look(&mut history).await;
-    assert_eq!(pool.state(job), JobState::Running);
-    pool.chaos.set_stale(false);
-    pool.tick(2).await;
-    pool.look(&mut history).await;
-    assert_eq!(pool.state(job), JobState::Failed);
+    let passenger = fleet.submit("a");
+    let name = fleet.name(passenger);
+    fleet.tick(2).await;
+    fleet.chaos.set_stale(true);
+    fleet.fake.finish(&name, 1);
+    fleet.tick(3).await;
+    fleet.look(&mut history).await;
+    assert_eq!(fleet.state(passenger), PassengerState::Running);
+    fleet.chaos.set_stale(false);
+    fleet.tick(2).await;
+    fleet.look(&mut history).await;
+    assert_eq!(fleet.state(passenger), PassengerState::Failed);
     assert_eq!(
-        pool.status(job).attempt.outcome.unwrap().command_exit_code,
+        fleet
+            .status(passenger)
+            .trip
+            .outcome
+            .unwrap()
+            .command_exit_code,
         Some(1)
     );
     assert_eq!(history.violations, BTreeSet::new());
 }
 
 #[tokio::test]
-async fn a_cancelled_pending_job_never_runs() {
-    let pool = pool();
-    let held = [pool.submit("a"), pool.submit("b")];
-    let waiting = pool.submit("c");
-    let name = pool.name(waiting);
-    pool.tick(2).await;
-    assert_eq!(pool.state(waiting), JobState::Queued);
-    pool.coordinator.cancel(&operator(), waiting).unwrap();
-    pool.tick(2).await;
-    assert_eq!(pool.state(waiting), JobState::Cancelled);
-    for job in held {
-        pool.fake.finish(&pool.name(job), 0);
+async fn a_cancelled_pending_passenger_never_runs() {
+    let fleet = fleet();
+    let held = [fleet.submit("a"), fleet.submit("b")];
+    let waiting = fleet.submit("c");
+    let name = fleet.name(waiting);
+    fleet.tick(2).await;
+    assert_eq!(fleet.state(waiting), PassengerState::Queued);
+    fleet.coordinator.cancel(&operator(), waiting).unwrap();
+    fleet.tick(2).await;
+    assert_eq!(fleet.state(waiting), PassengerState::Cancelled);
+    for passenger in held {
+        fleet.fake.finish(&fleet.name(passenger), 0);
     }
-    pool.tick(3).await;
-    assert!(pool.fake.inspect(&name).await.unwrap().is_none());
-    assert_eq!(pool.chaos.creates_of(&name), 0);
-    assert_eq!(pool.state(waiting), JobState::Cancelled);
+    fleet.tick(3).await;
+    assert!(fleet.fake.inspect(&name).await.unwrap().is_none());
+    assert_eq!(fleet.chaos.creates_of(&name), 0);
+    assert_eq!(fleet.state(waiting), PassengerState::Cancelled);
 }
 
-/// More unknown jobs than the pool has dispatch slots (32 by default). Their services are gone, so
+/// More unknown passengers than the fleet has dispatch slots (32 by default). Their services are gone, so
 /// they hold nothing, across a restart too, and nothing runs them again.
 #[tokio::test]
-async fn unknown_jobs_whose_service_is_gone_hold_no_dispatch_slot() {
-    let pool = pool();
-    let unknown: Vec<_> = (0..33).map(|i| pool.submit(&format!("gone-{i}"))).collect();
-    for job in &unknown {
-        pool.tick(2).await;
-        pool.fake.remove(&pool.name(*job)).await.unwrap();
+async fn unknown_passengers_whose_service_is_gone_hold_no_dispatch_slot() {
+    let fleet = fleet();
+    let unknown: Vec<_> = (0..33)
+        .map(|i| fleet.submit(&format!("gone-{i}")))
+        .collect();
+    for passenger in &unknown {
+        fleet.tick(2).await;
+        fleet.fake.remove(&fleet.name(*passenger)).await.unwrap();
     }
-    pool.tick(3).await;
-    let pool = pool.restart();
-    let next = pool.submit("next");
-    pool.tick(3).await;
-    assert_eq!(pool.state(next), JobState::Running);
-    for job in &unknown {
-        assert_eq!(pool.state(*job), JobState::OutcomeUnknown);
+    fleet.tick(3).await;
+    let fleet = fleet.restart();
+    let next = fleet.submit("next");
+    fleet.tick(3).await;
+    assert_eq!(fleet.state(next), PassengerState::Running);
+    for passenger in &unknown {
+        assert_eq!(fleet.state(*passenger), PassengerState::OutcomeUnknown);
     }
-    assert_eq!(pool.fake.creates(), 34);
+    assert_eq!(fleet.fake.creates(), 34);
     // Still unknown, so running it again still has to be acknowledged.
-    let refused = pool.coordinator.retry(&operator(), unknown[0], false);
+    let refused = fleet.coordinator.retry(&operator(), unknown[0], false);
     assert_eq!(refused.unwrap_err().code, ErrorCode::RetryNeedsAcknowledge);
 }
 
 #[tokio::test]
-async fn unknown_jobs_with_nothing_left_do_not_fill_the_accepted_jobs_limit() {
-    let pool = pool_with(&[("a", size(2, 8))], |c| c.pool.max_accepted_jobs = 1);
-    let job = pool.submit("a");
-    pool.tick(2).await;
-    pool.fake.remove(&pool.name(job)).await.unwrap();
-    pool.tick(3).await;
-    assert_eq!(pool.state(job), JobState::OutcomeUnknown);
-    pool.submit("b");
+async fn unknown_passengers_with_nothing_left_do_not_fill_the_accepted_passengers_limit() {
+    let fleet = fleet_with(&[("a", size(2, 8))], |c| {
+        c.fleet.max_accepted_passengers = 1
+    });
+    let passenger = fleet.submit("a");
+    fleet.tick(2).await;
+    fleet.fake.remove(&fleet.name(passenger)).await.unwrap();
+    fleet.tick(3).await;
+    assert_eq!(fleet.state(passenger), PassengerState::OutcomeUnknown);
+    fleet.submit("b");
 }
 
 /// The other half: while the manager still holds the service, the container may be running, so the
 /// slot stays taken.
 #[tokio::test]
-async fn an_unknown_job_that_may_still_run_keeps_its_slot() {
-    let pool = pool_with(&[("a", size(2, 8))], |c| {
-        c.pool.max_outstanding_services = 1
+async fn an_unknown_passenger_that_may_still_run_keeps_its_slot() {
+    let fleet = fleet_with(&[("a", size(2, 8))], |c| {
+        c.fleet.max_outstanding_services = 1
     });
-    let lost = pool.submit("a");
-    pool.tick(2).await;
-    pool.fake
-        .set_task(&pool.name(lost), TaskState::Orphaned, None);
-    let next = pool.submit("b");
-    pool.tick(4).await;
-    assert_eq!(pool.state(lost), JobState::OutcomeUnknown);
-    assert_eq!(pool.state(next), JobState::Queued);
+    let lost = fleet.submit("a");
+    fleet.tick(2).await;
+    fleet
+        .fake
+        .set_task(&fleet.name(lost), TaskState::Orphaned, None);
+    let next = fleet.submit("b");
+    fleet.tick(4).await;
+    assert_eq!(fleet.state(lost), PassengerState::OutcomeUnknown);
+    assert_eq!(fleet.state(next), PassengerState::Queued);
 }

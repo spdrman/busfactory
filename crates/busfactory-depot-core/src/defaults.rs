@@ -3,19 +3,19 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::bus::Arch;
 use crate::config::DepotConfig;
 use crate::error::{DepotError, ErrorCode};
 use crate::resources::parse_bytes;
-use crate::worker::Arch;
 
-pub const SHIPPED: &str = include_str!("../defaults/pool.toml");
+pub const SHIPPED: &str = include_str!("../defaults/fleet.toml");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Coordinator {
     pub host: Option<String>,
     pub in_container: bool,
-    pub manager_runs_jobs: bool,
+    pub manager_runs_passengers: bool,
     pub tls: bool,
     pub tokens_in_file: bool,
 }
@@ -25,7 +25,7 @@ pub struct Coordinator {
 pub struct Registry {
     pub tls: bool,
     pub pin_by_digest: bool,
-    pub trust_ca_on_every_node: bool,
+    pub trust_ca_on_every_bus: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ pub struct Registry {
 pub struct Join {
     pub role: String,
     pub include_arm64: bool,
-    pub label_after_probe_job: bool,
+    pub label_after_probe_passenger: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +52,7 @@ pub struct Guard {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Route {
+pub struct SwitchboardRule {
     #[serde(rename = "match")]
     pub pattern: String,
     pub profile: String,
@@ -75,7 +75,7 @@ pub enum HostClass {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct PoolDefaults {
+pub struct FleetDefaults {
     pub min_docker_major: u32,
     pub benchmark_hosts: Vec<String>,
     pub containers_only_hosts: Vec<String>,
@@ -87,7 +87,7 @@ pub struct PoolDefaults {
     pub registry: Registry,
     pub join: Join,
     pub guard: Guard,
-    pub routes: Vec<Route>,
+    pub switchboard_rules: Vec<SwitchboardRule>,
     pub images: BTreeMap<String, ImageAlias>,
 }
 
@@ -97,7 +97,7 @@ pub struct HostEntry {
     pub class: Option<HostClass>,
 }
 
-impl PoolDefaults {
+impl FleetDefaults {
     pub fn pauses_during_benchmark(&self, host: &str) -> bool {
         self.pause_benchmark_hosts && self.benchmark_hosts.iter().any(|h| h == host)
     }
@@ -116,16 +116,16 @@ impl PoolDefaults {
             let Some(text) = text else { continue };
             let table: toml::Table = text
                 .parse()
-                .map_err(|e| invalid(format!("{layer} pool defaults: {e}")))?;
+                .map_err(|e| invalid(format!("{layer} fleet defaults: {e}")))?;
             table
                 .clone()
                 .try_into::<Self>()
-                .map_err(|e| invalid(format!("{layer} pool defaults: {e}")))?;
+                .map_err(|e| invalid(format!("{layer} fleet defaults: {e}")))?;
             overlay(&mut merged, table);
         }
         let defaults: Self = merged
             .try_into()
-            .map_err(|e| invalid(format!("pool defaults: {e}")))?;
+            .map_err(|e| invalid(format!("fleet defaults: {e}")))?;
         defaults.check()?;
         Ok(defaults)
     }
@@ -139,8 +139,8 @@ impl PoolDefaults {
                 _ => Ok(None),
             }
         };
-        let user = read(config_home.map(|h| h.join("depot").join("pool-defaults.toml")))?;
-        let project = read(project.map(|p| p.join(".busfactory").join("depot-pool.toml")))?;
+        let user = read(config_home.map(|h| h.join("depot").join("fleet-defaults.toml")))?;
+        let project = read(project.map(|p| p.join(".busfactory").join("depot-fleet.toml")))?;
         Self::layered(SHIPPED, user.as_deref(), project.as_deref())
     }
 
@@ -171,10 +171,13 @@ impl PoolDefaults {
 
     fn check(&self) -> Result<(), DepotError> {
         let starter = DepotConfig::default();
-        for route in &self.routes {
-            starter
-                .profile(&route.profile)
-                .map_err(|e| invalid(format!("routes {:?}: {}", route.pattern, e.message)))?;
+        for switchboard_rule in &self.switchboard_rules {
+            starter.profile(&switchboard_rule.profile).map_err(|e| {
+                invalid(format!(
+                    "switchboard_rules {:?}: {}",
+                    switchboard_rule.pattern, e.message
+                ))
+            })?;
         }
         for (class, reserve) in [
             ("server", &self.guard.server),

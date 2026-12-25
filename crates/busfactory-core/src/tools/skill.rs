@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::readonly::input;
-use crate::agent::PermissionMode;
+use crate::driver::PermissionMode;
 use crate::skill::{index, SkillSet, INDEX_BUDGET_TOKENS};
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 

@@ -191,7 +191,7 @@ fn describe(report: &mut HostReport, info: &Value) {
         Some(arch) => report.arch = Some(arch),
         None => {
             report.problem = Some(format!(
-                "architecture {:.40} is not one busfactory runs jobs for",
+                "architecture {:.40} is not one busfactory runs passengers for",
                 text("Architecture")
             ))
         }

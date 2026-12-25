@@ -1,4 +1,4 @@
-use busfactory_depot_core::config::{DepotConfig, Image, JobSpec};
+use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
 use busfactory_depot_core::request::{branch_key, is_name};
 use serde_json::json;
 
@@ -30,11 +30,11 @@ fn config(profile_extra: serde_json::Value) -> DepotConfig {
     config
 }
 
-fn spec(extra: impl FnOnce(&mut JobSpec)) -> JobSpec {
-    let mut spec = JobSpec {
+fn spec(extra: impl FnOnce(&mut PassengerSpec)) -> PassengerSpec {
+    let mut spec = PassengerSpec {
         argv: vec!["cargo".into(), "test".into()],
         profile: Some("ci".into()),
-        ..JobSpec::default()
+        ..PassengerSpec::default()
     };
     extra(&mut spec);
     spec
@@ -54,7 +54,7 @@ fn a_branch_key_is_a_plain_name_that_keeps_branches_and_repositories_apart_697()
 }
 
 #[test]
-fn a_profile_that_asks_for_the_branch_keys_the_job_by_it_697() {
+fn a_profile_that_asks_for_the_branch_keys_the_passenger_by_it_697() {
     let key = branch_key("repo", "feature/x");
     let request = config(json!({"cache_key": "branch"}))
         .request(spec(|s| s.branch = Some(key.clone())))

@@ -1,4 +1,4 @@
-//! The transcript screen (05 section 3): a full-screen swap with one run's conversation. Messages,
+//! The transcript screen (05 section 3): a full-screen swap with one shift's conversation. Messages,
 //! tool calls collapsed to one line (`▸ bash  cargo test  (1.2 s, 4 KiB)`), a compaction marker,
 //! the account in the header, and the text selection the mouse makes. The widget sees only the
 //! `view:transcript` value; the rows are already wrapped and windowed for this size.
@@ -93,7 +93,7 @@ pub fn title(v: &Value) -> String {
     };
     let mut t = format!(
         "{} · {} · {marker}{}",
-        text(v, "agent"),
+        text(v, "driver"),
         short(text(v, "model")),
         text(v, "account")
     );
@@ -118,7 +118,7 @@ pub fn draw(
     Clear.render(full, buf);
     let border = match text(v, "role") {
         "lead" => th.lead,
-        "worker" => th.swarm,
+        "driver" => th.swarm,
         _ => th.focus,
     };
     let inner = {

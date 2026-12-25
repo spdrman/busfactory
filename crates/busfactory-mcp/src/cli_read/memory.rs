@@ -1,4 +1,4 @@
-//! `memory recall`: the best matches for a query among the memory files, ledgers and handoffs.
+//! `memory recall`: the best matches for a query among the memory files, logbooks and transfers.
 
 use busfactory_core::continuity::recall::MemoryIndex;
 use busfactory_core::persist::index::Index;
@@ -12,7 +12,7 @@ use crate::Server;
 pub(super) fn tools() -> Vec<Tool> {
     vec![tool(
         "memory_recall",
-        "The best matches for a query among the memory, ledger and handoff files, best first. The index is built in memory for the call, so nothing on disk changes.",
+        "The best matches for a query among the memory, logbook and transfer files, best first. The index is built in memory for the call, so nothing on disk changes.",
         json!({ "query": { "type": "string", "maxLength": 1024 }, "k": { "type": "integer", "minimum": 1, "maximum": 50 } }),
         &["query"],
         json!({ "hits": { "type": "array", "items": { "type": "object" } } }),

@@ -22,7 +22,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn lister() -> Result<Vec<u8>, String> {
-    std::fs::read(fixture("agents.json")).map_err(|e| e.to_string())
+    std::fs::read(fixture("drivers.json")).map_err(|e| e.to_string())
 }
 
 fn rig() -> Rig {
@@ -164,7 +164,7 @@ fn a_slow_claude_agents_json_does_not_hold_the_caller() {
     );
     let first = rx.blocking_recv().unwrap();
     assert!(
-        matches!(first, Msg::RunsLoaded { ref text, .. } if text.contains("refactor parser")),
+        matches!(first, Msg::RecordedRunsLoaded { ref text, .. } if text.contains("refactor parser")),
         "{first:?}"
     );
 }
@@ -186,7 +186,7 @@ fn the_session_redactor_reaches_the_screen_text() {
     let text = msgs
         .iter()
         .find_map(|m| {
-            if let Msg::RunsLoaded { text, .. } = m {
+            if let Msg::RecordedRunsLoaded { text, .. } = m {
                 Some(text.clone())
             } else {
                 None

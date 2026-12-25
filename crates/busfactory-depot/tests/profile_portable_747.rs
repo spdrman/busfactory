@@ -5,14 +5,15 @@ use busfactory_depot::cli::{Action, DepotCli};
 use busfactory_depot::commands::run_with;
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot_core::api::ListQuery;
+use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::FakeClock;
-use busfactory_depot_core::config::{DepotConfig, Image, JobSpec};
+use busfactory_depot_core::config::{DepotConfig, Image, PassengerSpec};
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::worker::NodeLoad;
 use busfactory_depot_core::{
-    Arch, Availability, JobId, JobRequest, JobState, Platform, ResourceRequest, WorkerInfo,
+    Arch, Availability, BusInfo, PassengerRequest, PassengerState, Platform, ResourceRequest,
+    TicketId,
 };
 use clap::Parser;
 
@@ -88,16 +89,16 @@ fn config() -> DepotConfig {
     config
 }
 
-fn spec(profile: &str) -> JobSpec {
-    JobSpec {
+fn spec(profile: &str) -> PassengerSpec {
+    PassengerSpec {
         argv: vec!["cargo".into(), "test".into()],
         profile: Some(profile.into()),
         idempotency_key: Some(format!("key-{profile}")),
-        ..JobSpec::default()
+        ..PassengerSpec::default()
     }
 }
 
-fn alternatives(request: &JobRequest) -> Vec<(String, Arch)> {
+fn alternatives(request: &PassengerRequest) -> Vec<(String, Arch)> {
     request
         .alternatives
         .iter()
@@ -106,7 +107,7 @@ fn alternatives(request: &JobRequest) -> Vec<(String, Arch)> {
 }
 
 #[test]
-fn a_profile_that_says_any_makes_a_job_that_carries_both_images_747() {
+fn a_profile_that_says_any_makes_a_passenger_that_carries_both_images_747() {
     let request = config().request(spec("portable")).unwrap();
     assert_eq!(
         alternatives(&request),
@@ -120,11 +121,11 @@ fn a_profile_that_says_any_makes_a_job_that_carries_both_images_747() {
 }
 
 #[test]
-fn a_profile_without_the_setting_makes_the_job_it_always_made_747() {
+fn a_profile_without_the_setting_makes_the_passenger_it_always_made_747() {
     let request = config().request(spec("plain")).unwrap();
     assert!(request.alternatives.is_empty());
     assert_eq!(request.platform.arch, Arch::Amd64);
-    let starter = DepotConfig::default().request(JobSpec {
+    let starter = DepotConfig::default().request(PassengerSpec {
         image: Some("rust".into()),
         ..spec("unit-test")
     });
@@ -132,10 +133,10 @@ fn a_profile_without_the_setting_makes_the_job_it_always_made_747() {
 }
 
 #[test]
-fn an_explicit_platform_pins_a_job_whose_profile_says_any_747() {
+fn an_explicit_platform_pins_a_passenger_whose_profile_says_any_747() {
     for arch in [Arch::Amd64, Arch::Arm64] {
         let request = config()
-            .request(JobSpec {
+            .request(PassengerSpec {
                 platform: Some(Platform { arch }),
                 ..spec("portable")
             })
@@ -146,9 +147,9 @@ fn an_explicit_platform_pins_a_job_whose_profile_says_any_747() {
 }
 
 #[test]
-fn gpus_pin_a_job_whose_profile_says_any_747() {
+fn gpus_pin_a_passenger_whose_profile_says_any_747() {
     let by_flag = config()
-        .request(JobSpec {
+        .request(PassengerSpec {
             gpus: 1,
             ..spec("portable")
         })
@@ -160,12 +161,12 @@ fn gpus_pin_a_job_whose_profile_says_any_747() {
 }
 
 #[test]
-fn an_image_without_a_pair_pins_a_job_whose_profile_says_any_747() {
+fn an_image_without_a_pair_pins_a_passenger_whose_profile_says_any_747() {
     let by_profile = config().request(spec("portable-lonely")).unwrap();
     assert!(by_profile.alternatives.is_empty());
     assert_eq!(by_profile.image, "lonely");
     let by_flag = config()
-        .request(JobSpec {
+        .request(PassengerSpec {
             image: Some("lonely".into()),
             ..spec("portable")
         })
@@ -177,7 +178,7 @@ fn an_image_without_a_pair_pins_a_job_whose_profile_says_any_747() {
 #[test]
 fn an_explicit_image_that_has_a_pair_stays_portable_747() {
     let request = config()
-        .request(JobSpec {
+        .request(PassengerSpec {
             image: Some("rust".into()),
             ..spec("portable")
         })
@@ -186,7 +187,7 @@ fn an_explicit_image_that_has_a_pair_stays_portable_747() {
 }
 
 #[test]
-fn a_profile_that_says_amd64_pins_the_job_and_a_flag_beats_it_747() {
+fn a_profile_that_says_amd64_pins_the_passenger_and_a_flag_beats_it_747() {
     let pinned = config().request(spec("pin-amd")).unwrap();
     assert!(pinned.alternatives.is_empty());
     assert_eq!(pinned.platform.arch, Arch::Amd64);
@@ -195,7 +196,7 @@ fn a_profile_that_says_amd64_pins_the_job_and_a_flag_beats_it_747() {
     let refused = config.admit(&config.request(spec("pin-amd")).unwrap());
     assert!(refused.is_err_and(|e| e.to_string().contains("--platform")));
     let flagged = config
-        .request(JobSpec {
+        .request(PassengerSpec {
             platform: Some(Platform { arch: Arch::Arm64 }),
             ..spec("pin-amd")
         })
@@ -220,14 +221,14 @@ fn a_profile_platform_is_one_of_amd64_arm64_any_and_anything_else_is_refused_at_
     );
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     coordinator: Arc<Coordinator>,
     config: DepotConfig,
 }
 
-fn worker(id: &str, arch: Arch, total: ResourceRequest) -> WorkerInfo {
-    WorkerInfo {
+fn bus(id: &str, arch: Arch, total: ResourceRequest) -> BusInfo {
+    BusInfo {
         id: id.into(),
         hostname: id.into(),
         platform: Platform { arch },
@@ -253,38 +254,41 @@ fn worker(id: &str, arch: Arch, total: ResourceRequest) -> WorkerInfo {
     }
 }
 
-fn pool(amd: Option<ResourceRequest>, arm: Option<ResourceRequest>) -> Pool {
+fn fleet(amd: Option<ResourceRequest>, arm: Option<ResourceRequest>) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     if let Some(total) = amd {
-        backend.add_worker_info(worker("amd", Arch::Amd64, total));
+        backend.add_bus_info(bus("amd", Arch::Amd64, total));
     }
     if let Some(total) = arm {
-        backend.add_worker_info(worker("arm", Arch::Arm64, total));
+        backend.add_bus_info(bus("arm", Arch::Arm64, total));
     }
     let mut config = config();
     config.server.state_dir = dir.path().join("state");
     let coordinator = Coordinator::open(config.clone(), None, backend, clock.clone()).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         coordinator,
         config,
     }
 }
 
-impl Pool {
-    fn submit(&self, profile: &str, key: &str, cpus: &str) -> JobId {
+impl Fleet {
+    fn submit(&self, profile: &str, key: &str, cpus: &str) -> TicketId {
         let request = self
             .config
-            .request(JobSpec {
+            .request(PassengerSpec {
                 cpu: Some(cpus.into()),
                 memory: Some(format!("{cpus}GiB")),
                 idempotency_key: Some(key.into()),
                 ..spec(profile)
             })
             .unwrap();
-        self.coordinator.submit(&alice(), &request).unwrap().job_id
+        self.coordinator
+            .submit(&alice(), &request)
+            .unwrap()
+            .ticket_id
     }
 
     async fn tick(&self) {
@@ -293,16 +297,16 @@ impl Pool {
         }
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
-    fn worker_of(&self, job: JobId) -> Option<String> {
+    fn bus_of(&self, passenger: TicketId) -> Option<String> {
         self.coordinator
-            .status(&alice(), job)
+            .status(&alice(), passenger)
             .unwrap()
-            .attempt
-            .worker_id
+            .trip
+            .bus_id
     }
 }
 
@@ -310,8 +314,8 @@ fn big() -> Option<ResourceRequest> {
     Some(size(32, 64))
 }
 
-fn busy() -> NodeLoad {
-    NodeLoad {
+fn busy() -> BusLoad {
+    BusLoad {
         cpu_pct: 96,
         io_pct: 0,
         memory_pct: 1,
@@ -321,70 +325,70 @@ fn busy() -> NodeLoad {
 }
 
 #[tokio::test]
-async fn a_portable_job_goes_to_the_other_arch_when_its_own_is_full_747() {
-    let pool = pool(Some(size(2, 2)), big());
-    let filler = pool.submit("pin-amd", "filler", "2");
-    pool.tick().await;
-    assert_eq!(pool.worker_of(filler).as_deref(), Some("amd"));
-    let portable = pool.submit("portable", "portable", "1");
-    pool.tick().await;
-    assert_eq!(pool.state(portable), JobState::Running);
-    assert_eq!(pool.worker_of(portable).as_deref(), Some("arm"));
+async fn a_portable_passenger_goes_to_the_other_arch_when_its_own_is_full_747() {
+    let fleet = fleet(Some(size(2, 2)), big());
+    let filler = fleet.submit("pin-amd", "filler", "2");
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(filler).as_deref(), Some("amd"));
+    let portable = fleet.submit("portable", "portable", "1");
+    fleet.tick().await;
+    assert_eq!(fleet.state(portable), PassengerState::Running);
+    assert_eq!(fleet.bus_of(portable).as_deref(), Some("arm"));
 }
 
 #[tokio::test]
-async fn a_pinned_job_waits_for_its_own_arch_when_it_is_full_747() {
-    let pool = pool(Some(size(2, 2)), big());
-    let filler = pool.submit("pin-amd", "filler", "2");
-    pool.tick().await;
-    assert_eq!(pool.worker_of(filler).as_deref(), Some("amd"));
+async fn a_pinned_passenger_waits_for_its_own_arch_when_it_is_full_747() {
+    let fleet = fleet(Some(size(2, 2)), big());
+    let filler = fleet.submit("pin-amd", "filler", "2");
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(filler).as_deref(), Some("amd"));
     for profile in ["pin-amd", "plain"] {
-        let pinned = pool.submit(profile, &format!("pinned-{profile}"), "1");
-        pool.tick().await;
-        assert_eq!(pool.state(pinned), JobState::Queued, "{profile}");
-        assert_eq!(pool.worker_of(pinned), None, "{profile}");
+        let pinned = fleet.submit(profile, &format!("pinned-{profile}"), "1");
+        fleet.tick().await;
+        assert_eq!(fleet.state(pinned), PassengerState::Queued, "{profile}");
+        assert_eq!(fleet.bus_of(pinned), None, "{profile}");
     }
 }
 
 #[tokio::test]
-async fn a_portable_job_goes_to_the_other_arch_when_its_own_is_held_back_747() {
-    let pool = pool(big(), big());
-    pool.coordinator.report_load("amd", busy());
-    let portable = pool.submit("portable", "portable", "1");
-    pool.tick().await;
-    assert_eq!(pool.worker_of(portable).as_deref(), Some("arm"));
+async fn a_portable_passenger_goes_to_the_other_arch_when_its_own_is_held_back_747() {
+    let fleet = fleet(big(), big());
+    fleet.coordinator.report_load("amd", busy());
+    let portable = fleet.submit("portable", "portable", "1");
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(portable).as_deref(), Some("arm"));
 }
 
 #[tokio::test]
-async fn a_pinned_job_waits_when_its_own_arch_is_held_back_747() {
-    let pool = pool(big(), big());
-    pool.coordinator.report_load("amd", busy());
-    let pinned = pool.submit("pin-amd", "pinned", "1");
-    pool.tick().await;
-    assert_eq!(pool.state(pinned), JobState::Queued);
-    assert_eq!(pool.worker_of(pinned), None);
+async fn a_pinned_passenger_waits_when_its_own_arch_is_held_back_747() {
+    let fleet = fleet(big(), big());
+    fleet.coordinator.report_load("amd", busy());
+    let pinned = fleet.submit("pin-amd", "pinned", "1");
+    fleet.tick().await;
+    assert_eq!(fleet.state(pinned), PassengerState::Queued);
+    assert_eq!(fleet.bus_of(pinned), None);
 }
 
 #[tokio::test]
-async fn a_portable_job_runs_on_the_other_arch_when_its_own_is_gone_747() {
-    let pool = pool(None, big());
-    let portable = pool.submit("portable", "portable", "1");
-    pool.tick().await;
-    assert_eq!(pool.worker_of(portable).as_deref(), Some("arm"));
+async fn a_portable_passenger_runs_on_the_other_arch_when_its_own_is_gone_747() {
+    let fleet = fleet(None, big());
+    let portable = fleet.submit("portable", "portable", "1");
+    fleet.tick().await;
+    assert_eq!(fleet.bus_of(portable).as_deref(), Some("arm"));
 }
 
 #[tokio::test]
-async fn a_pinned_job_never_runs_on_the_other_arch_when_its_own_is_gone_747() {
-    let pool = pool(None, big());
+async fn a_pinned_passenger_never_runs_on_the_other_arch_when_its_own_is_gone_747() {
+    let fleet = fleet(None, big());
     for profile in ["pin-amd", "plain"] {
-        let pinned = pool.submit(profile, &format!("pinned-{profile}"), "1");
-        pool.tick().await;
-        assert_ne!(pool.state(pinned), JobState::Running, "{profile}");
-        assert_eq!(pool.worker_of(pinned), None, "{profile}");
+        let pinned = fleet.submit(profile, &format!("pinned-{profile}"), "1");
+        fleet.tick().await;
+        assert_ne!(fleet.state(pinned), PassengerState::Running, "{profile}");
+        assert_eq!(fleet.bus_of(pinned), None, "{profile}");
     }
 }
 
-async fn submitted_with(client_images: &[(&str, Arch)], flags: &[&str]) -> JobRequest {
+async fn submitted_with(client_images: &[(&str, Arch)], flags: &[&str]) -> PassengerRequest {
     let source = tempfile::tempdir().unwrap();
     std::fs::write(source.path().join("main.rs"), "fn main() {}").unwrap();
     assert!(std::process::Command::new("git")
@@ -413,12 +417,12 @@ async fn submitted_with(client_images: &[(&str, Arch)], flags: &[&str]) -> JobRe
         0
     );
     let mut page = fake.list(&ListQuery::default()).await.unwrap();
-    assert_eq!(page.jobs.len(), 1);
-    page.jobs.remove(0).request
+    assert_eq!(page.passengers.len(), 1);
+    page.passengers.remove(0).request
 }
 
 #[tokio::test]
-async fn a_client_without_an_image_list_uses_the_pools_pair_747() {
+async fn a_client_without_an_image_list_uses_the_fleets_pair_747() {
     let pair = [
         ("rust".to_string(), Arch::Amd64),
         ("rust-arm64".to_string(), Arch::Arm64),
@@ -433,7 +437,7 @@ async fn a_client_without_an_image_list_uses_the_pools_pair_747() {
 }
 
 #[tokio::test]
-async fn a_client_that_lists_a_pair_the_pool_dropped_still_gets_its_job_in_747() {
+async fn a_client_that_lists_a_pair_the_fleet_dropped_still_gets_its_passenger_in_747() {
     let request = submitted_with(
         &[("lonely", Arch::Amd64), ("lonely-arm64", Arch::Arm64)],
         &["--profile", "portable-lonely"],
@@ -444,7 +448,7 @@ async fn a_client_that_lists_a_pair_the_pool_dropped_still_gets_its_job_in_747()
 }
 
 #[tokio::test]
-async fn a_client_without_an_image_list_keeps_its_pinned_jobs_as_they_were_747() {
+async fn a_client_without_an_image_list_keeps_its_pinned_passengers_as_they_were_747() {
     for flags in [
         &["--profile", "plain"][..],
         &["--profile", "portable", "--platform", "amd64"],

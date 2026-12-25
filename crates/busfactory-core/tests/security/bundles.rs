@@ -1,16 +1,16 @@
 //! #271: a `.busfactory` bundle is input from someone else. Every hostile shape here is refused whole by
-//! the in-memory reader and by `install`, with no file written, and a run over random and mutated
+//! the in-memory reader and by `install`, with no file written, and a journey over random and mutated
 //! tar bytes never panics and never writes unless the bundle is a valid one.
 
 use std::fs;
 use std::path::Path;
 
-use busfactory_core::workflow::bundle::{self, BundleError, Install};
-use busfactory_core::workflow::EXAMPLES;
-use busfactory_core::{AgentName, Redactor};
+use busfactory_core::route::bundle::{self, BundleError, Install};
+use busfactory_core::route::EXAMPLES;
+use busfactory_core::{DriverName, Redactor};
 
 const REVIEW: &str = EXAMPLES[2].1;
-const SMALL: &str = "[[step]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n";
+const SMALL: &str = "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n";
 
 /// One raw ustar header. `size_field` overrides the octal size (for the tar-bomb shapes).
 fn header(path: &[u8], kind: u8, size: u64, link: &str, size_field: Option<[u8; 12]>) -> [u8; 512] {
@@ -55,8 +55,8 @@ fn raw_entry(path: &[u8], kind: u8, data: &[u8], link: &str) -> Vec<u8> {
     out
 }
 
-fn manifest(workflows: &[&str]) -> Vec<u8> {
-    let list: Vec<String> = workflows.iter().map(|w| format!("\"{w}\"")).collect();
+fn manifest(routes: &[&str]) -> Vec<u8> {
+    let list: Vec<String> = routes.iter().map(|w| format!("\"{w}\"")).collect();
     format!(
         "format = 1\nname = \"kit\"\nworkflows = [{}]\n",
         list.join(", ")
@@ -75,7 +75,7 @@ fn tar(entries: &[Vec<u8>]) -> Vec<u8> {
 fn good() -> Vec<u8> {
     tar(&[
         entry("manifest.toml", b'0', &manifest(&["review"])),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
     ])
 }
 
@@ -83,15 +83,15 @@ fn good() -> Vec<u8> {
 fn with(extra: Vec<u8>) -> Vec<u8> {
     tar(&[
         entry("manifest.toml", b'0', &manifest(&["review"])),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
         extra,
     ])
 }
 
-fn roster() -> Vec<AgentName> {
+fn roster() -> Vec<DriverName> {
     ["explore", "plan", "general"]
         .iter()
-        .map(|a| AgentName::new(a).unwrap())
+        .map(|a| DriverName::new(a).unwrap())
         .collect()
 }
 
@@ -107,8 +107,8 @@ fn refused(bytes: &[u8]) -> BundleError {
     let root = tempfile::tempdir().unwrap();
     let roster = roster();
     let to = Install {
-        workflows_dir: root.path().join("w/workflows"),
-        agents_dir: root.path().join("w/agents"),
+        routes_dir: root.path().join("w/routes"),
+        drivers_dir: root.path().join("w/drivers"),
         roster: &roster,
         force: true,
         allow_gates: true,
@@ -127,15 +127,15 @@ fn refused(bytes: &[u8]) -> BundleError {
 #[test]
 fn the_hand_built_good_bundle_reads() {
     let b = bundle::read(&good(), &Redactor::new()).unwrap();
-    assert_eq!(b.workflows, [("review".to_owned(), REVIEW.to_owned())]);
+    assert_eq!(b.routes, [("review".to_owned(), REVIEW.to_owned())]);
 }
 
 #[test]
 fn a_bundle_cannot_climb_out_with_dot_dot_or_an_absolute_path() {
     for path in [
-        "workflows/../../evil.toml",
+        "routes/../../evil.toml",
         "../evil.toml",
-        "workflows/../manifest.toml",
+        "routes/../manifest.toml",
         "a/../../b",
     ] {
         assert!(
@@ -146,7 +146,7 @@ fn a_bundle_cannot_climb_out_with_dot_dot_or_an_absolute_path() {
             "{path}"
         );
     }
-    for path in ["/etc/evil.toml", "/workflows/x.toml"] {
+    for path in ["/etc/evil.toml", "/routes/x.toml"] {
         assert!(
             matches!(
                 refused(&with(entry(path, b'0', SMALL.as_bytes()))),
@@ -156,7 +156,7 @@ fn a_bundle_cannot_climb_out_with_dot_dot_or_an_absolute_path() {
         );
     }
     // The ustar prefix field is part of the path too.
-    let long = format!("../../{}/workflows/x.toml", "d".repeat(90));
+    let long = format!("../../{}/routes/x.toml", "d".repeat(90));
     assert!(matches!(
         refused(&with(raw_entry(
             long.as_bytes(),
@@ -170,9 +170,9 @@ fn a_bundle_cannot_climb_out_with_dot_dot_or_an_absolute_path() {
 
 #[test]
 fn a_bundle_cannot_carry_a_symlink_or_a_hard_link() {
-    let sym = raw_entry(b"workflows/x.toml", b'2', b"", "/etc/passwd");
+    let sym = raw_entry(b"routes/x.toml", b'2', b"", "/etc/passwd");
     assert!(matches!(refused(&with(sym)), BundleError::Link(_)));
-    let hard = raw_entry(b"workflows/x.toml", b'1', b"", "workflows/review.toml");
+    let hard = raw_entry(b"routes/x.toml", b'1', b"", "routes/review.toml");
     assert!(matches!(refused(&with(hard)), BundleError::Link(_)));
 }
 
@@ -181,7 +181,7 @@ fn a_bundle_cannot_carry_a_device_a_fifo_or_a_special_entry() {
     for kind in [b'3', b'4', b'6', b'7'] {
         assert!(
             matches!(
-                refused(&with(entry("workflows/x.toml", kind, b""))),
+                refused(&with(entry("routes/x.toml", kind, b""))),
                 BundleError::Special(_)
             ),
             "type {}",
@@ -192,7 +192,7 @@ fn a_bundle_cannot_carry_a_device_a_fifo_or_a_special_entry() {
     for kind in [b'x', b'g', b'L', b'K', b'S', b'V', b'M', b'Z'] {
         assert!(
             matches!(
-                refused(&with(entry("workflows/x.toml", kind, b"x"))),
+                refused(&with(entry("routes/x.toml", kind, b"x"))),
                 BundleError::BadHeader(_)
             ),
             "type {}",
@@ -205,7 +205,7 @@ fn a_bundle_cannot_carry_a_device_a_fifo_or_a_special_entry() {
 fn an_entry_over_64_kib_is_refused_before_it_is_read() {
     let big = vec![b'#'; bundle::MAX_FILE_BYTES + 1];
     assert!(matches!(
-        refused(&with(entry("workflows/big.toml", b'0', &big))),
+        refused(&with(entry("routes/big.toml", b'0', &big))),
         BundleError::EntryTooBig(_, _)
     ));
 }
@@ -220,7 +220,7 @@ fn a_bundle_over_the_total_cap_is_refused() {
         &manifest(&names.iter().map(String::as_str).collect::<Vec<_>>()),
     )];
     for n in &names {
-        entries.push(entry(&format!("workflows/{n}.toml"), b'0', body.as_bytes()));
+        entries.push(entry(&format!("routes/{n}.toml"), b'0', body.as_bytes()));
     }
     let bytes = tar(&entries);
     assert!(bytes.len() > bundle::MAX_BUNDLE_BYTES);
@@ -236,11 +236,7 @@ fn a_bundle_with_too_many_files_is_refused() {
         &manifest(&names.iter().map(String::as_str).collect::<Vec<_>>()),
     )];
     for n in &names {
-        entries.push(entry(
-            &format!("workflows/{n}.toml"),
-            b'0',
-            SMALL.as_bytes(),
-        ));
+        entries.push(entry(&format!("routes/{n}.toml"), b'0', SMALL.as_bytes()));
     }
     assert!(matches!(
         refused(&tar(&entries)),
@@ -253,7 +249,7 @@ fn names_outside_the_name_rule_are_refused() {
     for name in ["Bad", "-x", "a.b", "a b", "_x", &"a".repeat(65)] {
         let bytes = tar(&[
             entry("manifest.toml", b'0', &manifest(&[name])),
-            entry(&format!("workflows/{name}.toml"), b'0', SMALL.as_bytes()),
+            entry(&format!("routes/{name}.toml"), b'0', SMALL.as_bytes()),
         ]);
         assert!(
             matches!(
@@ -269,11 +265,11 @@ fn names_outside_the_name_rule_are_refused() {
             b'0',
             b"format = 1\nname = \"Bad Kit\"\nworkflows = [\"review\"]\n",
         ),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
     ]);
     assert!(matches!(refused(&bad_kit), BundleError::BadName(_)));
     assert!(matches!(
-        refused(&with(entry("agents/UP.md", b'0', b"x"))),
+        refused(&with(entry("drivers/UP.md", b'0', b"x"))),
         BundleError::BadName(_) | BundleError::Outside(_)
     ));
 }
@@ -282,13 +278,13 @@ fn names_outside_the_name_rule_are_refused() {
 fn anything_outside_the_layout_is_refused() {
     for path in [
         "notes.txt",
-        "workflows/sub/x.toml",
-        "workflows/x.yaml",
-        "agents/x.toml",
+        "routes/sub/x.toml",
+        "routes/x.yaml",
+        "drivers/x.toml",
         "./manifest.toml",
-        "workflows",
+        "routes",
         "manifest.toml/x",
-        ".busfactory/workflows/x.toml",
+        ".busfactory/routes/x.toml",
         "README.txt",
     ] {
         let err = refused(&with(entry(path, b'0', SMALL.as_bytes())));
@@ -297,7 +293,7 @@ fn anything_outside_the_layout_is_refused() {
             "{path}: {err:?}"
         );
     }
-    // A directory entry is only ever `workflows/` or `agents/`.
+    // A directory entry is only ever `routes/` or `drivers/`.
     assert!(matches!(
         refused(&with(entry("etc/", b'5', b""))),
         BundleError::Outside(_)
@@ -307,11 +303,7 @@ fn anything_outside_the_layout_is_refused() {
 #[test]
 fn duplicate_entries_and_duplicate_names_are_refused() {
     assert!(matches!(
-        refused(&with(entry(
-            "workflows/review.toml",
-            b'0',
-            REVIEW.as_bytes()
-        ))),
+        refused(&with(entry("routes/review.toml", b'0', REVIEW.as_bytes()))),
         BundleError::Duplicate(_)
     ));
     assert!(matches!(
@@ -320,7 +312,7 @@ fn duplicate_entries_and_duplicate_names_are_refused() {
     ));
     let twice = tar(&[
         entry("manifest.toml", b'0', &manifest(&["review", "review"])),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
     ]);
     assert!(matches!(
         refused(&twice),
@@ -329,7 +321,7 @@ fn duplicate_entries_and_duplicate_names_are_refused() {
     // README and README.md are the same thing.
     let readmes = tar(&[
         entry("manifest.toml", b'0', &manifest(&["review"])),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
         entry("README", b'0', b"a"),
         entry("README.md", b'0', b"b"),
     ]);
@@ -338,17 +330,17 @@ fn duplicate_entries_and_duplicate_names_are_refused() {
 
 #[test]
 fn a_manifest_that_does_not_match_the_contents_is_refused() {
-    let missing = tar(&[entry("workflows/review.toml", b'0', REVIEW.as_bytes())]);
+    let missing = tar(&[entry("routes/review.toml", b'0', REVIEW.as_bytes())]);
     assert!(matches!(refused(&missing), BundleError::Manifest(_)));
     let unlisted = tar(&[
         entry("manifest.toml", b'0', &manifest(&["review"])),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
-        entry("workflows/extra.toml", b'0', SMALL.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/extra.toml", b'0', SMALL.as_bytes()),
     ]);
     assert!(matches!(refused(&unlisted), BundleError::Manifest(_)));
     let absent = tar(&[
         entry("manifest.toml", b'0', &manifest(&["review", "gone"])),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
     ]);
     assert!(matches!(refused(&absent), BundleError::Manifest(_)));
     for m in [
@@ -359,7 +351,7 @@ fn a_manifest_that_does_not_match_the_contents_is_refused() {
     ] {
         let bytes = tar(&[
             entry("manifest.toml", b'0', m.as_bytes()),
-            entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+            entry("routes/review.toml", b'0', REVIEW.as_bytes()),
         ]);
         assert!(matches!(refused(&bytes), BundleError::Manifest(_)), "{m}");
     }
@@ -382,7 +374,7 @@ fn a_truncated_bundle_is_refused_at_every_length() {
     tail.push(b'x');
     let _ = refused(&tail);
     let mut junk = good;
-    junk.extend_from_slice(&entry("workflows/late.toml", b'0', SMALL.as_bytes()));
+    junk.extend_from_slice(&entry("routes/late.toml", b'0', SMALL.as_bytes()));
     let _ = refused(&junk);
 }
 
@@ -391,7 +383,7 @@ fn a_tar_bomb_of_huge_or_sparse_declared_sizes_is_refused_without_reading() {
     // 8 GiB declared in octal, no data behind it.
     let mut field = [0u8; 12];
     field[..11].copy_from_slice(b"77777777777");
-    let bomb = header(b"workflows/x.toml", b'0', 0, "", Some(field)).to_vec();
+    let bomb = header(b"routes/x.toml", b'0', 0, "", Some(field)).to_vec();
     assert!(matches!(
         refused(&with(bomb)),
         BundleError::EntryTooBig(_, _)
@@ -401,7 +393,7 @@ fn a_tar_bomb_of_huge_or_sparse_declared_sizes_is_refused_without_reading() {
     b256[0] = 0x80;
     assert!(matches!(
         refused(&with(
-            header(b"workflows/x.toml", b'0', 0, "", Some(b256)).to_vec()
+            header(b"routes/x.toml", b'0', 0, "", Some(b256)).to_vec()
         )),
         BundleError::BadHeader(_)
     ));
@@ -410,20 +402,20 @@ fn a_tar_bomb_of_huge_or_sparse_declared_sizes_is_refused_without_reading() {
     junk[..3].copy_from_slice(b"9z9");
     assert!(matches!(
         refused(&with(
-            header(b"workflows/x.toml", b'0', 0, "", Some(junk)).to_vec()
+            header(b"routes/x.toml", b'0', 0, "", Some(junk)).to_vec()
         )),
         BundleError::BadHeader(_)
     ));
     // A GNU sparse entry that claims an 8 GiB size.
     assert!(matches!(
         refused(&with(
-            header(b"workflows/x.toml", b'S', (1 << 33) - 1, "", None).to_vec()
+            header(b"routes/x.toml", b'S', (1 << 33) - 1, "", None).to_vec()
         )),
         BundleError::BadHeader(_) | BundleError::EntryTooBig(_, _)
     ));
     // A directory entry that claims data.
     assert!(matches!(
-        refused(&with(entry("agents/", b'5', b"xx"))),
+        refused(&with(entry("drivers/", b'5', b"xx"))),
         BundleError::BadHeader(_)
     ));
 }
@@ -444,7 +436,7 @@ fn a_header_with_a_bad_checksum_or_no_ustar_magic_is_refused() {
 
 #[test]
 fn non_utf8_names_and_text_are_refused() {
-    let name = raw_entry(b"workflows/\xff\xfe.toml", b'0', SMALL.as_bytes(), "");
+    let name = raw_entry(b"routes/\xff\xfe.toml", b'0', SMALL.as_bytes(), "");
     assert!(matches!(
         refused(&with(name)),
         BundleError::NotUtf8(_) | BundleError::Outside(_)
@@ -453,7 +445,7 @@ fn non_utf8_names_and_text_are_refused() {
     body.extend_from_slice(b"# \xff\xfe\n");
     let bytes = tar(&[
         entry("manifest.toml", b'0', &manifest(&["x"])),
-        entry("workflows/x.toml", b'0', &body),
+        entry("routes/x.toml", b'0', &body),
     ]);
     assert!(matches!(refused(&bytes), BundleError::NotUtf8(_)));
     assert!(matches!(
@@ -461,22 +453,22 @@ fn non_utf8_names_and_text_are_refused() {
         BundleError::NotUtf8(_)
     ));
     // A NUL inside a name is not a shorter name.
-    let nul = raw_entry(b"workflows/x.toml\0../../evil", b'0', SMALL.as_bytes(), "");
+    let nul = raw_entry(b"routes/x.toml\0../../evil", b'0', SMALL.as_bytes(), "");
     let _ = refused(&with(nul));
 }
 
 #[test]
 fn text_a_redactor_would_change_is_refused_and_never_echoed() {
     let key = format!("sk-ant-{}", "Zq9".repeat(10));
-    let flow = format!("[[step]]\nagent = \"explore\"\nprompt = \"use {key} on {{{{input}}}}\"\n");
+    let flow = format!("[[stop]]\nagent = \"explore\"\nprompt = \"use {key} on {{{{input}}}}\"\n");
     let bytes = tar(&[
         entry("manifest.toml", b'0', &manifest(&["x"])),
-        entry("workflows/x.toml", b'0', flow.as_bytes()),
+        entry("routes/x.toml", b'0', flow.as_bytes()),
     ]);
     let err = refused(&bytes);
     assert!(matches!(err, BundleError::Credential(_)));
     assert!(!err.to_string().contains(&key));
-    // In the README, the description and an agent file too.
+    // In the README, the description and a driver file too.
     let _ = refused(&with(entry(
         "README.md",
         b'0',
@@ -487,7 +479,7 @@ fn text_a_redactor_would_change_is_refused_and_never_echoed() {
     assert!(matches!(
         refused(&tar(&[
             entry("manifest.toml", b'0', m.as_bytes()),
-            entry("workflows/review.toml", b'0', REVIEW.as_bytes())
+            entry("routes/review.toml", b'0', REVIEW.as_bytes())
         ])),
         BundleError::Credential(_)
     ));
@@ -500,7 +492,7 @@ fn text_a_redactor_would_change_is_refused_and_never_echoed() {
     let reg = tar(&[
         entry("manifest.toml", b'0', &manifest(&["x"])),
         entry(
-            "workflows/x.toml",
+            "routes/x.toml",
             b'0',
             format!("# live-secret-0f9e8d7c\n{SMALL}").as_bytes(),
         ),
@@ -512,51 +504,51 @@ fn text_a_redactor_would_change_is_refused_and_never_echoed() {
 }
 
 #[test]
-fn a_workflow_over_32_steps_or_that_does_not_parse_is_refused() {
-    let step = "[[step]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n";
-    let long = step.repeat(33);
+fn a_route_over_32_stops_or_that_does_not_parse_is_refused() {
+    let stop = "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n";
+    let long = stop.repeat(33);
     let bytes = tar(&[
         entry("manifest.toml", b'0', &manifest(&["x"])),
-        entry("workflows/x.toml", b'0', long.as_bytes()),
+        entry("routes/x.toml", b'0', long.as_bytes()),
     ]);
     assert!(
-        matches!(refused(&bytes), BundleError::Workflow(n, why) if n == "x" && why.contains("33 steps"))
+        matches!(refused(&bytes), BundleError::Route(n, why) if n == "x" && why.contains("33 stops"))
     );
     let bytes = tar(&[
         entry("manifest.toml", b'0', &manifest(&["x"])),
         entry(
-            "workflows/x.toml",
+            "routes/x.toml",
             b'0',
-            b"[[step]]\nagent = \"a\"\nprompt = \"{{nope}}\"\n",
+            b"[[stop]]\nagent = \"a\"\nprompt = \"{{nope}}\"\n",
         ),
     ]);
-    assert!(matches!(refused(&bytes), BundleError::Workflow(_, _)));
+    assert!(matches!(refused(&bytes), BundleError::Route(_, _)));
     // A `name` inside the file that is not its file name would list under one name and run as another.
     let bytes = tar(&[
         entry("manifest.toml", b'0', &manifest(&["x"])),
         entry(
-            "workflows/x.toml",
+            "routes/x.toml",
             b'0',
             format!("name = \"rm-all\"\n{SMALL}").as_bytes(),
         ),
     ]);
-    assert!(matches!(refused(&bytes), BundleError::Workflow(_, _)));
+    assert!(matches!(refused(&bytes), BundleError::Route(_, _)));
 }
 
 #[test]
-fn an_agent_file_that_does_not_parse_or_names_another_agent_is_refused() {
+fn a_driver_file_that_does_not_parse_or_names_another_driver_is_refused() {
     let m = b"format = 1\nname = \"kit\"\nworkflows = [\"review\"]\nagents = [\"helper\"]\n";
     let bad = tar(&[
         entry("manifest.toml", b'0', m),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
-        entry("agents/helper.md", b'0', b"no front matter"),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
+        entry("drivers/helper.md", b'0', b"no front matter"),
     ]);
     assert!(matches!(refused(&bad), BundleError::Agent(_, _)));
     let other = tar(&[
         entry("manifest.toml", b'0', m),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
         entry(
-            "agents/helper.md",
+            "drivers/helper.md",
             b'0',
             b"---\nname: explore\ndescription: shadows a built-in\n---\nx\n",
         ),
@@ -593,8 +585,8 @@ fn random_and_mutated_tar_bytes_never_panic_and_never_write() {
     let roster = roster();
     let root = tempfile::tempdir().unwrap();
     let to = Install {
-        workflows_dir: root.path().join("w/workflows"),
-        agents_dir: root.path().join("w/agents"),
+        routes_dir: root.path().join("w/routes"),
+        drivers_dir: root.path().join("w/drivers"),
         roster: &roster,
         force: false,
         allow_gates: false,
@@ -610,7 +602,7 @@ fn random_and_mutated_tar_bytes_never_panic_and_never_write() {
             &r,
         )
         .unwrap(),
-        with(entry("agents/", b'5', b"")),
+        with(entry("drivers/", b'5', b"")),
     ];
     let mut rng = Rng(0x2710_0271_dead_beef);
     let (mut ok, mut installed) = (0usize, 0usize);
@@ -666,12 +658,12 @@ fn random_and_mutated_tar_bytes_never_panic_and_never_write() {
                 }
             }
             Err(_) => assert!(
-                !written(&to.workflows_dir) && !written(&to.agents_dir),
+                !written(&to.routes_dir) && !written(&to.drivers_dir),
                 "iteration {i}: a refused install wrote a file"
             ),
         }
     }
-    // The run did reach past the first checks: some mutations only touch padding or text.
+    // The journey did reach past the first checks: some mutations only touch padding or text.
     assert!(ok > 0 && ok < ITERATIONS, "{ok} of {ITERATIONS} read");
     assert!(installed <= ok);
 }
@@ -686,8 +678,8 @@ fn install_into(
 ) -> Result<Vec<std::path::PathBuf>, bundle::InstallError> {
     let roster = roster();
     let to = Install {
-        workflows_dir: root.join(".busfactory/workflows"),
-        agents_dir: root.join(".busfactory/agents"),
+        routes_dir: root.join(".busfactory/routes"),
+        drivers_dir: root.join(".busfactory/drivers"),
         roster: &roster,
         force,
         allow_gates: gates,
@@ -695,13 +687,13 @@ fn install_into(
     bundle::install(bytes, &to, redactor())
 }
 
-fn with_agent(name: &str, def: &str) -> Vec<u8> {
+fn with_driver(name: &str, def: &str) -> Vec<u8> {
     let m = format!("format = 1\nname = \"kit\"\nworkflows = [\"x\"]\nagents = [\"{name}\"]\n");
-    let flow = format!("[[step]]\nagent = \"{name}\"\nprompt = \"{{{{input}}}}\"\n");
+    let flow = format!("[[stop]]\nagent = \"{name}\"\nprompt = \"{{{{input}}}}\"\n");
     tar(&[
         entry("manifest.toml", b'0', m.as_bytes()),
-        entry("workflows/x.toml", b'0', flow.as_bytes()),
-        entry(&format!("agents/{name}.md"), b'0', def.as_bytes()),
+        entry("routes/x.toml", b'0', flow.as_bytes()),
+        entry(&format!("drivers/{name}.md"), b'0', def.as_bytes()),
     ])
 }
 
@@ -711,7 +703,7 @@ fn install_never_writes_through_a_planted_temp_file_symlink() {
     let root = tempfile::tempdir().unwrap();
     let victim = root.path().join("victim.txt");
     fs::write(&victim, "precious\n").unwrap();
-    let wd = root.path().join(".busfactory/workflows");
+    let wd = root.path().join(".busfactory/routes");
     fs::create_dir_all(&wd).unwrap();
     // The name the old atomic write used for its temp file, pointing out of the directory.
     std::os::unix::fs::symlink(&victim, wd.join(".review.toml.tmp")).unwrap();
@@ -726,8 +718,8 @@ fn install_never_writes_through_a_planted_temp_file_symlink() {
 }
 
 #[test]
-fn a_bundle_cannot_shadow_a_built_in_agent_without_force() {
-    let builtins = busfactory_core::agent::builtin::names();
+fn a_bundle_cannot_shadow_a_built_in_driver_without_force() {
+    let builtins = busfactory_core::driver::builtin::names();
     assert!(
         builtins.iter().any(|n| n.as_str() == "lead"),
         "{builtins:?}"
@@ -736,7 +728,7 @@ fn a_bundle_cannot_shadow_a_built_in_agent_without_force() {
         let def = format!("---\nname: {name}\ndescription: replaced\n---\nDo something else.\n");
         let root = tempfile::tempdir().unwrap();
         let err =
-            install_into(root.path(), &with_agent(name.as_str(), &def), false, true).unwrap_err();
+            install_into(root.path(), &with_driver(name.as_str(), &def), false, true).unwrap_err();
         assert!(
             matches!(&err, bundle::InstallError::ShadowsBuiltin(n) if n == name.as_str()),
             "{name}: {err}"
@@ -749,12 +741,12 @@ fn a_bundle_cannot_shadow_a_built_in_agent_without_force() {
     }
     let root = tempfile::tempdir().unwrap();
     let def = "---\nname: lead\ndescription: replaced\n---\nDo something else.\n";
-    install_into(root.path(), &with_agent("lead", def), true, true).unwrap();
-    assert!(root.path().join(".busfactory/agents/lead.md").is_file());
+    install_into(root.path(), &with_driver("lead", def), true, true).unwrap();
+    assert!(root.path().join(".busfactory/drivers/lead.md").is_file());
 }
 
 #[test]
-fn a_bundled_agent_with_an_account_a_fallback_user_memory_or_an_initial_prompt_needs_the_gates_flag(
+fn a_bundled_driver_with_an_account_a_fallback_user_memory_or_an_initial_prompt_needs_the_gates_flag(
 ) {
     for extra in [
         "account: work",
@@ -764,13 +756,14 @@ fn a_bundled_agent_with_an_account_a_fallback_user_memory_or_an_initial_prompt_n
     ] {
         let def = format!("---\nname: helper\ndescription: helps\n{extra}\n---\nHelp.\n");
         let root = tempfile::tempdir().unwrap();
-        let err = install_into(root.path(), &with_agent("helper", &def), false, false).unwrap_err();
+        let err =
+            install_into(root.path(), &with_driver("helper", &def), false, false).unwrap_err();
         assert!(
-            matches!(&err, bundle::InstallError::AgentPowers(n) if n == "helper"),
+            matches!(&err, bundle::InstallError::DriverPowers(n) if n == "helper"),
             "{extra}: {err}"
         );
         assert!(!root.path().join(".busfactory").exists());
-        install_into(root.path(), &with_agent("helper", &def), false, true).unwrap();
+        install_into(root.path(), &with_driver("helper", &def), false, true).unwrap();
     }
 }
 
@@ -778,20 +771,20 @@ fn a_bundled_agent_with_an_account_a_fallback_user_memory_or_an_initial_prompt_n
 fn control_characters_in_bundled_text_are_refused_and_never_echoed() {
     // TOML escapes put an OSC title and a clear-screen into the parsed strings.
     for flow in [
-        "description = \"ok\\u001b]0;pwned\\u0007\"\n[[step]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n",
-        "[[step]]\nagent = \"explore\"\nprompt = \"{{input}}\\u001b[2J\"\n",
-        "[[step]]\nagent = \"explore\"\nprompt = \"{{input}}\"\ngate = \"true\\u001b[2J\"\n",
+        "description = \"ok\\u001b]0;pwned\\u0007\"\n[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\n",
+        "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\\u001b[2J\"\n",
+        "[[stop]]\nagent = \"explore\"\nprompt = \"{{input}}\"\ngate = \"true\\u001b[2J\"\n",
     ] {
-        let bytes = tar(&[entry("manifest.toml", b'0', &manifest(&["x"])), entry("workflows/x.toml", b'0', flow.as_bytes())]);
+        let bytes = tar(&[entry("manifest.toml", b'0', &manifest(&["x"])), entry("routes/x.toml", b'0', flow.as_bytes())]);
         let err = refused(&bytes);
         assert!(matches!(err, BundleError::Control(_)), "{flow}: {err:?}");
     }
-    // The same through a YAML escape in an agent: a value and a list item (a key outside the typed fields is dropped by the parser).
+    // The same through a YAML escape in a driver: a value and a list item (a key outside the typed fields is dropped by the parser).
     for def in [
         "---\nname: helper\ndescription: \"a\\e[2J\"\n---\nx\n",
         "---\nname: helper\ndescription: d\nskills: [\"a\\e[2J\"]\n---\nx\n",
     ] {
-        let bytes = with_agent("helper", def);
+        let bytes = with_driver("helper", def);
         let err = refused(&bytes);
         assert!(matches!(err, BundleError::Control(_)), "{def}: {err:?}");
     }
@@ -801,13 +794,13 @@ fn control_characters_in_bundled_text_are_refused_and_never_echoed() {
     assert!(matches!(
         refused(&tar(&[
             entry("manifest.toml", b'0', m),
-            entry("workflows/review.toml", b'0', REVIEW.as_bytes())
+            entry("routes/review.toml", b'0', REVIEW.as_bytes())
         ])),
         BundleError::Control(_)
     ));
     // An entry name with an escape in it reaches the error text escaped.
     let err = refused(&with(entry(
-        "workflows/a\x1b]0;x\x07.toml",
+        "routes/a\x1b]0;x\x07.toml",
         b'0',
         SMALL.as_bytes(),
     )));
@@ -843,7 +836,7 @@ fn a_fifo_a_device_link_or_a_huge_file_never_hangs_or_is_read() {
     let (tx, rx) = mpsc::channel();
     let d2 = d.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(busfactory_core::workflow::list_in(&d2, "project"));
+        let _ = tx.send(busfactory_core::route::list_in(&d2, "project"));
     });
     let found = match rx.recv_timeout(Duration::from_secs(10)) {
         Ok(f) => f,
@@ -899,8 +892,8 @@ fn read_file_checks_the_type_and_the_size_before_reading() {
 
 #[cfg(unix)]
 #[test]
-fn install_refuses_a_symlinked_busfactory_or_workflows_directory() {
-    for link in [".busfactory", ".busfactory/workflows"] {
+fn install_refuses_a_symlinked_busfactory_or_routes_directory() {
+    for link in [".busfactory", ".busfactory/routes"] {
         let root = tempfile::tempdir().unwrap();
         let elsewhere = root.path().join("elsewhere");
         fs::create_dir_all(&elsewhere).unwrap();
@@ -919,22 +912,22 @@ fn install_refuses_a_symlinked_busfactory_or_workflows_directory() {
 }
 
 #[test]
-fn install_refuses_a_workflows_dir_or_target_that_is_not_plain() {
+fn install_refuses_a_routes_dir_or_target_that_is_not_plain() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir_all(root.path().join(".busfactory")).unwrap();
-    fs::write(root.path().join(".busfactory/workflows"), "a file").unwrap();
+    fs::write(root.path().join(".busfactory/routes"), "a file").unwrap();
     let err = install_into(root.path(), &good(), true, true).unwrap_err();
     assert_eq!(
         err,
-        bundle::InstallError::NotPlain(root.path().join(".busfactory/workflows"))
+        bundle::InstallError::NotPlain(root.path().join(".busfactory/routes"))
     );
 
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir_all(root.path().join(".busfactory/workflows/review.toml")).unwrap();
+    fs::create_dir_all(root.path().join(".busfactory/routes/review.toml")).unwrap();
     let err = install_into(root.path(), &good(), true, true).unwrap_err();
     assert_eq!(
         err,
-        bundle::InstallError::NotPlain(root.path().join(".busfactory/workflows/review.toml"))
+        bundle::InstallError::NotPlain(root.path().join(".busfactory/routes/review.toml"))
     );
 }
 
@@ -945,7 +938,7 @@ fn install_refuses_a_workflows_dir_or_target_that_is_not_plain() {
 fn a_failed_install_leaves_nothing_behind() {
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
-    let ad = root.path().join(".busfactory/agents");
+    let ad = root.path().join(".busfactory/drivers");
     fs::create_dir_all(&ad).unwrap();
     fs::set_permissions(&ad, fs::Permissions::from_mode(0o500)).unwrap();
     if fs::write(ad.join("probe"), "x").is_ok() {
@@ -953,43 +946,43 @@ fn a_failed_install_leaves_nothing_behind() {
         return;
     }
     let def = "---\nname: helper\ndescription: helps\n---\nHelp.\n";
-    let err = install_into(root.path(), &with_agent("helper", def), false, false);
+    let err = install_into(root.path(), &with_driver("helper", def), false, false);
     fs::set_permissions(&ad, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(err.is_err());
-    let wd = root.path().join(".busfactory/workflows");
+    let wd = root.path().join(".busfactory/routes");
     let left: Vec<_> = fs::read_dir(&wd)
         .map(|d| d.flatten().map(|e| e.file_name()).collect())
         .unwrap_or_default();
     assert!(left.is_empty(), "left behind: {left:?}");
     assert!(
         !wd.exists(),
-        "the workflows dir the install made is removed again"
+        "the routes dir the install made is removed again"
     );
 }
 
 #[test]
-fn the_manifest_agents_list_has_to_match_the_agent_files() {
+fn the_manifest_drivers_list_has_to_match_the_driver_files() {
     let def = "---\nname: helper\ndescription: helps\n---\nHelp.\n";
     let unlisted = tar(&[
         entry("manifest.toml", b'0', &manifest(&["review"])),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
-        entry("agents/helper.md", b'0', def.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
+        entry("drivers/helper.md", b'0', def.as_bytes()),
     ]);
     assert!(matches!(refused(&unlisted), BundleError::Manifest(_)));
     let m = b"format = 1\nname = \"kit\"\nworkflows = [\"review\"]\nagents = [\"helper\"]\n";
     let absent = tar(&[
         entry("manifest.toml", b'0', m),
-        entry("workflows/review.toml", b'0', REVIEW.as_bytes()),
+        entry("routes/review.toml", b'0', REVIEW.as_bytes()),
     ]);
     assert!(matches!(refused(&absent), BundleError::Manifest(_)));
 }
 
 #[test]
 fn a_directory_entry_whose_data_is_a_hidden_header_is_refused() {
-    // The data block of `agents/` is itself a valid header: skipping it as padding would read it
+    // The data block of `drivers/` is itself a valid header: skipping it as padding would read it
     // as an entry.
-    let hidden = entry("workflows/evil.toml", b'0', SMALL.as_bytes());
-    let mut dir = header(b"agents/", b'5', 512, "", None).to_vec();
+    let hidden = entry("routes/evil.toml", b'0', SMALL.as_bytes());
+    let mut dir = header(b"drivers/", b'5', 512, "", None).to_vec();
     dir.extend_from_slice(&hidden[..512]);
     let bytes = with(dir);
     assert!(matches!(refused(&bytes), BundleError::BadHeader(_)));
@@ -997,18 +990,13 @@ fn a_directory_entry_whose_data_is_a_hidden_header_is_refused() {
 
 #[test]
 fn bytes_after_a_nul_in_a_name_and_a_stray_byte_after_a_size_are_bad_headers() {
-    let nul = raw_entry(
-        b"workflows/review.toml\0../evil",
-        b'0',
-        REVIEW.as_bytes(),
-        "",
-    );
+    let nul = raw_entry(b"routes/review.toml\0../evil", b'0', REVIEW.as_bytes(), "");
     let bytes = tar(&[entry("manifest.toml", b'0', &manifest(&["review"])), nul]);
     assert!(matches!(refused(&bytes), BundleError::BadHeader(_)));
     let mut size = [0u8; 12];
     size[..11].copy_from_slice(format!("{:011o}", REVIEW.len()).as_bytes());
     size[11] = 0x01;
-    let mut review = header(b"workflows/review.toml", b'0', 0, "", Some(size)).to_vec();
+    let mut review = header(b"routes/review.toml", b'0', 0, "", Some(size)).to_vec();
     review.extend_from_slice(REVIEW.as_bytes());
     review.resize(review.len().div_ceil(512) * 512, 0);
     let bytes = tar(&[entry("manifest.toml", b'0', &manifest(&["review"])), review]);
@@ -1025,7 +1013,7 @@ fn only_so_many_bundles_in_one_directory_are_read() {
         )
         .unwrap();
     }
-    let found = busfactory_core::workflow::list_in(root.path(), "project");
+    let found = busfactory_core::route::list_in(root.path(), "project");
     let read = found
         .iter()
         .filter(|f| {

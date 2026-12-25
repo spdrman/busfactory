@@ -1,8 +1,8 @@
                                       BUSFACTORY   ·   SONNET 5.5 LEADS
 ──┌ depot ─────────────────────────────────────────────────────────────────────────────────────────────────┐──
-  │ connecting: nothing is known about the pool yet                                                        │
- ┌│   shell jobs  3 registered, 1 ended (c clears the ended)                                               │
- ││ job      state             for   origin         profile        command                                 │
+  │ connecting: nothing is known about the fleet yet                                                        │
+ ┌│   shell passengers  3 registered, 1 ended (c clears the ended)                                               │
+ ││ passenger      state             for   origin         profile        command                                 │
  ││ 00000001 queued            1m    claude-code    unit-test      cargo test -p busfactory-tui            │
  ││ 00000002 running           30s   ci-shell       release-build  cargo build --release                   │
  ││ 00000003 failed            30s   claude-code    lint           cargo clippy (exit status 101)          │
@@ -26,7 +26,7 @@
 │ │                                                                                                        │ │
 │ │                                                                                                        │ │
 │ │                                                                                                        │ │
-│ │ bars are declared reservations, not measured use                                                       │ │
+│ │ bars are declared seat reservations, not measured use                                                       │ │
 └─│ Enter open  Tab pane  s sort  f show  / filter  r refresh  ? keys  Esc close                           │─┘
  ~└────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-  swarm [idle]   subagents [0/0]   opus [on call]   jev [ 0 forks]
+  swarm [idle]   subdrivers [0/0]   opus [on call]   jev [ 0 junctions]

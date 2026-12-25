@@ -10,34 +10,34 @@ use busfactory_depot_core::backend::{service_name, Backend, ServiceSpec};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{AttemptId, JobId, JobRequest, ResourceRequest};
-use docker_api::{node, service, task, Api, Shared};
+use busfactory_depot_core::{PassengerRequest, ResourceRequest, TicketId, TripId};
+use docker_api::{bus, service, task, Api, Shared};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
 const GIB: u64 = 1 << 30;
-const ENGINE: &str = "[pool]\nnode_engines = { w1 = \"tcp://127.0.0.1:1\" }\n";
+const ENGINE: &str = "[fleet]\nbus_engines = { w1 = \"tcp://127.0.0.1:1\" }\n";
 
-struct Pool {
+struct Fleet {
     dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(worker_url: Option<&str>, nodes: &str) -> Pool {
+fn fleet(bus_url: Option<&str>, buses: &str) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 16_000_000_000,
             memory_bytes: 32 * GIB,
         },
     );
-    let mut config = DepotConfig::parse(nodes).unwrap();
+    let mut config = DepotConfig::parse(buses).unwrap();
     config.server.state_dir = dir.path().join("state");
-    config.server.worker_url = worker_url.map(str::to_string);
+    config.server.bus_url = bus_url.map(str::to_string);
     config.images.insert(
         "rust".into(),
         Image {
@@ -47,7 +47,7 @@ fn pool(worker_url: Option<&str>, nodes: &str) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
-    Pool {
+    Fleet {
         dir,
         backend,
         coordinator,
@@ -61,7 +61,7 @@ fn person(name: &str) -> Principal {
     }
 }
 
-fn request(id: &str, extra: Value) -> JobRequest {
+fn request(id: &str, extra: Value) -> PassengerRequest {
     let mut body = json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -75,29 +75,29 @@ fn request(id: &str, extra: Value) -> JobRequest {
     serde_json::from_value(body).unwrap()
 }
 
-impl Pool {
-    async fn start(&self, who: &str, id: &str, extra: Value) -> (JobId, ServiceSpec) {
-        let job = self
+impl Fleet {
+    async fn start(&self, who: &str, id: &str, extra: Value) -> (TicketId, ServiceSpec) {
+        let passenger = self
             .coordinator
             .submit(&person(who), &request(id, extra))
             .unwrap()
-            .job_id;
+            .ticket_id;
         for _ in 0..4 {
             self.coordinator.reconcile().await.unwrap();
         }
         let spec = self
             .backend
-            .spec(&service_name("local", job, 1))
-            .expect("the job was handed over");
-        (job, spec)
+            .spec(&service_name("local", passenger, 1))
+            .expect("the passenger was handed over");
+        (passenger, spec)
     }
 
     async fn run(&self, who: &str, id: &str, extra: Value) -> ServiceSpec {
         self.start(who, id, extra).await.1
     }
 
-    async fn cancel(&self, who: &str, job: JobId) {
-        self.coordinator.cancel(&person(who), job).unwrap();
+    async fn cancel(&self, who: &str, passenger: TicketId) {
+        self.coordinator.cancel(&person(who), passenger).unwrap();
         for _ in 0..4 {
             self.coordinator.reconcile().await.unwrap();
         }
@@ -107,7 +107,7 @@ impl Pool {
         let db = Connection::open(self.dir.path().join("state").join("journal.sqlite")).unwrap();
         let mut statement = db
             .prepare(
-                "SELECT principal, key, node, volume FROM cache_key_nodes ORDER BY principal, key",
+                "SELECT principal, key, bus, volume FROM cache_key_buses ORDER BY principal, key",
             )
             .unwrap();
         statement
@@ -125,9 +125,9 @@ fn keep(spec: &ServiceSpec) -> Vec<&busfactory_depot_core::cache::CacheMount> {
 const URL: &str = "https://coordinator.local:8787";
 
 #[tokio::test]
-async fn a_keyed_runner_job_mounts_a_kept_volume_at_work_697() {
-    let pool = pool(Some(URL), ENGINE);
-    let spec = pool
+async fn a_keyed_runner_passenger_mounts_a_kept_volume_at_work_697() {
+    let fleet = fleet(Some(URL), ENGINE);
+    let spec = fleet
         .run("alice", "k", json!({"cache_key": "feature-x"}))
         .await;
     let work = keep(&spec);
@@ -144,31 +144,32 @@ async fn a_keyed_runner_job_mounts_a_kept_volume_at_work_697() {
 }
 
 #[tokio::test]
-async fn an_unkeyed_job_still_gets_its_own_work_volume_697() {
-    let pool = pool(Some(URL), ENGINE);
-    let spec = pool.run("alice", "k", json!({})).await;
+async fn an_unkeyed_passenger_still_gets_its_own_work_volume_697() {
+    let fleet = fleet(Some(URL), ENGINE);
+    let spec = fleet.run("alice", "k", json!({})).await;
     let work = keep(&spec);
     assert_eq!(work.len(), 1);
-    assert_eq!(work[0].volume, format!("depot-work-{}", spec.attempt_id));
+    assert_eq!(work[0].volume, format!("depot-work-{}", spec.trip_id));
     assert!(!spec.env.contains_key("DEPOT_KEEP_WORK"));
 }
 
 #[tokio::test]
-async fn two_jobs_on_a_key_get_the_same_volume_and_other_keys_and_principals_get_their_own_697() {
-    let pool = pool(Some(URL), ENGINE);
-    let (job, first) = pool
+async fn two_passengers_on_a_key_get_the_same_volume_and_other_keys_and_principals_get_their_own_697(
+) {
+    let fleet = fleet(Some(URL), ENGINE);
+    let (passenger, first) = fleet
         .start("alice", "a", json!({"cache_key": "feature-x"}))
         .await;
-    pool.cancel("alice", job).await;
-    let second = pool
+    fleet.cancel("alice", passenger).await;
+    let second = fleet
         .run("alice", "b", json!({"cache_key": "feature-x"}))
         .await;
-    assert_ne!(first.attempt_id, second.attempt_id);
+    assert_ne!(first.trip_id, second.trip_id);
     assert_eq!(keep(&first)[0].volume, keep(&second)[0].volume);
-    let other_key = pool
+    let other_key = fleet
         .run("alice", "c", json!({"cache_key": "feature-y"}))
         .await;
-    let other_owner = pool
+    let other_owner = fleet
         .run("bob", "d", json!({"cache_key": "feature-x"}))
         .await;
     assert_ne!(keep(&other_key)[0].volume, keep(&first)[0].volume);
@@ -176,34 +177,34 @@ async fn two_jobs_on_a_key_get_the_same_volume_and_other_keys_and_principals_get
 }
 
 #[tokio::test]
-async fn a_keyed_job_on_a_node_that_cannot_be_cleaned_runs_without_a_kept_volume_697() {
-    let pool = pool(Some(URL), "");
-    let spec = pool
+async fn a_keyed_passenger_on_a_bus_that_cannot_be_cleaned_runs_without_a_kept_volume_697() {
+    let fleet = fleet(Some(URL), "");
+    let spec = fleet
         .run("alice", "k", json!({"cache_key": "feature-x"}))
         .await;
     assert!(keep(&spec).is_empty(), "{:?}", spec.caches);
     assert!(!spec.env.contains_key("DEPOT_KEEP_WORK"));
-    assert!(pool.rows().is_empty());
+    assert!(fleet.rows().is_empty());
 }
 
 #[tokio::test]
-async fn a_pool_without_runners_keeps_nothing_697() {
-    let pool = pool(None, ENGINE);
-    let spec = pool
+async fn a_fleet_without_runners_keeps_nothing_697() {
+    let fleet = fleet(None, ENGINE);
+    let spec = fleet
         .run("alice", "k", json!({"cache_key": "feature-x"}))
         .await;
     assert!(keep(&spec).is_empty());
 }
 
 #[tokio::test]
-async fn the_node_that_holds_the_volume_is_recorded_in_the_journal_697() {
-    let pool = pool(Some(URL), ENGINE);
-    let spec = pool
+async fn the_bus_that_holds_the_volume_is_recorded_in_the_journal_697() {
+    let fleet = fleet(Some(URL), ENGINE);
+    let spec = fleet
         .run("alice", "k", json!({"cache_key": "feature-x"}))
         .await;
     let volume = keep(&spec)[0].volume.clone();
     assert_eq!(
-        pool.rows(),
+        fleet.rows(),
         [(
             "alice".to_string(),
             "feature-x".to_string(),
@@ -214,13 +215,13 @@ async fn the_node_that_holds_the_volume_is_recorded_in_the_journal_697() {
 }
 
 #[tokio::test]
-async fn a_node_whose_work_volume_is_a_device_gives_no_kept_volume_because_every_key_would_share_it_697(
+async fn a_bus_whose_work_volume_is_a_device_gives_no_kept_volume_because_every_key_would_share_it_697(
 ) {
-    let nodes = format!(
-        "[nodes.w1]\nwork_volume = {{ type = \"ext4\", device = \"/dev/sdc1\" }}\n{ENGINE}"
+    let buses = format!(
+        "[buses.w1]\nwork_volume = {{ type = \"ext4\", device = \"/dev/sdc1\" }}\n{ENGINE}"
     );
-    let pool = pool(Some(URL), &nodes);
-    let spec = pool
+    let fleet = fleet(Some(URL), &buses);
+    let spec = fleet
         .run("alice", "k", json!({"cache_key": "feature-x"}))
         .await;
     let work = keep(&spec);
@@ -235,15 +236,15 @@ async fn a_node_whose_work_volume_is_a_device_gives_no_kept_volume_because_every
         spec.env.get("DEPOT_WORK_OWNED").map(String::as_str),
         Some("1")
     );
-    assert!(pool.rows().is_empty());
+    assert!(fleet.rows().is_empty());
 }
 
 #[tokio::test]
 async fn options_that_name_no_device_still_make_a_volume_per_key_697() {
-    let nodes =
-        format!("[nodes.w1]\nwork_volume = {{ type = \"tmpfs\", o = \"size=2g\" }}\n{ENGINE}");
-    let pool = pool(Some(URL), &nodes);
-    let spec = pool
+    let buses =
+        format!("[buses.w1]\nwork_volume = {{ type = \"tmpfs\", o = \"size=2g\" }}\n{ENGINE}");
+    let fleet = fleet(Some(URL), &buses);
+    let spec = fleet
         .run("alice", "k", json!({"cache_key": "feature-x"}))
         .await;
     let options = serde_json::to_value(keep(&spec)[0]).unwrap();
@@ -251,13 +252,13 @@ async fn options_that_name_no_device_still_make_a_volume_per_key_697() {
     assert_eq!(options["options"]["o"], "size=2g", "{options}");
 }
 
-fn keep_spec(attempt: AttemptId, volume: &str) -> ServiceSpec {
+fn keep_spec(trip: TripId, volume: &str) -> ServiceSpec {
     let mount = json!({"volume": volume, "target": "/work"});
     ServiceSpec {
-        pool: "local".into(),
-        job_id: JobId::new(),
-        attempt_id: attempt,
-        attempt_number: 1,
+        fleet: "local".into(),
+        ticket_id: TicketId::new(),
+        trip_id: trip,
+        trip_number: 1,
         image: format!("registry.local/depot-rust@sha256:{}", "a".repeat(64)),
         command: vec!["depot-runner".into()],
         env: Default::default(),
@@ -280,14 +281,14 @@ fn keep_spec(attempt: AttemptId, volume: &str) -> ServiceSpec {
 async fn swarm_labels_a_kept_volume_as_kept_and_not_as_work_or_cache_697() {
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true");
     backend
         .create(&keep_spec(
-            AttemptId::new(),
+            TripId::new(),
             "depot-keep-local-alice-0123456789ab",
         ))
         .await
@@ -300,12 +301,12 @@ async fn swarm_labels_a_kept_volume_as_kept_and_not_as_work_or_cache_697() {
 }
 
 #[tokio::test]
-async fn removing_a_keyed_service_leaves_the_kept_volume_on_the_node_697() {
-    let attempt = AttemptId::new();
-    let name = "depot-local-job-1";
+async fn removing_a_keyed_service_leaves_the_kept_volume_on_the_bus_697() {
+    let trip = TripId::new();
+    let name = "depot-local-passenger-1";
     let live = service(
         name,
-        json!({"depot.managed": "true", "depot.pool": "local", "depot.attempt": attempt.to_string()}),
+        json!({"depot.managed": "true", "depot.fleet": "local", "depot.trip": trip.to_string()}),
     );
     let mut finished = task(&live, "complete", "n1", "");
     finished["DesiredState"] = json!("shutdown");
@@ -313,14 +314,14 @@ async fn removing_a_keyed_service_leaves_the_kept_volume_on_the_node_697() {
     let engine_address = docker_api::serve(engine.clone()).await;
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         services: vec![live],
         tasks: vec![finished],
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
     let backend = SwarmBackend::new(Some(address), "local", "depot.enabled=true")
-        .with_node_engines([("n1".to_string(), engine_address)]);
+        .with_bus_engines([("n1".to_string(), engine_address)]);
     backend.remove(name).await.unwrap();
     let removed = engine.lock().unwrap().removed_volumes.clone();
     assert!(
@@ -345,13 +346,13 @@ async fn the_clean_up_after_a_task_leaves_the_kept_volume_its_container_mounted_
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let node = connect(
+    let bus = connect(
         &std::collections::BTreeMap::from([("n1".to_string(), address)]),
         "local",
     )
     .unwrap()
     .remove("n1")
     .unwrap();
-    after_task(node.as_ref(), service).await.unwrap();
+    after_task(bus.as_ref(), service).await.unwrap();
     assert!(api.lock().unwrap().removed_volumes.is_empty());
 }

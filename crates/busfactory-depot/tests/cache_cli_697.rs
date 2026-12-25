@@ -21,7 +21,7 @@ fn status() -> CacheStatus {
             busy: true,
             destroy_started_ms: None,
             copies: vec![CacheCopy {
-                node: "mars".into(),
+                bus: "mars".into(),
                 volume: "depot-keep-local-0123456789ab".into(),
                 bytes: 2048,
                 doomed: false,
@@ -31,8 +31,8 @@ fn status() -> CacheStatus {
         leftovers: Vec::new(),
         over_budget: Vec::new(),
         idle_days: 7,
-        max_bytes_per_node: 100,
-        engine_nodes: None,
+        max_bytes_per_bus: 100,
+        engine_buses: None,
     }
 }
 
@@ -72,12 +72,12 @@ fn the_lines_name_the_key_pull_request_state_generation_and_each_copy_697() {
 }
 
 #[test]
-fn a_drop_still_waiting_on_a_node_says_destroying_and_not_freed_697() {
+fn a_drop_still_waiting_on_a_bus_says_destroying_and_not_freed_697() {
     let mut done = CacheDropped {
         keys: vec!["pr-42".into()],
         volumes: 1,
         bytes: 2048,
-        jobs_cancelled: 0,
+        passengers_cancelled: 0,
         destroying: vec!["pr-42".into()],
     };
     let waiting = dropped_line(&done);
@@ -95,7 +95,7 @@ fn a_drop_still_waiting_on_a_node_says_destroying_and_not_freed_697() {
 }
 
 #[test]
-fn an_empty_pool_says_so_697() {
+fn an_empty_fleet_says_so_697() {
     let empty = CacheStatus {
         keys: Vec::new(),
         ..status()
@@ -145,12 +145,12 @@ fn dropping_a_key_nobody_holds_fails_697() {
 }
 
 #[test]
-fn cache_drop_can_forget_a_node_697() {
+fn cache_drop_can_forget_a_bus_697() {
     let fake = FakeClient::default();
     fake.set_cache(status());
     assert_eq!(
-        run(&fake, &["cache", "drop", "--forget-node", "mars", "pr-42"]),
+        run(&fake, &["cache", "drop", "--forget-bus", "mars", "pr-42"]),
         0
     );
-    assert_eq!(fake.dropped()[0].forget_node.as_deref(), Some("mars"));
+    assert_eq!(fake.dropped()[0].forget_bus.as_deref(), Some("mars"));
 }

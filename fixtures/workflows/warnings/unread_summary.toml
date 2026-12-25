@@ -1,7 +1,0 @@
-[[step]]
-agent = "explore"
-prompt = "Look: {{input}}"
-
-[[step]]
-agent = "general"
-prompt = "Do it: {{input}}"

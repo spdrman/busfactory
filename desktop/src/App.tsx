@@ -7,7 +7,7 @@ import { ProvidersWorkspace } from "./workspaces/providers";
 import { ReplayWorkspace } from "./workspaces/replay";
 import { ProvenanceBanner, RunWorkspace, useRunSource } from "./workspaces/run";
 import { TraceContext, TraceWorkspace, type Selection } from "./workspaces/trace";
-import { WorkflowWorkspace } from "./workspaces/workflow";
+import { RouteWorkspace } from "./workspaces/route";
 
 // Comparing reads recorded runs, whatever the followed source is.
 const recorded = inTauri() ? bridgeFor("runs") : null;
@@ -20,7 +20,7 @@ export function App() {
   useEffect(() => select(null), [from.run]);
   const problem = error ?? from.error;
   const workspaces: Workspace[] = [
-    { id: "workflow", label: "Workflow", render: () => <WorkflowWorkspace /> },
+    { id: "route", label: "Route", render: () => <RouteWorkspace /> },
     { id: "run", label: "Run", render: () => <RunWorkspace error={problem} /> },
     { id: "trace", label: "Trace", render: () => <TraceWorkspace /> },
     { id: "providers", label: "Providers", render: () => <ProvidersWorkspace /> },

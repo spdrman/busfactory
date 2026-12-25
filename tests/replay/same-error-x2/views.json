@@ -1,6 +1,6 @@
 {
   "view:accounts": "Null",
-  "view:advisor_rail": {
+  "view:instructor_rail": {
     "Map": {
       "advice": {
         "List": [
@@ -50,10 +50,10 @@
         "Str": "advising"
       },
       "subtitle": {
-        "Str": "advisor · advising"
+        "Str": "instructor · advising"
       },
       "title": {
-        "Str": "ADVISOR"
+        "Str": "INSTRUCTOR"
       },
       "tokens_read": {
         "I64": 70
@@ -63,7 +63,7 @@
       }
     }
   },
-  "view:agents": "Null",
+  "view:drivers": "Null",
   "view:animating": {
     "Bool": false
   },
@@ -71,7 +71,7 @@
     "List": []
   },
   "view:cost": "Null",
-  "view:delegate_row": {
+  "view:assign_driver_row": {
     "Map": {
       "connectors": {
         "List": []
@@ -88,7 +88,7 @@
       }
     ]
   },
-  "view:fork_layer": {
+  "view:junction_layer": {
     "Map": {
       "any_split": {
         "Bool": false
@@ -137,7 +137,7 @@
         ]
       },
       "title": {
-        "Str": "ROUTER · fork layer"
+        "Str": "NAVIGATOR · junction layer"
       }
     }
   },
@@ -161,10 +161,10 @@
           {
             "Map": {
               "role": {
-                "Str": "advisor"
+                "Str": "instructor"
               },
               "text": {
-                "Str": "advisor"
+                "Str": "instructor"
               }
             }
           }
@@ -208,8 +208,8 @@
       }
     }
   },
-  "view:run_status": "Null",
-  "view:run_tips": {
+  "view:shift_status": "Null",
+  "view:shift_tips": {
     "List": [
       {
         "Map": {
@@ -228,7 +228,7 @@
           "name": {
             "Str": "lead"
           },
-          "run_id": {
+          "shift_id": {
             "Str": "01M769A6E5FSJ230CQ5QC7SSF9"
           }
         }
@@ -246,7 +246,7 @@
             "Str": "lead"
           },
           "p": "Null",
-          "run": {
+          "shift": {
             "Str": "01M769A6E5FSJ230CQ5QC7SSF9"
           },
           "text": {
@@ -267,7 +267,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "tool read requested"
           },
@@ -286,7 +286,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "read failed 1 ms"
           },
@@ -305,7 +305,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "tool read requested"
           },
@@ -324,7 +324,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "read failed 1 ms"
           },
@@ -337,13 +337,13 @@
       {
         "Map": {
           "actor": {
-            "Str": "advisor"
+            "Str": "instructor"
           },
           "actor_colour": {
-            "Str": "advisor"
+            "Str": "instructor"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "same error x2 · reading full session"
           },
@@ -356,13 +356,13 @@
       {
         "Map": {
           "actor": {
-            "Str": "advisor"
+            "Str": "instructor"
           },
           "actor_colour": {
-            "Str": "advisor"
+            "Str": "instructor"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "same error x2 · advice sent"
           },
@@ -381,7 +381,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "tool ls requested"
           },
@@ -400,7 +400,7 @@
             "Str": "dim"
           },
           "p": "Null",
-          "run": "Null",
+          "shift": "Null",
           "text": {
             "Str": "ls ok 14 ms"
           },
@@ -419,7 +419,7 @@
             "Str": "lead"
           },
           "p": "Null",
-          "run": {
+          "shift": {
             "Str": "01M769A6E5FSJ230CQ5QC7SSF9"
           },
           "text": {
@@ -435,10 +435,10 @@
   },
   "view:status_bar": {
     "Map": {
-      "advisor": {
+      "instructor": {
         "Map": {
           "label": {
-            "Str": "advisor"
+            "Str": "instructor"
           },
           "state": {
             "Str": "advising"
@@ -451,9 +451,9 @@
       "cost": {
         "Str": "$0.0000"
       },
-      "ledger": "Null",
+      "shift_log": "Null",
       "mem": "Null",
-      "router": {
+      "navigator": {
         "Map": {
           "enabled": {
             "Bool": true
@@ -462,7 +462,7 @@
             "I64": 0
           },
           "label": {
-            "Str": "router"
+            "Str": "navigator"
           }
         }
       },
@@ -479,7 +479,7 @@
       "swarm": {
         "Map": {
           "label": {
-            "Str": "swarm"
+            "Str": "drivers"
           },
           "state": {
             "Str": "idle"
@@ -489,5 +489,5 @@
     }
   },
   "view:transcript": "Null",
-  "view:workflows": "Null"
+  "view:routes": "Null"
 }

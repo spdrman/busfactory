@@ -22,7 +22,7 @@ export function Showcase() {
                   <Button variant="danger">Danger</Button>
                   <Button disabled>Disabled</Button>
                 </div>
-                <TextBox label="Workflow name" value={name} onChange={(e) => setName(e.target.value)} helperText="Shown in the run list" />
+                <TextBox label="Route name" value={name} onChange={(e) => setName(e.target.value)} helperText="Shown in the run list" />
                 <TextBox label="Model" error="Pick a model" />
                 <Checkbox label="Record a trace" />
                 <FormRow label="Provider">{(id) => <input id={id} className="ui-input" defaultValue="claude" />}</FormRow>
@@ -39,7 +39,7 @@ export function Showcase() {
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
-        title="Delete workflow"
+        title="Delete route"
         footer={
           <DialogActions>
             <Button variant="quiet" onClick={() => setOpen(false)}>
@@ -51,7 +51,7 @@ export function Showcase() {
           </DialogActions>
         }
       >
-        This removes the workflow and its recorded runs.
+        This removes the route and its recorded runs.
       </Dialog>
     </main>
   );

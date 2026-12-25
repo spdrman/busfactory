@@ -4,12 +4,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use busfactory_depot::connect::{ClientSetup, Files};
-use busfactory_depot::executor::{ClientCheck, PoolExecutor};
-use busfactory_depot::setup::PoolSetup;
+use busfactory_depot::executor::{ClientCheck, FleetExecutor};
+use busfactory_depot::setup::FleetSetup;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::defaults::{ImageAlias, PoolDefaults, SHIPPED};
+use busfactory_depot_core::defaults::{ImageAlias, FleetDefaults, SHIPPED};
 use busfactory_depot_core::probe::{probe_host, HostShell, HostSpec};
-use busfactory_depot_core::worker::Arch;
+use busfactory_depot_core::bus::Arch;
 use busfactory_mcp::{Setup, SshShell};
 use serde_json::Value;
 
@@ -23,8 +23,8 @@ fn say(label: &str, value: &Value) {
 
 #[tokio::test]
 #[ignore = "needs the depot lab: tools/depot-lab/setup-577.sh"]
-async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_each() {
-    let names: Vec<String> = env("LAB_NODES").split(',').map(str::to_owned).collect();
+async fn the_guided_setup_turns_two_bare_buses_into_a_fleet_that_ran_a_passenger_on_each() {
+    let names: Vec<String> = env("LAB_BUSES").split(',').map(str::to_owned).collect();
     let arches: Vec<Arch> = env("LAB_ARCHES").split(',').map(|a| match a {
         "arm64" => Arch::Arm64,
         "amd64" => Arch::Amd64,
@@ -46,7 +46,7 @@ async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_eac
     };
     let reports: Vec<_> = hosts.iter().map(|(_, r)| r.clone()).collect();
 
-    let mut defaults = PoolDefaults::layered(SHIPPED, None, None).unwrap();
+    let mut defaults = FleetDefaults::layered(SHIPPED, None, None).unwrap();
     defaults.images = arches
         .iter()
         .map(|&arch| {
@@ -67,11 +67,11 @@ async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_eac
         images: defaults.images.clone(),
         connect: Box::new(|config| Ok(Arc::new(busfactory_depot::client::HttpClient::connect(config)?))),
     });
-    let executor = PoolExecutor {
+    let executor = FleetExecutor {
         shell: shell.clone(),
         hosts: hosts.clone(),
         defaults: defaults.clone(),
-        pool: "lab".into(),
+        fleet: "lab".into(),
         address: address.clone(),
         public_name: address.clone(),
         material_dir: material.clone(),
@@ -93,7 +93,7 @@ async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_eac
         built: Mutex::default(),
         secrets: Mutex::default(),
     };
-    let setup = PoolSetup { defaults, executor: Arc::new(executor), check, state: work.join("setup-state.json"), files, client };
+    let setup = FleetSetup { defaults, executor: Arc::new(executor), check, state: work.join("setup-state.json"), files, client };
 
     let plan = setup.plan(&reports);
     say("depot_setup_plan", &plan);
@@ -107,9 +107,9 @@ async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_eac
     let verified = setup.verify().await;
     say("depot_setup_verify", &verified);
     assert_eq!(verified["ok"], true, "{verified}");
-    let ran: Vec<&str> = verified["rows"].as_array().unwrap().iter().filter(|r| r["ran"] == true).map(|r| r["node"].as_str().unwrap()).collect();
+    let ran: Vec<&str> = verified["rows"].as_array().unwrap().iter().filter(|r| r["ran"] == true).map(|r| r["bus"].as_str().unwrap()).collect();
     for name in &names {
-        assert!(ran.contains(&name.as_str()), "no job ran on {name}: {verified}");
+        assert!(ran.contains(&name.as_str()), "no passenger ran on {name}: {verified}");
     }
 
     let again = setup.apply(&reports).await;
@@ -125,7 +125,7 @@ async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_eac
     for name in &names {
         assert!(services.contains(&format!("depot-guard-{name}")), "no guard for {name}: {services}");
     }
-    let nodes = shell.run(manager, "docker node ls --format '{{.Hostname}} {{.Status}} {{.Availability}}'").await.unwrap();
+    let buses = shell.run(manager, "docker node ls --format '{{.Hostname}} {{.Status}} {{.Availability}}'").await.unwrap();
     println!("swarm nodes:\n{nodes}");
     let labelled = shell.run(manager, "docker node ls -q --filter node.label=depot.enabled=true").await.unwrap();
     assert_eq!(labelled.lines().count(), names.len(), "{labelled}");

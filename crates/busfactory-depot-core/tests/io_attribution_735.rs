@@ -1,10 +1,10 @@
 use std::path::Path;
 
+use busfactory_depot_core::bus::{BusLoad, LoadReport};
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::io_attribution::{
     disk_totals, group_totals, read_snapshot, IoSnapshot, IoTop, Plateau, PlateauChange,
 };
-use busfactory_depot_core::worker::{LoadReport, NodeLoad};
 
 const MIN: u64 = 60_000;
 
@@ -347,16 +347,16 @@ fn issue_735_a_short_dip_inside_a_plateau_does_not_end_it() {
 }
 
 #[test]
-fn issue_735_the_pool_defaults_are_fifteen_percent_for_five_minutes() {
-    let pool = DepotConfig::default().pool;
+fn issue_735_the_fleet_defaults_are_fifteen_percent_for_five_minutes() {
+    let fleet = DepotConfig::default().fleet;
     assert_eq!(
-        (pool.io_attribution_percent, pool.io_attribution_minutes),
+        (fleet.io_attribution_percent, fleet.io_attribution_minutes),
         (15, 5)
     );
     let set =
-        DepotConfig::parse("[pool]\nio_attribution_percent = 25\nio_attribution_minutes = 10\n")
+        DepotConfig::parse("[fleet]\nio_attribution_percent = 25\nio_attribution_minutes = 10\n")
             .unwrap()
-            .pool;
+            .fleet;
     assert_eq!(
         (set.io_attribution_percent, set.io_attribution_minutes),
         (25, 10)
@@ -366,9 +366,9 @@ fn issue_735_the_pool_defaults_are_fifteen_percent_for_five_minutes() {
 #[test]
 fn issue_735_a_percent_outside_1_to_100_and_zero_minutes_are_refused() {
     for text in [
-        "[pool]\nio_attribution_percent = 0\n",
-        "[pool]\nio_attribution_percent = 101\n",
-        "[pool]\nio_attribution_minutes = 0\n",
+        "[fleet]\nio_attribution_percent = 0\n",
+        "[fleet]\nio_attribution_percent = 101\n",
+        "[fleet]\nio_attribution_minutes = 0\n",
     ] {
         let said = DepotConfig::parse(text).unwrap_err().to_string();
         assert!(said.contains("io_attribution"), "{said}");
@@ -382,7 +382,7 @@ fn issue_735_the_load_report_carries_io_top_and_an_old_report_still_parses() {
     assert_eq!(old.io_top, None);
     assert!(!serde_json::to_string(&old).unwrap().contains("io_top"));
     let report = LoadReport {
-        load: NodeLoad::default(),
+        load: BusLoad::default(),
         io_top: Some(IoTop {
             read_bytes_per_s: 1,
             write_bytes_per_s: 2,

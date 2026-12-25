@@ -3,19 +3,19 @@
 //! | Method and path | Request | Response |
 //! |---|---|---|
 //! | `GET /v1/health` | | [`HealthResponse`] |
-//! | `PUT /v1/snapshots/{digest}` | manifest and tar.zst | [`StageResponse`] |
-//! | `HEAD /v1/snapshots/{digest}` | | 200 or 404 |
-//! | `POST /v1/jobs` | [`crate::JobRequest`] | [`SubmitResponse`] |
-//! | `GET /v1/jobs` | [`ListQuery`] as query | [`ListPage`] |
-//! | `GET /v1/jobs/{id}` | | [`crate::JobStatus`] |
-//! | `GET /v1/jobs/{id}/wait?timeout_ms=` | | [`WaitResponse`] |
-//! | `GET /v1/jobs/{id}/logs?cursor=&max_bytes=` | | [`LogPage`] |
-//! | `POST /v1/jobs/{id}/cancel` | | [`CancelResponse`] |
-//! | `POST /v1/jobs/{id}/retry` | [`RetryRequest`] | [`RetryResponse`] |
-//! | `GET /v1/jobs/{id}/artifacts` | | [`ArtifactList`] |
-//! | `GET /v1/jobs/{id}/artifacts/{artifact}` | | the bytes |
-//! | `GET /v1/workers` | | [`WorkersResponse`] |
-//! | `GET /v1/reservations?days=` | | [`crate::reservations::ReservationReport`] |
+//! | `PUT /v1/luggage/{digest}` | manifest and tar.zst | [`StageResponse`] |
+//! | `HEAD /v1/luggage/{digest}` | | 200 or 404 |
+//! | `POST /v1/passengers` | [`crate::PassengerRequest`] | [`SubmitResponse`] |
+//! | `GET /v1/passengers` | [`ListQuery`] as query | [`ListPage`] |
+//! | `GET /v1/passengers/{id}` | | [`crate::PassengerStatus`] |
+//! | `GET /v1/passengers/{id}/wait?timeout_ms=` | | [`WaitResponse`] |
+//! | `GET /v1/passengers/{id}/logs?cursor=&max_bytes=` | | [`LogPage`] |
+//! | `POST /v1/passengers/{id}/cancel` | | [`CancelResponse`] |
+//! | `POST /v1/passengers/{id}/retry` | [`RetryRequest`] | [`RetryResponse`] |
+//! | `GET /v1/passengers/{id}/parcels` | | [`ParcelList`] |
+//! | `GET /v1/passengers/{id}/parcels/{parcel}` | | the bytes |
+//! | `GET /v1/buses` | | [`BusesResponse`] |
+//! | `GET /v1/seat_reservations?days=` | | [`crate::seat_reservations::SeatReservationReport`] |
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,26 +23,26 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{DepotConfig, Image};
-use crate::id::{AttemptId, JobId};
-use crate::job::{JobStatus, Placement};
+use crate::id::{TripId, TicketId};
+use crate::passenger::{PassengerStatus, Placement};
 use crate::report::LogChunk;
-use crate::request::JobRequest;
+use crate::request::PassengerRequest;
 use crate::resources::ResourceRequest;
-use crate::state::JobState;
-use crate::worker::{Arch, Availability, Platform, WorkerInfo};
+use crate::state::PassengerState;
+use crate::bus::{Arch, Availability, Platform, BusInfo};
 
 pub const API_VERSION: &str = "v1";
 pub const REPORT_FIELDS: [&str; 4] = ["slow_pass", "io_top", "reapable", "peak_anon_bytes"];
 /// The longest one wait request blocks. Longer waits are repeated requests.
 pub const MAX_WAIT_MS: u64 = 30_000;
-pub const MAX_WAIT_JOBS: usize = 64;
+pub const MAX_WAIT_PASSENGERS: usize = 64;
 pub const DEFAULT_LIST_LIMIT: u32 = 50;
 pub const MAX_LIST_LIMIT: u32 = 500;
 pub const MAX_LOG_PAGE_BYTES: u32 = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HealthResponse {
-    pub pool: String,
+    pub fleet: String,
     pub api_version: String,
     pub backend_healthy: bool,
     pub backend_error: Option<String>,
@@ -56,10 +56,10 @@ pub struct StageResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SubmitResponse {
-    pub job_id: JobId,
-    pub attempt_id: AttemptId,
-    pub state: JobState,
-    pub snapshot: Option<String>,
+    pub ticket_id: TicketId,
+    pub trip_id: TripId,
+    pub state: PassengerState,
+    pub luggage: Option<String>,
     /// The idempotency key had been used for this same request; nothing new was created.
     pub deduplicated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,14 +70,14 @@ pub struct SubmitResponse {
 #[serde(deny_unknown_fields)]
 pub struct ListQuery {
     #[serde(default)]
-    pub state: Option<JobState>,
+    pub state: Option<PassengerState>,
     #[serde(default)]
     pub project: Option<String>,
     #[serde(default)]
-    pub agent: Option<String>,
+    pub driver: Option<String>,
     /// `next_cursor` of the previous page.
     #[serde(default)]
-    pub cursor: Option<JobId>,
+    pub cursor: Option<TicketId>,
     #[serde(default)]
     pub limit: Option<u32>,
 }
@@ -85,32 +85,32 @@ pub struct ListQuery {
 /// Newest first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ListPage {
-    pub jobs: Vec<JobStatus>,
-    pub next_cursor: Option<JobId>,
+    pub passengers: Vec<PassengerStatus>,
+    pub next_cursor: Option<TicketId>,
     pub observed_at_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub workers: Vec<WorkerInfo>,
+    pub buses: Vec<BusInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WaitResponse {
-    pub job: JobStatus,
-    /// [`JobState::is_settled`]. `false` means the wait expired; the job goes on.
+    pub passenger: PassengerStatus,
+    /// [`PassengerState::is_settled`]. `false` means the wait expired; the passenger goes on.
     pub terminal: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WaitManyResponse {
-    pub jobs: Vec<WaitResponse>,
+    pub passengers: Vec<WaitResponse>,
     pub done: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum JobEvent {
-    State { job: Box<JobStatus> },
-    Log { job: JobId, chunk: LogChunk },
-    End { job: JobId },
+pub enum PassengerEvent {
+    State { passenger: Box<PassengerStatus> },
+    Log { passenger: TicketId, chunk: LogChunk },
+    End { passenger: TicketId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -118,7 +118,7 @@ pub struct LogPage {
     pub chunks: Vec<LogChunk>,
     /// Pass this back to get what follows. Starts at 0.
     pub next_cursor: u64,
-    /// The attempt is over and nothing follows.
+    /// The trip is over and nothing follows.
     pub eof: bool,
     /// Output was dropped to stay inside the log limit.
     pub truncated: bool,
@@ -126,9 +126,9 @@ pub struct LogPage {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CancelResponse {
-    pub job_id: JobId,
+    pub ticket_id: TicketId,
     /// `cancel_requested` until the stop is confirmed.
-    pub state: JobState,
+    pub state: PassengerState,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -140,26 +140,26 @@ pub struct RetryRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RetryResponse {
-    pub job_id: JobId,
-    pub attempt_id: AttemptId,
-    pub attempt_number: u32,
-    pub previous_attempt_id: AttemptId,
+    pub ticket_id: TicketId,
+    pub trip_id: TripId,
+    pub trip_number: u32,
+    pub previous_trip_id: TripId,
     pub previous_outcome_unknown: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ArtifactInfo {
+pub struct ParcelInfo {
     /// What to ask for; not a path on any machine.
     pub id: String,
-    /// Relative path under the job's working directory.
+    /// Relative path under the passenger's working directory.
     pub name: String,
     pub size: u64,
     pub sha256: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ArtifactList {
-    pub artifacts: Vec<ArtifactInfo>,
+pub struct ParcelList {
+    pub parcels: Vec<ParcelInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -169,7 +169,7 @@ pub struct ImagesResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DiscoveryResponse {
-    pub pool: String,
+    pub fleet: String,
     pub url: Option<String>,
 }
 
@@ -217,7 +217,7 @@ impl CacheChain {
 
     pub fn describe(&self) -> String {
         format!(
-            "cache key {} ({}) has {} waiting job(s), the oldest for {}",
+            "cache key {} ({}) has {} waiting passenger(s), the oldest for {}",
             self.cache_key,
             self.arches.iter().map(|a| a.as_str()).collect::<Vec<_>>().join(", "),
             self.waiting,
@@ -229,18 +229,18 @@ impl CacheChain {
 impl QueueResponse {
     pub fn build(
         config: &DepotConfig,
-        workers: &[WorkerInfo],
-        queued: &[JobStatus],
+        buses: &[BusInfo],
+        queued: &[PassengerStatus],
         head: Option<Placement>,
         outstanding: usize,
         now: u64,
     ) -> Self {
-        let mut queued: Vec<&JobStatus> = queued.iter().collect();
+        let mut queued: Vec<&PassengerStatus> = queued.iter().collect();
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
         let mut profiles: Vec<ProfileQueue> = Vec::new();
-        for job in &queued {
-            let name = job.request.profile.as_deref().unwrap_or("custom");
-            let waited = now.saturating_sub(job.attempt.created_at_ms);
+        for passenger in &queued {
+            let name = passenger.request.profile.as_deref().unwrap_or("custom");
+            let waited = now.saturating_sub(passenger.trip.created_at_ms);
             match profiles.iter_mut().find(|p| p.profile == name) {
                 Some(p) => {
                     p.queued += 1;
@@ -255,19 +255,19 @@ impl QueueResponse {
         }
         profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
         let mut cache_chains: Vec<CacheChain> = Vec::new();
-        for job in &queued {
-            let Some(key) = &job.request.cache_key else {
+        for passenger in &queued {
+            let Some(key) = &passenger.request.cache_key else {
                 continue;
             };
-            if !job.waits_on_cache_key() {
+            if !passenger.waits_on_cache_key() {
                 continue;
             }
             let mut chain = CacheChain {
-                principal: job.principal.clone(),
+                principal: passenger.principal.clone(),
                 cache_key: key.clone(),
-                arches: job.request.arches().into_iter().collect(),
+                arches: passenger.request.arches().into_iter().collect(),
                 waiting: 1,
-                oldest_wait_ms: now.saturating_sub(job.attempt.created_at_ms),
+                oldest_wait_ms: now.saturating_sub(passenger.trip.created_at_ms),
             };
             cache_chains.retain(|c| {
                 let joined = c.principal == chain.principal
@@ -291,13 +291,13 @@ impl QueueResponse {
             0
         } else {
             let count = queued.len() as u64;
-            let mean = |pick: fn(&JobRequest) -> u64| {
+            let mean = |pick: fn(&PassengerRequest) -> u64| {
                 (queued.iter().map(|j| pick(&j.request)).sum::<u64>() / count).max(1)
             };
             let cpu = mean(|r| r.resources.nano_cpus);
             let memory = mean(|r| r.resources.memory_bytes);
             let waves = 1 + timeout / mean(|r| r.execution_timeout_seconds);
-            let slots: u64 = workers
+            let slots: u64 = buses
                 .iter()
                 .filter(|w| w.eligible && w.availability == Availability::Ready)
                 .map(|w| (w.total.nano_cpus / cpu).min(w.total.memory_bytes / memory))
@@ -307,8 +307,8 @@ impl QueueResponse {
         Self {
             queued: queued.len() as u32,
             outstanding: outstanding as u32,
-            accepted_limit: config.pool.max_accepted_jobs,
-            per_project_limit: config.pool.max_jobs_per_project,
+            accepted_limit: config.fleet.max_accepted_passengers,
+            per_project_limit: config.fleet.max_passengers_per_project,
             queue_timeout_seconds: timeout,
             startable_within_timeout: startable,
             profiles,
@@ -336,13 +336,13 @@ impl QueueResponse {
             .collect();
         let chains = (!chains.is_empty()).then(|| {
             format!(
-                "jobs are piling up behind a cache key: {}; submit without the key to run now",
+                "passengers are piling up behind a cache key: {}; submit without the key to run now",
                 chains.join("; ")
             )
         });
         let capacity = (self.queued > self.startable_within_timeout).then(|| {
             format!(
-                "{} jobs are queued and the pool can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity, raise limits.queue_timeout_seconds or hold submissions",
+                "{} passengers are queued and the fleet can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity, raise limits.queue_timeout_seconds or hold submissions",
                 self.queued,
                 self.startable_within_timeout,
                 self.queue_timeout_seconds / 60
@@ -356,51 +356,51 @@ impl QueueResponse {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct WorkersResponse {
-    pub workers: Vec<WorkerInfo>,
+pub struct BusesResponse {
+    pub buses: Vec<BusInfo>,
     pub observed_at_ms: u64,
     /// `false` means the list is stale or empty because the manager could not be asked.
     pub backend_healthy: bool,
     pub backend_error: Option<String>,
     #[serde(default)]
-    pub gone: Vec<GoneNode>,
+    pub gone: Vec<GoneBus>,
     #[serde(default)]
-    pub pool_now: ResourceRequest,
+    pub fleet_now: ResourceRequest,
     #[serde(default)]
-    pub pool_peak_24h: ResourceRequest,
+    pub fleet_peak_24h: ResourceRequest,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub degraded: Vec<crate::pool_watch::Degraded>,
+    pub degraded: Vec<crate::fleet_watch::Degraded>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sweeps: Vec<LastSweep>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reapable: Vec<Reapable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limits: Option<PoolLimits>,
+    pub limits: Option<FleetLimits>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub io_top: BTreeMap<String, crate::io_attribution::IoTop>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Reapable {
-    pub node: String,
+    pub bus: String,
     pub id: String,
     pub name: String,
-    pub attempt: String,
+    pub trip: String,
     pub bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PoolLimits {
+pub struct FleetLimits {
     pub max_cpu_pressure: u32,
     pub max_io_pressure: u32,
     pub max_memory_pressure: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unreported_max_jobs: Option<u32>,
+    pub unreported_max_passengers: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LastSweep {
-    pub node: String,
+    pub bus: String,
     pub at_ms: u64,
     pub shortfall_bytes: u64,
     pub freed_bytes: u64,
@@ -408,7 +408,7 @@ pub struct LastSweep {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct GoneNode {
+pub struct GoneBus {
     pub id: String,
     pub hostname: String,
     pub platform: Platform,
@@ -417,7 +417,7 @@ pub struct GoneNode {
     pub total: ResourceRequest,
 }
 
-impl GoneNode {
+impl GoneBus {
     pub fn describe(&self) -> String {
         let minutes = self.last_seen_ms / 60_000 % (24 * 60);
         format!(
@@ -452,7 +452,7 @@ pub struct Spread {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct WorkerUse {
+pub struct BusUse {
     pub id: String,
     pub hostname: String,
     pub capacity: ResourceRequest,
@@ -461,7 +461,7 @@ pub struct WorkerUse {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct PoolStatus {
+pub struct FleetStatus {
     pub observed_at_ms: u64,
     pub queue: BTreeMap<String, u32>,
     pub oldest_pending_age_ms: Option<u64>,
@@ -473,12 +473,12 @@ pub struct PoolStatus {
     pub stuck_removals: u64,
     pub pass_duration_ms: Option<u64>,
     pub memory_peak_percent_of_reserved_day: Spread,
-    pub workers: Vec<WorkerUse>,
+    pub buses: Vec<BusUse>,
     #[serde(default)]
     pub report_fields: Vec<String>,
 }
 
-impl PoolStatus {
+impl FleetStatus {
     pub fn render(&self) -> String {
         let timed = |name: &str, hour: &Spread, day: &Spread| {
             format!(
@@ -527,7 +527,7 @@ impl PoolStatus {
                 self.memory_peak_percent_of_reserved_day.count
             ),
         ];
-        for w in &self.workers {
+        for w in &self.buses {
             lines.push(format!(
                 "{:<20} {} cpu, {:.1} GiB  reserved {}  binds first {}",
                 w.hostname,
@@ -550,7 +550,7 @@ impl PoolStatus {
     pub fn prometheus(&self) -> String {
         let mut out = Vec::new();
         for (state, n) in &self.queue {
-            out.push(format!("depot_queue_jobs{{state=\"{}\"}} {n}", label(state)));
+            out.push(format!("depot_queue_passengers{{state=\"{}\"}} {n}", label(state)));
         }
         if let Some(age) = self.oldest_pending_age_ms {
             out.push(format!("depot_oldest_pending_age_seconds {}", age / 1000));
@@ -584,23 +584,23 @@ impl PoolStatus {
                 "depot_memory_peak_percent_of_reserved{{quantile=\"{quantile}\"}} {percent}"
             ));
         }
-        for w in &self.workers {
+        for w in &self.buses {
             let name = label(&w.hostname);
             out.push(format!(
-                "depot_worker_capacity_cpus{{worker=\"{name}\"}} {}",
+                "depot_bus_capacity_cpus{{bus=\"{name}\"}} {}",
                 w.capacity.nano_cpus as f64 / 1e9
             ));
             out.push(format!(
-                "depot_worker_capacity_memory_bytes{{worker=\"{name}\"}} {}",
+                "depot_bus_capacity_memory_bytes{{bus=\"{name}\"}} {}",
                 w.capacity.memory_bytes
             ));
             if let Some(r) = w.reserved {
                 out.push(format!(
-                    "depot_worker_reserved_cpus{{worker=\"{name}\"}} {}",
+                    "depot_bus_reserved_cpus{{bus=\"{name}\"}} {}",
                     r.nano_cpus as f64 / 1e9
                 ));
                 out.push(format!(
-                    "depot_worker_reserved_memory_bytes{{worker=\"{name}\"}} {}",
+                    "depot_bus_reserved_memory_bytes{{bus=\"{name}\"}} {}",
                     r.memory_bytes
                 ));
             }
@@ -612,7 +612,7 @@ impl PoolStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheCopy {
-    pub node: String,
+    pub bus: String,
     pub volume: String,
     pub bytes: u64,
     pub doomed: bool,
@@ -637,13 +637,13 @@ pub struct CacheKeyInfo {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheLeftover {
-    pub node: String,
+    pub bus: String,
     pub volume: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheOverBudget {
-    pub node: String,
+    pub bus: String,
     pub bytes: u64,
     pub max_bytes: u64,
 }
@@ -654,9 +654,9 @@ pub struct CacheStatus {
     pub leftovers: Vec<CacheLeftover>,
     pub over_budget: Vec<CacheOverBudget>,
     pub idle_days: u32,
-    pub max_bytes_per_node: u64,
+    pub max_bytes_per_bus: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine_nodes: Option<Vec<String>>,
+    pub engine_buses: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -670,7 +670,7 @@ pub struct CacheDrop {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forget_node: Option<String>,
+    pub forget_bus: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -679,7 +679,7 @@ pub struct CacheDropped {
     pub volumes: u32,
     pub bytes: u64,
     #[serde(default)]
-    pub jobs_cancelled: u32,
+    pub passengers_cancelled: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub destroying: Vec<String>,
 }

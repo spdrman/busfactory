@@ -6,7 +6,7 @@ mod common;
 
 use busfactory_core::remote::{Ask, Remote};
 use busfactory_core::state::value::{as_str, get, list, map, s};
-use busfactory_core::state::{ACCOUNTS, WORKFLOWS};
+use busfactory_core::state::{ACCOUNTS, ROUTES};
 use busfactory_graph::Value;
 use busfactory_testkit::tui::poke;
 use busfactory_tui::{commands, remote, Theme};
@@ -16,20 +16,20 @@ use serde_json::Value as Json;
 
 fn rig() -> Rig {
     let mut app = session();
-    with_agents(&mut app, &["explore", "search"]);
-    worker(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
-    worker(&mut app, 3, "explore", "read the docs", None, "failed");
+    with_drivers(&mut app, &["explore", "search"]);
+    driver(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
+    driver(&mut app, 3, "explore", "read the docs", None, "failed");
     let rows = ["fix", "build", "review", "explore", "resolve-issues"].map(|n| {
         map([
             ("name", s(n)),
             ("scope", s("project")),
-            ("description", s(&format!("the {n} workflow"))),
-            ("agents", list(vec![s("explore")])),
+            ("description", s(&format!("the {n} route"))),
+            ("drivers", list(vec![s("explore")])),
             ("error", Value::Null),
             ("bundle", Value::Null),
         ])
     });
-    poke(&mut app, WORKFLOWS, list(rows.to_vec()));
+    poke(&mut app, ROUTES, list(rows.to_vec()));
     poke(
         &mut app,
         ACCOUNTS,
@@ -52,7 +52,7 @@ fn call(r: &mut Rig, line: &str) -> Result<Json, String> {
         reply: tx,
     };
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
-        app.step(m)
+        app.stop(m)
     })
     .unwrap();
     r.settle();
@@ -70,13 +70,13 @@ fn tagged_rows(r: &Rig) -> Vec<String> {
 }
 
 #[test]
-fn j471_workflow_list_answers_with_the_workflows_and_opens_nothing() {
+fn j471_route_list_answers_with_the_routes_and_opens_nothing() {
     let mut r = rig();
     r.type_text("half a sentence");
-    let out = call(&mut r, "/workflow list").expect("a client may list workflows");
-    let names: Vec<&str> = out["workflows"]
+    let out = call(&mut r, "/route list").expect("a client may list routes");
+    let names: Vec<&str> = out["routes"]
         .as_array()
-        .unwrap_or_else(|| panic!("no workflows list in {out}"))
+        .unwrap_or_else(|| panic!("no routes list in {out}"))
         .iter()
         .filter_map(|w| w["name"].as_str())
         .collect();
@@ -85,7 +85,7 @@ fn j471_workflow_list_answers_with_the_workflows_and_opens_nothing() {
         ["fix", "build", "review", "explore", "resolve-issues"],
         "{out}"
     );
-    assert_eq!(out["workflows"][0]["agents"][0], "explore", "{out}");
+    assert_eq!(out["routes"][0]["drivers"][0], "explore", "{out}");
     assert_eq!(modal(&r), None, "no screen opened");
     assert_eq!(
         r.ui.prompt.text, "half a sentence",
@@ -94,33 +94,33 @@ fn j471_workflow_list_answers_with_the_workflows_and_opens_nothing() {
 }
 
 #[test]
-fn j471_workflow_show_answers_one_workflow_and_names_the_one_that_is_missing() {
+fn j471_route_show_answers_one_route_and_names_the_one_that_is_missing() {
     let mut r = rig();
-    let out = call(&mut r, "/workflow show resolve-issues").expect("show answers");
-    assert_eq!(out["workflow"]["name"], "resolve-issues", "{out}");
+    let out = call(&mut r, "/route show resolve-issues").expect("show answers");
+    assert_eq!(out["route"]["name"], "resolve-issues", "{out}");
     assert_eq!(
-        out["workflow"]["description"], "the resolve-issues workflow",
+        out["route"]["description"], "the resolve-issues route",
         "{out}"
     );
     assert_eq!(modal(&r), None);
-    let why = call(&mut r, "/workflow show nope").unwrap_err();
-    assert!(why.contains("no workflow named nope"), "{why}");
+    let why = call(&mut r, "/route show nope").unwrap_err();
+    assert!(why.contains("no route named nope"), "{why}");
     assert_eq!(modal(&r), None);
 }
 
 #[test]
-fn j471_agents_and_accounts_answer_without_a_key_or_a_screen() {
+fn j471_drivers_and_accounts_answer_without_a_key_or_a_screen() {
     let mut r = rig();
-    let agents = call(&mut r, "/agents").expect("agents answers");
-    let names: Vec<&str> = agents["agents"]
+    let drivers = call(&mut r, "/drivers").expect("drivers answers");
+    let names: Vec<&str> = drivers["drivers"]
         .as_array()
-        .unwrap_or_else(|| panic!("no agents list in {agents}"))
+        .unwrap_or_else(|| panic!("no drivers list in {drivers}"))
         .iter()
         .filter_map(|a| a["name"].as_str())
         .collect();
     assert!(
         names.contains(&"explore") && names.contains(&"search"),
-        "{agents}"
+        "{drivers}"
     );
 
     let accounts = call(&mut r, "/accounts").expect("accounts answers");
@@ -164,7 +164,7 @@ fn j471_log_answers_with_the_transcript_session_transcript_gives() {
 fn j471_an_answered_command_is_tagged_mcp_in_the_session_log() {
     let mut r = rig();
     assert!(tagged_rows(&r).is_empty());
-    for line in ["/workflow list", "/agents", "/accounts"] {
+    for line in ["/route list", "/drivers", "/accounts"] {
         call(&mut r, line).unwrap();
         let rows = tagged_rows(&r);
         assert!(
@@ -179,7 +179,7 @@ fn j471_an_answered_command_is_tagged_mcp_in_the_session_log() {
 fn j471_an_answer_needs_no_idle_user() {
     let mut r = rig();
     r.type_text("do it");
-    call(&mut r, "/agents").expect("typing does not block a read");
+    call(&mut r, "/drivers").expect("typing does not block a read");
     r.key(K::Enter);
     assert_eq!(r.ui.prompt.text, "", "the user's own line still goes");
 }
@@ -188,9 +188,9 @@ fn j471_an_answer_needs_no_idle_user() {
 fn j471_a_refusal_names_the_tool_that_covers_the_command() {
     let mut r = rig();
     for (line, tool) in [
-        ("/workflow save one", "workflow_create"),
-        ("/depot", "depot_list"),
-        ("/runs", "runs_list"),
+        ("/route save one", "route_create"),
+        ("/depot", "depot_passengers"),
+        ("/runs", "recorded_runs_list"),
         ("/tool list", "tool_add"),
         ("/sessions", "no MCP tool covers"),
         ("/cancel", "session_cancel"),
@@ -211,21 +211,21 @@ fn j471_every_slash_command_is_runnable_or_refused_with_a_tool() {
     // (name, a line that exercises it, the text its refusal must carry; "" means it runs)
     let table: &[(&str, &str, &str)] = &[
         ("fork", "/fork look at the cache", ""),
-        ("delegate", "/delegate explore find the call sites", ""),
+        ("assign_driver", "/assign explore find the call sites", ""),
         ("compact", "/compact", ""),
         ("clear", "/clear", "no MCP tool covers"),
-        ("handoff", "/handoff", "handoff_create"),
-        ("ledger", "/ledger notes a line", "ledger_update"),
+        ("transfer", "/transfer", "transfer_create"),
+        ("logbook", "/logbook notes a line", "logbook_update"),
         ("model", "/model", ""),
-        ("advisor", "/advisor off", ""),
-        ("router", "/router off", ""),
-        ("workflow", "/workflow list", ""),
-        ("runs", "/runs", "runs_list"),
+        ("instructor", "/instructor off", ""),
+        ("navigator", "/navigator off", ""),
+        ("route", "/route list", ""),
+        ("runs", "/runs", "recorded_runs_list"),
         ("sessions", "/sessions", "no MCP tool covers"),
         ("tap", "/tap abc", "no MCP tool covers"),
-        ("depot", "/depot", "depot_list"),
+        ("depot", "/depot", "depot_passengers"),
         ("telemetry", "/telemetry", "no MCP tool covers"),
-        ("agents", "/agents", ""),
+        ("drivers", "/drivers", ""),
         ("accounts", "/accounts", ""),
         ("login", "/login", "no MCP tool covers"),
         ("logout", "/logout work", "no MCP tool covers"),

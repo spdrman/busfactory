@@ -1,11 +1,11 @@
 //! #479 (J8): a pool of attached sessions. Sessions register with a name, a directory, a model and a
-//! capacity; the scheduler hands each attached step to a free session that matches; extra steps wait
-//! in a queue; a dropped session's step is retried on another session exactly once; the run cap
-//! still applies; `attach_to` narrows which sessions a step may use; the plan says how many
+//! capacity; the route scheduler hands each attached stop to a free session that matches; extra stops wait
+//! in a queue; a dropped session's stop is retried on another session exactly once; the journey cap
+//! still applies; `attach_to` narrows which sessions a stop may use; the plan says how many
 //! sessions it needs at its widest point.
 
 use busfactory_core::attach_pool::{Pool, State};
-use busfactory_core::workflow::Workflow;
+use busfactory_core::route::Route;
 
 fn pool_of_two() -> Pool {
     let mut p = Pool::new(8);
@@ -18,12 +18,12 @@ fn running(p: &Pool) -> Vec<(String, String)> {
     p.rows()
         .into_iter()
         .filter(|r| r.state == State::Running)
-        .map(|r| (r.step, r.session.unwrap()))
+        .map(|r| (r.stop, r.session.unwrap()))
         .collect()
 }
 
 #[test]
-fn j479_four_parallel_steps_on_two_sessions_run_in_turn_and_all_finish() {
+fn j479_four_parallel_stops_on_two_sessions_run_in_turn_and_all_finish() {
     let mut p = pool_of_two();
     let slots: Vec<u64> = (1..=4)
         .map(|i| p.submit(&format!("lane-{i}"), None).unwrap())
@@ -37,7 +37,7 @@ fn j479_four_parallel_steps_on_two_sessions_run_in_turn_and_all_finish() {
     let q = p.rows().iter().filter(|r| r.state == State::Queued).count();
     assert_eq!(q, 2, "the other two wait in the queue, they do not fail");
     assert!(p.rows().iter().all(|r| r.state != State::Failed));
-    // The two running steps are on two different sessions.
+    // The two running stops are on two different sessions.
     let mut on: Vec<String> = running(&p).into_iter().map(|(_, s)| s).collect();
     on.sort();
     on.dedup();
@@ -50,7 +50,7 @@ fn j479_four_parallel_steps_on_two_sessions_run_in_turn_and_all_finish() {
         assert_eq!(
             next.len(),
             1,
-            "the freed session takes the next queued step"
+            "the freed session takes the next queued stop"
         );
     }
     for t in &slots {
@@ -70,7 +70,7 @@ fn j479_four_parallel_steps_on_two_sessions_run_in_turn_and_all_finish() {
 }
 
 #[test]
-fn j479_capacity_two_takes_two_steps_and_zero_is_refused() {
+fn j479_capacity_two_takes_two_stops_and_zero_is_refused() {
     let mut p = Pool::new(8);
     p.register("big", "/w", "opus", Some(2)).unwrap();
     assert!(p.register("zero", "/w", "opus", Some(0)).is_err());
@@ -90,10 +90,10 @@ fn j479_attach_to_picks_by_name_pattern_or_by_model_and_waits_when_nothing_match
     p.submit("by-name", Some("workspace-*")).unwrap();
     p.submit("by-model", Some("model:sonnet")).unwrap();
     let placed = p.assign();
-    let on = |step: &str| {
+    let on = |stop: &str| {
         p.rows()
             .into_iter()
-            .find(|r| r.step == step)
+            .find(|r| r.stop == stop)
             .unwrap()
             .session
             .unwrap()
@@ -122,7 +122,7 @@ fn j479_attach_to_picks_by_name_pattern_or_by_model_and_waits_when_nothing_match
 }
 
 #[test]
-fn j479_a_dropped_session_hands_its_step_to_another_once_and_never_to_two() {
+fn j479_a_dropped_session_hands_its_stop_to_another_once_and_never_to_two() {
     let mut p = pool_of_two();
     let t = p.submit("only", None).unwrap();
     let first = p.assign();
@@ -137,7 +137,7 @@ fn j479_a_dropped_session_hands_its_step_to_another_once_and_never_to_two() {
     assert_eq!(row.attempts, 2);
     // A late answer from the session that dropped is refused.
     assert!(!p.finish_by("workspace-a", t, true));
-    // The second drop does not retry again: the step fails.
+    // The second drop does not retry again: the stop fails.
     p.drop_session("other-b");
     assert_eq!(p.rows()[0].state, State::Failed);
     p.register("third", "/w", "opus", None).unwrap();
@@ -145,7 +145,7 @@ fn j479_a_dropped_session_hands_its_step_to_another_once_and_never_to_two() {
 }
 
 #[test]
-fn j479_the_run_cap_applies_to_attached_steps() {
+fn j479_the_journey_cap_applies_to_attached_stops() {
     let mut p = Pool::new(1);
     p.register("a", "/w", "opus", None).unwrap();
     p.register("b", "/w", "opus", None).unwrap();
@@ -159,7 +159,7 @@ fn j479_the_run_cap_applies_to_attached_steps() {
 }
 
 #[test]
-fn j479_rows_show_which_session_each_step_is_on() {
+fn j479_rows_show_which_session_each_stop_is_on() {
     let mut p = pool_of_two();
     p.submit("x", None).unwrap();
     p.submit("y", None).unwrap();
@@ -169,38 +169,38 @@ fn j479_rows_show_which_session_each_step_is_on() {
     assert_eq!(rows.iter().filter(|r| r.session.is_some()).count(), 2);
     assert!(rows
         .iter()
-        .find(|r| r.step == "z")
+        .find(|r| r.stop == "z")
         .unwrap()
         .session
         .is_none());
 }
 
 #[test]
-fn j479_attach_to_is_a_step_field_only_for_attached_steps() {
-    let ok = "name = \"w\"\n[[step]]\nagent = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
-    let wf = Workflow::parse("w", ok).unwrap();
-    assert_eq!(wf.steps[0].attach_to.as_deref(), Some("workspace-*"));
+fn j479_attach_to_is_a_stop_field_only_for_attached_stops() {
+    let ok = "name = \"w\"\n[[stop]]\nagent = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
+    let wf = Route::parse("w", ok).unwrap();
+    assert_eq!(wf.stops[0].attach_to.as_deref(), Some("workspace-*"));
     let wrong = ok.replace("runtime = \"attached\"\n", "");
     assert!(
-        Workflow::parse("w", &wrong).is_err(),
+        Route::parse("w", &wrong).is_err(),
         "attach_to means nothing on another runtime"
     );
     let bad = ok.replace("workspace-*", "[");
-    assert!(Workflow::parse("w", &bad).is_err());
+    assert!(Route::parse("w", &bad).is_err());
 }
 
 #[test]
-fn j479_the_widest_point_of_a_plan_counts_parallel_attached_steps() {
+fn j479_the_widest_point_of_a_plan_counts_parallel_attached_stops() {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/workflows/attached/pool-fanout.toml"
+        "/../../fixtures/routes/attached/pool-fanout.toml"
     ))
     .unwrap();
-    let wf = Workflow::parse("pool-fanout", &text).unwrap();
+    let wf = Route::parse("pool-fanout", &text).unwrap();
     assert_eq!(busfactory_core::attach_pool::widest(&wf), 4);
-    let seq = "name = \"s\"\n[[step]]\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"a\"\n[[step]]\nagent = \"plan\"\nruntime = \"attached\"\nprompt = \"{{prev.summary}}\"\n";
+    let seq = "name = \"s\"\n[[stop]]\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"a\"\n[[stop]]\nagent = \"plan\"\nruntime = \"attached\"\nprompt = \"{{prev.summary}}\"\n";
     assert_eq!(
-        busfactory_core::attach_pool::widest(&Workflow::parse("s", seq).unwrap()),
+        busfactory_core::attach_pool::widest(&Route::parse("s", seq).unwrap()),
         1
     );
 }
@@ -214,13 +214,13 @@ fn j479_the_docs_describe_the_pool_and_attach_to() {
 }
 
 #[test]
-fn j479_a_draft_step_carries_attach_to_both_ways() {
-    use busfactory_core::workflow::edit::{apply, open, DraftStep};
-    use busfactory_core::workflow::Runtime;
-    let file = "name = \"w\"\ndescription = \"d\"\n\n[[step]]\nagent = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
+fn j479_a_draft_stop_carries_attach_to_both_ways() {
+    use busfactory_core::route::edit::{apply, open, DraftStop};
+    use busfactory_core::route::Runtime;
+    let file = "name = \"w\"\ndescription = \"d\"\n\n[[stop]]\nagent = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
     let mut draft = open(file).unwrap();
     assert_eq!(
-        draft.steps[0].attach_to.as_deref(),
+        draft.stops[0].attach_to.as_deref(),
         Some("workspace-*"),
         "the draft dropped attach_to"
     );
@@ -229,45 +229,45 @@ fn j479_a_draft_step_carries_attach_to_both_ways() {
         file,
         "opening and saving changes nothing"
     );
-    draft.steps[0].attach_to = Some("model:opus".into());
-    draft.steps.push(DraftStep {
-        agent: "explore".into(),
+    draft.stops[0].attach_to = Some("model:opus".into());
+    draft.stops.push(DraftStop {
+        driver: "explore".into(),
         prompt: "q".into(),
         runtime: Runtime::Attached,
         attach_to: Some("lane-*".into()),
         ..Default::default()
     });
     let text = apply(file, "w", &draft).unwrap();
-    let wf = Workflow::parse("w", &text).unwrap();
+    let wf = Route::parse("w", &text).unwrap();
     assert_eq!(
-        wf.steps[0].attach_to.as_deref(),
+        wf.stops[0].attach_to.as_deref(),
         Some("model:opus"),
         "{text}"
     );
-    assert_eq!(wf.steps[1].attach_to.as_deref(), Some("lane-*"), "{text}");
-    draft.steps[1].attach_to = None;
+    assert_eq!(wf.stops[1].attach_to.as_deref(), Some("lane-*"), "{text}");
+    draft.stops[1].attach_to = None;
     let text = apply(&text, "w", &draft).unwrap();
     assert_eq!(
-        Workflow::parse("w", &text).unwrap().steps[1].attach_to,
+        Route::parse("w", &text).unwrap().stops[1].attach_to,
         None,
         "{text}"
     );
 }
 
 #[test]
-fn j479_tickets_stay_unique_after_a_prune_while_a_step_still_runs() {
+fn j479_tickets_stay_unique_after_a_prune_while_a_stop_still_runs() {
     let mut p = pool_of_two();
     let t1 = p.submit("one", None).unwrap();
     let t2 = p.submit("two", None).unwrap();
     p.assign();
     p.finish(t1, true);
-    // A second workflow starts while "two" still runs: it prunes, then submits.
+    // A second route starts while "two" still runs: it prunes, then submits.
     p.prune();
     let t3 = p.submit("three", None).unwrap();
     assert_ne!(
         t3,
         t2,
-        "a new step got the slot of a step that is still running: {:?}",
+        "a new stop got the slot of a stop that is still running: {:?}",
         p.rows()
     );
     let slots: Vec<u64> = p.rows().iter().map(|r| r.slot).collect();
@@ -282,8 +282,8 @@ fn j479_tickets_stay_unique_after_a_prune_while_a_step_still_runs() {
 }
 
 #[test]
-fn j479_a_session_that_answers_then_leaves_does_not_have_its_finished_step_requeued() {
-    use busfactory_core::attach::{Attachments, Dispatch, StepState, STEP_WITHIN};
+fn j479_a_session_that_answers_then_leaves_does_not_have_its_finished_stop_requeued() {
+    use busfactory_core::attach::{Attachments, Dispatch, StopState, STOP_WITHIN};
     use std::sync::Arc;
     use std::time::Instant;
     let now = Instant::now();
@@ -296,37 +296,37 @@ fn j479_a_session_that_answers_then_leaves_does_not_have_its_finished_step_reque
             .unwrap();
         att.accept(asked["code"].as_str().unwrap(), now).unwrap();
     }
-    // What the workflow does: submit, get placed, hand the step to that session.
+    // What the route does: submit, get placed, hand the stop to that session.
     let slot = pool.with(|p| p.submit("lane", None)).unwrap();
     let placed = pool.with(|p| p.assign());
     assert_eq!(placed, vec![(slot, "a".to_owned())]);
     let (reply, mut ended) = tokio::sync::oneshot::channel();
     att.handle(
-        Dispatch::Step {
+        Dispatch::Stop {
             name: "lane".into(),
             prompt: "p".into(),
-            within: STEP_WITHIN,
+            within: STOP_WITHIN,
             session: Some("a".into()),
             about: None,
             reply,
         },
         now,
     );
-    let pulled = att.next_step("a", now).unwrap();
-    let token = pulled["step"]["token"].as_str().unwrap().to_owned();
-    att.step_result("a", &token, "done", "all good", now)
+    let pulled = att.next_stop("a", now).unwrap();
+    let token = pulled["stop"]["token"].as_str().unwrap().to_owned();
+    att.stop_result("a", &token, "done", "all good", now)
         .unwrap();
     att.settle(now);
-    // The session answered and its process exits before the workflow's task wakes up.
+    // The session answered and its process exits before the route's task wakes up.
     att.detach("a");
     let end = ended.try_recv().unwrap().unwrap();
-    assert_eq!(end.state, StepState::Done);
-    // Whatever state the row is in by now, a step that ended Done is closed by its slot.
-    pool.with(|p| p.finish(slot, end.state == StepState::Done));
+    assert_eq!(end.state, StopState::Done);
+    // Whatever state the row is in by now, a stop that ended Done is closed by its slot.
+    pool.with(|p| p.finish(slot, end.state == StopState::Done));
     let rows = pool.with(|p| p.rows());
     assert_eq!(
         rows[0].state,
         State::Done,
-        "a step that finished Done went back to the queue: {rows:?}"
+        "a stop that finished Done went back to the queue: {rows:?}"
     );
 }

@@ -2,12 +2,12 @@
 mod rig;
 
 use busfactory_depot_core::report::Termination;
-use busfactory_depot_core::JobRequest;
+use busfactory_depot_core::PassengerRequest;
 use rig::{operator, request, rig, Rig, GIB};
 
 const MIB: u64 = 1 << 20;
 
-fn wanted(key: &str) -> JobRequest {
+fn wanted(key: &str) -> PassengerRequest {
     let mut wanted = request(key, &[]);
     wanted.profile = Some("p".into());
     wanted
@@ -50,7 +50,7 @@ async fn a_run_that_was_starved_makes_the_hint_ask_for_more_memory() {
 }
 
 #[tokio::test]
-async fn a_starved_peak_is_not_taken_for_what_the_job_needed() {
+async fn a_starved_peak_is_not_taken_for_what_the_passenger_needed() {
     let rig = rig().await;
     for key in ["1", "2", "3"] {
         starved(&rig, key, 80).await;

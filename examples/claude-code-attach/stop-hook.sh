@@ -3,8 +3,8 @@
 # never installs it, you do, in your own settings (see README.md next to this file).
 #
 # When a turn ends and you have switched attaching on (the marker file exists), it asks Claude
-# Code to keep going with one instruction: pull the next step from busfactory. It decides nothing else:
-# it answers no permission prompt and no elicitation, and it never reads a step itself.
+# Code to keep going with one instruction: pull the next stop from busfactory. It decides nothing else:
+# it answers no permission prompt and no elicitation, and it never reads a stop itself.
 #
 # Bounds: it does nothing without the marker, nothing when the turn is already a continuation
 # (`stop_hook_active`: true when Claude Code is
@@ -28,4 +28,4 @@ now=$(date +%s)
 last=$(cat "$stamp" 2>/dev/null || echo 0)
 [ $((now - last)) -ge 20 ] || exit 0
 echo "$now" > "$stamp"
-printf '%s\n' '{"decision":"block","reason":"busfactory is attached to this session. Call the busfactory next_step tool with wait_ms 20000. If it returns a step, carry it out here and answer with step_result (you may decline). If it returns no step, stop."}'
+printf '%s\n' '{"decision":"block","reason":"busfactory is attached to this session. Call the busfactory next_stop tool with wait_ms 20000. If it returns a stop, carry it out here and answer with stop_result (you may decline). If it returns no stop, stop."}'

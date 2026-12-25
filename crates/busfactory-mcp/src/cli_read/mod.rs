@@ -1,20 +1,20 @@
 //! J3 (#472): the read-only tools for the rest of the CLI, on the default surface next to
-//! `workflow_list` and `agent_list`. One module per family. Every tool only reads (nothing here
+//! `route_list` and `driver_list`. One module per family. Every tool only reads (nothing here
 //! writes a file, opens a credential or starts a process), takes a typed input that refuses a field
 //! it does not know, answers with `structuredContent` that has gone through the server's
 //! redactor, and is listed with `readOnlyHint`.
 
 mod account;
-mod agent;
 mod config;
 mod doctor;
-mod handoff;
-mod ledger;
+mod driver;
+mod logbook;
 mod memory;
 mod runs;
-mod schedule;
 mod session;
 mod skill;
+mod timetable;
+mod transfer;
 
 use std::io;
 
@@ -37,12 +37,12 @@ pub(crate) fn tools() -> Vec<Tool> {
         skill::tools(),
         account::tools(),
         session::tools(),
-        handoff::tools(),
-        ledger::tools(),
+        transfer::tools(),
+        logbook::tools(),
         memory::tools(),
         runs::tools(),
         config::tools(),
-        schedule::tools(),
+        timetable::tools(),
         doctor::tools(),
     ]
     .concat()
@@ -54,12 +54,12 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         .or_else(|| skill::call(server, name, args))
         .or_else(|| account::call(server, name, args))
         .or_else(|| session::call(server, name, args))
-        .or_else(|| handoff::call(server, name, args))
-        .or_else(|| ledger::call(server, name, args))
+        .or_else(|| transfer::call(server, name, args))
+        .or_else(|| logbook::call(server, name, args))
         .or_else(|| memory::call(server, name, args))
         .or_else(|| runs::call(server, name, args))
         .or_else(|| config::call(server, name, args))
-        .or_else(|| schedule::call(server, name, args))
+        .or_else(|| timetable::call(server, name, args))
         .or_else(|| doctor::call(server, name, args))
 }
 
@@ -146,7 +146,7 @@ pub(super) fn load_config(server: &Server) -> Result<core_config::Loaded, String
     .map_err(|e| e.to_string())
 }
 
-/// The continuity layout for `topic` (the newest ledger's when it is left out) and the config it
+/// The continuity layout for `topic` (the newest logbook's when it is left out) and the config it
 /// came from. A topic is a name, never a path.
 pub(super) fn layout(server: &Server, topic: Option<&str>) -> Result<(Layout, Config), String> {
     let loaded = load_config(server)?;

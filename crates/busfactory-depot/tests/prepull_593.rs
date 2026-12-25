@@ -6,7 +6,7 @@ use busfactory_depot_core::backend::Pull;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{Arch, JobRequest, JobState, Platform, ResourceRequest};
+use busfactory_depot_core::{Arch, PassengerRequest, PassengerState, Platform, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -14,18 +14,18 @@ fn reference(name: &str) -> String {
     format!("registry.local/{name}@sha256:{}", "a".repeat(64))
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(workers: &[&str], images: &[(&str, Arch)]) -> Pool {
+fn fleet(buses: &[&str], images: &[(&str, Arch)]) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    for id in workers {
-        backend.add_worker(
+    for id in buses {
+        backend.add_bus(
             id,
             ResourceRequest {
                 nano_cpus: 4_000_000_000,
@@ -46,72 +46,82 @@ fn pool(workers: &[&str], images: &[(&str, Arch)]) -> Pool {
         );
     }
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         backend,
         coordinator,
     }
 }
 
-impl Pool {
+impl Fleet {
     async fn ticks(&self, n: usize) {
         for _ in 0..n {
             self.coordinator.reconcile().await.unwrap();
         }
     }
 
-    fn pulled(&self, image: &str, worker: &str) -> Option<Pull> {
+    fn pulled(&self, image: &str, bus: &str) -> Option<Pull> {
         self.backend
             .pulls()
             .into_iter()
-            .find(|((i, w), _)| *i == reference(image) && w == worker)
+            .find(|((i, w), _)| *i == reference(image) && w == bus)
             .map(|(_, p)| p)
     }
 }
 
 #[tokio::test]
-async fn every_approved_image_ends_up_on_every_ready_node() {
-    let pool = pool(
+async fn every_approved_image_ends_up_on_every_ready_bus() {
+    let fleet = fleet(
         &["w1", "w2"],
-        &[("rust", Arch::Amd64), ("node", Arch::Amd64)],
+        &[("rust", Arch::Amd64), ("bus", Arch::Amd64)],
     );
-    pool.ticks(6).await;
-    for image in ["rust", "node"] {
-        for worker in ["w1", "w2"] {
+    fleet.ticks(6).await;
+    for image in ["rust", "bus"] {
+        for bus in ["w1", "w2"] {
             assert_eq!(
-                pool.pulled(image, worker),
+                fleet.pulled(image, bus),
                 Some(Pull::Pulled),
-                "{image} on {worker}"
+                "{image} on {bus}"
             );
         }
     }
 }
 
 #[tokio::test]
-async fn a_node_pulls_one_image_at_a_time() {
-    let pool = pool(&["w1"], &[("rust", Arch::Amd64), ("node", Arch::Amd64)]);
-    pool.ticks(1).await;
-    assert_eq!(pool.backend.pulls().len(), 1, "{:?}", pool.backend.pulls());
-    pool.ticks(1).await;
-    assert_eq!(pool.backend.pulls().len(), 2, "{:?}", pool.backend.pulls());
+async fn a_bus_pulls_one_image_at_a_time() {
+    let fleet = fleet(&["w1"], &[("rust", Arch::Amd64), ("bus", Arch::Amd64)]);
+    fleet.ticks(1).await;
+    assert_eq!(
+        fleet.backend.pulls().len(),
+        1,
+        "{:?}",
+        fleet.backend.pulls()
+    );
+    fleet.ticks(1).await;
+    assert_eq!(
+        fleet.backend.pulls().len(),
+        2,
+        "{:?}",
+        fleet.backend.pulls()
+    );
 }
 
 #[tokio::test]
 async fn an_image_for_another_architecture_is_not_pulled() {
-    let pool = pool(&["w1"], &[("rust", Arch::Amd64), ("arm", Arch::Arm64)]);
-    pool.ticks(6).await;
-    assert_eq!(pool.pulled("rust", "w1"), Some(Pull::Pulled));
-    assert_eq!(pool.pulled("arm", "w1"), None);
+    let fleet = fleet(&["w1"], &[("rust", Arch::Amd64), ("arm", Arch::Arm64)]);
+    fleet.ticks(6).await;
+    assert_eq!(fleet.pulled("rust", "w1"), Some(Pull::Pulled));
+    assert_eq!(fleet.pulled("arm", "w1"), None);
 }
 
 #[tokio::test]
-async fn a_failed_pull_is_not_retried_and_does_not_stop_jobs() {
-    let pool = pool(&["w1"], &[("rust", Arch::Amd64)]);
-    pool.backend.fail_pulls();
-    pool.ticks(8).await;
-    assert!(matches!(pool.pulled("rust", "w1"), Some(Pull::Failed(_))));
-    assert_eq!(pool.backend.pull_calls(), 2);
-    let request: JobRequest = serde_json::from_value(serde_json::json!({
+async fn a_failed_pull_is_not_retried_and_does_not_stop_passengers() {
+    let fleet = fleet(&["w1"], &[("rust", Arch::Amd64)]);
+    fleet.backend.fail_pulls();
+    fleet.ticks(8).await;
+    assert!(matches!(fleet.pulled("rust", "w1"), Some(Pull::Failed(_))));
+    assert_eq!(fleet.backend.pull_calls(), 2);
+    let request: PassengerRequest = serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
         "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
@@ -123,10 +133,14 @@ async fn a_failed_pull_is_not_retried_and_does_not_stop_jobs() {
         name: "alice".into(),
         operator: false,
     };
-    let job = pool.coordinator.submit(&alice, &request).unwrap().job_id;
-    pool.ticks(2).await;
+    let passenger = fleet
+        .coordinator
+        .submit(&alice, &request)
+        .unwrap()
+        .ticket_id;
+    fleet.ticks(2).await;
     assert_eq!(
-        pool.coordinator.status(&alice, job).unwrap().state,
-        JobState::Running
+        fleet.coordinator.status(&alice, passenger).unwrap().state,
+        PassengerState::Running
     );
 }

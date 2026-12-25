@@ -6,9 +6,9 @@ import { useOnScreen } from "../../../shell/useOnScreen";
 import { useTrace } from "../../trace/context";
 import { layout, NODE_H, NODE_W } from "./layout";
 import { FULL_VIEW, visibleGraph, type StatusFilter, type View } from "./model";
-import { AgentNode, DelegationEdge, type AgentFlowNode, type DelegationFlowEdge } from "./parts";
+import { DriverNode, DelegationEdge, type DriverFlowNode, type DelegationFlowEdge } from "./parts";
 
-const nodeTypes = { agent: AgentNode };
+const nodeTypes = { driver: DriverNode };
 const edgeTypes = { delegation: DelegationEdge };
 const LEVELS: (Visibility | "all")[] = ["all", "observed", "correlated", "inferred", "unavailable"];
 
@@ -29,10 +29,10 @@ function Canvas() {
     [],
   );
 
-  // An agent that did not change keeps its node object, so only what moved is drawn again.
-  const cache = useRef(new Map<string, { stamp: unknown[]; node: AgentFlowNode }>());
+  // A driver that did not change keeps its node object, so only what moved is drawn again.
+  const cache = useRef(new Map<string, { stamp: unknown[]; node: DriverFlowNode }>());
   const nodes = useMemo(() => {
-    const next = new Map<string, { stamp: unknown[]; node: AgentFlowNode }>();
+    const next = new Map<string, { stamp: unknown[]; node: DriverFlowNode }>();
     for (const s of visible.shown) {
       const at = positions.get(s.key)!;
       const selected = selection?.key === s.key && selection.kind === "agent";
@@ -94,7 +94,7 @@ function Canvas() {
 
   // Every workspace stays mounted. A canvas nobody can see is not redrawn as events arrive.
   const [canvas, onScreen] = useOnScreen();
-  const drawn = useRef<{ nodes: AgentFlowNode[]; edges: DelegationFlowEdge[] }>({ nodes: [], edges: [] });
+  const drawn = useRef<{ nodes: DriverFlowNode[]; edges: DelegationFlowEdge[] }>({ nodes: [], edges: [] });
   if (onScreen) drawn.current = { nodes, edges };
 
   // Fit when the view changes or the first nodes arrive, never on a live append: the person
@@ -113,7 +113,7 @@ function Canvas() {
   return (
     <div className="graph">
       <div className="graph__bar" role="toolbar" aria-label="Graph view">
-        <input type="search" aria-label="Search agents" placeholder="Search id, role, status" value={view.search} onChange={(e) => setView({ ...view, search: e.target.value })} />
+        <input type="search" aria-label="Search drivers" placeholder="Search id, role, status" value={view.search} onChange={(e) => setView({ ...view, search: e.target.value })} />
         <label>
           Evidence{" "}
           <select value={view.level} onChange={(e) => setView({ ...view, level: e.target.value as View["level"] })}>
@@ -140,12 +140,12 @@ function Canvas() {
           </button>
         )}
         <span role="status" className="muted">
-          {graph ? `${visible.shown.length} of ${graph.agents} agents shown` : "Waiting for events..."}
+          {graph ? `${visible.shown.length} of ${graph.drivers} drivers shown` : "Waiting for events..."}
           {visible.hidden > 0 ? `, ${visible.hidden} not shown: search, focus or expand to reach them` : ""}
         </span>
       </div>
       {graph && <p className="graph__legend muted">{graph.levels}</p>}
-      <div className="graph__canvas" aria-label="Agent graph: who delegated to whom" role="group" ref={canvas}>
+      <div className="graph__canvas" aria-label="Driver graph: who delegated to whom" role="group" ref={canvas}>
         <ReactFlow
           nodes={drawn.current.nodes}
           edges={drawn.current.edges}

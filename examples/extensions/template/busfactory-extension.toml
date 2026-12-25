@@ -61,7 +61,7 @@ wall_time_secs = 600
 
 [normalizer]
 # One JSON object per line, one event per line. A CLI whose events need state across lines
-# (a tool use matched to the agent that made it, for one) needs a parser the host does not host yet.
+# (a tool use matched to the driver that made it, for one) needs a parser the host does not host yet.
 engine = "declarative-jsonl"
 
 [[normalizer.rule]]

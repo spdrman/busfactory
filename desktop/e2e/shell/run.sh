@@ -37,14 +37,14 @@ case "\$1" in --version) cat "$bin/version.txt"; exit 0;; --help) cat "$bin/help
 case "\$(cat)" in *slow*) sleep 60;; esac
 cat "$bin/stream.jsonl"
 EOF
-# The lead of a workflow run is a model, so the stand-in command adds the scripted one tests use.
+# The lead of a route run is a model, so the stand-in command adds the scripted one tests use.
 printf '[Text("done"), Stop(EndTurn)]' > "$HOME/lead.ron"
 cat > "$bin/busfactory" <<EOF
 #!/bin/sh
-# The app calls: --cwd DIR workflow run|resume ...
+# The app calls: --cwd DIR route run|resume ...
 dir=\$2 verb=\$4
 shift 4
-exec "$ws/debug/busfactory" --cwd "\$dir" workflow "\$verb" --script "$HOME/lead.ron" "\$@"
+exec "$ws/debug/busfactory" --cwd "\$dir" route "\$verb" --script "$HOME/lead.ron" "\$@"
 EOF
 chmod 755 "$bin/codex" "$bin/busfactory"
 export PATH="$bin:$PATH"

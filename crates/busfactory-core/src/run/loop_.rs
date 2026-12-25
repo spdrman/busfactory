@@ -1,12 +1,12 @@
-//! A run as an actor (02 section 3.3): one tokio task that owns its `Conversation`, talks to
+//! A shift as an actor (02 section 3.3): one tokio task that owns its `Conversation`, talks to
 //! the provider and the tool executor, and tells the rest of the engine only through `Msg`.
 //!
 //! Around the plain tool loop sit the hooks (01 section 6), the retry rules (02 section 6) and
 //! the budgets (01 section 1.1). Mail is read at turn boundaries: a user message is appended
 //! (through `user_prompt_submit` for a lead), `Compact` compacts, and a permission answer is
-//! only ever consumed while the run waits for it. Compaction itself lives in `compact.rs`: this
+//! only ever consumed while the shift waits for it. Compaction itself lives in `compact.rs`: this
 //! file decides when (a `Compact` mail, `auto_compact_at`, `ContextTooLong`) and calls whatever
-//! `RunDeps::compactor` holds. A run also keeps its transcript on disk (`transcript.rs`) and can
+//! `ShiftDeps::compactor` holds. A shift also keeps its transcript on disk (`transcript.rs`) and can
 //! start from a parent's conversation (a fork) or from its own transcript (a resume).
 
 mod assist;
@@ -32,15 +32,15 @@ use super::fallback::Fallback;
 use super::result;
 use super::transcript::{self, Kind, Line, RunMeta, Transcript};
 use super::{
-    AccountName, AgentName, ContentBlock, Conversation, Message, MessageRole, ModelId, RunError,
-    RunErrorKind, RunId, RunResult, RunStatus,
+    AccountName, ContentBlock, Conversation, DriverName, Message, MessageRole, ModelId, ShiftError,
+    ShiftErrorKind, ShiftId, ShiftResult, ShiftStatus,
 };
 use assist::{LeadAssist, RetryDecision};
 
-use crate::agent::{AgentDef, HookKind, HookSet, HookSpec, PermissionMode, Role};
 use crate::assist::Assist;
 use crate::context::{self, ContextInput};
 use crate::credentials::CredentialSource;
+use crate::driver::{DriverDef, HookKind, HookSet, HookSpec, PermissionMode, Role};
 use crate::hooks::{Fired, HookInput, HookRunner};
 use crate::ids::PermissionId;
 use crate::msg::{Decision, HookEvent, Msg, PermissionRequest, ToolCall, ToolResult};
@@ -48,13 +48,13 @@ use crate::tool::{Signal, ToolCx, ToolError, ToolLimits};
 use crate::tools::{effective_tools, EffectiveTools, ToolExecutor};
 use crate::worktree::{self, WorktreeInfo};
 
-/// Slots in a run's mailbox (08 section 3).
+/// Slots in a shift's mailbox (08 section 3).
 pub const MAILBOX_CAPACITY: usize = 64;
 /// Slots in the channel the provider streams chunks into (08 section 2).
 pub const STREAM_CAPACITY: usize = 1024;
 
 #[derive(Debug)]
-pub enum RunMail {
+pub enum ShiftMail {
     /// Appended to the conversation before the next request.
     UserMessage(String),
     Permission {
@@ -66,24 +66,24 @@ pub enum RunMail {
     /// A background child ended: its wrapped result (01 section 5.3) goes to the model as a
     /// message before the next request.
     ChildFinished(String),
-    /// A tool call the run makes at its next turn boundary in place of a request, with the
-    /// result in hand afterwards: `/fix <text>` typed while the lead runs is a `workflow` call.
+    /// A tool call the shift makes at its next turn boundary in place of a request, with the
+    /// result in hand afterwards: `/fix <text>` typed while the lead shifts is a `route` call.
     Call {
         tool: smol_str::SmolStr,
         input: serde_json::Value,
     },
-    /// A fork is starting from this run (01 section 5.2): at the next turn boundary the run
+    /// A fork is starting from this shift (01 section 5.2): at the next turn boundary the shift
     /// answers with a copy of its conversation.
     Fork {
         reply: oneshot::Sender<Conversation>,
     },
-    /// `/model`: from the next request on, the run talks to this model. A request already in
+    /// `/model`: from the next request on, the shift talks to this model. A request already in
     /// flight finishes on the old one.
     Model(ModelSwitch),
 }
 
-/// Where a run's requests go: the provider, the credential, the model and the account. A run
-/// starts with the one in its `RunConfig` and `RunDeps`; `RunMail::Model` replaces it. The four
+/// Where a shift's requests go: the provider, the credential, the model and the account. A shift
+/// starts with the one in its `ShiftConfig` and `ShiftDeps`; `ShiftMail::Model` replaces it. The four
 /// change together, because a model only means something on its own provider.
 #[derive(Clone)]
 pub struct ModelSwitch {
@@ -99,29 +99,29 @@ impl std::fmt::Debug for ModelSwitch {
     }
 }
 
-pub struct RunHandle {
-    pub id: RunId,
+pub struct ShiftHandle {
+    pub id: ShiftId,
     pub cancel: CancellationToken,
-    pub mailbox: mpsc::Sender<RunMail>,
+    pub mailbox: mpsc::Sender<ShiftMail>,
     pub join: JoinHandle<()>,
 }
 
-/// Where a run's conversation comes from.
+/// Where a shift's conversation comes from.
 pub enum Start {
     /// Built from the definition and the task (01 section 5.1).
     New,
     /// The parent's conversation with the task already added (01 section 5.2).
     Fork(Box<Conversation>),
-    /// The run's own transcript, plus `RunConfig::prompt` as a new user message (01 section 5.4).
+    /// The shift's own transcript, plus `ShiftConfig::prompt` as a new user message (01 section 5.4).
     Resume,
 }
 
-/// Everything that names this run.
-pub struct RunConfig {
-    pub run: RunId,
-    pub def: AgentDef,
+/// Everything that names this shift.
+pub struct ShiftConfig {
+    pub shift: ShiftId,
+    pub def: DriverDef,
     pub prompt: String,
-    pub parent: Option<RunId>,
+    pub parent: Option<ShiftId>,
     pub depth: u8,
     pub model: ModelId,
     pub account: AccountName,
@@ -141,30 +141,30 @@ pub struct RunConfig {
     /// section 4.3). The definition's `background: true` and the caller's `background` both
     /// end up here.
     pub background: bool,
-    /// `limits.max_spawn_depth`: at `depth` this far down the run is not offered `delegate`.
+    /// `limits.max_spawn_depth`: at `depth` this far down the shift is not offered `assign_driver`.
     pub max_spawn_depth: u8,
-    /// A tool call the run opens with in place of its first request, and then goes on with the
-    /// result in hand: `@agent-<name> <rest>` is a foreground `delegate` (01 section 4.2), `/fix
-    /// <text>` and `--workflow` are a `workflow` call (01 section 8.4).
+    /// A tool call the shift opens with in place of its first request, and then goes on with the
+    /// result in hand: `@driver-<name> <rest>` is a foreground `assign_driver` (01 section 4.2), `/fix
+    /// <text>` and `--route` are a `route` call (01 section 8.4).
     pub forced: Vec<(smol_str::SmolStr, serde_json::Value)>,
     pub start: Start,
-    /// The worktree `cwd` points into, removed when the run ends if nothing in it changed.
+    /// The worktree `cwd` points into, removed when the shift ends if nothing in it changed.
     pub worktree: Option<WorktreeInfo>,
 }
 
-/// What the run talks to.
-pub struct RunDeps {
+/// What the shift talks to.
+pub struct ShiftDeps {
     pub provider: Arc<dyn Provider>,
     pub creds: Arc<dyn CredentialSource>,
     pub tools: Arc<ToolExecutor>,
     pub tx: mpsc::Sender<Msg>,
     pub hooks: Arc<HookRunner>,
-    /// What compacts a conversation (B2.2). Without one a `ContextTooLong` fails the run and
-    /// `RunMail::Compact` is dropped.
+    /// What compacts a conversation (B2.2). Without one a `ContextTooLong` fails the shift and
+    /// `ShiftMail::Compact` is dropped.
     pub compactor: Option<Arc<dyn Compactor>>,
-    /// The advisor, the router and the session ledger (B2.3). Without it nobody is consulted.
+    /// The instructor, the navigator and the session shift log (B2.3). Without it nobody is consulted.
     pub assist: Option<Arc<Assist>>,
-    /// The accounts the run moves to when its own fails before the first token of a turn (F9).
+    /// The accounts the shift moves to when its own fails before the first token of a turn (F9).
     /// Without one a failure ends or retries as it always did.
     pub fallback: Option<Arc<Fallback>>,
 }
@@ -179,20 +179,20 @@ pub trait Compactor: Send + Sync {
         cancel: &CancellationToken,
     ) -> Result<(), String>;
 
-    /// The auto-handoff of 01 section 5.5, which a lead run writes between `pre_compact` and the
+    /// The auto-transfer of 01 section 5.5, which a lead shift writes between `pre_compact` and the
     /// summary. The path of what it wrote, if it wrote one; the default writes nothing.
-    async fn handoff(&self, _conv: &Conversation) -> Result<Option<PathBuf>, String> {
+    async fn transfer(&self, _conv: &Conversation) -> Result<Option<PathBuf>, String> {
         Ok(None)
     }
 }
 
-/// Starts the run's task. Must be called inside a tokio runtime.
-pub fn spawn(cfg: RunConfig, deps: RunDeps) -> RunHandle {
+/// Starts the shift's task. Must be called inside a tokio runtime.
+pub fn spawn(cfg: ShiftConfig, deps: ShiftDeps) -> ShiftHandle {
     let cancel = CancellationToken::new();
     let (mailbox, mail) = mpsc::channel(MAILBOX_CAPACITY);
-    let id = cfg.run;
+    let id = cfg.shift;
     let join = tokio::spawn(task(cfg, deps, cancel.clone(), mail));
-    RunHandle {
+    ShiftHandle {
         id,
         cancel,
         mailbox,
@@ -201,12 +201,12 @@ pub fn spawn(cfg: RunConfig, deps: RunDeps) -> RunHandle {
 }
 
 struct End {
-    status: RunStatus,
-    error: Option<RunError>,
+    status: ShiftStatus,
+    error: Option<ShiftError>,
 }
 
 impl End {
-    fn of(status: RunStatus) -> Self {
+    fn of(status: ShiftStatus) -> Self {
         Self {
             status,
             error: None,
@@ -214,26 +214,26 @@ impl End {
     }
 }
 
-/// The three things every step of the run needs.
+/// The three things every step of the shift needs.
 struct Task<'a> {
-    cfg: &'a RunConfig,
-    deps: &'a RunDeps,
+    cfg: &'a ShiftConfig,
+    deps: &'a ShiftDeps,
     cancel: &'a CancellationToken,
     /// `None` when it could not be opened or a write failed (reported once).
     transcript: Mutex<Option<Transcript>>,
-    /// A tool the router chose for the next request (`tool_choice`), taken by `request`.
+    /// A tool the navigator chose for the next request (`tool_choice`), taken by `request`.
     hint: Mutex<Option<smol_str::SmolStr>>,
-    /// Where the next request goes; `RunMail::Model` replaces it at a turn boundary.
+    /// Where the next request goes; `ShiftMail::Model` replaces it at a turn boundary.
     now: Mutex<ModelSwitch>,
-    /// Set when the last stop passed the agent's `done_when` or `output_schema`.
+    /// Set when the last stop passed the driver's `done_when` or `output_schema`.
     verified: AtomicBool,
 }
 
 async fn task(
-    cfg: RunConfig,
-    deps: RunDeps,
+    cfg: ShiftConfig,
+    deps: ShiftDeps,
     cancel: CancellationToken,
-    mut mail: mpsc::Receiver<RunMail>,
+    mut mail: mpsc::Receiver<ShiftMail>,
 ) {
     let started = Instant::now();
     let t = Task {
@@ -250,9 +250,9 @@ async fn task(
         }),
         verified: AtomicBool::new(false),
     };
-    t.send(Msg::RunStarted {
-        run: cfg.run,
-        agent: cfg.def.name.clone(),
+    t.send(Msg::ShiftStarted {
+        shift: cfg.shift,
+        driver: cfg.def.name.clone(),
         role: cfg.def.role,
         parent: cfg.parent,
         model: cfg.model.clone(),
@@ -269,7 +269,7 @@ async fn task(
     );
     let path = cfg
         .runs_dir
-        .join(cfg.run.to_string())
+        .join(cfg.shift.to_string())
         .join("conversation.jsonl");
     let kind = match &cfg.start {
         Start::New => Kind::Run,
@@ -319,20 +319,20 @@ async fn task(
     let mut conv = match built {
         Ok(conv) => conv,
         Err(e) => {
-            let error = RunError {
-                kind: RunErrorKind::Internal,
+            let error = ShiftError {
+                kind: ShiftErrorKind::Internal,
                 message: format!("building the context failed: {e}"),
                 retryable: false,
             };
             let end = End {
-                status: RunStatus::Failed,
+                status: ShiftStatus::Failed,
                 error: Some(error),
             };
             return t.finish(Conversation::default(), 0, started, end).await;
         }
     };
 
-    t.ledger_begin(&conv);
+    t.logbook_begin(&conv);
     let mut eff = effective_tools(
         &cfg.def,
         cfg.def.role,
@@ -340,7 +340,7 @@ async fn task(
         cfg.background || cfg.def.background,
         cfg.max_spawn_depth,
     );
-    // What was added to the session since the last run counts from this one (#477).
+    // What was added to the session since the last shift counts from this one (#477).
     eff.allow
         .extend(deps.tools.live().allow_for(cfg.def.name.as_str()));
     // A fork cannot fork (01 section 5.2).
@@ -348,13 +348,13 @@ async fn task(
         eff.allow.retain(|p| p.tool != "fork");
     }
 
-    // The transcript: who the run is, the system prompt, then the messages as they come. A
+    // The transcript: who the shift is, the system prompt, then the messages as they come. A
     // resumed run only adds to what is there.
     match Transcript::open(&path) {
         Ok(mut tr) => {
             let meta = Line::Start(RunMeta {
                 kind,
-                agent: cfg.def.name.clone(),
+                driver: cfg.def.name.clone(),
                 model: cfg.model.clone(),
                 account: cfg.account.clone(),
                 parent: cfg.parent,
@@ -409,7 +409,7 @@ impl Task<'_> {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The transcript could not be written: say so once and stop trying. The run goes on, it
+    /// The transcript could not be written: say so once and stop trying. The shift goes on, it
     /// just cannot be resumed from the file.
     async fn transcript_failed(&self, e: &std::io::Error) {
         *self.lock() = None;
@@ -442,13 +442,13 @@ impl Task<'_> {
         }
     }
 
-    /// A run a person talks to: the lead, not a fork of it. Only its user messages go through
+    /// A shift a person talks to: the lead, not a fork of it. Only its user messages go through
     /// `user_prompt_submit`, and it is the one that ends with `stop`.
     fn user_facing(&self) -> bool {
         self.cfg.def.role == Role::Lead && !matches!(self.cfg.start, Start::Fork(_))
     }
 
-    /// Sends `msg`; a closed channel means nobody is listening any more, so the run stops.
+    /// Sends `msg`; a closed channel means nobody is listening any more, so the shift stops.
     async fn send(&self, msg: Msg) {
         if self.deps.tx.send(msg).await.is_err() {
             self.cancel.cancel();
@@ -478,13 +478,13 @@ impl Task<'_> {
         let input = HookInput {
             event,
             matcher,
-            run: Some(cfg.run),
-            agent: cfg.def.name.as_str(),
+            shift: Some(cfg.shift),
+            driver: cfg.def.name.as_str(),
             role: cfg.def.role,
             cwd: &cfg.cwd,
             transcript_path: Some(
                 cfg.runs_dir
-                    .join(cfg.run.to_string())
+                    .join(cfg.shift.to_string())
                     .join("transcript.jsonl"),
             ),
             permission_mode: mode,
@@ -499,7 +499,7 @@ impl Task<'_> {
             .await;
         for ran in &fired.ran {
             self.send(Msg::HookFired {
-                run: Some(cfg.run),
+                shift: Some(cfg.shift),
                 event,
                 outcome: ran.outcome.clone(),
             })
@@ -508,13 +508,13 @@ impl Task<'_> {
         fired
     }
 
-    /// `subagent_start` for a worker, then `user_prompt_submit` and the `session_start` text
+    /// `subagent_start` for a driver, then `user_prompt_submit` and the `session_start` text
     /// for the lead's first prompt. `Some` when a hook refused the prompt.
     async fn begin(&self, conv: &mut Conversation) -> Option<End> {
         let cfg = self.cfg;
         let mode = cfg.def.permission_mode;
         let mut context = cfg.context.clone();
-        if cfg.def.role == Role::Worker {
+        if cfg.def.role == Role::Driver {
             let name = cfg.def.name.to_string();
             self.fire(
                 HookEvent::SubagentStart,
@@ -531,9 +531,9 @@ impl Task<'_> {
                 .await;
             if let Some(b) = fired.block {
                 return Some(End {
-                    status: RunStatus::Denied,
-                    error: Some(RunError {
-                        kind: RunErrorKind::Denied,
+                    status: ShiftStatus::Denied,
+                    error: Some(ShiftError {
+                        kind: ShiftErrorKind::Denied,
                         message: format!("prompt refused by hook {}: {}", b.hook, b.reason),
                         retryable: false,
                     }),
@@ -550,12 +550,12 @@ impl Task<'_> {
         None
     }
 
-    /// Reads the mailbox at a turn boundary: `queued` first (mail that arrived while the run
+    /// Reads the mailbox at a turn boundary: `queued` first (mail that arrived while the shift
     /// waited for a permission answer), then whatever is waiting now.
     async fn boundary(
         &self,
-        mail: &mut mpsc::Receiver<RunMail>,
-        queued: &mut Vec<RunMail>,
+        mail: &mut mpsc::Receiver<ShiftMail>,
+        queued: &mut Vec<ShiftMail>,
         conv: &mut Conversation,
         mode: PermissionMode,
         pre_tokens: u64,
@@ -567,10 +567,10 @@ impl Task<'_> {
         let mut call = None;
         for m in queued.drain(..) {
             match m {
-                RunMail::UserMessage(text) => {
+                ShiftMail::UserMessage(text) => {
                     let mut blocks = Vec::new();
-                    // Only the user's own prompt goes past `user_prompt_submit`; a worker's
-                    // `send_message` text comes from another run.
+                    // Only the user's own prompt goes past `user_prompt_submit`; a driver's
+                    // `send_message` text comes from another shift.
                     if self.user_facing() {
                         let extra = Map::from_iter([("prompt".to_owned(), json!(text))]);
                         let fired = self
@@ -588,25 +588,27 @@ impl Task<'_> {
                         at: SystemTime::UNIX_EPOCH,
                     });
                 }
-                RunMail::Compact => compact = true,
-                RunMail::Model(to) => *self.now.lock().unwrap_or_else(PoisonError::into_inner) = to,
-                RunMail::Call { tool, input } => call = Some((tool, input)),
-                RunMail::ChildFinished(report) => {
+                ShiftMail::Compact => compact = true,
+                ShiftMail::Model(to) => {
+                    *self.now.lock().unwrap_or_else(PoisonError::into_inner) = to
+                }
+                ShiftMail::Call { tool, input } => call = Some((tool, input)),
+                ShiftMail::ChildFinished(report) => {
                     conv.messages
                         .push(Message::text(MessageRole::User, &report));
                 }
-                RunMail::Fork { reply } => {
+                ShiftMail::Fork { reply } => {
                     // The fork starts from the conversation as it stands, mail so far included.
                     let _ = reply.send(conv.clone());
                 }
                 // Only meaningful while a prompt is open; a late answer is stale.
-                RunMail::Permission { .. } => {}
+                ShiftMail::Permission { .. } => {}
             }
         }
         if compact {
             if let Err(why) = self.compact(conv, "manual", mode, pre_tokens).await {
                 self.send(Msg::IoError {
-                    context: format!("compacting {}", self.cfg.run),
+                    context: format!("compacting {}", self.cfg.shift),
                     error: why,
                 })
                 .await;
@@ -615,7 +617,7 @@ impl Task<'_> {
         call
     }
 
-    /// The order of 01 section 5.5: `pre_compact` hooks, the lead's auto-handoff, the summary,
+    /// The order of 01 section 5.5: `pre_compact` hooks, the lead's auto-transfer, the summary,
     /// the `compact_boundary` line, then `Compacted`. The transcript keeps every message that
     /// was there; only the live context shrinks.
     async fn compact(
@@ -636,12 +638,12 @@ impl Task<'_> {
             .await;
         self.save(conv).await;
         if self.user_facing() {
-            match compactor.handoff(conv).await {
-                Ok(Some(path)) => self.send(Msg::HandoffWritten { path }).await,
+            match compactor.transfer(conv).await {
+                Ok(Some(path)) => self.send(Msg::TransferWritten { path }).await,
                 Ok(None) => {}
                 Err(why) => {
                     self.send(Msg::IoError {
-                        context: "writing the auto-handoff".into(),
+                        context: "writing the auto-transfer".into(),
                         error: why,
                     })
                     .await
@@ -658,7 +660,7 @@ impl Task<'_> {
             t.mark(conv.messages.len());
         }
         self.send(Msg::Compacted {
-            run: self.cfg.run,
+            shift: self.cfg.shift,
             pre_tokens,
         })
         .await;
@@ -692,7 +694,7 @@ impl Task<'_> {
             cache_hint: CacheHint::AfterSystem,
             logprobs: false,
             metadata: RequestMetadata {
-                run_id: Some(cfg.run.to_string()),
+                shift_id: Some(cfg.shift.to_string()),
                 session_id: None,
             },
         }
@@ -729,7 +731,7 @@ impl Task<'_> {
             .unwrap_or_else(PoisonError::into_inner)
             .account
             .clone()];
-        // The router may have named the tool to call; it holds for every attempt of this turn.
+        // The navigator may have named the tool to call; it holds for every attempt of this turn.
         let choice = match self
             .hint
             .lock()
@@ -746,19 +748,19 @@ impl Task<'_> {
                 self.note_waiting("").await;
                 waiting = false;
             }
-            // Taken now: a switch that lands while this request runs applies to the next one.
+            // Taken now: a switch that lands while this request shifts applies to the next one.
             let to = self
                 .now
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
-            let (result, emitted) = stream_turn(self.deps, &to, cfg.run, req, self.cancel).await;
+            let (result, emitted) = stream_turn(self.deps, &to, cfg.shift, req, self.cancel).await;
             let e = match result {
                 Ok(resp) => return Ok(resp),
                 Err(e) => e,
             };
             if e.kind == ProviderErrorKind::Cancelled || self.cancel.is_cancelled() {
-                return Err(End::of(RunStatus::Cancelled));
+                return Err(End::of(ShiftStatus::Cancelled));
             }
             match e.kind {
                 ProviderErrorKind::Auth | ProviderErrorKind::Quota
@@ -782,7 +784,7 @@ impl Task<'_> {
                         format!("account {who}: {what}, run busfactory account test {who}");
                     let mut end = failed(conv, banner, false);
                     if let Some(e) = end.error.as_mut() {
-                        e.kind = RunErrorKind::Auth;
+                        e.kind = ShiftErrorKind::Auth;
                     }
                     return Err(end);
                 }
@@ -799,18 +801,18 @@ impl Task<'_> {
                     );
                     let mut end = failed(conv, banner, false);
                     if let Some(e) = end.error.as_mut() {
-                        e.kind = RunErrorKind::Quota;
+                        e.kind = ShiftErrorKind::Quota;
                     }
                     return Err(end);
                 }
                 ProviderErrorKind::ContentFilter => {
                     let mut end = failed(
                         conv,
-                        format!("run ended early: the provider's content filter refused the request ({})", e.message),
+                        format!("shift ended early: the provider's content filter refused the request ({})", e.message),
                         false,
                     );
                     if let Some(e) = end.error.as_mut() {
-                        e.kind = RunErrorKind::ContentFilter;
+                        e.kind = ShiftErrorKind::ContentFilter;
                     }
                     return Err(end);
                 }
@@ -822,7 +824,7 @@ impl Task<'_> {
                             return Err(failed(
                                 conv,
                                 format!(
-                                    "run ended early: {} (compacting failed: {why})",
+                                    "shift ended early: {} (compacting failed: {why})",
                                     e.message
                                 ),
                                 false,
@@ -844,7 +846,7 @@ impl Task<'_> {
                     waiting = true;
                     tokio::select! {
                         biased;
-                        () = self.cancel.cancelled() => return Err(End::of(RunStatus::Cancelled)),
+                        () = self.cancel.cancelled() => return Err(End::of(ShiftStatus::Cancelled)),
                         () = sleep(wait) => {}
                     }
                 }
@@ -854,7 +856,7 @@ impl Task<'_> {
                 _ => {
                     return Err(failed(
                         conv,
-                        format!("run ended early: {}", e.message),
+                        format!("shift ended early: {}", e.message),
                         e.retryable,
                     ))
                 }
@@ -862,8 +864,8 @@ impl Task<'_> {
         }
     }
 
-    /// F9: `e` came from the account the run is on. When nothing of the turn has reached the
-    /// user yet and the fallback chain has an account for this kind of failure, the run moves
+    /// F9: `e` came from the account the shift is on. When nothing of the turn has reached the
+    /// user yet and the fallback chain has an account for this kind of failure, the shift moves
     /// there (the transcript and the graph record it) and this answers true: the caller asks
     /// again, with a fresh retry budget. Never after the first `TextDelta`, `ThinkingDelta` or
     /// `ToolUseStart`.
@@ -891,8 +893,8 @@ impl Task<'_> {
             model: to.model.clone(),
         })
         .await;
-        self.send(Msg::RunSwitched {
-            run: self.cfg.run,
+        self.send(Msg::ShiftSwitched {
+            shift: self.cfg.shift,
             from,
             to: to.account.clone(),
             model: to.model.clone(),
@@ -905,19 +907,19 @@ impl Task<'_> {
     /// The card's "waiting for ..." note (empty clears it).
     async fn note_waiting(&self, note: &str) {
         self.send(Msg::Stream {
-            run: self.cfg.run,
+            shift: self.cfg.shift,
             chunks: vec![StreamChunk::Waiting(note.to_owned())],
         })
         .await;
     }
 
-    /// Puts a `PermissionNeeded` into the graph and waits for the answer. A headless run (no
+    /// Puts a `PermissionNeeded` into the graph and waits for the answer. A headless shift (no
     /// terminal) is refused on the spot with `PermissionDecided { Deny, "no tty" }`. Mail that
     /// arrives meanwhile is kept for the next turn.
     async fn ask(
         &self,
-        mail: &mut mpsc::Receiver<RunMail>,
-        queued: &mut Vec<RunMail>,
+        mail: &mut mpsc::Receiver<ShiftMail>,
+        queued: &mut Vec<ShiftMail>,
         call: busfactory_provider::ToolCallId,
         tool: &str,
         summary: String,
@@ -925,8 +927,8 @@ impl Task<'_> {
         let perm = PermissionId::new();
         let request = PermissionRequest {
             id: perm,
-            agent: self.cfg.def.name.clone(),
-            run: self.cfg.run,
+            driver: self.cfg.def.name.clone(),
+            shift: self.cfg.shift,
             call,
             tool: tool.into(),
             summary,
@@ -947,20 +949,20 @@ impl Task<'_> {
                 biased;
                 () = self.cancel.cancelled() => return Decision::Deny,
                 m = mail.recv() => match m {
-                    Some(RunMail::Permission { id: got, decision }) if got == perm => {
+                    Some(ShiftMail::Permission { id: got, decision }) if got == perm => {
                         self.send(decided(decision, None)).await;
                         return decision;
                     }
-                    Some(m @ (RunMail::UserMessage(_) | RunMail::Compact | RunMail::Call { .. } | RunMail::ChildFinished(_) | RunMail::Fork { .. } | RunMail::Model(_))) => queued.push(m),
-                    Some(RunMail::Permission { .. }) => {}
+                    Some(m @ (ShiftMail::UserMessage(_) | ShiftMail::Compact | ShiftMail::Call { .. } | ShiftMail::ChildFinished(_) | ShiftMail::Fork { .. } | ShiftMail::Model(_))) => queued.push(m),
+                    Some(ShiftMail::Permission { .. }) => {}
                     None => return Decision::Deny,
                 },
             }
         }
     }
 
-    /// Drops the conversation, then sends the one `RunFinished` (after a `RunFailed` when the
-    /// provider is why the run stopped).
+    /// Drops the conversation, then sends the one `ShiftFinished` (after a `ShiftFailed` when the
+    /// provider is why the shift stopped).
     async fn finish(&self, conv: Conversation, turns: u32, started: Instant, end: End) {
         let (cfg, deps) = (self.cfg, self.deps);
         self.save(&conv).await;
@@ -976,10 +978,10 @@ impl Task<'_> {
             None => None,
         };
         if let Some(a) = &deps.assist {
-            a.ledger.finish(cfg.run, end.status);
+            a.shift_log.finish(cfg.shift, end.status);
         }
 
-        let dir = cfg.runs_dir.join(cfg.run.to_string());
+        let dir = cfg.runs_dir.join(cfg.shift.to_string());
         let (summary, summary_file) =
             match result::cap(text.clone(), cfg.limits.result_max_bytes, &dir) {
                 Ok(capped) => capped,
@@ -996,36 +998,36 @@ impl Task<'_> {
                     (text[..end].to_owned(), None)
                 }
             };
-        // A run that had text still reports the provider failure (the account banner for an
+        // A shift that had text still reports the provider failure (the account banner for an
         // auth error, for one); a budget stop is not a failure.
         let provider_error = end.error.as_ref().filter(|e| {
             matches!(
                 e.kind,
-                RunErrorKind::Provider
-                    | RunErrorKind::Auth
-                    | RunErrorKind::Quota
-                    | RunErrorKind::ContentFilter
+                ShiftErrorKind::Provider
+                    | ShiftErrorKind::Auth
+                    | ShiftErrorKind::Quota
+                    | ShiftErrorKind::ContentFilter
             )
         });
-        if end.status == RunStatus::Failed || provider_error.is_some() {
+        if end.status == ShiftStatus::Failed || provider_error.is_some() {
             if let Some(error) = &end.error {
-                self.send(Msg::RunFailed {
-                    run: cfg.run,
+                self.send(Msg::ShiftFailed {
+                    shift: cfg.shift,
                     error: error.clone(),
                 })
                 .await;
             }
         }
-        let verified = end.status == RunStatus::Completed && self.verified.load(Ordering::SeqCst);
-        let agent: AgentName = cfg.def.name.clone();
+        let verified = end.status == ShiftStatus::Completed && self.verified.load(Ordering::SeqCst);
+        let driver: DriverName = cfg.def.name.clone();
         // The final send ignores a closed channel: there is nothing left to stop.
         let _ = deps
             .tx
-            .send(Msg::RunFinished {
-                run: cfg.run,
-                result: RunResult {
-                    run_id: cfg.run,
-                    agent,
+            .send(Msg::ShiftFinished {
+                shift: cfg.shift,
+                result: ShiftResult {
+                    shift_id: cfg.shift,
+                    driver,
                     status: end.status,
                     turns,
                     usage,
@@ -1065,17 +1067,17 @@ fn opening_calls(calls: Vec<(smol_str::SmolStr, serde_json::Value)>) -> ChatResp
     }
 }
 
-/// A run the provider stopped: `Partial` with the text it had, or `Failed` without any.
+/// A shift the provider stopped: `Partial` with the text it had, or `Failed` without any.
 fn failed(conv: &Conversation, message: String, retryable: bool) -> End {
     let status = if last_text(conv).is_empty() {
-        RunStatus::Failed
+        ShiftStatus::Failed
     } else {
-        RunStatus::Partial
+        ShiftStatus::Partial
     };
     End {
         status,
-        error: Some(RunError {
-            kind: RunErrorKind::Provider,
+        error: Some(ShiftError {
+            kind: ShiftErrorKind::Provider,
             message,
             retryable,
         }),
@@ -1085,7 +1087,7 @@ fn failed(conv: &Conversation, message: String, retryable: bool) -> End {
 /// The tool loop. `turns` counts provider requests.
 async fn drive(
     t: &Task<'_>,
-    mail: &mut mpsc::Receiver<RunMail>,
+    mail: &mut mpsc::Receiver<ShiftMail>,
     eff: &EffectiveTools,
     conv: &mut Conversation,
     turns: &mut u32,
@@ -1100,18 +1102,18 @@ async fn drive(
         max_cost_usd: cfg.def.max_cost_usd.unwrap_or(cfg.budgets.max_cost_usd),
     };
     let specs = deps.tools.specs(eff);
-    // The directory the `memory_*` tools are rooted at, found the way the run's first message
+    // The directory the `memory_*` tools are rooted at, found the way the shift's first message
     // finds `MEMORY.md`.
     let memory = crate::continuity::memory::memory_dir(
         &cfg.def,
-        crate::agent::discover::project_root(&cfg.cwd).unwrap_or(&cfg.cwd),
+        crate::driver::discover::project_root(&cfg.cwd).unwrap_or(&cfg.cwd),
         cfg.data_home.as_deref(),
     );
     // `enter_plan_mode` switches `mode` to plan and `exit_plan_mode` goes back to `base_mode`.
     let base_mode = cfg.def.permission_mode;
     let mut mode = base_mode;
-    // Mail that arrived while the run was waiting for a permission answer.
-    let mut queued: Vec<RunMail> = Vec::new();
+    // Mail that arrived while the shift was waiting for a permission answer.
+    let mut queued: Vec<ShiftMail> = Vec::new();
     // Input tokens of the latest request: what a compaction started now would be shrinking.
     let mut pre_tokens = 0;
     let mut forced = cfg.forced.clone();
@@ -1121,7 +1123,7 @@ async fn drive(
 
     loop {
         if cancel.is_cancelled() {
-            return End::of(RunStatus::Cancelled);
+            return End::of(ShiftStatus::Cancelled);
         }
         if let Some(call) = t.boundary(mail, &mut queued, conv, mode, pre_tokens).await {
             forced = vec![call];
@@ -1163,7 +1165,7 @@ async fn drive(
                     Err(why) => {
                         // Not fatal: the request may still fit, and `ContextTooLong` tries once more.
                         t.send(Msg::IoError {
-                            context: format!("compacting {}", cfg.run),
+                            context: format!("compacting {}", cfg.shift),
                             error: why,
                         })
                         .await;
@@ -1177,7 +1179,7 @@ async fn drive(
             la.before_request(t, conv).await;
         }
 
-        // Forced delegates (one per `@agent-` mention) open the run in place of the first request.
+        // Forced delegates (one per `@driver-` mention) open the shift in place of the first request.
         let (resp, seeded) = if forced.is_empty() {
             match t.request(conv, &specs, max_output, mode, pre_tokens).await {
                 Ok(resp) => (resp, false),
@@ -1215,7 +1217,7 @@ async fn drive(
             };
         }
         t.send(Msg::UsageUpdate {
-            run: cfg.run,
+            shift: cfg.shift,
             usage: conv.usage,
         })
         .await;
@@ -1242,13 +1244,13 @@ async fn drive(
         }
 
         if calls.is_empty() {
-            // The run would end here: the `stop` hooks may send it round again.
+            // The shift would end here: the `stop` hooks may send it round again.
             let stop = match cfg.def.role {
                 Role::Lead if t.user_facing() => Some((HookEvent::Stop, None)),
-                Role::Lead | Role::Worker => {
+                Role::Lead | Role::Driver => {
                     Some((HookEvent::SubagentStop, Some(cfg.def.name.to_string())))
                 }
-                Role::Advisor | Role::Router => None,
+                Role::Instructor | Role::Navigator => None,
             };
             let mut again = false;
             t.verified.store(false, Ordering::SeqCst);
@@ -1263,7 +1265,7 @@ async fn drive(
                     ));
                     again = true;
                 } else {
-                    // The agent's own definition of done is checked last, once the other
+                    // The driver's own definition of done is checked last, once the other
                     // stop hooks have let it go.
                     let last = last_text(conv);
                     let done = &cfg.def.done;
@@ -1290,7 +1292,7 @@ async fn drive(
                         if let Some(goal) = &done.goal {
                             extra.insert("goal".into(), json!(goal));
                         }
-                        // Alone (the `[hooks]` of the event already ran), in the run's own
+                        // Alone (the `[hooks]` of the event already ran), in the shift's own
                         // tree. Exit 0 passes, exit 2 or a verdict blocks with its reason, and
                         // any other exit, a signal, a timeout or a start error is no pass.
                         let fired = t
@@ -1328,7 +1330,7 @@ async fn drive(
                                         "\n\n[not done after {cap} retries] {reason}"
                                     )));
                                 }
-                                return End::of(RunStatus::Partial);
+                                return End::of(ShiftStatus::Partial);
                             }
                             let goal = cfg
                                 .def
@@ -1346,7 +1348,7 @@ async fn drive(
                 }
             }
             if let (false, Some(la)) = (again, lead.as_mut()) {
-                // The router may nudge a lead that ended on an intention; the advisor speaks
+                // The navigator may nudge a lead that ended on an intention; the instructor speaks
                 // before it is done.
                 again = la.on_idle(t, conv, mode, &specs).await;
             }
@@ -1355,15 +1357,15 @@ async fn drive(
                 while let Ok(m) = mail.try_recv() {
                     match m {
                         // The conversation will not change again, so the fork can have it now.
-                        RunMail::Fork { reply } => {
+                        ShiftMail::Fork { reply } => {
                             let _ = reply.send(conv.clone());
                         }
                         m => {
                             again |= matches!(
                                 m,
-                                RunMail::UserMessage(_)
-                                    | RunMail::Call { .. }
-                                    | RunMail::ChildFinished(_)
+                                ShiftMail::UserMessage(_)
+                                    | ShiftMail::Call { .. }
+                                    | ShiftMail::ChildFinished(_)
                             );
                             queued.push(m);
                         }
@@ -1373,13 +1375,13 @@ async fn drive(
             if !again {
                 // A cancel that landed during the stop hooks or `done_when` is not a finish.
                 if cancel.is_cancelled() {
-                    return End::of(RunStatus::Cancelled);
+                    return End::of(ShiftStatus::Cancelled);
                 }
-                return End::of(RunStatus::Completed);
+                return End::of(ShiftStatus::Completed);
             }
         }
 
-        // Only a run that wants to go on is stopped by its budget: a final answer is kept.
+        // Only a shift that wants to go on is stopped by its budget: a final answer is kept.
         let spent = conv.usage.input_tokens + conv.usage.output_tokens;
         let over = if spent >= budgets.max_tokens_total {
             Some(format!(
@@ -1403,7 +1405,7 @@ async fn drive(
                         .iter()
                         .map(|(id, _, _)| ContentBlock::ToolResult {
                             id: *id,
-                            content: "not run: the run's budget was used up".into(),
+                            content: "not run: the shift's budget was used up".into(),
                             is_error: true,
                         })
                         .collect(),
@@ -1411,9 +1413,9 @@ async fn drive(
                 });
             }
             return End {
-                status: RunStatus::Partial,
-                error: Some(RunError {
-                    kind: RunErrorKind::Budget,
+                status: ShiftStatus::Partial,
+                error: Some(ShiftError {
+                    kind: ShiftErrorKind::Budget,
                     message,
                     retryable: false,
                 }),
@@ -1421,13 +1423,13 @@ async fn drive(
         }
         if calls.is_empty() {
             if *turns >= budgets.max_turns {
-                return End::of(RunStatus::Partial);
+                return End::of(ShiftStatus::Partial);
             }
             continue;
         }
 
         let mut results = Vec::with_capacity(calls.len());
-        // Each call's tool, content and failure, for the checkpoints; and a router `stop + ask`.
+        // Each call's tool, content and failure, for the checkpoints; and a navigator `stop + ask`.
         let mut done = Vec::with_capacity(calls.len());
         let mut stop_after: Option<String> = None;
         for (id, name, mut input) in calls {
@@ -1455,9 +1457,13 @@ async fn drive(
                 input: input.clone(),
                 needs_permission: false,
             };
-            t.send(Msg::ToolCallRequested { run: cfg.run, call }).await;
+            t.send(Msg::ToolCallRequested {
+                shift: cfg.shift,
+                call,
+            })
+            .await;
             let cx = ToolCx {
-                run: cfg.run,
+                shift: cfg.shift,
                 cwd: cfg.cwd.clone(),
                 cancel: cancel.clone(),
                 limits: cfg.limits,
@@ -1525,8 +1531,8 @@ async fn drive(
                                     biased;
                                     () = cancel.cancelled() => break None,
                                     m = mail.recv() => match m {
-                                        Some(RunMail::UserMessage(text)) => break Some(text),
-                                        Some(m @ (RunMail::ChildFinished(_) | RunMail::Call { .. } | RunMail::Fork { .. })) => queued.push(m),
+                                        Some(ShiftMail::UserMessage(text)) => break Some(text),
+                                        Some(m @ (ShiftMail::ChildFinished(_) | ShiftMail::Call { .. } | ShiftMail::Fork { .. })) => queued.push(m),
                                         Some(_) => {}
                                         None => break None,
                                     },
@@ -1534,20 +1540,20 @@ async fn drive(
                             };
                             match answer {
                                 Some(answer) => result.content = answer,
-                                None => return End::of(RunStatus::Cancelled),
+                                None => return End::of(ShiftStatus::Cancelled),
                             }
                         }
                         None => {}
                     }
                 }
-                Err(ToolError::Cancelled) => return End::of(RunStatus::Cancelled),
+                Err(ToolError::Cancelled) => return End::of(ShiftStatus::Cancelled),
                 Err(e) => {
                     result.content = e.to_string();
                     result.is_error = true;
                     event = HookEvent::PostToolUseFailure;
                     response.insert("error".into(), json!(result.content));
                     // A call that failed on its own (not one that was refused) may be worth
-                    // a second go, or the end of the turn: the router answers `retry_or_stop`.
+                    // a second go, or the end of the turn: the navigator answers `retry_or_stop`.
                     let refused = matches!(e, ToolError::Denied { .. } | ToolError::Blocked { .. });
                     if let (false, Some(la)) = (refused, lead.as_mut()) {
                         match la.retry_or_stop(t, &name, &result.content).await {
@@ -1574,7 +1580,7 @@ async fn drive(
                 }
             }
             if cancel.is_cancelled() {
-                return End::of(RunStatus::Cancelled);
+                return End::of(ShiftStatus::Cancelled);
             }
             // A call a hook blocked never ran, so there is nothing to follow up on.
             if fired.block.is_none() {
@@ -1588,7 +1594,7 @@ async fn drive(
             }
             let (content, is_error) = (result.content.clone(), result.is_error);
             t.send(Msg::ToolCallFinished {
-                run: cfg.run,
+                shift: cfg.shift,
                 call_id: id,
                 result,
                 duration: t0.elapsed(),
@@ -1611,26 +1617,26 @@ async fn drive(
         }
         if let Some(error) = stop_after {
             return End {
-                status: RunStatus::Partial,
-                error: Some(RunError {
-                    kind: RunErrorKind::Tool,
-                    message: format!("the router chose to stop and ask: {error}"),
+                status: ShiftStatus::Partial,
+                error: Some(ShiftError {
+                    kind: ShiftErrorKind::Tool,
+                    message: format!("the navigator chose to stop and ask: {error}"),
                     retryable: false,
                 }),
             };
         }
 
         if *turns >= budgets.max_turns {
-            return End::of(RunStatus::Partial);
+            return End::of(ShiftStatus::Partial);
         }
     }
 }
 
 /// One provider request. Chunks are coalesced into `Msg::Stream` as they arrive.
 async fn stream_turn(
-    deps: &RunDeps,
+    deps: &ShiftDeps,
     to: &ModelSwitch,
-    run: RunId,
+    shift: ShiftId,
     req: ChatRequest,
     cancel: &CancellationToken,
 ) -> (Result<ChatResponse, ProviderError>, bool) {
@@ -1670,7 +1676,10 @@ async fn stream_turn(
     let send = |batch: Vec<StreamChunk>| async move {
         if deps
             .tx
-            .send(Msg::Stream { run, chunks: batch })
+            .send(Msg::Stream {
+                shift,
+                chunks: batch,
+            })
             .await
             .is_err()
         {
@@ -1682,7 +1691,7 @@ async fn stream_turn(
         tokio::select! {
             biased;
             () = cancel.cancelled() => {
-                break Err(ProviderError::new(ProviderErrorKind::Cancelled, "run cancelled"));
+                break Err(ProviderError::new(ProviderErrorKind::Cancelled, "shift cancelled"));
             }
             r = &mut call => break r,
             Some(chunk) = chunks.recv() => {

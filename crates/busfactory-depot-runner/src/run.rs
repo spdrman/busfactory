@@ -8,15 +8,15 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use busfactory_depot_core::api::ArtifactInfo;
+use busfactory_depot_core::api::ParcelInfo;
 use busfactory_depot_core::cache::{parse_sccache_stats, CacheReport};
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::report::{
-    artifact_matcher, FinalReport, LogChunk, LogStream, PassengerManifest, Termination, ATTEMPT_ENV,
-    DEFAULT_REPORT_RETRY_SECONDS, MAX_ARTIFACT_FILES, URL_ENV,
+    parcel_matcher, FinalReport, LogChunk, LogStream, PassengerManifest, Termination, TRIP_ENV,
+    DEFAULT_REPORT_RETRY_SECONDS, MAX_PARCEL_FILES, URL_ENV,
 };
 use busfactory_depot_core::request::is_env_name;
-use busfactory_depot_core::snapshot::{unpack, SnapshotLimits, LuggageManifest};
+use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
 use rustix::process::{kill_process_group, Pid, Signal};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -43,24 +43,24 @@ const PAGE_BYTES: u64 = 4096;
 const STALL_WINDOW: Duration = Duration::from_secs(300);
 const STALL_WARN_PERCENT: u64 = 50;
 
-pub async fn attempt() -> Result<u8, String> {
+pub async fn trip() -> Result<u8, String> {
     let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     let mut int = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
     let var = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
-    let id = var(ATTEMPT_ENV)?;
+    let id = var(TRIP_ENV)?;
     let coordinator = Coordinator::connect(&var(URL_ENV)?, &id)?;
     let begun = Instant::now();
     let startup = begun + Duration::from_secs(DEFAULT_REPORT_RETRY_SECONDS);
     let manifest: PassengerManifest = coordinator.get("manifest", startup).await?;
-    if manifest.attempt_id.to_string() != id {
-        return Err("the manifest is for another attempt".into());
+    if manifest.trip_id.to_string() != id {
+        return Err("the manifest is for another trip".into());
     }
 
     let work = std::env::var_os("DEPOT_WORK_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("depot"));
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot create the work directory: {e}"))?;
-    let dir = work.join(manifest.attempt_id.to_string());
+    let dir = work.join(manifest.trip_id.to_string());
     let private = |path: &Path| {
         DirBuilder::new()
             .mode(0o700)
@@ -75,12 +75,12 @@ pub async fn attempt() -> Result<u8, String> {
     private(&dir.join("tmp"))?;
     let kept = keep
         .as_ref()
-        .map(|work| crate::keep::begin(work, &crate::keep::Settings::from_env(&manifest.attempt_id.to_string())))
+        .map(|work| crate::keep::begin(work, &crate::keep::Settings::from_env(&manifest.trip_id.to_string())))
         .transpose()?;
 
     let mut report = FinalReport {
-        job_id: manifest.job_id,
-        attempt_id: manifest.attempt_id,
+        ticket_id: manifest.ticket_id,
+        trip_id: manifest.trip_id,
         termination: Termination::Cancelled,
         command_exit_code: None,
         signal: None,
@@ -88,9 +88,9 @@ pub async fn attempt() -> Result<u8, String> {
         finished_at_ms: 0,
         last_log_seq: 0,
         logs_truncated: false,
-        artifacts: Vec::new(),
-        missing_artifacts: manifest
-            .artifacts
+        parcels: Vec::new(),
+        missing_parcels: manifest
+            .parcels
             .iter()
             .filter(|a| a.required)
             .map(|a| a.glob.clone())
@@ -126,7 +126,7 @@ pub async fn attempt() -> Result<u8, String> {
         None => {}
         Some(Err(Unready::Unavailable(message))) => return Err(message),
         Some(Err(Unready::Invalid(message))) => {
-            report.termination = Termination::SnapshotInvalid;
+            report.termination = Termination::LuggageInvalid;
             report.message = Some(message);
         }
         Some(Ok(())) => {
@@ -317,14 +317,14 @@ pub async fn attempt() -> Result<u8, String> {
             if matches!(
                 report.termination,
                 Termination::Exited | Termination::Signalled | Termination::TimedOut
-            ) && !manifest.artifacts.is_empty()
+            ) && !manifest.parcels.is_empty()
                 && !stopping
             {
                 let until = ended_at.unwrap_or_else(|| Instant::now() + retry);
                 tokio::select! {
-                    () = artifacts(&coordinator, &manifest, &source, &mut report, until) => {}
+                    () = parcels(&coordinator, &manifest, &source, &mut report, until) => {}
                     _ = term.recv() => {
-                        report.collection_error = Some("stopped while sending artifacts".into());
+                        report.collection_error = Some("stopped while sending parcels".into());
                     }
                 }
             }
@@ -337,7 +337,7 @@ pub async fn attempt() -> Result<u8, String> {
             Termination::Exited
                 | Termination::Signalled
                 | Termination::SpawnFailed
-                | Termination::SnapshotInvalid
+                | Termination::LuggageInvalid
         ) && !report.oom_killed;
         let bytes = crate::keep::end(work, clean).unwrap_or(0);
         if let Some(kept) = report.keep.as_mut() {
@@ -382,7 +382,7 @@ pub async fn attempt() -> Result<u8, String> {
         Termination::TimedOut => exit::TIMED_OUT,
         Termination::MemoryStarved => 137,
         Termination::Cancelled => exit::CANCELLED,
-        Termination::SnapshotInvalid => exit::INFRASTRUCTURE,
+        Termination::LuggageInvalid => exit::INFRASTRUCTURE,
         Termination::SpawnFailed => 127,
     })
 }
@@ -420,9 +420,9 @@ async fn fetch_source(
     keep: Option<&Path>,
     until: Instant,
 ) -> Result<(), Unready> {
-    match (manifest.snapshot.clone(), keep) {
+    match (manifest.luggage.clone(), keep) {
         (Some(digest), _) => {
-            fetch_tree(coordinator, "snapshot", digest, dir, source, keep, until).await?
+            fetch_tree(coordinator, "luggage", digest, dir, source, keep, until).await?
         }
         (None, Some(work)) => crate::keep::sync(
             &dir.join("staged"),
@@ -434,7 +434,7 @@ async fn fetch_source(
             std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()))?
         }
     }
-    for (name, digest) in &manifest.extra_snapshots {
+    for (name, digest) in &manifest.extra_luggage {
         if !is_env_name(name) {
             return Err(Unready::Invalid(format!("{name:?} cannot name a tree")));
         }
@@ -442,7 +442,7 @@ async fn fetch_source(
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| Unready::Unavailable(e.to_string()))?;
         }
-        let path = format!("snapshot/extra/{name}");
+        let path = format!("luggage/extra/{name}");
         fetch_tree(coordinator, &path, digest.clone(), dir, &target, None, until).await?;
     }
     Ok(())
@@ -461,12 +461,12 @@ async fn fetch_tree(
     keep: Option<&Path>,
     until: Instant,
 ) -> Result<(), Unready> {
-    let limits = SnapshotLimits::default();
+    let limits = LuggageLimits::default();
     let files: LuggageManifest = coordinator
         .get(&format!("{path}/manifest"), until)
         .await
         .map_err(Unready::Unavailable)?;
-    let archive = dir.join("snapshot.tar.zst");
+    let archive = dir.join("luggage.tar.zst");
     coordinator
         .download(
             &format!("{path}/archive"),
@@ -535,7 +535,7 @@ fn spawn(
         .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEPOT_")))
         .envs(
             manifest
-                .extra_snapshots
+                .extra_luggage
                 .keys()
                 .map(|name| (name, extra_tree(dir, name))),
         )
@@ -550,7 +550,7 @@ fn spawn(
         .map_err(|e| format!("cannot run {program:?}: {e}"))
 }
 
-async fn artifacts(
+async fn parcels(
     coordinator: &Coordinator,
     manifest: &PassengerManifest,
     source: &Path,
@@ -559,8 +559,8 @@ async fn artifacts(
 ) {
     let mut problems = Vec::new();
     let mut patterns = Vec::new();
-    for pattern in &manifest.artifacts {
-        match artifact_matcher(&pattern.glob) {
+    for pattern in &manifest.parcels {
+        match parcel_matcher(&pattern.glob) {
             Ok(matches) => patterns.push(matches),
             Err(e) => problems.push(e.message),
         }
@@ -600,12 +600,12 @@ async fn artifacts(
         }
     }
     found.sort();
-    if found.len() > MAX_ARTIFACT_FILES {
+    if found.len() > MAX_PARCEL_FILES {
         problems.push(format!(
-            "{} files matched and only {MAX_ARTIFACT_FILES} are kept",
+            "{} files matched and only {MAX_PARCEL_FILES} are kept",
             found.len()
         ));
-        found.truncate(MAX_ARTIFACT_FILES);
+        found.truncate(MAX_PARCEL_FILES);
     }
     let mut used = 0u64;
     let mut sent = HashSet::new();
@@ -623,12 +623,12 @@ async fn artifacts(
             continue;
         };
         if !sent.contains(&sha256) {
-            if used.saturating_add(size) > manifest.max_artifact_bytes {
-                problems.push(format!("{name} does not fit in the job's artifact limit"));
+            if used.saturating_add(size) > manifest.max_parcel_bytes {
+                problems.push(format!("{name} does not fit in the passenger's parcel limit"));
                 continue;
             }
             if let Err(e) = coordinator
-                .upload(&format!("artifacts/{sha256}"), &path, until)
+                .upload(&format!("parcels/{sha256}"), &path, until)
                 .await
             {
                 problems.push(format!("{name}: {e}"));
@@ -637,19 +637,19 @@ async fn artifacts(
             used += size;
             sent.insert(sha256.clone());
         }
-        report.artifacts.push(ArtifactInfo {
-            id: format!("a{}", report.artifacts.len() + 1),
+        report.parcels.push(ParcelInfo {
+            id: format!("a{}", report.parcels.len() + 1),
             name,
             size,
             sha256,
         });
     }
-    report.missing_artifacts = manifest
-        .artifacts
+    report.missing_parcels = manifest
+        .parcels
         .iter()
         .filter(|a| a.required)
         .filter(|a| {
-            artifact_matcher(&a.glob).map_or(true, |m| !report.artifacts.iter().any(|f| m(&f.name)))
+            parcel_matcher(&a.glob).map_or(true, |m| !report.parcels.iter().any(|f| m(&f.name)))
         })
         .map(|a| a.glob.clone())
         .collect();

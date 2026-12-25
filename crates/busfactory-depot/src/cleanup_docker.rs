@@ -8,25 +8,25 @@ use bollard::query_parameters::{
 };
 use bollard::Docker;
 
-use crate::cleanup::{Exited, ImageInfo, NodeDocker, Resource};
+use crate::cleanup::{Exited, ImageInfo, BusDocker, Resource};
 
 const SERVICE_LABEL: &str = "com.docker.swarm.service.name";
 
-pub struct DockerNode {
+pub struct DockerBus {
     docker: Docker,
-    pool: String,
+    fleet: String,
 }
 
-pub fn connect(hosts: &BTreeMap<String, String>, pool: &str) -> Result<BTreeMap<String, Arc<dyn NodeDocker>>, String> {
-    let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
+pub fn connect(hosts: &BTreeMap<String, String>, fleet: &str) -> Result<BTreeMap<String, Arc<dyn BusDocker>>, String> {
+    let mut buses: BTreeMap<String, Arc<dyn BusDocker>> = BTreeMap::new();
     for (name, url) in hosts {
         let docker = Docker::connect_with_host(url).map_err(|e| format!("{name}: {e}"))?;
-        nodes.insert(
+        buses.insert(
             name.clone(),
-            Arc::new(DockerNode { docker, pool: pool.to_owned() }),
+            Arc::new(DockerBus { docker, fleet: fleet.to_owned() }),
         );
     }
-    Ok(nodes)
+    Ok(buses)
 }
 
 pub fn janitor(config: &busfactory_depot_core::config::DepotConfig) -> Result<Option<crate::cleanup::Janitor>, busfactory_depot_core::DepotError> {
@@ -34,7 +34,7 @@ pub fn janitor(config: &busfactory_depot_core::config::DepotConfig) -> Result<Op
     if cleanup.docker_hosts.is_empty() {
         return Ok(None);
     }
-    let nodes = connect(&cleanup.docker_hosts, &config.pool.name).map_err(|e| {
+    let buses = connect(&cleanup.docker_hosts, &config.fleet.name).map_err(|e| {
         busfactory_depot_core::DepotError::new(busfactory_depot_core::ErrorCode::InvalidConfig, format!("cleanup.docker_hosts: {e}"))
     })?;
     let approved = config
@@ -43,11 +43,11 @@ pub fn janitor(config: &busfactory_depot_core::config::DepotConfig) -> Result<Op
         .filter_map(|image| image.reference.split_once("@sha256:").map(|(_, digest)| digest.to_owned()))
         .collect();
     Ok(Some(crate::cleanup::Janitor {
-        nodes,
+        buses,
         policy: crate::cleanup::Policy {
             approved,
             keep_last: cleanup.keep_last_images as usize,
-            pool_repos: crate::cleanup::pool_repos(config.images.values().map(|image| image.reference.as_str())),
+            fleet_repos: crate::cleanup::fleet_repos(config.images.values().map(|image| image.reference.as_str())),
         },
     }))
 }
@@ -60,17 +60,17 @@ fn is_gone(e: &bollard::errors::Error) -> bool {
     matches!(e, bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
 }
 
-pub fn is_pool_service(pool: &str, service: Option<&str>) -> bool {
-    service.is_some_and(|s| s.starts_with(&format!("depot-{pool}-")))
+pub fn is_fleet_service(fleet: &str, service: Option<&str>) -> bool {
+    service.is_some_and(|s| s.starts_with(&format!("depot-{fleet}-")))
 }
 
 fn is_anonymous_volume(name: &str) -> bool {
     name.len() == 64 && name.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-impl DockerNode {
+impl DockerBus {
     fn ours(&self, service: Option<&String>) -> bool {
-        is_pool_service(&self.pool, service.map(String::as_str))
+        is_fleet_service(&self.fleet, service.map(String::as_str))
     }
 
     async fn containers(&self, filters: HashMap<&str, Vec<&str>>, sized: bool) -> Result<Vec<bollard::models::ContainerSummary>, String> {
@@ -92,7 +92,7 @@ impl DockerNode {
 }
 
 #[async_trait]
-impl NodeDocker for DockerNode {
+impl BusDocker for DockerBus {
     async fn images(&self) -> Result<Vec<ImageInfo>, String> {
         let images = self
             .docker
@@ -164,7 +164,7 @@ impl NodeDocker for DockerNode {
             .volumes
             .unwrap_or_default()
             .into_iter()
-            .filter(|v| v.labels.get(busfactory_depot_core::backend::LABEL_POOL) == Some(&self.pool))
+            .filter(|v| v.labels.get(busfactory_depot_core::backend::LABEL_FLEET) == Some(&self.fleet))
             .map(|v| Resource { id: v.name.clone(), name: v.name, bytes: 0, volume: true, service: None })
             .collect())
     }

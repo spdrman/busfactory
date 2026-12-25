@@ -1,5 +1,5 @@
-//! #478 (J9): an attached step is bounded. The session declares what it needs (`requires`), the
-//! person sees that when the session is accepted, and the step then reaches the session.
+//! #478 (J9): an attached stop is bounded. The session declares what it needs (`requires`), the
+//! person sees that when the session is accepted, and the stop then reaches the session.
 
 use std::time::{Duration, Instant};
 
@@ -35,7 +35,7 @@ fn j478_requires_is_cleaned_and_bounded() {
 }
 
 #[test]
-fn j478_an_accepted_open_session_gets_a_step_and_status_keeps_requires() {
+fn j478_an_accepted_open_session_gets_a_stop_and_status_keeps_requires() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
     let r = a
@@ -67,8 +67,8 @@ fn j478_an_accepted_open_session_gets_a_step_and_status_keeps_requires() {
             now,
         )
         .unwrap();
-    let pulled = a.next_step("claude-code", now).unwrap();
-    assert_eq!(pulled["step"]["token"], token.as_str(), "{pulled}");
+    let pulled = a.next_stop("claude-code", now).unwrap();
+    assert_eq!(pulled["stop"]["token"], token.as_str(), "{pulled}");
 }
 
 #[test]

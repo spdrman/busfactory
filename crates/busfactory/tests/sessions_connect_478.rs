@@ -21,7 +21,7 @@ fn fake_claude(dir: &Path) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     let script = format!(
         "#!/bin/sh\nif [ \"$1 $2\" = 'agents --json' ]; then cat '{}'; exit 0; fi\nexit 99\n",
-        fixture("agents.json").display()
+        fixture("drivers.json").display()
     );
     let p = bin.join("claude");
     fs::write(&p, script).unwrap();
@@ -130,7 +130,7 @@ fn j478_the_docs_say_the_attached_sessions_own_allow_list_applies() {
     );
     assert!(
         docs.contains("allow list of the attached session applies")
-            && docs.contains("not the agent's tool list"),
+            && docs.contains("not the driver's tool list"),
         "the allow list rule is written down"
     );
 }

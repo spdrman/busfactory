@@ -25,14 +25,14 @@ fn transitive_keys(a: &A, node: Node) -> BTreeSet<String> {
 fn every_registered_key_is_in_a_known_namespace_and_layers_hold() {
     let mut a = app();
     running(&mut a);
-    a.step(Msg::RouterAnswered {
-        fork: ForkId(1),
-        question: RouterQuestion {
+    a.step(Msg::NavigatorAnswered {
+        fork: JunctionId(1),
+        question: NavigatorQuestion {
             kind: "which_file".into(),
             context: String::new(),
             choices: Vec::new(),
         },
-        answer: RouterAnswer {
+        answer: NavigatorAnswer {
             choice: String::new(),
             p: 1.0,
             verdict: Verdict::Sharp,
@@ -75,22 +75,22 @@ fn every_key_of_03_section_5_exists() {
     let wanted = [
         "model:session:id",
         "model:session:topic",
-        "model:agents:defs",
-        "model:agents:warnings",
+        "model:drivers:defs",
+        "model:drivers:warnings",
         "model:accounts",
         "model:runs:order",
         "model:tools:pending",
         "model:permissions:open",
-        "model:router:forks",
-        "model:advisor:state",
-        "model:advisor:advice",
+        "model:navigator:junctions",
+        "model:instructor:state",
+        "model:instructor:advice",
         "model:log",
-        "model:ledger",
-        "model:handoff:latest",
+        "model:logbook",
+        "model:transfer:latest",
         "model:limits",
         "model:last_msg",
         "model:hooks:due",
-        "model:router:queue",
+        "model:navigator:queue",
         "ctrl:focus",
         "ctrl:selected:card",
         "ctrl:selected:log",
@@ -112,15 +112,15 @@ fn every_key_of_03_section_5_exists() {
     for k in wanted {
         assert!(a.graph.node(k).is_some(), "{k} missing");
     }
-    // A run has the nine fields of 03 section 5.
+    // A shift has the nine fields of 03 section 5.
     let mut a = app();
     running(&mut a);
-    for f in busfactory_core::state::RUN_FIELDS {
+    for f in busfactory_core::state::SHIFT_FIELDS {
         assert!(
             a.graph
-                .node(&busfactory_core::state::run_key(R(), f))
+                .node(&busfactory_core::state::shift_key(R(), f))
                 .is_some(),
-            "run field {f}"
+            "shift field {f}"
         );
     }
 }

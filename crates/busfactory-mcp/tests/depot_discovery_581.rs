@@ -16,7 +16,7 @@ fn a_server_started_without_depot_tells_a_depot_call_how_to_get_the_tools() {
         .block_on(plain.call_async(
             None,
             None,
-            "depot_workers",
+            "depot_buses",
             json!({}).as_object().cloned(),
             Instant::now(),
         ))

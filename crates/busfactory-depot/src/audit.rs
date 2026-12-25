@@ -71,7 +71,7 @@ pub fn record_start(
     now_ms: u64,
     version: &str,
     config_hash: &str,
-    pool: &str,
+    fleet: &str,
 ) -> Result<Entry, DepotError> {
     let started_before: bool = db
         .query_row("SELECT EXISTS (SELECT 1 FROM audit WHERE kind = 'start')", [], |r| r.get(0))
@@ -98,11 +98,11 @@ pub fn record_start(
         at_ms: now_ms,
         actor: "coordinator".into(),
         kind: "start".into(),
-        subject: pool.into(),
+        subject: fleet.into(),
         detail: serde_json::json!({
             "version": version,
             "config_hash": config_hash,
-            "pool": pool,
+            "fleet": fleet,
             "host": serde_json::Value::Null,
             "previous_stop": previous_stop,
             "intent": intent,
@@ -214,10 +214,10 @@ mod tests {
     #[test]
     fn an_audit_entry_keeps_who_what_which_and_its_detail() {
         let (_dir, db) = journal();
-        record(&db, 5_000, "rom", "node_remove", "HIGARA", json!({"label_removed": true})).unwrap();
+        record(&db, 5_000, "rom", "bus_remove", "HIGARA", json!({"label_removed": true})).unwrap();
         assert_eq!(
             since(&db, 0).unwrap(),
-            [Entry { at_ms: 5_000, actor: "rom".into(), kind: "node_remove".into(), subject: "HIGARA".into(), detail: json!({"label_removed": true}) }]
+            [Entry { at_ms: 5_000, actor: "rom".into(), kind: "bus_remove".into(), subject: "HIGARA".into(), detail: json!({"label_removed": true}) }]
         );
     }
 
@@ -233,13 +233,13 @@ mod tests {
     }
 
     #[test]
-    fn a_start_records_version_config_hash_pool_and_how_the_last_run_ended_and_the_host_is_named_later() {
+    fn a_start_records_version_config_hash_fleet_and_how_the_last_run_ended_and_the_host_is_named_later() {
         let (_dir, db) = journal();
         let first = record_start(&db, 1_000, "0.9.1", "abc123", "depot").unwrap();
         assert_eq!((first.kind.as_str(), first.actor.as_str()), ("start", "coordinator"));
         assert_eq!(first.detail["version"], "0.9.1");
         assert_eq!(first.detail["config_hash"], "abc123");
-        assert_eq!(first.detail["pool"], "depot");
+        assert_eq!(first.detail["fleet"], "depot");
         assert_eq!(first.detail["previous_stop"], "none");
         assert!(first.detail["host"].is_null());
         set_start_host(&db, "HIGARA").unwrap();

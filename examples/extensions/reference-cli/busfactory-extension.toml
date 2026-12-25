@@ -50,21 +50,21 @@ env_allow = []
 flag = "--include-hook-events"
 capability = "hook_channel"
 
-# Flags whose value the host fills from the workflow plan (schema 2, #334). The manifest names the
+# Flags whose value the host fills from the route plan (schema 2, #334). The manifest names the
 # flag and the kind of value, never a value: the host checks it and puts it in the launch as one
-# argument. The model and the agents are the plan's, not the extension's.
+# argument. The model and the drivers are the plan's, not the extension's.
 [[execution.typed]]
 flag = "--model"
 kind = "model_id"
 
 [[execution.typed]]
 flag = "--agents"
-kind = "agent_list"
+kind = "driver_list"
 
 [limits]
 wall_time_secs = 1800
 
-# Claude's normaliser is stateful (tool-use to agent maps, dedupe across channels, a finish step), so
+# Claude's normaliser is stateful (tool-use to driver maps, dedupe across channels, a finish step), so
 # the host's own engine reads it: amendment E1.
 [normalizer]
 engine = "builtin:claude-stream-json"

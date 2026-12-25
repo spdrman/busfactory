@@ -6,7 +6,7 @@
 //!
 //! Input: the first byte picks the session (see `session`), the rest is the line, as UTF-8.
 
-use busfactory_core::{Msg, RunId, RunStatus};
+use busfactory_core::{Msg, ShiftId, ShiftStatus};
 use busfactory_tui::commands::{help_lines, send, Env};
 use busfactory_tui::prompt::Sent;
 
@@ -25,12 +25,12 @@ pub fn commands_send(data: &[u8]) {
         return;
     };
 
-    let ids: Vec<RunId> = RUNS
+    let ids: Vec<ShiftId> = RUNS
         .iter()
         .map(|(id, _)| id.parse().expect("a fixed run id"))
         .collect();
     let with_runs = flags & 0b0000_0010 != 0;
-    let runs: Vec<(RunId, String)> = if with_runs {
+    let runs: Vec<(ShiftId, String)> = if with_runs {
         ids.iter()
             .zip(RUNS)
             .map(|(id, (_, a))| (*id, a.to_owned()))
@@ -39,26 +39,26 @@ pub fn commands_send(data: &[u8]) {
         Vec::new()
     };
     let state = match (flags >> 5) & 0b11 {
-        0 => RunStatus::Running,
-        1 => RunStatus::Failed,
-        2 => RunStatus::Completed,
-        _ => RunStatus::Partial,
+        0 => ShiftStatus::Running,
+        1 => ShiftStatus::Failed,
+        2 => ShiftStatus::Completed,
+        _ => ShiftStatus::Partial,
     };
-    let states: Vec<(RunId, RunStatus)> = if with_runs {
+    let states: Vec<(ShiftId, ShiftStatus)> = if with_runs {
         vec![
-            (ids[0], RunStatus::Running),
+            (ids[0], ShiftStatus::Running),
             (ids[1], state),
             (ids[2], state),
         ]
     } else {
         Vec::new()
     };
-    let agents = vec![
+    let drivers = vec![
         "grep".to_owned(),
         "review".to_owned(),
-        "workflow-author".to_owned(),
+        "route-author".to_owned(),
     ];
-    let workflows: Vec<String> = if flags & 0b0000_1000 != 0 {
+    let routes: Vec<String> = if flags & 0b0000_1000 != 0 {
         ["fix", "build", "review", "explore"]
             .map(str::to_owned)
             .to_vec()
@@ -71,8 +71,8 @@ pub fn commands_send(data: &[u8]) {
         Vec::new()
     };
     let env = Env {
-        agents: &agents,
-        workflows: &workflows,
+        drivers: &drivers,
+        routes: &routes,
         lead: (flags & 0b0000_0001 != 0).then_some(ids[0]),
         focused: (flags & 0b0001_0000 != 0 && with_runs).then_some(ids[1]),
         runs: &runs,
@@ -80,7 +80,7 @@ pub fn commands_send(data: &[u8]) {
         accounts: true,
         mcp: flags & 0b1000_0000 != 0,
         account_names: &accounts,
-        attached_workflows: &[],
+        attached_routes: &[],
     };
 
     let sent = send(line, &env);
@@ -123,8 +123,8 @@ pub fn commands_send(data: &[u8]) {
         ),
         Sent::Msgs(msgs) | Sent::Login(_, msgs) => {
             // Accepted: the command is one that /help lists, and a prompt only for the commands the
-            // reducer reads from a prompt: /fork and /compact, and /workflow, which as the first
-            // line of a session starts the lead with the workflow call.
+            // reducer reads from a prompt: /fork and /compact, and /route, which as the first
+            // line of a session starts the lead with the route call.
             let name = format!("/{word}");
             assert!(
                 help_lines()
@@ -135,7 +135,7 @@ pub fn commands_send(data: &[u8]) {
             for m in &msgs {
                 if matches!(m, Msg::SubmitPrompt { .. }) {
                     assert!(
-                        matches!(word, "fork" | "compact" | "workflow"),
+                        matches!(word, "fork" | "compact" | "route"),
                         "/{word} became a prompt: {m:?}"
                     );
                 }

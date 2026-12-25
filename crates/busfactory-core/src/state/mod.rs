@@ -23,35 +23,35 @@ pub const SESSION_ID: &str = "model:session:id";
 pub const SESSION_TOPIC: &str = "model:session:topic";
 /// What picked the lead's model, as the lead box shows it (`--model sonnet`); null on the default.
 pub const SESSION_MODEL_FLAG: &str = "model:session:model_flag";
-/// The side seats as the panels name them: `{ advisor: {label, enabled}, router: {label, enabled} }`.
+/// The side seats as the panels name them: `{ instructor: {label, enabled}, navigator: {label, enabled} }`.
 /// The labels are null until startup says otherwise.
 pub const SESSION_ASSIST: &str = "model:session:assist";
-pub const AGENTS_DEFS: &str = "model:agents:defs";
-pub const AGENTS_WARNINGS: &str = "model:agents:warnings";
+pub const DRIVERS_DEFS: &str = "model:drivers:defs";
+pub const DRIVERS_WARNINGS: &str = "model:drivers:warnings";
 /// `{name, provider, label, default_model, key_ref}`, no secrets.
 pub const ACCOUNTS: &str = "model:accounts";
-/// The workflow files as `/workflow list` shows them (and the prompt's `/fix` family reads).
-pub const WORKFLOWS: &str = "model:workflows";
-/// The text `/workflow show` opens: `{name, text, summary}`.
-pub const WORKFLOW_SHOWN: &str = "model:workflow:shown";
-/// The latest workflow the author drafted: `{toml, summary}`, or null. `/workflow save` writes it.
-pub const WORKFLOW_DRAFT: &str = "model:workflow:draft";
+/// The route files as `/route list` shows them (and the prompt's `/fix` family reads).
+pub const ROUTES: &str = "model:routes";
+/// The text `/route show` opens: `{name, text, summary}`.
+pub const ROUTE_SHOWN: &str = "model:route:shown";
+/// The latest route the author drafted: `{toml, summary}`, or null. `/route save` writes it.
+pub const ROUTE_DRAFT: &str = "model:route:draft";
 /// The text `/runs` opens (#284): `{title, text}`, the rendering of a recorded run. Not a static
 /// input: the first `/runs` creates it, so a session that never opens it replays as before.
 pub const RECORDED_SHOWN: &str = "model:recorded:shown";
-pub const RUNS_ORDER: &str = "model:runs:order";
+pub const SHIFTS_ORDER: &str = "model:runs:order";
 pub const TOOLS_PENDING: &str = "model:tools:pending";
 pub const PERMISSIONS_OPEN: &str = "model:permissions:open";
 /// True for the whole session when `bypass` is on, so the status bar can show `BYPASS`.
 pub const PERMISSIONS_BYPASS: &str = "model:permissions:bypass";
 pub const HOOKS_DUE: &str = "model:hooks:due";
-pub const ROUTER_QUEUE: &str = "model:router:queue";
-pub const ROUTER_FORKS: &str = "model:router:forks";
-pub const ADVISOR_STATE: &str = "model:advisor:state";
-pub const ADVISOR_ADVICE: &str = "model:advisor:advice";
+pub const NAVIGATOR_QUEUE: &str = "model:navigator:queue";
+pub const NAVIGATOR_JUNCTIONS: &str = "model:navigator:junctions";
+pub const INSTRUCTOR_STATE: &str = "model:instructor:state";
+pub const INSTRUCTOR_ADVICE: &str = "model:instructor:advice";
 pub const LOG: &str = "model:log";
-pub const LEDGER: &str = "model:ledger";
-pub const HANDOFF_LATEST: &str = "model:handoff:latest";
+pub const SHIFT_LOG: &str = "model:shift_log";
+pub const TRANSFER_LATEST: &str = "model:transfer:latest";
 pub const LIMITS: &str = "model:limits";
 pub const LAST_MSG: &str = "model:last_msg";
 // model: deriveds
@@ -67,9 +67,9 @@ pub const MODAL: &str = "ctrl:modal";
 pub const PALETTE_TEXT: &str = "ctrl:palette:text";
 /// The modal that a permission prompt took the place of, to come back to after the answer.
 pub const MODAL_UNDER: &str = "ctrl:modal:under";
-/// The selected row of the open palette, agents screen or accounts screen.
+/// The selected row of the open palette, drivers screen or accounts screen.
 pub const SCREEN_SEL: &str = "ctrl:screen:sel";
-/// The open transcript's view state: `{ run, follow, top, sel, expanded, at, ver, evicted }`.
+/// The open transcript's view state: `{ shift, follow, top, sel, expanded, at, ver, evicted }`.
 /// `top` is the first row shown while not following; `at` and `ver` are the graph time and the
 /// tail version the view is stepped back to (null while live); `evicted` is the oldest time still
 /// retained when a step went past it.
@@ -77,7 +77,7 @@ pub const TRANSCRIPT_UI: &str = "ctrl:transcript";
 pub const LOG_FILTER: &str = "ctrl:log:filter";
 /// Whether the log follows its newest row (`f`); scrolling away turns it off.
 pub const LOG_FOLLOW: &str = "ctrl:log:follow";
-/// The open context menu: `{ run, col, row, selected }`, null when closed.
+/// The open context menu: `{ shift, col, row, selected }`, null when closed.
 pub const MENU: &str = "ctrl:menu";
 /// Resident memory in MiB for the status bar's `mem` segment; null unless `-v` asked for it.
 pub const MEM: &str = "ctrl:mem";
@@ -93,7 +93,7 @@ pub const MSG_SEQ: &str = "eng:msg_seq";
 pub const CLOCK_MS: &str = "eng:clock_ms";
 pub const SNAPSHOT_SEQ: &str = "eng:snapshot_seq";
 pub const SNAPSHOT_MS: &str = "eng:snapshot_ms";
-pub const RUN_SEQ: &str = "eng:run_seq";
+pub const SHIFT_SEQ: &str = "eng:shift_seq";
 pub const SHUTDOWN: &str = "eng:shutdown";
 pub const SCHEMA_VERSION: &str = "eng:schema_version";
 // view: the core only owns the one the tick timer needs; `busfactory-tui` registers the rest.
@@ -114,7 +114,7 @@ pub const SCHEMA: i64 = 1;
 pub const PERSIST_EVERY_MSGS: i64 = 64;
 pub const PERSIST_EVERY_MS: i64 = 30_000;
 
-pub const RUN_FIELDS: [&str; 9] = [
+pub const SHIFT_FIELDS: [&str; 9] = [
     "meta",
     "status",
     "turns",
@@ -126,14 +126,14 @@ pub const RUN_FIELDS: [&str; 9] = [
     "cancel_requested",
 ];
 
-/// `model:run:<id>:<field>`.
-pub fn run_key(id: impl Display, field: &str) -> NodeKey {
-    NodeKey::from(format!("model:run:{id}:{field}"))
+/// `model:shift:<id>:<field>`.
+pub fn shift_key(id: impl Display, field: &str) -> NodeKey {
+    NodeKey::from(format!("model:shift:{id}:{field}"))
 }
 
-/// `model:router:last:<kind>`.
-pub fn router_last(kind: &str) -> NodeKey {
-    NodeKey::from(format!("model:router:last:{kind}"))
+/// `model:navigator:last:<kind>`.
+pub fn navigator_last(kind: &str) -> NodeKey {
+    NodeKey::from(format!("model:navigator:last:{kind}"))
 }
 
 /// `ctrl:scroll:<pane>`.
@@ -164,8 +164,8 @@ fn empty_handle(store: &str) -> Value {
     })
 }
 
-/// Registers the inputs of one run. Idempotent: the first registration of a key wins.
-pub fn register_run<G: Graph>(g: &mut G, id: impl Display + Copy) -> Vec<NodeKey> {
+/// Registers the inputs of one shift. Idempotent: the first registration of a key wins.
+pub fn register_shift<G: Graph>(g: &mut G, id: impl Display + Copy) -> Vec<NodeKey> {
     let initial = [
         Value::Null,
         s("queued"),
@@ -177,11 +177,11 @@ pub fn register_run<G: Graph>(g: &mut G, id: impl Display + Copy) -> Vec<NodeKey
         Value::Null,
         Value::Bool(false),
     ];
-    RUN_FIELDS
+    SHIFT_FIELDS
         .iter()
         .zip(initial)
         .map(|(field, v)| {
-            let key = run_key(id, field);
+            let key = shift_key(id, field);
             g.input(&key, v);
             key
         })
@@ -198,30 +198,30 @@ pub fn register<G: Graph>(g: &mut G) -> Vec<NodeKey> {
             SESSION_ASSIST,
             map([
                 (
-                    "advisor",
+                    "instructor",
                     map([("label", Value::Null), ("enabled", Value::Bool(true))]),
                 ),
                 (
-                    "router",
+                    "navigator",
                     map([("label", Value::Null), ("enabled", Value::Bool(true))]),
                 ),
             ]),
         ),
-        (AGENTS_DEFS, list(vec![])),
-        (AGENTS_WARNINGS, list(vec![])),
+        (DRIVERS_DEFS, list(vec![])),
+        (DRIVERS_WARNINGS, list(vec![])),
         (ACCOUNTS, list(vec![])),
-        (WORKFLOWS, list(vec![])),
-        (WORKFLOW_SHOWN, Value::Null),
-        (WORKFLOW_DRAFT, Value::Null),
-        (RUNS_ORDER, list(vec![])),
+        (ROUTES, list(vec![])),
+        (ROUTE_SHOWN, Value::Null),
+        (ROUTE_DRAFT, Value::Null),
+        (SHIFTS_ORDER, list(vec![])),
         (TOOLS_PENDING, list(vec![])),
         (PERMISSIONS_OPEN, list(vec![])),
         (PERMISSIONS_BYPASS, Value::Bool(false)),
         (HOOKS_DUE, list(vec![])),
-        (ROUTER_QUEUE, list(vec![])),
-        (ROUTER_FORKS, n(0)),
+        (NAVIGATOR_QUEUE, list(vec![])),
+        (NAVIGATOR_JUNCTIONS, n(0)),
         (
-            ADVISOR_STATE,
+            INSTRUCTOR_STATE,
             map([
                 ("status", s("on_call")),
                 ("calls", n(0)),
@@ -231,20 +231,20 @@ pub fn register<G: Graph>(g: &mut G) -> Vec<NodeKey> {
                 ("advice_tick", n(0)),
             ]),
         ),
-        (ADVISOR_ADVICE, list(vec![])),
+        (INSTRUCTOR_ADVICE, list(vec![])),
         (LOG, empty_handle("log")),
         (
-            LEDGER,
+            SHIFT_LOG,
             map([("goal", s("")), ("now", s("")), ("in_progress", s(""))]),
         ),
-        (HANDOFF_LATEST, Value::Null),
+        (TRANSFER_LATEST, Value::Null),
         (
             LIMITS,
             map([
                 ("max_spawn_depth", n(3)),
-                ("max_concurrent_runs", n(8)),
+                ("max_concurrent_shifts", n(8)),
                 ("max_per_account", n(4)),
-                ("max_runs_per_session", n(500)),
+                ("max_shifts_per_session", n(500)),
             ]),
         ),
         (LAST_MSG, Value::Null),
@@ -269,7 +269,7 @@ pub fn register<G: Graph>(g: &mut G) -> Vec<NodeKey> {
         (CLOCK_MS, n(0)),
         (SNAPSHOT_SEQ, n(0)),
         (SNAPSHOT_MS, n(0)),
-        (RUN_SEQ, n(0)),
+        (SHIFT_SEQ, n(0)),
         (SHUTDOWN, Value::Null),
         (SCHEMA_VERSION, n(SCHEMA)),
     ];
@@ -278,7 +278,7 @@ pub fn register<G: Graph>(g: &mut G) -> Vec<NodeKey> {
         g.input(&NodeKey::from(key), v);
         keys.push(NodeKey::from(key));
     }
-    for pane in ["advisor", "forks", "cards", "log", "input", "cards:x"] {
+    for pane in ["instructor", "forks", "cards", "log", "input", "cards:x"] {
         let key = scroll_key(pane);
         g.input(&key, n(0));
         keys.push(key);

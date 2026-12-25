@@ -9,23 +9,23 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use busfactory_depot_core::report::{
-    FinalReport, PassengerManifest, Termination, ATTEMPT_ENV, URL_ENV,
+    FinalReport, PassengerManifest, Termination, TRIP_ENV, URL_ENV,
 };
-use busfactory_depot_core::snapshot::{pack, PackOptions, LuggageManifest};
+use busfactory_depot_core::luggage::{pack, PackOptions, LuggageManifest};
 use busfactory_depot_core::{
-    ArtifactPattern, AttemptId, ErrorCode, JobId, OomEvidence, OutcomeKind,
+    ParcelPattern, TripId, ErrorCode, TicketId, OomEvidence, OutcomeKind,
 };
 use tempfile::TempDir;
 
-const TOKEN: &str = "attempt-token-9f2c";
+const TOKEN: &str = "trip-token-9f2c";
 
-struct Job {
+struct Passenger {
     stub: stub::Stub,
     id: String,
     dir: TempDir,
 }
 
-impl Job {
+impl Passenger {
     fn new(argv: &[&str], tls: bool) -> Self {
         let stub = stub::serve("127.0.0.1:0", tls.then_some("127.0.0.1"));
         let dir = tempfile::tempdir().unwrap();
@@ -33,26 +33,26 @@ impl Job {
         if let Some(ca) = &stub.ca_pem {
             std::fs::write(dir.path().join("ca"), ca).unwrap();
         }
-        let attempt_id = AttemptId::new();
-        let id = attempt_id.to_string();
+        let trip_id = TripId::new();
+        let id = trip_id.to_string();
         let manifest = PassengerManifest {
-            job_id: JobId::new(),
-            attempt_id,
+            ticket_id: TicketId::new(),
+            trip_id,
             argv: argv.iter().map(|a| a.to_string()).collect(),
             cwd: ".".into(),
             env: BTreeMap::new(),
-            snapshot: None,
-            extra_snapshots: BTreeMap::new(),
+            luggage: None,
+            extra_luggage: BTreeMap::new(),
             execution_timeout_seconds: 60,
-            artifacts: Vec::new(),
+            parcels: Vec::new(),
             max_log_bytes: 1 << 20,
-            max_artifact_bytes: 1 << 20,
+            max_parcel_bytes: 1 << 20,
             report_retry_seconds: 1800,
             max_memory_stall_seconds: None,
         };
-        stub.attempts.lock().unwrap().insert(
+        stub.trips.lock().unwrap().insert(
             id.clone(),
-            stub::Attempt {
+            stub::Trip {
                 token: TOKEN.into(),
                 manifest: Some(manifest),
                 ..Default::default()
@@ -62,9 +62,9 @@ impl Job {
     }
 
     fn edit(&self, change: impl FnOnce(&mut PassengerManifest)) {
-        let mut attempts = self.stub.attempts.lock().unwrap();
+        let mut trips = self.stub.trips.lock().unwrap();
         change(
-            attempts
+            trips
                 .get_mut(&self.id)
                 .unwrap()
                 .manifest
@@ -73,19 +73,19 @@ impl Job {
         );
     }
 
-    fn snapshot(&self, manifest: LuggageManifest, archive: Vec<u8>) {
-        self.edit(|m| m.snapshot = Some(manifest.digest()));
-        let mut attempts = self.stub.attempts.lock().unwrap();
-        attempts.get_mut(&self.id).unwrap().snapshot = Some((manifest, archive));
+    fn luggage(&self, manifest: LuggageManifest, archive: Vec<u8>) {
+        self.edit(|m| m.luggage = Some(manifest.digest()));
+        let mut trips = self.stub.trips.lock().unwrap();
+        trips.get_mut(&self.id).unwrap().luggage = Some((manifest, archive));
     }
 
     fn extra(&self, name: &str, manifest: LuggageManifest, archive: Vec<u8>) {
         self.edit(|m| {
-            m.extra_snapshots
+            m.extra_luggage
                 .insert(name.to_string(), manifest.digest());
         });
-        let mut attempts = self.stub.attempts.lock().unwrap();
-        attempts
+        let mut trips = self.stub.trips.lock().unwrap();
+        trips
             .get_mut(&self.id)
             .unwrap()
             .extras
@@ -101,7 +101,7 @@ impl Job {
         let mut command = Command::new(env!("CARGO_BIN_EXE_depot-runner"));
         command
             .env(URL_ENV, format!("{scheme}://{}", self.stub.address))
-            .env(ATTEMPT_ENV, &self.id)
+            .env(TRIP_ENV, &self.id)
             .env("DEPOT_TOKEN_FILE", self.dir.path().join("token"))
             .env("DEPOT_CA_FILE", self.dir.path().join("ca"))
             .env("DEPOT_WORK_DIR", self.dir.path().join("work"))
@@ -121,14 +121,14 @@ impl Job {
     }
 
     fn report(&self, stderr: &str) -> FinalReport {
-        let attempts = self.stub.attempts.lock().unwrap();
-        let reports = &attempts[&self.id].reports;
+        let trips = self.stub.trips.lock().unwrap();
+        let reports = &trips[&self.id].reports;
         assert_eq!(reports.len(), 1, "one report; runner said: {stderr}");
         reports[0].clone()
     }
 
     fn output(&self) -> String {
-        self.stub.attempts.lock().unwrap()[&self.id].output()
+        self.stub.trips.lock().unwrap()[&self.id].output()
     }
 
     fn wait_for_output(&self, text: &str, child: &mut Child) {
@@ -190,13 +190,13 @@ fn alive(pid: &str) -> bool {
 
 const SCCACHE_STATS: &str = r#"{"stats":{"compile_requests":5,"cache_hits":{"counts":{"Rust":3}},"cache_misses":{"counts":{"Rust":1}},"cache_write_duration":{"secs":1,"nanos":0},"cache_read_hit_duration":{"secs":2,"nanos":0},"compiler_write_duration":{"secs":30,"nanos":0}}}"#;
 
-fn with_fake_sccache(job: &Job) -> Command {
-    let bin = job.dir.path().join("bin");
+fn with_fake_sccache(passenger: &Passenger) -> Command {
+    let bin = passenger.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let script = bin.join("sccache");
     std::fs::write(&script, format!("#!/bin/sh\necho '{SCCACHE_STATS}'\n")).unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut command = job.command();
+    let mut command = passenger.command();
     let path = format!(
         "{}:{}",
         bin.display(),
@@ -208,14 +208,14 @@ fn with_fake_sccache(job: &Job) -> Command {
 
 #[test]
 fn the_report_carries_the_cache_hits_when_sccache_is_on() {
-    let job = Job::new(&["true"], false);
-    job.edit(|m| {
+    let passenger = Passenger::new(&["true"], false);
+    passenger.edit(|m| {
         m.env
             .insert("SCCACHE_DIR".into(), "/tmp/sccache-595".into());
     });
-    let output = with_fake_sccache(&job).output().unwrap();
+    let output = with_fake_sccache(&passenger).output().unwrap();
     assert_eq!(output.status.code(), Some(0));
-    let report = job.report(&String::from_utf8_lossy(&output.stderr));
+    let report = passenger.report(&String::from_utf8_lossy(&output.stderr));
     let cache = report.cache.expect("cache stats in the report");
     assert_eq!((cache.hits, cache.misses), (3, 1));
     assert_eq!(
@@ -226,18 +226,18 @@ fn the_report_carries_the_cache_hits_when_sccache_is_on() {
 
 #[test]
 fn the_report_has_no_cache_section_when_sccache_is_off() {
-    let job = Job::new(&["true"], false);
-    let output = with_fake_sccache(&job).output().unwrap();
+    let passenger = Passenger::new(&["true"], false);
+    let output = with_fake_sccache(&passenger).output().unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
-        job.report(&String::from_utf8_lossy(&output.stderr)).cache,
+        passenger.report(&String::from_utf8_lossy(&output.stderr)).cache,
         None
     );
 }
 
 #[test]
 fn arguments_stay_literal_without_a_shell() {
-    let job = Job::new(
+    let passenger = Passenger::new(
         &[
             "printf",
             "[%s]\\n",
@@ -251,69 +251,69 @@ fn arguments_stay_literal_without_a_shell() {
         ],
         false,
     );
-    let (code, report) = job.run();
+    let (code, report) = passenger.run();
     assert_eq!(code, 0);
     assert_eq!(report.termination, Termination::Exited);
     assert_eq!(report.outcome().outcome, OutcomeKind::Succeeded);
     assert_eq!(
-        job.output(),
+        passenger.output(),
         "[a b]\n[$HOME]\n[; echo injected]\n[*]\n[`id`]\n[]\n['q\"]\n"
     );
 }
 
 #[test]
-fn the_card_swarm_assigned_is_named_in_the_job_log() {
-    let job = Job::new(&["echo", "hello"], false);
-    let mut command = job.command();
+fn the_card_swarm_assigned_is_named_in_the_passenger_log() {
+    let passenger = Passenger::new(&["echo", "hello"], false);
+    let mut command = passenger.command();
     command.env("DOCKER_RESOURCE_NVIDIA-GPU", "GPU-4f2a");
     let status = command.output().unwrap();
     assert_eq!(status.status.code(), Some(0));
-    let output = job.output();
+    let output = passenger.output();
     assert!(output.contains("depot: GPU GPU-4f2a\n"), "{output:?}");
     assert!(output.contains("hello\n"), "{output:?}");
 }
 
 #[test]
-fn a_job_with_no_card_has_no_gpu_line() {
-    let job = Job::new(&["echo", "hello"], false);
-    let (code, _) = job.run();
+fn a_passenger_with_no_card_has_no_gpu_line() {
+    let passenger = Passenger::new(&["echo", "hello"], false);
+    let (code, _) = passenger.run();
     assert_eq!(code, 0);
-    assert_eq!(job.output(), "hello\n");
+    assert_eq!(passenger.output(), "hello\n");
 }
 
 #[test]
 fn the_uncommitted_tree_is_what_runs() {
     let tree = worktree();
     let (manifest, archive) = packed(tree.path());
-    let job = Job::new(&["cat", "tracked", "untracked"], false);
-    job.snapshot(manifest, archive);
-    job.edit(|m| m.cwd = "sub".into());
-    let (code, _) = job.run();
+    let passenger = Passenger::new(&["cat", "tracked", "untracked"], false);
+    passenger.luggage(manifest, archive);
+    passenger.edit(|m| m.cwd = "sub".into());
+    let (code, _) = passenger.run();
     assert_eq!(code, 0);
-    assert_eq!(job.output(), "uncommitted\nnever added\n");
-    // The private directory is gone with the attempt.
-    assert!(!job.dir.path().join("work").join(&job.id).exists());
+    assert_eq!(passenger.output(), "uncommitted\nnever added\n");
+    // The private directory is gone with the trip.
+    assert!(!passenger.dir.path().join("work").join(&passenger.id).exists());
 }
 
 #[test]
 fn the_command_gets_an_allowlisted_environment_and_a_private_home() {
-    let job = Job::new(&["env"], false);
-    job.edit(|m| {
+    let passenger = Passenger::new(&["env"], false);
+    passenger.edit(|m| {
         m.env.insert("ASKED_FOR".into(), "yes".into());
         m.env.insert("DEPOT_SNEAKY".into(), "no".into());
     });
-    let output = job
+    let output = passenger
         .command()
         .env("HOST_SECRET", "do-not-pass")
         .output()
         .unwrap();
     assert!(output.status.success());
-    let env = job.output();
+    let env = passenger.output();
     assert!(env.contains("ASKED_FOR=yes"));
     assert!(env.contains("PATH="));
     assert!(env.contains(&format!(
         "HOME={}",
-        job.dir.path().join("work").join(&job.id).display()
+        passenger.dir.path().join("work").join(&passenger.id).display()
     )));
     for absent in ["HOST_SECRET", "do-not-pass", "DEPOT_", TOKEN] {
         assert!(!env.contains(absent), "{absent} reached the command: {env}");
@@ -327,8 +327,8 @@ fn the_command_gets_an_allowlisted_environment_and_a_private_home() {
 #[test]
 fn every_way_of_ending_is_a_different_outcome() {
     let mut seen = Vec::new();
-    let mut check = |job: Job, code: i32, termination: Termination| {
-        let (got, report) = job.run();
+    let mut check = |passenger: Passenger, code: i32, termination: Termination| {
+        let (got, report) = passenger.run();
         assert_eq!((got, report.termination), (code, termination), "{report:?}");
         let outcome = report.outcome();
         let key = format!(
@@ -340,20 +340,20 @@ fn every_way_of_ending_is_a_different_outcome() {
     };
 
     check(
-        Job::new(&["sh", "-c", "exit 3"], false),
+        Passenger::new(&["sh", "-c", "exit 3"], false),
         3,
         Termination::Exited,
     );
     check(
-        Job::new(&["sh", "-c", "kill -KILL $$"], false),
+        Passenger::new(&["sh", "-c", "kill -KILL $$"], false),
         137,
         Termination::Signalled,
     );
-    let timeout = Job::new(&["sleep", "60"], false);
+    let timeout = Passenger::new(&["sleep", "60"], false);
     timeout.edit(|m| m.execution_timeout_seconds = 1);
     check(timeout, 204, Termination::TimedOut);
     check(
-        Job::new(&["/nonexistent/program"], false),
+        Passenger::new(&["/nonexistent/program"], false),
         127,
         Termination::SpawnFailed,
     );
@@ -362,16 +362,16 @@ fn every_way_of_ending_is_a_different_outcome() {
     let (manifest, mut archive) = packed(tree.path());
     let middle = archive.len() / 2;
     archive[middle] ^= 0xff;
-    let corrupt = Job::new(&["echo", "ran"], false);
-    corrupt.snapshot(manifest, archive);
+    let corrupt = Passenger::new(&["echo", "ran"], false);
+    corrupt.luggage(manifest, archive);
     let (code, report) = corrupt.run();
     assert_eq!(
         (code, report.termination),
-        (205, Termination::SnapshotInvalid)
+        (205, Termination::LuggageInvalid)
     );
     assert_eq!(
         report.outcome().error_code,
-        Some(ErrorCode::SnapshotInvalid)
+        Some(ErrorCode::LuggageInvalid)
     );
     assert_eq!(report.outcome().outcome, OutcomeKind::InfrastructureFailed);
     assert_eq!(corrupt.output(), "", "the command must not have run");
@@ -380,7 +380,7 @@ fn every_way_of_ending_is_a_different_outcome() {
 #[test]
 fn a_timeout_takes_the_whole_process_group_with_it() {
     // The child ignores TERM, so only the group kill ends it.
-    let job = Job::new(
+    let passenger = Passenger::new(
         &[
             "sh",
             "-c",
@@ -388,39 +388,39 @@ fn a_timeout_takes_the_whole_process_group_with_it() {
         ],
         false,
     );
-    job.edit(|m| m.execution_timeout_seconds = 1);
+    passenger.edit(|m| m.execution_timeout_seconds = 1);
     let started = Instant::now();
-    let (code, report) = job.run();
+    let (code, report) = passenger.run();
     assert_eq!((code, report.termination), (204, Termination::TimedOut));
     assert!(started.elapsed() < Duration::from_secs(30));
-    let pid = job.output().trim().trim_start_matches("pid=").to_string();
+    let pid = passenger.output().trim().trim_start_matches("pid=").to_string();
     assert!(!alive(&pid), "process {pid} survived the timeout");
 }
 
 #[test]
 fn a_command_that_leaves_a_child_behind_does_not_hang_the_runner() {
-    let job = Job::new(&["sh", "-c", "sleep 60 & echo pid=$!"], false);
+    let passenger = Passenger::new(&["sh", "-c", "sleep 60 & echo pid=$!"], false);
     let started = Instant::now();
-    let (code, report) = job.run();
+    let (code, report) = passenger.run();
     assert_eq!((code, report.termination), (0, Termination::Exited));
     assert!(started.elapsed() < Duration::from_secs(30));
-    let pid = job.output().trim().trim_start_matches("pid=").to_string();
+    let pid = passenger.output().trim().trim_start_matches("pid=").to_string();
     assert!(!alive(&pid), "process {pid} was left running");
 }
 
 #[test]
 fn terminating_the_runner_stops_the_command_and_says_cancelled() {
-    let job = Job::new(&["sh", "-c", "echo pid=$$; exec sleep 60"], false);
-    let mut child = job.command().spawn().unwrap();
-    job.wait_for_output("pid=", &mut child);
-    let pid = job.output().trim().trim_start_matches("pid=").to_string();
+    let passenger = Passenger::new(&["sh", "-c", "echo pid=$$; exec sleep 60"], false);
+    let mut child = passenger.command().spawn().unwrap();
+    passenger.wait_for_output("pid=", &mut child);
+    let pid = passenger.output().trim().trim_start_matches("pid=").to_string();
     let killed = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()
         .unwrap();
     assert!(killed.success());
     assert_eq!(child.wait().unwrap().code(), Some(203));
-    let report = job.report("");
+    let report = passenger.report("");
     assert_eq!(report.termination, Termination::Cancelled);
     assert_eq!(report.outcome().outcome, OutcomeKind::Cancelled);
     assert!(!alive(&pid), "process {pid} survived the cancel");
@@ -428,16 +428,16 @@ fn terminating_the_runner_stops_the_command_and_says_cancelled() {
 
 #[test]
 fn a_memory_kill_is_read_from_the_cgroup_even_when_the_command_carries_on() {
-    let job = Job::new(
+    let passenger = Passenger::new(
         &["sh", "-c", "echo 'oom_kill 1' > \"$EVENTS\"; exit 3"],
         false,
     );
-    let events = job.dir.path().join("memory.events");
+    let events = passenger.dir.path().join("memory.events");
     std::fs::write(&events, "oom 0\noom_kill 0\n").unwrap();
-    job.edit(|m| {
+    passenger.edit(|m| {
         m.env.insert("EVENTS".into(), events.display().to_string());
     });
-    let (code, report) = job.run();
+    let (code, report) = passenger.run();
     assert_eq!(code, 3);
     assert!(report.oom_killed);
     assert_eq!(report.outcome().oom, OomEvidence::Proven);
@@ -446,44 +446,44 @@ fn a_memory_kill_is_read_from_the_cgroup_even_when_the_command_carries_on() {
 
 #[test]
 fn the_peak_memory_of_the_cgroup_goes_into_the_report_596() {
-    let job = Job::new(&["sh", "-c", "exit 0"], false);
-    std::fs::write(job.dir.path().join("memory.peak"), "734003200\n").unwrap();
-    let (code, report) = job.run();
+    let passenger = Passenger::new(&["sh", "-c", "exit 0"], false);
+    std::fs::write(passenger.dir.path().join("memory.peak"), "734003200\n").unwrap();
+    let (code, report) = passenger.run();
     assert_eq!(code, 0);
     assert_eq!(report.peak_memory_bytes, Some(734_003_200));
 }
 
 #[test]
 fn no_peak_is_reported_where_the_cgroup_has_none_596() {
-    let job = Job::new(&["sh", "-c", "exit 0"], false);
-    let (_, report) = job.run();
+    let passenger = Passenger::new(&["sh", "-c", "exit 0"], false);
+    let (_, report) = passenger.run();
     assert_eq!(report.peak_memory_bytes, None);
 }
 
 #[test]
-fn the_cpu_time_of_the_job_is_reported() {
-    let job = Job::new(&["sh", "-c", "echo 'usage_usec 1500100' > \"$CPU\""], false);
-    let cpu = job.dir.path().join("cpu.stat");
+fn the_cpu_time_of_the_passenger_is_reported() {
+    let passenger = Passenger::new(&["sh", "-c", "echo 'usage_usec 1500100' > \"$CPU\""], false);
+    let cpu = passenger.dir.path().join("cpu.stat");
     std::fs::write(&cpu, "usage_usec 100\nuser_usec 60\nsystem_usec 40\n").unwrap();
-    job.edit(|m| {
+    passenger.edit(|m| {
         m.env.insert("CPU".into(), cpu.display().to_string());
     });
-    let (code, report) = job.run();
+    let (code, report) = passenger.run();
     assert_eq!(code, 0);
     assert_eq!(report.cpu_usec, Some(1500000));
 }
 
 #[test]
 fn a_cgroup_that_cannot_be_read_leaves_the_cpu_time_out() {
-    let job = Job::new(&["true"], false);
-    let (code, report) = job.run();
+    let passenger = Passenger::new(&["true"], false);
+    let (code, report) = passenger.run();
     assert_eq!(code, 0);
     assert_eq!(report.cpu_usec, None);
 }
 
 #[test]
 fn logs_are_sequenced_split_by_stream_and_bounded() {
-    let job = Job::new(
+    let passenger = Passenger::new(
         &[
             "sh",
             "-c",
@@ -491,12 +491,12 @@ fn logs_are_sequenced_split_by_stream_and_bounded() {
         ],
         false,
     );
-    job.edit(|m| m.max_log_bytes = 4096);
-    let (code, report) = job.run();
+    passenger.edit(|m| m.max_log_bytes = 4096);
+    let (code, report) = passenger.run();
     assert_eq!(code, 0);
     assert!(report.logs_truncated);
-    let attempts = job.stub.attempts.lock().unwrap();
-    let logs = &attempts[&job.id].logs;
+    let trips = passenger.stub.trips.lock().unwrap();
+    let logs = &trips[&passenger.id].logs;
     let seqs: Vec<u64> = logs.iter().map(|c| c.seq).collect();
     assert_eq!(seqs, (1..=report.last_log_seq).collect::<Vec<_>>());
     assert_eq!(logs.iter().map(|c| c.data.len()).sum::<usize>(), 4096);
@@ -507,85 +507,85 @@ fn logs_are_sequenced_split_by_stream_and_bounded() {
 }
 
 #[test]
-fn a_required_artifact_is_never_silently_a_success() {
-    let job = Job::new(&["true"], false);
-    job.edit(|m| {
-        m.artifacts = vec![ArtifactPattern {
+fn a_required_parcel_is_never_silently_a_success() {
+    let passenger = Passenger::new(&["true"], false);
+    passenger.edit(|m| {
+        m.parcels = vec![ParcelPattern {
             glob: "target/app".into(),
             required: true,
         }]
     });
-    let (code, report) = job.run();
+    let (code, report) = passenger.run();
     assert_eq!(code, 0);
-    assert_eq!(report.missing_artifacts, ["target/app"]);
+    assert_eq!(report.missing_parcels, ["target/app"]);
     assert_eq!(report.outcome().outcome, OutcomeKind::CommandFailed);
     assert_eq!(
         report.outcome().error_code,
-        Some(ErrorCode::ArtifactMissing)
+        Some(ErrorCode::ParcelMissing)
     );
 }
 
-// #424: the coordinator takes one upload per attempt at a time, and may still count a try that
-// broke off. The runner asks again instead of losing the artifact.
+// #424: the coordinator takes one upload per trip at a time, and may still count a try that
+// broke off. The runner asks again instead of losing the parcel.
 #[test]
-fn a_busy_coordinator_is_asked_again_for_an_artifact_424() {
-    let job = Job::new(&["sh", "-c", "echo built > app"], false);
-    job.edit(|m| {
-        m.artifacts = vec![ArtifactPattern {
+fn a_busy_coordinator_is_asked_again_for_a_parcel_424() {
+    let passenger = Passenger::new(&["sh", "-c", "echo built > app"], false);
+    passenger.edit(|m| {
+        m.parcels = vec![ParcelPattern {
             glob: "app".into(),
             required: true,
         }]
     });
-    job.stub
-        .attempts
+    passenger.stub
+        .trips
         .lock()
         .unwrap()
-        .get_mut(&job.id)
+        .get_mut(&passenger.id)
         .unwrap()
         .busy_uploads = 1;
-    let (code, report) = job.run();
+    let (code, report) = passenger.run();
     assert_eq!(code, 0);
     assert_eq!(report.collection_error, None);
-    assert_eq!(report.artifacts.len(), 1);
-    assert_eq!(job.stub.attempts.lock().unwrap()[&job.id].uploaded.len(), 1);
+    assert_eq!(report.parcels.len(), 1);
+    assert_eq!(passenger.stub.trips.lock().unwrap()[&passenger.id].uploaded.len(), 1);
 }
 
 #[test]
 fn a_report_that_cannot_be_delivered_is_not_a_zero_exit() {
-    let job = Job::new(&["true"], false);
-    job.edit(|m| m.report_retry_seconds = 2);
-    job.stub
-        .attempts
+    let passenger = Passenger::new(&["true"], false);
+    passenger.edit(|m| m.report_retry_seconds = 2);
+    passenger.stub
+        .trips
         .lock()
         .unwrap()
-        .get_mut(&job.id)
+        .get_mut(&passenger.id)
         .unwrap()
         .refuse_report = true;
-    assert_eq!(job.command().output().unwrap().status.code(), Some(205));
+    assert_eq!(passenger.command().output().unwrap().status.code(), Some(205));
 }
 
 #[test]
-fn tls_is_checked_against_the_pool_ca() {
-    let job = Job::new(&["echo", "over tls"], true);
-    let (code, _) = job.run();
+fn tls_is_checked_against_the_fleet_ca() {
+    let passenger = Passenger::new(&["echo", "over tls"], true);
+    let (code, _) = passenger.run();
     assert_eq!(code, 0);
-    assert_eq!(job.output(), "over tls\n");
+    assert_eq!(passenger.output(), "over tls\n");
 
-    // Another pool's CA: nothing is fetched, nothing runs.
-    let job = Job::new(&["echo", "ran"], true);
-    let other = Job::new(&["true"], true);
-    std::fs::copy(other.dir.path().join("ca"), job.dir.path().join("ca")).unwrap();
-    assert_eq!(job.command().output().unwrap().status.code(), Some(205));
-    assert_eq!(job.output(), "");
-    assert!(job.stub.attempts.lock().unwrap()[&job.id]
+    // Another fleet's CA: nothing is fetched, nothing runs.
+    let passenger = Passenger::new(&["echo", "ran"], true);
+    let other = Passenger::new(&["true"], true);
+    std::fs::copy(other.dir.path().join("ca"), passenger.dir.path().join("ca")).unwrap();
+    assert_eq!(passenger.command().output().unwrap().status.code(), Some(205));
+    assert_eq!(passenger.output(), "");
+    assert!(passenger.stub.trips.lock().unwrap()[&passenger.id]
         .reports
         .is_empty());
 }
 
 #[test]
 fn a_token_never_goes_over_plain_http_to_another_machine() {
-    let job = Job::new(&["true"], false);
-    let output = job
+    let passenger = Passenger::new(&["true"], false);
+    let output = passenger
         .command()
         .env(URL_ENV, "http://coordinator.example:8787")
         .output()
@@ -595,11 +595,11 @@ fn a_token_never_goes_over_plain_http_to_another_machine() {
 }
 
 #[test]
-fn another_attempts_token_gets_nothing() {
-    let job = Job::new(&["echo", "ran"], false);
-    std::fs::write(job.dir.path().join("token"), "someone-else").unwrap();
-    assert_eq!(job.command().output().unwrap().status.code(), Some(205));
-    assert!(job.stub.attempts.lock().unwrap()[&job.id]
+fn another_trips_token_gets_nothing() {
+    let passenger = Passenger::new(&["echo", "ran"], false);
+    std::fs::write(passenger.dir.path().join("token"), "someone-else").unwrap();
+    assert_eq!(passenger.command().output().unwrap().status.code(), Some(205));
+    assert!(passenger.stub.trips.lock().unwrap()[&passenger.id]
         .reports
         .is_empty());
 }
@@ -617,7 +617,7 @@ fn j588_each_extra_tree_is_unpacked_beside_the_source_and_named_by_its_variable(
     let main = plain_tree(&[("main.txt", "main\n")]);
     let app = plain_tree(&[("app.txt", "app\n")]);
     let docs = plain_tree(&[("docs.txt", "docs\n")]);
-    let job = Job::new(
+    let passenger = Passenger::new(
         &[
             "sh",
             "-c",
@@ -626,62 +626,62 @@ fn j588_each_extra_tree_is_unpacked_beside_the_source_and_named_by_its_variable(
         false,
     );
     let (manifest, archive) = packed(main.path());
-    job.snapshot(manifest, archive);
+    passenger.luggage(manifest, archive);
     let (manifest, archive) = packed(app.path());
-    job.extra("APP_DIR", manifest, archive);
+    passenger.extra("APP_DIR", manifest, archive);
     let (manifest, archive) = packed(docs.path());
-    job.extra("DOCS_DIR", manifest, archive);
-    let (code, report) = job.run();
+    passenger.extra("DOCS_DIR", manifest, archive);
+    let (code, report) = passenger.run();
     assert_eq!(code, 0);
     assert_eq!(report.termination, Termination::Exited);
     assert_eq!(report.command_exit_code, Some(0));
-    assert_eq!(job.output(), "main\napp\ndocs\n");
-    assert!(!job.dir.path().join("work").join(&job.id).exists());
+    assert_eq!(passenger.output(), "main\napp\ndocs\n");
+    assert!(!passenger.dir.path().join("work").join(&passenger.id).exists());
 }
 
 #[test]
-fn j588_an_extra_tree_stays_out_of_the_main_source_and_of_the_artifacts() {
+fn j588_an_extra_tree_stays_out_of_the_main_source_and_of_the_parcels() {
     let main = plain_tree(&[("main.txt", "main\n")]);
     let app = plain_tree(&[("app.txt", "app\n")]);
-    let job = Job::new(&["sh", "-c", "ls; ls \"$APP_DIR\""], false);
+    let passenger = Passenger::new(&["sh", "-c", "ls; ls \"$APP_DIR\""], false);
     let (manifest, archive) = packed(main.path());
-    job.snapshot(manifest, archive);
+    passenger.luggage(manifest, archive);
     let (manifest, archive) = packed(app.path());
-    job.extra("APP_DIR", manifest, archive);
-    let (code, _) = job.run();
+    passenger.extra("APP_DIR", manifest, archive);
+    let (code, _) = passenger.run();
     assert_eq!(code, 0);
-    assert_eq!(job.output(), "main.txt\napp.txt\n");
+    assert_eq!(passenger.output(), "main.txt\napp.txt\n");
 }
 
 #[test]
-fn j588_a_corrupt_extra_tree_stops_the_job_before_the_command_runs() {
+fn j588_a_corrupt_extra_tree_stops_the_passenger_before_the_command_runs() {
     let main = plain_tree(&[("main.txt", "main\n")]);
     let app = plain_tree(&[("app.txt", "app\n")]);
-    let job = Job::new(&["echo", "ran"], false);
+    let passenger = Passenger::new(&["echo", "ran"], false);
     let (manifest, archive) = packed(main.path());
-    job.snapshot(manifest, archive);
+    passenger.luggage(manifest, archive);
     let (manifest, mut archive) = packed(app.path());
     let middle = archive.len() / 2;
     archive[middle] ^= 0xff;
-    job.extra("APP_DIR", manifest, archive);
-    let (code, report) = job.run();
-    assert_eq!((code, report.termination), (205, Termination::SnapshotInvalid));
-    assert_eq!(job.output(), "", "the command must not have run");
+    passenger.extra("APP_DIR", manifest, archive);
+    let (code, report) = passenger.run();
+    assert_eq!((code, report.termination), (205, Termination::LuggageInvalid));
+    assert_eq!(passenger.output(), "", "the command must not have run");
 }
 
 #[test]
-fn j588_an_extra_variable_cannot_be_overridden_by_the_job_env() {
+fn j588_an_extra_variable_cannot_be_overridden_by_the_passenger_env() {
     let main = plain_tree(&[("main.txt", "main\n")]);
     let app = plain_tree(&[("app.txt", "app\n")]);
-    let job = Job::new(&["sh", "-c", "cat \"$APP_DIR/app.txt\""], false);
+    let passenger = Passenger::new(&["sh", "-c", "cat \"$APP_DIR/app.txt\""], false);
     let (manifest, archive) = packed(main.path());
-    job.snapshot(manifest, archive);
+    passenger.luggage(manifest, archive);
     let (manifest, archive) = packed(app.path());
-    job.extra("APP_DIR", manifest, archive);
-    job.edit(|m| {
+    passenger.extra("APP_DIR", manifest, archive);
+    passenger.edit(|m| {
         m.env.insert("APP_DIR".into(), "/nowhere".into());
     });
-    let (code, _) = job.run();
+    let (code, _) = passenger.run();
     assert_eq!(code, 0);
-    assert_eq!(job.output(), "app\n");
+    assert_eq!(passenger.output(), "app\n");
 }

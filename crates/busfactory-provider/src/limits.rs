@@ -181,7 +181,7 @@ impl Limiter {
     }
 }
 
-/// An account's view of a provider: `stream` waits for a slot first, tells the run when it is
+/// An account's view of a provider: `stream` waits for a slot first, tells the shift when it is
 /// waiting, and tightens the bucket on a 429. Everything else passes straight through.
 pub struct Gated {
     inner: Arc<dyn Provider>,
@@ -513,7 +513,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_gate_tells_the_second_run_it_is_waiting_and_clears_it_after() {
+    async fn the_gate_tells_the_second_shift_it_is_waiting_and_clears_it_after() {
         let script = Script::new()
             .then(Step::Delay(Duration::from_secs(5)))
             .then(Step::Text("one".into()))

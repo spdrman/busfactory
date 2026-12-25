@@ -19,15 +19,15 @@ base64 = "0.22"
 libfuzzer-sys = "0.4"
 
 [[bin]]
-name = "agent_def"
-path = "fuzz_targets/agent_def.rs"
+name = "driver_def"
+path = "fuzz_targets/driver_def.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "handoff"
-path = "fuzz_targets/handoff.rs"
+name = "transfer"
+path = "fuzz_targets/transfer.rs"
 test = false
 doc = false
 bench = false

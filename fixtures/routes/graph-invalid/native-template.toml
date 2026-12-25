@@ -1,0 +1,13 @@
+# expect: stop 2: a native subagent takes its task from its parent, so its prompt can't use {{...}}
+[[stop]]
+id = "lead"
+driver = "general"
+runtime = "cli.claude"
+prompt = "p {{input}}"
+
+[[stop]]
+driver = "explore"
+runtime = "cli.claude"
+parent = "lead"
+mode = "native"
+prompt = "Search for {{input}}"

@@ -1,0 +1,9 @@
+# expect: stop 2: id `plan` is the driver of stop 1
+[[stop]]
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "plan"
+driver = "general"
+prompt = "q"

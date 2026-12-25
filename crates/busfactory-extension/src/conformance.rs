@@ -69,7 +69,7 @@ pub fn observe(pkg: &Package, fixture: &str, ending: &str) -> Result<Observed, S
         },
     };
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(0x286_0001),
+        journey_id: Uuid::from_u128(0x286_0001),
         attempt_id: Uuid::from_u128(0x286_0002),
         parent_attempt_id: None,
         provider_extension: pkg.manifest.id.clone(),

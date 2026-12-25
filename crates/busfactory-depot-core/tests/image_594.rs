@@ -41,7 +41,7 @@ fn the_toolchains_baked_in_come_from_a_build_argument() {
 }
 
 #[test]
-fn the_build_runs_rustup_as_the_job_user_and_fails_when_it_cannot() {
+fn the_build_runs_rustup_as_the_passenger_user_and_fails_when_it_cannot() {
     let stage = runtime_stage(&dockerfile());
     let after_user = stage
         .split("USER 10001:10001")

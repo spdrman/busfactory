@@ -2,6 +2,6 @@
 import type { MetricDto } from "./MetricDto";
 
 /**
- * The numbers of one agent, or of an attempt.
+ * The numbers of one driver, or of an attempt.
  */
 export type MetricsDto = { duration: string, status: string | null, tools: number, tools_failed: number, retries: string, usage: Array<MetricDto>, };

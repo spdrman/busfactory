@@ -34,14 +34,14 @@ async fn pointer(rig: &Rig) -> (u16, String) {
 #[tokio::test]
 async fn the_coordinator_says_where_it_lives_without_a_token() {
     let rig = rig_with(|config, _| {
-        config.pool.name = "lab".into();
+        config.fleet.name = "lab".into();
         config.server.public_url = Some("https://nas.example:8787".into());
     })
     .await;
     let (status, body) = pointer(&rig).await;
     assert_eq!(status, 200, "{body}");
     let body: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(body["pool"], "lab");
+    assert_eq!(body["fleet"], "lab");
     assert_eq!(body["url"], "https://nas.example:8787");
 }
 
@@ -154,7 +154,7 @@ async fn a_client_never_follows_a_plain_http_address_even_with_a_ca() {
     config.client.ca_file = Some(cert);
     let client = HttpClient::connect_following(&config).await.unwrap();
     assert_eq!(
-        client.workers().await.unwrap_err().code,
+        client.buses().await.unwrap_err().code,
         ErrorCode::Unauthenticated
     );
 }
@@ -174,7 +174,7 @@ async fn a_client_without_a_ca_file_never_follows() {
     config.client.token_file = Some(token_of(&new));
     let client = HttpClient::connect_following(&config).await.unwrap();
     assert_eq!(
-        client.workers().await.unwrap_err().code,
+        client.buses().await.unwrap_err().code,
         ErrorCode::Unauthenticated
     );
 }
@@ -186,7 +186,7 @@ async fn a_client_stays_put_when_the_published_address_does_not_answer() {
     })
     .await;
     let client = HttpClient::connect_following(&client_config(&old)).await.unwrap();
-    assert_eq!(client.workers().await.unwrap().workers.len(), 1);
+    assert_eq!(client.buses().await.unwrap().buses.len(), 1);
 }
 
 fn certified(dir: &std::path::Path, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -214,12 +214,12 @@ async fn a_client_follows_over_tls_only_to_a_certificate_from_its_own_ca() {
     trusting.client.token_file = Some(token_of(&new));
     trusting.client.ca_file = Some(cert.clone());
     let followed = HttpClient::connect_following(&trusting).await.unwrap();
-    assert_eq!(followed.workers().await.unwrap().workers.len(), 1);
+    assert_eq!(followed.buses().await.unwrap().buses.len(), 1);
 
     let mut strangers = client_config(&old);
     strangers.client.ca_file = Some(other);
     let stayed = HttpClient::connect_following(&strangers).await.unwrap();
-    assert_eq!(stayed.workers().await.unwrap().workers.len(), 1);
+    assert_eq!(stayed.buses().await.unwrap().buses.len(), 1);
 }
 
 fn config_set(path: &std::path::Path, key: &str, value: &str) -> u8 {
@@ -254,9 +254,9 @@ fn config_set_makes_the_file_when_there_is_none() {
 fn config_set_refuses_what_it_does_not_manage_and_leaves_the_file_alone() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
-    let before = "[pool]\nname = \"lab\"\n";
+    let before = "[fleet]\nname = \"lab\"\n";
     std::fs::write(&path, before).unwrap();
-    assert_ne!(config_set(&path, "pool.name", "other"), 0);
+    assert_ne!(config_set(&path, "fleet.name", "other"), 0);
     assert_ne!(config_set(&path, "client.nope", "x"), 0);
     assert_ne!(config_set(&path, "client.url", "http://nas.example:8787"), 0);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);

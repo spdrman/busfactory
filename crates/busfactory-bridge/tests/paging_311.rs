@@ -21,7 +21,7 @@ type Edit<'a> = (EventKind, Box<dyn Fn(&mut TraceEvent) + 'a>);
 
 fn events(from: Vec<Edit>) -> Vec<TraceEvent> {
     let attempt = AttemptRef {
-        workflow_run_id: Uuid::from_u128(310),
+        journey_id: Uuid::from_u128(310),
         attempt_id: ATTEMPT,
         parent_attempt_id: None,
         provider_extension: "claude-code".into(),
@@ -48,23 +48,23 @@ fn events(from: Vec<Edit>) -> Vec<TraceEvent> {
 }
 
 fn on<'a>(
-    agent: &'a str,
+    driver: &'a str,
     tool: &'a str,
     data: serde_json::Value,
 ) -> Box<dyn Fn(&mut TraceEvent) + 'a> {
     Box::new(move |e| {
-        e.agent_id = (!agent.is_empty()).then(|| agent.to_owned());
+        e.driver_id = (!driver.is_empty()).then(|| driver.to_owned());
         e.native.tool_use_id = (!tool.is_empty()).then(|| tool.to_owned());
         e.data = data.clone();
     })
 }
 
-fn child<'a>(agent: &'a str, parent: &'a str, via: &'a str) -> Box<dyn Fn(&mut TraceEvent) + 'a> {
+fn child<'a>(driver: &'a str, parent: &'a str, via: &'a str) -> Box<dyn Fn(&mut TraceEvent) + 'a> {
     Box::new(move |e| {
-        e.agent_id = Some(agent.to_owned());
-        e.parent_agent_id = Some(parent.to_owned());
+        e.driver_id = Some(driver.to_owned());
+        e.parent_driver_id = Some(parent.to_owned());
         e.parent_tool_use_id = Some(via.to_owned());
-        e.data = json!({ "role": agent });
+        e.data = json!({ "role": driver });
     })
 }
 
@@ -73,14 +73,14 @@ fn small() -> Vec<TraceEvent> {
     events(vec![
         (EventKind::AttemptStarted, on("", "", json!({}))),
         (
-            EventKind::AgentStarted,
+            EventKind::DriverStarted,
             on("lead", "", json!({ "role": "lead" })),
         ),
         (
             EventKind::TaskDelegated,
             on("lead", "d1", json!({ "tool": "Agent" })),
         ),
-        (EventKind::AgentStarted, child("reader", "lead", "d1")),
+        (EventKind::DriverStarted, child("reader", "lead", "d1")),
         (
             EventKind::ToolStarted,
             on("reader", "t1", json!({ "tool": "Read" })),
@@ -100,14 +100,14 @@ fn small() -> Vec<TraceEvent> {
             ),
         ),
         (
-            EventKind::AgentStopped,
+            EventKind::DriverStopped,
             on("reader", "", json!({ "status": "completed" })),
         ),
         (
             EventKind::ToolStarted,
             on("lead", "d2", json!({ "tool": "Agent" })),
         ),
-        (EventKind::AgentStarted, child("writer", "lead", "d2")),
+        (EventKind::DriverStarted, child("writer", "lead", "d2")),
         (
             EventKind::ToolStarted,
             on("writer", "t2", json!({ "tool": "Edit" })),
@@ -198,11 +198,11 @@ fn spans(
     }
 }
 
-fn metrics(bridge: &mut Bridge, agent: Option<&str>) -> MetricsDto {
+fn metrics(bridge: &mut Bridge, driver: Option<&str>) -> MetricsDto {
     let command = Command::Metrics {
         run: "run-a".into(),
         attempt_id: ATTEMPT.to_string(),
-        agent_id: agent.map(str::to_owned),
+        driver_id: driver.map(str::to_owned),
     };
     match ask(bridge, command).unwrap() {
         Reply::Metrics { metrics } => metrics,
@@ -228,8 +228,8 @@ fn a_long_run_is_listed_in_windows_in_id_order_311() {
     let long = events(
         (0..3000)
             .map(|i| {
-                let agent = if i % 3 == 0 { "a" } else { "b" };
-                (EventKind::MessageChunk, on(agent, "", json!({})))
+                let driver = if i % 3 == 0 { "a" } else { "b" };
+                (EventKind::MessageChunk, on(driver, "", json!({})))
             })
             .collect(),
     );
@@ -252,12 +252,14 @@ fn a_long_run_is_listed_in_windows_in_id_order_311() {
     assert_eq!((offset, got.len()), (2949, 50));
 
     let only_a = RowFilter {
-        agent_id: Some("a".into()),
+        driver_id: Some("a".into()),
         ..RowFilter::default()
     };
     let (_, matched, _, got) = rows(&mut bridge, only_a.clone(), Some(0), Some(20));
     assert_eq!(matched, 1000);
-    assert!(got.iter().all(|r| r.event.agent_id.as_deref() == Some("a")));
+    assert!(got
+        .iter()
+        .all(|r| r.event.driver_id.as_deref() == Some("a")));
 
     // An append extends the matches without reading the run again.
     let read = bridge.bytes_read();
@@ -344,7 +346,7 @@ fn search_kind_and_failures_narrow_the_list_311() {
 }
 
 #[test]
-fn the_waterfall_is_the_agent_tree_with_its_tools_and_handoffs_311() {
+fn the_waterfall_is_the_driver_tree_with_its_tools_and_transfers_311() {
     let root = tempfile::tempdir().unwrap();
     write_run(root.path(), &small());
     let mut bridge = Bridge::new(root.path());
@@ -353,16 +355,16 @@ fn the_waterfall_is_the_agent_tree_with_its_tools_and_handoffs_311() {
         .iter()
         .map(|s| (s.kind, s.depth, s.label.as_str()))
         .collect();
-    use SpanKind::{Agent, Handoff, Tool};
+    use SpanKind::{Driver, DriverHandoff, Tool};
     assert_eq!(
         shape,
         [
-            (Agent, 0, "lead"),
-            (Handoff, 1, "handoff to reader"),
-            (Agent, 1, "reader"),
+            (Driver, 0, "lead"),
+            (DriverHandoff, 1, "driver_handoff to reader"),
+            (Driver, 1, "reader"),
             (Tool, 2, "Read"),
-            (Handoff, 1, "Agent"),
-            (Agent, 1, "writer"),
+            (DriverHandoff, 1, "Agent"),
+            (Driver, 1, "writer"),
             (Tool, 2, "Edit"),
         ]
     );

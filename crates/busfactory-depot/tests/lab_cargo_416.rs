@@ -1,4 +1,4 @@
-//! #416 on a real Swarm: `cargo build` and `cargo test` of uncommitted source on the other node,
+//! #416 on a real Swarm: `cargo build` and `cargo test` of uncommitted source on the other bus,
 //! through the runner in the reference image. Only runs inside the depot lab (privileged dind), see
 //! `tools/depot-lab/runner-416.sh`.
 #![cfg(unix)]
@@ -20,10 +20,10 @@ use bollard::models::{
 use bollard::query_parameters::ListTasksOptionsBuilder;
 use bollard::{Docker, API_DEFAULT_VERSION};
 use busfactory_depot_core::report::{
-    FinalReport, LogStream, PassengerManifest, Termination, ATTEMPT_ENV, RUNNER_PATH, URL_ENV,
+    FinalReport, LogStream, PassengerManifest, Termination, TRIP_ENV, RUNNER_PATH, URL_ENV,
 };
-use busfactory_depot_core::snapshot::{pack, PackOptions, LuggageManifest};
-use busfactory_depot_core::{AttemptId, JobId, OutcomeKind};
+use busfactory_depot_core::luggage::{pack, PackOptions, LuggageManifest};
+use busfactory_depot_core::{TripId, TicketId, OutcomeKind};
 
 const PORT: u16 = 8443;
 
@@ -35,7 +35,7 @@ struct Lab {
     ca_secret: String,
 }
 
-/// A job's end as the manager and the coordinator saw it.
+/// A passenger's end as the manager and the coordinator saw it.
 struct Ran {
     task: TaskStatus,
     reports: Vec<FinalReport>,
@@ -57,34 +57,34 @@ impl Lab {
     async fn run(
         &self,
         argv: &[&str],
-        snapshot: Option<&(LuggageManifest, Vec<u8>)>,
+        luggage: Option<&(LuggageManifest, Vec<u8>)>,
         timeout: u64,
         image: &str,
     ) -> Ran {
-        let attempt_id = AttemptId::new();
-        let id = attempt_id.to_string();
+        let trip_id = TripId::new();
+        let id = trip_id.to_string();
         let name = format!("depot-lab416-{id}-a1");
-        let token = format!("{}{}", JobId::new(), JobId::new());
-        self.stub.attempts.lock().unwrap().insert(
+        let token = format!("{}{}", TicketId::new(), TicketId::new());
+        self.stub.trips.lock().unwrap().insert(
             id.clone(),
-            stub::Attempt {
+            stub::Trip {
                 token: token.clone(),
                 manifest: Some(PassengerManifest {
-                    job_id: JobId::new(),
-                    attempt_id,
+                    ticket_id: TicketId::new(),
+                    trip_id,
                     argv: argv.iter().map(|a| a.to_string()).collect(),
                     cwd: ".".into(),
                     env: BTreeMap::new(),
-                    snapshot: snapshot.map(|(m, _)| m.digest()),
-                    extra_snapshots: BTreeMap::new(),
+                    luggage: luggage.map(|(m, _)| m.digest()),
+                    extra_luggage: BTreeMap::new(),
                     execution_timeout_seconds: timeout,
-                    artifacts: Vec::new(),
+                    parcels: Vec::new(),
                     max_log_bytes: 1 << 20,
-                    max_artifact_bytes: 1 << 20,
+                    max_parcel_bytes: 1 << 20,
                     report_retry_seconds: 1800,
                     max_memory_stall_seconds: None,
                 }),
-                snapshot: snapshot.cloned(),
+                luggage: luggage.cloned(),
                 ..Default::default()
             },
         );
@@ -105,7 +105,7 @@ impl Lab {
             name: Some(name.clone()),
             labels: Some(HashMap::from([
                 ("depot.managed".into(), "true".into()),
-                ("depot.pool".into(), "lab416".into()),
+                ("depot.fleet".into(), "lab416".into()),
             ])),
             mode: Some(ServiceSpecMode {
                 replicated_job: Some(ServiceSpecModeReplicatedJob {
@@ -120,7 +120,7 @@ impl Lab {
                     command: Some(vec![RUNNER_PATH.into()]),
                     env: Some(vec![
                         format!("{URL_ENV}={}", self.url),
-                        format!("{ATTEMPT_ENV}={id}"),
+                        format!("{TRIP_ENV}={id}"),
                     ]),
                     secrets: Some(vec![
                         mount(format!("depot-token-{id}"), token_id.clone(), "depot-token"),
@@ -188,11 +188,11 @@ impl Lab {
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        let attempts = self.stub.attempts.lock().unwrap();
+        let trips = self.stub.trips.lock().unwrap();
         let ran = Ran {
             task,
-            reports: attempts[&id].reports.clone(),
-            stdout: attempts[&id]
+            reports: trips[&id].reports.clone(),
+            stdout: trips[&id]
                 .logs
                 .iter()
                 .filter(|c| c.stream == LogStream::Stdout)
@@ -204,7 +204,7 @@ impl Lab {
             ran.task.state,
             ran.task.container_status.as_ref().and_then(|c| c.exit_code),
             ran.task.err,
-            attempts[&id].output(),
+            trips[&id].output(),
             ran.reports
         );
         ran
@@ -280,7 +280,7 @@ fn fixture(root: &Path) -> (LuggageManifest, Vec<u8>) {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the depot Swarm lab: tools/depot-lab/runner-416.sh"]
-async fn cargo_runs_uncommitted_source_on_the_other_node() {
+async fn cargo_runs_uncommitted_source_on_the_other_bus() {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
     let image = var("DEPOT_LAB_IMAGE");
     let host = var("DEPOT_LAB_HOST_IP");
@@ -317,7 +317,7 @@ async fn cargo_runs_uncommitted_source_on_the_other_node() {
     assert!(test.stdout.contains("test committed_test ... ok"));
     assert!(test.stdout.contains("test untracked_test ... ok"));
 
-    // What the job container has. The shell is asked for by name.
+    // What the passenger container has. The shell is asked for by name.
     let probe = "id -u; grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/self/status; \
                  test -e /var/run/docker.sock && echo SOCKET; \
                  ls /dev | grep -qE '^(sda|nvme|vda)' && echo BLOCKDEV; \
@@ -346,7 +346,7 @@ async fn cargo_runs_uncommitted_source_on_the_other_node() {
         .run(&["cargo", "build"], Some(&corrupt), 60, &image)
         .await;
     assert_eq!(exit(&corrupt), Some(205));
-    assert_eq!(corrupt.reports[0].termination, Termination::SnapshotInvalid);
+    assert_eq!(corrupt.reports[0].termination, Termination::LuggageInvalid);
 
     // An image the registry does not have: the manager says so, and there is no report at all.
     let nothing = "0".repeat(64);

@@ -1,0 +1,57 @@
+name = "fan-out"
+revision = "2"
+description = "Plan, look in two places at once, build, and loop back to planning while the build fails"
+
+[[stop]]
+driver = "plan"
+prompt = "Plan the change: {{input}}"
+output = "json"
+
+[[stop]]
+id = "code"
+driver = "explore"
+requires = ["repo_read"]
+prompt = "Find the code this plan touches: {{prev.summary}}"
+
+[[stop]]
+id = "tests"
+driver = "search"
+requires = ["repo_read"]
+prompt = "Find the tests this plan touches: {{stops.plan.summary}}"
+
+[[stop]]
+id = "build"
+driver = "general"
+requires = ["repo_write", "shell"]
+prompt = "Build it. Code: {{stops.code.summary}} Tests: {{stops.tests.summary}}"
+
+[[connection]]
+from = "plan"
+to = "code"
+when = "plan.completed && plan.artifact_valid"
+
+[[connection]]
+from = "plan"
+to = "tests"
+when = "plan.artifact_valid"
+
+[[connection]]
+from = "code"
+to = "build"
+
+[[connection]]
+from = "tests"
+to = "build"
+
+[[connection]]
+from = "build"
+to = "plan"
+when = "build.failed && !plan.failed"
+max_iterations = 2
+
+[limits]
+max_driver_shifts = 12
+max_parallel = 2
+
+[approvals]
+required_for = ["shell", "repo_write"]

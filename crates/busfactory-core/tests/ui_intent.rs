@@ -25,9 +25,9 @@ fn tab_cycles_prompt_cards_log_rail_prompt_and_back() {
         ui(&mut a, UiIntent::FocusNext);
         seen.push(focus(&a));
     }
-    assert_eq!(seen, ["input", "cards", "log", "advisor", "input"]);
+    assert_eq!(seen, ["input", "cards", "log", "instructor", "input"]);
     ui(&mut a, UiIntent::FocusPrev);
-    assert_eq!(focus(&a), "advisor");
+    assert_eq!(focus(&an), "instructor");
 }
 
 #[test]
@@ -108,12 +108,12 @@ fn the_log_scrolls_no_further_than_its_oldest_row() {
 }
 
 #[test]
-fn open_on_cards_names_the_selected_workers_transcript() {
+fn open_on_cards_names_the_selected_drivers_transcript() {
     let mut a = app();
-    for (seq, role) in [(1, Role::Lead), (2, Role::Worker), (3, Role::Worker)] {
-        a.step(Msg::RunStarted {
-            run: rid(seq),
-            agent: "search".parse().unwrap(),
+    for (seq, role) in [(1, Role::Lead), (2, Role::Driver), (3, Role::Driver)] {
+        a.step(Msg::ShiftStarted {
+            shift: rid(seq),
+            driver: "search".parse().unwrap(),
             role,
             parent: None,
             model: ModelId("m".into()),
@@ -255,19 +255,19 @@ fn the_log_filter_is_a_command_and_scrolls_back_to_the_newest_row() {
 }
 
 #[test]
-fn the_context_menu_opens_for_a_run_moves_its_selection_and_closes() {
+fn the_context_menu_opens_for_a_shift_moves_its_selection_and_closes() {
     let mut a = app();
     ui(
         &mut a,
         UiIntent::OpenMenu {
-            run: rid(7),
+            shift: rid(7),
             col: 12,
             row: 9,
         },
     );
     let m = a.graph.read_key("ctrl:menu").unwrap().clone();
     assert_eq!(
-        as_str(get(&m, "run").unwrap()),
+        as_str(get(&m, "shift").unwrap()),
         Some(rid(7).to_string().as_str())
     );
     assert_eq!(
@@ -308,13 +308,13 @@ fn memory_for_the_status_bar_and_the_advice_tick_are_kept() {
     for _ in 0..5 {
         a.step(Msg::Tick).unwrap();
     }
-    a.step(Msg::AdvisorSpoke {
+    a.step(Msg::InstructorSpoke {
         checkpoint: Checkpoint::BeforePlan,
         advice: "plan skips auth".into(),
         tokens_read: 1,
     })
     .unwrap();
-    let st = a.graph.read_key("model:advisor:state").unwrap();
+    let st = a.graph.read_key("model:instructor:state").unwrap();
     assert_eq!(
         as_i64(get(st, "advice_tick").unwrap()),
         Some(5),
@@ -332,34 +332,34 @@ fn startup_labels_reach_the_graph_in_one_commit() {
         Some("--model sonnet")
     );
     let seats = a.graph.read_key("model:session:assist").unwrap();
-    let advisor = get(seats, "advisor").unwrap();
-    assert_eq!(as_str(get(advisor, "label").unwrap()), Some("opus"));
+    let instructor = get(seats, "instructor").unwrap();
+    assert_eq!(as_str(get(instructor, "label").unwrap()), Some("opus"));
     assert_eq!(
-        get(get(seats, "router").unwrap(), "enabled"),
+        get(get(seats, "navigator").unwrap(), "enabled"),
         Some(&busfactory_graph::Value::Bool(false))
     );
 }
 
 #[test]
-fn log_rows_carry_the_actor_the_run_and_for_the_router_p_and_the_verdict() {
+fn log_rows_carry_the_actor_the_shift_and_for_the_navigator_p_and_the_verdict() {
     let mut a = app();
-    a.step(Msg::RunStarted {
-        run: rid(1),
-        agent: "search".parse().unwrap(),
-        role: Role::Worker,
+    a.step(Msg::ShiftStarted {
+        shift: rid(1),
+        driver: "search".parse().unwrap(),
+        role: Role::Driver,
         parent: None,
         model: ModelId("m".into()),
         account: AccountName("acct".into()),
     })
     .unwrap();
-    a.step(Msg::RouterAnswered {
-        fork: ForkId(1),
-        question: RouterQuestion {
+    a.step(Msg::NavigatorAnswered {
+        junction: JunctionId(1),
+        question: NavigatorQuestion {
             kind: "which_file".into(),
             context: String::new(),
             choices: Vec::new(),
         },
-        answer: RouterAnswer {
+        answer: NavigatorAnswer {
             choice: "src/auth.ts".into(),
             p: 0.94,
             verdict: Verdict::Sharp,
@@ -371,8 +371,8 @@ fn log_rows_carry_the_actor_the_run_and_for_the_router_p_and_the_verdict() {
     let rows = a.store.log_rows(2);
     let text = |r: &busfactory_graph::Value, k: &str| get(r, k).and_then(as_str).map(str::to_owned);
     assert_eq!(text(&rows[0], "actor").as_deref(), Some("search"));
-    assert_eq!(text(&rows[0], "run"), Some(rid(1).to_string()));
-    assert_eq!(text(&rows[1], "actor").as_deref(), Some("router"));
+    assert_eq!(text(&rows[0], "shift"), Some(rid(1).to_string()));
+    assert_eq!(text(&rows[1], "actor").as_deref(), Some("navigator"));
     assert_eq!(
         text(&rows[1], "text").as_deref(),
         Some("which file → src/auth.ts")
@@ -384,35 +384,35 @@ fn log_rows_carry_the_actor_the_run_and_for_the_router_p_and_the_verdict() {
 }
 
 #[test]
-fn cancel_on_a_finished_run_dismisses_its_card_and_the_indexes_follow_the_cards() {
+fn cancel_on_a_finished_shift_dismisses_its_card_and_the_indexes_follow_the_cards() {
     let mut a = app();
-    for (seq, agent) in [(1, "search"), (2, "grep"), (3, "audit")] {
-        a.step(Msg::RunStarted {
-            run: rid(seq),
-            agent: agent.parse().unwrap(),
-            role: Role::Worker,
+    for (seq, driver) in [(1, "search"), (2, "grep"), (3, "audit")] {
+        a.step(Msg::ShiftStarted {
+            shift: rid(seq),
+            driver: driver.parse().unwrap(),
+            role: Role::Driver,
             parent: None,
             model: ModelId("m".into()),
             account: AccountName("acct".into()),
         })
         .unwrap();
     }
-    a.step(Msg::RunFailed {
-        run: rid(1),
-        error: RunError {
-            kind: RunErrorKind::Tool,
+    a.step(Msg::ShiftFailed {
+        shift: rid(1),
+        error: ShiftError {
+            kind: ShiftErrorKind::Tool,
             message: "e".into(),
             retryable: false,
         },
     })
     .unwrap();
     ui(&mut a, UiIntent::Select(Pane::Cards, Selection::Index(2)));
-    // The run is over, so `x` dismisses it instead of asking it to stop.
-    a.step(Msg::Command(Command::Cancel { run: rid(1) }))
+    // The shift is over, so `x` dismisses it instead of asking it to stop.
+    a.step(Msg::Command(Command::Cancel { shift: rid(1) }))
         .unwrap();
     let meta = a
         .graph
-        .read_key(&format!("model:run:{}:meta", rid(1)))
+        .read_key(&format!("model:shift:{}:meta", rid(1)))
         .unwrap()
         .clone();
     assert_eq!(
@@ -421,11 +421,11 @@ fn cancel_on_a_finished_run_dismisses_its_card_and_the_indexes_follow_the_cards(
     );
     assert_eq!(
         a.graph
-            .read_key(&format!("model:run:{}:cancel_requested", rid(1))),
+            .read_key(&format!("model:shift:{}:cancel_requested", rid(1))),
         Some(&busfactory_graph::Value::Bool(false)),
         "nothing was asked to stop"
     );
-    // Two cards are left, so the selection moved up onto one of them, and card 0 is the second run.
+    // Two cards are left, so the selection moved up onto one of them, and card 0 is the second shift.
     assert_eq!(
         as_i64(a.graph.read_key("ctrl:selected:card").unwrap()),
         Some(1)
@@ -439,23 +439,23 @@ fn cancel_on_a_finished_run_dismisses_its_card_and_the_indexes_follow_the_cards(
 }
 
 #[test]
-fn a_finished_card_gives_way_to_a_later_run_of_the_same_agent() {
+fn a_finished_card_gives_way_to_a_later_shift_of_the_same_driver() {
     let mut a = app();
     for seq in [1, 2] {
-        a.step(Msg::RunStarted {
-            run: rid(seq),
-            agent: "audit".parse().unwrap(),
-            role: Role::Worker,
+        a.step(Msg::ShiftStarted {
+            shift: rid(seq),
+            driver: "audit".parse().unwrap(),
+            role: Role::Driver,
             parent: None,
             model: ModelId("m".into()),
             account: AccountName("acct".into()),
         })
         .unwrap();
         if seq == 1 {
-            a.step(Msg::RunFailed {
-                run: rid(1),
-                error: RunError {
-                    kind: RunErrorKind::Tool,
+            a.step(Msg::ShiftFailed {
+                shift: rid(1),
+                error: ShiftError {
+                    kind: ShiftErrorKind::Tool,
                     message: "e".into(),
                     retryable: false,
                 },
@@ -470,7 +470,7 @@ fn a_finished_card_gives_way_to_a_later_run_of_the_same_agent() {
     assert_eq!(
         modal,
         format!("transcript:{}", rid(2)),
-        "card 0 is the newer run"
+        "card 0 is the newer shift"
     );
 }
 
@@ -478,7 +478,7 @@ fn a_finished_card_gives_way_to_a_later_run_of_the_same_agent() {
 fn j474_every_pane_scrolls_sideways_without_an_unregistered_key() {
     let mut a = app();
     for pane in [
-        Pane::Advisor,
+        Pane::Instructor,
         Pane::Forks,
         Pane::Cards,
         Pane::Log,

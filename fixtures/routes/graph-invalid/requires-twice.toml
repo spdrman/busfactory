@@ -1,0 +1,5 @@
+# expect: stop 1: requires lists repo_read twice
+[[stop]]
+driver = "plan"
+requires = ["repo_read", "repo_read"]
+prompt = "p"

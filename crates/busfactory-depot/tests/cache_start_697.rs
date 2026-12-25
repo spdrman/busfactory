@@ -4,21 +4,21 @@ mod rig;
 use busfactory_depot::commands::{describe_lines, list_lines};
 use busfactory_depot_core::api::ListPage;
 use busfactory_depot_core::report::KeepStart;
-use busfactory_depot_core::{JobId, JobRequest};
+use busfactory_depot_core::{TicketId, PassengerRequest};
 use rig::{request, rig_with, Rig};
 use serde_json::{json, Value};
 
 async fn keyed_rig() -> Rig {
     rig_with(|config, _| {
         config
-            .pool
-            .node_engines
+            .fleet
+            .bus_engines
             .insert("w1".into(), "tcp://127.0.0.1:1".into());
     })
     .await
 }
 
-fn job(id: &str, extra: Value) -> JobRequest {
+fn passenger(id: &str, extra: Value) -> PassengerRequest {
     let mut body = serde_json::to_value(request(id, &[])).unwrap();
     body.as_object_mut()
         .unwrap()
@@ -26,8 +26,8 @@ fn job(id: &str, extra: Value) -> JobRequest {
     serde_json::from_value(body).unwrap()
 }
 
-async fn finished(rig: &Rig, id: &str, extra: Value, start: Option<&str>) -> JobId {
-    let a = rig.start(job(id, extra)).await;
+async fn finished(rig: &Rig, id: &str, extra: Value, start: Option<&str>) -> TicketId {
+    let a = rig.start(passenger(id, extra)).await;
     let mut report = serde_json::to_value(a.exited(rig, 0)).unwrap();
     if let Some(start) = start {
         report["keep"] = json!({"start": start, "generation": 2, "bytes": 10});
@@ -38,11 +38,11 @@ async fn finished(rig: &Rig, id: &str, extra: Value, start: Option<&str>) -> Job
         .await;
     assert_eq!(status, 200);
     rig.finish(&a, 0).await;
-    a.job
+    a.passenger
 }
 
 #[tokio::test]
-async fn a_keyed_job_shows_whether_it_started_warm_or_cold_697() {
+async fn a_keyed_passenger_shows_whether_it_started_warm_or_cold_697() {
     let rig = keyed_rig().await;
     let key = json!({"cache_key": "feature-x"});
     for (id, start, want) in [
@@ -52,17 +52,17 @@ async fn a_keyed_job_shows_whether_it_started_warm_or_cold_697() {
         ("d", "wiped", KeepStart::Wiped),
     ] {
         let done = finished(&rig, id, key.clone(), Some(start)).await;
-        assert_eq!(rig.status(done).attempt.cache_start, Some(want), "{id}");
+        assert_eq!(rig.status(done).trip.cache_start, Some(want), "{id}");
     }
 }
 
 #[tokio::test]
-async fn an_unkeyed_job_has_no_cache_start_and_the_json_leaves_it_out_697() {
+async fn an_unkeyed_passenger_has_no_cache_start_and_the_json_leaves_it_out_697() {
     let rig = keyed_rig().await;
     let done = finished(&rig, "a", json!({}), None).await;
     let status = rig.status(done);
-    assert_eq!(status.attempt.cache_start, None);
-    assert!(serde_json::to_value(&status).unwrap()["attempt"]
+    assert_eq!(status.trip.cache_start, None);
+    assert!(serde_json::to_value(&status).unwrap()["trip"]
         .get("cache_start")
         .is_none());
 }
@@ -77,10 +77,10 @@ async fn status_and_list_print_the_cache_start_697() {
     assert!(lines.iter().any(|l| l == "cache    warm"), "{lines:?}");
     assert!(!describe_lines(&plain).iter().any(|l| l.starts_with("cache ")));
     let page = ListPage {
-        jobs: vec![warm, plain],
+        passengers: vec![warm, plain],
         next_cursor: None,
         observed_at_ms: 0,
-        workers: Vec::new(),
+        buses: Vec::new(),
     };
     let rows = list_lines(&page);
     assert!(rows[0].contains("CACHE"), "{rows:?}");

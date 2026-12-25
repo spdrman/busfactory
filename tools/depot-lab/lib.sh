@@ -6,7 +6,7 @@ PLATFORM_A=${DEPOT_LAB_PLATFORM_A:-$PLATFORM}
 PLATFORM_B=${DEPOT_LAB_PLATFORM_B:-$PLATFORM}
 DIND_IMAGE=${DEPOT_LAB_DIND_IMAGE:-docker:29.10.1-dind}
 REGISTRY_IMAGE=${DEPOT_LAB_REGISTRY_IMAGE:-registry:2}
-JOB_BASE=${DEPOT_LAB_JOB_BASE:-alpine:3.20}
+PASSENGER_BASE=${DEPOT_LAB_PASSENGER_BASE:-alpine:3.20}
 SUBNET=${DEPOT_LAB_SUBNET:-10.231.41}
 TTL=${DEPOT_LAB_TTL:-5400}
 TMPFS=${DEPOT_LAB_TMPFS:-1}
@@ -16,18 +16,18 @@ CPUSET_B=${DEPOT_LAB_CPUSET_B:-24-27}
 
 NET=bf-lab-$LAB_ID-net
 REG=bf-lab-$LAB_ID-reg
-NODE_A=bf-lab-$LAB_ID-a
-NODE_B=bf-lab-$LAB_ID-b
+BUS_A=bf-lab-$LAB_ID-a
+BUS_B=bf-lab-$LAB_ID-b
 REG_ADDR=$SUBNET.10:5000
 IP_A=$SUBNET.11
 IP_B=$SUBNET.12
 PROBE_VOLUME=${DEPOT_LAB_PROBE_VOLUME:-bf-lab-probe}
 PULLED=/tmp/bf-lab-$LAB_ID.pulled
-JOB_IMAGE_FILE=/tmp/bf-lab-$LAB_ID.image
+PASSENGER_IMAGE_FILE=/tmp/bf-lab-$LAB_ID.image
 
 dk() { "${DOCKER[@]}" "$@"; }
-na() { dk exec "$NODE_A" docker "$@"; }
-nb() { dk exec "$NODE_B" docker "$@"; }
+na() { dk exec "$BUS_A" docker "$@"; }
+nb() { dk exec "$BUS_B" docker "$@"; }
 say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 die() { echo "depot-lab: $*" >&2; exit 1; }
 show() { say "\$ $*"; local rc=0; "$@" 2>&1 || rc=$?; [ $rc = 0 ] || say "(exit $rc)"; return 0; }

@@ -24,12 +24,12 @@ fn every_call_leaves_one_redacted_line_with_the_client_name() {
     // One call that works, one with the key in its arguments (the tool takes none, so it is
     // refused), one for a tool that is not there with the key in its name.
     server
-        .call(Some(&client), "workflow_list", None, Instant::now())
+        .call(Some(&client), "route_list", None, Instant::now())
         .unwrap();
     let refused = server
         .call(
             Some(&client),
-            "workflow_list",
+            "route_list",
             args(json!({ "note": KEY })),
             Instant::now(),
         )
@@ -58,7 +58,7 @@ fn every_call_leaves_one_redacted_line_with_the_client_name() {
             "{line}"
         );
     }
-    assert_eq!(lines[1]["tool"], "workflow_list");
+    assert_eq!(lines[1]["tool"], "route_list");
     let text = lines.iter().map(ToString::to_string).collect::<String>();
     assert!(text.contains("[redacted:work]"), "{text}");
     assert!(!text.contains(KEY), "{text}");
@@ -69,7 +69,7 @@ fn the_audit_file_is_private_and_arguments_are_capped_at_4_kib() {
     let (server, home) = common::server(Caps::default(), Redactor::new());
     let big = args(json!({ "blob": "x".repeat(10_000) }));
     server
-        .call(None, "workflow_list", big, Instant::now())
+        .call(None, "route_list", big, Instant::now())
         .unwrap_err();
     let lines = common::audit_lines(&home);
     let kept = lines[1]["args"]

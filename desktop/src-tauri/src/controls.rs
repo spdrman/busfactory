@@ -1,6 +1,6 @@
-//! Starting, carrying on, approving and cancelling workflow runs (#312). The one program this host
+//! Starting, carrying on, approving and cancelling route runs (#312). The one program this host
 //! starts for that is the installed `busfactory`, so a run from the app goes through the same
-//! scheduler, journal and extension sandbox as one from a terminal. The webview chooses a workflow
+//! scheduler, journal and extension sandbox as one from a terminal. The webview chooses a route
 //! from the list, types the task and answers what a run is held for; every argument is built here
 //! and checked against what is on disk at that moment. The other thing started is an installed
 //! extension's CLI with `--version` and `--help`, through the extension sandbox.
@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
 use busfactory_bridge::controls::{self, CapabilityDto, ControlsDto, Dirs, LaunchDto, ProbeDto};
-use busfactory_core::workflow::host::saved;
+use busfactory_core::route::host::saved;
 use busfactory_extension::negotiate::Verdict;
 use busfactory_extension::policy::Policy;
 use busfactory_extension::sandbox::{prepare, Grant};
@@ -30,15 +30,15 @@ const MAX_RUNNING: usize = 4;
 #[derive(Deserialize, Debug, Clone)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Answer {
-    /// Yes to what `step` is held for. `holds` is what the person was shown.
-    Approve { step: String, holds: Vec<String> },
-    /// Whether a step that was cut off did happen.
-    Reconcile { step: String, applied: bool },
+    /// Yes to what `stop` is held for. `holds` is what the person was shown.
+    Approve { stop: String, holds: Vec<String> },
+    /// Whether a stop that was cut off did happen.
+    Reconcile { stop: String, applied: bool },
 }
 
 struct Launch {
     child: Child,
-    workflow: String,
+    route: String,
     /// The run it was asked to carry on.
     resumed: Option<Uuid>,
     log: PathBuf,
@@ -136,7 +136,7 @@ impl Controls {
                             .map(|l| self.dirs.scrub(l))
                     });
                 LaunchDto {
-                    workflow: busfactory_trace::view::clean(&l.workflow, 160),
+                    route: busfactory_trace::view::clean(&l.route, 160),
                     run: run.map(|r| r.to_string()),
                     running: status.is_none(),
                     exit_code: status.and_then(|s| s.code()),
@@ -145,21 +145,21 @@ impl Controls {
             })
             .collect();
         let no_cli = self.cli.as_ref().err().map(String::as_str);
-        let workflows = controls::workflows(&self.dirs, no_cli);
-        let runs = controls::runs(&self.dirs, &workflows, no_cli, &ours);
+        let routes = controls::routes(&self.dirs, no_cli);
+        let runs = controls::runs(&self.dirs, &routes, no_cli, &ours);
         ControlsDto {
             project: self.dirs.project.file_name().map_or_else(
                 || "none".to_owned(),
                 |n| busfactory_trace::view::clean(&n.to_string_lossy(), 160),
             ),
-            workflows,
+            routes,
             runs,
             worktrees: controls::worktrees(&self.dirs),
             launches,
         }
     }
 
-    fn spawn(&self, workflow: &str, resumed: Option<Uuid>, args: &[String]) -> Result<(), String> {
+    fn spawn(&self, route: &str, resumed: Option<Uuid>, args: &[String]) -> Result<(), String> {
         let cli = self.cli.as_ref().map_err(Clone::clone)?;
         let mut launches = self.launches();
         let mut running = 0;
@@ -182,7 +182,7 @@ impl Controls {
         let child = Command::new(cli)
             .arg("--cwd")
             .arg(&self.dirs.project)
-            .arg("workflow")
+            .arg("route")
             .args(args)
             .current_dir(&self.dirs.project)
             .stdin(Stdio::null())
@@ -192,32 +192,32 @@ impl Controls {
             .map_err(failed)?;
         launches.push(Launch {
             child,
-            workflow: workflow.to_owned(),
+            route: route.to_owned(),
             resumed,
             log,
         });
         Ok(())
     }
 
-    /// Starts `workflow`, one the list offers right now, on `task`.
-    pub fn start(&self, workflow: &str, task: &str) -> Result<(), String> {
+    /// Starts `route`, one the list offers right now, on `task`.
+    pub fn start(&self, route: &str, task: &str) -> Result<(), String> {
         if task.trim().is_empty() || task == "-" || task.contains('\0') {
-            return Err("type the task for the workflow".to_owned());
+            return Err("type the task for the route".to_owned());
         }
         if task.len() > MAX_TASK_BYTES {
             return Err(format!("the task is over {MAX_TASK_BYTES} bytes"));
         }
         let no_cli = self.cli.as_ref().err().map(String::as_str);
-        let found = controls::workflows(&self.dirs, no_cli)
+        let found = controls::routes(&self.dirs, no_cli)
             .into_iter()
-            .find(|w| w.name == workflow)
-            .ok_or_else(|| "there is no such workflow".to_owned())?;
+            .find(|w| w.name == route)
+            .ok_or_else(|| "there is no such route".to_owned())?;
         if let Some(why) = found.start_blocked {
             return Err(why);
         }
         // After `--` nothing is read as a flag.
-        let args = ["run", "--", workflow, task].map(str::to_owned);
-        self.spawn(workflow, None, &args)
+        let args = ["run", "--", route, task].map(str::to_owned);
+        self.spawn(route, None, &args)
     }
 
     /// Carries run `id` on, with the person's answer when it is held.
@@ -236,27 +236,27 @@ impl Controls {
         if let Some(why) = blocked {
             return Err(why);
         }
-        let step = |key: &str| {
-            run.steps
+        let stop = |key: &str| {
+            run.stops
                 .iter()
                 .find(|s| s.key == key)
-                .ok_or_else(|| "the run has no such step".to_owned())
+                .ok_or_else(|| "the run has no such stop".to_owned())
         };
         let mut args = vec!["resume".to_owned(), id.to_string()];
         match answer {
             None => {}
-            Some(Answer::Approve { step: key, holds }) => {
-                let held = step(&key)?;
-                // One approval answers everything the step is held for, so it has to be what
+            Some(Answer::Approve { stop: key, holds }) => {
+                let held = stop(&key)?;
+                // One approval answers everything the stop is held for, so it has to be what
                 // the person read.
                 if held.holds.is_empty() || !held.holds.iter().map(|h| &h.id).eq(&holds) {
-                    return Err("the step is no longer held for that; look again".to_owned());
+                    return Err("the stop is no longer held for that; look again".to_owned());
                 }
                 args.push(format!("--approve={key}"));
             }
-            Some(Answer::Reconcile { step: key, applied }) => {
-                if step(&key)?.status != "requires_reconciliation" {
-                    return Err("that step is not waiting to be reconciled".to_owned());
+            Some(Answer::Reconcile { stop: key, applied }) => {
+                if stop(&key)?.status != "requires_reconciliation" {
+                    return Err("that stop is not waiting to be reconciled".to_owned());
                 }
                 let flag = if applied {
                     "--applied"

@@ -417,7 +417,7 @@ fn proposal(raw: &[u8]) -> Result<Proposal, &'static str> {
         None | Some(Value::Null) => None,
         Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| "bad_visibility")?),
     };
-    // A guest can say "derived" and nothing else: no `busfactory_scheduler`, no `hook`.
+    // A guest can say "derived" and nothing else: no `busfactory_route_scheduler`, no `hook`.
     let origin = if o.get("origin").and_then(Value::as_str) == Some("derived") {
         Origin::Derived
     } else {
@@ -601,7 +601,7 @@ impl Wasm {
     fn refusal(&mut self, why: &str, at: SystemTime) -> TraceEvent {
         let mut e = self.inner.host_event(
             EventKind::TraceWarning,
-            Origin::BusfactoryScheduler,
+            Origin::BusfactoryRouteScheduler,
             Visibility::Observed,
             at,
         );

@@ -1,0 +1,3 @@
+[[stop]]
+driver = "explore"
+prompt = "Look at [hint] and [run ls]: {{input}}"

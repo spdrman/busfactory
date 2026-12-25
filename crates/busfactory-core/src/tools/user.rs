@@ -1,6 +1,6 @@
-//! The tools that talk to the user or to the run itself: `report_artifact`, `ask_user`, `plan`,
+//! The tools that talk to the user or to the shift itself: `report_artifact`, `ask_user`, `plan`,
 //! `enter_plan_mode` and `exit_plan_mode`. None of them touches the world beyond a path check;
-//! what needs the run loop (waiting for an answer, switching mode) comes back as a `Signal`.
+//! what needs the shift loop (waiting for an answer, switching mode) comes back as a `Signal`.
 
 use busfactory_provider::ToolSpec;
 use serde::Deserialize;
@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::policy::confine;
 use super::readonly::input;
-use crate::agent::PermissionMode;
+use crate::driver::PermissionMode;
 use crate::run::Progress;
 use crate::tool::{Artifact, Need, Signal, Tool, ToolCx, ToolError, ToolOutput};
 
@@ -31,8 +31,8 @@ impl Tool for ReportArtifact {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "report_artifact".into(),
-            description: "Mark a file as an output of this run. `progress` (0 to 1) updates the \
-                run's percentage."
+            description: "Mark a file as an output of this shift. `progress` (0 to 1) updates the \
+                shift's percentage."
                 .into(),
             schema: json!({"type":"object","required":["path","kind"],"additionalProperties":false,"properties":{
                 "path":{"type":"string","minLength":1},
@@ -196,8 +196,8 @@ impl Tool for ExitPlanMode {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "exit_plan_mode".into(),
-            description: "Leave plan mode and go back to the permission mode the run started with."
-                .into(),
+            description:
+                "Leave plan mode and go back to the permission mode the shift started with.".into(),
             schema: json!({"type":"object","additionalProperties":false,"properties":{}}),
         }
     }

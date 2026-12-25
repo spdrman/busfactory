@@ -19,14 +19,14 @@ fn an_unknown_key_in_the_cache_table_is_refused_697() {
 }
 
 #[test]
-fn the_budget_defaults_to_seven_idle_days_and_a_byte_cap_per_node_697() {
+fn the_budget_defaults_to_seven_idle_days_and_a_byte_cap_per_bus_697() {
     let value = serde_json::to_value(DepotConfig::default()).unwrap();
     assert_eq!(value["cache"]["idle_days"], 7);
-    assert!(value["cache"]["max_bytes_per_node"].is_string());
+    assert!(value["cache"]["max_bytes_per_bus"].is_string());
     let set =
-        DepotConfig::parse("[cache]\nidle_days = 2\nmax_bytes_per_node = \"10GiB\"\n").unwrap();
+        DepotConfig::parse("[cache]\nidle_days = 2\nmax_bytes_per_bus = \"10GiB\"\n").unwrap();
     assert_eq!(serde_json::to_value(&set).unwrap()["cache"]["idle_days"], 2);
-    assert!(DepotConfig::parse("[cache]\nmax_bytes_per_node = \"lots\"\n").is_err());
+    assert!(DepotConfig::parse("[cache]\nmax_bytes_per_bus = \"lots\"\n").is_err());
 }
 
 #[test]

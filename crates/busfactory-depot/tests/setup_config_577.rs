@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use busfactory_depot::setup_config::{ConfiguredSetup, SetupSettings};
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::probe::{Daemon, HostReport, HostShell, HostSpec, Runtime, SwarmRole};
-use busfactory_depot_core::worker::Arch;
+use busfactory_depot_core::bus::Arch;
 use busfactory_mcp::Setup;
 
 const SETTINGS: &str = "address = \"10.0.0.1\"\ncoordinator_image = \"10.0.0.1:5000/busfactory:lab\"\nbuild_root = \"/src/busfactory\"\n";
@@ -114,7 +114,7 @@ async fn apply_reaches_each_host_by_the_ssh_target_the_caller_gave_and_stops_in_
 }
 
 #[tokio::test]
-async fn verify_against_a_pool_that_is_not_there_fails_and_rolls_the_config_back() {
+async fn verify_against_a_fleet_that_is_not_there_fails_and_rolls_the_config_back() {
     let dir = tempfile::tempdir().unwrap();
     let own = format!("{SETTINGS}busfactory_config = \"{}\"\n", dir.path().join("busfactory.toml").display());
     std::fs::write(dir.path().join("setup.toml"), own).unwrap();

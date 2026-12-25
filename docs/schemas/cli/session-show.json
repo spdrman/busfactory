@@ -5,8 +5,8 @@
   "required": [
     "session",
     "runs",
-    "handoff",
-    "ledger"
+    "transfer",
+    "logbook"
   ],
   "properties": {
     "session": {
@@ -76,7 +76,7 @@
         }
       }
     },
-    "handoff": {},
-    "ledger": {}
+    "transfer": {},
+    "logbook": {}
   }
 }

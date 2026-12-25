@@ -1,7 +1,7 @@
 //! The session's two ends of the continuity loop (01 section 8): at `session_start` the lead is
-//! shown the newest handoff of the topic and the ledger, the status bar is told what the ledger
-//! says and the index is brought up to date; at `session_end` a handoff is written when the
-//! ledger changed, learnings are extracted and the index is brought up to date again.
+//! shown the newest transfer of the topic and the logbook, the status bar is told what the logbook
+//! says and the index is brought up to date; at `session_end` a transfer is written when the
+//! logbook changed, learnings are extracted and the index is brought up to date again.
 
 use std::fmt::Display;
 use std::fs;
@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use busfactory_core::config::Config;
-use busfactory_core::continuity::handoff::{self, Front, Handoff};
 use busfactory_core::continuity::recall::MemoryIndex;
-use busfactory_core::continuity::{learn, ledger, memory, Layout};
+use busfactory_core::continuity::transfer::{self, Front, Transfer};
+use busfactory_core::continuity::{learn, logbook, memory, Layout};
 use busfactory_core::persist::fs::content_hash;
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::session::read_runs;
 use busfactory_core::persist::time::date;
-use busfactory_core::{Command, MemoryScope, ModelCompactor, Msg, RunStatus};
+use busfactory_core::{Command, MemoryScope, ModelCompactor, Msg, ShiftStatus};
 
 use crate::startup::Ctx;
 
@@ -27,11 +27,11 @@ const EXTRACT_WITHIN: Duration = Duration::from_secs(60);
 /// What the session keeps of the continuity loop between its two ends.
 pub struct Continuity {
     pub layout: Layout,
-    /// The ledger's hash at `session_start`, to tell at the end whether it changed.
-    ledger_at_start: Option<String>,
+    /// The logbook's hash at `session_start`, to tell at the end whether it changed.
+    logbook_at_start: Option<String>,
     /// Asks the lead's model, for the learnings.
     extractor: Option<Arc<ModelCompactor>>,
-    /// The handoff written at `session_end`, for the `SessionEnd` event.
+    /// The transfer written at `session_end`, for the `SessionEnd` event.
     pub ended: Option<PathBuf>,
 }
 
@@ -39,8 +39,8 @@ fn warn(what: &str, why: impl Display) {
     eprintln!("busfactory: warning: {what}: {why}");
 }
 
-fn ledger_hash(layout: &Layout) -> Option<String> {
-    fs::read(layout.ledger()).ok().map(|b| content_hash(&b))
+fn logbook_hash(layout: &Layout) -> Option<String> {
+    fs::read(layout.logbook()).ok().map(|b| content_hash(&b))
 }
 
 /// The index is a cache, so a failure here is a warning.
@@ -53,60 +53,60 @@ pub fn reindex(layout: &Layout) {
 
 impl Continuity {
     pub fn new(layout: Layout, extractor: Option<Arc<ModelCompactor>>) -> Self {
-        let ledger_at_start = ledger_hash(&layout);
+        let logbook_at_start = logbook_hash(&layout);
         Self {
             layout,
-            ledger_at_start,
+            logbook_at_start,
             extractor,
             ended: None,
         }
     }
 
-    /// `session_start`: tells the graph about the ledger and the newest handoff, re-indexes, and
-    /// returns what goes in front of the lead's task: the handoff of the topic (the `[handoff]`
-    /// line and the whole file) and the ledger. Workers are not shown either (Q24).
+    /// `session_start`: tells the graph about the logbook and the newest transfer, re-indexes, and
+    /// returns what goes in front of the lead's task: the transfer of the topic (the `[transfer]`
+    /// line and the whole file) and the logbook. Drivers are not shown either (Q24).
     pub fn start(
         &self,
         app: &mut busfactory_core::App<busfactory_graph::mini::MiniGraph>,
     ) -> Vec<String> {
         let l = &self.layout;
         let mut shown = Vec::new();
-        if let Some(path) = handoff::latest(&l.handoffs(), None) {
-            let _ = app.step(Msg::HandoffWritten { path });
+        if let Some(path) = transfer::latest(&l.transfers(), None) {
+            let _ = app.step(Msg::TransferWritten { path });
         }
-        if let Some(path) = handoff::latest(&l.handoffs(), Some(&l.topic)) {
-            match handoff::context(&path) {
+        if let Some(path) = transfer::latest(&l.transfers(), Some(&l.topic)) {
+            match transfer::context(&path) {
                 Ok(text) => shown.push(text),
-                Err(e) => warn("reading the newest handoff", e),
+                Err(e) => warn("reading the newest transfer", e),
             }
         }
-        match ledger::read(l) {
-            Ok(Some(ledger)) => {
-                tell_status_bar(app, &ledger);
+        match logbook::read(l) {
+            Ok(Some(logbook)) => {
+                tell_status_bar(app, &logbook);
                 shown.push(format!(
-                    "[ledger] {}\n\n{}",
+                    "[logbook] {}\n\n{}",
                     l.topic,
-                    ledger.render().trim_end()
+                    logbook.render().trim_end()
                 ));
             }
             Ok(None) => {}
-            Err(e) => warn("reading the ledger", e),
+            Err(e) => warn("reading the logbook", e),
         }
         reindex(l);
         shown
     }
 }
 
-/// `model:ledger`, which the status bar shows: the goal and the first thing in progress.
+/// `model:logbook`, which the status bar shows: the goal and the first thing in progress.
 pub fn tell_status_bar(
     app: &mut busfactory_core::App<busfactory_graph::mini::MiniGraph>,
-    l: &ledger::Ledger,
+    l: &logbook::Logbook,
 ) {
     for (section, text) in [
         ("goal", l.goal()),
         ("in_progress", l.in_progress().unwrap_or("")),
     ] {
-        let _ = app.step(Msg::Command(Command::LedgerUpdate {
+        let _ = app.step(Msg::Command(Command::LogbookUpdate {
             section: section.into(),
             text: text.into(),
         }));
@@ -114,7 +114,7 @@ pub fn tell_status_bar(
 }
 
 /// `session_end`. Everything here is best effort: a failure is a warning and the session still
-/// ends. The handoff's path is kept in `ctx.continuity` for the `SessionEnd` event.
+/// ends. The transfer's path is kept in `ctx.continuity` for the `SessionEnd` event.
 pub fn end(ctx: &mut Ctx) {
     let Some(mut c) = ctx.continuity.take() else {
         return;
@@ -126,7 +126,7 @@ pub fn end(ctx: &mut Ctx) {
     let Some(session) = ctx.session.as_ref() else {
         return;
     };
-    let lead = ctx.finished.as_ref().map(|r| r.run_id);
+    let lead = ctx.finished.as_ref().map(|r| r.shift_id);
     let conv = lead.and_then(|run| {
         let file = session
             .dir
@@ -138,24 +138,24 @@ pub fn end(ctx: &mut Ctx) {
             .map(|l| l.conv)
     });
 
-    if cfg.continuity.handoff_on_end {
-        let now_hash = ledger_hash(&c.layout);
-        if now_hash.is_some() && now_hash != c.ledger_at_start {
-            match write_handoff(ctx, &c.layout, conv.as_ref()) {
+    if cfg.continuity.transfer_on_end {
+        let now_hash = logbook_hash(&c.layout);
+        if now_hash.is_some() && now_hash != c.logbook_at_start {
+            match write_transfer(ctx, &c.layout, conv.as_ref()) {
                 Ok(path) => {
                     if let Some(app) = ctx.app.as_mut() {
-                        let _ = app.step(Msg::HandoffWritten { path: path.clone() });
+                        let _ = app.stop(Msg::TransferWritten { path: path.clone() });
                     }
                     c.ended = Some(path);
                 }
-                Err(e) => warn("writing the handoff", e),
+                Err(e) => warn("writing the transfer", e),
             }
         }
     }
 
     let completed = read_runs(&session.dir)
         .iter()
-        .any(|r| r.status == RunStatus::Completed.as_value());
+        .any(|r| r.status == ShiftStatus::Completed.as_value());
     let wanted = cfg.memory.extract_on_end && cfg.continuity.extract_learnings;
     if let (true, true, false, Some(conv), Some(rt), Some(extractor)) = (
         wanted,
@@ -185,26 +185,26 @@ pub fn end(ctx: &mut Ctx) {
             Err(_) => warn("extracting learnings", "timed out"),
         }
     }
-    // H1.5: every finished worker run (role "worker", so never a lead run) of the session whose
-    // definition sets `memory` is asked for its learnings, and they go to that agent's own
+    // H1.5: every finished driver run (role "driver", so never a lead shift) of the session whose
+    // definition sets `memory` is asked for its learnings, and they go to that driver's own
     // `LEARNINGS.md` (the scope its `memory` names), never to the lead's. The same model that
     // extracts the lead's learnings is asked; at most four runs a session, since each is a call of
     // up to `EXTRACT_WITHIN`.
-    if let (true, false, Some(agents), Some(rt), Some(extractor)) = (
+    if let (true, false, Some(drivers), Some(rt), Some(extractor)) = (
         wanted,
         ctx.interrupted,
-        ctx.agents.as_ref(),
+        ctx.drivers.as_ref(),
         ctx.rt.as_ref(),
         &c.extractor,
     ) {
         let runs = read_runs(&session.dir)
             .into_iter()
-            .filter(|r| r.role == "worker" && r.status == RunStatus::Completed.as_value());
+            .filter(|r| r.role == "driver" && r.status == ShiftStatus::Completed.as_value());
         let mut asked = 0;
         for r in runs {
-            let Some((def, dir)) = busfactory_core::AgentName::new(&r.agent)
+            let Some((def, dir)) = busfactory_core::DriverName::new(&r.driver)
                 .ok()
-                .and_then(|n| agents.agents.get(&n))
+                .and_then(|n| drivers.drivers.get(&n))
                 .and_then(|d| {
                     Some((
                         d,
@@ -256,27 +256,27 @@ pub fn end(ctx: &mut Ctx) {
     ctx.continuity = Some(c);
 }
 
-/// The handoff for a session whose ledger changed: the ledger's goal and first open item, the
+/// The transfer for a session whose logbook changed: the logbook's goal and first open item, the
 /// run's status and the session's outcome (`--outcome`, `BUSFACTORY_OUTCOME`).
-fn write_handoff(
+fn write_transfer(
     ctx: &Ctx,
     layout: &Layout,
     conv: Option<&busfactory_core::Conversation>,
 ) -> Result<PathBuf, String> {
-    let ledger = ledger::read(layout).map_err(|e| e.to_string())?;
-    let mut body = serde_json::Value::Object(handoff::summarise(ledger.as_ref(), conv));
+    let logbook = logbook::read(layout).map_err(|e| e.to_string())?;
+    let mut body = serde_json::Value::Object(transfer::summarise(logbook.as_ref(), conv));
     ctx.redactor.redact_json(&mut body);
     let now = SystemTime::now();
     let status = ctx
         .finished
         .as_ref()
-        .map_or("partial", |r| handoff::status_of(r.status));
+        .map_or("partial", |r| transfer::status_of(r.status));
     let front = Front {
         session: &layout.topic,
         date: &date(now),
         status,
         outcome: ctx.outcome.as_deref(),
     };
-    let h = Handoff::build(&front, body.as_object().ok_or("no handoff body")?)?;
-    handoff::write(layout, &h, false, now).map_err(|e| e.to_string())
+    let h = Transfer::build(&front, body.as_object().ok_or("no transfer body")?)?;
+    transfer::write(layout, &h, false, now).map_err(|e| e.to_string())
 }

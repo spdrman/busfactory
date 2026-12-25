@@ -17,7 +17,7 @@ use busfactory_core::Redactor;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::fake_client::FakeClient;
-use busfactory_depot_core::snapshot::LuggageManifest;
+use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_mcp::{Caps, Depot, Server, SessionLink};
 use rmcp::model::{CallToolResult, Implementation};
 use rmcp::ErrorData;
@@ -25,9 +25,9 @@ use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write), and the tool it lists.
 const CAPS: [(&str, Option<&str>); 14] = [
-    ("write", Some("workflow_create")),
+    ("write", Some("route_create")),
     ("gates", None),
-    ("run", Some("workflow_run")),
+    ("run", Some("route_run")),
     ("session-list", Some("session_list")),
     ("session-status", Some("session_status")),
     ("session-send", Some("session_send")),
@@ -37,7 +37,7 @@ const CAPS: [(&str, Option<&str>); 14] = [
     ("permission", Some("session_permission")),
     ("attach", Some("busfactory_attach")),
     ("present", Some("session_present")),
-    ("attach-run", Some("attached_workflow_run")),
+    ("attach-run", Some("attached_route_run")),
     ("depot-control", Some("depot_cancel")),
 ];
 
@@ -117,18 +117,18 @@ fn token_file() {
     });
 }
 
-/// A server that starts with nothing allowed, with a session that accepts its clients and a depot pool behind it.
+/// A server that starts with nothing allowed, with a session that accepts its clients and a depot fleet behind it.
 fn rig() -> (Server, Arc<Tui>, busfactory_testkit::Xdg) {
     token_file();
     let (server, home) = common::server(Caps::default(), Redactor::new());
-    let pool = Arc::new(FakeClient::default());
-    let staging = pool.clone();
+    let fleet = Arc::new(FakeClient::default());
+    let staging = fleet.clone();
     let tui = Arc::new(Tui {
         policy: Mutex::default(),
         asked: Mutex::default(),
     });
     let server = server.with_session(tui.clone()).with_depot(Depot {
-        client: pool,
+        client: fleet,
         config: DepotConfig::default(),
         stage: Box::new(move |_root| {
             let pool = staging.clone();
@@ -521,18 +521,18 @@ fn j476_every_command_capability_is_known_to_the_session() {
     let listed = call(&server, "capability_list", json!({})).unwrap();
     let text = format!("{listed:?}");
     for cap in [
-        "workflow-pack",
-        "workflow-install",
-        "workflow-diff",
-        "workflow-manifest",
-        "workflow-export",
-        "agent-new",
-        "agent-import",
+        "route-pack",
+        "route-install",
+        "route-diff",
+        "route-manifest",
+        "route-export",
+        "driver-new",
+        "driver-import",
         "config-init",
         "project-init",
-        "handoff-create",
-        "ledger-new",
-        "ledger-update",
+        "transfer-create",
+        "logbook-new",
+        "logbook-update",
         "memory-add",
         "memory-index",
         "skill-import",

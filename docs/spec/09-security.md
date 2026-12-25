@@ -6,7 +6,7 @@ Everything in 04 section 5 applies. In short:
 
 1. Storage: OS keychain via `keyring`; `env` and `0600` file as explicit alternatives; nothing else.
 2. In memory: `Secret<String>` with zeroising `Drop`, no `Serialize`, `Debug` prints `***`, resolved per request, cached at most 60 s.
-3. Never in: config, agent definitions, the graph, snapshots, commit logs, `Msg` recordings, transcripts, logs, error messages, `--json` output, hook stdin, hook environment, tool environment.
+3. Never in: config, driver definitions, the graph, snapshots, commit logs, `Msg` recordings, transcripts, logs, error messages, `--json` output, hook stdin, hook environment, tool environment.
 4. Hooks and tools run with a scrubbed environment: every variable matching `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `BUSFACTORY_ACCOUNT_*` is removed unless listed in `[hooks] pass_env`. The `bash` tool inherits the same scrubbed environment.
 
 ## 2. Tool allow-lists: boundary or advisory
@@ -32,7 +32,7 @@ Only `ToolExecutor` runs commands, on the blocking pool, via `tokio::process::Co
 
 Permission modes decide confirmation:
 
-| Mode | `read`/`grep`/`glob`/`ls` | `write`/`edit` | `bash`, `web_fetch`, `delegate` with `worktree` | Notes |
+| Mode | `read`/`grep`/`glob`/`ls` | `write`/`edit` | `bash`, `web_fetch`, `assign_driver` with `worktree` | Notes |
 |---|---|---|---|---|
 | `default` | allow | ask | ask | pre-approved patterns from `[tools] allow` and `--allow` skip the prompt |
 | `accept_edits` | allow | allow | ask | |
@@ -57,15 +57,15 @@ A `redact` layer sits in front of every writer: tracing, transcript JSONL, `msgs
 
 ## 5. Child results and prompt injection
 
-A worker's summary is data, not instructions (01 section 5.3): wrapped with a fixed header, markers escaped, capped. Hook stdout on `user_prompt_submit` and `session_start` is also data and is labelled `[hook <name>]`. Project rules files are trusted by definition (they are in the repo the user chose to run in), but `agents.extra_dirs` definitions are not: their hooks are stripped unless the directory is trusted, and their `permission_mode` is clamped to `default`.
+A driver's summary is data, not instructions (01 section 5.3): wrapped with a fixed header, markers escaped, capped. Hook stdout on `user_prompt_submit` and `session_start` is also data and is labelled `[hook <name>]`. Project rules files are trusted by definition (they are in the repo the user chose to run in), but `drivers.extra_dirs` definitions are not: their hooks are stripped unless the directory is trusted, and their `permission_mode` is clamped to `default`.
 
-Web content (`web_fetch`, M5) is wrapped the same way and never merged into a system prompt. MCP results are data in both directions: what `busfactory mcp` returns from a file or an agent definition is wrapped and redacted before a client sees it, and what an MCP server answers to a tool call of ours is wrapped before the lead sees it.
+Web content (`web_fetch`, M5) is wrapped the same way and never merged into a system prompt. MCP results are data in both directions: what `busfactory mcp` returns from a file or a driver definition is wrapped and redacted before a client sees it, and what an MCP server answers to a tool call of ours is wrapped before the lead sees it.
 
 ## 6. Hooks and definitions as code
 
-A hook is a shell command the user configured. busfactory treats `~/.config/busfactory/` and `.busfactory/` as trusted; it does not run hooks from `agents.extra_dirs` without `trusted_dirs`. `busfactory agent import .claude/agents` copies definitions and prints every hook it found, disabled, with the command text, so the user can re-enable them deliberately.
+A hook is a shell command the user configured. busfactory treats `~/.config/busfactory/` and `.busfactory/` as trusted; it does not run hooks from `drivers.extra_dirs` without `trusted_dirs`. `busfactory driver import .claude/agents` copies definitions and prints every hook it found, disabled, with the command text, so the user can re-enable them deliberately.
 
-Workflows can carry `gate` commands; same rule.
+Routes can carry `gate` commands; same rule.
 
 ## 7. Filesystem
 
@@ -95,8 +95,8 @@ Only provider crates open sockets, plus `web_fetch` when enabled and `http` hook
 | Key leaks to disk | keychain-only storage; `Secret<T>`; redactor; no secret in graph |
 | Model exfiltrates a key via a tool | keys are not in the environment or files the tools can read; `env` auth variables are scrubbed from tool env |
 | Model runs a destructive command | allow-lists, deny patterns, permission prompts, worktrees; no OS sandbox in v1 (stated) |
-| Worker output hijacks the lead | wrapped as data, markers escaped, capped |
-| Malicious agent definition in a cloned repo | project definitions' hooks run only from `.busfactory/` (trusted by choice); extra dirs stripped; `bypass` clamped |
+| Driver output hijacks the lead | wrapped as data, markers escaped, capped |
+| Malicious driver definition in a cloned repo | project definitions' hooks run only from `.busfactory/` (trusted by choice); extra dirs stripped; `bypass` clamped |
 | Malicious dependency | cargo-deny, cargo-audit, locked builds, SBOM |
 | Two busfactory processes corrupt shared files | SQLite locking, advisory file locks, atomic writes |
 | Hook hangs | timeouts, fail closed where blocking |

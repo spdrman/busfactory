@@ -66,20 +66,20 @@ tr[tabindex]:focus-visible { outline: 2px solid var(--ui-focus-ring); outline-of
 .graph__canvas .react-flow { --xy-background-color: var(--ui-bg-app); --xy-controls-button-background-color: var(--ui-surface-raised); --xy-controls-button-background-color-hover: var(--ui-surface-selected); --xy-controls-button-color: var(--ui-text-primary); --xy-controls-button-color-hover: var(--ui-text-primary); --xy-controls-button-border-color: var(--ui-border); --xy-attribution-background-color: var(--ui-bg-app); }
 .react-flow__attribution a { color: var(--ui-text-secondary); }
 .react-flow__handle { visibility: hidden; }
-.agent { display: flex; width: 230px; height: 84px; box-sizing: border-box; overflow: hidden; background: var(--ui-surface-raised); color: var(--ui-text-primary); border: 2px solid var(--ui-border); border-radius: var(--ui-radius-md); }
-.agent[data-status="completed"], .agent[data-status="stopped"] { border-color: var(--ui-text-success); }
-.agent[data-status="failed"] { border-color: var(--ui-text-danger); }
-.agent[data-status="running"] { border-color: var(--ui-text-link); border-style: dashed; }
-.agent[data-selected="true"] { outline: 3px solid var(--ui-focus-ring); }
-.agent[data-match="false"] { border-style: dotted; background: var(--ui-bg-app); }
-.agent__main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding: var(--ui-space-1) var(--ui-space-2); background: none; border: 0; color: inherit; font: inherit; line-height: 1.25; cursor: pointer; text-align: left; }
-.agent__main > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent__main .sub { color: var(--ui-text-secondary); font-size: 11px; }
-.agent__side { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; padding: var(--ui-space-1); }
+.driver { display: flex; width: 230px; height: 84px; box-sizing: border-box; overflow: hidden; background: var(--ui-surface-raised); color: var(--ui-text-primary); border: 2px solid var(--ui-border); border-radius: var(--ui-radius-md); }
+.driver[data-status="completed"], .driver[data-status="stopped"] { border-color: var(--ui-text-success); }
+.driver[data-status="failed"] { border-color: var(--ui-text-danger); }
+.driver[data-status="running"] { border-color: var(--ui-text-link); border-style: dashed; }
+.driver[data-selected="true"] { outline: 3px solid var(--ui-focus-ring); }
+.driver[data-match="false"] { border-style: dotted; background: var(--ui-bg-app); }
+.driver__main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding: var(--ui-space-1) var(--ui-space-2); background: none; border: 0; color: inherit; font: inherit; line-height: 1.25; cursor: pointer; text-align: left; }
+.driver__main > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.driver__main .sub { color: var(--ui-text-secondary); font-size: 11px; }
+.driver__side { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; padding: var(--ui-space-1); }
 .chip { background: var(--ui-bg-app); color: var(--ui-text-primary); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); font: inherit; font-size: 11px; cursor: pointer; }
 .chip:disabled { color: var(--ui-text-secondary); cursor: default; }
 .chip[aria-pressed="true"] { background: var(--ui-surface-selected); }
-.agent__side .chip[data-level="unavailable"] { max-width: 5.5rem; }
+.driver__side .chip[data-level="unavailable"] { max-width: 5.5rem; }
 .edge-label { position: absolute; pointer-events: all; }
 /* An evidence level is a line style and a word, never colour alone. */
 .chip[data-level="observed"] { border-style: solid; border-color: var(--ui-text-primary); }
@@ -133,7 +133,7 @@ dd { margin: 0; word-break: break-all; }
 .span__track { position: relative; height: 100%; }
 .span__bar { position: absolute; top: 6px; bottom: 6px; min-width: 3px; box-sizing: border-box; background: var(--ui-action-bg); }
 .span[data-kind="tool"] .span__bar { top: 8px; bottom: 8px; background: var(--ui-text-link); }
-.span[data-kind="handoff"] .span__bar { background: none; border: 2px solid var(--ui-text-primary); }
+.span[data-kind="driver_handoff"] .span__bar { background: none; border: 2px solid var(--ui-text-primary); }
 .span[data-failed="true"] .span__bar { background: var(--ui-text-danger); }
 .span__bar[data-open="true"] { border-right: 4px dotted var(--ui-text-primary); }
 .span[aria-selected="true"][data-kind="agent"] .span__bar { top: 3px; bottom: 3px; outline: 2px solid var(--ui-focus-ring); }
@@ -141,23 +141,23 @@ dd { margin: 0; word-break: break-all; }
 .transcript { max-height: 24rem; overflow: auto; padding: var(--ui-space-2); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); white-space: pre-wrap; word-break: break-word; font-family: var(--ui-font-mono); }
 .transcript mark { background: var(--ui-surface-selected); color: var(--ui-text-primary); }
 .transcript mark[data-redacted="true"] { outline: 1px dashed var(--ui-text-primary); }
-/* The workflow designer (#309). A planned node is dashed, so it never reads as a recorded one. */
+/* The route designer (#309). A planned node is dashed, so it never reads as a recorded one. */
 .designer { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .designer__error { margin: 0; padding: var(--ui-space-2); color: var(--ui-text-danger); background: var(--ui-surface-raised); }
 .designer__planned { margin: 0; padding: var(--ui-space-1) var(--ui-space-3); background: var(--ui-surface-selected); border-bottom: 1px solid var(--ui-border-strong); }
 .designer__body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr) minmax(16rem, 26rem); }
 .designer__body > .graph__canvas { min-height: 18rem; }
-.designer__steps, .designer__inspector { overflow: auto; padding: var(--ui-space-2); }
-.designer__steps ol { list-style: none; margin: 0 0 var(--ui-space-2); padding: 0; }
-.designer__steps li { display: flex; gap: var(--ui-space-1); margin-bottom: var(--ui-space-1); }
-.designer__steps section li { display: list-item; }
-.designer__steps li[data-level="error"] { color: var(--ui-text-danger); }
-.designer__steps li[data-level="warning"] { color: var(--ui-text-warning); }
+.designer__stops, .designer__inspector { overflow: auto; padding: var(--ui-space-2); }
+.designer__stops ol { list-style: none; margin: 0 0 var(--ui-space-2); padding: 0; }
+.designer__stops li { display: flex; gap: var(--ui-space-1); margin-bottom: var(--ui-space-1); }
+.designer__stops section li { display: list-item; }
+.designer__stops li[data-level="error"] { color: var(--ui-text-danger); }
+.designer__stops li[data-level="warning"] { color: var(--ui-text-warning); }
 .designer input, .designer select, .designer textarea { background: var(--ui-bg-app); color: var(--ui-text-primary); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); font: inherit; }
 .designer__form { display: flex; flex-direction: column; gap: var(--ui-space-2); margin-bottom: var(--ui-space-4); }
 .designer__form label { display: flex; flex-direction: column; }
 .designer__form .designer__choices label { flex-direction: row; gap: var(--ui-space-1); }
-.designer__route { display: flex; flex-wrap: wrap; gap: var(--ui-space-2); align-items: end; margin-bottom: var(--ui-space-2); }
+.designer__connection { display: flex; flex-wrap: wrap; gap: var(--ui-space-2); align-items: end; margin-bottom: var(--ui-space-2); }
 .designer__diff { overflow: auto; border: 1px solid var(--ui-border); padding: var(--ui-space-2); background: var(--ui-bg-app); }
 .designer__diff span[data-change="added"] { color: var(--ui-text-success); }
 .designer__diff span[data-change="removed"] { color: var(--ui-text-danger); }

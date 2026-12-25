@@ -1,0 +1,14 @@
+name = "explore"
+description = "Map the code, find the call sites, summarise"
+
+[[stop]]
+driver = "search"
+prompt = "Map the parts of the repository that matter for: {{input}}"
+
+[[stop]]
+driver = "grep"
+prompt = "Find the call sites and tests that touch what was found: {{prev.summary}}"
+
+[[stop]]
+driver = "plan"
+prompt = "Summarise how this works and where to start. Map: {{stops.search.summary}} Call sites: {{stops.grep.summary}}"

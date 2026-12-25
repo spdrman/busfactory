@@ -5,9 +5,9 @@ pub mod app;
 pub mod commands;
 pub mod demo;
 pub mod depot;
+pub mod depot_bus;
 pub mod depot_detail;
-pub mod depot_jobs;
-pub mod depot_worker;
+pub mod depot_passengers;
 pub mod diagram;
 pub mod flowview;
 pub mod glyphs;
@@ -27,6 +27,7 @@ pub mod sessions;
 pub mod sessions {
     pub enum Setup {}
 }
+pub mod routes;
 pub mod telemetry;
 pub mod telemetry_host;
 pub mod telemetry_screen;
@@ -37,7 +38,6 @@ pub mod ui;
 pub mod view;
 pub mod views;
 pub mod widgets;
-pub mod workflows;
 
 pub use layout::{areas, Areas, Layout};
 pub use theme::Theme;

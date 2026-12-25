@@ -66,13 +66,13 @@ fn the_events_held_have_a_ceiling_316() {
 }
 
 #[test]
-fn one_agents_rows_and_numbers_look_only_at_its_events_316() {
+fn one_drivers_rows_and_numbers_look_only_at_its_events_316() {
     let root = tempfile::tempdir().unwrap();
     let mut w = Writer::start(root.path(), "run-a", 100, 5_000);
     let mut bridge = Bridge::new(root.path());
     ask(&mut bridge, graph("run-a", None)).unwrap();
 
-    let (seen, reply) = looked_at(&mut bridge, rows("run-a", of_agent(3)));
+    let (seen, reply) = looked_at(&mut bridge, rows("run-a", of_driver(3)));
     let Reply::Rows { matched, .. } = reply else {
         panic!("no rows")
     };
@@ -97,9 +97,9 @@ fn one_agents_rows_and_numbers_look_only_at_its_events_316() {
     assert_eq!(seen, 0);
 
     // Appends: the filtered list reads only what is new to it.
-    ask(&mut bridge, rows("run-a", of_agent(0))).unwrap();
+    ask(&mut bridge, rows("run-a", of_driver(0))).unwrap();
     w.call(100);
-    let (seen, _) = looked_at(&mut bridge, rows("run-a", of_agent(0)));
+    let (seen, _) = looked_at(&mut bridge, rows("run-a", of_driver(0)));
     assert_eq!(seen, 2, "one of the hundred new calls is the lead's");
     let (_, reply) = looked_at(&mut bridge, metrics("run-a", None));
     let Reply::Metrics { metrics: m } = reply else {
@@ -124,7 +124,7 @@ fn a_filter_over_the_whole_run_still_finds_the_same_rows_316() {
         ..RowFilter::default()
     };
     assert_eq!(count(by("tool=Read")), 125);
-    assert_eq!(count(by("AGENT-0003")), 101);
+    assert_eq!(count(by("DRIVER-0003")), 101);
     assert_eq!(count(by("tool-000007")), 2);
     assert_eq!(count(by("tool_failed")), 6);
     assert_eq!(

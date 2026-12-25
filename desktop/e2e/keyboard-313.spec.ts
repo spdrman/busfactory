@@ -35,7 +35,7 @@ test("the palette opens a recorded run", async ({ page }) => {
 
 test("arrows move through the palette, and Escape puts focus back where it was", async ({ page }) => {
   await ready(page);
-  await nav(page, "Workflow").focus();
+  await nav(page, "Route").focus();
   await page.keyboard.press("Control+k");
   const options = palette(page).getByRole("option");
   await expect(options.first()).toHaveAttribute("aria-selected", "true");
@@ -49,7 +49,7 @@ test("arrows move through the palette, and Escape puts focus back where it was",
   await expect(palette(page).locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(palette(page)).toHaveCount(0);
-  await expect(nav(page, "Workflow")).toBeFocused();
+  await expect(nav(page, "Route")).toBeFocused();
 });
 
 test("Escape closes the shortcut list and returns focus to its button", async ({ page }) => {

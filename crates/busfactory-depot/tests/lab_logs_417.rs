@@ -1,5 +1,5 @@
 //! #417 on a real Swarm: the coordinator, the Swarm backend and the runner in the reference image
-//! together. Logs, exit codes, artifacts, a cancel, a memory kill, and nothing left behind. Only
+//! together. Logs, exit codes, parcels, a cancel, a memory kill, and nothing left behind. Only
 //! runs inside the depot lab (privileged dind), see `tools/depot-lab/logs-417.sh`.
 #![cfg(unix)]
 
@@ -9,15 +9,17 @@ use std::time::{Duration, Instant};
 
 use bollard::{Docker, API_DEFAULT_VERSION};
 use busfactory_depot::auth::Tokens;
-use busfactory_depot::client::{download_artifact, HttpClient};
+use busfactory_depot::client::{download_parcel, HttpClient};
 use busfactory_depot::coordinator::Coordinator;
 use busfactory_depot::server;
 use busfactory_depot::swarm::SwarmBackend;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
-use busfactory_depot_core::snapshot::{pack, PackOptions};
-use busfactory_depot_core::{ErrorCode, JobId, JobRequest, JobState, JobStatus, OomEvidence};
+use busfactory_depot_core::luggage::{pack, PackOptions};
+use busfactory_depot_core::{
+    ErrorCode, OomEvidence, PassengerRequest, PassengerState, PassengerStatus, TicketId,
+};
 
 const PORT: u16 = 8443;
 const DOCKER: &str = "tcp://127.0.0.1:2375";
@@ -32,31 +34,35 @@ fn request(key: &str, script: &str, memory_mib: u64) -> serde_json::Value {
     })
 }
 
-async fn submit(client: &HttpClient, request: serde_json::Value) -> JobId {
-    let request: JobRequest = serde_json::from_value(request).unwrap();
-    client.submit(&request).await.unwrap().job_id
+async fn submit(client: &HttpClient, request: serde_json::Value) -> TicketId {
+    let request: PassengerRequest = serde_json::from_value(request).unwrap();
+    client.submit(&request).await.unwrap().ticket_id
 }
 
-async fn settled(client: &HttpClient, job: JobId) -> JobStatus {
+async fn settled(client: &HttpClient, passenger: TicketId) -> PassengerStatus {
     let end = Instant::now() + Duration::from_secs(600);
     loop {
-        let wait = client.wait(job, 20_000).await.unwrap();
+        let wait = client.wait(passenger, 20_000).await.unwrap();
         if wait.terminal {
             println!(
-                "--- {job}: {:?} {:?}",
-                wait.job.state, wait.job.attempt.outcome
+                "--- {passenger}: {:?} {:?}",
+                wait.passenger.state, wait.passenger.trip.outcome
             );
-            return wait.job;
+            return wait.passenger;
         }
-        assert!(Instant::now() < end, "{job} never settled: {:?}", wait.job);
+        assert!(
+            Instant::now() < end,
+            "{passenger} never settled: {:?}",
+            wait.passenger
+        );
     }
 }
 
-async fn output(client: &HttpClient, job: JobId) -> (String, bool) {
+async fn output(client: &HttpClient, passenger: TicketId) -> (String, bool) {
     let (mut cursor, mut text) = (0, String::new());
     loop {
         // Small pages, so the cursor does some work.
-        let page = client.logs(job, cursor, 4096).await.unwrap();
+        let page = client.logs(passenger, cursor, 4096).await.unwrap();
         for chunk in &page.chunks {
             assert_eq!(chunk.seq, cursor + 1, "a gap");
             cursor = chunk.seq;
@@ -70,7 +76,7 @@ async fn output(client: &HttpClient, job: JobId) -> (String, bool) {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the depot Swarm lab: tools/depot-lab/logs-417.sh"]
-async fn logs_results_and_artifacts_through_a_real_swarm() {
+async fn logs_results_and_parcels_through_a_real_swarm() {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
     let image = var("DEPOT_LAB_IMAGE");
     let host = var("DEPOT_LAB_HOST_IP");
@@ -91,13 +97,13 @@ async fn logs_results_and_artifacts_through_a_real_swarm() {
     std::fs::write(path("cert.pem"), leaf.pem()).unwrap();
     std::fs::write(path("key.pem"), key.serialize_pem()).unwrap();
     let mut config = DepotConfig::default();
-    config.pool.name = "lab417".into();
+    config.fleet.name = "lab417".into();
     config.server.listen = format!("0.0.0.0:{PORT}");
     config.server.state_dir = path("state");
     config.server.tls_cert = Some(path("cert.pem"));
     config.server.tls_key = Some(path("key.pem"));
-    config.server.worker_url = Some(format!("https://{host}:{PORT}"));
-    config.server.worker_ca = Some(path("ca.pem"));
+    config.server.bus_url = Some(format!("https://{host}:{PORT}"));
+    config.server.bus_ca = Some(path("ca.pem"));
     config.client.url = format!("https://{host}:{PORT}");
     config.client.ca_file = Some(path("ca.pem"));
     config.client.token_file = Some(path("state/client.token"));
@@ -111,8 +117,8 @@ async fn logs_results_and_artifacts_through_a_real_swarm() {
     );
     let backend = SwarmBackend::new(
         Some(DOCKER.into()),
-        &config.pool.name,
-        &config.pool.node_label,
+        &config.fleet.name,
+        &config.fleet.node_label,
     );
     let coordinator = Coordinator::open(
         config.clone(),
@@ -135,7 +141,7 @@ async fn logs_results_and_artifacts_through_a_real_swarm() {
     tokio::spawn(async move { running.run().await });
     let client = HttpClient::connect(&config).unwrap();
 
-    // Output, a snapshot in and an artifact out.
+    // Output, a luggage in and a parcel out.
     let tree = path("tree");
     std::fs::create_dir_all(&tree).unwrap();
     std::fs::write(tree.join("input"), "uncommitted\n").unwrap();
@@ -159,57 +165,66 @@ async fn logs_results_and_artifacts_through_a_real_swarm() {
         "cat input; seq 1 2000; echo warn >&2; mkdir out; head -c 3000000 /dev/urandom > out/blob",
         512,
     );
-    wanted["snapshot"] = digest.into();
-    wanted["artifacts"] = serde_json::json!([{"glob": "out/*", "required": true}]);
-    let job = submit(&client, wanted).await;
-    assert_eq!(settled(&client, job).await.state, JobState::Succeeded);
-    let (text, truncated) = output(&client, job).await;
+    wanted["luggage"] = digest.into();
+    wanted["parcels"] = serde_json::json!([{"glob": "out/*", "required": true}]);
+    let passenger = submit(&client, wanted).await;
+    assert_eq!(
+        settled(&client, passenger).await.state,
+        PassengerState::Succeeded
+    );
+    let (text, truncated) = output(&client, passenger).await;
     assert!(!truncated);
     assert!(text.contains("uncommitted") && text.contains("warn") && text.contains("\n2000\n"));
-    let listed = client.artifacts(job).await.unwrap().artifacts;
+    let listed = client.parcels(passenger).await.unwrap().parcels;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].size, 3_000_000);
-    download_artifact(&client, job, &listed[0], &path("got"))
+    download_parcel(&client, passenger, &listed[0], &path("got"))
         .await
         .unwrap();
 
-    // A failing command keeps its exit code; a missing required artifact is not success.
-    let job = submit(&client, request("seven", "exit 7", 512)).await;
-    let status = settled(&client, job).await;
-    assert_eq!(status.state, JobState::Failed);
-    assert_eq!(status.attempt.outcome.unwrap().command_exit_code, Some(7));
+    // A failing command keeps its exit code; a missing required parcel is not success.
+    let passenger = submit(&client, request("seven", "exit 7", 512)).await;
+    let status = settled(&client, passenger).await;
+    assert_eq!(status.state, PassengerState::Failed);
+    assert_eq!(status.trip.outcome.unwrap().command_exit_code, Some(7));
     let mut wanted = request("missing", "true", 512);
-    wanted["artifacts"] = serde_json::json!([{"glob": "nothing", "required": true}]);
-    let job = submit(&client, wanted).await;
-    let outcome = settled(&client, job).await.attempt.outcome.unwrap();
-    assert_eq!(outcome.error_code, Some(ErrorCode::ArtifactMissing));
+    wanted["parcels"] = serde_json::json!([{"glob": "nothing", "required": true}]);
+    let passenger = submit(&client, wanted).await;
+    let outcome = settled(&client, passenger).await.trip.outcome.unwrap();
+    assert_eq!(outcome.error_code, Some(ErrorCode::ParcelMissing));
     assert_eq!(outcome.command_exit_code, Some(0));
 
     // A real memory kill leaves evidence.
     let hog = "x=$(head -c 400000000 /dev/zero | tr '\\0' a); echo ${#x}";
-    let job = submit(&client, request("oom", hog, 96)).await;
-    let outcome = settled(&client, job).await.attempt.outcome.unwrap();
+    let passenger = submit(&client, request("oom", hog, 96)).await;
+    let outcome = settled(&client, passenger).await.trip.outcome.unwrap();
     assert_ne!(outcome.oom, OomEvidence::None, "{outcome:?}");
 
     // A cancel keeps what was printed before it.
-    let job = submit(&client, request("cancel", "echo started; sleep 200", 512)).await;
+    let passenger = submit(&client, request("cancel", "echo started; sleep 200", 512)).await;
     let end = Instant::now() + Duration::from_secs(300);
-    while !output(&client, job).await.0.contains("started") {
+    while !output(&client, passenger).await.0.contains("started") {
         assert!(Instant::now() < end, "no live output");
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    client.cancel(job).await.unwrap();
-    assert_eq!(settled(&client, job).await.state, JobState::Cancelled);
-    assert!(output(&client, job).await.0.contains("started"));
+    client.cancel(passenger).await.unwrap();
+    assert_eq!(
+        settled(&client, passenger).await.state,
+        PassengerState::Cancelled
+    );
+    assert!(output(&client, passenger).await.0.contains("started"));
 
-    // No service and no job secret is left.
+    // No service and no passenger secret is left.
     let docker = Docker::connect_with_http(DOCKER, 60, API_DEFAULT_VERSION)
         .unwrap()
         .negotiate_version()
         .await
         .unwrap();
     let ours = |labels: Option<&HashMap<String, String>>| {
-        labels.and_then(|l| l.get("depot.pool")).map(String::as_str) == Some("lab417")
+        labels
+            .and_then(|l| l.get("depot.fleet"))
+            .map(String::as_str)
+            == Some("lab417")
     };
     let end = Instant::now() + Duration::from_secs(60);
     loop {

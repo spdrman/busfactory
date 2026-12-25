@@ -1,5 +1,5 @@
-//! The one active coordinator of a pool (#412). It journals what it is about to do before it does
-//! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
+//! The one active coordinator of a fleet (#412). It journals what it is about to do before it does
+//! it, and then only moves a passenger on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
 use std::cmp::Reverse;
@@ -11,30 +11,30 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use busfactory_depot_core::api::{
-    CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, PoolStatus,
+    CancelResponse, HealthResponse, PassengerEvent, ListPage, ListQuery, LogPage, FleetStatus,
     QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
-    WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES,
-    MAX_WAIT_JOBS, MAX_WAIT_MS,
+    BusesResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES,
+    MAX_WAIT_PASSENGERS, MAX_WAIT_MS,
 };
 use busfactory_depot_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, TaskState, LABEL_ATTEMPT, LABEL_JOB, MAX_ATTEMPTS,
+    ServiceSpec, TaskState, LABEL_TRIP, LABEL_PASSENGER, MAX_TRIPS,
 };
 use busfactory_depot_core::cache::CacheMount;
 use busfactory_depot_core::clock::Clock;
-use busfactory_depot_core::config::{parse_duration_seconds, DepotConfig, DiskUse, Pool, Reloaded, RETRY_BRAKE_REASON};
+use busfactory_depot_core::config::{parse_duration_seconds, DepotConfig, DiskUse, Fleet, Reloaded, RETRY_BRAKE_REASON};
 use busfactory_depot_core::error::RETRY_AFTER_SECONDS;
 use busfactory_depot_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
 use busfactory_depot_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
-use busfactory_depot_core::snapshot::{unpack, SnapshotLimits, LuggageManifest};
-use busfactory_depot_core::api::PoolLimits;
-use busfactory_depot_core::worker::{DeclaredNode, DiskInfo, Hardware, NodeLoad};
+use busfactory_depot_core::luggage::{unpack, LuggageLimits, LuggageManifest};
+use busfactory_depot_core::api::FleetLimits;
+use busfactory_depot_core::bus::{DeclaredBus, DiskInfo, Hardware, BusLoad};
 use busfactory_depot_core::{
-    AttemptId, Availability, Blocker, DepotError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome, JobRequest,
-    JobState, JobStatus, NodeFit, NodeScore, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
-    WorkerInfo,
+    TripId, Availability, Blocker, DepotError, ErrorCode, GpuProbe, Gpus, TicketId, PassengerOutcome, PassengerRequest,
+    PassengerState, PassengerStatus, BusFit, BusScore, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
+    BusInfo,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use tokio::sync::{watch, Notify};
@@ -57,10 +57,10 @@ mod cache;
 mod cleaning;
 mod gc;
 mod headroom;
-mod pool;
-mod pool_watch;
+mod fleet;
+mod fleet_watch;
 mod reap;
-mod reservations;
+mod seat_reservations;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -84,15 +84,15 @@ pub struct Coordinator {
     journal_micros: AtomicU64,
     commits: Arc<AtomicU64>,
     observed: Mutex<Observed>,
-    held_touches: Mutex<Option<Vec<JobId>>>,
+    held_touches: Mutex<Option<Vec<TicketId>>>,
     last_heartbeat_ms: Mutex<Option<u64>>,
     recent_passes_ms: Mutex<VecDeque<u64>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
     over_budget: Mutex<OverBudget>,
-    changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
+    changed: Mutex<HashMap<TicketId, watch::Sender<u64>>>,
     activity: AtomicU64,
-    live: Mutex<HashMap<JobId, u64>>,
+    live: Mutex<HashMap<TicketId, u64>>,
     /// Wakes the loop early after a submission, cancel or retry.
     wake: Notify,
     backing_up: Arc<std::sync::atomic::AtomicBool>,
@@ -101,28 +101,28 @@ pub struct Coordinator {
     label_changes: tokio::sync::Mutex<()>,
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
-    seen_workers: Mutex<Vec<WorkerInfo>>,
+    seen_buses: Mutex<Vec<BusInfo>>,
     gpu_reports: Mutex<HashMap<String, (GpuProbe, u64)>>,
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
-    loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    loads: Mutex<HashMap<String, (BusLoad, u64)>>,
     hold_log: crate::holdback::HoldLog,
     mem_available: Mutex<HashMap<String, (u64, u64)>>,
     backoff: Mutex<busfactory_depot_core::headroom::Backoff>,
     hardware: Mutex<HashMap<String, Hardware>>,
     io_watch: Mutex<crate::io_watch::IoWatch>,
     readers: store::Readers,
-    /// What job tokens are made from; see [`runner`].
+    /// What passenger tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
-    /// The CA handed to workers, when `server.worker_ca` names one.
-    worker_ca: Option<String>,
+    /// The CA handed to buses, when `server.bus_ca` names one.
+    bus_ca: Option<String>,
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
     config_path: Mutex<Option<PathBuf>>,
     last_cleanup_ms: Mutex<Option<u64>>,
     live_services: Mutex<std::collections::HashSet<String>>,
-    uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
+    uncleaned: Mutex<HashMap<String, (TripId, String)>>,
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_depot_core::api::LastSweep>>,
     reaping: Mutex<reap::Reaping>,
     last_trim_ms: Mutex<Option<u64>>,
@@ -133,7 +133,7 @@ pub struct Coordinator {
     upkeep: tokio::sync::Mutex<()>,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
-    node_watch: Mutex<busfactory_depot_core::pool_watch::NodeWatch>,
+    bus_watch: Mutex<busfactory_depot_core::fleet_watch::BusWatch>,
     last_restore_ms: Mutex<HashMap<String, u64>>,
     drift_since: Mutex<HashMap<String, u64>>,
     host_named: std::sync::atomic::AtomicBool,
@@ -153,30 +153,30 @@ impl<'a> TouchHold<'a> {
 impl Drop for TouchHold<'_> {
     fn drop(&mut self) {
         let held = lock(&self.0.held_touches).take().unwrap_or_default();
-        for job in held {
-            self.0.touch(job);
+        for passenger in held {
+            self.0.touch(passenger);
         }
     }
 }
 
 #[derive(Default)]
 struct Observed {
-    confirmed: Vec<AttemptId>,
-    gone: Vec<AttemptId>,
+    confirmed: Vec<TripId>,
+    gone: Vec<TripId>,
     moves: Vec<Move>,
-    stopped: Vec<(Stop, JobOutcome)>,
-    doubtful: Vec<(AttemptId, Vec<String>)>,
-    reasons: Vec<(AttemptId, String)>,
-    unconfirmed: Vec<(JobStatus, String)>,
+    stopped: Vec<(Stop, PassengerOutcome)>,
+    doubtful: Vec<(TripId, Vec<String>)>,
+    reasons: Vec<(TripId, String)>,
+    unconfirmed: Vec<(PassengerStatus, String)>,
 }
 
 struct Stop {
-    job: JobStatus,
+    passenger: PassengerStatus,
     name: String,
     intent: String,
-    state: JobState,
+    state: PassengerState,
     reason: String,
-    outcome: JobOutcome,
+    outcome: PassengerOutcome,
     cool: Option<(String, u64)>,
 }
 
@@ -189,10 +189,10 @@ struct KeptOutput {
 }
 
 struct Move {
-    attempt: AttemptId,
-    next: JobState,
+    trip: TripId,
+    next: PassengerState,
     reason: Option<String>,
-    worker: Option<String>,
+    bus: Option<String>,
 }
 
 struct Hold {
@@ -211,21 +211,21 @@ fn p95(peaks: &[u64]) -> u64 {
     sorted[(sorted.len() * 95).div_ceil(100).max(1) - 1]
 }
 
-fn hint_from(peaks: &[u64], starved: &[u32], request: &JobRequest) -> Option<String> {
+fn hint_from(peaks: &[u64], starved: &[u32], request: &PassengerRequest) -> Option<String> {
     if let Some(worst) = starved.iter().max() {
         return Some(format!(
-            "{} of the last {} runs of jobs like this were starved of memory (up to {worst}% stalled), the request reserves {}, ask for more",
+            "{} of the last {} runs of passengers like this were starved of memory (up to {worst}% stalled), the request reserves {}, ask for more",
             starved.len(),
             starved.len() + peaks.len(),
-            format_bytes(request.reservation().memory_bytes)
+            format_bytes(request.seat_reservation().memory_bytes)
         ));
     }
     (peaks.len() >= HINT_AFTER).then(|| {
         format!(
-            "jobs like this peaked at {} over the last {} runs, the request reserves {}",
+            "passengers like this peaked at {} over the last {} runs, the request reserves {}",
             format_bytes(p95(peaks)),
             peaks.len(),
-            format_bytes(request.reservation().memory_bytes)
+            format_bytes(request.seat_reservation().memory_bytes)
         )
     })
 }
@@ -258,14 +258,14 @@ fn exclusive(path: &Path) -> Result<File, DepotError> {
     Ok(file)
 }
 
-/// The record of `job`, if `who` may see it.
-fn owned(db: &Connection, who: &Principal, job: JobId) -> Result<Record, DepotError> {
-    let record = store::job(db, job)?
-        .ok_or_else(|| DepotError::new(ErrorCode::NotFound, format!("no job {job}")))?;
-    if !who.operator && record.job.principal != who.name {
+/// The record of `passenger`, if `who` may see it.
+fn owned(db: &Connection, who: &Principal, passenger: TicketId) -> Result<Record, DepotError> {
+    let record = store::passenger(db, passenger)?
+        .ok_or_else(|| DepotError::new(ErrorCode::NotFound, format!("no passenger {passenger}")))?;
+    if !who.operator && record.passenger.principal != who.name {
         return Err(DepotError::new(
             ErrorCode::PermissionDenied,
-            format!("job {job} belongs to somebody else"),
+            format!("passenger {passenger} belongs to somebody else"),
         ));
     }
     Ok(record)
@@ -273,24 +273,24 @@ fn owned(db: &Connection, who: &Principal, job: JobId) -> Result<Record, DepotEr
 
 #[derive(Clone)]
 pub struct Told {
-    pub state: Option<(JobState, u32)>,
+    pub state: Option<(PassengerState, u32)>,
     pub cursor: u64,
     pub ended: bool,
 }
 
-fn check_job_count(jobs: &[JobId]) -> Result<(), DepotError> {
-    if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+fn check_passenger_count(passengers: &[TicketId]) -> Result<(), DepotError> {
+    if passengers.is_empty() || passengers.len() > MAX_WAIT_PASSENGERS {
         return Err(DepotError::new(
             ErrorCode::InvalidArgument,
-            format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+            format!("wait for between 1 and {MAX_WAIT_PASSENGERS} passengers at a time"),
         ));
     }
     Ok(())
 }
 
-fn snapshot_known(db: &Connection, digest: &str) -> Result<bool, DepotError> {
+fn luggage_known(db: &Connection, digest: &str) -> Result<bool, DepotError> {
     db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM snapshots WHERE digest = ?1)",
+        "SELECT EXISTS (SELECT 1 FROM luggage WHERE digest = ?1)",
         [digest],
         |r| r.get(0),
     )
@@ -301,12 +301,12 @@ fn snapshot_known(db: &Connection, digest: &str) -> Result<bool, DepotError> {
 #[derive(Default)]
 struct Change<'a> {
     reason: Option<&'a str>,
-    worker: Option<&'a str>,
-    outcome: Option<JobOutcome>,
+    bus: Option<&'a str>,
+    outcome: Option<PassengerOutcome>,
 }
 
-fn ended(kind: OutcomeKind, code: Option<ErrorCode>, message: &str) -> JobOutcome {
-    JobOutcome {
+fn ended(kind: OutcomeKind, code: Option<ErrorCode>, message: &str) -> PassengerOutcome {
+    PassengerOutcome {
         outcome: kind,
         command_exit_code: None,
         error_code: code,
@@ -316,11 +316,11 @@ fn ended(kind: OutcomeKind, code: Option<ErrorCode>, message: &str) -> JobOutcom
 }
 
 impl Coordinator {
-    /// Takes ownership of the state directory (and, with `pool_locks`, of the pool name on this
+    /// Takes ownership of the state directory (and, with `fleet_locks`, of the fleet name on this
     /// machine) and opens the journal. A second coordinator is refused.
     pub fn open(
         config: DepotConfig,
-        pool_locks: Option<&Path>,
+        fleet_locks: Option<&Path>,
         backend: Arc<dyn Backend>,
         clock: Arc<dyn Clock>,
     ) -> Result<Arc<Self>, DepotError> {
@@ -336,18 +336,18 @@ impl Coordinator {
         };
         make(dir)?;
         let blobs = config.server.blob_dir();
-        make(&blobs.join("snapshots"))?;
+        make(&blobs.join("luggage"))?;
         make(&blobs.join("staging"))?;
-        make(&blobs.join("artifacts"))?;
+        make(&blobs.join("parcels"))?;
         make(&blobs.join("logs"))?;
         let mut locks = vec![exclusive(&dir.join("coordinator.lock"))?];
-        if let Some(pool_locks) = pool_locks {
-            make(pool_locks)?;
+        if let Some(fleet_locks) = fleet_locks {
+            make(fleet_locks)?;
             locks.push(exclusive(
-                &pool_locks.join(format!("{}.lock", config.pool.name)),
+                &fleet_locks.join(format!("{}.lock", config.fleet.name)),
             )?);
         }
-        let mut db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
+        let mut db = store::open(&dir.join("journal.sqlite"), &config.fleet.name)?;
         store::clamp_logs(&db, blobs)?;
         let readers = store::Readers::new(&dir.join("journal.sqlite"))?;
         // Whatever an upload left behind when the last coordinator died; the lock is ours now.
@@ -362,11 +362,11 @@ impl Coordinator {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name) {
+        if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.fleet.name) {
             tracing::warn!(error = %e, "could not record the start in the audit");
         }
-        if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
-            tracing::warn!(error = %e, "could not seed the node roster");
+        if let Err(e) = roster::seed(&db, clock.now_ms(), &config.fleet.expected_buses, &crate::buses::removed(dir)) {
+            tracing::warn!(error = %e, "could not seed the bus roster");
         }
         if let Err(e) = role_lease::ensure(&db).and_then(|()| role_lease::lapse(&db, clock.now_ms()).map(drop)) {
             tracing::warn!(error = %e, "could not read the role leases");
@@ -383,23 +383,23 @@ impl Coordinator {
             Err(e) => tracing::warn!(error = %e, "could not record the last outage"),
         }
         let runner_key = runner::key(dir)?;
-        let worker_ca = config
+        let bus_ca = config
             .server
-            .worker_ca
+            .bus_ca
             .as_ref()
             .map(|path| {
                 std::fs::read_to_string(path).map_err(|e| {
                     DepotError::new(
                         ErrorCode::InvalidConfig,
-                        format!("server.worker_ca {}: {e}", path.display()),
+                        format!("server.bus_ca {}: {e}", path.display()),
                     )
                 })
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
         let backoff = Self::restored_backoff(&db, clock.now_ms())?;
-        for (job, number, nodes) in store::doubtful_removals(&db)? {
-            backend.remember_doubtful(&service_name(&config.pool.name, job, number), nodes);
+        for (passenger, number, buses) in store::doubtful_removals(&db)? {
+            backend.remember_doubtful(&service_name(&config.fleet.name, passenger, number), buses);
         }
         let opened_ms = clock.now_ms();
         let commits = Arc::new(AtomicU64::new(0));
@@ -411,9 +411,9 @@ impl Coordinator {
         .map_err(internal)?;
         Ok(Arc::new(Self {
             runner_key,
-            worker_ca,
+            bus_ca,
             config: RwLock::new(Arc::new(roster_roles.into_iter().fold(config, |mut c, (name, role)| {
-                c.set_node_role(&name, role);
+                c.set_bus_role(&name, role);
                 c
             }))),
             backend,
@@ -437,7 +437,7 @@ impl Coordinator {
             tick: tokio::sync::Mutex::new(()),
             label_changes: tokio::sync::Mutex::default(),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
-            seen_workers: Mutex::default(),
+            seen_buses: Mutex::default(),
             gpu_reports: Mutex::default(),
             warned: Mutex::default(),
             cooling: Mutex::new(cooling),
@@ -465,7 +465,7 @@ impl Coordinator {
             upkeep: tokio::sync::Mutex::new(()),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
-            node_watch: Mutex::default(),
+            bus_watch: Mutex::default(),
             last_restore_ms: Mutex::default(),
             drift_since: Mutex::default(),
             host_named: std::sync::atomic::AtomicBool::new(false),
@@ -493,10 +493,10 @@ impl Coordinator {
             let reason = posted.detail["reason"].as_str().unwrap_or("no reason given");
             return audit::record_intent(&db, now, &who.name, reason);
         }
-        if !posted.kind.starts_with("node_") && posted.kind != "doctor_fix" {
+        if !posted.kind.starts_with("bus_") && posted.kind != "doctor_fix" {
             return Err(DepotError::new(
                 ErrorCode::InvalidArgument,
-                format!("{:?} is not a kind a client may post: node_*, doctor_fix or restart_intent", posted.kind),
+                format!("{:?} is not a kind a client may post: bus_*, doctor_fix or restart_intent", posted.kind),
             ));
         }
         audit::record(&db, now, &who.name, &posted.kind, &posted.subject, posted.detail.clone())
@@ -508,7 +508,7 @@ impl Coordinator {
 
     fn operator_naming_a_host(who: &Principal, name: &str) -> Result<(), DepotError> {
         if !who.operator {
-            return Err(DepotError::new(ErrorCode::PermissionDenied, "only an operator token changes a node"));
+            return Err(DepotError::new(ErrorCode::PermissionDenied, "only an operator token changes a bus"));
         }
         let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
         if !plain {
@@ -530,17 +530,17 @@ impl Coordinator {
         lease: Option<&RoleLeaseChange>,
     ) -> Result<(), DepotError> {
         use busfactory_depot_core::config::Role;
-        if change.role == Role::Worker && self.config().server.reserve.is_none() {
-            let workers = self.backend.workers().await.map_err(|e| {
+        if change.role == Role::Bus && self.config().server.reserve.is_none() {
+            let buses = self.backend.buses().await.map_err(|e| {
                 DepotError::new(
                     ErrorCode::ManagerUnavailable,
                     format!("the manager cannot be asked, so it is not known whether {name} runs the coordinator: {}", e.message),
                 )
             })?;
-            if workers.iter().any(|w| w.hosts_coordinator && w.hostname.eq_ignore_ascii_case(name)) {
+            if buses.iter().any(|w| w.hosts_coordinator && w.hostname.eq_ignore_ascii_case(name)) {
                 return Err(DepotError::new(
                     ErrorCode::InvalidArgument,
-                    format!("{name} runs the coordinator, so it can only be a worker together with server.reserve: set server.reserve first"),
+                    format!("{name} runs the coordinator, so it can only be a bus together with server.reserve: set server.reserve first"),
                 ));
             }
         }
@@ -561,7 +561,7 @@ impl Coordinator {
             tx.commit().map_err(internal)?;
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let mut next = (**current).clone();
-            next.set_node_role(name, change.role);
+            next.set_bus_role(name, change.role);
             *current = Arc::new(next);
         }
         if change.role == Role::Control {
@@ -589,7 +589,7 @@ impl Coordinator {
         }
         let member = roster::all(db)?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(name));
         let in_roster = member.as_ref().and_then(|m| m.role);
-        let in_force = self.config().node_roles().find(|(node, _)| node.eq_ignore_ascii_case(name)).map(|(_, role)| role);
+        let in_force = self.config().bus_roles().find(|(bus, _)| bus.eq_ignore_ascii_case(name)).map(|(_, role)| role);
         Ok(role_lease::Held {
             role: in_roster.or(in_force),
             role_from_file: in_roster.is_none() && in_force.is_some(),
@@ -612,8 +612,8 @@ impl Coordinator {
                 let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
                 let mut next = (**current).clone();
                 match role {
-                    Some(role) => next.set_node_role(&name, role),
-                    None => next.nodes.iter_mut().filter(|(node, _)| node.eq_ignore_ascii_case(&name)).for_each(|(_, node)| node.role = None),
+                    Some(role) => next.set_bus_role(&name, role),
+                    None => next.buses.iter_mut().filter(|(bus, _)| bus.eq_ignore_ascii_case(&name)).for_each(|(_, bus)| bus.role = None),
                 }
                 *current = Arc::new(next);
                 self.wake.notify_one();
@@ -630,31 +630,31 @@ impl Coordinator {
                 Ok(()) => {
                     self.settled(&told);
                     if let Err(e) = role_lease::label_set(&lock(&self.db), &name) {
-                        tracing::warn!(error = %e, node = %name, "could not close the role lease after its label was set");
+                        tracing::warn!(error = %e, bus = %name, "could not close the role lease after its label was set");
                     }
                 }
-                Err(e) if self.news(&told, &e.message) => tracing::warn!(error = %e.message, node = %name, "the node label for the end of its role lease is not set yet, trying again every pass"),
+                Err(e) if self.news(&told, &e.message) => tracing::warn!(error = %e.message, bus = %name, "the bus label for the end of its role lease is not set yet, trying again every pass"),
                 Err(_) => {}
             }
         }
     }
 
-    pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DepotError> {
+    pub async fn set_bus(&self, who: &Principal, name: &str, change: &roster::BusChange) -> Result<(), DepotError> {
         Self::operator_naming_a_host(who, name)?;
         if change.standing == roster::Standing::In {
             let config = self.config();
             let by_role = config
-                .node_roles()
-                .any(|(node, role)| role == busfactory_depot_core::config::Role::Control && node.eq_ignore_ascii_case(name));
+                .bus_roles()
+                .any(|(bus, role)| role == busfactory_depot_core::config::Role::Control && bus.eq_ignore_ascii_case(name));
             let by_host = self
                 .backend
-                .workers()
+                .buses()
                 .await
-                .is_ok_and(|workers| workers.iter().any(|w| w.hostname.eq_ignore_ascii_case(name) && config.is_control(w)));
+                .is_ok_and(|buses| buses.iter().any(|w| w.hostname.eq_ignore_ascii_case(name) && config.is_control(w)));
             if by_role || by_host {
                 return Err(DepotError::new(
                     ErrorCode::InvalidArgument,
-                    format!("{name} is a control node, so it cannot be added to the roster: give it nodes.{name}.role = \"worker\" together with server.reserve first"),
+                    format!("{name} is a control bus, so it cannot be added to the roster: give it buses.{name}.role = \"bus\" together with server.reserve first"),
                 ));
             }
         }
@@ -663,7 +663,7 @@ impl Coordinator {
             let db = lock(&self.db);
             let tx = db.unchecked_transaction().map_err(internal)?;
             roster::set(&tx, self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
-            role_lease::node_changed_by_hand(&tx, name)?;
+            role_lease::bus_changed_by_hand(&tx, name)?;
             tx.commit().map_err(internal)?;
         }
         let applied = match change.standing {
@@ -697,7 +697,7 @@ impl Coordinator {
         let mut next = DepotConfig::load(Some(&path))?;
         for member in self.roster()? {
             if let Some(role) = member.role {
-                next.set_node_role(&member.hostname, role);
+                next.set_bus_role(&member.hostname, role);
             }
         }
         Ok(next)
@@ -722,7 +722,7 @@ impl Coordinator {
             self.audit(
                 actor,
                 "config_reload",
-                &reloaded.config.pool.name,
+                &reloaded.config.fleet.name,
                 serde_json::json!({ "changed": reloaded.changed, "restart_needed": reloaded.restart_needed }),
             );
         }
@@ -746,9 +746,9 @@ impl Coordinator {
     async fn dispatch_loop(&self) {
         const IDLE_TICK: Duration = Duration::from_secs(10);
         const BUSY_FOR: Duration = Duration::from_secs(10);
-        let working: Vec<JobState> = JobState::ALL
+        let working: Vec<PassengerState> = PassengerState::ALL
             .into_iter()
-            .filter(|s| s.is_outstanding() || *s == JobState::Queued)
+            .filter(|s| s.is_outstanding() || *s == PassengerState::Queued)
             .collect();
         let mut seen = self.activity.load(Ordering::Relaxed);
         let mut busy_until = tokio::time::Instant::now();
@@ -795,7 +795,7 @@ impl Coordinator {
         }
         let state_dir = self.config().server.state_dir.clone();
         let blob_dir = self.config().server.blob_dir().to_path_buf();
-        let pool = self.config().pool.name.clone();
+        let fleet = self.config().fleet.name.clone();
         let running = self.backing_up.clone();
         tokio::task::spawn_blocking(move || {
             let docker = |args: &[String]| {
@@ -804,7 +804,7 @@ impl Coordinator {
                     .collect();
                 backup::command(&argv)
             };
-            match backup::cycle(&state_dir, &blob_dir, &settings, &pool, now, &docker) {
+            match backup::cycle(&state_dir, &blob_dir, &settings, &fleet, now, &docker) {
                 Ok(done) => {
                     tracing::info!(backup = %done.backup, pruned = done.pruned.len(), drilled = ?done.drilled, "backup taken")
                 }
@@ -843,7 +843,7 @@ impl Coordinator {
             return None;
         }
         let io = lock(&self.io_watch)
-            .warning(self.clock.now_ms(), &lock(&self.seen_workers))
+            .warning(self.clock.now_ms(), &lock(&self.seen_buses))
             .map_or_else(String::new, |said| format!("; io plateau on {said}"));
         let line = format!(
             "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes; {}{io}",
@@ -886,22 +886,22 @@ impl Coordinator {
         }
     }
 
-    fn watch(&self, job: JobId) -> watch::Receiver<u64> {
+    fn watch(&self, passenger: TicketId) -> watch::Receiver<u64> {
         let mut channels = lock(&self.changed);
         channels.retain(|_, channel| channel.receiver_count() > 0);
         channels
-            .entry(job)
+            .entry(passenger)
             .or_insert_with(|| watch::Sender::new(0))
             .subscribe()
     }
 
-    fn touch(&self, job: JobId) {
+    fn touch(&self, passenger: TicketId) {
         if let Some(held) = lock(&self.held_touches).as_mut() {
-            held.push(job);
+            held.push(passenger);
             return;
         }
         self.activity.fetch_add(1, Ordering::Relaxed);
-        if let Some(channel) = lock(&self.changed).get(&job) {
+        if let Some(channel) = lock(&self.changed).get(&passenger) {
             channel.send_modify(|n| *n += 1);
         }
     }
@@ -913,33 +913,33 @@ impl Coordinator {
         }
     }
 
-    /// Journals a move of an attempt if the transition table allows it from where it is now, which
+    /// Journals a move of a trip if the transition table allows it from where it is now, which
     /// may no longer be where the caller last saw it. Says whether it moved.
     fn advance(
         &self,
         db: &Connection,
-        attempt: AttemptId,
-        next: JobState,
+        trip: TripId,
+        next: PassengerState,
         change: Change<'_>,
     ) -> Result<bool, DepotError> {
-        let id = attempt.to_string();
-        let (state, reason, worker): (String, Option<String>, Option<String>) = db
+        let id = trip.to_string();
+        let (state, reason, bus): (String, Option<String>, Option<String>) = db
             .query_row(
-                "SELECT state, reason, worker_id FROM attempts WHERE id = ?1",
+                "SELECT state, reason, bus_id FROM trips WHERE id = ?1",
                 [&id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(internal)?;
-        let current: JobState = state.parse()?;
+        let current: PassengerState = state.parse()?;
         let moves = current.can_become(next);
-        // A new reason or worker for the same state is still worth journalling.
+        // A new reason or bus for the same state is still worth journalling.
         let news = change.reason.is_some_and(|r| reason.as_deref() != Some(r))
-            || change.worker.is_some_and(|w| worker.as_deref() != Some(w));
+            || change.bus.is_some_and(|w| bus.as_deref() != Some(w));
         if !(moves || (current == next && news && !current.is_terminal())) {
             return Ok(false);
         }
         let now = int(self.clock.now_ms());
-        let started = matches!(next, JobState::Running | JobState::Collecting).then_some(now);
+        let started = matches!(next, PassengerState::Running | PassengerState::Collecting).then_some(now);
         let finished = next.is_terminal().then_some(now);
         let ran_out = change
             .outcome
@@ -956,7 +956,7 @@ impl Coordinator {
         let write_started = std::time::Instant::now();
         let synced = db.is_autocommit();
         db.execute(
-            "UPDATE attempts SET state = ?2, reason = ?3, worker_id = COALESCE(?4, worker_id),
+            "UPDATE trips SET state = ?2, reason = ?3, bus_id = COALESCE(?4, bus_id),
                  updated_ms = ?5, started_ms = COALESCE(started_ms, ?6),
                  finished_ms = COALESCE(finished_ms, ?7), outcome = COALESCE(?8, outcome),
                  intent = CASE WHEN ?9 THEN NULL ELSE intent END
@@ -965,7 +965,7 @@ impl Coordinator {
                 id,
                 next.as_str(),
                 change.reason,
-                change.worker,
+                change.bus,
                 now,
                 started,
                 finished,
@@ -977,26 +977,26 @@ impl Coordinator {
         self.note_write(write_started, synced);
         if moves {
             db.execute(
-                "INSERT INTO events (id, attempt_id, at_ms, state, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![AttemptId::new().to_string(), id, now, next.as_str(), change.reason],
+                "INSERT INTO events (id, trip_id, at_ms, state, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![TripId::new().to_string(), id, now, next.as_str(), change.reason],
             )
             .map_err(internal)?;
         }
-        if moves && (next.is_terminal() || next == JobState::OutcomeUnknown) {
+        if moves && (next.is_terminal() || next == PassengerState::OutcomeUnknown) {
             store::settle_cache_key(db, &id, next, oomed)?;
             if next.is_terminal() {
                 self.back_off_after(db, &id, oomed)?;
             }
         }
-        let job: String = db
-            .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
+        let passenger: String = db
+            .query_row("SELECT ticket_id FROM trips WHERE id = ?1", [&id], |r| {
                 r.get(0)
             })
             .map_err(internal)?;
-        if moves && (next == JobState::InfrastructureFailed || (next == JobState::TimedOut && ran_out)) {
+        if moves && (next == PassengerState::InfrastructureFailed || (next == PassengerState::TimedOut && ran_out)) {
             self.retry_automatically(db, &id, next)?;
         }
-        self.touch(job.parse::<JobId>()?);
+        self.touch(passenger.parse::<TicketId>()?);
         Ok(moves)
     }
 
@@ -1024,52 +1024,52 @@ impl Coordinator {
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
         let _held = TouchHold::hold(self);
-        for attempt in observed.confirmed {
+        for trip in observed.confirmed {
             tx.execute(
-                "UPDATE attempts SET confirmed = 1 WHERE id = ?1",
-                [attempt.to_string()],
+                "UPDATE trips SET confirmed = 1 WHERE id = ?1",
+                [trip.to_string()],
             )
             .map_err(internal)?;
         }
-        for attempt in observed.gone {
+        for trip in observed.gone {
             tx.execute(
-                "UPDATE attempts SET gone = 1 WHERE id = ?1",
-                [attempt.to_string()],
+                "UPDATE trips SET gone = 1 WHERE id = ?1",
+                [trip.to_string()],
             )
             .map_err(internal)?;
         }
         for seen in observed.moves {
             let change = Change {
                 reason: seen.reason.as_deref(),
-                worker: seen.worker.as_deref(),
+                bus: seen.bus.as_deref(),
                 outcome: None,
             };
-            if let Err(e) = self.advance(&tx, seen.attempt, seen.next, change) {
-                tracing::warn!(attempt = %seen.attempt, error = %e, "could not journal what the backend showed");
+            if let Err(e) = self.advance(&tx, seen.trip, seen.next, change) {
+                tracing::warn!(trip = %seen.trip, error = %e, "could not journal what the backend showed");
             }
         }
-        for (attempt, nodes) in observed.doubtful {
-            store::note_doubtful(&tx, &attempt.to_string(), &nodes)?;
+        for (trip, buses) in observed.doubtful {
+            store::note_doubtful(&tx, &trip.to_string(), &buses)?;
         }
-        for (attempt, reason) in observed.reasons {
-            store::note_reason(&tx, &attempt.to_string(), &reason)?;
+        for (trip, reason) in observed.reasons {
+            store::note_reason(&tx, &trip.to_string(), &reason)?;
         }
-        for (job, name) in observed.unconfirmed {
-            if let Err(e) = self.settle_cancel(&tx, &job, &name) {
-                tracing::warn!(job = %job.id, error = %e, "could not settle a cancel whose stop never confirmed");
+        for (passenger, name) in observed.unconfirmed {
+            if let Err(e) = self.settle_cancel(&tx, &passenger, &name) {
+                tracing::warn!(passenger = %passenger.id, error = %e, "could not settle a cancel whose stop never confirmed");
             }
         }
         let mut requeued = false;
         for (stop, outcome) in observed.stopped {
-            let attempt = stop.job.attempt.id;
+            let trip = stop.passenger.trip.id;
             let now: String = tx
-                .query_row("SELECT state FROM attempts WHERE id = ?1", [attempt.to_string()], |r| r.get(0))
+                .query_row("SELECT state FROM trips WHERE id = ?1", [trip.to_string()], |r| r.get(0))
                 .map_err(internal)?;
-            let cancel_asked = now == JobState::CancelRequested.as_str();
+            let cancel_asked = now == PassengerState::CancelRequested.as_str();
             let requeue = stop.intent == "requeue" && !cancel_asked;
             let (state, reason, outcome) = if stop.intent == "requeue" && cancel_asked {
                 let message = "cancelled on request";
-                (JobState::Cancelled, message, ended(OutcomeKind::Cancelled, None, message))
+                (PassengerState::Cancelled, message, ended(OutcomeKind::Cancelled, None, message))
             } else {
                 (stop.state, stop.reason.as_str(), outcome)
             };
@@ -1078,20 +1078,20 @@ impl Coordinator {
                 outcome: Some(outcome),
                 ..Change::default()
             };
-            match self.advance(&tx, attempt, state, change) {
+            match self.advance(&tx, trip, state, change) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(e) => {
-                    tracing::warn!(%attempt, error = %e, "could not journal a stop");
+                    tracing::warn!(%trip, error = %e, "could not journal a stop");
                     continue;
                 }
             }
-            let next = stop.job.attempt.number + 1;
+            let next = stop.passenger.trip.number + 1;
             if requeue && next <= 3 {
-                let created = self.insert_attempt(&tx, stop.job.id, next)?;
+                let created = self.insert_trip(&tx, stop.passenger.id, next)?;
                 tx.execute(
-                    "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
-                    [stop.job.id.to_string(), created.to_string()],
+                    "UPDATE passengers SET trip_id = ?2 WHERE id = ?1",
+                    [stop.passenger.id.to_string(), created.to_string()],
                 )
                 .map_err(internal)?;
                 requeued = true;
@@ -1109,50 +1109,50 @@ impl Coordinator {
     fn retry_automatically(
         &self,
         db: &Connection,
-        attempt: &str,
-        ended: JobState,
+        trip: &str,
+        ended: PassengerState,
     ) -> Result<(), DepotError> {
-        let (job, number, worker, request): (String, u32, Option<String>, String) = db
+        let (passenger, number, bus, request): (String, u32, Option<String>, String) = db
             .query_row(
-                "SELECT a.job_id, a.number, a.worker_id, j.request
-                 FROM attempts a JOIN jobs j ON j.id = a.job_id WHERE a.id = ?1",
-                [attempt],
+                "SELECT a.ticket_id, a.number, a.bus_id, j.request
+                 FROM trips a JOIN passengers j ON j.id = a.ticket_id WHERE a.id = ?1",
+                [trip],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(internal)?;
-        let request: JobRequest = serde_json::from_str(&request).map_err(internal)?;
-        if ended == JobState::TimedOut && !request.retry_on_timeout {
+        let request: PassengerRequest = serde_json::from_str(&request).map_err(internal)?;
+        if ended == PassengerState::TimedOut && !request.retry_on_timeout {
             return Ok(());
         }
         let limits = &self.config().limits;
         let budget = request.retries.min(limits.max_auto_retries);
         let used: u32 = db
             .query_row(
-                "SELECT COUNT(*) FROM attempts WHERE job_id = ?1 AND auto = 1",
-                [&job],
+                "SELECT COUNT(*) FROM trips WHERE ticket_id = ?1 AND auto = 1",
+                [&passenger],
                 |r| r.get(0),
             )
             .map_err(internal)?;
-        if used >= budget || number >= MAX_ATTEMPTS {
+        if used >= budget || number >= MAX_TRIPS {
             return Ok(());
         }
-        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
-            if !snapshot_known(db, digest)? {
+        for digest in request.luggage.iter().chain(request.extra_luggage.values()) {
+            if !luggage_known(db, digest)? {
                 return Ok(());
             }
         }
         let now = int(self.clock.now_ms());
         let delay = AUTO_RETRY_BASE_MS << used.min(10);
-        let jitter = attempt.bytes().map(i64::from).sum::<i64>() % (delay / 5);
+        let jitter = trip.bytes().map(i64::from).sum::<i64>() % (delay / 5);
         let mut not_before = now + delay + jitter;
         let mut reason = format!(
-            "attempt {} of {}, an automatic retry after {}",
+            "trip {} of {}, an automatic retry after {}",
             number + 1,
             budget + 1,
             ended.as_str()
         );
         let mut recent: Vec<i64> = db
-            .prepare("SELECT created_ms FROM attempts WHERE auto = 1 AND created_ms > ?1 ORDER BY created_ms")
+            .prepare("SELECT created_ms FROM trips WHERE auto = 1 AND created_ms > ?1 ORDER BY created_ms")
             .map_err(internal)?
             .query_map([now - AUTO_RETRY_WINDOW_MS], |r| r.get(0))
             .map_err(internal)?
@@ -1169,44 +1169,44 @@ impl Coordinator {
                 "; {RETRY_BRAKE_REASON} {per_hour} automatic retries an hour (limits.max_auto_retries_per_hour)"
             ));
         }
-        let next = self.insert_attempt(db, job.parse()?, number + 1)?;
+        let next = self.insert_trip(db, passenger.parse()?, number + 1)?;
         db.execute(
-            "UPDATE attempts SET auto = 1, not_before_ms = ?2, avoid_worker = ?3, reason = ?4 WHERE id = ?1",
-            params![next.to_string(), not_before, worker, reason],
+            "UPDATE trips SET auto = 1, not_before_ms = ?2, avoid_bus = ?3, reason = ?4 WHERE id = ?1",
+            params![next.to_string(), not_before, bus, reason],
         )
         .map_err(internal)?;
         db.execute(
-            "UPDATE events SET reason = ?2 WHERE attempt_id = ?1 AND state = 'queued'",
+            "UPDATE events SET reason = ?2 WHERE trip_id = ?1 AND state = 'queued'",
             params![next.to_string(), reason],
         )
         .map_err(internal)?;
         db.execute(
-            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
-            [&job, &next.to_string()],
+            "UPDATE passengers SET trip_id = ?2 WHERE id = ?1",
+            [&passenger, &next.to_string()],
         )
         .map_err(internal)?;
-        tracing::info!(job = %job, attempt = number + 1, "{reason}");
+        tracing::info!(passenger = %passenger, trip = number + 1, "{reason}");
         self.wake.notify_one();
         Ok(())
     }
 
-    fn insert_attempt(
+    fn insert_trip(
         &self,
         db: &Connection,
-        job: JobId,
+        passenger: TicketId,
         number: u32,
-    ) -> Result<AttemptId, DepotError> {
-        let id = AttemptId::new();
+    ) -> Result<TripId, DepotError> {
+        let id = TripId::new();
         let now = int(self.clock.now_ms());
         db.execute(
-            "INSERT INTO attempts (id, job_id, number, state, created_ms, updated_ms)
+            "INSERT INTO trips (id, ticket_id, number, state, created_ms, updated_ms)
              VALUES (?1, ?2, ?3, 'queued', ?4, ?4)",
-            params![id.to_string(), job.to_string(), number, now],
+            params![id.to_string(), passenger.to_string(), number, now],
         )
         .map_err(internal)?;
         db.execute(
-            "INSERT INTO events (id, attempt_id, at_ms, state) VALUES (?1, ?2, ?3, 'queued')",
-            params![AttemptId::new().to_string(), id.to_string(), now],
+            "INSERT INTO events (id, trip_id, at_ms, state) VALUES (?1, ?2, ?3, 'queued')",
+            params![TripId::new().to_string(), id.to_string(), now],
         )
         .map_err(internal)?;
         Ok(id)
@@ -1215,15 +1215,15 @@ impl Coordinator {
     pub fn submit(
         &self,
         who: &Principal,
-        request: &JobRequest,
+        request: &PassengerRequest,
     ) -> Result<SubmitResponse, DepotError> {
         // One connection behind one lock: look up and insert cannot interleave with another submit.
         let mut db = lock(&self.db);
-        // Before admission, so a repeat still finds its job after the pool's rules changed.
-        if let Some(Record { job, .. }) =
-            store::job_by_key(&db, &who.name, &request.idempotency_key)?
+        // Before admission, so a repeat still finds its passenger after the fleet's rules changed.
+        if let Some(Record { passenger, .. }) =
+            store::passenger_by_key(&db, &who.name, &request.idempotency_key)?
         {
-            let mut stored = job.request.clone();
+            let mut stored = passenger.request.clone();
             if request.reserve_memory_bytes.is_none() || stored.reserve_memory_bytes.is_none() {
                 stored.reserve_memory_bytes = request.reserve_memory_bytes;
             }
@@ -1235,16 +1235,16 @@ impl Coordinator {
                 return Err(DepotError::new(
                     ErrorCode::IdempotencyConflict,
                     format!(
-                        "idempotency key {:?} was used for a different request (job {})",
-                        request.idempotency_key, job.id
+                        "idempotency key {:?} was used for a different request (passenger {})",
+                        request.idempotency_key, passenger.id
                     ),
                 ));
             }
             return Ok(SubmitResponse {
-                job_id: job.id,
-                attempt_id: job.attempt.id,
-                state: job.state,
-                snapshot: job.request.snapshot,
+                ticket_id: passenger.id,
+                trip_id: passenger.trip.id,
+                state: passenger.state,
+                luggage: passenger.request.luggage,
                 deduplicated: true,
                 hint: None,
             });
@@ -1257,56 +1257,56 @@ impl Coordinator {
         self.config().admit(request)?;
         let hint = hint_from(&peaks, &starved, request);
         let tx = db.transaction().map_err(internal)?;
-        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
-            if !snapshot_known(&tx, digest)? {
+        for digest in request.luggage.iter().chain(request.extra_luggage.values()) {
+            if !luggage_known(&tx, digest)? {
                 return Err(DepotError::new(
-                    ErrorCode::SnapshotInvalid,
-                    "that snapshot was never staged",
+                    ErrorCode::LuggageInvalid,
+                    "that luggage was never staged",
                 ));
             }
         }
         let open: u32 = tx
             .query_row(
-                "SELECT COUNT(*) FROM jobs j JOIN attempts a ON a.id = j.attempt_id
+                "SELECT COUNT(*) FROM passengers j JOIN trips a ON a.id = j.trip_id
                  WHERE a.finished_ms IS NULL AND a.gone = 0",
                 [],
                 |r| r.get(0),
             )
             .map_err(internal)?;
-        if open >= self.config().pool.max_accepted_jobs {
+        if open >= self.config().fleet.max_accepted_passengers {
             return Err(DepotError::new(
                 ErrorCode::QuotaExceeded,
                 format!(
-                    "the pool already holds {open} unfinished jobs, its limit (pool.max_accepted_jobs); retry in about {RETRY_AFTER_SECONDS}s"
+                    "the fleet already holds {open} unfinished passengers, its limit (fleet.max_accepted_passengers); retry in about {RETRY_AFTER_SECONDS}s"
                 ),
             ));
         }
         let project = request.project.as_deref().unwrap_or("");
         let held: u32 = tx
             .query_row(
-                "SELECT COUNT(*) FROM jobs j JOIN attempts a ON a.id = j.attempt_id
+                "SELECT COUNT(*) FROM passengers j JOIN trips a ON a.id = j.trip_id
                  WHERE a.finished_ms IS NULL AND a.gone = 0 AND j.principal = ?1
                    AND COALESCE(json_extract(j.request, '$.project'), '') = ?2",
                 [who.name.as_str(), project],
                 |r| r.get(0),
             )
             .map_err(internal)?;
-        if held >= self.config().pool.max_jobs_per_project {
+        if held >= self.config().fleet.max_passengers_per_project {
             return Err(DepotError::new(
                 ErrorCode::QuotaExceeded,
                 format!(
-                    "{} already holds {held} unfinished jobs in project {project:?}, its share of the pool (pool.max_jobs_per_project); retry in about {RETRY_AFTER_SECONDS}s",
+                    "{} already holds {held} unfinished passengers in project {project:?}, its share of the fleet (fleet.max_passengers_per_project); retry in about {RETRY_AFTER_SECONDS}s",
                     who.name
                 ),
             ));
         }
-        let job = JobId::new();
-        // The job row first, for the foreign key; its attempt id follows in the same transaction.
+        let passenger = TicketId::new();
+        // The passenger row first, for the foreign key; its trip id follows in the same transaction.
         tx.execute(
-            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms, cache_key)
+            "INSERT INTO passengers (id, principal, idempotency_key, request, trip_id, created_ms, cache_key)
              VALUES (?1, ?2, ?3, ?4, '', ?5, ?6)",
             params![
-                job.to_string(),
+                passenger.to_string(),
                 who.name,
                 request.idempotency_key,
                 serde_json::to_string(request).map_err(internal)?,
@@ -1337,47 +1337,47 @@ impl Coordinator {
                 .map_err(internal)?;
             }
         }
-        let attempt = self.insert_attempt(&tx, job, 1)?;
+        let trip = self.insert_trip(&tx, passenger, 1)?;
         tx.execute(
-            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
-            [job.to_string(), attempt.to_string()],
+            "UPDATE passengers SET trip_id = ?2 WHERE id = ?1",
+            [passenger.to_string(), trip.to_string()],
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touch(job);
+        self.touch(passenger);
         self.wake.notify_one();
         Ok(SubmitResponse {
-            job_id: job,
-            attempt_id: attempt,
-            state: JobState::Queued,
-            snapshot: request.snapshot.clone(),
+            ticket_id: passenger,
+            trip_id: trip,
+            state: PassengerState::Queued,
+            luggage: request.luggage.clone(),
             deduplicated: false,
             hint,
         })
     }
 
     pub async fn queue(&self) -> Result<QueueResponse, DepotError> {
-        let workers = self.workers().await.workers;
+        let buses = self.buses().await.buses;
         let (queued, outstanding) = {
             let db = self.readers.get()?;
-            let outstanding: Vec<JobState> = JobState::ALL
+            let outstanding: Vec<PassengerState> = PassengerState::ALL
                 .into_iter()
                 .filter(|s| s.is_outstanding())
                 .collect();
             (
-                store::in_states(&db, &[JobState::Queued])?,
+                store::in_states(&db, &[PassengerState::Queued])?,
                 store::in_states(&db, &outstanding)?.len(),
             )
         };
-        let mut queued: Vec<JobStatus> = queued.into_iter().map(|r| r.job).collect();
+        let mut queued: Vec<PassengerStatus> = queued.into_iter().map(|r| r.passenger).collect();
         queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
         let head = queued
             .first()
             .map(|j| self.placement_of(&j.request, Some(1)));
         let mut response = QueueResponse::build(
             &self.config(),
-            &workers,
+            &buses,
             &queued,
             head,
             outstanding,
@@ -1391,24 +1391,24 @@ impl Coordinator {
         Ok(response)
     }
 
-    fn placement_of(&self, request: &JobRequest, queue_position: Option<u32>) -> Placement {
+    fn placement_of(&self, request: &PassengerRequest, queue_position: Option<u32>) -> Placement {
         let arms = request.arms();
-        let nodes = lock(&self.seen_workers)
+        let buses = lock(&self.seen_buses)
             .iter()
             .map(|w| {
                 let arm = arms.iter().find(|a| a.platform == w.platform);
-                node_fit(&self.config().pool, w, arm.unwrap_or(&arms[0]))
+                bus_fit(&self.config().fleet, w, arm.unwrap_or(&arms[0]))
             })
             .collect();
         Placement {
             queue_position,
-            nodes,
+            buses,
         }
     }
 
-    pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DepotError> {
+    pub fn status(&self, who: &Principal, passenger: TicketId) -> Result<PassengerStatus, DepotError> {
         let db = self.readers.get()?;
-        let mut status = owned(&db, who, job)?.job;
+        let mut status = owned(&db, who, passenger)?.passenger;
         if !status.state.is_terminal() {
             let (peaks, starved) =
                 store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
@@ -1416,14 +1416,14 @@ impl Coordinator {
         }
         if matches!(
             status.state,
-            JobState::Queued | JobState::Submitted | JobState::PendingCapacity
+            PassengerState::Queued | PassengerState::Submitted | PassengerState::PendingCapacity
         ) {
-            let queue_position = if status.state == JobState::Queued {
-                let mut queued = store::in_states(&db, &[JobState::Queued])?;
-                queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
+            let queue_position = if status.state == PassengerState::Queued {
+                let mut queued = store::in_states(&db, &[PassengerState::Queued])?;
+                queued.sort_by_key(|r| std::cmp::Reverse(r.passenger.request.priority));
                 queued
                     .iter()
-                    .position(|r| r.job.id == status.id)
+                    .position(|r| r.passenger.id == status.id)
                     .and_then(|i| u32::try_from(i + 1).ok())
             } else {
                 None
@@ -1432,7 +1432,7 @@ impl Coordinator {
             if let (Some(position), Some(reason)) = (queue_position, status.reason.as_mut()) {
                 *reason = with_position(reason, position);
             }
-            if status.state == JobState::Queued {
+            if status.state == PassengerState::Queued {
                 if let Some(why) = self.degraded() {
                     status.reason = Some(match status.reason.take() {
                         Some(reason) => format!("{why}; {reason}"),
@@ -1444,22 +1444,22 @@ impl Coordinator {
         Ok(status)
     }
 
-    fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
+    fn derived_reserve(&self, request: &PassengerRequest, peaks: &[u64]) -> Option<PassengerRequest> {
         let config = self.config();
-        let overcommit = config.pool.max_memory_overcommit;
+        let overcommit = config.fleet.max_memory_overcommit;
         if request.reserve_memory_bytes.is_some()
             || overcommit <= 1.0
-            || config.pool.derive_reserve != busfactory_depot_core::config::DeriveReserve::Apply
+            || config.fleet.derive_reserve != busfactory_depot_core::config::DeriveReserve::Apply
             || self.class_held(request)
-            || peaks.len() < busfactory_depot_core::reservations::MIN_SAMPLES
+            || peaks.len() < busfactory_depot_core::seat_reservations::MIN_SAMPLES
         {
             return None;
         }
         let limit = request.resources.memory_bytes;
-        let wanted = (p95(peaks) as f64 * busfactory_depot_core::reservations::SUGGEST_MARGIN).ceil() as u64;
+        let wanted = (p95(peaks) as f64 * busfactory_depot_core::seat_reservations::SUGGEST_MARGIN).ceil() as u64;
         let floor = (limit as f64 / overcommit).ceil() as u64;
         let reserve = wanted.max(floor);
-        (reserve < limit).then(|| JobRequest {
+        (reserve < limit).then(|| PassengerRequest {
             reserve_memory_bytes: Some(reserve),
             ..request.clone()
         })
@@ -1472,42 +1472,42 @@ impl Coordinator {
             .clamp(1, MAX_LIST_LIMIT);
         let owner = (!who.operator).then_some(who.name.as_str());
         let db = self.readers.get()?;
-        let mut jobs = store::list(&db, owner, query, limit + 1)?;
-        let more = jobs.len() > limit as usize;
-        jobs.truncate(limit as usize);
-        if jobs.iter().any(|job| job.state == JobState::Queued) {
-            let mut queued = store::in_states(&db, &[JobState::Queued])?;
-            queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
-            for job in jobs.iter_mut().filter(|job| job.state == JobState::Queued) {
-                let position = queued.iter().position(|r| r.job.id == job.id);
+        let mut passengers = store::list(&db, owner, query, limit + 1)?;
+        let more = passengers.len() > limit as usize;
+        passengers.truncate(limit as usize);
+        if passengers.iter().any(|passenger| passenger.state == PassengerState::Queued) {
+            let mut queued = store::in_states(&db, &[PassengerState::Queued])?;
+            queued.sort_by_key(|r| std::cmp::Reverse(r.passenger.request.priority));
+            for passenger in passengers.iter_mut().filter(|passenger| passenger.state == PassengerState::Queued) {
+                let position = queued.iter().position(|r| r.passenger.id == passenger.id);
                 if let (Some(position), Some(reason)) =
-                    (position.and_then(|i| u32::try_from(i + 1).ok()), job.reason.as_mut())
+                    (position.and_then(|i| u32::try_from(i + 1).ok()), passenger.reason.as_mut())
                 {
                     *reason = with_position(reason, position);
                 }
             }
         }
         Ok(ListPage {
-            next_cursor: jobs.last().filter(|_| more).map(|j| j.id),
-            jobs,
+            next_cursor: passengers.last().filter(|_| more).map(|j| j.id),
+            passengers,
             observed_at_ms: self.clock.now_ms(),
-            workers: lock(&self.seen_workers).clone(),
+            buses: lock(&self.seen_buses).clone(),
         })
     }
 
-    /// Returns when the job settles or after `timeout_ms`, whichever is first. Never touches the job.
+    /// Returns when the passenger settles or after `timeout_ms`, whichever is first. Never touches the passenger.
     pub async fn wait(
         &self,
         who: &Principal,
-        job: JobId,
+        passenger: TicketId,
         timeout_ms: u64,
     ) -> Result<WaitResponse, DepotError> {
-        let mut changed = self.watch(job);
+        let mut changed = self.watch(passenger);
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
         loop {
             changed.mark_unchanged();
-            let status = self.status(who, job)?;
+            let status = self.status(who, passenger)?;
             let terminal = status.state.is_settled();
             if terminal
                 || tokio::time::timeout_at(deadline, changed.changed())
@@ -1515,7 +1515,7 @@ impl Coordinator {
                     .is_err()
             {
                 return Ok(WaitResponse {
-                    job: status,
+                    passenger: status,
                     terminal,
                 });
             }
@@ -1525,56 +1525,56 @@ impl Coordinator {
     pub async fn wait_change(
         &self,
         who: &Principal,
-        job: JobId,
+        passenger: TicketId,
         timeout_ms: u64,
     ) -> Result<WaitResponse, DepotError> {
-        let mut changed = self.watch(job);
+        let mut changed = self.watch(passenger);
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
-        let (mut current, mut log) = self.pulse(who, job)?;
-        let seen = (current.state, current.attempt.id, log);
+        let (mut current, mut log) = self.pulse(who, passenger)?;
+        let seen = (current.state, current.trip.id, log);
         loop {
             let terminal = current.state.is_settled();
-            let moved = (current.state, current.attempt.id, log) != seen;
+            let moved = (current.state, current.trip.id, log) != seen;
             if terminal || moved || tokio::time::Instant::now() >= deadline {
                 return Ok(WaitResponse {
-                    job: current,
+                    passenger: current,
                     terminal,
                 });
             }
             let _ = tokio::time::timeout_at(deadline, changed.changed()).await;
-            (current, log) = self.pulse(who, job)?;
+            (current, log) = self.pulse(who, passenger)?;
         }
     }
 
-    fn pulse(&self, who: &Principal, job: JobId) -> Result<(JobStatus, u64), DepotError> {
+    fn pulse(&self, who: &Principal, passenger: TicketId) -> Result<(PassengerStatus, u64), DepotError> {
         let db = self.readers.get()?;
-        let record = owned(&db, who, job)?;
-        let last = store::last_log(&db, &record.job.attempt.id.to_string())?;
-        let live = lock(&self.live).get(&job).copied().unwrap_or(0);
-        Ok((record.job, last.max(live)))
+        let record = owned(&db, who, passenger)?;
+        let last = store::last_log(&db, &record.passenger.trip.id.to_string())?;
+        let live = lock(&self.live).get(&passenger).copied().unwrap_or(0);
+        Ok((record.passenger, last.max(live)))
     }
 
     pub async fn wait_many(
         &self,
         who: &Principal,
-        jobs: &[JobId],
+        passengers: &[TicketId],
         all: bool,
         timeout_ms: u64,
     ) -> Result<WaitManyResponse, DepotError> {
-        check_job_count(jobs)?;
-        let mut changed: Vec<_> = jobs.iter().map(|&job| self.watch(job)).collect();
+        check_passenger_count(passengers)?;
+        let mut changed: Vec<_> = passengers.iter().map(|&passenger| self.watch(passenger)).collect();
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
         loop {
             changed.iter_mut().for_each(watch::Receiver::mark_unchanged);
-            let waits = jobs
+            let waits = passengers
                 .iter()
-                .map(|&job| {
-                    let status = self.status(who, job)?;
+                .map(|&passenger| {
+                    let status = self.status(who, passenger)?;
                     Ok(WaitResponse {
                         terminal: status.state.is_settled(),
-                        job: status,
+                        passenger: status,
                     })
                 })
                 .collect::<Result<Vec<_>, DepotError>>()?;
@@ -1586,7 +1586,7 @@ impl Coordinator {
             let woke =
                 futures_util::future::select_all(changed.iter_mut().map(|c| Box::pin(c.changed())));
             if done || tokio::time::timeout_at(deadline, woke).await.is_err() {
-                return Ok(WaitManyResponse { jobs: waits, done });
+                return Ok(WaitManyResponse { passengers: waits, done });
             }
         }
     }
@@ -1594,45 +1594,45 @@ impl Coordinator {
     pub async fn events(
         &self,
         who: &Principal,
-        jobs: &[JobId],
+        passengers: &[TicketId],
         seen: &mut [Told],
         timeout_ms: u64,
-    ) -> Result<(Vec<JobEvent>, bool), DepotError> {
-        check_job_count(jobs)?;
+    ) -> Result<(Vec<PassengerEvent>, bool), DepotError> {
+        check_passenger_count(passengers)?;
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
         loop {
-            let mut changed: Vec<_> = jobs.iter().map(|&job| self.watch(job)).collect();
+            let mut changed: Vec<_> = passengers.iter().map(|&passenger| self.watch(passenger)).collect();
             let mut events = Vec::new();
             let mut again = false;
-            for (&job, seen) in jobs.iter().zip(seen.iter_mut()) {
+            for (&passenger, seen) in passengers.iter().zip(seen.iter_mut()) {
                 if seen.ended {
                     continue;
                 }
-                let status = self.status(who, job)?;
-                let now = (status.state, status.attempt.number);
+                let status = self.status(who, passenger)?;
+                let now = (status.state, status.trip.number);
                 if seen.state != Some(now) {
                     if seen.state.is_some_and(|(_, number)| number != now.1) {
                         seen.cursor = 0;
                     }
                     seen.state = Some(now);
-                    events.push(JobEvent::State {
-                        job: Box::new(status.clone()),
+                    events.push(PassengerEvent::State {
+                        passenger: Box::new(status.clone()),
                     });
                 }
                 loop {
-                    let page = self.logs(who, job, seen.cursor, MAX_LOG_PAGE_BYTES).await?;
+                    let page = self.logs(who, passenger, seen.cursor, MAX_LOG_PAGE_BYTES).await?;
                     seen.cursor = page.next_cursor;
                     let more = !page.chunks.is_empty();
                     events.extend(
                         page.chunks
                             .into_iter()
-                            .map(|chunk| JobEvent::Log { job, chunk }),
+                            .map(|chunk| PassengerEvent::Log { passenger, chunk }),
                     );
                     if page.eof {
                         if status.state.is_settled() {
                             seen.ended = true;
-                            events.push(JobEvent::End { job });
+                            events.push(PassengerEvent::End { passenger });
                         } else {
                             again = true;
                         }
@@ -1659,59 +1659,59 @@ impl Coordinator {
     }
 
     async fn watch_output(&self) {
-        if self.config().server.worker_url.is_some() {
+        if self.config().server.bus_url.is_some() {
             return;
         }
-        let watched: Vec<JobId> = lock(&self.changed)
+        let watched: Vec<TicketId> = lock(&self.changed)
             .iter()
             .filter(|(_, channel)| channel.receiver_count() > 0)
-            .map(|(&job, _)| job)
+            .map(|(&passenger, _)| passenger)
             .collect();
-        lock(&self.live).retain(|job, _| watched.contains(job));
-        for job in watched {
-            let record = self.readers.get().and_then(|db| store::job(&db, job));
+        lock(&self.live).retain(|passenger, _| watched.contains(passenger));
+        for passenger in watched {
+            let record = self.readers.get().and_then(|db| store::passenger(&db, passenger));
             let Ok(Some(record)) = record else { continue };
-            if !record.confirmed || record.job.state.is_settled() {
+            if !record.confirmed || record.passenger.state.is_settled() {
                 continue;
             }
-            let name = service_name(&self.config().pool.name, job, record.job.attempt.number);
+            let name = service_name(&self.config().fleet.name, passenger, record.passenger.trip.number);
             let Ok((chunks, _)) = self.output(&name).await else {
                 continue;
             };
             let end = chunks.last().map_or(0, |c| c.seq);
-            let before = lock(&self.live).insert(job, end).unwrap_or(0);
+            let before = lock(&self.live).insert(passenger, end).unwrap_or(0);
             if end > before {
-                self.touch(job);
+                self.touch(passenger);
             }
         }
     }
 
-    /// Output of the latest attempt after `cursor`, from the journal. A pool without runners has
+    /// Output of the latest trip after `cursor`, from the journal. A fleet without runners has
     /// nothing there before collection, so until then the engine's own copy is read.
     pub async fn logs(
         &self,
         who: &Principal,
-        job: JobId,
+        passenger: TicketId,
         cursor: u64,
         max_bytes: u32,
     ) -> Result<LogPage, DepotError> {
         let max = max_bytes.min(MAX_LOG_PAGE_BYTES) as usize;
         let (record, (mut page, mut end, mut truncated)) = {
             let db = self.readers.get()?;
-            let record = owned(&db, who, job)?;
+            let record = owned(&db, who, passenger)?;
             let kept = store::logs(
                 &db,
                 self.config().server.blob_dir(),
-                &record.job.attempt.id.to_string(),
+                &record.passenger.trip.id.to_string(),
                 cursor,
                 max,
             )?;
             (record, kept)
         };
-        let settled = record.job.state.is_settled();
-        let engine_only = self.config().server.worker_url.is_none();
+        let settled = record.passenger.state.is_settled();
+        let engine_only = self.config().server.bus_url.is_none();
         if engine_only && end == 0 && !settled && record.confirmed {
-            let name = service_name(&self.config().pool.name, job, record.job.attempt.number);
+            let name = service_name(&self.config().fleet.name, passenger, record.passenger.trip.number);
             let (live, cut) = self.output(&name).await.map_err(|e| {
                 DepotError::new(
                     ErrorCode::ManagerUnavailable,
@@ -1738,9 +1738,9 @@ impl Coordinator {
         })
     }
 
-    /// A task's output up to the pool's log limit, and whether the limit cut it.
+    /// A task's output up to the fleet's log limit, and whether the limit cut it.
     async fn output(&self, name: &str) -> Result<(Vec<LogChunk>, bool), BackendError> {
-        let limit = parse_bytes(&self.config().limits.max_log_per_job).unwrap_or(0);
+        let limit = parse_bytes(&self.config().limits.max_log_per_passenger).unwrap_or(0);
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
         // Ask for a little more than is kept, so a cut shows.
         let ask = u32::try_from(limit.saturating_add(64 * 1024)).unwrap_or(u32::MAX);
@@ -1758,26 +1758,26 @@ impl Coordinator {
         Ok((chunks, cut))
     }
 
-    /// A queued job is cancelled on the spot; anything that may hold a service stays
+    /// A queued passenger is cancelled on the spot; anything that may hold a service stays
     /// `cancel_requested` until the backend confirms it is gone.
-    pub fn cancel(&self, who: &Principal, job: JobId) -> Result<CancelResponse, DepotError> {
-        self.cancel_with(who, job, None)
+    pub fn cancel(&self, who: &Principal, passenger: TicketId) -> Result<CancelResponse, DepotError> {
+        self.cancel_with(who, passenger, None)
     }
 
     pub(crate) fn cancel_with(
         &self,
         who: &Principal,
-        job: JobId,
+        passenger: TicketId,
         reason: Option<&str>,
     ) -> Result<CancelResponse, DepotError> {
         let db = lock(&self.db);
-        let record = owned(&db, who, job)?;
-        let attempt = record.job.attempt.id;
-        let queued = record.job.state == JobState::Queued;
+        let record = owned(&db, who, passenger)?;
+        let trip = record.passenger.trip.id;
+        let queued = record.passenger.state == PassengerState::Queued;
         self.advance(
             &db,
-            attempt,
-            JobState::CancelRequested,
+            trip,
+            PassengerState::CancelRequested,
             Change {
                 reason,
                 ..Change::default()
@@ -1791,8 +1791,8 @@ impl Coordinator {
             );
             self.advance(
                 &db,
-                attempt,
-                JobState::Cancelled,
+                trip,
+                PassengerState::Cancelled,
                 Change {
                     outcome: Some(outcome),
                     reason,
@@ -1800,63 +1800,63 @@ impl Coordinator {
                 },
             )?;
         }
-        let state = owned(&db, who, job)?.job.state;
+        let state = owned(&db, who, passenger)?.passenger.state;
         drop(db);
         self.wake.notify_one();
-        Ok(CancelResponse { job_id: job, state })
+        Ok(CancelResponse { ticket_id: passenger, state })
     }
 
     pub async fn cancel_force(
         &self,
         who: &Principal,
-        job: JobId,
+        passenger: TicketId,
     ) -> Result<CancelResponse, DepotError> {
-        let record = owned(&*self.readers.get()?, who, job)?;
-        let status = record.job;
-        if status.state.is_terminal() || status.state == JobState::Queued {
-            return self.cancel(who, job);
+        let record = owned(&*self.readers.get()?, who, passenger)?;
+        let status = record.passenger;
+        if status.state.is_terminal() || status.state == PassengerState::Queued {
+            return self.cancel(who, passenger);
         }
-        let attempt = status.attempt.id;
-        self.audit(&who.name, "cancel_force", &job.to_string(), serde_json::json!({ "state": status.state.as_str() }));
+        let trip = status.trip.id;
+        self.audit(&who.name, "cancel_force", &passenger.to_string(), serde_json::json!({ "state": status.state.as_str() }));
         {
             let db = lock(&self.db);
-            self.advance(&db, attempt, JobState::CancelRequested, Change::default())?;
+            self.advance(&db, trip, PassengerState::CancelRequested, Change::default())?;
         }
-        let name = service_name(&self.config().pool.name, job, status.attempt.number);
+        let name = service_name(&self.config().fleet.name, passenger, status.trip.number);
         lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
-            .stop(&name, attempt, JobState::Cancelled, "cancelled on request", outcome)
+            .stop(&name, trip, PassengerState::Cancelled, "cancelled on request", outcome)
             .await;
         if let Err(e) = stopped {
-            tracing::warn!(job = %job, error = %e, "settling a forced cancel the backend could not confirm");
+            tracing::warn!(passenger = %passenger, error = %e, "settling a forced cancel the backend could not confirm");
             for left in self.backend.leftovers().await.unwrap_or_default() {
                 if left.service != name {
                     continue;
                 }
-                match self.backend.remove_container(&left.worker, &left.container).await {
-                    Ok(()) => tracing::info!(job = %job, worker = %left.worker, "removed the leftover container"),
-                    Err(e) => tracing::warn!(job = %job, worker = %left.worker, error = %e, "could not remove the leftover container"),
+                match self.backend.remove_container(&left.bus, &left.container).await {
+                    Ok(()) => tracing::info!(passenger = %passenger, bus = %left.bus, "removed the leftover container"),
+                    Err(e) => tracing::warn!(passenger = %passenger, bus = %left.bus, error = %e, "could not remove the leftover container"),
                 }
             }
             self.settle_cancel(&lock(&self.db), &status, &name)?;
         }
         self.wake.notify_one();
-        let state = owned(&*self.readers.get()?, who, job)?.job.state;
-        Ok(CancelResponse { job_id: job, state })
+        let state = owned(&*self.readers.get()?, who, passenger)?.passenger.state;
+        Ok(CancelResponse { ticket_id: passenger, state })
     }
 
-    pub async fn release_cancel(&self, who: &Principal, job: JobId) -> Result<(), DepotError> {
-        let status = owned(&*self.readers.get()?, who, job)?.job;
-        if status.state != JobState::CancelRequested {
+    pub async fn release_cancel(&self, who: &Principal, passenger: TicketId) -> Result<(), DepotError> {
+        let status = owned(&*self.readers.get()?, who, passenger)?.passenger;
+        if status.state != PassengerState::CancelRequested {
             return Ok(());
         }
         self.backend.health().await.map_err(backend_error)?;
-        let name = service_name(&self.config().pool.name, job, status.attempt.number);
+        let name = service_name(&self.config().fleet.name, passenger, status.trip.number);
         lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
-            .stop(&name, status.attempt.id, JobState::Cancelled, "cancelled on request", outcome)
+            .stop(&name, status.trip.id, PassengerState::Cancelled, "cancelled on request", outcome)
             .await;
         if stopped.is_err() {
             self.settle_cancel(&lock(&self.db), &status, &name)?;
@@ -1867,52 +1867,52 @@ impl Coordinator {
     pub fn retry(
         &self,
         who: &Principal,
-        job: JobId,
+        passenger: TicketId,
         acknowledge_unknown: bool,
     ) -> Result<RetryResponse, DepotError> {
         let mut db = lock(&self.db);
-        let status = owned(&db, who, job)?.job;
+        let status = owned(&db, who, passenger)?.passenger;
         if !status.state.is_settled() {
             return Err(DepotError::new(
                 ErrorCode::InvalidState,
                 format!(
-                    "job {job} is still {}; cancel it or wait for it before a retry",
+                    "passenger {passenger} is still {}; cancel it or wait for it before a retry",
                     status.state.as_str()
                 ),
             ));
         }
-        let unknown = status.state == JobState::OutcomeUnknown;
+        let unknown = status.state == PassengerState::OutcomeUnknown;
         if unknown && !acknowledge_unknown {
             return Err(DepotError::new(
                 ErrorCode::RetryNeedsAcknowledge,
-                format!("the outcome of job {job} is unknown and the command may already have run; acknowledge that to retry"),
+                format!("the outcome of passenger {passenger} is unknown and the command may already have run; acknowledge that to retry"),
             ));
         }
         let digests = status
             .request
-            .snapshot
+            .luggage
             .iter()
-            .chain(status.request.extra_snapshots.values());
+            .chain(status.request.extra_luggage.values());
         for digest in digests {
-            if !snapshot_known(&db, digest)? {
+            if !luggage_known(&db, digest)? {
                 return Err(DepotError::new(
-                    ErrorCode::SnapshotExpired,
-                    "the job's snapshot has expired; submit it again",
+                    ErrorCode::LuggageExpired,
+                    "the passenger's luggage has expired; submit it again",
                 ));
             }
         }
-        let number = status.attempt.number + 1;
-        if number > MAX_ATTEMPTS {
+        let number = status.trip.number + 1;
+        if number > MAX_TRIPS {
             return Err(DepotError::new(
                 ErrorCode::InvalidState,
-                format!("job {job} is out of attempts"),
+                format!("passenger {passenger} is out of trips"),
             ));
         }
         let tx = db.transaction().map_err(internal)?;
-        let attempt = self.insert_attempt(&tx, job, number)?;
+        let trip = self.insert_trip(&tx, passenger, number)?;
         tx.execute(
-            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
-            [job.to_string(), attempt.to_string()],
+            "UPDATE passengers SET trip_id = ?2 WHERE id = ?1",
+            [passenger.to_string(), trip.to_string()],
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
@@ -1921,19 +1921,19 @@ impl Coordinator {
             self.clock.now_ms(),
             &who.name,
             "retry",
-            &job.to_string(),
-            serde_json::json!({ "attempt": number, "acknowledged_unknown": unknown }),
+            &passenger.to_string(),
+            serde_json::json!({ "trip": number, "acknowledged_unknown": unknown }),
         ) {
             tracing::warn!(error = %e, "could not record the retry in the audit");
         }
         drop(db);
-        self.touch(job);
+        self.touch(passenger);
         self.wake.notify_one();
         Ok(RetryResponse {
-            job_id: job,
-            attempt_id: attempt,
-            attempt_number: number,
-            previous_attempt_id: status.attempt.id,
+            ticket_id: passenger,
+            trip_id: trip,
+            trip_number: number,
+            previous_trip_id: status.trip.id,
             previous_outcome_unknown: unknown,
         })
     }
@@ -1941,7 +1941,7 @@ impl Coordinator {
     pub fn health(&self) -> HealthResponse {
         let backend_error = lock(&self.backend_error).clone();
         HealthResponse {
-            pool: self.config().pool.name.clone(),
+            fleet: self.config().fleet.name.clone(),
             api_version: API_VERSION.into(),
             backend_healthy: backend_error.is_none(),
             backend_error,
@@ -1949,7 +1949,7 @@ impl Coordinator {
     }
 
     fn placed(&self) -> Vec<Record> {
-        let outstanding: Vec<JobState> = JobState::ALL
+        let outstanding: Vec<PassengerState> = PassengerState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
@@ -1959,20 +1959,20 @@ impl Coordinator {
             .unwrap_or_default()
     }
 
-    fn overlay_disk(&self, workers: &mut [WorkerInfo], placed: &[Record]) {
+    fn overlay_disk(&self, buses: &mut [BusInfo], placed: &[Record]) {
         let config = self.config();
         let limits = &config.limits;
         let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
-        for w in workers {
+        for w in buses {
             let budget = [w.display_name(), w.hostname.as_str(), w.id.as_str()]
                 .into_iter()
-                .find_map(|name| config.nodes.get(name))
-                .and_then(|node| parse_bytes(node.disk.as_deref()?).ok());
+                .find_map(|name| config.buses.get(name))
+                .and_then(|bus| parse_bytes(bus.disk.as_deref()?).ok());
             let reserved: u64 = placed
                 .iter()
-                .map(|r| &r.job)
-                .filter(|job| job.attempt.worker_id.as_deref() == Some(w.id.as_str()))
-                .filter_map(|job| job.request.disk_bytes)
+                .map(|r| &r.passenger)
+                .filter(|passenger| passenger.trip.bus_id.as_deref() == Some(w.id.as_str()))
+                .filter_map(|passenger| passenger.request.disk_bytes)
                 .sum();
             let seen = w.disk.unwrap_or_default();
             if budget.is_none() && reserved == 0 && seen.free.is_none() && seen.total.is_none() {
@@ -1993,22 +1993,22 @@ impl Coordinator {
         }
     }
 
-    async fn pool_workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
-        Ok(self.with_disk(self.with_loads(self.backend.workers().await?)))
+    async fn fleet_buses(&self) -> Result<Vec<BusInfo>, BackendError> {
+        Ok(self.with_disk(self.with_loads(self.backend.buses().await?)))
     }
 
-    fn with_disk(&self, mut workers: Vec<WorkerInfo>) -> Vec<WorkerInfo> {
+    fn with_disk(&self, mut buses: Vec<BusInfo>) -> Vec<BusInfo> {
         let placed = self.placed();
-        self.overlay_disk(&mut workers, &placed);
-        workers
+        self.overlay_disk(&mut buses, &placed);
+        buses
     }
 
-    pub async fn pool_status(&self) -> PoolStatus {
-        let reply = self.workers().await;
+    pub async fn fleet_status(&self) -> FleetStatus {
+        let reply = self.buses().await;
         let now = self.clock.now_ms();
         let mut status = self.measure(now).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "could not measure the pool");
-            PoolStatus::default()
+            tracing::warn!(error = %e, "could not measure the fleet");
+            FleetStatus::default()
         });
         status.observed_at_ms = now;
         status.stuck_removals = lock(&self.unremoved)
@@ -2016,37 +2016,37 @@ impl Coordinator {
             .filter(|since| removal::is_stuck(**since, now))
             .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
-        status.workers = reply.workers.iter().map(pool::worker_use).collect();
+        status.buses = reply.buses.iter().map(fleet::bus_use).collect();
         status.report_fields = busfactory_depot_core::api::REPORT_FIELDS.iter().map(|f| (*f).to_string()).collect();
         status
     }
 
-    pub fn report_load(&self, node: &str, load: NodeLoad) {
+    pub fn report_load(&self, bus: &str, load: BusLoad) {
         let now = self.clock.now_ms();
-        lock(&self.loads).insert(node.to_string(), (load, now));
-        let change = lock(&self.io_watch).observe(node, now, load.io_pct, LOAD_TTL_MS, &self.config().pool);
+        lock(&self.loads).insert(bus.to_string(), (load, now));
+        let change = lock(&self.io_watch).observe(bus, now, load.io_pct, LOAD_TTL_MS, &self.config().fleet);
         if let Some(detail) = change {
-            self.audit("coordinator", "io_plateau", node, detail);
+            self.audit("coordinator", "io_plateau", bus, detail);
         }
     }
 
-    pub fn report_io_top(&self, node: &str, top: busfactory_depot_core::io_attribution::IoTop) {
-        lock(&self.io_watch).record(node, self.clock.now_ms(), top);
+    pub fn report_io_top(&self, bus: &str, top: busfactory_depot_core::io_attribution::IoTop) {
+        lock(&self.io_watch).record(bus, self.clock.now_ms(), top);
     }
 
-    pub fn sampling_io(&self, node: &str) -> bool {
-        lock(&self.io_watch).sampling(node)
+    pub fn sampling_io(&self, bus: &str) -> bool {
+        lock(&self.io_watch).sampling(bus)
     }
 
-    pub fn report_hardware(&self, node: &str, hardware: Hardware) {
-        const MAX_NODES: usize = 256;
+    pub fn report_hardware(&self, bus: &str, hardware: Hardware) {
+        const MAX_BUSES: usize = 256;
         let mut known = lock(&self.hardware);
-        if known.len() < MAX_NODES || known.contains_key(node) {
-            known.insert(node.to_string(), hardware.bounded());
+        if known.len() < MAX_BUSES || known.contains_key(bus) {
+            known.insert(bus.to_string(), hardware.bounded());
         }
     }
 
-    fn with_loads(&self, mut workers: Vec<WorkerInfo>) -> Vec<WorkerInfo> {
+    fn with_loads(&self, mut buses: Vec<BusInfo>) -> Vec<BusInfo> {
         let now = self.clock.now_ms();
         let held = self.gpus_held().unwrap_or_else(|e| {
             tracing::warn!(error = %e, "could not count the GPUs held");
@@ -2054,51 +2054,51 @@ impl Coordinator {
         });
         let reports = lock(&self.gpu_reports).clone();
         let placed = self.placed();
-        let heavy_used = self.heavy_in_use(&placed, &workers);
-        let unreported_max_jobs = self.config().pool.unreported_max_jobs;
+        let heavy_used = self.heavy_in_use(&placed, &buses);
+        let unreported_max_passengers = self.config().fleet.unreported_max_passengers;
         let loads = lock(&self.loads);
         let mut hold_changes = Vec::new();
         let hardware = {
             let mut known = lock(&self.hardware);
-            known.retain(|node, _| workers.iter().any(|w| &w.id == node || &w.hostname == node));
+            known.retain(|bus, _| buses.iter().any(|w| &w.id == bus || &w.hostname == bus));
             known.clone()
         };
-        for worker in &mut workers {
+        for bus in &mut buses {
             let fresh = loads
-                .get(&worker.id)
+                .get(&bus.id)
                 .filter(|(_, at)| now.saturating_sub(*at) <= LOAD_TTL_MS);
-            worker.load = fresh.map(|(load, _)| *load);
-            let jobs = placed
+            bus.load = fresh.map(|(load, _)| *load);
+            let passengers = placed
                 .iter()
-                .filter(|r| r.job.attempt.worker_id.as_deref() == Some(worker.id.as_str()))
+                .filter(|r| r.passenger.trip.bus_id.as_deref() == Some(bus.id.as_str()))
                 .count() as u32;
-            let unreported = unreported_wait_words(&worker.hostname, worker.load.is_none(), jobs, unreported_max_jobs);
+            let unreported = unreported_wait_words(&bus.hostname, bus.load.is_none(), passengers, unreported_max_passengers);
             let threads = hardware
-                .get(&worker.id)
-                .or_else(|| hardware.get(&worker.hostname))
+                .get(&bus.id)
+                .or_else(|| hardware.get(&bus.hostname))
                 .and_then(Hardware::threads);
-            let pressure_held = self.pressure_held(worker.load.as_ref(), threads);
-            hold_changes.extend(self.hold_log.observe(&worker.id, pressure_held.as_deref(), worker.load.as_ref(), now));
-            worker.held_back = pressure_held.or(unreported).or_else(|| {
-                let (key, slots, group) = self.disk_seat(worker);
+            let pressure_held = self.pressure_held(bus.load.as_ref(), threads);
+            hold_changes.extend(self.hold_log.observe(&bus.id, pressure_held.as_deref(), bus.load.as_ref(), now));
+            bus.held_back = pressure_held.or(unreported).or_else(|| {
+                let (key, slots, group) = self.disk_seat(bus);
                 let used = heavy_used.get(&key).copied().unwrap_or(0);
                 slots.filter(|slots| used >= *slots).map(|slots| {
-                    disk_wait_words(&worker.hostname, used, slots, group.as_deref(), worker.load.map(|l| l.io_pct))
+                    disk_wait_words(&bus.hostname, used, slots, group.as_deref(), bus.load.map(|l| l.io_pct))
                 })
             });
             let config = self.config();
             let declared = config
-                .nodes
-                .get(&worker.hostname)
-                .or_else(|| config.nodes.get(&worker.id));
-            worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
-            worker.exclusive = declared.map(|n| n.exclusive.clone()).unwrap_or_default();
-            worker.hardware = hardware
-                .get(&worker.id)
-                .or_else(|| hardware.get(&worker.hostname))
+                .buses
+                .get(&bus.hostname)
+                .or_else(|| config.buses.get(&bus.id));
+            bus.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
+            bus.exclusive = declared.map(|n| n.exclusive.clone()).unwrap_or_default();
+            bus.hardware = hardware
+                .get(&bus.id)
+                .or_else(|| hardware.get(&bus.hostname))
                 .cloned();
-            let engines = &config.pool.node_engines;
-            worker.declared = Some(DeclaredNode {
+            let engines = &config.fleet.bus_engines;
+            bus.declared = Some(DeclaredBus {
                 disk: declared.and_then(|n| n.disk.clone()),
                 disk_slots: match declared.and_then(|n| n.disk_group.as_ref()) {
                     Some(group) => config.disk_groups.get(group).map(|g| g.disk_slots),
@@ -2112,23 +2112,23 @@ impl Coordinator {
                         (None, false) => options.get("driver").cloned().unwrap_or_else(|| "set".to_owned()),
                     }
                 }),
-                engine_tunnel: engines.contains_key(&worker.hostname) || engines.contains_key(&worker.id),
+                engine_tunnel: engines.contains_key(&bus.hostname) || engines.contains_key(&bus.id),
                 gpus: declared.map_or(0, |n| n.gpus),
             });
             let wanted = declared.map_or(0, |n| n.gpus);
-            let advertised = worker.gpus.total;
+            let advertised = bus.gpus.total;
             let total = if wanted == 0 {
                 advertised
             } else {
                 advertised.min(wanted)
             };
-            worker.gpus = Gpus {
+            bus.gpus = Gpus {
                 total,
-                reserved: held.get(&worker.id).copied().unwrap_or(0),
+                reserved: held.get(&bus.id).copied().unwrap_or(0),
                 problem: (advertised < wanted)
                     .then(|| format!("declared {wanted}, Swarm advertises {advertised}")),
                 unhealthy: reports
-                    .get(&worker.id)
+                    .get(&bus.id)
                     .filter(|(_, at)| now.saturating_sub(*at) <= GPU_REPORT_TTL_MS)
                     .and_then(|(probe, _)| {
                         probe.error.clone().or_else(|| {
@@ -2141,18 +2141,18 @@ impl Coordinator {
         }
         drop(loads);
         hold_changes.extend(self.hold_log.ended(now));
-        for (kind, node, detail) in hold_changes {
-            self.audit("coordinator", kind, &node, detail);
+        for (kind, bus, detail) in hold_changes {
+            self.audit("coordinator", kind, &bus, detail);
         }
-        workers
+        buses
     }
 
-    pub fn report_gpu(&self, node: &str, probe: GpuProbe) {
-        lock(&self.gpu_reports).insert(node.to_string(), (probe, self.clock.now_ms()));
+    pub fn report_gpu(&self, bus: &str, probe: GpuProbe) {
+        lock(&self.gpu_reports).insert(bus.to_string(), (probe, self.clock.now_ms()));
     }
 
-    fn pressure_held(&self, load: Option<&NodeLoad>, threads: Option<u32>) -> Option<String> {
-        load.and_then(|load| self.config().pool.holds_back(load, threads))
+    fn pressure_held(&self, load: Option<&BusLoad>, threads: Option<u32>) -> Option<String> {
+        load.and_then(|load| self.config().fleet.holds_back(load, threads))
             .map(|why| {
                 if why.starts_with("io ") {
                     format!("waits for disk ({why})")
@@ -2162,42 +2162,42 @@ impl Coordinator {
             })
     }
 
-    fn disk_seat(&self, worker: &WorkerInfo) -> (String, Option<u32>, Option<String>) {
+    fn disk_seat(&self, bus: &BusInfo) -> (String, Option<u32>, Option<String>) {
         let config = self.config();
         let declared = config
-            .nodes
-            .get(&worker.hostname)
-            .or_else(|| config.nodes.get(&worker.id));
+            .buses
+            .get(&bus.hostname)
+            .or_else(|| config.buses.get(&bus.id));
         match declared.and_then(|n| n.disk_group.clone()) {
             Some(group) => {
                 let slots = config.disk_groups.get(&group).map(|g| g.disk_slots);
                 (format!("group {group}"), slots, Some(group))
             }
-            None => (worker.id.clone(), declared.and_then(|n| n.disk_slots), None),
+            None => (bus.id.clone(), declared.and_then(|n| n.disk_slots), None),
         }
     }
 
-    fn is_heavy(&self, job: &JobStatus) -> bool {
-        job.request
+    fn is_heavy(&self, passenger: &PassengerStatus) -> bool {
+        passenger.request
             .profile
             .as_deref()
             .and_then(|name| self.config().profile(name).ok())
             .is_none_or(|profile| profile.disk_use == DiskUse::Heavy)
     }
 
-    fn heavy_in_use(&self, placed: &[Record], workers: &[WorkerInfo]) -> HashMap<String, u32> {
+    fn heavy_in_use(&self, placed: &[Record], buses: &[BusInfo]) -> HashMap<String, u32> {
         let mut used = HashMap::new();
-        for Record { job, .. } in placed {
-            let Some(worker) = job
-                .attempt
-                .worker_id
+        for Record { passenger, .. } in placed {
+            let Some(bus) = passenger
+                .trip
+                .bus_id
                 .as_deref()
-                .and_then(|id| workers.iter().find(|w| w.id == id))
+                .and_then(|id| buses.iter().find(|w| w.id == id))
             else {
                 continue;
             };
-            if self.is_heavy(job) {
-                *used.entry(self.disk_seat(worker).0).or_insert(0) += 1;
+            if self.is_heavy(passenger) {
+                *used.entry(self.disk_seat(bus).0).or_insert(0) += 1;
             }
         }
         used
@@ -2205,59 +2205,59 @@ impl Coordinator {
 
     fn gpus_held(&self) -> Result<HashMap<String, u32>, DepotError> {
         let db = self.readers.get()?;
-        let outstanding: Vec<JobState> = JobState::ALL
+        let outstanding: Vec<PassengerState> = PassengerState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
         let mut held = HashMap::new();
-        for Record { job, .. } in store::in_states(&db, &outstanding)? {
-            if let Some(id) = job.attempt.worker_id {
-                *held.entry(id).or_insert(0) += job.request.gpus;
+        for Record { passenger, .. } in store::in_states(&db, &outstanding)? {
+            if let Some(id) = passenger.trip.bus_id {
+                *held.entry(id).or_insert(0) += passenger.request.gpus;
             }
         }
         Ok(held)
     }
 
     /// What the backend says now, else the last list it gave, marked unhealthy.
-    pub async fn workers(&self) -> WorkersResponse {
-        let seen = lock(&self.seen_workers).clone();
+    pub async fn buses(&self) -> BusesResponse {
+        let seen = lock(&self.seen_buses).clone();
         let last_pass = seen.iter().map(|w| w.observed_at_ms).max();
-        let (workers, backend_error, now) = match last_pass {
+        let (buses, backend_error, now) = match last_pass {
             Some(at) => (seen, lock(&self.backend_error).clone(), at),
-            None => match self.pool_workers().await {
-                Ok(workers) => {
-                    *lock(&self.seen_workers) = workers.clone();
-                    if let Err(e) = self.observe_nodes(&workers, self.clock.now_ms()) {
-                        tracing::warn!(error = %e, "could not journal the nodes");
+            None => match self.fleet_buses().await {
+                Ok(buses) => {
+                    *lock(&self.seen_buses) = buses.clone();
+                    if let Err(e) = self.observe_buses(&buses, self.clock.now_ms()) {
+                        tracing::warn!(error = %e, "could not journal the buses");
                     }
-                    (workers, None, self.clock.now_ms())
+                    (buses, None, self.clock.now_ms())
                 }
                 Err(e) => (seen, Some(e.message), self.clock.now_ms()),
             },
         };
-        let seen = workers.clone();
-        let (gone, pool_now, pool_peak_24h) = self.node_summary(&workers, now).unwrap_or_default();
-        let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &workers);
-        WorkersResponse {
+        let seen = buses.clone();
+        let (gone, fleet_now, fleet_peak_24h) = self.bus_summary(&buses, now).unwrap_or_default();
+        let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &buses);
+        BusesResponse {
             io_top,
-            workers,
+            buses,
             observed_at_ms: now,
             backend_healthy: backend_error.is_none(),
             backend_error,
             gone,
-            pool_now,
-            pool_peak_24h,
-            degraded: busfactory_depot_core::pool_watch::degraded(&self.expected(), &seen),
+            fleet_now,
+            fleet_peak_24h,
+            degraded: busfactory_depot_core::fleet_watch::degraded(&self.expected(), &seen),
             sweeps: lock(&self.last_sweeps).values().cloned().collect(),
             reapable: lock(&self.reaping).found(),
             limits: {
                 let config = self.config();
-                let pool = &config.pool;
-                Some(PoolLimits {
-                    max_cpu_pressure: pool.max_cpu_pressure,
-                    max_io_pressure: pool.max_io_pressure,
-                    max_memory_pressure: pool.max_memory_pressure,
-                    unreported_max_jobs: pool.unreported_max_jobs,
+                let fleet = &config.fleet;
+                Some(FleetLimits {
+                    max_cpu_pressure: fleet.max_cpu_pressure,
+                    max_io_pressure: fleet.max_io_pressure,
+                    max_memory_pressure: fleet.max_memory_pressure,
+                    unreported_max_passengers: fleet.unreported_max_passengers,
                 })
             },
         }
@@ -2271,10 +2271,10 @@ impl Coordinator {
         lock(&self.warned).remove(key);
     }
 
-    /// Checks an uploaded snapshot against its digest, the limits and every file's hash, then
+    /// Checks an uploaded luggage against its digest, the limits and every file's hash, then
     /// journals it: `archive` is a finished file inside the state directory, which moves to its
-    /// content address. A refusal records nothing, so no job can name it. This reads the whole
-    /// archive; call it off the async workers.
+    /// content address. A refusal records nothing, so no passenger can name it. This reads the whole
+    /// archive; call it off the async buses.
     pub fn stage(
         &self,
         digest: &str,
@@ -2282,21 +2282,21 @@ impl Coordinator {
         archive: &Path,
         bytes: u64,
     ) -> Result<StageResponse, DepotError> {
-        let limits = SnapshotLimits {
-            max_bytes: parse_bytes(&self.config().limits.max_snapshot)?,
-            ..SnapshotLimits::default()
+        let limits = LuggageLimits {
+            max_bytes: parse_bytes(&self.config().limits.max_luggage)?,
+            ..LuggageLimits::default()
         };
         unpack(archive, manifest, digest, None, &limits)?;
-        let dir = self.config().server.blob_dir().join("snapshots");
+        let dir = self.config().server.blob_dir().join("luggage");
         let io = |e: std::io::Error| {
-            DepotError::new(ErrorCode::Internal, format!("storing the snapshot: {e}"))
+            DepotError::new(ErrorCode::Internal, format!("storing the luggage: {e}"))
         };
         let db = lock(&self.db);
-        let already_present = snapshot_known(&db, digest)?;
+        let already_present = luggage_known(&db, digest)?;
         if already_present {
             // Staged again, so about to be submitted: its retention starts over.
             db.execute(
-                "UPDATE snapshots SET created_ms = ?2 WHERE digest = ?1",
+                "UPDATE luggage SET created_ms = ?2 WHERE digest = ?1",
                 params![digest, int(self.clock.now_ms())],
             )
             .map_err(internal)?;
@@ -2305,7 +2305,7 @@ impl Coordinator {
             std::fs::write(dir.join(format!("{digest}.json")), json).map_err(io)?;
             std::fs::rename(archive, dir.join(format!("{digest}.tar.zst"))).map_err(io)?;
             db.execute(
-                "INSERT INTO snapshots (digest, bytes, created_ms) VALUES (?1, ?2, ?3)",
+                "INSERT INTO luggage (digest, bytes, created_ms) VALUES (?1, ?2, ?3)",
                 params![digest, int(bytes), int(self.clock.now_ms())],
             )
             .map_err(internal)?;
@@ -2316,8 +2316,8 @@ impl Coordinator {
         })
     }
 
-    pub fn has_snapshot(&self, digest: &str) -> Result<bool, DepotError> {
-        snapshot_known(&*self.readers.get()?, digest)
+    pub fn has_luggage(&self, digest: &str) -> Result<bool, DepotError> {
+        luggage_known(&*self.readers.get()?, digest)
     }
 
     /// Where uploads are written before [`Self::stage`] takes them.
@@ -2332,8 +2332,8 @@ impl Coordinator {
     pub async fn reconcile(&self) -> Result<(), DepotError> {
         self.end_lapsed_role_leases().await;
         let silent = lock(&self.io_watch).expire(self.clock.now_ms(), LOAD_TTL_MS);
-        for (node, detail) in silent {
-            self.audit("coordinator", "io_plateau", &node, detail);
+        for (bus, detail) in silent {
+            self.audit("coordinator", "io_plateau", &bus, detail);
         }
         let started = std::time::Instant::now();
         let calls = self.backend.calls();
@@ -2360,7 +2360,7 @@ impl Coordinator {
                 slowest_phase_ms: slowest.map(|(_, ms)| ms),
                 lock_ms: timed(Phase::Lock),
                 health_ms: timed(Phase::Health),
-                snapshot_ms: timed(Phase::Snapshot),
+                observation_ms: timed(Phase::Observation),
                 slowest_call: slowest_call.as_ref().map(|(name, _)| name.clone()),
                 slowest_call_ms: slowest_call.as_ref().map(|(_, ms)| *ms),
                 io_pressure_hundredths: std::fs::read_to_string("/proc/pressure/io")
@@ -2387,7 +2387,7 @@ impl Coordinator {
                 slowest_ms = slow.slowest_phase_ms,
                 lock_ms = slow.lock_ms,
                 health_ms = slow.health_ms,
-                snapshot_ms = slow.snapshot_ms,
+                observation_ms = slow.observation_ms,
                 slowest_call = ?slow.slowest_call,
                 slowest_call_ms = slow.slowest_call_ms,
                 io_pressure_hundredths = ?slow.io_pressure_hundredths,
@@ -2413,9 +2413,9 @@ impl Coordinator {
             }
             *last = Some(now);
         }
-        let workers = lock(&self.seen_workers).clone();
-        if let Err(e) = self.observe_nodes(&workers, now) {
-            tracing::warn!(error = %e, "could not journal the nodes");
+        let buses = lock(&self.seen_buses).clone();
+        if let Err(e) = self.observe_buses(&buses, now) {
+            tracing::warn!(error = %e, "could not journal the buses");
         }
     }
 
@@ -2449,18 +2449,18 @@ impl Coordinator {
             return Ok(());
         }
         let listing = std::time::Instant::now();
-        let snapshot = self.backend.snapshot().await;
-        timings.push((Phase::Snapshot, elapsed_ms(listing)));
-        let snapshot = snapshot.map_err(backend_error)?;
+        let fleet_observation = self.backend.fleet_observation().await;
+        timings.push((Phase::Observation, elapsed_ms(listing)));
+        let fleet_observation = fleet_observation.map_err(backend_error)?;
         let followed = std::time::Instant::now();
-        let outstanding: Vec<JobState> = JobState::ALL
+        let outstanding: Vec<PassengerState> = PassengerState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
         let records = store::in_states(&*self.readers.get()?, &outstanding)?;
-        let workers = self.with_disk(self.with_loads(snapshot.workers));
-        *lock(&self.seen_workers) = workers.clone();
-        let services: HashMap<String, ServiceObservation> = snapshot
+        let buses = self.with_disk(self.with_loads(fleet_observation.buses));
+        *lock(&self.seen_buses) = buses.clone();
+        let services: HashMap<String, ServiceObservation> = fleet_observation
             .services
             .into_iter()
             .map(|s| (s.name.clone(), s))
@@ -2468,15 +2468,15 @@ impl Coordinator {
         *lock(&self.live_services) = services.keys().cloned().collect();
         let mut stops = Vec::new();
         for record in records {
-            let key = record.job.id.to_string();
+            let key = record.passenger.id.to_string();
             let name = service_name(
-                &self.config().pool.name,
-                record.job.id,
-                record.job.attempt.number,
+                &self.config().fleet.name,
+                record.passenger.id,
+                record.passenger.trip.number,
             );
             let decided = stops.len();
             match self
-                .follow(&record, &workers, services.get(&name).cloned(), &mut stops)
+                .follow(&record, &buses, services.get(&name).cloned(), &mut stops)
                 .await
             {
                 Ok(()) if stops.len() > decided => {}
@@ -2485,9 +2485,9 @@ impl Coordinator {
                     let pending = self.removal_pending(&name);
                     if self.news(&key, &format!("{pending} {}", e.message)) {
                         if pending {
-                            tracing::debug!(job = %record.job.id, error = %e, "the job's service is still being removed");
+                            tracing::debug!(passenger = %record.passenger.id, error = %e, "the passenger's service is still being removed");
                         } else {
-                            tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                            tracing::warn!(passenger = %record.passenger.id, error = %e, "could not follow the passenger");
                         }
                     }
                 }
@@ -2499,7 +2499,7 @@ impl Coordinator {
         self.record_observed()?;
         timings.push((Phase::Follow, elapsed_ms(followed)));
         let dispatched = std::time::Instant::now();
-        let placed = self.dispatch(&workers).await;
+        let placed = self.dispatch(&buses).await;
         timings.push((Phase::Dispatch, elapsed_ms(dispatched)));
         let ran_before: Vec<(Phase, u64)> = lock(&self.phase_ran)
             .iter()
@@ -2512,7 +2512,7 @@ impl Coordinator {
             if ran > 0 && started.elapsed() >= budget {
                 break;
             }
-            self.run_phase(phase, seq, timings, &workers, &services)
+            self.run_phase(phase, seq, timings, &buses, &services)
                 .await?;
         }
         placed
@@ -2523,7 +2523,7 @@ impl Coordinator {
         phase: Phase,
         seq: u64,
         timings: &mut Vec<(Phase, u64)>,
-        workers: &[WorkerInfo],
+        buses: &[BusInfo],
         services: &HashMap<String, ServiceObservation>,
     ) -> Result<(), DepotError> {
         lock(&self.phase_ran).insert(phase, seq);
@@ -2538,7 +2538,7 @@ impl Coordinator {
                 self.remove_expired(expired, services).await
             }
             Phase::Prepull => {
-                self.prepull(workers).await;
+                self.prepull(buses).await;
                 Ok(())
             }
             Phase::Membership => {
@@ -2548,7 +2548,7 @@ impl Coordinator {
             Phase::Sweep => {
                 let swept = self.sweep(services.values().cloned().collect()).await;
                 if let Err(e) = self.backend.settle_work_volumes().await {
-                    tracing::warn!(error = %e, "work volumes of finished jobs are still waiting to be removed");
+                    tracing::warn!(error = %e, "work volumes of finished passengers are still waiting to be removed");
                 }
                 swept
             }
@@ -2557,11 +2557,11 @@ impl Coordinator {
                 Ok(())
             }
             Phase::Watch => {
-                self.watch_pool(workers).await;
+                self.watch_fleet(buses).await;
                 self.watch_output().await;
                 Ok(())
             }
-            Phase::Follow | Phase::Dispatch | Phase::Lock | Phase::Health | Phase::Snapshot => Ok(()),
+            Phase::Follow | Phase::Dispatch | Phase::Lock | Phase::Health | Phase::Observation => Ok(()),
         };
         timings.push((phase, elapsed_ms(began)));
         result
@@ -2582,7 +2582,7 @@ impl Coordinator {
                 Ok(()) => self.settled(&name),
                 Err(e) => {
                     if self.news(&name, &e.message) {
-                        tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
+                        tracing::warn!(service = %name, error = %e, "could not tidy an expired trip");
                     }
                 }
             }
@@ -2590,13 +2590,13 @@ impl Coordinator {
         Ok(())
     }
 
-    async fn prepull(&self, workers: &[WorkerInfo]) {
+    async fn prepull(&self, buses: &[BusInfo]) {
         let mut busy: HashSet<String> = lock(&self.pulls)
             .iter()
             .filter(|(_, done)| !**done)
-            .map(|((_, worker), _)| worker.clone())
+            .map(|((_, bus), _)| bus.clone())
             .collect();
-        for worker in workers.iter().filter(|w| {
+        for bus in buses.iter().filter(|w| {
             self.config().limits.prepull_images
                 && w.eligible
                 && w.availability == Availability::Ready
@@ -2605,34 +2605,34 @@ impl Coordinator {
                 .config()
                 .images
                 .values()
-                .filter(|i| i.platform == worker.platform)
+                .filter(|i| i.platform == bus.platform)
             {
-                let key = (image.reference.clone(), worker.id.clone());
+                let key = (image.reference.clone(), bus.id.clone());
                 let known = lock(&self.pulls).get(&key).copied();
-                if known == Some(true) || (known.is_none() && busy.contains(&worker.id)) {
+                if known == Some(true) || (known.is_none() && busy.contains(&bus.id)) {
                     continue;
                 }
-                match self.backend.prepull(&image.reference, &worker.id).await {
+                match self.backend.prepull(&image.reference, &bus.id).await {
                     Ok(Pull::Pulled) => {
                         lock(&self.pulls).insert(key, true);
-                        busy.remove(&worker.id);
+                        busy.remove(&bus.id);
                     }
                     Ok(Pull::Pulling) => {
                         lock(&self.pulls).insert(key, false);
-                        busy.insert(worker.id.clone());
+                        busy.insert(bus.id.clone());
                     }
                     Ok(Pull::Failed(why)) => {
-                        tracing::warn!(image = %image.reference, worker = %worker.hostname, error = %why, "could not pull an approved image ahead; the first job there will pull it");
+                        tracing::warn!(image = %image.reference, bus = %bus.hostname, error = %why, "could not pull an approved image ahead; the first passenger there will pull it");
                         lock(&self.pulls).insert(key, true);
-                        busy.remove(&worker.id);
+                        busy.remove(&bus.id);
                     }
                     Err(e)
                         if self.news(
-                            &format!("pull {} {}", image.reference, worker.id),
+                            &format!("pull {} {}", image.reference, bus.id),
                             &e.message,
                         ) =>
                     {
-                        tracing::warn!(image = %image.reference, worker = %worker.hostname, error = %e, "could not pull an approved image ahead");
+                        tracing::warn!(image = %image.reference, bus = %bus.hostname, error = %e, "could not pull an approved image ahead");
                     }
                     Err(_) => {}
                 }
@@ -2640,14 +2640,14 @@ impl Coordinator {
         }
     }
 
-    fn queue_expired(&self, job: &JobStatus) -> bool {
-        let limit = job
+    fn queue_expired(&self, passenger: &PassengerStatus) -> bool {
+        let limit = passenger
             .request
             .queue_timeout_seconds
             .unwrap_or(self.config().limits.queue_timeout_seconds);
         self.clock
             .now_ms()
-            .saturating_sub(job.attempt.created_at_ms)
+            .saturating_sub(passenger.trip.created_at_ms)
             >= limit.saturating_mul(1000)
     }
 
@@ -2655,8 +2655,8 @@ impl Coordinator {
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
         let _held = TouchHold::hold(self);
-        for Record { job, .. } in store::in_states(&tx, &[JobState::Queued])? {
-            if self.queue_expired(&job) {
+        for Record { passenger, .. } in store::in_states(&tx, &[PassengerState::Queued])? {
+            if self.queue_expired(&passenger) {
                 let message = "waited longer than its queue timeout";
                 let outcome = ended(
                     OutcomeKind::TimedOut,
@@ -2668,7 +2668,7 @@ impl Coordinator {
                     outcome: Some(outcome),
                     ..Change::default()
                 };
-                self.advance(&tx, job.attempt.id, JobState::TimedOut, change)?;
+                self.advance(&tx, passenger.trip.id, PassengerState::TimedOut, change)?;
             }
         }
         let committing = std::time::Instant::now();
@@ -2677,11 +2677,11 @@ impl Coordinator {
         Ok(())
     }
 
-    fn confirm(&self, attempt: AttemptId) -> Result<(), DepotError> {
+    fn confirm(&self, trip: TripId) -> Result<(), DepotError> {
         lock(&self.db)
             .execute(
-                "UPDATE attempts SET confirmed = 1 WHERE id = ?1",
-                [attempt.to_string()],
+                "UPDATE trips SET confirmed = 1 WHERE id = ?1",
+                [trip.to_string()],
             )
             .map_err(internal)?;
         Ok(())
@@ -2689,35 +2689,35 @@ impl Coordinator {
 
     fn finish(
         &self,
-        attempt: AttemptId,
-        state: JobState,
+        trip: TripId,
+        state: PassengerState,
         reason: &str,
-        outcome: JobOutcome,
+        outcome: PassengerOutcome,
     ) -> Result<(), DepotError> {
         let change = Change {
             reason: Some(reason),
             outcome: Some(outcome),
             ..Change::default()
         };
-        self.advance(&lock(&self.db), attempt, state, change)
+        self.advance(&lock(&self.db), trip, state, change)
             .map(drop)
     }
 
     async fn stop(
         &self,
         name: &str,
-        attempt: AttemptId,
-        state: JobState,
+        trip: TripId,
+        state: PassengerState,
         reason: &str,
-        outcome: JobOutcome,
+        outcome: PassengerOutcome,
     ) -> Result<(), DepotError> {
-        let id = attempt.to_string();
+        let id = trip.to_string();
         store::keep_intent(&lock(&self.db), &id, &format!("stop:{}", state.as_str()))?;
-        if let Err(e) = self.keep_output(attempt, name).await {
+        if let Err(e) = self.keep_output(trip, name).await {
             tracing::warn!(service = %name, error = %e, "stopping without its output");
         }
-        match self.removed(name, attempt, outcome).await {
-            Ok(outcome) => self.finish(attempt, state, reason, outcome),
+        match self.removed(name, trip, outcome).await {
+            Ok(outcome) => self.finish(trip, state, reason, outcome),
             Err((e, doubtful)) => {
                 if !doubtful.is_empty() {
                     store::note_doubtful(&lock(&self.db), &id, &doubtful)?;
@@ -2730,29 +2730,29 @@ impl Coordinator {
     async fn removed(
         &self,
         name: &str,
-        attempt: AttemptId,
-        mut outcome: JobOutcome,
-    ) -> Result<JobOutcome, (DepotError, Vec<String>)> {
-        let worker = self.worker_of(attempt);
+        trip: TripId,
+        mut outcome: PassengerOutcome,
+    ) -> Result<PassengerOutcome, (DepotError, Vec<String>)> {
+        let bus = self.bus_of(trip);
         if let Err(e) = self.remove(name).await {
             let doubtful = match e.kind {
                 BackendErrorKind::Ambiguous => {
-                    let nodes = self.backend.doubtful(name);
-                    if nodes.is_empty() {
-                        worker.into_iter().collect()
+                    let buses = self.backend.doubtful(name);
+                    if buses.is_empty() {
+                        bus.into_iter().collect()
                     } else {
-                        nodes
+                        buses
                     }
                 }
                 _ => Vec::new(),
             };
             return Err((backend_error(e), doubtful));
         }
-        self.clean_after(name, attempt, worker.as_deref()).await;
+        self.clean_after(name, trip, bus.as_deref()).await;
         let report = self
             .readers
             .get()
-            .and_then(|db| store::report(&db, &attempt.to_string()))
+            .and_then(|db| store::report(&db, &trip.to_string()))
             .map_err(|e| (e, Vec::new()))?;
         if let Some(report) = report {
             outcome.command_exit_code = report.command_exit_code;
@@ -2769,7 +2769,7 @@ impl Coordinator {
         }
         let mut outputs = Vec::with_capacity(stops.len());
         for stop in &stops {
-            outputs.push(match self.fetch_output(stop.job.attempt.id, &stop.name).await {
+            outputs.push(match self.fetch_output(stop.passenger.trip.id, &stop.name).await {
                 Ok(kept) => kept,
                 Err(e) => {
                     tracing::warn!(service = %stop.name, error = %e, "stopping without its output");
@@ -2781,10 +2781,10 @@ impl Coordinator {
             let mut db = lock(&self.db);
             let mut tx = db.transaction().map_err(internal)?;
             for (stop, kept) in stops.iter().zip(&outputs) {
-                let id = stop.job.attempt.id.to_string();
+                let id = stop.passenger.trip.id.to_string();
                 store::keep_intent(&tx, &id, &stop.intent)?;
-                if let Some((worker, until)) = &stop.cool {
-                    store::set_cooling(&tx, worker, *until)?;
+                if let Some((bus, until)) = &stop.cool {
+                    store::set_cooling(&tx, bus, *until)?;
                 }
                 if let Some(kept) = kept {
                     let output = tx.savepoint().map_err(internal)?;
@@ -2800,13 +2800,13 @@ impl Coordinator {
             tx.commit().map_err(internal)?;
             self.note_write(committing, true);
         }
-        for (worker, until) in stops.iter().filter_map(|s| s.cool.as_ref()) {
-            lock(&self.cooling).insert(worker.clone(), *until);
+        for (bus, until) in stops.iter().filter_map(|s| s.cool.as_ref()) {
+            lock(&self.cooling).insert(bus.clone(), *until);
         }
         for stop in stops {
-            let key = stop.job.id.to_string();
-            let attempt = stop.job.attempt.id;
-            let e = match self.removed(&stop.name, attempt, stop.outcome.clone()).await {
+            let key = stop.passenger.id.to_string();
+            let trip = stop.passenger.trip.id;
+            let e = match self.removed(&stop.name, trip, stop.outcome.clone()).await {
                 Ok(outcome) => {
                     lock(&self.observed).stopped.push((stop, outcome));
                     self.settled(&key);
@@ -2814,34 +2814,34 @@ impl Coordinator {
                 }
                 Err((e, doubtful)) => {
                     if !doubtful.is_empty() {
-                        lock(&self.observed).doubtful.push((attempt, doubtful));
+                        lock(&self.observed).doubtful.push((trip, doubtful));
                     }
                     e
                 }
             };
-            if stop.state == JobState::Cancelled {
+            if stop.state == PassengerState::Cancelled {
                 let asked = store::entered_ms(
                     &*self.readers.get()?,
-                    &attempt.to_string(),
-                    JobState::CancelRequested,
+                    &trip.to_string(),
+                    PassengerState::CancelRequested,
                 )?;
                 let limit = self.config().limits.cancel_confirm_seconds.saturating_mul(1000);
                 if asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
-                    tracing::warn!(job = %stop.job.id, error = %e, "settling a cancel whose stop never confirmed");
-                    lock(&self.observed).unconfirmed.push((stop.job, stop.name));
+                    tracing::warn!(passenger = %stop.passenger.id, error = %e, "settling a cancel whose stop never confirmed");
+                    lock(&self.observed).unconfirmed.push((stop.passenger, stop.name));
                     self.settled(&key);
                     continue;
                 }
                 if e.message.contains("not confirmed") {
-                    lock(&self.observed).reasons.push((attempt, e.message.clone()));
+                    lock(&self.observed).reasons.push((trip, e.message.clone()));
                 }
             }
             let pending = self.removal_pending(&stop.name);
             if self.news(&key, &format!("{pending} {}", e.message)) {
                 if pending {
-                    tracing::debug!(job = %stop.job.id, error = %e, "the job's service is still being removed");
+                    tracing::debug!(passenger = %stop.passenger.id, error = %e, "the passenger's service is still being removed");
                 } else {
-                    tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+                    tracing::warn!(passenger = %stop.passenger.id, error = %e, "could not follow the passenger");
                 }
             }
         }
@@ -2851,9 +2851,9 @@ impl Coordinator {
     async fn signed_report(
         &self,
         name: &str,
-        attempt: AttemptId,
+        trip: TripId,
     ) -> Result<Option<FinalReport>, BackendError> {
-        let token = self.job_token(attempt);
+        let token = self.passenger_token(trip);
         let stdout: String = self
             .backend
             .last_lines(name, 64)
@@ -2868,18 +2868,18 @@ impl Coordinator {
             .find_map(|line| verify_report_line(&token, line)))
     }
 
-    async fn keep_output(&self, attempt: AttemptId, name: &str) -> Result<(), DepotError> {
-        let Some(kept) = self.fetch_output(attempt, name).await? else {
+    async fn keep_output(&self, trip: TripId, name: &str) -> Result<(), DepotError> {
+        let Some(kept) = self.fetch_output(trip, name).await? else {
             return Ok(());
         };
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
-        self.store_output(&tx, &attempt.to_string(), &kept)?;
+        self.store_output(&tx, &trip.to_string(), &kept)?;
         tx.commit().map_err(internal)
     }
 
-    async fn fetch_output(&self, attempt: AttemptId, name: &str) -> Result<Option<KeptOutput>, DepotError> {
-        let id = attempt.to_string();
+    async fn fetch_output(&self, trip: TripId, name: &str) -> Result<Option<KeptOutput>, DepotError> {
+        let id = trip.to_string();
         let (last, wanted) = {
             let db = self.readers.get()?;
             (
@@ -2919,7 +2919,7 @@ impl Coordinator {
     fn store_output(&self, tx: &Connection, id: &str, kept: &KeptOutput) -> Result<(), DepotError> {
         let KeptOutput { chunks, truncated, engine, seen_last, stored } = kept;
         let (truncated, seen_last) = (*truncated, *seen_last);
-        let limit = parse_bytes(&self.config().limits.max_log_per_job).unwrap_or(0);
+        let limit = parse_bytes(&self.config().limits.max_log_per_passenger).unwrap_or(0);
         let last = store::last_log(tx, id)?;
         if last == 0 {
             for chunk in chunks {
@@ -2929,7 +2929,7 @@ impl Coordinator {
                 report.logs_truncated || truncated || (report.last_log_seq > 0 && chunks.is_empty())
             });
             tx.execute(
-                "UPDATE attempts SET logs_truncated = CASE WHEN ?3 THEN ?2 ELSE logs_truncated OR ?2 END WHERE id = ?1",
+                "UPDATE trips SET logs_truncated = CASE WHEN ?3 THEN ?2 ELSE logs_truncated OR ?2 END WHERE id = ?1",
                 params![id, settled.unwrap_or(truncated), settled.is_some()],
             )
             .map_err(internal)?;
@@ -2956,7 +2956,7 @@ impl Coordinator {
                 }
                 let reported_cut = store::report(tx, id)?.is_some_and(|r| r.logs_truncated);
                 tx.execute(
-                    "UPDATE attempts SET log_bytes = ?2, logs_truncated = ?3 WHERE id = ?1",
+                    "UPDATE trips SET log_bytes = ?2, logs_truncated = ?3 WHERE id = ?1",
                     params![id, int(used), reported_cut || cut || truncated],
                 )
                 .map_err(internal)?;
@@ -3021,18 +3021,18 @@ impl Coordinator {
 
     fn stamp_leftover(
         &self,
-        job: JobId,
-        attempt: &str,
+        passenger: TicketId,
+        trip: &str,
         name: &str,
-        worker: &str,
+        bus: &str,
     ) -> Result<(), DepotError> {
-        let worker = lock(&self.seen_workers)
+        let bus = lock(&self.seen_buses)
             .iter()
-            .find(|w| w.id == worker)
-            .map_or_else(|| worker.to_string(), |w| w.hostname.clone());
-        let reason = format!("{} {worker} for a leftover container of {name}", removal::STAMP);
-        if store::note_leftover(&lock(&self.db), attempt, &reason)? {
-            self.touch(job);
+            .find(|w| w.id == bus)
+            .map_or_else(|| bus.to_string(), |w| w.hostname.clone());
+        let reason = format!("{} {bus} for a leftover container of {name}", removal::STAMP);
+        if store::note_leftover(&lock(&self.db), trip, &reason)? {
+            self.touch(passenger);
         }
         Ok(())
     }
@@ -3040,21 +3040,21 @@ impl Coordinator {
     fn settle_cancel(
         &self,
         db: &Connection,
-        job: &JobStatus,
+        passenger: &PassengerStatus,
         name: &str,
     ) -> Result<(), DepotError> {
-        let attempt = job.attempt.id;
-        let ran = job.attempt.started_at_ms.is_some();
-        let check = job
-            .attempt
-            .worker_id
+        let trip = passenger.trip.id;
+        let ran = passenger.trip.started_at_ms.is_some();
+        let check = passenger
+            .trip
+            .bus_id
             .as_deref()
-            .map(|worker| format!("; check worker {worker} for a leftover container of {name}"))
+            .map(|bus| format!("; check bus {bus} for a leftover container of {name}"))
             .unwrap_or_default();
         let (state, outcome, reason) = if ran {
             let message = format!("the stop was not confirmed and the command had started{check}");
             (
-                JobState::OutcomeUnknown,
+                PassengerState::OutcomeUnknown,
                 ended(OutcomeKind::Unknown, Some(ErrorCode::OutcomeUnknown), &message),
                 message,
             )
@@ -3062,7 +3062,7 @@ impl Coordinator {
             let message =
                 format!("cancelled; the stop was not confirmed and the command never started{check}");
             (
-                JobState::Cancelled,
+                PassengerState::Cancelled,
                 ended(OutcomeKind::Cancelled, None, &message),
                 message,
             )
@@ -3072,10 +3072,10 @@ impl Coordinator {
             outcome: Some(outcome),
             ..Change::default()
         };
-        self.advance(db, attempt, state, change)?;
+        self.advance(db, trip, state, change)?;
         db.execute(
-            "UPDATE attempts SET gone = 1 WHERE id = ?1",
-            [attempt.to_string()],
+            "UPDATE trips SET gone = 1 WHERE id = ?1",
+            [trip.to_string()],
         )
         .map_err(internal)?;
         Ok(())
@@ -3084,22 +3084,22 @@ impl Coordinator {
     async fn follow(
         &self,
         record: &Record,
-        workers: &[WorkerInfo],
+        buses: &[BusInfo],
         seen: Option<ServiceObservation>,
         stops: &mut Vec<Stop>,
     ) -> Result<(), DepotError> {
-        let job = &record.job;
-        let attempt = job.attempt.id;
-        let name = service_name(&self.config().pool.name, job.id, job.attempt.number);
-        let stop = |intent: &str, state: JobState, reason: &str, code: Option<ErrorCode>| {
+        let passenger = &record.passenger;
+        let trip = passenger.trip.id;
+        let name = service_name(&self.config().fleet.name, passenger.id, passenger.trip.number);
+        let stop = |intent: &str, state: PassengerState, reason: &str, code: Option<ErrorCode>| {
             let kind = match state {
-                JobState::Cancelled => OutcomeKind::Cancelled,
-                JobState::TimedOut => OutcomeKind::TimedOut,
-                JobState::Unschedulable => OutcomeKind::Unschedulable,
+                PassengerState::Cancelled => OutcomeKind::Cancelled,
+                PassengerState::TimedOut => OutcomeKind::TimedOut,
+                PassengerState::Unschedulable => OutcomeKind::Unschedulable,
                 _ => OutcomeKind::InfrastructureFailed,
             };
             Stop {
-                job: job.clone(),
+                passenger: passenger.clone(),
                 name: name.clone(),
                 intent: intent.to_string(),
                 state,
@@ -3109,15 +3109,15 @@ impl Coordinator {
             }
         };
         let requeue = |cooling: bool| {
-            let worker = job.attempt.worker_id.clone().filter(|_| cooling);
+            let bus = passenger.trip.bus_id.clone().filter(|_| cooling);
             let until = self.clock.now_ms().saturating_add(
                 self.config().limits.start_timeout_seconds.saturating_mul(1000),
             );
             Stop {
-                cool: worker.map(|w| (w, until)),
+                cool: bus.map(|w| (w, until)),
                 ..stop(
                     "requeue",
-                    JobState::TimedOut,
+                    PassengerState::TimedOut,
                     "did not start within its start timeout",
                     Some(ErrorCode::QueueTimeout),
                 )
@@ -3126,7 +3126,7 @@ impl Coordinator {
         let expire = || {
             stop(
                 "expire",
-                JobState::TimedOut,
+                PassengerState::TimedOut,
                 "did not start within its queue timeout",
                 Some(ErrorCode::QueueTimeout),
             )
@@ -3134,38 +3134,38 @@ impl Coordinator {
         let deadline = || {
             stop(
                 "stop:timed_out",
-                JobState::TimedOut,
+                PassengerState::TimedOut,
                 "ran longer than its execution timeout",
                 Some(ErrorCode::ExecutionTimeout),
             )
         };
         let unschedulable = |message: &str| {
-            stop("stop:unschedulable", JobState::Unschedulable, message, Some(ErrorCode::Unschedulable))
+            stop("stop:unschedulable", PassengerState::Unschedulable, message, Some(ErrorCode::Unschedulable))
         };
         let refused = |message: &str| {
             stop(
                 "stop:infrastructure_failed",
-                JobState::InfrastructureFailed,
+                PassengerState::InfrastructureFailed,
                 message,
                 Some(ErrorCode::BackendError),
             )
         };
         if let Some(seen) = &seen {
-            if seen.labels.get(LABEL_ATTEMPT) != Some(&attempt.to_string()) {
-                let message = format!("service {name} is not this attempt's; it was left alone");
+            if seen.labels.get(LABEL_TRIP) != Some(&trip.to_string()) {
+                let message = format!("service {name} is not this trip's; it was left alone");
                 let outcome = ended(
                     OutcomeKind::InfrastructureFailed,
                     Some(ErrorCode::BackendError),
                     &message,
                 );
-                return self.finish(attempt, JobState::InfrastructureFailed, &message, outcome);
+                return self.finish(trip, PassengerState::InfrastructureFailed, &message, outcome);
             }
             if !record.confirmed {
-                lock(&self.observed).confirmed.push(attempt);
+                lock(&self.observed).confirmed.push(trip);
             }
         }
-        let state = store::job(&*self.readers.get()?, job.id)?.map_or(job.state, |r| r.job.state);
-        let report = store::report(&*self.readers.get()?, &attempt.to_string())?;
+        let state = store::passenger(&*self.readers.get()?, passenger.id)?.map_or(passenger.state, |r| r.passenger.state);
+        let report = store::report(&*self.readers.get()?, &trip.to_string())?;
         let finished = seen
             .as_ref()
             .is_some_and(|s| matches!(s.task, TaskState::Complete | TaskState::Failed));
@@ -3178,25 +3178,25 @@ impl Coordinator {
                 TaskState::Shutdown | TaskState::Orphaned | TaskState::Unknown
             )
         });
-        if lost && report.is_some() && state != JobState::Queued {
-            return self.collect(job, &name, None).await;
+        if lost && report.is_some() && state != PassengerState::Queued {
+            return self.collect(passenger, &name, None).await;
         }
 
-        if state == JobState::CancelRequested && !finished && !command_ended {
-            stops.push(stop("stop:cancelled", JobState::Cancelled, "cancelled on request", None));
+        if state == PassengerState::CancelRequested && !finished && !command_ended {
+            stops.push(stop("stop:cancelled", PassengerState::Cancelled, "cancelled on request", None));
             return Ok(());
         }
 
-        let intent = store::intent(&*self.readers.get()?, &attempt.to_string())?;
+        let intent = store::intent(&*self.readers.get()?, &trip.to_string())?;
         let (intent, doubtful) = match intent.as_deref().map(|i| i.split_once('|')) {
-            Some(Some((base, nodes))) => (Some(base), nodes.strip_prefix("doubtful:")),
+            Some(Some((base, buses))) => (Some(base), buses.strip_prefix("doubtful:")),
             Some(None) => (intent.as_deref(), None),
             None => (None, None),
         };
-        let unanswered = doubtful.into_iter().flat_map(|nodes| nodes.split(',')).any(|node| {
-            workers
+        let unanswered = doubtful.into_iter().flat_map(|buses| buses.split(',')).any(|bus| {
+            buses
                 .iter()
-                .find(|w| w.id == node)
+                .find(|w| w.id == bus)
                 .is_none_or(|w| matches!(w.availability, Availability::Down | Availability::Unknown))
         });
         if !finished && unanswered {
@@ -3206,16 +3206,16 @@ impl Coordinator {
             let resumed = match intent {
                 Some("requeue") => Some(requeue(false)),
                 Some("expire") => Some(expire()),
-                Some("stop:timed_out") if state != JobState::CancelRequested => Some(deadline()),
+                Some("stop:timed_out") if state != PassengerState::CancelRequested => Some(deadline()),
                 Some("stop:unschedulable") => Some(unschedulable(
-                    &never_fits(workers, &self.expected(), &job.request)
-                        .unwrap_or_else(|| "no node can ever fit this job".to_string()),
+                    &never_fits(buses, &self.expected(), &passenger.request)
+                        .unwrap_or_else(|| "no bus can ever fit this passenger".to_string()),
                 )),
                 Some("stop:infrastructure_failed") => Some(refused(
                     &seen
                         .as_ref()
                         .and_then(|s| s.message.clone())
-                        .unwrap_or_else(|| "the node refused the task".to_string()),
+                        .unwrap_or_else(|| "the bus refused the task".to_string()),
                 )),
                 _ => None,
             };
@@ -3227,104 +3227,104 @@ impl Coordinator {
 
         let Some(seen) = seen else {
             return match state {
-                JobState::Submitted if !record.confirmed && self.queue_expired(job) => {
+                PassengerState::Submitted if !record.confirmed && self.queue_expired(passenger) => {
                     let message = "could not be submitted within its queue timeout";
                     let outcome = ended(
                         OutcomeKind::TimedOut,
                         Some(ErrorCode::QueueTimeout),
                         message,
                     );
-                    self.finish(attempt, JobState::TimedOut, message, outcome)
+                    self.finish(trip, PassengerState::TimedOut, message, outcome)
                 }
-                JobState::Submitted if !record.confirmed => {
-                    self.create(job, job.attempt.worker_id.as_deref()).await
+                PassengerState::Submitted if !record.confirmed => {
+                    self.create(passenger, passenger.trip.bus_id.as_deref()).await
                 }
-                JobState::OutcomeUnknown => {
-                    lock(&self.observed).gone.push(attempt);
+                PassengerState::OutcomeUnknown => {
+                    lock(&self.observed).gone.push(trip);
                     Ok(())
                 }
                 _ => {
                     lock(&self.observed).moves.push(Move {
-                        attempt,
-                        next: JobState::OutcomeUnknown,
+                        trip,
+                        next: PassengerState::OutcomeUnknown,
                         reason: Some("the service disappeared".to_string()),
-                        worker: None,
+                        bus: None,
                     });
                     Ok(())
                 }
             };
         };
 
-        if state == JobState::CancelRequested && command_ended {
-            return self.collect(job, &name, Some(&seen)).await;
+        if state == PassengerState::CancelRequested && command_ended {
+            return self.collect(passenger, &name, Some(&seen)).await;
         }
 
         if command_ended
             && !finished
-            && matches!(state, JobState::Starting | JobState::Running | JobState::Collecting)
+            && matches!(state, PassengerState::Starting | PassengerState::Running | PassengerState::Collecting)
         {
-            if state != JobState::Collecting {
+            if state != PassengerState::Collecting {
                 let change = Change {
                     reason: Some("the command ended; waiting for its container to stop"),
                     ..Change::default()
                 };
-                if self.advance(&lock(&self.db), attempt, JobState::Collecting, change)? {
-                    self.touch(job.id);
+                if self.advance(&lock(&self.db), trip, PassengerState::Collecting, change)? {
+                    self.touch(passenger.id);
                     return Ok(());
                 }
             } else {
                 let noticed = store::entered_ms(
                     &*self.readers.get()?,
-                    &attempt.to_string(),
-                    JobState::Collecting,
+                    &trip.to_string(),
+                    PassengerState::Collecting,
                 )?;
                 let settle = self.config().limits.report_settle_seconds.saturating_mul(1000);
                 if noticed.is_some_and(|at| self.clock.now_ms().saturating_sub(at) < settle) {
                     return Ok(());
                 }
-                return self.collect(job, &name, Some(&seen)).await;
+                return self.collect(passenger, &name, Some(&seen)).await;
             }
         }
 
         if !finished {
-            let started = job.attempt.started_at_ms;
+            let started = passenger.trip.started_at_ms;
             let grace = self.runner_grace_seconds();
             let ran_out = started.is_some_and(|at| {
                 self.clock.now_ms().saturating_sub(at)
-                    >= job
+                    >= passenger
                         .request
                         .execution_timeout_seconds
                         .saturating_add(grace)
                         .saturating_mul(1000)
             });
             if ran_out {
-                let reported = store::report(&*self.readers.get()?, &attempt.to_string())?.is_some();
-                let line = if reported || self.config().server.worker_url.is_none() {
+                let reported = store::report(&*self.readers.get()?, &trip.to_string())?.is_some();
+                let line = if reported || self.config().server.bus_url.is_none() {
                     None
                 } else {
-                    self.signed_report(&name, attempt).await.ok().flatten()
+                    self.signed_report(&name, trip).await.ok().flatten()
                 };
-                if reported || line.is_some_and(|r| self.runner_report(job, &r).is_ok()) {
-                    return self.collect(job, &name, Some(&seen)).await;
+                if reported || line.is_some_and(|r| self.runner_report(passenger, &r).is_ok()) {
+                    return self.collect(passenger, &name, Some(&seen)).await;
                 }
                 stops.push(deadline());
                 return Ok(());
             }
             if started.is_none()
                 && !matches!(seen.task, TaskState::Running)
-                && self.queue_expired(job)
+                && self.queue_expired(passenger)
             {
                 stops.push(expire());
                 return Ok(());
             }
-            if state == JobState::Starting
+            if state == PassengerState::Starting
                 && report.is_none()
-                && seen.task.job_state() == JobState::Starting
+                && seen.task.passenger_state() == PassengerState::Starting
             {
                 let since = store::entered_ms(
                     &*self.readers.get()?,
-                    &attempt.to_string(),
-                    JobState::Starting,
+                    &trip.to_string(),
+                    PassengerState::Starting,
                 )?;
                 let limit = self.config().limits.start_timeout_seconds.saturating_mul(1000);
                 if since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
@@ -3333,7 +3333,7 @@ impl Coordinator {
                 }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
+                if let Some(message) = never_fits(buses, &self.expected(), &passenger.request) {
                     stops.push(unschedulable(&message));
                     return Ok(());
                 }
@@ -3344,19 +3344,19 @@ impl Coordinator {
             seen.message.clone().or_else(|| {
                 let words = match seen.task {
                     TaskState::Pending(PendingReason::InsufficientResources) => {
-                        "waiting for another job to free capacity"
+                        "waiting for another passenger to free capacity"
                     }
-                    TaskState::Pending(PendingReason::NoSuitableNode) => {
-                        "no eligible node right now"
+                    TaskState::Pending(PendingReason::NoSuitableBus) => {
+                        "no eligible bus right now"
                     }
                     TaskState::Pending(PendingReason::ImagePull) => "preparing: pulling the image",
                     TaskState::Pending(PendingReason::Other) => {
-                        "starting: waiting for the node to accept the task"
+                        "starting: waiting for the bus to accept the task"
                     }
-                    TaskState::Starting => "starting: the node is preparing the container",
-                    TaskState::Rejected => "the node refused the task",
+                    TaskState::Starting => "starting: the bus is preparing the container",
+                    TaskState::Rejected => "the bus refused the task",
                     TaskState::Shutdown => "the task was shut down from outside depot",
-                    TaskState::Orphaned => "the worker holding the task stopped answering",
+                    TaskState::Orphaned => "the bus holding the task stopped answering",
                     TaskState::Unknown => "the service has no visible task",
                     _ => return None,
                 };
@@ -3368,21 +3368,21 @@ impl Coordinator {
         });
         let change = Change {
             reason: reason.as_deref(),
-            worker: seen.worker_id.as_deref(),
+            bus: seen.bus_id.as_deref(),
             outcome: None,
         };
-        match seen.task.job_state() {
-            JobState::Collecting => self.collect(job, &name, Some(&seen)).await,
-            JobState::InfrastructureFailed => {
+        match seen.task.passenger_state() {
+            PassengerState::Collecting => self.collect(passenger, &name, Some(&seen)).await,
+            PassengerState::InfrastructureFailed => {
                 stops.push(refused(reason.as_deref().unwrap_or_default()));
                 Ok(())
             }
             next => {
                 lock(&self.observed).moves.push(Move {
-                    attempt,
+                    trip,
                     next,
                     reason: change.reason.map(str::to_string),
-                    worker: change.worker.map(str::to_string),
+                    bus: change.bus.map(str::to_string),
                 });
                 Ok(())
             }
@@ -3393,28 +3393,28 @@ impl Coordinator {
     /// when the engine can no longer say how the task ended and only the runner's report can.
     async fn collect(
         &self,
-        job: &JobStatus,
+        passenger: &PassengerStatus,
         name: &str,
         seen: Option<&ServiceObservation>,
     ) -> Result<(), DepotError> {
-        let attempt = job.attempt.id;
-        let id = attempt.to_string();
+        let trip = passenger.trip.id;
+        let id = trip.to_string();
         let cancel_asked = {
             let db = lock(&self.db);
             let asked =
-                store::job(&db, job.id)?.is_some_and(|r| r.job.state == JobState::CancelRequested);
+                store::passenger(&db, passenger.id)?.is_some_and(|r| r.passenger.state == PassengerState::CancelRequested);
             let change = Change {
-                worker: seen.and_then(|s| s.worker_id.as_deref()),
+                bus: seen.and_then(|s| s.bus_id.as_deref()),
                 ..Change::default()
             };
-            self.advance(&db, attempt, JobState::Collecting, change)?;
+            self.advance(&db, trip, PassengerState::Collecting, change)?;
             asked
         };
-        if self.config().server.worker_url.is_some() && store::report(&*self.readers.get()?, &id)?.is_none()
+        if self.config().server.bus_url.is_some() && store::report(&*self.readers.get()?, &id)?.is_none()
         {
-            match self.signed_report(name, attempt).await {
+            match self.signed_report(name, trip).await {
                 Ok(Some(report)) => {
-                    if let Err(e) = self.runner_report(job, &report) {
+                    if let Err(e) = self.runner_report(passenger, &report) {
                         tracing::warn!(service = %name, error = %e, "ignoring a report line the journal refused");
                     }
                 }
@@ -3423,7 +3423,7 @@ impl Coordinator {
                 Err(_) => {}
             }
         }
-        let kept = self.keep_output(attempt, name).await;
+        let kept = self.keep_output(trip, name).await;
         if seen.is_some() {
             kept?;
         }
@@ -3431,54 +3431,54 @@ impl Coordinator {
         {
             let mut db = lock(&self.db);
             let tx = db.transaction().map_err(internal)?;
-            let (mut state, outcome) = match &self.config().server.worker_url {
-                Some(_) => self.reported(&tx, job, seen)?,
-                None => engine_result(job, seen),
+            let (mut state, outcome) = match &self.config().server.bus_url {
+                Some(_) => self.reported(&tx, passenger, seen)?,
+                None => engine_result(passenger, seen),
             };
             // Only somebody who asked for a stop gets `cancelled`.
-            if state == JobState::Cancelled {
+            if state == PassengerState::Cancelled {
                 if cancel_asked {
-                    self.advance(&tx, attempt, JobState::CancelRequested, Change::default())?;
+                    self.advance(&tx, trip, PassengerState::CancelRequested, Change::default())?;
                 } else {
-                    state = JobState::InfrastructureFailed;
+                    state = PassengerState::InfrastructureFailed;
                 }
             }
             let change = Change {
                 outcome: Some(outcome),
                 ..Change::default()
             };
-            unknown = state == JobState::OutcomeUnknown;
-            self.advance(&tx, attempt, state, change)?;
+            unknown = state == PassengerState::OutcomeUnknown;
+            self.advance(&tx, trip, state, change)?;
             tx.commit().map_err(internal)?;
         }
         if !unknown {
             self.drop_unlisted_blobs(&id)?;
         }
-        self.touch(job.id);
-        let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
+        self.touch(passenger.id);
+        let bus = seen.and_then(|s| s.bus_id.clone()).or_else(|| passenger.trip.bus_id.clone());
         if let Err(e) = self.remove(name).await {
-            if let Some(worker) = &worker {
+            if let Some(bus) = &bus {
                 if self.removal_stuck(name) {
-                    self.stamp_leftover(job.id, &id, name, worker)?;
+                    self.stamp_leftover(passenger.id, &id, name, bus)?;
                 }
             }
             return Err(backend_error(e));
         }
-        self.clean_after(name, attempt, worker.as_deref()).await;
+        self.clean_after(name, trip, bus.as_deref()).await;
         Ok(())
     }
 
     fn journalled(&self, seen: &ServiceObservation) -> Result<bool, DepotError> {
         self.readers.get()?
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM attempts WHERE id = ?1 AND job_id = ?2)",
-                params![seen.labels.get(LABEL_ATTEMPT), seen.labels.get(LABEL_JOB)],
+                "SELECT EXISTS (SELECT 1 FROM trips WHERE id = ?1 AND ticket_id = ?2)",
+                params![seen.labels.get(LABEL_TRIP), seen.labels.get(LABEL_PASSENGER)],
                 |r| r.get(0),
             )
             .map_err(internal)
     }
 
-    /// Removes this pool's services that nothing waits for any more: their attempt ended, or was
+    /// Removes this fleet's services that nothing waits for any more: their trip ended, or was
     /// replaced by a retry somebody asked for. Services the journal does not know are left alone.
     async fn sweep(&self, owned: Vec<ServiceObservation>) -> Result<(), DepotError> {
         let unlisted: Vec<String> = lock(&self.unremoved)
@@ -3487,41 +3487,41 @@ impl Coordinator {
             .cloned()
             .collect();
         for name in unlisted {
-            let behind = self.attempt_behind(&name)?;
+            let behind = self.trip_behind(&name)?;
             if behind.as_ref().is_none_or(|(_, state, _)| state.is_terminal()) {
-                self.tidy(&name, behind.map(|(job, _, attempt)| (job, attempt)))
+                self.tidy(&name, behind.map(|(passenger, _, trip)| (passenger, trip)))
                     .await?;
             }
         }
         for seen in owned {
-            let (Some(job), Some(attempt)) =
-                (seen.labels.get(LABEL_JOB), seen.labels.get(LABEL_ATTEMPT))
+            let (Some(passenger), Some(trip)) =
+                (seen.labels.get(LABEL_PASSENGER), seen.labels.get(LABEL_TRIP))
             else {
                 continue;
             };
-            let Ok(job) = job.parse::<JobId>() else {
+            let Ok(passenger) = passenger.parse::<TicketId>() else {
                 continue;
             };
-            let record = store::job(&*self.readers.get()?, job)?;
+            let record = store::passenger(&*self.readers.get()?, passenger)?;
             let Some(record) = record.filter(|_| self.journalled(&seen).unwrap_or(false)) else {
                 tracing::warn!(service = %seen.name, "a service this journal does not know; left alone");
                 continue;
             };
-            let current = record.job.attempt.id.to_string() == *attempt;
-            if !current || record.job.state.is_terminal() {
+            let current = record.passenger.trip.id.to_string() == *trip;
+            if !current || record.passenger.state.is_terminal() {
                 // One that will not go is tried again next pass; it must not hold up the queue.
-                self.tidy(&seen.name, Some((job, attempt.clone()))).await?;
+                self.tidy(&seen.name, Some((passenger, trip.clone()))).await?;
             }
         }
         Ok(())
     }
 
-    fn attempt_behind(&self, service: &str) -> Result<Option<(JobId, JobState, String)>, DepotError> {
-        let prefix = format!("depot-{}-", self.config().pool.name);
-        let Some((job, number)) = service
+    fn trip_behind(&self, service: &str) -> Result<Option<(TicketId, PassengerState, String)>, DepotError> {
+        let prefix = format!("depot-{}-", self.config().fleet.name);
+        let Some((passenger, number)) = service
             .strip_prefix(&prefix)
             .and_then(|rest| rest.rsplit_once("-a"))
-            .and_then(|(job, number)| Some((job.parse::<JobId>().ok()?, number.parse::<u32>().ok()?)))
+            .and_then(|(passenger, number)| Some((passenger.parse::<TicketId>().ok()?, number.parse::<u32>().ok()?)))
         else {
             return Ok(None);
         };
@@ -3529,44 +3529,44 @@ impl Coordinator {
             .readers
             .get()?
             .query_row(
-                "SELECT state, id FROM attempts WHERE job_id = ?1 AND number = ?2",
-                params![job.to_string(), number],
+                "SELECT state, id FROM trips WHERE ticket_id = ?1 AND number = ?2",
+                params![passenger.to_string(), number],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        let Some((state, attempt)) = found else {
+        let Some((state, trip)) = found else {
             return Ok(None);
         };
-        Ok(Some((job, state.parse()?, attempt)))
+        Ok(Some((passenger, state.parse()?, trip)))
     }
 
-    async fn tidy(&self, name: &str, attempt: Option<(JobId, String)>) -> Result<(), DepotError> {
+    async fn tidy(&self, name: &str, trip: Option<(TicketId, String)>) -> Result<(), DepotError> {
         match self.remove(name).await {
             Ok(()) => {
                 self.settled(name);
-                if let Some((job, attempt)) = attempt {
+                if let Some((passenger, trip)) = trip {
                     let stamped: bool = self
                         .readers
                         .get()?
                         .query_row(
-                            "SELECT instr(COALESCE(reason, ''), ?2) > 0 FROM attempts WHERE id = ?1",
-                            params![attempt, removal::STAMP],
+                            "SELECT instr(COALESCE(reason, ''), ?2) > 0 FROM trips WHERE id = ?1",
+                            params![trip, removal::STAMP],
                             |r| r.get(0),
                         )
                         .optional()
                         .map_err(internal)?
                         .unwrap_or(false);
-                    if stamped && store::clear_leftover(&lock(&self.db), &attempt)? {
-                        self.touch(job);
+                    if stamped && store::clear_leftover(&lock(&self.db), &trip)? {
+                        self.touch(passenger);
                     }
                 }
             }
             Err(e) => {
                 let pending = self.removal_pending(name);
-                if let Some((job, attempt)) = attempt.filter(|_| self.removal_stuck(name)) {
-                    if let Some(worker) = attempt.parse().ok().and_then(|id| self.worker_of(id)) {
-                        self.stamp_leftover(job, &attempt, name, &worker)?;
+                if let Some((passenger, trip)) = trip.filter(|_| self.removal_stuck(name)) {
+                    if let Some(bus) = trip.parse().ok().and_then(|id| self.bus_of(id)) {
+                        self.stamp_leftover(passenger, &trip, name, &bus)?;
                     }
                 }
                 if self.news(name, &format!("{pending} {}", e.message)) {
@@ -3581,8 +3581,8 @@ impl Coordinator {
         Ok(())
     }
 
-    async fn dispatch(&self, workers: &[WorkerInfo]) -> Result<(), DepotError> {
-        struct Node {
+    async fn dispatch(&self, buses: &[BusInfo]) -> Result<(), DepotError> {
+        struct Bus {
             id: String,
             name: String,
             labels: Vec<String>,
@@ -3595,13 +3595,13 @@ impl Coordinator {
             free: ResourceRequest,
             held: Vec<(ResourceRequest, u64)>,
             disk_free: Option<u64>,
-            load: Option<NodeLoad>,
+            load: Option<BusLoad>,
             barrier: Option<(u64, ResourceRequest)>,
             disk_key: String,
             disk_slots: Option<u32>,
             disk_group: Option<String>,
             awaiting_reading: bool,
-            jobs: u32,
+            passengers: u32,
             mem_available: Option<u64>,
             gaps: u64,
         }
@@ -3617,12 +3617,12 @@ impl Coordinator {
         };
         let (mut queued, placed) = {
             let db = self.readers.get()?;
-            let outstanding: Vec<JobState> = JobState::ALL
+            let outstanding: Vec<PassengerState> = PassengerState::ALL
                 .into_iter()
                 .filter(|s| s.is_outstanding())
                 .collect();
             (
-                store::in_states(&db, &[JobState::Queued])?,
+                store::in_states(&db, &[PassengerState::Queued])?,
                 store::in_states(&db, &outstanding)?,
             )
         };
@@ -3633,13 +3633,13 @@ impl Coordinator {
             tracing::debug!("{why}");
             return Ok(());
         }
-        queued.retain(|r| !self.queue_expired(&r.job));
+        queued.retain(|r| !self.queue_expired(&r.passenger));
         let destroying = store::destroying_keys(&*self.readers.get()?)?;
         queued.retain(|r| {
-            r.job.request.cache_key.as_ref().is_none_or(|key| {
+            r.passenger.request.cache_key.as_ref().is_none_or(|key| {
                 !destroying.iter().any(|(principal, platform, k, _)| {
-                    *principal == r.job.principal
-                        && r.job.request.arches().iter().any(|a| platform == a.as_str())
+                    *principal == r.passenger.principal
+                        && r.passenger.request.arches().iter().any(|a| platform == a.as_str())
                         && k == key
                 })
             })
@@ -3648,17 +3648,17 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
-        queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
+        queued.sort_by_key(|r| std::cmp::Reverse(r.passenger.request.priority));
         let now = self.clock.now_ms();
         let grace = self.runner_grace_seconds();
-        let ends = |job: &JobStatus| {
-            let limit = job.request.execution_timeout_seconds.saturating_add(grace);
-            job.attempt
+        let ends = |passenger: &PassengerStatus| {
+            let limit = passenger.request.execution_timeout_seconds.saturating_add(grace);
+            passenger.trip
                 .started_at_ms
                 .unwrap_or(now)
                 .saturating_add(limit.saturating_mul(1000))
         };
-        let held_back: Vec<String> = workers
+        let held_back: Vec<String> = buses
             .iter()
             .filter(|w| w.eligible)
             .filter_map(|w| {
@@ -3668,8 +3668,8 @@ impl Coordinator {
                 })
             })
             .collect();
-        let mut heavy_used = self.heavy_in_use(&placed, workers);
-        let mut nodes: Vec<Node> = workers
+        let mut heavy_used = self.heavy_in_use(&placed, buses);
+        let mut buses: Vec<Bus> = buses
             .iter()
             .filter(|w| {
                 w.eligible
@@ -3684,23 +3684,23 @@ impl Coordinator {
                     .is_none_or(|until| *until <= now)
             })
             .map(|w| {
-                let here: Vec<&JobStatus> = placed
+                let here: Vec<&PassengerStatus> = placed
                     .iter()
-                    .map(|r| &r.job)
-                    .filter(|job| job.attempt.worker_id.as_deref() == Some(w.id.as_str()))
+                    .map(|r| &r.passenger)
+                    .filter(|passenger| passenger.trip.bus_id.as_deref() == Some(w.id.as_str()))
                     .collect();
                 let held: Vec<(ResourceRequest, u64)> = here
                     .iter()
-                    .map(|job| (job.request.reservation(), ends(job)))
+                    .map(|passenger| (passenger.request.seat_reservation(), ends(passenger)))
                     .collect();
                 let journalled = held
                     .iter()
                     .fold(ResourceRequest::default(), |sum, (r, _)| plus(sum, *r));
                 let seen_by_swarm = here
                     .iter()
-                    .filter(|job| matches!(job.state, JobState::Starting | JobState::Running))
-                    .fold(ResourceRequest::default(), |sum, job| {
-                        plus(sum, job.request.reservation())
+                    .filter(|passenger| matches!(passenger.state, PassengerState::Starting | PassengerState::Running))
+                    .fold(ResourceRequest::default(), |sum, passenger| {
+                        plus(sum, passenger.request.seat_reservation())
                     });
                 let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
                 let (disk_key, disk_slots, disk_group) = self.disk_seat(w);
@@ -3710,10 +3710,10 @@ impl Coordinator {
                             .get(&w.id)
                             .is_some_and(|(_, at)| *at <= placed_at.saturating_add(DISK_SETTLE_MS))
                     });
-                Node {
-                    jobs: here.len() as u32,
+                Bus {
+                    passengers: here.len() as u32,
                     mem_available: self.memory_available(&w.id),
-                    gaps: here.iter().map(|job| busfactory_depot_core::headroom::gap(&job.request)).sum(),
+                    gaps: here.iter().map(|passenger| busfactory_depot_core::headroom::gap(&passenger.request)).sum(),
                     disk_key,
                     disk_slots,
                     disk_group,
@@ -3727,7 +3727,7 @@ impl Coordinator {
                         0
                     } else {
                         w.gpus.total.saturating_sub(
-                            here.iter().map(|job| job.request.gpus).sum::<u32>(),
+                            here.iter().map(|passenger| passenger.request.gpus).sum::<u32>(),
                         )
                     },
                     gpu_fault: w.gpus.unhealthy.clone(),
@@ -3743,88 +3743,88 @@ impl Coordinator {
                 }
             })
             .collect();
-        let ceiling = self.config().pool.max_outstanding_services as usize;
-        let unreported_max_jobs = self.config().pool.unreported_max_jobs;
+        let ceiling = self.config().fleet.max_outstanding_services as usize;
+        let unreported_max_passengers = self.config().fleet.unreported_max_passengers;
         let unreported_wait =
-            |n: &Node| unreported_wait_words(&n.name, n.load.is_none(), n.jobs, unreported_max_jobs);
+            |n: &Bus| unreported_wait_words(&n.name, n.load.is_none(), n.passengers, unreported_max_passengers);
         let mut outstanding = placed.len();
         let mut waiting = 0;
-        let keys_of = |job: &JobStatus| -> Vec<(String, &'static str, String)> {
-            job.request
+        let keys_of = |passenger: &PassengerStatus| -> Vec<(String, &'static str, String)> {
+            passenger.request
                 .cache_key
                 .iter()
                 .flat_map(|key| {
-                    job.request
+                    passenger.request
                         .arches()
                         .into_iter()
-                        .map(|arch| (job.principal.clone(), arch.as_str(), key.clone()))
+                        .map(|arch| (passenger.principal.clone(), arch.as_str(), key.clone()))
                 })
                 .collect()
         };
-        let mut key_holder: HashMap<_, JobId> = placed
+        let mut key_holder: HashMap<_, TicketId> = placed
             .iter()
-            .flat_map(|r| keys_of(&r.job).into_iter().map(|key| (key, r.job.id)))
+            .flat_map(|r| keys_of(&r.passenger).into_iter().map(|key| (key, r.passenger.id)))
             .collect();
-        let mut waits: Vec<(AttemptId, String)> = Vec::new();
-        let mut places: Vec<(JobStatus, String)> = Vec::new();
-        let mut tally = if queued.iter().any(|r| !r.job.request.alternatives.is_empty()) {
+        let mut waits: Vec<(TripId, String)> = Vec::new();
+        let mut places: Vec<(PassengerStatus, String)> = Vec::new();
+        let mut tally = if queued.iter().any(|r| !r.passenger.request.alternatives.is_empty()) {
             arch_share::Tally::read(
                 &*self.readers.get()?,
-                &self.config().pool.arch_share,
+                &self.config().fleet.arch_share,
                 now.saturating_sub(arch_share::WINDOW_MS),
             )?
         } else {
             arch_share::Tally::default()
         };
-        let mut made_whole: Vec<JobId> = Vec::new();
-        for Record { mut job, .. } in queued {
+        let mut made_whole: Vec<TicketId> = Vec::new();
+        for Record { mut passenger, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
-                    "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
-                    [job.attempt.id.to_string()],
+                    "SELECT not_before_ms, avoid_bus FROM trips WHERE id = ?1",
+                    [passenger.trip.id.to_string()],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(internal)?;
             if not_before.is_some_and(|until| until > int(now)) {
-                for key in keys_of(&job) {
-                    key_holder.entry(key).or_insert(job.id);
+                for key in keys_of(&passenger) {
+                    key_holder.entry(key).or_insert(passenger.id);
                 }
                 continue;
             }
-            if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
+            if let Some(message) = never_fits(buses, &self.expected(), &passenger.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
                     Some(ErrorCode::Unschedulable),
                     &message,
                 );
-                self.finish(job.attempt.id, JobState::Unschedulable, &message, outcome)?;
+                self.finish(passenger.trip.id, PassengerState::Unschedulable, &message, outcome)?;
                 continue;
             }
-            if let Some((holder, key)) = keys_of(&job)
+            if let Some((holder, key)) = keys_of(&passenger)
                 .into_iter()
                 .find_map(|key| key_holder.get(&key).map(|holder| (*holder, key.2)))
             {
                 let reason = format!(
-                    "waits for job {holder} on cache key {key}; submit without the key to run now"
+                    "waits for passenger {holder} on cache key {key}; submit without the key to run now"
                 );
-                if steady_reason(job.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
-                    waits.push((job.attempt.id, reason));
+                if steady_reason(passenger.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
+                    waits.push((passenger.trip.id, reason));
                 }
                 continue;
             }
-            let want = job.request.reservation();
-            let arches = job.request.arches();
-            let requires = &job.request.requires;
-            let gpus = job.request.gpus;
-            let carries = |n: &Node| {
+            let want = passenger.request.seat_reservation();
+            let arches = passenger.request.arches();
+            let requires = &passenger.request.requires;
+            let gpus = passenger.request.gpus;
+            let carries = |n: &Bus| {
                 requires.iter().all(|r| n.labels.contains(r))
                     && n.exclusive.iter().all(|e| requires.contains(e))
             };
-            let ends_at = ends(&job);
-            let disk = job.request.disk_bytes;
-            let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
-            let heavy = self.is_heavy(&job);
-            let disk_wait = |n: &Node| -> Option<String> {
+            let ends_at = ends(&passenger);
+            let disk = passenger.request.disk_bytes;
+            let disk_short = |n: &Bus| disk.zip(n.disk_free).filter(|(d, free)| d > free);
+            let heavy = self.is_heavy(&passenger);
+            let disk_wait = |n: &Bus| -> Option<String> {
                 if !heavy {
                     return None;
                 }
@@ -3838,24 +3838,24 @@ impl Coordinator {
                         n.load.map(|l| l.io_pct),
                     )),
                     _ if n.awaiting_reading => Some(format!(
-                        "waits for disk on {} (no load reading since its last heavy job started)",
+                        "waits for disk on {} (no load reading since its last heavy passenger started)",
                         n.name
                     )),
                     _ => None,
                 }
             };
-            let gap = busfactory_depot_core::headroom::gap(&job.request);
-            let whole = job.request.resources;
+            let gap = busfactory_depot_core::headroom::gap(&passenger.request);
+            let whole = passenger.request.resources;
             let held_too_long =
-                gap > 0 && now.saturating_sub(job.created_at_ms) >= HEADROOM_HOLD_MS;
-            let overcommit_wait = |n: &Node, gap: u64| -> Option<String> {
+                gap > 0 && now.saturating_sub(passenger.created_at_ms) >= HEADROOM_HOLD_MS;
+            let overcommit_wait = |n: &Bus, gap: u64| -> Option<String> {
                 if gap == 0 {
                     return None;
                 }
-                busfactory_depot_core::headroom::wait(&n.name, self.node_backoff_until(&n.id), n.mem_available, n.gaps, gap)
+                busfactory_depot_core::headroom::wait(&n.name, self.bus_backoff_until(&n.id), n.mem_available, n.gaps, gap)
             };
             let mut holders = Vec::new();
-            for (principal, arch, key) in keys_of(&job) {
+            for (principal, arch, key) in keys_of(&passenger) {
                 holders.extend(store::cache_holder(
                     &*self.readers.get()?,
                     &principal,
@@ -3866,13 +3866,13 @@ impl Coordinator {
             holders.retain(|holder| avoid.as_deref() != Some(holder.as_str()));
             let holder = holders
                 .iter()
-                .find(|h| nodes.iter().any(|n| n.id == **h))
+                .find(|h| buses.iter().any(|n| n.id == **h))
                 .or(holders.first())
                 .cloned();
             let preferred = tally
-                .preferred(&self.config().pool.arch_share)
-                .filter(|_| !job.request.alternatives.is_empty());
-            let pick = |want: ResourceRequest, gap: u64| nodes
+                .preferred(&self.config().fleet.arch_share)
+                .filter(|_| !passenger.request.alternatives.is_empty());
+            let pick = |want: ResourceRequest, gap: u64| buses
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
@@ -3892,7 +3892,7 @@ impl Coordinator {
                         holder.as_deref() != Some(n.id.as_str()),
                         preferred.is_some_and(|arch| n.platform.arch != arch),
                         Reverse(
-                        placement_score(&self.config().pool, n.total, minus(n.free, want), n.load)
+                        placement_score(&self.config().fleet, n.total, minus(n.free, want), n.load)
                             .total_permille,
                         ),
                     )
@@ -3906,19 +3906,19 @@ impl Coordinator {
                 overcommitted
             };
             let holder_waited_for = holder.as_ref().filter(|holder| {
-                let young = now.saturating_sub(job.created_at_ms)
+                let young = now.saturating_sub(passenger.created_at_ms)
                     < self.config().cache.affinity_wait_seconds * 1000;
                 young
-                    && chosen.is_some_and(|i| nodes[i].id != **holder)
-                    && nodes.iter().any(|n| n.id == **holder)
+                    && chosen.is_some_and(|i| buses[i].id != **holder)
+                    && buses.iter().any(|n| n.id == **holder)
             });
             let chosen = chosen.filter(|_| holder_waited_for.is_none());
             let Some(i) = chosen else {
-                for key in keys_of(&job) {
-                    key_holder.entry(key).or_insert(job.id);
+                for key in keys_of(&passenger) {
+                    key_holder.entry(key).or_insert(passenger.id);
                 }
                 if waiting == 0 {
-                    let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
+                    let shadows: Vec<Option<(u64, ResourceRequest)>> = buses
                         .iter()
                         .map(|n| {
                             if !arches.contains(&n.platform.arch)
@@ -3948,13 +3948,13 @@ impl Coordinator {
                         .filter_map(|(i, s)| s.map(|s| (i, s)))
                         .min_by_key(|(_, (end, _))| *end);
                     if let Some((i, barrier)) = soonest {
-                        nodes[i].barrier = Some(barrier);
+                        buses[i].barrier = Some(barrier);
                     }
                 }
                 waiting += 1;
                 let mut reason =
-                    format!("number {waiting} in the queue, waiting for room on a worker");
-                for n in nodes.iter().filter(|n| arches.contains(&n.platform.arch)) {
+                    format!("number {waiting} in the queue, waiting for room on a bus");
+                for n in buses.iter().filter(|n| arches.contains(&n.platform.arch)) {
                     if let Some(wait) = disk_wait(n) {
                         reason.push_str(&format!("; {wait}"));
                     }
@@ -3980,7 +3980,7 @@ impl Coordinator {
                         .collect();
                     if !kept_for.is_empty() {
                         reason.push_str(&format!(
-                            "; {} takes only jobs that require {}",
+                            "; {} takes only passengers that require {}",
                             n.name,
                             kept_for.join(", ")
                         ));
@@ -3998,73 +3998,73 @@ impl Coordinator {
                     reason.push_str(&format!(
                         "; waits up to {}s for {holder}, which holds the cache volume of key {}",
                         self.config().cache.affinity_wait_seconds,
-                        job.request.cache_key.as_deref().unwrap_or_default()
+                        passenger.request.cache_key.as_deref().unwrap_or_default()
                     ));
                 }
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
                 }
-                for (name, why) in out_nodes_holding(
-                    workers,
+                for (name, why) in out_buses_holding(
+                    buses,
                     &self.expected(),
-                    &job.request,
+                    &passenger.request,
                 ) {
                     reason.push_str(&format!("; waits for {name} (out: {why})"));
                 }
-                if steady_reason(job.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
-                    waits.push((job.attempt.id, reason));
+                if steady_reason(passenger.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
+                    waits.push((passenger.trip.id, reason));
                 }
                 continue;
             };
             let (want, gap) = if at_full_limit { (whole, 0) } else { (want, gap) };
             if at_full_limit {
-                tracing::info!(job = %job.id, "held for memory headroom too long, placed at its full limit");
-                job.request.reserve_memory_bytes = None;
-                made_whole.push(job.id);
+                tracing::info!(passenger = %passenger.id, "held for memory headroom too long, placed at its full limit");
+                passenger.request.reserve_memory_bytes = None;
+                made_whole.push(passenger.id);
             }
-            let node = &mut nodes[i];
-            node.free = minus(node.free, want);
-            node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
-            node.gpus_free = node.gpus_free.saturating_sub(gpus);
-            node.jobs += 1;
-            node.gaps = node.gaps.saturating_add(gap);
+            let bus = &mut buses[i];
+            bus.free = minus(bus.free, want);
+            bus.disk_free = bus.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
+            bus.gpus_free = bus.gpus_free.saturating_sub(gpus);
+            bus.passengers += 1;
+            bus.gaps = bus.gaps.saturating_add(gap);
             if heavy {
-                *heavy_used.entry(node.disk_key.clone()).or_insert(0) += 1;
-                node.awaiting_reading = node.load.is_some();
-                lock(&self.disk_placed).insert(node.id.clone(), now);
+                *heavy_used.entry(bus.disk_key.clone()).or_insert(0) += 1;
+                bus.awaiting_reading = bus.load.is_some();
+                lock(&self.disk_placed).insert(bus.id.clone(), now);
             }
-            if let Some((shadow, spare)) = &mut node.barrier {
+            if let Some((shadow, spare)) = &mut bus.barrier {
                 if ends_at > *shadow {
                     *spare = minus(*spare, want);
                 }
             }
-            node.held.push((want, ends_at));
+            bus.held.push((want, ends_at));
             outstanding += 1;
-            for key in keys_of(&job) {
-                key_holder.insert(key, job.id);
+            for key in keys_of(&passenger) {
+                key_holder.insert(key, passenger.id);
             }
-            let chosen_alternative = job
+            let chosen_alternative = passenger
                 .request
                 .alternatives
                 .iter()
-                .find(|a| a.platform == node.platform)
+                .find(|a| a.platform == bus.platform)
                 .cloned();
             if let Some(alternative) = chosen_alternative {
-                job.request.image = alternative.image;
-                job.request.platform = alternative.platform;
-                tally.note(node.platform.arch);
+                passenger.request.image = alternative.image;
+                passenger.request.platform = alternative.platform;
+                tally.note(bus.platform.arch);
             }
-            places.push((job, node.id.clone()));
+            places.push((passenger, bus.id.clone()));
         }
         let moved = self.journal_dispatch(&waits, &places, &made_whole)?;
         let mut failed = None;
         let mut prepared = Vec::new();
-        for ((job, node), moved) in places.iter().zip(moved) {
+        for ((passenger, bus), moved) in places.iter().zip(moved) {
             if !moved {
                 continue;
             }
-            match self.prepare(job, Some(node)).await {
-                Ok(Some((spec, note))) => prepared.push((job, spec, note)),
+            match self.prepare(passenger, Some(bus)).await {
+                Ok(Some((spec, note))) => prepared.push((passenger, spec, note)),
                 Ok(None) => {}
                 Err(e) => {
                     failed.get_or_insert(e);
@@ -4074,9 +4074,9 @@ impl Coordinator {
         let notes: Vec<CacheNote> = prepared.iter().filter_map(|(_, _, note)| note.clone()).collect();
         self.journal_cache_notes(&notes)?;
         let mut created = Vec::new();
-        for (job, spec, _) in &prepared {
-            match self.launch(job, spec).await {
-                Ok(true) => created.push(job.attempt.id),
+        for (passenger, spec, _) in &prepared {
+            match self.launch(passenger, spec).await {
+                Ok(true) => created.push(passenger.trip.id),
                 Ok(false) => {}
                 Err(e) => {
                     failed.get_or_insert(e);
@@ -4091,9 +4091,9 @@ impl Coordinator {
 
     fn journal_dispatch(
         &self,
-        waits: &[(AttemptId, String)],
-        places: &[(JobStatus, String)],
-        made_whole: &[JobId],
+        waits: &[(TripId, String)],
+        places: &[(PassengerStatus, String)],
+        made_whole: &[TicketId],
     ) -> Result<Vec<bool>, DepotError> {
         if waits.is_empty() && places.is_empty() {
             return Ok(Vec::new());
@@ -4101,25 +4101,25 @@ impl Coordinator {
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
         let _held = TouchHold::hold(self);
-        for (attempt, reason) in waits {
+        for (trip, reason) in waits {
             let change = Change {
                 reason: Some(reason),
                 ..Change::default()
             };
-            self.advance(&tx, *attempt, JobState::Queued, change)?;
+            self.advance(&tx, *trip, PassengerState::Queued, change)?;
         }
         let mut moved = Vec::with_capacity(places.len());
-        for (job, node) in places {
-            if made_whole.contains(&job.id) {
-                store::set_request(&tx, job.id, &job.request)?;
+        for (passenger, bus) in places {
+            if made_whole.contains(&passenger.id) {
+                store::set_request(&tx, passenger.id, &passenger.request)?;
             }
             let change = Change {
-                worker: Some(node),
+                bus: Some(bus),
                 ..Change::default()
             };
-            let advanced = self.advance(&tx, job.attempt.id, JobState::Submitted, change)?;
-            if advanced && !job.request.alternatives.is_empty() {
-                store::set_request(&tx, job.id, &job.request)?;
+            let advanced = self.advance(&tx, passenger.trip.id, PassengerState::Submitted, change)?;
+            if advanced && !passenger.request.alternatives.is_empty() {
+                store::set_request(&tx, passenger.id, &passenger.request)?;
             }
             moved.push(advanced);
         }
@@ -4130,7 +4130,7 @@ impl Coordinator {
     }
 
     fn runner_grace_seconds(&self) -> u64 {
-        match self.config().server.worker_url {
+        match self.config().server.bus_url {
             Some(_) => self.config().limits.report_retry_seconds,
             None => 0,
         }
@@ -4138,84 +4138,84 @@ impl Coordinator {
 
     pub(crate) fn cache_plan(
         &self,
-        job: &JobStatus,
+        passenger: &PassengerStatus,
     ) -> (Vec<CacheMount>, BTreeMap<String, String>) {
-        let caches = job
+        let caches = passenger
             .request
             .profile
             .as_deref()
             .and_then(|name| self.config().profile(name).ok())
             .map(|profile| profile.caches)
             .unwrap_or_default();
-        busfactory_depot_core::cache::plan(&self.config().pool.name, &job.principal, &caches)
+        busfactory_depot_core::cache::plan(&self.config().fleet.name, &passenger.principal, &caches)
     }
 
-    async fn work_volume_options(&self, node: &str) -> Option<Option<BTreeMap<String, String>>> {
-        let workers = self.backend.workers().await.ok()?;
-        let hostname = workers
+    async fn work_volume_options(&self, bus: &str) -> Option<Option<BTreeMap<String, String>>> {
+        let buses = self.backend.buses().await.ok()?;
+        let hostname = buses
             .iter()
-            .find(|w| w.id == node)
-            .map_or(node, |w| w.hostname.as_str());
+            .find(|w| w.id == bus)
+            .map_or(bus, |w| w.hostname.as_str());
         let config = self.config();
-        let cleanable = config.pool.node_engines.contains_key(hostname)
+        let cleanable = config.fleet.bus_engines.contains_key(hostname)
             || lock(&self.janitor)
                 .as_ref()
-                .is_some_and(|janitor| janitor.nodes.contains_key(hostname));
+                .is_some_and(|janitor| janitor.buses.contains_key(hostname));
         if !cleanable {
             return None;
         }
-        let declared = [hostname, node]
+        let declared = [hostname, bus]
             .into_iter()
-            .find_map(|name| config.nodes.get(name));
+            .find_map(|name| config.buses.get(name));
         Some(declared.and_then(|declared| declared.work_volume.clone()))
     }
 
-    async fn create(&self, job: &JobStatus, node: Option<&str>) -> Result<(), DepotError> {
-        let Some((spec, note)) = self.prepare(job, node).await? else {
+    async fn create(&self, passenger: &PassengerStatus, bus: Option<&str>) -> Result<(), DepotError> {
+        let Some((spec, note)) = self.prepare(passenger, bus).await? else {
             return Ok(());
         };
         self.journal_cache_notes(note.as_slice())?;
-        if self.launch(job, &spec).await? {
-            self.confirm(job.attempt.id)?;
+        if self.launch(passenger, &spec).await? {
+            self.confirm(passenger.trip.id)?;
         }
         Ok(())
     }
 
-    fn refuse(&self, attempt: AttemptId, message: String, code: ErrorCode) -> Result<(), DepotError> {
+    fn refuse(&self, trip: TripId, message: String, code: ErrorCode) -> Result<(), DepotError> {
         let outcome = ended(OutcomeKind::InfrastructureFailed, Some(code), &message);
-        self.finish(attempt, JobState::InfrastructureFailed, &message, outcome)
+        self.finish(trip, PassengerState::InfrastructureFailed, &message, outcome)
     }
 
     async fn prepare(
         &self,
-        job: &JobStatus,
-        node: Option<&str>,
+        passenger: &PassengerStatus,
+        bus: Option<&str>,
     ) -> Result<Option<(ServiceSpec, Option<CacheNote>)>, DepotError> {
-        let attempt = job.attempt.id;
-        let request = &job.request;
-        let placed = JobRequest { alternatives: Vec::new(), ..request.clone() };
+        let trip = passenger.trip.id;
+        let request = &passenger.request;
+        let placed = PassengerRequest { alternatives: Vec::new(), ..request.clone() };
         let image = match self.config().admit(&placed) {
             Ok(image) => image.reference.clone(),
             Err(e) => {
-                self.refuse(attempt, e.message, e.code)?;
+                self.refuse(trip, e.message, e.code)?;
                 return Ok(None);
             }
         };
         let mut note = None;
         let config = self.config();
         let (key, value) = config
-            .pool
+            .fleet
             .node_label
             .split_once('=')
             .unwrap_or_default();
         let mut constraints = vec![format!("node.labels.{key}=={value}")];
-        constraints.extend(node.map(|id| format!("node.id=={id}")));
-        let (caches, cache_env) = self.cache_plan(job);
+        constraints.extend(bus.map(|id| format!("node.id=={id}")));
+        let (caches, cache_env) = self.cache_plan(passenger);
         let mut spec = ServiceSpec {
-            pool: self.config().pool.name.clone(),
-            job_id: job.id,
-            attempt_id: attempt,
-            attempt_number: job.attempt.number,
+            fleet: self.config().fleet.name.clone(),
+            ticket_id: passenger.id,
+            trip_id: trip,
+            trip_number: passenger.trip.number,
             image,
             command: request.argv.clone(),
             env: request.env.clone().into_iter().chain(cache_env).collect(),
@@ -4229,32 +4229,32 @@ impl Coordinator {
             caches,
             binds: Vec::new(),
         };
-        if let Some(url) = &self.config().server.worker_url {
+        if let Some(url) = &self.config().server.bus_url {
             self.for_runner(&mut spec, url);
-            if let Some(options) = match node {
+            if let Some(options) = match bus {
                 Some(id) => self.work_volume_options(id).await,
                 None => None,
             } {
                 let arch = request.platform.arch.as_str();
                 let per_key = options.as_ref().is_none_or(|o| !o.contains_key("device"));
                 if request.cache_key.is_some() && !per_key {
-                    tracing::warn!(job = %job.id, "the node's work_volume is a device, so the job gets no saved cache volume");
+                    tracing::warn!(passenger = %passenger.id, "the bus's work_volume is a device, so the passenger gets no saved cache volume");
                 }
                 let kept = request.cache_key.as_ref().filter(|_| per_key).map(|key| {
                     (
                         key,
                         busfactory_depot_core::cache::keep_volume(
-                            &self.config().pool.name,
-                            &job.principal,
+                            &self.config().fleet.name,
+                            &passenger.principal,
                             arch,
                             key,
                         ),
                     )
                 });
-                let volume = match (&kept, node) {
+                let volume = match (&kept, bus) {
                     (Some((key, volume)), Some(id)) => {
                         let started =
-                            store::cache_key_start(&*self.readers.get()?, &job.principal, arch, key)?;
+                            store::cache_key_start(&*self.readers.get()?, &passenger.principal, arch, key)?;
                         spec.env.insert("DEPOT_KEEP_KEY".into(), volume.clone());
                         spec.env.insert("DEPOT_KEEP_IMAGE".into(), spec.image.clone());
                         if let Some((state, strikes, generation)) = started {
@@ -4270,10 +4270,10 @@ impl Coordinator {
                             spec.env.insert("DEPOT_KEEP_RESET".into(), "1".into());
                         }
                         note = Some(CacheNote {
-                            principal: job.principal.clone(),
+                            principal: passenger.principal.clone(),
                             platform: arch.to_string(),
                             key: key.to_string(),
-                            node: id.to_string(),
+                            bus: id.to_string(),
                             volume: volume.clone(),
                         });
                         spec.env.insert("DEPOT_KEEP_WORK".into(), "1".into());
@@ -4281,7 +4281,7 @@ impl Coordinator {
                     }
                     _ => {
                         spec.env.insert("DEPOT_WORK_OWNED".into(), "1".into());
-                        format!("depot-work-{attempt}")
+                        format!("depot-work-{trip}")
                     }
                 };
                 spec.caches.push(CacheMount {
@@ -4295,17 +4295,17 @@ impl Coordinator {
         Ok(Some((spec, note)))
     }
 
-    async fn launch(&self, job: &JobStatus, spec: &ServiceSpec) -> Result<bool, DepotError> {
+    async fn launch(&self, passenger: &PassengerStatus, spec: &ServiceSpec) -> Result<bool, DepotError> {
         match self.backend.create(spec).await {
             Ok(()) => Ok(true),
             Err(e) => match e.kind {
                 BackendErrorKind::Rejected | BackendErrorKind::NotOwned => self
-                    .refuse(job.attempt.id, e.message, ErrorCode::BackendError)
+                    .refuse(passenger.trip.id, e.message, ErrorCode::BackendError)
                     .map(|()| false),
                 BackendErrorKind::AlreadyExists
                 | BackendErrorKind::Ambiguous
                 | BackendErrorKind::Unavailable => {
-                    tracing::warn!(job = %job.id, error = %e, "create unconfirmed");
+                    tracing::warn!(passenger = %passenger.id, error = %e, "create unconfirmed");
                     Ok(false)
                 }
             },
@@ -4319,12 +4319,12 @@ impl Coordinator {
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
         for note in notes {
-            store::note_cache_node(
+            store::note_cache_bus(
                 &tx,
                 &note.principal,
                 &note.platform,
                 &note.key,
-                &note.node,
+                &note.bus,
                 &note.volume,
                 self.clock.now_ms(),
             )?;
@@ -4335,16 +4335,16 @@ impl Coordinator {
         Ok(())
     }
 
-    fn confirm_all(&self, attempts: &[AttemptId]) -> Result<(), DepotError> {
-        if attempts.is_empty() {
+    fn confirm_all(&self, trips: &[TripId]) -> Result<(), DepotError> {
+        if trips.is_empty() {
             return Ok(());
         }
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
-        for attempt in attempts {
+        for trip in trips {
             tx.execute(
-                "UPDATE attempts SET confirmed = 1 WHERE id = ?1",
-                [attempt.to_string()],
+                "UPDATE trips SET confirmed = 1 WHERE id = ?1",
+                [trip.to_string()],
             )
             .map_err(internal)?;
         }
@@ -4355,19 +4355,19 @@ impl Coordinator {
     }
 }
 
-/// The result in a pool without runners: the engine's exit code is the command's, and there is
-/// nobody to bring artifacts back.
-fn engine_result(job: &JobStatus, seen: Option<&ServiceObservation>) -> (JobState, JobOutcome) {
+/// The result in a fleet without runners: the engine's exit code is the command's, and there is
+/// nobody to bring parcels back.
+fn engine_result(passenger: &PassengerStatus, seen: Option<&ServiceObservation>) -> (PassengerState, PassengerOutcome) {
     let Some(seen) = seen else {
         let outcome = ended(
             OutcomeKind::Unknown,
             Some(ErrorCode::OutcomeUnknown),
             "lost",
         );
-        return (JobState::OutcomeUnknown, outcome);
+        return (PassengerState::OutcomeUnknown, outcome);
     };
     let ran_clean = seen.task == TaskState::Complete && seen.exit_code.is_none_or(|c| c == 0);
-    let missing = job.request.artifacts.iter().any(|a| a.required);
+    let missing = passenger.request.parcels.iter().any(|a| a.required);
     let oom = match (seen.oom_killed, seen.exit_code) {
         (Some(true), _) => OomEvidence::Proven,
         (None, Some(137)) => OomEvidence::Suspected,
@@ -4376,13 +4376,13 @@ fn engine_result(job: &JobStatus, seen: Option<&ServiceObservation>) -> (JobStat
     let (error_code, message) = if oom != OomEvidence::None {
         (Some(ErrorCode::OutOfMemory), seen.message.clone())
     } else if ran_clean && missing {
-        let why = "this pool has no runner, so required artifacts cannot be collected";
-        (Some(ErrorCode::ArtifactMissing), Some(why.to_string()))
+        let why = "this fleet has no runner, so required parcels cannot be collected";
+        (Some(ErrorCode::ParcelMissing), Some(why.to_string()))
     } else {
         (None, seen.message.clone())
     };
     let succeeded = ran_clean && !missing;
-    let outcome = JobOutcome {
+    let outcome = PassengerOutcome {
         outcome: if succeeded {
             OutcomeKind::Succeeded
         } else {
@@ -4394,27 +4394,27 @@ fn engine_result(job: &JobStatus, seen: Option<&ServiceObservation>) -> (JobStat
         oom,
     };
     let state = if succeeded {
-        JobState::Succeeded
+        PassengerState::Succeeded
     } else {
-        JobState::Failed
+        PassengerState::Failed
     };
     (state, outcome)
 }
 
-fn unreported_wait_words(host: &str, silent: bool, jobs: u32, cap: Option<u32>) -> Option<String> {
-    cap.filter(|cap| silent && jobs >= *cap).map(|cap| {
-        format!("{host} runs {jobs} of {cap} jobs, the cap while it sends no load report (pool.unreported_max_jobs)")
+fn unreported_wait_words(host: &str, silent: bool, passengers: u32, cap: Option<u32>) -> Option<String> {
+    cap.filter(|cap| silent && passengers >= *cap).map(|cap| {
+        format!("{host} runs {passengers} of {cap} passengers, the cap while it sends no load report (fleet.unreported_max_passengers)")
     })
 }
 
 fn disk_wait_words(
-    node: &str,
+    bus: &str,
     used: u32,
     slots: u32,
     group: Option<&str>,
     io_pct: Option<u32>,
 ) -> String {
-    let mut words = format!("waits for disk on {node} ({used}/{slots} heavy");
+    let mut words = format!("waits for disk on {bus} ({used}/{slots} heavy");
     if let Some(group) = group {
         words.push_str(&format!(", disk group {group}"));
     }
@@ -4430,7 +4430,7 @@ struct CacheNote {
     principal: String,
     platform: String,
     key: String,
-    node: String,
+    bus: String,
     volume: String,
 }
 
@@ -4477,20 +4477,20 @@ fn backend_error(e: BackendError) -> DepotError {
 }
 
 fn placement_score(
-    pool: &Pool,
+    fleet: &Fleet,
     total: ResourceRequest,
     free_after: ResourceRequest,
-    load: Option<NodeLoad>,
-) -> NodeScore {
+    load: Option<BusLoad>,
+) -> BusScore {
     let share = |free: u64, of: u64| if of == 0 { 0.0 } else { free as f64 / of as f64 };
     let room = share(free_after.nano_cpus, total.nano_cpus)
         .min(share(free_after.memory_bytes, total.memory_bytes));
     let io_pct = load.map(|l| l.io_pct);
     let cpu_pct = load.map(|l| l.cpu_pct);
     let cpu_busy_pct = load.and_then(|l| l.cpu_busy_pct);
-    let pressure = pool.placement_io_weight * f64::from(io_pct.unwrap_or(0)) / 100.0
-        + pool.placement_cpu_weight * f64::from(cpu_busy_pct.unwrap_or(0)) / 100.0;
-    NodeScore {
+    let pressure = fleet.placement_io_weight * f64::from(io_pct.unwrap_or(0)) / 100.0
+        + fleet.placement_cpu_weight * f64::from(cpu_busy_pct.unwrap_or(0)) / 100.0;
+    BusScore {
         room_permille: (room * 1000.0).round() as i32,
         io_pct,
         cpu_pct,
@@ -4499,25 +4499,25 @@ fn placement_score(
     }
 }
 
-fn node_fit(pool: &Pool, worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
+fn bus_fit(fleet: &Fleet, bus: &BusInfo, request: &PassengerRequest) -> BusFit {
     let mut blockers = Vec::new();
-    if !worker.eligible {
+    if !bus.eligible {
         blockers.push(Blocker::NotEligible);
     }
-    if worker.availability != Availability::Ready {
+    if bus.availability != Availability::Ready {
         blockers.push(Blocker::NotReady {
-            availability: worker.availability,
+            availability: bus.availability,
         });
     }
-    if worker.platform != request.platform {
+    if bus.platform != request.platform {
         blockers.push(Blocker::Platform {
             wanted: request.platform,
-            node: worker.platform,
+            bus: bus.platform,
         });
     }
-    let reserved = worker.reserved.unwrap_or_default();
-    let free_cpus = worker.total.nano_cpus.saturating_sub(reserved.nano_cpus);
-    let free_bytes = worker.total.memory_bytes.saturating_sub(reserved.memory_bytes);
+    let reserved = bus.reserved.unwrap_or_default();
+    let free_cpus = bus.total.nano_cpus.saturating_sub(reserved.nano_cpus);
+    let free_bytes = bus.total.memory_bytes.saturating_sub(reserved.memory_bytes);
     if request.resources.nano_cpus > free_cpus {
         blockers.push(Blocker::Cpu {
             wanted_nano_cpus: request.resources.nano_cpus,
@@ -4532,7 +4532,7 @@ fn node_fit(pool: &Pool, worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
     }
     if let (Some(wanted_bytes), Some(budget)) = (
         request.disk_bytes,
-        worker.disk.and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
+        bus.disk.and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
     ) {
         if wanted_bytes > budget {
             blockers.push(Blocker::Disk {
@@ -4546,70 +4546,70 @@ fn node_fit(pool: &Pool, worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
             nano_cpus: free_cpus.saturating_sub(request.resources.nano_cpus),
             memory_bytes: free_bytes.saturating_sub(request.resources.memory_bytes),
         };
-        placement_score(pool, worker.total, left, worker.load)
+        placement_score(fleet, bus.total, left, bus.load)
     });
-    NodeFit {
-        worker: worker.id.clone(),
+    BusFit {
+        bus: bus.id.clone(),
         blockers,
         score,
     }
 }
 
 fn on_roster<'a>(
-    workers: &'a [WorkerInfo],
+    buses: &'a [BusInfo],
     expected: &'a [String],
-) -> impl Iterator<Item = &'a WorkerInfo> {
-    workers
+) -> impl Iterator<Item = &'a BusInfo> {
+    buses
         .iter()
         .filter(move |w| w.eligible || expected.iter().any(|n| n.eq_ignore_ascii_case(&w.hostname)))
 }
 
-fn out_nodes_holding(
-    workers: &[WorkerInfo],
+fn out_buses_holding(
+    buses: &[BusInfo],
     expected: &[String],
-    request: &JobRequest,
+    request: &PassengerRequest,
 ) -> Vec<(String, String)> {
     if !request.alternatives.is_empty() {
         return request
             .arms()
             .iter()
-            .flat_map(|arm| out_nodes_holding(workers, expected, arm))
+            .flat_map(|arm| out_buses_holding(buses, expected, arm))
             .collect();
     }
-    if workers
+    if buses
         .iter()
-        .any(|w| w.could_fit(&request.reservation(), request.platform, &request.requires, request.gpus))
+        .any(|w| w.could_fit(&request.seat_reservation(), request.platform, &request.requires, request.gpus))
     {
         return Vec::new();
     }
-    on_roster(workers, expected)
+    on_roster(buses, expected)
         .filter(|w| !w.eligible)
         .filter(|w| {
-            w.could_hold(&request.reservation(), request.platform, &request.requires, request.gpus)
+            w.could_hold(&request.seat_reservation(), request.platform, &request.requires, request.gpus)
         })
         .map(|w| (w.hostname.clone(), w.ineligible_reasons.join(", ")))
         .collect()
 }
 
-fn never_fits(workers: &[WorkerInfo], expected: &[String], request: &JobRequest) -> Option<String> {
+fn never_fits(buses: &[BusInfo], expected: &[String], request: &PassengerRequest) -> Option<String> {
     if !request.alternatives.is_empty() {
         let reasons: Vec<Option<String>> = request
             .arms()
             .iter()
-            .map(|arm| never_fits(workers, expected, arm))
+            .map(|arm| never_fits(buses, expected, arm))
             .collect();
         return reasons
             .iter()
             .all(Option::is_some)
             .then(|| reasons.into_iter().flatten().collect::<Vec<_>>().join("; "));
     }
-    let mut eligible = on_roster(workers, expected).peekable();
+    let mut eligible = on_roster(buses, expected).peekable();
     eligible.peek()?;
-    let eligible: Vec<&WorkerInfo> = eligible.collect();
-    let holds = |w: &&WorkerInfo, requires: &[String], gpus: u32| {
-        w.could_hold(&request.reservation(), request.platform, requires, gpus)
+    let eligible: Vec<&BusInfo> = eligible.collect();
+    let holds = |w: &&BusInfo, requires: &[String], gpus: u32| {
+        w.could_hold(&request.seat_reservation(), request.platform, requires, gpus)
     };
-    let holds_disk = |w: &WorkerInfo| {
+    let holds_disk = |w: &BusInfo| {
         request
             .disk_bytes
             .is_none_or(|d| w.disk.and_then(|x| x.budget).is_none_or(|b| d <= b))
@@ -4625,7 +4625,7 @@ fn never_fits(workers: &[WorkerInfo], expected: &[String], request: &JobRequest)
         .any(|w| holds(w, &request.requires, request.gpus))
     {
         return Some(format!(
-            "no eligible worker has a disk budget of {}",
+            "no eligible bus has a disk budget of {}",
             format_bytes(request.disk_bytes.unwrap_or(0))
         ));
     }
@@ -4636,13 +4636,13 @@ fn never_fits(workers: &[WorkerInfo], expected: &[String], request: &JobRequest)
             .filter_map(|w| Some(format!("; {}: {}", w.hostname, w.gpus.problem.as_ref()?)))
             .collect();
         return Some(format!(
-            "no eligible worker has {} GPUs (the most one has is {most}){problems}",
+            "no eligible bus has {} GPUs (the most one has is {most}){problems}",
             request.gpus
         ));
     }
     if eligible.iter().any(|w| holds(w, &[], request.gpus)) {
         return Some(format!(
-            "no eligible worker carries every label the job requires: {}",
+            "no eligible bus carries every label the passenger requires: {}",
             request.requires.join(", ")
         ));
     }
@@ -4653,13 +4653,13 @@ fn never_fits(workers: &[WorkerInfo], expected: &[String], request: &JobRequest)
             let wanted: Vec<String> = request.requires.iter().chain(&w.exclusive).cloned().collect();
             holds(w, &wanted, request.gpus)
         })
-        .map(|w| format!("{} takes only jobs that require {}", w.hostname, w.exclusive.join(", ")))
+        .map(|w| format!("{} takes only passengers that require {}", w.hostname, w.exclusive.join(", ")))
         .collect();
     if !kept_for.is_empty() {
-        return Some(format!("no eligible worker takes it: {}", kept_for.join("; ")));
+        return Some(format!("no eligible bus takes it: {}", kept_for.join("; ")));
     }
     Some(format!(
-        "no eligible worker can ever hold {} CPUs and {} on {:?}",
+        "no eligible bus can ever hold {} CPUs and {} on {:?}",
         format_cpu(request.resources.nano_cpus),
         format_memory(request.resources.memory_bytes),
         request.platform.arch
@@ -4696,7 +4696,7 @@ mod tests {
             name: "alice".into(),
             operator: false,
         };
-        let request: JobRequest = serde_json::from_value(serde_json::json!({
+        let request: PassengerRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "test"],
             "image": "rust",
             "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
@@ -4704,23 +4704,23 @@ mod tests {
             "idempotency_key": "k",
         }))
         .unwrap();
-        let job = coordinator.submit(&who, &request).unwrap().job_id;
+        let passenger = coordinator.submit(&who, &request).unwrap().ticket_id;
         let writing = lock(&coordinator.db);
         let (sent, received) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                let status = coordinator.status(&who, job).is_ok();
+                let status = coordinator.status(&who, passenger).is_ok();
                 let listed = coordinator.list(&who, &ListQuery::default()).is_ok();
                 let waited = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .unwrap()
-                    .block_on(coordinator.wait_change(&who, job, 0))
+                    .block_on(coordinator.wait_change(&who, passenger, 0))
                     .is_ok();
                 let released = tokio::runtime::Builder::new_current_thread()
                     .build()
                     .unwrap()
-                    .block_on(coordinator.release_cancel(&who, job))
+                    .block_on(coordinator.release_cancel(&who, passenger))
                     .is_ok();
                 sent.send((status, listed, waited, released)).unwrap();
             });
@@ -4730,12 +4730,12 @@ mod tests {
         });
     }
 
-    fn open_pool() -> (tempfile::TempDir, Arc<FakeClock>, Arc<FakeBackend>, Arc<Coordinator>) {
+    fn open_fleet() -> (tempfile::TempDir, Arc<FakeClock>, Arc<FakeBackend>, Arc<Coordinator>) {
         let dir = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::at(1_000_000));
         let backend = Arc::new(FakeBackend::new(clock.clone()));
-        backend.add_worker(
-            "node",
+        backend.add_bus(
+            "bus",
             ResourceRequest {
                 nano_cpus: 8_000_000_000,
                 memory_bytes: 16 << 30,
@@ -4763,8 +4763,8 @@ mod tests {
         }
     }
 
-    fn submit(coordinator: &Coordinator, key: &str) -> JobId {
-        let request: JobRequest = serde_json::from_value(serde_json::json!({
+    fn submit(coordinator: &Coordinator, key: &str) -> TicketId {
+        let request: PassengerRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "test"],
             "image": "rust",
             "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
@@ -4772,7 +4772,7 @@ mod tests {
             "idempotency_key": key,
         }))
         .unwrap();
-        coordinator.submit(&alice(), &request).unwrap().job_id
+        coordinator.submit(&alice(), &request).unwrap().ticket_id
     }
 
     fn heartbeat_stored(coordinator: &Coordinator) -> String {
@@ -4787,7 +4787,7 @@ mod tests {
 
     #[test]
     fn the_heartbeat_is_written_at_most_once_a_minute_666() {
-        let (_dir, clock, _backend, coordinator) = open_pool();
+        let (_dir, clock, _backend, coordinator) = open_fleet();
         coordinator.heartbeat();
         let first = heartbeat_stored(&coordinator);
         clock.advance(1_000);
@@ -4802,7 +4802,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_journalled_state_change_is_timed_666() {
-        let (_dir, clock, _backend, coordinator) = open_pool();
+        let (_dir, clock, _backend, coordinator) = open_fleet();
         submit(&coordinator, "k");
         coordinator.reconcile().await.unwrap();
         let now = clock.now_ms();
@@ -4811,7 +4811,7 @@ mod tests {
 
     #[test]
     fn three_slow_passes_in_a_row_degrade_the_control_plane_670() {
-        let (_dir, _clock, _backend, coordinator) = open_pool();
+        let (_dir, _clock, _backend, coordinator) = open_fleet();
         coordinator.note_pass(5_100);
         coordinator.note_pass(7_000);
         assert_eq!(coordinator.degraded(), None);
@@ -4824,7 +4824,7 @@ mod tests {
 
     #[test]
     fn two_slow_passes_and_a_fast_one_do_not_degrade_670() {
-        let (_dir, _clock, _backend, coordinator) = open_pool();
+        let (_dir, _clock, _backend, coordinator) = open_fleet();
         coordinator.note_pass(6_000);
         coordinator.note_pass(300);
         coordinator.note_pass(6_000);
@@ -4834,26 +4834,26 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_places_nothing_while_degraded_and_says_so_670() {
-        let (_dir, _clock, backend, coordinator) = open_pool();
-        let job = submit(&coordinator, "k");
+        let (_dir, _clock, backend, coordinator) = open_fleet();
+        let passenger = submit(&coordinator, "k");
         for ms in [5_100, 7_000, 18_622] {
             coordinator.note_pass(ms);
         }
         let held = "held: control plane degraded (3 passes in a row over 5 s)";
-        let status = coordinator.status(&alice(), job).unwrap();
+        let status = coordinator.status(&alice(), passenger).unwrap();
         assert!(status.reason.unwrap_or_default().contains(held));
         assert_eq!(coordinator.queue().await.unwrap().held.as_deref(), Some(held));
         coordinator.reconcile().await.unwrap();
-        assert!(backend.spec(&service_name("local", job, 1)).is_none());
-        assert_eq!(coordinator.status(&alice(), job).unwrap().state, JobState::Queued);
+        assert!(backend.spec(&service_name("local", passenger, 1)).is_none());
+        assert_eq!(coordinator.status(&alice(), passenger).unwrap().state, PassengerState::Queued);
         assert!(coordinator.queue().await.unwrap().held.is_none());
         coordinator.reconcile().await.unwrap();
-        assert!(backend.spec(&service_name("local", job, 1)).is_some());
+        assert!(backend.spec(&service_name("local", passenger, 1)).is_some());
     }
 
     #[tokio::test]
     async fn passes_over_budget_for_five_minutes_are_reported_with_the_slowest_phase_670() {
-        let (_dir, clock, _backend, coordinator) = open_pool();
+        let (_dir, clock, _backend, coordinator) = open_fleet();
         let prepull = || {
             Some(busfactory_depot_core::slow_pass::SlowPass {
                 duration_ms: 3_000,
@@ -4879,16 +4879,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_steadily_slow_but_working_journal_still_places_jobs_670() {
-        let (_dir, clock, backend, coordinator) = open_pool();
-        let job = submit(&coordinator, "k");
+    async fn a_steadily_slow_but_working_journal_still_places_passengers_670() {
+        let (_dir, clock, backend, coordinator) = open_fleet();
+        let passenger = submit(&coordinator, "k");
         for _ in 0..20 {
             lock(&coordinator.writes).record(clock.now_ms(), 840.0);
         }
         assert_eq!(coordinator.degraded(), None);
         coordinator.reconcile().await.unwrap();
         coordinator.reconcile().await.unwrap();
-        assert!(backend.spec(&service_name("local", job, 1)).is_some());
+        assert!(backend.spec(&service_name("local", passenger, 1)).is_some());
         assert!(coordinator.queue().await.unwrap().held.is_none());
     }
 }

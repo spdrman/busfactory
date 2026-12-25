@@ -3,12 +3,12 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_depot::connect::{Check, ClientSetup, Files};
-use busfactory_depot::executor::PoolExecutor;
+use busfactory_depot::executor::FleetExecutor;
 use busfactory_depot::setup::{apply, plan, Executor, PlannedStep};
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::defaults::{PoolDefaults, SHIPPED};
+use busfactory_depot_core::defaults::{FleetDefaults, SHIPPED};
 use busfactory_depot_core::probe::{Daemon, HostReport, HostShell, HostSpec, Runtime, SwarmRole};
-use busfactory_depot_core::worker::Arch;
+use busfactory_depot_core::bus::Arch;
 
 const TOKEN: &str = "SWMTKN-1-0123456789abcdef";
 
@@ -39,8 +39,8 @@ fn reports() -> Vec<HostReport> {
     ]
 }
 
-fn defaults() -> PoolDefaults {
-    PoolDefaults::layered(SHIPPED, Some("benchmark_hosts = [\"mercury\"]\n"), None).unwrap()
+fn defaults() -> FleetDefaults {
+    FleetDefaults::layered(SHIPPED, Some("benchmark_hosts = [\"mercury\"]\n"), None).unwrap()
 }
 
 #[derive(Default)]
@@ -123,22 +123,22 @@ impl Check for Healthy {
         Ok(())
     }
 
-    async fn workers(&self) -> Result<Vec<(String, Arch)>, String> {
+    async fn buses(&self) -> Result<Vec<(String, Arch)>, String> {
         Ok(vec![("higara".into(), Arch::Amd64), ("mars".into(), Arch::Amd64), ("mercury".into(), Arch::Arm64)])
     }
 
     async fn probe(&self, arch: Arch, _key: &str) -> Result<String, String> {
         let mut turn = self.0.lock().unwrap();
         *turn += 1;
-        let nodes: &[&str] = if arch == Arch::Arm64 { &["mercury"] } else { &["higara", "mars"] };
-        Ok(nodes[*turn % nodes.len()].to_owned())
+        let buses: &[&str] = if arch == Arch::Arm64 { &["mercury"] } else { &["higara", "mars"] };
+        Ok(buses[*turn % buses.len()].to_owned())
     }
 }
 
 struct Rig {
     dir: tempfile::TempDir,
     lab: Arc<Lab>,
-    executor: PoolExecutor,
+    executor: FleetExecutor,
 }
 
 fn rig(verify_ref: Option<&str>) -> Rig {
@@ -148,11 +148,11 @@ fn rig(verify_ref: Option<&str>) -> Rig {
         .into_iter()
         .map(|r| (HostSpec { name: r.name.clone(), ssh: Some(r.name.clone()), address: None }, r))
         .collect();
-    let executor = PoolExecutor {
+    let executor = FleetExecutor {
         shell: lab.clone(),
         hosts,
         defaults: defaults(),
-        pool: "lab".into(),
+        fleet: "lab".into(),
         address: "higara".into(),
         public_name: "higara".into(),
         material_dir: dir.path().join("material"),
@@ -336,14 +336,14 @@ async fn a_step_it_does_not_know_and_a_host_it_was_not_given_are_refused_in_word
 }
 
 #[tokio::test]
-async fn each_node_gets_the_guard_image_of_its_own_architecture_after_the_manager_made_the_guard_material_667() {
+async fn each_bus_gets_the_guard_image_of_its_own_architecture_after_the_manager_made_the_guard_material_667() {
     let mut rig = rig(None);
     let amd64 = format!("higara:5000/depot-guard@sha256:{}", "a".repeat(64));
     let arm64 = format!("higara:5000/depot-guard@sha256:{}", "b".repeat(64));
     rig.executor.guard_images = [("amd64".to_owned(), amd64.clone()), ("arm64".to_owned(), arm64.clone())].into();
     let plan = plan(&reports(), &defaults()).unwrap();
     apply(&plan, &rig.dir.path().join("setup.json"), &rig.executor).await.unwrap();
-    let guard_for = |node: &str| rig.lab.on("higara").into_iter().find(|c| c.contains("service create") && c.contains(&format!("depot-guard-{node}"))).unwrap();
+    let guard_for = |bus: &str| rig.lab.on("higara").into_iter().find(|c| c.contains("service create") && c.contains(&format!("depot-guard-{bus}"))).unwrap();
     assert!(guard_for("mars").contains(&amd64) && !guard_for("mars").contains(&arm64));
     assert!(guard_for("mercury").contains(&arm64) && !guard_for("mercury").contains(&amd64));
     let ran = rig.lab.ran.lock().unwrap().clone();

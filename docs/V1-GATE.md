@@ -6,9 +6,9 @@
 
 **Verdict: still not passed.** The record below is the one of 2026-11-25 and I have left it as it was. What changed since:
 
-* The scheduler, the durable journal and the extension host are on `busfactory workflow run` now, so item 1 below is only half true. Approvals and handoff consent are asked on the path a user's run takes.
+* The scheduler, the durable journal and the extension host are on `busfactory route run` now, so item 1 below is only half true. Approvals and driver handoff consent are asked on the path a user's run takes.
 * Still no host for worktree review (#290), an OTLP destination (#292), the evaluation runner (#293) or parallel steps.
-* In the EPIC acceptance checklist, rows 2, 5 and 8 lose their "nothing runs it" gap. For row 2 that is shown with a stand-in CLI, not a real one, and row 5 still has no approval prompt inside a session (`workflow resume --approve` answers it).
+* In the EPIC acceptance checklist, rows 2, 5 and 8 lose their "nothing runs it" gap. For row 2 that is shown with a stand-in CLI, not a real one, and row 5 still has no approval prompt inside a session (`route resume --approve` answers it).
 * Unchanged: the three-provider demo was not run, five of the seven extensions never ran against a real CLI, nothing from Phase 2 or 3 has a bench, and the vendor terms were not re-read.
 
 Date: 2026-11-25. Gate tip: eb3eb17 (the docs-only edits after it change no code).
@@ -17,7 +17,7 @@ Date: 2026-11-25. Gate tip: eb3eb17 (the docs-only edits after it change no code
 
 Why it is not passed, in the order that matters:
 
-1. **Most of Phase 2 and 3 exists as libraries that no command runs.** The scheduler (#288), the durable run (#289), worktree review (#290), OTLP export (#292), evaluation and the variant runner (#293) have no host. `busfactory workflow run` still uses the chain runner. So the approvals, consent records, attempt review and exports that the gate asks me to attest are tested but not on the path a user's run takes.
+1. **Most of Phase 2 and 3 exists as libraries that no command runs.** The scheduler (#288), the durable run (#289), worktree review (#290), OTLP export (#292), evaluation and the variant runner (#293) have no host. `busfactory route run` still uses the chain runner. So the approvals, consent records, attempt review and exports that the gate asks me to attest are tested but not on the path a user's run takes.
 2. **The demo the issue asks for was not run.** "Claude + one more official CLI + OpenRouter on supported machines" has not been demonstrated end to end. Claude Code and Codex each have a live report from 2026-11-15 (`fixtures/claude-code/reference-285/live-report-2026-11-15.json`, `fixtures/codex/live-report-2026-11-15.json`), and OpenRouter is verified offline, but nothing ran the three together through busfactory.
 3. **The benchmark regression row is only partly met** (see below): the three Phase 0 benches have a Mercury baseline and passed against it, and nothing from Phase 2 or 3 has a bench.
 4. **Five of the seven extensions were never run against a real CLI**, and Codex on this Mac is a newer version than its declared range.
@@ -39,7 +39,7 @@ What I did deliver is the evidence that was missing: a security review record (d
 
 | Phase 3 exit item | Status | Evidence | What is missing |
 |---|---|---|---|
-| Evidence-based engineering workflow comparisons | **Partly met** | `busfactory runs compare`, `runs repro`, `runs inspect --node --json` (`busfactory/tests/compare_cli_294.rs`); `busfactory-trace` `eval`, `experiment`, `suggest`, `compare`, `causal` (`eval_293.rs`, `compare_294.rs`); the ten-case suite `fixtures/eval-293/suite.json` | No runner launches two variants on a fixture checkout, so no number describes a real provider; the ten repositories are not in the tree; the graphical client and a planned-versus-actual diff are not built (docs/DEFERRED.md, A3.3 and A3.4) |
+| Evidence-based engineering route comparisons | **Partly met** | `busfactory runs compare`, `runs repro`, `runs inspect --node --json` (`busfactory/tests/compare_cli_294.rs`); `busfactory-trace` `eval`, `experiment`, `suggest`, `compare`, `causal` (`eval_293.rs`, `compare_294.rs`); the ten-case suite `fixtures/eval-293/suite.json` | No runner launches two variants on a fixture checkout, so no number describes a real provider; the ten repositories are not in the tree; the graphical client and a planned-versus-actual diff are not built (docs/DEFERRED.md, A3.3 and A3.4) |
 | Secure shareable integrations | **Partly met** | Extension contract, sandbox host, local registry with signatures and revocation, key scopes, WASM guest host (docs/spec/16-extensions.md; `busfactory-extension/tests/`); the review in docs/SECURITY-REVIEW-295.md | Not an OS sandbox; five extensions are unverified against real CLIs; three need `extra_official_clis`; nothing launches an extension in a product run yet |
 | Optional interoperable observability | **Partly met** | `busfactory_trace::otel::to_otlp`, `busfactory-otel` (off unless a destination is given; `busfactory-otel/tests/export_292.rs`); accepted by `otel/opentelemetry-collector:0.116.1` on 2026-11-25 (docs/OTEL.md) | No config key or command builds a destination; Langfuse never run; no retention policy; plain `http://` to a public host is not refused (F2) |
 | Release-ready documented limitations | **Partly met** | This page, docs/SECURITY-REVIEW-295.md, docs/COMPATIBILITY.md, docs/DEFERRED.md, docs/PROVIDER-FEASIBILITY.md, docs/EXTENSION-SCORECARD.md | CHANGELOG entry, version number, migration guidance beyond what is in docs/MIGRATION.md, and the owner decisions in the terms gate |
@@ -61,7 +61,7 @@ Phase 3 gate (spec 13), one line each:
 |---|---|---|
 | Zero known credential-harvesting paths and no unapproved provider embedding paths; ambiguous integrations stay disabled | **Met for the code that exists, not demonstrated on a running product** | docs/SECURITY-REVIEW-295.md, "What the boundaries do not yet protect". xAI, DeepSeek and the unlisted CLIs are `disabled` |
 | Full 15-issue acceptance suite, sample redacted trace, benchmark scorecard and reproducibility manifest published | **Partly met** | The table below is the suite's index (published in the repository, which is where I decided it goes). Sample trace: `fixtures/claude-code/reference-285/example-trace/`. Scorecard: `fixtures/claude-code/reference-285/scorecard.json` and docs/spikes/A1.5-reference-pilot/benchmark.md (documentation-based, 2026-11-15). Reproducibility report: `busfactory runs repro`; there is no manifest file format yet |
-| Claude + at least one more official CLI + OpenRouter on supported machines, with truthful limitations and user-owned auth | **Not met** | No end-to-end run. The pieces: the two live reports above (separate runs, 2026-11-15), the ignored `handoff_live.rs` pair, OpenRouter offline |
+| Claude + at least one more official CLI + OpenRouter on supported machines, with truthful limitations and user-owned auth | **Not met** | No end-to-end run. The pieces: the two live reports above (separate runs, 2026-11-15), the ignored `driver_handoff_live.rs` pair, OpenRouter offline |
 
 ## EPIC acceptance checklist (spec 13)
 
@@ -70,13 +70,13 @@ Phase 3 gate (spec 13), one line each:
 | 1 | One official Claude Code invocation delegates to two genuine native subagents with an evidenced trace | **Met** | docs/spikes/A1.1-claude-code/README.md (runs `07-deleg`, `11-foreground`), fixtures `fixtures/claude-code/spike-281/`, the Phase 1 gate (#285) | One version (2.1.311) on one Mac |
 | 2 | No non-OpenRouter extension asks for, intercepts, extracts, stores or reuses a vendor subscription token | **Met for busfactory's code** | `manifest.rs::auth_stays_with_the_vendor_cli`, `env_allow_refuses_credentials_...`; `sandbox.rs::the_cli_gets_no_ambient_credential_vault_key_loader_variable_or_parent_path`; `busfactory-supervisor/tests/credentials.rs` | A vendor CLI keeps its own token and busfactory cannot police that. No product run launches one yet |
 | 3 | Each public CLI adapter is separately installable, disableable and versioned, with a policy and provenance record | **Met** | `busfactory-extension/tests/store.rs`, `registry.rs`, `key_scope.rs`; seven extension directories under `examples/extensions/` | Five are unverified against a real CLI (docs/COMPATIBILITY.md) |
-| 4 | Workflow source and validation produce a deterministic plan and manifest; the user can preview generated CLI config changes | **Partly met** | `workflow plan --dry-run` with a stable plan hash (D-283; `busfactory/tests/workflow_plan.rs`) | I found no command that prints the argv or config a vendor step would be launched with; `sandbox::prepare` builds it in library code |
+| 4 | Route source and validation produce a deterministic plan and manifest; the user can preview generated CLI config changes | **Partly met** | `route plan --dry-run` with a stable plan hash (D-283; `busfactory/tests/route_plan.rs`) | I found no command that prints the argv or config a vendor stop would be launched with; `sandbox::prepare` builds it in library code |
 | 5 | Scheduler and Jev deterministic routing and approvals execute without model calls for policy decisions | **Partly met** | `busfactory-core/tests/sched_288.rs`, Jev fixtures `fixtures/jev/` | No host runs the scheduler; nothing prompts for an approval (docs/DEFERRED.md, #288) |
-| 6 | The execution DAG and the causal evidence graph do not invent hidden native agents or reasoning | **Met** | Evidence levels on every node and edge; `busfactory-trace/tests/` goldens under `fixtures/claude-code/views-284/`; `compare_294.rs::runs_are_never_called_comparable_while_something_about_them_is_unknown` | Library and CLI only |
+| 6 | The execution DAG and the causal evidence graph do not invent hidden native drivers or reasoning | **Met** | Evidence levels on every node and edge; `busfactory-trace/tests/` goldens under `fixtures/claude-code/views-284/`; `compare_294.rs::runs_are_never_called_comparable_while_something_about_them_is_unknown` | Library and CLI only |
 | 7 | A local append-only trace and offline recorded replay work without provider access | **Met** | `busfactory-trace/tests/store.rs`, `busfactory/tests/reference_285.rs` (ten cases, offline, byte-for-byte scorecard) | |
-| 8 | Crash recovery and retries are limited to busfactory-owned authorised state; vendor resume is capability-gated | **Partly met** | `busfactory-core/tests/durable_289.rs` | No host uses the durable run; a vendor step is never resumed (it starts again after a yes) |
+| 8 | Crash recovery and retries are limited to busfactory-owned authorised state; vendor resume is capability-gated | **Partly met** | `busfactory-core/tests/durable_289.rs` | No host uses the durable run; a vendor stop is never resumed (it starts again after a yes) |
 | 9 | Write attempts are worktree-isolated, reviewed and merged only by an approved action | **Partly met** | `busfactory-core/src/worktree.rs` unit tests | No `busfactory attempts` command, TUI screen or MCP tool calls `review`, `approve` or `reject` (docs/DEFERRED.md, #290) |
-| 10 | Two workflow variants can be evaluated against identical fixtures and compared on quality, time and available usage and cost | **Partly met** | `eval_293.rs::ten_cases_two_variants_report_what_was_observed`, `results_that_are_not_the_same_cases_for_every_variant_are_refused` | Synthetic traces; no runner; `unknown` stays `unknown` |
+| 10 | Two route variants can be evaluated against identical fixtures and compared on quality, time and available usage and cost | **Partly met** | `eval_293.rs::ten_cases_two_variants_report_what_was_observed`, `results_that_are_not_the_same_cases_for_every_variant_are_refused` | Synthetic traces; no runner; `unknown` stays `unknown` |
 | 11 | Optional OTLP/Langfuse export is off by default and redacts sensitive content | **Partly met** | `export_292.rs::no_destination_means_no_connection_even_with_otel_env_set`; `otel_292.rs::secrets_are_redacted_before_export_and_names_stay_low_cardinality` | Off because nothing calls it. Langfuse not run |
 | 12 | Provider compliance and release gates, regression fixtures and version compatibility status are documented | **Partly met** | docs/spikes/A1.1-claude-code/terms-gate.md (2026-11-14), docs/PROVIDER-FEASIBILITY.md, docs/COMPATIBILITY.md | The terms gate was due for re-verification "before any release (#295)"; I did not re-read the Anthropic pages for this PR. No dated terms record exists for Codex, Gemini or OpenRouter |
 
@@ -88,11 +88,11 @@ All fifteen are closed except this one. A closed issue here means its reduced sc
 |---|---|---|---|
 | #281 A1.1 spike | GO-WITH-CONDITIONS | docs/spikes/A1.1-claude-code/ | Owner decisions on subscription sign-in and naming still open |
 | #282 A1.2 supervisor, normalised events, trace store | supervisor, evidence trace | `busfactory-supervisor/tests/`, `busfactory-trace/tests/store.rs`, docs/spec/14-evidence-trace.md | |
-| #283 A1.3 workflow compiler, prompt versioning, dry run | compiler and plan hash | `busfactory-core/tests/workflow_compile.rs`, `busfactory/tests/workflow_plan.rs`, D-283 | |
+| #283 A1.3 route compiler, prompt versioning, dry run | compiler and plan hash | `busfactory-core/tests/route_compile.rs`, `busfactory/tests/route_plan.rs`, D-283 | |
 | #284 A1.4 graph, timeline, inspector, replay | views and replay | `busfactory-trace/tests/view.rs`, `fixtures/claude-code/views-284/`, D-284 | |
 | #285 A1.5 reference pilot, scorecard, Phase 1 gate | GO | `busfactory/tests/reference_285.rs`, docs/spikes/A1.5-reference-pilot/ | |
 | #286 A2.1 extension SDK, sandbox host, registry | SDK, local registry, WASM host (#333) | `busfactory-extension/tests/`, D-286 | Network registry, WASI |
-| #287 A2.2 Codex, Gemini, OpenRouter | four sub-issues (#357 to #360) | `codex.rs`, `gemini.rs`, `openrouter_359.rs`, `handoff_360.rs`, D-357 to D-360 | Gemini unverified; consent is an environment variable in the live test |
+| #287 A2.2 Codex, Gemini, OpenRouter | four sub-issues (#357 to #360) | `codex.rs`, `gemini.rs`, `openrouter_359.rs`, `driver_handoff_360.rs`, D-357 to D-360 | Gemini unverified; consent is an environment variable in the live test |
 | #288 A2.3 Jev, scheduler, approvals | pure state machine | `sched_288.rs`, D-288 | No host, no prompt (DEFERRED) |
 | #289 A2.4 durable state | journal and reconciliation | `durable_289.rs`, D-289 | No host; crash-safety edges (DEFERRED) |
 | #290 A2.5 worktree attempts and review | library | `worktree.rs` tests | No command; several edges (DEFERRED) |
@@ -141,7 +141,7 @@ What these numbers are not: pass 2 followed pass 1 within one turn on the same V
 
 Recorded as a comment on #295.
 
-* **What "v2" means.** The issue does not say. I read it as busfactory 0.2.x users moving to the new workflow, extension and provider model, and wrote a short section in docs/MIGRATION.md that says so in its first line. If the owner meant the v2.0 EPIC A spec, that section is the wrong document and a spec-delta note is needed instead.
+* **What "v2" means.** The issue does not say. I read it as busfactory 0.2.x users moving to the new route, extension and provider model, and wrote a short section in docs/MIGRATION.md that says so in its first line. If the owner meant the v2.0 EPIC A spec, that section is the wrong document and a spec-delta note is needed instead.
 * **Where the suite is published.** In the repository: the table above, linked from docs/TESTING.md.
 * **What "v1" means.** The spec's product scope. No version number is chosen here.
 * **chrono.** `cargo deny` fails on RUSTSEC-2026-0543 (unmaintained, no fix, through `rmcp`). I added one reviewed ignore with a review-by date of 2027-02-25 and kept `unmaintained = "all"`. The date is only a comment and a line in docs/RELEASE.md; nothing enforces it.

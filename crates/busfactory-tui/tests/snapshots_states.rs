@@ -17,7 +17,7 @@ const THEMES: [(&str, Theme); 3] = [
 
 fn rig(theme: Theme) -> Rig {
     let mut app = session();
-    worker(
+    driver(
         &mut app,
         2,
         "search",
@@ -25,7 +25,7 @@ fn rig(theme: Theme) -> Rig {
         Some(0.71),
         "running",
     );
-    worker(
+    driver(
         &mut app,
         3,
         "grep",
@@ -33,7 +33,7 @@ fn rig(theme: Theme) -> Rig {
         Some(0.35),
         "partial",
     );
-    worker(
+    driver(
         &mut app,
         4,
         "audit",
@@ -99,14 +99,14 @@ fn disabled() {
     }
 }
 
-/// The menu of a partial run, with the pointer on Fork.
+/// The menu of a partial run, with the pointer on Junction.
 #[test]
 fn menu_open() {
     for (name, theme) in THEMES {
         let mut r = rig(theme);
         let (c, row) = r.centre(HitId::Card(1));
         r.right_down(c, row);
-        let (x, y) = r.find("Fork").unwrap();
+        let (x, y) = r.find("Junction").unwrap();
         r.hover(x + 1, y);
         shot("menu", name, &r);
     }

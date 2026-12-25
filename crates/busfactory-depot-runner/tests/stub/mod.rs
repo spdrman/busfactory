@@ -1,5 +1,5 @@
 //! A stand-in for the coordinator's runner endpoints (#416): one request per connection, over plain
-//! TCP or TLS, with a bearer token per attempt. Shared with the lab test in `busfactory-depot`.
+//! TCP or TLS, with a bearer token per trip. Shared with the lab test in `busfactory-depot`.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -7,40 +7,40 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 
+use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_depot_core::report::{FinalReport, LogChunk, PassengerManifest, RUNNER_API};
-use busfactory_depot_core::snapshot::LuggageManifest;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 #[derive(Default)]
-pub struct Attempt {
+pub struct Trip {
     pub token: String,
     pub manifest: Option<PassengerManifest>,
-    pub snapshot: Option<(LuggageManifest, Vec<u8>)>,
+    pub luggage: Option<(LuggageManifest, Vec<u8>)>,
     pub extras: std::collections::BTreeMap<String, (LuggageManifest, Vec<u8>)>,
     pub logs: Vec<LogChunk>,
     pub reports: Vec<FinalReport>,
     /// Answer the report with a 500, as a coordinator that cannot store it.
     pub refuse_report: bool,
-    /// Answer this many artifact uploads with a 429 first.
+    /// Answer this many parcel uploads with a 429 first.
     pub busy_uploads: u32,
-    /// Digests of the artifact uploads that were taken.
+    /// Digests of the parcel uploads that were taken.
     pub uploaded: Vec<String>,
     pub down: bool,
     pub ack: bool,
     pub forget_posts: u32,
 }
 
-impl Attempt {
+impl Trip {
     pub fn output(&self) -> String {
         self.logs.iter().map(|c| c.data.as_str()).collect()
     }
 }
 
-pub type Attempts = Arc<Mutex<HashMap<String, Attempt>>>;
+pub type Trips = Arc<Mutex<HashMap<String, Trip>>>;
 
 pub struct Stub {
     pub address: SocketAddr,
-    pub attempts: Attempts,
+    pub trips: Trips,
     /// The CA to hand to the runner, when serving TLS.
     pub ca_pem: Option<String>,
 }
@@ -49,14 +49,14 @@ pub struct Stub {
 pub fn serve(listen: impl ToSocketAddrs, tls_name: Option<&str>) -> Stub {
     let listener = TcpListener::bind(listen).unwrap();
     let address = listener.local_addr().unwrap();
-    let attempts = Attempts::default();
+    let trips = Trips::default();
     let tls = tls_name.map(certificate);
     let ca_pem = tls.as_ref().map(|(ca, _)| ca.clone());
     let config = tls.map(|(_, config)| config);
-    let shared = attempts.clone();
+    let shared = trips.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let attempts = shared.clone();
+            let trips = shared.clone();
             let config = config.clone();
             std::thread::spawn(move || match config {
                 Some(config) => {
@@ -64,20 +64,20 @@ pub fn serve(listen: impl ToSocketAddrs, tls_name: Option<&str>) -> Stub {
                         return;
                     };
                     let mut tls = rustls::StreamOwned::new(connection, stream);
-                    answer(&mut tls, &attempts);
+                    answer(&mut tls, &trips);
                     tls.conn.send_close_notify();
                     let _ = tls.flush();
                 }
                 None => {
                     let mut stream = stream;
-                    answer(&mut stream, &attempts);
+                    answer(&mut stream, &trips);
                 }
             });
         }
     });
     Stub {
         address,
-        attempts,
+        trips,
         ca_pem,
     }
 }
@@ -107,7 +107,7 @@ fn certificate(name: &str) -> (String, Arc<rustls::ServerConfig>) {
     (ca.pem(), Arc::new(config))
 }
 
-fn answer(stream: &mut (impl Read + Write), attempts: &Attempts) {
+fn answer(stream: &mut (impl Read + Write), trips: &Trips) {
     let mut reader = BufReader::new(&mut *stream);
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() {
@@ -136,7 +136,7 @@ fn answer(stream: &mut (impl Read + Write), attempts: &Attempts) {
     if reader.read_exact(&mut body).is_err() {
         return;
     }
-    let (status, reply) = route(&method, &path, &token, &body, attempts);
+    let (status, reply) = route(&method, &path, &token, &body, trips);
     let head = format!(
         "HTTP/1.1 {status} -\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         reply.len()
@@ -146,89 +146,78 @@ fn answer(stream: &mut (impl Read + Write), attempts: &Attempts) {
     let _ = stream.flush();
 }
 
-fn route(
-    method: &str,
-    path: &str,
-    token: &str,
-    body: &[u8],
-    attempts: &Attempts,
-) -> (u16, Vec<u8>) {
+fn route(method: &str, path: &str, token: &str, body: &[u8], trips: &Trips) -> (u16, Vec<u8>) {
     let Some((id, tail)) = path
         .strip_prefix(RUNNER_API)
         .and_then(|p| p.trim_start_matches('/').split_once('/'))
     else {
         return (404, Vec::new());
     };
-    let mut attempts = attempts.lock().unwrap();
-    let Some(attempt) = attempts.get_mut(id) else {
+    let mut trips = trips.lock().unwrap();
+    let Some(trip) = trips.get_mut(id) else {
         return (404, Vec::new());
     };
-    if token != attempt.token {
+    if token != trip.token {
         return (401, Vec::new());
     }
-    if attempt.down {
+    if trip.down {
         return (503, Vec::new());
     }
     let found = |bytes: Option<Vec<u8>>| bytes.map_or((404, Vec::new()), |b| (200, b));
     match (method, tail) {
         ("GET", "manifest") => found(
-            attempt
-                .manifest
+            trip.manifest
                 .as_ref()
                 .map(|m| serde_json::to_vec(m).unwrap()),
         ),
-        ("GET", extra) if extra.starts_with("snapshot/extra/") => {
-            let rest = &extra["snapshot/extra/".len()..];
+        ("GET", extra) if extra.starts_with("luggage/extra/") => {
+            let rest = &extra["luggage/extra/".len()..];
             match rest.split_once('/') {
                 Some((name, "manifest")) => found(
-                    attempt
-                        .extras
+                    trip.extras
                         .get(name)
                         .map(|(m, _)| serde_json::to_vec(m).unwrap()),
                 ),
-                Some((name, "archive")) => found(attempt.extras.get(name).map(|(_, a)| a.clone())),
+                Some((name, "archive")) => found(trip.extras.get(name).map(|(_, a)| a.clone())),
                 _ => (404, Vec::new()),
             }
         }
-        ("GET", "snapshot/manifest") => found(
-            attempt
-                .snapshot
+        ("GET", "luggage/manifest") => found(
+            trip.luggage
                 .as_ref()
                 .map(|(m, _)| serde_json::to_vec(m).unwrap()),
         ),
-        ("GET", "snapshot/archive") => found(attempt.snapshot.as_ref().map(|(_, a)| a.clone())),
-        ("POST", "logs") if attempt.ack => {
+        ("GET", "luggage/archive") => found(trip.luggage.as_ref().map(|(_, a)| a.clone())),
+        ("POST", "logs") if trip.ack => {
             let chunks: Vec<LogChunk> = serde_json::from_slice(body).unwrap();
-            if attempt.forget_posts > 0 {
-                attempt.forget_posts -= 1;
+            if trip.forget_posts > 0 {
+                trip.forget_posts -= 1;
             } else {
                 for chunk in chunks {
-                    if chunk.seq == attempt.logs.len() as u64 + 1 {
-                        attempt.logs.push(chunk);
+                    if chunk.seq == trip.logs.len() as u64 + 1 {
+                        trip.logs.push(chunk);
                     }
                 }
             }
-            let reply = serde_json::json!({ "stored_seq": attempt.logs.len() });
+            let reply = serde_json::json!({ "stored_seq": trip.logs.len() });
             (200, serde_json::to_vec(&reply).unwrap())
         }
         ("POST", "logs") => {
             let chunks: Vec<LogChunk> = serde_json::from_slice(body).unwrap();
-            attempt.logs.extend(chunks);
+            trip.logs.extend(chunks);
             (200, Vec::new())
         }
-        ("POST", "report") if attempt.refuse_report => (500, Vec::new()),
+        ("POST", "report") if trip.refuse_report => (500, Vec::new()),
         ("POST", "report") => {
-            attempt.reports.push(serde_json::from_slice(body).unwrap());
+            trip.reports.push(serde_json::from_slice(body).unwrap());
             (200, Vec::new())
         }
-        ("PUT", _) if tail.starts_with("artifacts/") && attempt.busy_uploads > 0 => {
-            attempt.busy_uploads -= 1;
+        ("PUT", _) if tail.starts_with("parcels/") && trip.busy_uploads > 0 => {
+            trip.busy_uploads -= 1;
             (429, Vec::new())
         }
-        ("PUT", _) if tail.starts_with("artifacts/") => {
-            attempt
-                .uploaded
-                .push(tail["artifacts/".len()..].to_string());
+        ("PUT", _) if tail.starts_with("parcels/") => {
+            trip.uploaded.push(tail["parcels/".len()..].to_string());
             (200, Vec::new())
         }
         _ => (404, Vec::new()),

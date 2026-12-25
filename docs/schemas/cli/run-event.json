@@ -30,7 +30,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "RunStarted"
+            "const": "ShiftStarted"
           }
         },
         "required": [
@@ -189,7 +189,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "RouterAnswered"
+            "const": "NavigatorAnswered"
           }
         },
         "required": [
@@ -237,7 +237,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "AdvisorSpoke"
+            "const": "InstructorSpoke"
           }
         },
         "required": [
@@ -357,7 +357,7 @@
       "if": {
         "properties": {
           "type": {
-            "const": "RunFinished"
+            "const": "ShiftFinished"
           }
         },
         "required": [
@@ -447,7 +447,7 @@
           "t",
           "session",
           "exit_code",
-          "handoff"
+          "transfer"
         ],
         "properties": {
           "t": {
@@ -461,7 +461,7 @@
             "minimum": 0,
             "maximum": 12
           },
-          "handoff": {
+          "transfer": {
             "type": [
               "string",
               "null"

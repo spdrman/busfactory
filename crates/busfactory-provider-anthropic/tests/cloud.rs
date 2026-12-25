@@ -565,7 +565,7 @@ fn bad_regions_and_projects_are_config_errors() {
 use std::path::PathBuf;
 
 use busfactory_provider::ProviderErrorKind::*;
-use busfactory_testkit::conformance::{run, Body, Case, Expect, FakeServer, Fixture, Fixtures};
+use busfactory_testkit::conformance::{shift, Body, Case, Expect, FakeServer, Fixture, Fixtures};
 use serde_json::json;
 
 fn load(sub: &str, name: &str, ext: &str) -> Fixture {

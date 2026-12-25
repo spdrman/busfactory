@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use busfactory_core::config::{Config, DepotRoute, Tools};
+use busfactory_core::config::{Config, DepotSwitchboard, Tools};
 use busfactory_core::tools::Bash;
 use busfactory_core::*;
 use busfactory_testkit::xdg_temp;
@@ -47,7 +47,7 @@ async fn run(dir: &Path, program: PathBuf, tools: &Tools, command: &str) {
     );
     let ex = ToolExecutor::new(ToolRegistry::standard(bash));
     let cx = ToolCx {
-        run: RunId::new(),
+        run: ShiftId::new(),
         cwd: dir.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -72,7 +72,7 @@ async fn run(dir: &Path, program: PathBuf, tools: &Tools, command: &str) {
 
 fn tools(platform: Option<&str>) -> Tools {
     Tools {
-        depot_route: vec![DepotRoute {
+        depot_switchboard: vec![DepotSwitchboard {
             pattern: "touch *".into(),
             profile: "unit-test".into(),
             platform: platform.map(Into::into),
@@ -82,7 +82,7 @@ fn tools(platform: Option<&str>) -> Tools {
 }
 
 #[tokio::test]
-async fn a_route_with_a_platform_hands_it_to_depot_run() {
+async fn a_switchboard_rule_with_a_platform_hands_it_to_depot_run() {
     for platform in ["arm64", "amd64", "any"] {
         let dir = xdg_temp();
         let program = fake(dir.path());
@@ -105,7 +105,7 @@ async fn a_route_with_a_platform_hands_it_to_depot_run() {
 }
 
 #[tokio::test]
-async fn a_route_without_a_platform_is_unchanged() {
+async fn a_switchboard_rule_without_a_platform_is_unchanged() {
     let dir = xdg_temp();
     let program = fake(dir.path());
     run(dir.path(), program, &tools(None), "touch x").await;
@@ -118,17 +118,17 @@ async fn a_route_without_a_platform_is_unchanged() {
 #[test]
 fn the_config_reads_a_platform_and_refuses_one_it_cannot_pass_on() {
     let config: Config = toml::from_str(
-        "[[tools.depot_route]]\nmatch = \"cargo *\"\nprofile = \"build\"\nplatform = \"arm64\"\n",
+        "[[tools.depot_switchboard]]\nmatch = \"cargo *\"\nprofile = \"build\"\nplatform = \"arm64\"\n",
     )
     .unwrap();
     assert_eq!(
-        config.tools.depot_route[0].platform.as_deref(),
+        config.tools.depot_switchboard[0].platform.as_deref(),
         Some("arm64")
     );
     assert!(config.problems().is_empty(), "{:?}", config.problems());
-    let bad: Config = toml::from_str("[[tools.depot_route]]\nmatch = \"cargo *\"\nprofile = \"build\"\nplatform = \"arm64; rm x\"\n").unwrap();
+    let bad: Config = toml::from_str("[[tools.depot_switchboard]]\nmatch = \"cargo *\"\nprofile = \"build\"\nplatform = \"arm64; rm x\"\n").unwrap();
     assert_eq!(
         bad.problems().first().map(|p| p.0.as_str()),
-        Some("tools.depot_route.0.platform")
+        Some("tools.depot_switchboard.0.platform")
     );
 }

@@ -1,10 +1,10 @@
                      BUSFACTORY   ·   SONNET 5.5 LEADS   ·   HAIKU 5.5 SWARMS
 ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-  ■ Sonnet 5.5 · lead   ■ Haiku 5.5 · swarm   ■ router · forks   ■ opus 5.5 · advisor
+  ■ Sonnet 5.5 · lead   ■ Haiku 5.5 · drivers   ■ navigator · junctions   ■ opus 5.5 · instructor
 
  ┌ OPUS 5.5 ──────────┐                  ┌ Sonnet 5.5 · main session ───────────┐
- │ advisor · reading  │                  │ edits + runs tests                   │
+ │ instructor · reading  │                  │ edits + runs tests                   │
  │                    │·●················│ effort ▮▮▮▮ high      --model sonnet │
  │ ◆ before a plan    │·                 └──────────────────────────────────────┘
  │ │ reads the whole  │                                      ●
@@ -16,9 +16,9 @@
  │ │ calls │Enter       open run transcript       :           command palette         │
  │ │ tokens│Up k        up / scroll               /           filter / search         │
  │ │ silent│Down j      down / scroll             f           follow newest           │
- │ │ routin│Left h      previous card             [           step time back          │
+ │ │ routin│Left h      previous card             [           stop time back          │
  │ ◇ same e│Right l     next card                 ]           step time forward       │
- │ │ never │x           stop or dismiss run       A           agents screen           │──┐
+ │ │ never │x           stop or dismiss run       A           drivers screen           │──┐
  │ │ code i│r           retry failed run          K           accounts screen         │  │
  │ │ Sonnet│M m         message the run           i           run status              │% │
  │ │ the ad│m           context menu              $           session cost            │  │
@@ -28,19 +28,19 @@
  │         │b           background / foreground   q           quit                    │
  │         │Ctrl+b      wait in background        Esc q       close                   │
  │         │t           lead transcript           Esc         clear the prompt        │
- │         │a           advisor rail              Tab         next tool call          │
+ │         │a           instructor rail              Tab         next tool call          │
  │         │Enter       show last advice          Shift+Tab   previous tool call      │
  │         │p           oldest permission         c           compact the run         │
  │         │y           allow this call                                               │
  └─────────└──────────────────────────────────────────────────────────────────────────┘
 
 ┌ session log ───────────────────────────────────────────────────────────────────────────────────┐
-│ 22:13:20  router     which tool →                                        p=0.94  sharp → code  │
-│ 22:13:20  router     retry or stop →                               p=0.58  split → sonnet 5.5  │
+│ 22:13:20  navigator     which tool →                                        p=0.94  sharp → code  │
+│ 22:13:20  navigator     retry or stop →                               p=0.58  split → sonnet 5.5  │
 │ 22:13:20  opus 5.5   before plan · advice sent                                                 │
 │ 22:13:20  opus 5.5   before plan · reading full session                                        █
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- ~/app $ busfactory --model sonnet --advisor opus
+ ~/app $ busfactory --model sonnet --instructor opus
 
-  haiku [swarming]      subagents [2/3]      opus [reading]      router [ 1,314 forks]
+  haiku [swarming]      drivers [2/3]      opus [reading]      navigator [ 1,314 junctions]

@@ -220,14 +220,14 @@ mod tests {
         let p = paths(tmp.path());
         fs::create_dir_all(p.cache.join("models")).unwrap();
         fs::write(p.cache.join("models/anthropic.json"), "{}").unwrap();
-        fs::create_dir_all(p.data.join("agent-memory/lead")).unwrap();
-        fs::write(p.data.join("agent-memory/lead/MEMORY.md"), "keep").unwrap();
+        fs::create_dir_all(p.data.join("driver-memory/lead")).unwrap();
+        fs::write(p.data.join("driver-memory/lead/MEMORY.md"), "keep").unwrap();
         let now = SystemTime::now();
         prune(&p, now + Duration::from_secs(6 * 86_400), DAY).unwrap();
         assert!(p.cache.join("models/anthropic.json").exists());
         prune(&p, now + Duration::from_secs(8 * 86_400), DAY).unwrap();
         assert!(!p.cache.join("models/anthropic.json").exists());
-        assert!(p.data.join("agent-memory/lead/MEMORY.md").exists());
+        assert!(p.data.join("driver-memory/lead/MEMORY.md").exists());
     }
 
     #[test]

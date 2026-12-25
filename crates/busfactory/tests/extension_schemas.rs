@@ -125,17 +125,17 @@ fn the_schema_names_the_same_capabilities_and_event_kinds_as_the_code() {
         serde_json::from_value::<Capability>(json!(c)).unwrap();
     }
     let kinds = [
-        EventKind::WorkflowStarted,
-        EventKind::StepScheduled,
-        EventKind::RouteDecided,
+        EventKind::JourneyStarted,
+        EventKind::StopScheduled,
+        EventKind::ConnectionDecided,
         EventKind::ApprovalRequested,
         EventKind::ApprovalResolved,
         EventKind::AttemptStarted,
         EventKind::AttemptCompleted,
         EventKind::AttemptFailed,
-        EventKind::AgentStarted,
-        EventKind::AgentStopped,
-        EventKind::TaskDelegated,
+        EventKind::DriverStarted,
+        EventKind::DriverStopped,
+        EventKind::DriverAssigned,
         EventKind::MessageChunk,
         EventKind::ToolStarted,
         EventKind::ToolCompleted,

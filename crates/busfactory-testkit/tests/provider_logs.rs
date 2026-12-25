@@ -41,7 +41,7 @@ fn request(model: &str) -> ChatRequest {
         cache_hint: CacheHint::LastMessage,
         logprobs: false,
         metadata: RequestMetadata {
-            run_id: Some("r".into()),
+            shift_id: Some("r".into()),
             session_id: Some("s".into()),
         },
     }

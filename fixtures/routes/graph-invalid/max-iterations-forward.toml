@@ -1,0 +1,15 @@
+# expect: connection 1: max_iterations is for a connection that goes back to an earlier stop
+[[stop]]
+id = "a"
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+id = "b"
+driver = "general"
+prompt = "q"
+
+[[connection]]
+from = "a"
+to = "b"
+max_iterations = 3

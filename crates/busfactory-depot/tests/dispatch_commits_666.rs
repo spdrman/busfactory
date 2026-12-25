@@ -6,7 +6,7 @@ use busfactory_depot_core::api::ListQuery;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -17,17 +17,17 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(cpus: u64) -> Pool {
+fn fleet(cpus: u64) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: cpus * 1_000_000_000,
@@ -45,16 +45,16 @@ fn pool(cpus: u64) -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         clock,
         coordinator,
     }
 }
 
-impl Pool {
-    fn submit(&self, key: &str) -> JobId {
-        let request: JobRequest = serde_json::from_value(serde_json::json!({
+impl Fleet {
+    fn submit(&self, key: &str) -> TicketId {
+        let request: PassengerRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "test"],
             "image": "rust",
             "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
@@ -63,11 +63,11 @@ impl Pool {
             "idempotency_key": key,
         }))
         .unwrap();
-        self.coordinator.submit(&alice(), &request).unwrap().job_id
+        self.coordinator.submit(&alice(), &request).unwrap().ticket_id
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
     async fn commits_in_a_pass(&self) -> u64 {
@@ -78,84 +78,84 @@ impl Pool {
 }
 
 async fn commits_around_a_head_cancel(waiting: usize) -> (u64, u64, u64) {
-    let pool = pool(1);
-    let jobs: Vec<JobId> = (0..=waiting)
-        .map(|i| pool.submit(&format!("j{i}")))
+    let fleet = fleet(1);
+    let passengers: Vec<TicketId> = (0..=waiting)
+        .map(|i| fleet.submit(&format!("j{i}")))
         .collect();
-    let first = pool.commits_in_a_pass().await;
-    pool.commits_in_a_pass().await;
-    let steady = pool.commits_in_a_pass().await;
-    pool.coordinator.cancel(&alice(), jobs[0]).unwrap();
+    let first = fleet.commits_in_a_pass().await;
+    fleet.commits_in_a_pass().await;
+    let steady = fleet.commits_in_a_pass().await;
+    fleet.coordinator.cancel(&alice(), passengers[0]).unwrap();
     let mut after_cancel = 0;
     for _ in 0..3 {
-        after_cancel += pool.commits_in_a_pass().await;
+        after_cancel += fleet.commits_in_a_pass().await;
     }
     (first, steady, after_cancel)
 }
 
 #[tokio::test]
-async fn a_pass_costs_the_same_commits_however_many_jobs_wait_666() {
+async fn a_pass_costs_the_same_commits_however_many_passengers_wait_666() {
     let (first_few, steady_few, cancel_few) = commits_around_a_head_cancel(2).await;
     let (first_many, steady_many, cancel_many) = commits_around_a_head_cancel(9).await;
-    assert!(first_many <= 3, "{first_many} commits in the first pass with 9 jobs waiting");
-    assert_eq!(first_many, first_few, "the first pass costs more with more jobs waiting");
+    assert!(first_many <= 3, "{first_many} commits in the first pass with 9 passengers waiting");
+    assert_eq!(first_many, first_few, "the first pass costs more with more passengers waiting");
     assert_eq!(steady_many, 0, "{steady_many} commits in a pass where nothing changed");
     assert_eq!(steady_few, 0);
     assert_eq!(
         cancel_many, cancel_few,
-        "cancelling the head of the queue costs more with more jobs waiting"
+        "cancelling the head of the queue costs more with more passengers waiting"
     );
 }
 
 #[tokio::test]
 async fn the_queue_position_stays_current_without_being_journalled_666() {
-    let pool = pool(1);
-    let jobs: Vec<JobId> = (0..4).map(|i| pool.submit(&format!("j{i}"))).collect();
-    pool.commits_in_a_pass().await;
-    pool.commits_in_a_pass().await;
-    let reason = |job: JobId| {
-        pool.coordinator
-            .status(&alice(), job)
+    let fleet = fleet(1);
+    let passengers: Vec<TicketId> = (0..4).map(|i| fleet.submit(&format!("j{i}"))).collect();
+    fleet.commits_in_a_pass().await;
+    fleet.commits_in_a_pass().await;
+    let reason = |passenger: TicketId| {
+        fleet.coordinator
+            .status(&alice(), passenger)
             .unwrap()
             .reason
             .unwrap_or_default()
     };
-    assert!(reason(jobs[3]).contains("number 3 in the queue"), "{}", reason(jobs[3]));
-    pool.coordinator.cancel(&alice(), jobs[0]).unwrap();
-    pool.commits_in_a_pass().await;
-    pool.commits_in_a_pass().await;
-    assert!(reason(jobs[3]).contains("number 2 in the queue"), "{}", reason(jobs[3]));
+    assert!(reason(passengers[3]).contains("number 3 in the queue"), "{}", reason(passengers[3]));
+    fleet.coordinator.cancel(&alice(), passengers[0]).unwrap();
+    fleet.commits_in_a_pass().await;
+    fleet.commits_in_a_pass().await;
+    assert!(reason(passengers[3]).contains("number 2 in the queue"), "{}", reason(passengers[3]));
 }
 
 #[tokio::test]
 async fn ten_placements_in_one_pass_cost_at_most_three_commits_666() {
-    let pool = pool(32);
+    let fleet = fleet(32);
     for i in 0..10 {
-        pool.submit(&format!("j{i}"));
+        fleet.submit(&format!("j{i}"));
     }
-    let commits = pool.commits_in_a_pass().await;
-    assert!(commits <= 3, "{commits} commits to place 10 jobs");
+    let commits = fleet.commits_in_a_pass().await;
+    assert!(commits <= 3, "{commits} commits to place 10 passengers");
 }
 
 #[tokio::test]
 async fn list_shows_the_live_queue_position_666() {
-    let pool = pool(1);
-    let jobs: Vec<JobId> = (0..4).map(|i| pool.submit(&format!("j{i}"))).collect();
-    pool.commits_in_a_pass().await;
-    pool.commits_in_a_pass().await;
-    pool.coordinator.cancel(&alice(), jobs[0]).unwrap();
+    let fleet = fleet(1);
+    let passengers: Vec<TicketId> = (0..4).map(|i| fleet.submit(&format!("j{i}"))).collect();
+    fleet.commits_in_a_pass().await;
+    fleet.commits_in_a_pass().await;
+    fleet.coordinator.cancel(&alice(), passengers[0]).unwrap();
     for _ in 0..3 {
-        pool.commits_in_a_pass().await;
+        fleet.commits_in_a_pass().await;
     }
-    let listed = pool
+    let listed = fleet
         .coordinator
         .list(&alice(), &ListQuery::default())
         .unwrap()
-        .jobs
+        .passengers
         .into_iter()
-        .find(|job| job.id == jobs[3])
+        .find(|passenger| passenger.id == passengers[3])
         .unwrap();
-    let status = pool.coordinator.status(&alice(), jobs[3]).unwrap();
+    let status = fleet.coordinator.status(&alice(), passengers[3]).unwrap();
     assert_eq!(listed.reason, status.reason);
     assert!(
         listed.reason.unwrap_or_default().contains("number 2 in the queue"),
@@ -164,11 +164,11 @@ async fn list_shows_the_live_queue_position_666() {
 }
 
 #[tokio::test]
-async fn a_job_whose_confirm_was_lost_is_not_created_twice_after_a_restart_666() {
+async fn a_passenger_whose_confirm_was_lost_is_not_created_twice_after_a_restart_666() {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 8_000_000_000,
@@ -190,7 +190,7 @@ async fn a_job_whose_confirm_was_lost_is_not_created_twice_after_a_restart_666()
         Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap()
     };
     let coordinator = open();
-    let request: JobRequest = serde_json::from_value(serde_json::json!({
+    let request: PassengerRequest = serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
         "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
@@ -198,22 +198,22 @@ async fn a_job_whose_confirm_was_lost_is_not_created_twice_after_a_restart_666()
         "idempotency_key": "lost",
     }))
     .unwrap();
-    let job = coordinator.submit(&alice(), &request).unwrap().job_id;
+    let passenger = coordinator.submit(&alice(), &request).unwrap().ticket_id;
     coordinator.reconcile().await.unwrap();
     drop(coordinator);
     let journal = rusqlite::Connection::open(state.join("journal.sqlite")).unwrap();
-    journal.execute("UPDATE attempts SET confirmed = 0", []).unwrap();
+    journal.execute("UPDATE trips SET confirmed = 0", []).unwrap();
     drop(journal);
     let coordinator = open();
     for _ in 0..3 {
         coordinator.reconcile().await.unwrap();
     }
-    let status = coordinator.status(&alice(), job).unwrap();
-    assert_eq!(status.state, JobState::Running, "{:?}", status.reason);
-    assert_eq!(status.attempt.number, 1);
+    let status = coordinator.status(&alice(), passenger).unwrap();
+    assert_eq!(status.state, PassengerState::Running, "{:?}", status.reason);
+    assert_eq!(status.trip.number, 1);
     let journal = rusqlite::Connection::open(state.join("journal.sqlite")).unwrap();
     let confirmed: i64 = journal
-        .query_row("SELECT confirmed FROM attempts", [], |r| r.get(0))
+        .query_row("SELECT confirmed FROM trips", [], |r| r.get(0))
         .unwrap();
     assert_eq!(confirmed, 1);
 }

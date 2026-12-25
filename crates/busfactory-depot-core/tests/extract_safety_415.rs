@@ -4,8 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use busfactory_depot_core::snapshot::{
-    unpack, EntryKind, ManifestEntry, SnapshotLimits, LuggageManifest,
+use busfactory_depot_core::luggage::{
+    unpack, EntryKind, ManifestEntry, LuggageLimits, LuggageManifest,
 };
 use busfactory_depot_core::{DepotError, ErrorCode};
 use sha2::{Digest, Sha256};
@@ -66,7 +66,7 @@ fn refused(
         manifest,
         &manifest.digest(),
         Some(&dest),
-        &SnapshotLimits::default(),
+        &LuggageLimits::default(),
     )
     .expect_err("accepted");
     assert!(!dest.exists(), "{error}: left a partial tree");
@@ -105,7 +105,7 @@ fn a_manifest_with_an_unsafe_path_is_refused() {
             &manifest(vec![file(path, b"x")]),
             &[(EntryType::Regular, "x", b"x")],
         );
-        assert_eq!(error.code, ErrorCode::SnapshotInvalid, "{path:?}: {error}");
+        assert_eq!(error.code, ErrorCode::LuggageInvalid, "{path:?}: {error}");
         assert!(
             error.message.contains("safe relative path"),
             "{path:?}: {error}"
@@ -127,7 +127,7 @@ fn a_manifest_with_colliding_or_nested_names_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         let m = manifest(entries);
         let error = refused(&tmp, &m, &[]);
-        assert_eq!(error.code, ErrorCode::SnapshotInvalid, "{m:?}: {error}");
+        assert_eq!(error.code, ErrorCode::LuggageInvalid, "{m:?}: {error}");
         assert!(
             !error.message.contains("archive"),
             "{m:?} got as far as the archive: {error}"
@@ -163,7 +163,7 @@ fn a_link_that_leaves_the_tree_is_refused_even_through_other_links() {
         link("l", "d/up/d"),
         link("dangling", "d/none"),
     ]);
-    ok.check(&SnapshotLimits::default()).unwrap();
+    ok.check(&LuggageLimits::default()).unwrap();
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn the_archive_cannot_name_anything_the_manifest_does_not() {
     for records in cases {
         let tmp = tempfile::tempdir().unwrap();
         let error = refused(&tmp, &m, records);
-        assert_eq!(error.code, ErrorCode::SnapshotInvalid, "{error}");
+        assert_eq!(error.code, ErrorCode::LuggageInvalid, "{error}");
     }
 }
 
@@ -209,7 +209,7 @@ fn only_files_and_links_are_extracted() {
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let error = refused(&tmp, &m, &[(kind, "a", b"")]);
-        assert_eq!(error.code, ErrorCode::SnapshotInvalid, "{kind:?}: {error}");
+        assert_eq!(error.code, ErrorCode::LuggageInvalid, "{kind:?}: {error}");
     }
 }
 
@@ -244,7 +244,7 @@ fn a_truncated_or_garbled_archive_is_refused() {
     let content = vec![7u8; 100_000];
     let m = manifest(vec![file("a", &content)]);
     let good = archive(tmp.path(), &[(EntryType::Regular, "a", &content)]);
-    unpack(&good, &m, &m.digest(), None, &SnapshotLimits::default())
+    unpack(&good, &m, &m.digest(), None, &LuggageLimits::default())
         .expect("the good one verifies");
 
     let bytes = fs::read(&good).unwrap();
@@ -256,10 +256,10 @@ fn a_truncated_or_garbled_archive_is_refused() {
             &m,
             &m.digest(),
             Some(&dest),
-            &SnapshotLimits::default(),
+            &LuggageLimits::default(),
         )
         .unwrap_err();
-        assert_eq!(error.code, ErrorCode::SnapshotInvalid, "{error}");
+        assert_eq!(error.code, ErrorCode::LuggageInvalid, "{error}");
         assert!(!dest.exists());
     }
 }
@@ -275,18 +275,18 @@ fn the_manifest_has_to_match_its_digest_and_the_quotas() {
             (EntryType::Regular, "b", b"12345"),
         ],
     );
-    let limits = SnapshotLimits::default();
+    let limits = LuggageLimits::default();
 
     let other = manifest(vec![file("a", b"x")]).digest();
     let error = unpack(&path, &m, &other, None, &limits).unwrap_err();
-    assert_eq!(error.code, ErrorCode::SnapshotInvalid);
+    assert_eq!(error.code, ErrorCode::LuggageInvalid);
 
     for limits in [
-        SnapshotLimits {
+        LuggageLimits {
             max_bytes: 9,
             ..limits
         },
-        SnapshotLimits {
+        LuggageLimits {
             max_entries: 1,
             ..limits
         },
@@ -311,7 +311,7 @@ fn the_manifest_has_to_match_its_digest_and_the_quotas() {
     newer.version += 1;
     assert_eq!(
         newer.check(&limits).unwrap_err().code,
-        ErrorCode::SnapshotInvalid
+        ErrorCode::LuggageInvalid
     );
 }
 
@@ -328,7 +328,7 @@ fn an_existing_destination_is_left_alone() {
         &m,
         &m.digest(),
         Some(&dest),
-        &SnapshotLimits::default(),
+        &LuggageLimits::default(),
     )
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidArgument);

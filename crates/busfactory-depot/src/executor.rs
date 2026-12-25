@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::DepotConfig;
-use busfactory_depot_core::defaults::PoolDefaults;
+use busfactory_depot_core::defaults::FleetDefaults;
 use busfactory_depot_core::probe::{HostReport, HostShell, HostSpec};
-use busfactory_depot_core::request::JobRequest;
+use busfactory_depot_core::request::PassengerRequest;
 use busfactory_depot_core::resources::ResourceRequest;
-use busfactory_depot_core::worker::{Arch, Availability, Platform};
+use busfactory_depot_core::bus::{Arch, Availability, Platform};
 use busfactory_depot_core::DepotError;
 
 use crate::bench::hook_script;
@@ -18,13 +18,13 @@ use crate::connect::{self, Check, ClientSetup, Files};
 use crate::images::{build_and_push, with_images, BuildRequest, BuildTarget, Built};
 use crate::join::{join, JoinSpec};
 use crate::setup::{Executor, PlannedStep};
-use crate::trust::{self, Node, Trust};
+use crate::trust::{self, Bus, Trust};
 
-pub struct PoolExecutor {
+pub struct FleetExecutor {
     pub shell: Arc<dyn HostShell>,
     pub hosts: Vec<(HostSpec, HostReport)>,
-    pub defaults: PoolDefaults,
-    pub pool: String,
+    pub defaults: FleetDefaults,
+    pub fleet: String,
     pub address: String,
     pub public_name: String,
     pub material_dir: PathBuf,
@@ -58,7 +58,7 @@ fn said(failure: StepFailure) -> String {
     format!("{} failed after {}: {}", failure.step, failure.done.join(", "), failure.why)
 }
 
-impl PoolExecutor {
+impl FleetExecutor {
     fn host(&self, name: &str) -> Result<&(HostSpec, HostReport), String> {
         self.hosts
             .iter()
@@ -90,7 +90,7 @@ impl PoolExecutor {
                 name: self.public_name.clone(),
                 address: self.address.clone(),
                 scratch: self.scratch.clone(),
-                pool: self.pool.clone(),
+                fleet: self.fleet.clone(),
                 coordinator_image: self.coordinator_image.clone(),
                 registry_image: self.registry_image.clone(),
             },
@@ -110,7 +110,7 @@ impl PoolExecutor {
                 ca_pem: material.ca_cert,
                 verify_ref: self.verify_ref.clone().unwrap_or_else(|| format!("{}/none@sha256:{}", self.registry, "0".repeat(64))),
             },
-            &Node { host: spec.clone(), daemon, runtime },
+            &Bus { host: spec.clone(), daemon, runtime },
         )
         .map_err(|e| e.message)?;
         if self.verify_ref.is_none() {
@@ -119,8 +119,8 @@ impl PoolExecutor {
         bootstrap::apply(self.shell.as_ref(), spec, &steps).await.map(drop).map_err(said)
     }
 
-    async fn join(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {
-        let arch = self.host(&node.name)?.1.arch;
+    async fn join(&self, manager: &HostSpec, bus: &HostSpec) -> Result<(), String> {
+        let arch = self.host(&bus.name)?.1.arch;
         let guard_image = crate::guard::image_for(arch, &self.guard_images, self.guard_image.as_deref());
         if guard_image.is_some() {
             crate::join::plain("public name", &self.public_name, "").map_err(|e| format!("guard material: {e}"))?;
@@ -132,9 +132,9 @@ impl PoolExecutor {
             &JoinSpec {
                 manager: manager.clone(),
                 manager_address: self.address.clone(),
-                node: node.clone(),
-                hostname: node.name.clone(),
-                reserve: self.defaults.reserve_for(&node.name).clone(),
+                bus: bus.clone(),
+                hostname: bus.name.clone(),
+                reserve: self.defaults.reserve_for(&bus.name).clone(),
                 label: self.node_label.clone(),
                 helper_image: self.helper_image.clone(),
                 guard_image,
@@ -181,19 +181,19 @@ impl PoolExecutor {
         self.shell.run(manager, "docker kill --signal=HUP depot-coordinator").await.map(drop)
     }
 
-    async fn hook(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {
+    async fn hook(&self, manager: &HostSpec, bus: &HostSpec) -> Result<(), String> {
         let reach = manager.ssh.as_deref().or(manager.address.as_deref()).ok_or_else(|| {
-            format!("{} has neither an ssh target nor an address, so the benchmark hook on {} could not reach it", manager.name, node.name)
+            format!("{} has neither an ssh target nor an address, so the benchmark hook on {} could not reach it", manager.name, bus.name)
         })?;
-        let script = hook_script(reach, &node.name)?;
+        let script = hook_script(reach, &bus.name)?;
         let path = plain_path("hook path", &self.hook_path)?;
         let command = format!("sh -c 'umask 077; mkdir -p \"$(dirname {path})\" && cat > {path} && chmod 700 {path}'");
-        self.shell.run_with_input(node, &command, &script).await.map(drop)
+        self.shell.run_with_input(bus, &command, &script).await.map(drop)
     }
 }
 
 #[async_trait]
-impl Executor for PoolExecutor {
+impl Executor for FleetExecutor {
     async fn execute(&self, step: &PlannedStep) -> Result<(), String> {
         let (kind, name) = step.id.split_once(':').ok_or_else(|| format!("step {} has no kind", step.id))?;
         let manager = &self.host(&step.host)?.0;
@@ -229,7 +229,7 @@ impl Executor for PoolExecutor {
     }
 }
 
-impl PoolExecutor {
+impl FleetExecutor {
     fn manager_name(&self) -> Result<String, String> {
         self.hosts
             .iter()
@@ -256,8 +256,8 @@ impl ClientCheck {
     }
 }
 
-fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64) -> JobRequest {
-    JobRequest {
+fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64) -> PassengerRequest {
+    PassengerRequest {
         alternatives: Vec::new(),
         argv: argv.iter().map(|a| (*a).to_owned()).collect(),
         cwd: ".".into(),
@@ -268,14 +268,14 @@ fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64)
         execution_timeout_seconds: 120,
         pids_limit: 256,
         env: Default::default(),
-        artifacts: Vec::new(),
+        parcels: Vec::new(),
         idempotency_key: key.to_owned(),
-        snapshot: None,
+        luggage: None,
         profile: None,
         project: Some("setup".into()),
-        agent: None,
+        driver: None,
         priority: Default::default(),
-        extra_snapshots: Default::default(),
+        extra_luggage: Default::default(),
         disk_bytes: None,
         requires: Vec::new(),
         gpus: 0,
@@ -290,12 +290,12 @@ fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64)
     }
 }
 
-async fn settled(client: &dyn DepotClient, job: busfactory_depot_core::JobId) -> Result<busfactory_depot_core::JobStatus, String> {
+async fn settled(client: &dyn DepotClient, passenger: busfactory_depot_core::TicketId) -> Result<busfactory_depot_core::PassengerStatus, String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(360);
     loop {
-        let waited = client.wait(job, 30_000).await.map_err(|e| e.message)?;
+        let waited = client.wait(passenger, 30_000).await.map_err(|e| e.message)?;
         if waited.terminal || std::time::Instant::now() >= deadline {
-            return Ok(waited.job);
+            return Ok(waited.passenger);
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -308,11 +308,11 @@ impl Check for ClientCheck {
         crate::doctor::passes(&config).await
     }
 
-    async fn workers(&self) -> Result<Vec<(String, Arch)>, String> {
+    async fn buses(&self) -> Result<Vec<(String, Arch)>, String> {
         let (_, client) = self.client()?;
-        let answer = client.workers().await.map_err(|e| e.message)?;
+        let answer = client.buses().await.map_err(|e| e.message)?;
         Ok(answer
-            .workers
+            .buses
             .into_iter()
             .filter(|w| w.eligible && w.availability == Availability::Ready)
             .map(|w| (w.hostname, w.platform.arch))
@@ -328,21 +328,21 @@ impl Check for ClientCheck {
             .ok_or_else(|| format!("no approved image for {}", arch.as_str()))?;
         let request = throw_away(alias, arch, key, &["uname", "-m"], 500_000_000);
         let sent = client.submit(&request).await.map_err(|e| e.message)?;
-        let job = settled(client.as_ref(), sent.job_id).await?;
-        if job.state != busfactory_depot_core::state::JobState::Succeeded {
-            return Err(format!("job {} ended {}", sent.job_id, job.state.as_str()));
+        let passenger = settled(client.as_ref(), sent.ticket_id).await?;
+        if passenger.state != busfactory_depot_core::state::PassengerState::Succeeded {
+            return Err(format!("passenger {} ended {}", sent.ticket_id, passenger.state.as_str()));
         }
-        let worker = job.attempt.worker_id.clone().unwrap_or_default();
-        let known = client.workers().await.map_err(|e| e.message)?;
+        let bus = passenger.trip.bus_id.clone().unwrap_or_default();
+        let known = client.buses().await.map_err(|e| e.message)?;
         known
-            .workers
+            .buses
             .into_iter()
-            .find(|w| w.id == worker)
+            .find(|w| w.id == bus)
             .map(|w| w.hostname)
-            .ok_or_else(|| format!("job {} ran on a worker the pool no longer lists", sent.job_id))
+            .ok_or_else(|| format!("passenger {} ran on a bus the fleet no longer lists", sent.ticket_id))
     }
 
-    async fn spread(&self, arch: Arch, nodes: &[String], key: &str) -> (std::collections::BTreeSet<String>, String) {
+    async fn spread(&self, arch: Arch, buses: &[String], key: &str) -> (std::collections::BTreeSet<String>, String) {
         let outcome: Result<std::collections::BTreeSet<String>, String> = async {
             let (_, client) = self.client()?;
             let (alias, _) = self
@@ -350,30 +350,30 @@ impl Check for ClientCheck {
                 .iter()
                 .find(|(_, image)| image.arch == arch)
                 .ok_or_else(|| format!("no approved image for {}", arch.as_str()))?;
-            let listed = client.workers().await.map_err(|e| e.message)?.workers;
+            let listed = client.buses().await.map_err(|e| e.message)?.buses;
             let here: Vec<_> = listed
                 .iter()
-                .filter(|w| w.eligible && w.availability == Availability::Ready && w.platform.arch == arch && nodes.contains(&w.hostname))
+                .filter(|w| w.eligible && w.availability == Availability::Ready && w.platform.arch == arch && buses.contains(&w.hostname))
                 .collect();
-            let free = |w: &busfactory_depot_core::WorkerInfo| w.total.nano_cpus.saturating_sub(w.reserved.map_or(0, |r| r.nano_cpus));
+            let free = |w: &busfactory_depot_core::BusInfo| w.total.nano_cpus.saturating_sub(w.reserved.map_or(0, |r| r.nano_cpus));
             let size = here.iter().map(|w| free(w)).min().unwrap_or(0).min(1_000_000_000);
             if size < 100_000_000 {
-                return Err("a node has less than 0.1 CPU free, so no job fits beside the guard".into());
+                return Err("a bus has less than 0.1 CPU free, so no passenger fits beside the guard".into());
             }
             let slots: u64 = here.iter().map(|w| free(w) / size).sum();
             let mut sent = Vec::new();
             for i in 0..slots {
                 let request = throw_away(alias, arch, &format!("{key}-{i}"), &["sleep", "15"], size);
-                sent.push(client.submit(&request).await.map_err(|e| e.message)?.job_id);
+                sent.push(client.submit(&request).await.map_err(|e| e.message)?.ticket_id);
             }
             let mut seen = std::collections::BTreeSet::new();
             for id in sent {
-                let job = settled(client.as_ref(), id).await?;
-                if job.state != busfactory_depot_core::state::JobState::Succeeded {
-                    return Err(format!("job {id} ended {}", job.state.as_str()));
+                let passenger = settled(client.as_ref(), id).await?;
+                if passenger.state != busfactory_depot_core::state::PassengerState::Succeeded {
+                    return Err(format!("passenger {id} ended {}", passenger.state.as_str()));
                 }
-                let worker = job.attempt.worker_id.clone().unwrap_or_default();
-                if let Some(w) = listed.iter().find(|w| w.id == worker) {
+                let bus = passenger.trip.bus_id.clone().unwrap_or_default();
+                if let Some(w) = listed.iter().find(|w| w.id == bus) {
                     seen.insert(w.hostname.clone());
                 }
             }

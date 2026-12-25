@@ -28,11 +28,11 @@ async fn the_clean_up_after_a_task_removes_the_work_volume_its_container_mounted
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let node = connect(&BTreeMap::from([("n1".to_string(), address)]), "local")
+    let bus = connect(&BTreeMap::from([("n1".to_string(), address)]), "local")
         .unwrap()
         .remove("n1")
         .unwrap();
-    after_task(node.as_ref(), SERVICE).await.unwrap();
+    after_task(bus.as_ref(), SERVICE).await.unwrap();
     assert_eq!(api.lock().unwrap().removed_volumes, ["depot-work-a1"]);
 }
 
@@ -43,29 +43,29 @@ async fn the_clean_up_leaves_volumes_that_are_not_work_volumes() {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    let node = connect(&BTreeMap::from([("n1".to_string(), address)]), "local")
+    let bus = connect(&BTreeMap::from([("n1".to_string(), address)]), "local")
         .unwrap()
         .remove("n1")
         .unwrap();
-    after_task(node.as_ref(), SERVICE).await.unwrap();
+    after_task(bus.as_ref(), SERVICE).await.unwrap();
     assert!(api.lock().unwrap().removed_volumes.is_empty());
 }
 
 #[tokio::test]
-async fn a_service_removed_without_node_engines_still_settles() {
+async fn a_service_removed_without_bus_engines_still_settles() {
     use busfactory_depot::swarm::SwarmBackend;
     use busfactory_depot_core::backend::Backend;
-    use docker_api::{node, service, task};
+    use docker_api::{bus, service, task};
 
     let live = service(
         SERVICE,
-        json!({"depot.managed": "true", "depot.pool": "local", "depot.attempt": "a1"}),
+        json!({"depot.managed": "true", "depot.fleet": "local", "depot.trip": "a1"}),
     );
     let mut finished = task(&live, "complete", "n1", "");
     finished["DesiredState"] = json!("shutdown");
     let api: Shared = Arc::new(Mutex::new(Api {
         swarm_active: true,
-        nodes: vec![node("n1", 4, 8)],
+        buses: vec![bus("n1", 4, 8)],
         services: vec![live],
         tasks: vec![finished],
         ..Api::default()

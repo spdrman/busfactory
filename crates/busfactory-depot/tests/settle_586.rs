@@ -8,7 +8,7 @@ use busfactory_depot_core::backend::{service_name, TaskState};
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_depot_core::{TicketId, PassengerRequest, PassengerState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -19,18 +19,18 @@ fn alice() -> Principal {
     }
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool() -> Pool {
+fn fleet() -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker(
+    backend.add_bus(
         "w1",
         ResourceRequest {
             nano_cpus: 4_000_000_000,
@@ -48,7 +48,7 @@ fn pool() -> Pool {
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         clock,
         backend,
@@ -56,7 +56,7 @@ fn pool() -> Pool {
     }
 }
 
-fn request(key: &str) -> JobRequest {
+fn request(key: &str) -> PassengerRequest {
     serde_json::from_value(serde_json::json!({
         "argv": ["cargo", "test"],
         "image": "rust",
@@ -67,42 +67,42 @@ fn request(key: &str) -> JobRequest {
     .unwrap()
 }
 
-impl Pool {
-    fn submit(&self, key: &str) -> JobId {
-        self.coordinator.submit(&alice(), &request(key)).unwrap().job_id
+impl Fleet {
+    fn submit(&self, key: &str) -> TicketId {
+        self.coordinator.submit(&alice(), &request(key)).unwrap().ticket_id
     }
 
-    fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+    fn state(&self, passenger: TicketId) -> PassengerState {
+        self.coordinator.status(&alice(), passenger).unwrap().state
     }
 
-    fn name(&self, job: JobId) -> String {
-        service_name("local", job, 1)
+    fn name(&self, passenger: TicketId) -> String {
+        service_name("local", passenger, 1)
     }
 
     async fn tick(&self) {
         self.coordinator.reconcile().await.unwrap();
     }
 
-    async fn stuck_cancel(&self, key: &str, running: bool) -> JobId {
-        let job = self.submit(key);
+    async fn stuck_cancel(&self, key: &str, running: bool) -> TicketId {
+        let passenger = self.submit(key);
         self.tick().await;
         if !running {
             self.backend
-                .set_task(&self.name(job), TaskState::Starting, None);
+                .set_task(&self.name(passenger), TaskState::Starting, None);
         }
         self.tick().await;
         let before = if running {
-            JobState::Running
+            PassengerState::Running
         } else {
-            JobState::Starting
+            PassengerState::Starting
         };
-        assert_eq!(self.state(job), before);
-        self.backend.stick_removal(&self.name(job));
-        self.coordinator.cancel(&alice(), job).unwrap();
+        assert_eq!(self.state(passenger), before);
+        self.backend.stick_removal(&self.name(passenger));
+        self.coordinator.cancel(&alice(), passenger).unwrap();
         self.tick().await;
-        assert_eq!(self.state(job), JobState::CancelRequested);
-        job
+        assert_eq!(self.state(passenger), PassengerState::CancelRequested);
+        passenger
     }
 }
 
@@ -122,39 +122,39 @@ impl Write for Captured {
 
 #[tokio::test]
 async fn a_cancel_whose_stop_never_confirms_settles_as_cancelled_when_nothing_started() {
-    let pool = pool();
-    let job = pool.stuck_cancel("a", false).await;
-    pool.clock.advance(600_000);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::Cancelled);
+    let fleet = fleet();
+    let passenger = fleet.stuck_cancel("a", false).await;
+    fleet.clock.advance(600_000);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::Cancelled);
     for _ in 0..3 {
-        pool.tick().await;
+        fleet.tick().await;
     }
-    assert_eq!(pool.state(job), JobState::Cancelled);
+    assert_eq!(fleet.state(passenger), PassengerState::Cancelled);
 }
 
 #[tokio::test]
-async fn a_cancel_whose_stop_is_not_confirmed_keeps_that_reason_on_the_job_674() {
-    let pool = pool();
-    let job = pool.stuck_cancel("a", false).await;
-    pool.tick().await;
-    let status = pool.coordinator.status(&alice(), job).unwrap();
-    assert_eq!(status.state, JobState::CancelRequested);
+async fn a_cancel_whose_stop_is_not_confirmed_keeps_that_reason_on_the_passenger_674() {
+    let fleet = fleet();
+    let passenger = fleet.stuck_cancel("a", false).await;
+    fleet.tick().await;
+    let status = fleet.coordinator.status(&alice(), passenger).unwrap();
+    assert_eq!(status.state, PassengerState::CancelRequested);
     let reason = status.reason.expect("a reason");
     assert!(reason.contains("not confirmed"), "{reason}");
 }
 
 #[tokio::test]
 async fn a_cancel_whose_stop_never_confirms_settles_as_unknown_when_the_command_started() {
-    let pool = pool();
-    let job = pool.stuck_cancel("a", true).await;
-    pool.clock.advance(600_000);
-    pool.tick().await;
-    assert_eq!(pool.state(job), JobState::OutcomeUnknown);
+    let fleet = fleet();
+    let passenger = fleet.stuck_cancel("a", true).await;
+    fleet.clock.advance(600_000);
+    fleet.tick().await;
+    assert_eq!(fleet.state(passenger), PassengerState::OutcomeUnknown);
     for _ in 0..3 {
-        pool.tick().await;
+        fleet.tick().await;
     }
-    assert_eq!(pool.state(job), JobState::OutcomeUnknown);
+    assert_eq!(fleet.state(passenger), PassengerState::OutcomeUnknown);
 }
 
 #[tokio::test]
@@ -170,27 +170,27 @@ async fn a_stuck_removal_warns_once_not_on_every_pass() {
         tracing::subscriber::set_global_default(subscriber).unwrap();
         captured
     });
-    let pool = pool();
-    let job = pool.stuck_cancel("a", false).await;
-    pool.clock.advance(121_000);
+    let fleet = fleet();
+    let passenger = fleet.stuck_cancel("a", false).await;
+    fleet.clock.advance(121_000);
     for _ in 0..6 {
-        pool.tick().await;
+        fleet.tick().await;
     }
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     let warnings = log
         .lines()
-        .filter(|l| l.contains(&pool.name(job)) && l.contains("not confirmed stopped"))
+        .filter(|l| l.contains(&fleet.name(passenger)) && l.contains("not confirmed stopped"))
         .count();
     assert_eq!(warnings, 1, "{log}");
 }
 
 #[tokio::test]
-async fn workers_answer_from_the_last_pass_while_the_backend_is_stalled() {
-    let pool = pool();
-    pool.tick().await;
-    pool.backend.set_stalled(true);
-    let answer = tokio::time::timeout(Duration::from_secs(1), pool.coordinator.workers())
+async fn buses_answer_from_the_last_pass_while_the_backend_is_stalled() {
+    let fleet = fleet();
+    fleet.tick().await;
+    fleet.backend.set_stalled(true);
+    let answer = tokio::time::timeout(Duration::from_secs(1), fleet.coordinator.buses())
         .await
-        .expect("the workers call waited for the stalled backend");
-    assert_eq!(answer.workers.len(), 1);
+        .expect("the buses call waited for the stalled backend");
+    assert_eq!(answer.buses.len(), 1);
 }

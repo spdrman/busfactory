@@ -196,8 +196,8 @@ pub fn glitch_freedom<G: Graph>(mk: fn() -> G) {
         &k("model:b"),
         compute(move |t| Value::I64(int(t.get(x)) * 2)),
     );
-    let runs = Arc::new(AtomicUsize::new(0));
-    let counted = runs.clone();
+    let shifts = Arc::new(AtomicUsize::new(0));
+    let counted = shifts.clone();
     let d = g.derived(
         &k("model:d"),
         compute(move |t| {
@@ -208,11 +208,11 @@ pub fn glitch_freedom<G: Graph>(mk: fn() -> G) {
     let seen: Rc<RefCell<Vec<Value>>> = Rc::default();
     let sink = seen.clone();
     g.subscribe(d, Box::new(move |v, _| sink.borrow_mut().push(v.clone())));
-    let base = runs.load(Ordering::SeqCst);
+    let base = shifts.load(Ordering::SeqCst);
     for i in 1..=20i64 {
         g.commit("tick", &[(x, Value::I64(i))]).unwrap();
         assert_eq!(
-            runs.load(Ordering::SeqCst),
+            shifts.load(Ordering::SeqCst),
             base + i as usize,
             "d settles once per commit"
         );
@@ -395,8 +395,8 @@ pub fn dynamic_dependencies<G: Graph>(mk: fn() -> G) {
     let flag = g.input(&k("model:flag"), Value::Bool(true));
     let a = g.input(&k("model:a"), Value::I64(1));
     let b = g.input(&k("model:b"), Value::I64(2));
-    let runs = Arc::new(AtomicUsize::new(0));
-    let counted = runs.clone();
+    let shifts = Arc::new(AtomicUsize::new(0));
+    let counted = shifts.clone();
     let d = g.derived(
         &k("model:d"),
         compute(move |t| {
@@ -409,7 +409,7 @@ pub fn dynamic_dependencies<G: Graph>(mk: fn() -> G) {
             t.get(pick).clone()
         }),
     );
-    let runs = || runs.load(Ordering::SeqCst);
+    let shifts = || shifts.load(Ordering::SeqCst);
     assert_eq!(g.dependencies(d), vec![flag, a]);
     let start = runs();
 
@@ -619,11 +619,11 @@ pub fn layering_violations<G: Graph>(g: &G, keys: &[&str]) -> Vec<(String, Strin
 pub fn layering<G: Graph>(mk: fn() -> G) {
     let mut g = mk();
     let sel = g.input(&k("ctrl:selected"), Value::I64(0));
-    let runs = g.input(&k("model:run:1:turns"), Value::I64(0));
+    let shifts = g.input(&k("model:shift:1:turns"), Value::I64(0));
     let tick = g.input(&k("eng:tick"), Value::I64(0));
     g.derived(
         &k("model:counts"),
-        compute(move |t| Value::I64(int(t.get(runs)) + int(t.get(tick)))),
+        compute(move |t| Value::I64(int(t.get(shifts)) + int(t.get(tick)))),
     );
     g.derived(
         &k("view:card"),
@@ -639,7 +639,7 @@ pub fn layering<G: Graph>(mk: fn() -> G) {
     );
     let keys = [
         "ctrl:selected",
-        "model:run:1:turns",
+        "model:shift:1:turns",
         "eng:tick",
         "model:counts",
         "view:card",

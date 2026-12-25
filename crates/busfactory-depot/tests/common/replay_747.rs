@@ -1,7 +1,7 @@
+use busfactory_depot_core::bus::BusLoad;
 use busfactory_depot_core::clock::Clock;
-use busfactory_depot_core::config::JobSpec;
-use busfactory_depot_core::worker::NodeLoad;
-use busfactory_depot_core::{Arch, JobId, JobState};
+use busfactory_depot_core::config::PassengerSpec;
+use busfactory_depot_core::{Arch, PassengerState, TicketId};
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use busfactory_depot_core::backend::service_name;
 use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::fake::FakeBackend;
-use busfactory_depot_core::{Availability, JobRequest, Platform, ResourceRequest, WorkerInfo};
+use busfactory_depot_core::{Availability, BusInfo, PassengerRequest, Platform, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -22,8 +22,8 @@ fn size(cpus: u64, gib: u64) -> ResourceRequest {
     }
 }
 
-fn worker(id: &str, arch: Arch, total: ResourceRequest) -> WorkerInfo {
-    WorkerInfo {
+fn bus(id: &str, arch: Arch, total: ResourceRequest) -> BusInfo {
+    BusInfo {
         id: id.into(),
         hostname: id.into(),
         platform: Platform { arch },
@@ -49,7 +49,7 @@ fn worker(id: &str, arch: Arch, total: ResourceRequest) -> WorkerInfo {
     }
 }
 
-struct Pool {
+struct Fleet {
     _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
@@ -57,11 +57,11 @@ struct Pool {
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(table: &str) -> Pool {
+fn fleet(table: &str) -> Fleet {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    let mut config = DepotConfig::parse(&format!("[pool]\n{table}")).unwrap();
+    let mut config = DepotConfig::parse(&format!("[fleet]\n{table}")).unwrap();
     config.server.state_dir = dir.path().join("state");
     for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {
         config.images.insert(
@@ -75,7 +75,7 @@ fn pool(table: &str) -> Pool {
     }
     let coordinator =
         Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
-    Pool {
+    Fleet {
         _dir: dir,
         clock,
         backend,
@@ -84,17 +84,17 @@ fn pool(table: &str) -> Pool {
     }
 }
 
-impl Pool {
-    fn node(&self, id: &str, arch: Arch, total: ResourceRequest) {
-        self.backend.add_worker_info(worker(id, arch, total));
+impl Fleet {
+    fn bus(&self, id: &str, arch: Arch, total: ResourceRequest) {
+        self.backend.add_bus_info(bus(id, arch, total));
     }
 
-    fn send(&self, request: &JobRequest) -> JobId {
+    fn send(&self, request: &PassengerRequest) -> TicketId {
         let alice = Principal {
             name: "alice".into(),
             operator: false,
         };
-        self.coordinator.submit(&alice, request).unwrap().job_id
+        self.coordinator.submit(&alice, request).unwrap().ticket_id
     }
 
     async fn tick(&self) {
@@ -103,16 +103,16 @@ impl Pool {
         }
     }
 
-    fn status(&self, job: JobId) -> busfactory_depot_core::JobStatus {
+    fn status(&self, passenger: TicketId) -> busfactory_depot_core::PassengerStatus {
         let alice = Principal {
             name: "alice".into(),
             operator: false,
         };
-        self.coordinator.status(&alice, job).unwrap()
+        self.coordinator.status(&alice, passenger).unwrap()
     }
 
-    fn end(&self, job: JobId) {
-        self.backend.finish(&service_name("local", job, 1), 0);
+    fn end(&self, passenger: TicketId) {
+        self.backend.finish(&service_name("local", passenger, 1), 0);
     }
 }
 
@@ -159,7 +159,7 @@ pub enum Shape {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Jobs {
+pub enum Passengers {
     Portable,
     Pinned,
 }
@@ -192,41 +192,41 @@ pub struct Waits {
     pub delay: Spread,
 }
 
-pub async fn replay(shape: Shape, jobs: Jobs) -> Waits {
+pub async fn replay(shape: Shape, passengers: Passengers) -> Waits {
     let limit = match shape {
-        Shape::MarsLimited => "unreported_max_jobs = 2\n",
+        Shape::MarsLimited => "unreported_max_passengers = 2\n",
         _ => "",
     };
-    let pool = pool(limit);
+    let fleet = fleet(limit);
     if !matches!(shape, Shape::MarsGone) {
-        pool.node("mars", Arch::Amd64, size(27, 27));
+        fleet.bus("mars", Arch::Amd64, size(27, 27));
     }
-    pool.node("macbook", Arch::Arm64, size(6, 19));
+    fleet.bus("macbook", Arch::Arm64, size(6, 19));
     let rows = rows();
-    let start = pool.clock.now_ms();
+    let start = fleet.clock.now_ms();
     let mut next = 0;
-    let mut waiting: Vec<(JobId, usize)> = Vec::new();
-    let mut running: Vec<(u64, JobId)> = Vec::new();
+    let mut waiting: Vec<(TicketId, usize)> = Vec::new();
+    let mut running: Vec<(u64, TicketId)> = Vec::new();
     let mut delays: Vec<u64> = Vec::new();
     let mut starts: Vec<u64> = Vec::new();
     let mut idle = 0;
     let mut unfit = 0;
     let never_started = loop {
-        let now = pool.clock.now_ms() - start;
-        running.retain(|(end, job)| {
+        let now = fleet.clock.now_ms() - start;
+        running.retain(|(end, passenger)| {
             if *end <= now {
-                pool.end(*job);
+                fleet.end(*passenger);
             }
             *end > now
         });
         while next < rows.len() && rows[next].submit_ms <= now {
             let row = &rows[next];
-            let spec = JobSpec {
+            let spec = PassengerSpec {
                 argv: vec!["cargo".into(), "test".into()],
                 cpu: Some(row.cpu.to_string()),
                 memory: Some(format!("{}MiB", row.mem_mib)),
                 image: Some(
-                    if jobs == Jobs::Pinned && row.arch == Arch::Arm64 {
+                    if passengers == Passengers::Pinned && row.arch == Arch::Arm64 {
                         "rust-arm64"
                     } else {
                         "rust"
@@ -236,18 +236,18 @@ pub async fn replay(shape: Shape, jobs: Jobs) -> Waits {
                 idempotency_key: Some(format!("row-{next}")),
                 class: Some(format!("c{}", row.class)),
                 cache_key: row.cache.as_ref().map(|c| format!("k{c}")),
-                ..JobSpec::default()
+                ..PassengerSpec::default()
             };
-            let request = match jobs {
-                Jobs::Portable => pool.config.any_arch(spec).unwrap(),
-                Jobs::Pinned => pool.config.request(spec).unwrap(),
+            let request = match passengers {
+                Passengers::Portable => fleet.config.any_arch(spec).unwrap(),
+                Passengers::Pinned => fleet.config.request(spec).unwrap(),
             };
-            waiting.push((pool.send(&request), next));
+            waiting.push((fleet.send(&request), next));
             next += 1;
         }
-        pool.coordinator.report_load(
+        fleet.coordinator.report_load(
             "macbook",
-            NodeLoad {
+            BusLoad {
                 cpu_pct: 0,
                 io_pct: 0,
                 memory_pct: 1,
@@ -255,13 +255,13 @@ pub async fn replay(shape: Shape, jobs: Jobs) -> Waits {
                 cpu_busy_pct: Some(0),
             },
         );
-        pool.tick().await;
+        fleet.tick().await;
         let mut still = Vec::new();
-        for (job, index) in waiting {
-            let status = pool.status(job);
+        for (passenger, index) in waiting {
+            let status = fleet.status(passenger);
             match status.state {
-                JobState::Queued => still.push((job, index)),
-                JobState::Unschedulable => unfit += 1,
+                PassengerState::Queued => still.push((passenger, index)),
+                PassengerState::Unschedulable => unfit += 1,
                 _ => {
                     let row = &rows[index];
                     let arch = status.request.platform.arch;
@@ -274,7 +274,7 @@ pub async fn replay(shape: Shape, jobs: Jobs) -> Waits {
                         Arch::Amd64 => row.run_ms,
                         _ => row.run_ms * 1000 / ARM_RUN_PERMILLE,
                     };
-                    running.push((now + run, job));
+                    running.push((now + run, passenger));
                     starts.push((now - row.submit_ms) / 1000);
                     delays.push((now + run - row.submit_ms - best) / 1000);
                 }
@@ -290,19 +290,23 @@ pub async fn replay(shape: Shape, jobs: Jobs) -> Waits {
             if waiting.is_empty() {
                 break 0;
             }
-            if jobs == Jobs::Pinned && idle >= 20 {
+            if passengers == Passengers::Pinned && idle >= 20 {
                 break waiting.len();
             }
             let why = waiting
                 .first()
-                .map(|(job, _)| pool.status(*job).reason.unwrap_or_default())
+                .map(|(passenger, _)| fleet.status(*passenger).reason.unwrap_or_default())
                 .unwrap_or_default();
-            assert!(idle < 200, "{} jobs never started: {why}", waiting.len());
-            pool.clock.advance(15_000);
+            assert!(
+                idle < 200,
+                "{} passengers never started: {why}",
+                waiting.len()
+            );
+            fleet.clock.advance(15_000);
             continue;
         };
         idle = 0;
-        pool.clock.advance(at.saturating_sub(now).max(1000));
+        fleet.clock.advance(at.saturating_sub(now).max(1000));
     };
     Waits {
         started: delays.len(),

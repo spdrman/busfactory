@@ -3,9 +3,9 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use busfactory_depot::cleanup::{
-    after_task, ceiling_entries, repo_of, retention_for_ceiling, sweep, trim_images, ImageInfo, NodeDocker, Policy, Resource,
+    after_task, ceiling_entries, repo_of, retention_for_ceiling, sweep, trim_images, ImageInfo, BusDocker, Policy, Resource,
 };
-use busfactory_depot::cleanup_docker::is_pool_service;
+use busfactory_depot::cleanup_docker::is_fleet_service;
 
 const GB: u64 = 1_000_000_000;
 
@@ -20,12 +20,12 @@ struct State {
 }
 
 #[derive(Default)]
-struct Node {
+struct Bus {
     state: Mutex<State>,
 }
 
 #[async_trait]
-impl NodeDocker for Node {
+impl BusDocker for Bus {
     async fn images(&self) -> Result<Vec<ImageInfo>, String> {
         Ok(self.state.lock().unwrap().images.clone())
     }
@@ -85,16 +85,16 @@ fn resource(id: &str, bytes: u64) -> Resource {
 }
 
 fn policy() -> Policy {
-    Policy { approved: vec!["aaa".into()], keep_last: 2, pool_repos: vec!["registry:5000/depot-rust".into()] }
+    Policy { approved: vec!["aaa".into()], keep_last: 2, fleet_repos: vec!["registry:5000/depot-rust".into()] }
 }
 
-fn ids(n: &Node) -> Vec<String> {
+fn ids(n: &Bus) -> Vec<String> {
     n.state.lock().unwrap().images.iter().map(|i| i.id.clone()).collect()
 }
 
 #[tokio::test]
 async fn trim_keeps_approved_digests_the_last_used_ones_and_what_a_task_runs() {
-    let n = Node::default();
+    let n = Bus::default();
     {
         let mut s = n.state.lock().unwrap();
         let rust = "registry:5000/depot-rust";
@@ -116,8 +116,8 @@ async fn trim_keeps_approved_digests_the_last_used_ones_and_what_a_task_runs() {
 }
 
 #[tokio::test]
-async fn trim_never_touches_an_image_that_is_not_the_pools_own_runner_image() {
-    let n = Node::default();
+async fn trim_never_touches_an_image_that_is_not_the_fleets_own_runner_image() {
+    let n = Bus::default();
     {
         let mut s = n.state.lock().unwrap();
         let mut dangling = image("dangling", "none", "ggg", GB, 1);
@@ -139,7 +139,7 @@ async fn trim_never_touches_an_image_that_is_not_the_pools_own_runner_image() {
 
 #[tokio::test]
 async fn with_no_shortfall_a_sweep_removes_nothing() {
-    let n = Node::default();
+    let n = Bus::default();
     n.state.lock().unwrap().images = vec![image("old", "registry:5000/depot-rust", "ddd", GB, 1)];
     let report = sweep(&n, &policy(), 0, &HashSet::new()).await.unwrap();
     assert!(report.removed.is_empty());
@@ -148,7 +148,7 @@ async fn with_no_shortfall_a_sweep_removes_nothing() {
 
 #[tokio::test]
 async fn a_sweep_takes_the_oldest_unapproved_images_first_and_stops_once_the_shortfall_is_made_up() {
-    let n = Node::default();
+    let n = Bus::default();
     {
         let mut s = n.state.lock().unwrap();
         let rust = "registry:5000/depot-rust";
@@ -167,8 +167,8 @@ async fn a_sweep_takes_the_oldest_unapproved_images_first_and_stops_once_the_sho
 }
 
 #[tokio::test]
-async fn when_images_are_not_enough_it_goes_on_to_the_pools_stopped_containers_and_no_further() {
-    let n = Node::default();
+async fn when_images_are_not_enough_it_goes_on_to_the_fleets_stopped_containers_and_no_further() {
+    let n = Bus::default();
     {
         let mut s = n.state.lock().unwrap();
         s.images = vec![image("old", "registry:5000/depot-rust", "ddd", GB, 1)];
@@ -186,7 +186,7 @@ async fn when_images_are_not_enough_it_goes_on_to_the_pools_stopped_containers_a
 
 #[tokio::test]
 async fn a_removal_that_fails_is_reported_and_the_sweep_carries_on() {
-    let n = Node::default();
+    let n = Bus::default();
     {
         let mut s = n.state.lock().unwrap();
         s.images = vec![image("old", "registry:5000/depot-rust", "ddd", GB, 1)];
@@ -201,20 +201,20 @@ async fn a_removal_that_fails_is_reported_and_the_sweep_carries_on() {
 
 #[tokio::test]
 async fn after_a_task_what_it_left_behind_is_removed_and_the_bytes_are_counted() {
-    let n = Node::default();
+    let n = Bus::default();
     let mut anonymous = resource("anon-volume", 1000);
     anonymous.volume = true;
-    n.state.lock().unwrap().leftovers = vec![resource("job-container", 3), anonymous.clone()];
-    n.state.lock().unwrap().containers = vec![resource("job-container", 3)];
+    n.state.lock().unwrap().leftovers = vec![resource("passenger-container", 3), anonymous.clone()];
+    n.state.lock().unwrap().containers = vec![resource("passenger-container", 3)];
     n.state.lock().unwrap().volumes = vec![anonymous];
     let freed = after_task(&n, "depot-local-j1-a1").await.unwrap();
     assert_eq!(freed.bytes, 1003);
-    assert_eq!(freed.removed, ["job-container", "anon-volume"]);
+    assert_eq!(freed.removed, ["passenger-container", "anon-volume"]);
 }
 
 #[tokio::test]
 async fn a_task_that_left_nothing_frees_nothing() {
-    let n = Node::default();
+    let n = Bus::default();
     let freed = after_task(&n, "depot-local-j1-a1").await.unwrap();
     assert_eq!(freed.bytes, 0);
     assert!(freed.removed.is_empty());
@@ -229,11 +229,11 @@ fn a_repository_is_the_reference_without_its_tag_or_digest_and_a_registry_port_i
 }
 
 #[test]
-fn only_a_service_of_this_pool_makes_a_container_the_pools() {
-    assert!(is_pool_service("local", Some("depot-local-0194-1")));
-    assert!(!is_pool_service("local", Some("depot-other-0194-1")));
-    assert!(!is_pool_service("local", Some("postgres")));
-    assert!(!is_pool_service("local", None));
+fn only_a_service_of_this_fleet_makes_a_container_the_fleets() {
+    assert!(is_fleet_service("local", Some("depot-local-0194-1")));
+    assert!(!is_fleet_service("local", Some("depot-other-0194-1")));
+    assert!(!is_fleet_service("local", Some("postgres")));
+    assert!(!is_fleet_service("local", None));
 }
 
 #[test]
@@ -247,20 +247,20 @@ fn the_state_dir_ceiling_shortens_retention_just_enough() {
 }
 
 #[test]
-fn snapshots_count_toward_the_ceiling_along_with_logs_and_artifacts() {
+fn luggage_count_toward_the_ceiling_along_with_logs_and_parcels() {
     let day = 86_400_000u64;
     let now = 10 * day;
-    let attempts = [(9 * day, 10u64)];
-    let snapshots = [(8 * day, 100u64), (2 * day, 100)];
-    let entries = ceiling_entries(&attempts, &snapshots, now);
+    let trips = [(9 * day, 10u64)];
+    let luggage = [(8 * day, 100u64), (2 * day, 100)];
+    let entries = ceiling_entries(&trips, &luggage, now);
     assert_eq!(entries, [(1, 10), (2, 100), (8, 100)]);
     assert_eq!(retention_for_ceiling(&entries, 120, 10), 7);
-    assert_eq!(retention_for_ceiling(&ceiling_entries(&attempts, &[], now), 120, 10), 10);
+    assert_eq!(retention_for_ceiling(&ceiling_entries(&trips, &[], now), 120, 10), 10);
 }
 
 #[tokio::test]
 async fn a_stopped_container_whose_service_still_exists_is_left_for_its_logs() {
-    let n = Node::default();
+    let n = Bus::default();
     let mut live = resource("live", GB);
     live.service = Some("depot-lab-j1-1".into());
     let mut gone = resource("gone", GB);
@@ -273,16 +273,16 @@ async fn a_stopped_container_whose_service_still_exists_is_left_for_its_logs() {
 }
 
 #[test]
-fn a_public_image_is_never_a_pool_repository_but_the_pools_own_registry_is() {
+fn a_public_image_is_never_a_fleet_repository_but_the_fleets_own_registry_is() {
     let refs = [
         "rust@sha256:aaaa",
         "ubuntu:24.04",
         "registry.local:5000/depot-rust@sha256:bbbb",
-        "10.0.0.5:5000/depot-node:1",
+        "10.0.0.5:5000/depot-bus:1",
         "localhost:5000/depot-x",
     ];
     assert_eq!(
-        busfactory_depot::cleanup::pool_repos(refs),
-        ["registry.local:5000/depot-rust", "10.0.0.5:5000/depot-node", "localhost:5000/depot-x"]
+        busfactory_depot::cleanup::fleet_repos(refs),
+        ["registry.local:5000/depot-rust", "10.0.0.5:5000/depot-bus", "localhost:5000/depot-x"]
     );
 }

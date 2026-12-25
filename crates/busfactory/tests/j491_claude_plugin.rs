@@ -55,7 +55,7 @@ fn j531_the_wrapper_grants_attach_run_by_default_and_the_docs_say_so() {
     let docs = read("docs/MCP.md");
     let default = line_with(&docs, "By default it grants");
     assert!(default.contains("`attach-run`"), "{default}");
-    for tool in ["attached_workflow_run", "attached_workflow_status", "attached_workflow_cancel", "attached_workflow_resume"] {
+    for tool in ["attached_route_run", "attached_journey_status", "attached_journey_cancel", "attached_journey_resume"] {
         assert!(docs.contains(tool), "docs/MCP.md does not name {tool}");
     }
 }
@@ -70,8 +70,8 @@ fn j531_the_cli_accepts_allow_attach_run() {
 #[test]
 fn j491_release_verify_runs_the_plugin_check_after_the_build_with_the_binary() {
     let text = read(".github/workflows/release-verify.yml");
-    let build = text.find("cargo build --workspace").expect("no cargo build step");
-    let check = text.find("check-claude-plugin.sh").expect("no plugin check step");
+    let build = text.find("cargo build --workspace").expect("no cargo build stop");
+    let check = text.find("check-claude-plugin.sh").expect("no plugin check stop");
     assert!(check > build, "the plugin check runs before the build, so it has no binary to cross-check");
     let line = line_with(&text, "check-claude-plugin.sh");
     assert!(line.contains("BUSFACTORY_BIN=target/debug/busfactory"), "the check does not get the built binary: {line}");

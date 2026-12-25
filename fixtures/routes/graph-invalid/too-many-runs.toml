@@ -1,0 +1,15 @@
+# expect: can start up to 3 driver shifts, more than limits.max_driver_shifts = 2
+[[stop]]
+driver = "plan"
+prompt = "p {{input}}"
+
+[[stop]]
+driver = "general"
+prompt = "q {{prev.summary}}"
+
+[[stop]]
+driver = "explore"
+prompt = "r {{prev.summary}}"
+
+[limits]
+max_driver_shifts = 2

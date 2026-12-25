@@ -1,27 +1,27 @@
 //! The `view:` nodes of the screens beyond the dashboard (05 section 3): the permission modal, the
-//! palette, the agents and accounts screens and the transcript. Same rule as `view.rs`: a widget
+//! palette, the drivers and accounts screens and the transcript. Same rule as `view.rs`: a widget
 //! draws exactly one of them and sees nothing but its `Value`.
 
 use busfactory_core::state::store::{Row, Store};
 use busfactory_core::state::value::{as_i64, as_list, as_str, get, list, map, n, s};
 use busfactory_core::state::{
-    router_last, run_key, transcript_body, ACCOUNTS, ADVISOR_STATE, AGENTS_DEFS, AGENTS_WARNINGS,
-    CLOCK_MS, MODAL, PALETTE_TEXT, PERMISSIONS_OPEN, RECORDED_SHOWN, ROUTER_FORKS, RUNS_ORDER,
-    SCREEN_SEL, SESSION_ASSIST, SIZE, TRANSCRIPT_UI, WORKFLOWS, WORKFLOW_SHOWN,
+    navigator_last, shift_key, transcript_body, ACCOUNTS, CLOCK_MS, DRIVERS_DEFS, DRIVERS_WARNINGS,
+    INSTRUCTOR_STATE, MODAL, NAVIGATOR_JUNCTIONS, PALETTE_TEXT, PERMISSIONS_OPEN, RECORDED_SHOWN,
+    ROUTES, ROUTE_SHOWN, SCREEN_SEL, SESSION_ASSIST, SHIFTS_ORDER, SIZE, TRANSCRIPT_UI,
 };
-use busfactory_core::{ModelTarget, RunStatus};
+use busfactory_core::{ModelTarget, ShiftStatus};
 use busfactory_graph::{Tracker, Value};
 
 pub const PERMISSION: &str = "view:permission";
 pub const PALETTE: &str = "view:palette";
-pub const AGENTS: &str = "view:agents";
+pub const DRIVERS: &str = "view:drivers";
 pub const ACCOUNTS_VIEW: &str = "view:accounts";
 pub const TRANSCRIPT: &str = "view:transcript";
 pub const RUN_STATUS: &str = "view:run_status";
 pub const COST: &str = "view:cost";
 pub const MODELS: &str = "view:models";
 pub const PROVIDERS: &str = "view:providers";
-pub const WORKFLOWS_VIEW: &str = "view:workflows";
+pub const ROUTES_VIEW: &str = "view:routes";
 
 /// The palette's fuzzy match: every character of `needle` in `hay`, in order. A run of
 /// consecutive characters and a match at the start of a word score higher. `None` is no match.
@@ -67,17 +67,17 @@ pub fn permission(store: &Store, t: &mut Tracker) -> Value {
     let first = &open[0];
     let run = get(first, "run").and_then(as_str).unwrap_or("").to_owned();
     let meta = t
-        .get_key(&run_key(&run, "meta"))
+        .get_key(&shift_key(&run, "meta"))
         .cloned()
         .unwrap_or(Value::Null);
     let role = get(&meta, "role").and_then(as_str).unwrap_or("");
     map([
         ("id", get(first, "id").cloned().unwrap_or(Value::Null)),
-        ("agent", get(first, "agent").cloned().unwrap_or(s(""))),
+        ("driver", get(first, "driver").cloned().unwrap_or(s(""))),
         ("run", s(&run)),
-        ("run_short", s(&short(&run))),
+        ("shift_short", s(&short(&run))),
         ("tool", get(first, "tool").cloned().unwrap_or(s(""))),
-        // A workflow write asks every time, so the modal does not offer "always" for it.
+        // A route write asks every time, so the modal does not offer "always" for it.
         (
             "always",
             Value::Bool(
@@ -126,17 +126,17 @@ pub fn palette(t: &mut Tracker) -> Value {
             hint.to_owned(),
         ));
     }
-    for d in t.get_key(AGENTS_DEFS).map(as_list).unwrap_or_default() {
+    for d in t.get_key(DRIVERS_DEFS).map(as_list).unwrap_or_default() {
         let name = get(d, "name").and_then(as_str).unwrap_or("");
         all.push((
-            format!("agent:{name}"),
-            "agent",
-            format!("delegate to {name}"),
+            format!("driver:{name}"),
+            "driver",
+            format!("assign to {name}"),
             get(d, "role").and_then(as_str).unwrap_or("").to_owned(),
         ));
     }
     let order: Vec<String> = t
-        .get_key(RUNS_ORDER)
+        .get_key(SHIFTS_ORDER)
         .map(as_list)
         .unwrap_or_default()
         .iter()
@@ -145,19 +145,19 @@ pub fn palette(t: &mut Tracker) -> Value {
         .collect();
     for id in order.iter().rev() {
         let meta = t
-            .get_key(&run_key(id, "meta"))
+            .get_key(&shift_key(id, "meta"))
             .cloned()
             .unwrap_or(Value::Null);
-        let agent = get(&meta, "agent").and_then(as_str).unwrap_or("");
+        let driver = get(&meta, "driver").and_then(as_str).unwrap_or("");
         let status = t
-            .get_key(&run_key(id, "status"))
+            .get_key(&shift_key(id, "status"))
             .and_then(as_str)
             .unwrap_or("")
             .to_owned();
         all.push((
             format!("run:{id}"),
             "run",
-            format!("run {agent} {}", short(id)),
+            format!("run {driver} {}", short(id)),
             status,
         ));
     }
@@ -193,12 +193,12 @@ pub fn palette(t: &mut Tracker) -> Value {
     map([("text", s(&text)), ("sel", n(sel)), ("items", list(items))])
 }
 
-pub fn agents(store: &Store, t: &mut Tracker) -> Value {
-    if t.get_key(MODAL).and_then(as_str) != Some("agents") {
+pub fn drivers(store: &Store, t: &mut Tracker) -> Value {
+    if t.get_key(MODAL).and_then(as_str) != Some("drivers") {
         return Value::Null;
     }
     let defs = t
-        .get_key(AGENTS_DEFS)
+        .get_key(DRIVERS_DEFS)
         .map(as_list)
         .unwrap_or_default()
         .to_vec();
@@ -228,7 +228,7 @@ pub fn agents(store: &Store, t: &mut Tracker) -> Value {
         .map(|p| text_of(store, p))
         .unwrap_or_default();
     let preview: Vec<Value> = preview.lines().take(40).map(s).collect();
-    let warnings = t.get_key(AGENTS_WARNINGS).map(as_list).unwrap_or_default();
+    let warnings = t.get_key(DRIVERS_WARNINGS).map(as_list).unwrap_or_default();
     map([
         ("rows", list(rows)),
         ("sel", n(sel)),
@@ -241,18 +241,14 @@ pub fn agents(store: &Store, t: &mut Tracker) -> Value {
     ])
 }
 
-/// `view:workflows`: the rows of `/workflow list` with the selection, the text of `/workflow
+/// `view:routes`: the rows of `/route list` with the selection, the text of `/route
 /// show` as lines with its summary, or the text `/runs` read. Null unless one of those modals is
 /// open.
-pub fn workflows(store: &Store, t: &mut Tracker) -> Value {
+pub fn routes(store: &Store, t: &mut Tracker) -> Value {
     let modal = t.get_key(MODAL).and_then(as_str).map(str::to_owned);
     match modal.as_deref() {
-        Some("workflows") => {
-            let rows = t
-                .get_key(WORKFLOWS)
-                .map(as_list)
-                .unwrap_or_default()
-                .to_vec();
+        Some("routes") => {
+            let rows = t.get_key(ROUTES).map(as_list).unwrap_or_default().to_vec();
             let sel = t
                 .get_key(SCREEN_SEL)
                 .and_then(as_i64)
@@ -260,8 +256,8 @@ pub fn workflows(store: &Store, t: &mut Tracker) -> Value {
                 .clamp(0, rows.len().saturating_sub(1) as i64);
             map([("rows", list(rows)), ("sel", n(sel))])
         }
-        Some("workflow_show") => {
-            let shown = t.get_key(WORKFLOW_SHOWN).cloned().unwrap_or(Value::Null);
+        Some("route_show") => {
+            let shown = t.get_key(ROUTE_SHOWN).cloned().unwrap_or(Value::Null);
             let body = get(&shown, "text")
                 .map(|x| text_of(store, x))
                 .unwrap_or_default();
@@ -369,8 +365,8 @@ fn window(tokens: i64) -> String {
 }
 
 /// `view:models`: one row per `(account, model)` the connected accounts serve, for the target the
-/// screen was opened for. A lead or a worker needs tools, so a model without them is not offered;
-/// the advisor has no requirement; the router prefers logprobs and shows the rest dimmed.
+/// screen was opened for. A lead or a driver needs tools, so a model without them is not offered;
+/// the instructor has no requirement; the navigator prefers logprobs and shows the rest dimmed.
 /// `{target, rows, sel, text, hidden}`; each row has the `ref` that `SetModel` takes
 /// (`account/model`, which pins the account).
 pub fn models(t: &mut Tracker) -> Value {
@@ -392,7 +388,7 @@ pub fn models(t: &mut Tracker) -> Value {
         ModelTarget::Run(r) => Some(r.to_string()),
         ModelTarget::Lead => {
             let order: Vec<String> = t
-                .get_key(RUNS_ORDER)
+                .get_key(SHIFTS_ORDER)
                 .map(as_list)
                 .unwrap_or_default()
                 .iter()
@@ -400,7 +396,7 @@ pub fn models(t: &mut Tracker) -> Value {
                 .map(str::to_owned)
                 .collect();
             order.into_iter().find(|id| {
-                t.get_key(&run_key(id, "meta"))
+                t.get_key(&shift_key(id, "meta"))
                     .and_then(|m| get(m, "role"))
                     .and_then(as_str)
                     == Some("lead")
@@ -411,15 +407,15 @@ pub fn models(t: &mut Tracker) -> Value {
     let now: Option<(String, Option<String>)> = match (&run, target) {
         (Some(run), _) => {
             let meta = t
-                .get_key(&run_key(run, "meta"))
+                .get_key(&shift_key(run, "meta"))
                 .cloned()
                 .unwrap_or(Value::Null);
             let model = get(&meta, "model").and_then(as_str).map(str::to_owned);
             model.map(|m| (m, get(&meta, "account").and_then(as_str).map(str::to_owned)))
         }
-        (None, ModelTarget::Advisor) => t
+        (None, ModelTarget::Instructor) => t
             .get_key(SESSION_ASSIST)
-            .and_then(|a| get(a, "advisor"))
+            .and_then(|a| get(a, "instructor"))
             .and_then(|x| get(x, "label"))
             .and_then(as_str)
             .map(|m| (m.to_owned(), None)),
@@ -476,7 +472,7 @@ pub fn models(t: &mut Tracker) -> Value {
                     ("caps", s(&caps)),
                     (
                         "dim",
-                        Value::Bool(target == ModelTarget::Router && !flag("logprobs")),
+                        Value::Bool(target == ModelTarget::Navigator && !flag("logprobs")),
                     ),
                     ("current", Value::Bool(current)),
                 ]),
@@ -570,23 +566,23 @@ pub fn transcript(store: &Store, t: &mut Tracker) -> Value {
     };
     let ui = t.get_key(TRANSCRIPT_UI).cloned().unwrap_or(Value::Null);
     let entry = match (
-        t.get_key(&run_key(&run, "blocks")),
-        t.get_key(&run_key(&run, "tail")),
+        t.get_key(&shift_key(&run, "blocks")),
+        t.get_key(&shift_key(&run, "tail")),
     ) {
         (Some(Value::Handle(h)), Some(Value::Handle(_))) => h.id,
         _ => 0,
     };
     let meta = t
-        .get_key(&run_key(&run, "meta"))
+        .get_key(&shift_key(&run, "meta"))
         .cloned()
         .unwrap_or(Value::Null);
     let status = t
-        .get_key(&run_key(&run, "status"))
+        .get_key(&shift_key(&run, "status"))
         .and_then(as_str)
         .unwrap_or("")
         .to_owned();
     let error = t
-        .get_key(&run_key(&run, "error"))
+        .get_key(&shift_key(&run, "error"))
         .cloned()
         .unwrap_or(Value::Null);
     let size = t.get_key(SIZE).cloned().unwrap_or(Value::Null);
@@ -607,14 +603,14 @@ pub fn transcript(store: &Store, t: &mut Tracker) -> Value {
     let window = if follow { None } else { Some(top) };
     let rows = store.transcript_rows(entry, width, &expanded, ver, (window, height));
     let sel = get(&ui, "sel").and_then(as_i64);
-    let st = RunStatus::parse(&status);
-    let retryable = st == Some(RunStatus::Failed)
+    let st = ShiftStatus::parse(&status);
+    let retryable = st == Some(ShiftStatus::Failed)
         && matches!(get(&error, "retryable"), Some(Value::Bool(true)));
     let live = st.is_some_and(|x| !x.is_terminal());
     let meta_s = |k: &str| get(&meta, k).and_then(as_str).unwrap_or("").to_owned();
     map([
         ("run", s(&run)),
-        ("agent", s(&meta_s("agent"))),
+        ("driver", s(&meta_s("driver"))),
         ("role", s(&meta_s("role"))),
         ("model", s(&meta_s("model"))),
         ("account", s(&meta_s("account"))),
@@ -622,7 +618,7 @@ pub fn transcript(store: &Store, t: &mut Tracker) -> Value {
         ("status", s(&status)),
         ("live", Value::Bool(live)),
         ("retryable", Value::Bool(retryable)),
-        ("partial", Value::Bool(st == Some(RunStatus::Partial))),
+        ("partial", Value::Bool(st == Some(ShiftStatus::Partial))),
         (
             "error",
             get(&error, "message").cloned().unwrap_or(Value::Null),
@@ -637,7 +633,7 @@ pub fn transcript(store: &Store, t: &mut Tracker) -> Value {
             "evicted",
             get(&ui, "evicted").cloned().unwrap_or(Value::Null),
         ),
-        // The finished run's content is on disk and is on its way back.
+        // The finished shift's content is on disk and is on its way back.
         (
             "loading",
             Value::Bool(entry != 0 && store.is_evicted(entry)),
@@ -649,7 +645,7 @@ pub fn transcript(store: &Store, t: &mut Tracker) -> Value {
     ])
 }
 
-/// `view:transcript:<run>:lines`: the run's lines as a store handle, so a stream commit moves a
+/// `view:transcript:<shift>:lines`: the shift's lines as a store handle, so a stream commit moves a
 /// version and not a copy of the text (03 section 8). Registered when a transcript opens.
 pub fn lines_key(run: &str) -> String {
     format!("view:transcript:{run}:lines")
@@ -657,8 +653,8 @@ pub fn lines_key(run: &str) -> String {
 
 pub fn lines(t: &mut Tracker, run: &str) -> Value {
     let (blocks, tail) = (
-        t.get_key(&run_key(run, "blocks")),
-        t.get_key(&run_key(run, "tail")),
+        t.get_key(&shift_key(run, "blocks")),
+        t.get_key(&shift_key(run, "tail")),
     );
     let (Some(Value::Handle(b)), Some(Value::Handle(tl))) = (blocks, tail) else {
         return Value::Null;
@@ -685,9 +681,9 @@ pub fn dollars(x: f64) -> String {
 }
 
 /// One run's cost so far.
-fn run_cost(t: &mut Tracker, id: &str) -> f64 {
+fn shift_cost(t: &mut Tracker, id: &str) -> f64 {
     match t
-        .get_key(&run_key(id, "usage"))
+        .get_key(&shift_key(id, "usage"))
         .and_then(|u| get(u, "cost_usd"))
     {
         Some(Value::F64(x)) => *x,
@@ -700,18 +696,18 @@ fn run_cost(t: &mut Tracker, id: &str) -> f64 {
 /// both this sum, so they cannot disagree.
 pub fn session_cost(t: &mut Tracker) -> f64 {
     let ids: Vec<String> = t
-        .get_key(RUNS_ORDER)
+        .get_key(SHIFTS_ORDER)
         .map(as_list)
         .unwrap_or_default()
         .iter()
         .filter_map(as_str)
         .map(str::to_owned)
         .collect();
-    ids.iter().map(|id| run_cost(t, id)).sum()
+    ids.iter().map(|id| shift_cost(t, id)).sum()
 }
 
 /// `view:run_status`: the rows of the `/status` modal, `{title, rows: [{k, v}]}`. Null unless the
-/// modal is `status:<run>`, `status:advisor` or `status:router`.
+/// modal is `status:<run>`, `status:instructor` or `status:navigator`.
 pub fn run_status(t: &mut Tracker) -> Value {
     let Some(what) = t
         .get_key(MODAL)
@@ -732,43 +728,46 @@ pub fn run_status(t: &mut Tracker) -> Value {
             .unwrap_or("")
             .to_owned()
     }
-    if what == "advisor" {
-        let adv = t.get_key(ADVISOR_STATE).cloned().unwrap_or(Value::Null);
+    if what == "instructor" {
+        let adv = t.get_key(INSTRUCTOR_STATE).cloned().unwrap_or(Value::Null);
         let rows = vec![
-            row("model", seat(t, "advisor")),
+            row("model", seat(t, "instructor")),
             row("state", text(get(&adv, "status"))),
             row("checkpoints", count(get(&adv, "calls")).to_string()),
             row("tokens read", count(get(&adv, "tokens_read")).to_string()),
             row("at checkpoint", text(get(&adv, "active_checkpoint"))),
         ];
-        return map([("title", s("advisor")), ("rows", list(rows))]);
+        return map([("title", s("instructor")), ("rows", list(rows))]);
     }
-    if what == "router" {
-        let answered = crate::view::FORK_KINDS
+    if what == "navigator" {
+        let answered = crate::view::JUNCTION_KINDS
             .iter()
             .filter(|(k, _)| {
-                t.get_key(&router_last(k))
+                t.get_key(&navigator_last(k))
                     .is_some_and(|v| !matches!(v, Value::Null))
             })
             .count();
         let rows = vec![
-            row("model", seat(t, "router")),
-            row("answers so far", count(t.get_key(ROUTER_FORKS)).to_string()),
+            row("model", seat(t, "navigator")),
+            row(
+                "answers so far",
+                count(t.get_key(NAVIGATOR_JUNCTIONS)).to_string(),
+            ),
             row("question kinds answered", answered.to_string()),
         ];
-        return map([("title", s("router")), ("rows", list(rows))]);
+        return map([("title", s("navigator")), ("rows", list(rows))]);
     }
     let meta = t
-        .get_key(&run_key(&what, "meta"))
+        .get_key(&shift_key(&what, "meta"))
         .cloned()
         .unwrap_or(Value::Null);
-    let status = text(t.get_key(&run_key(&what, "status")));
-    let turns = count(t.get_key(&run_key(&what, "turns")));
+    let status = text(t.get_key(&shift_key(&what, "status")));
+    let turns = count(t.get_key(&shift_key(&what, "turns")));
     let usage = t
-        .get_key(&run_key(&what, "usage"))
+        .get_key(&shift_key(&what, "usage"))
         .cloned()
         .unwrap_or(Value::Null);
-    let cost = run_cost(t, &what);
+    let cost = shift_cost(t, &what);
     let clock = count(t.get_key(CLOCK_MS));
     // A run still going is measured to the clock, a finished one to when it ended.
     let elapsed = get(&meta, "started_at").and_then(as_i64).map_or_else(
@@ -785,13 +784,16 @@ pub fn run_status(t: &mut Tracker) -> Value {
     );
     let parent = match get(&meta, "parent").and_then(as_str) {
         Some(p) => {
-            let name = text(t.get_key(&run_key(p, "meta")).and_then(|m| get(m, "agent")));
+            let name = text(
+                t.get_key(&shift_key(p, "meta"))
+                    .and_then(|m| get(m, "driver")),
+            );
             format!("{name} {}", short(p))
         }
         None => "none".to_owned(),
     };
     let rows = vec![
-        row("agent", text(get(&meta, "agent"))),
+        row("driver", text(get(&meta, "driver"))),
         row("role", text(get(&meta, "role"))),
         row("model", text(get(&meta, "model"))),
         row("account", text(get(&meta, "account"))),
@@ -815,20 +817,20 @@ pub fn run_status(t: &mut Tracker) -> Value {
     map([
         (
             "title",
-            s(&format!("{} {}", text(get(&meta, "agent")), short(&what))),
+            s(&format!("{} {}", text(get(&meta, "driver")), short(&what))),
         ),
         ("rows", list(rows)),
     ])
 }
 
-/// `view:cost`: `{rows: [{agent, run, status, cost}], total}` sorted by cost, dearest first.
+/// `view:cost`: `{rows: [{driver, run, status, cost}], total}` sorted by cost, dearest first.
 /// Null unless the modal is `cost`.
 pub fn cost(t: &mut Tracker) -> Value {
     if t.get_key(MODAL).and_then(as_str) != Some("cost") {
         return Value::Null;
     }
     let ids: Vec<String> = t
-        .get_key(RUNS_ORDER)
+        .get_key(SHIFTS_ORDER)
         .map(as_list)
         .unwrap_or_default()
         .iter()
@@ -838,22 +840,22 @@ pub fn cost(t: &mut Tracker) -> Value {
     let mut rows: Vec<(f64, Value)> = ids
         .iter()
         .map(|id| {
-            let c = run_cost(t, id);
-            let agent = t
-                .get_key(&run_key(id, "meta"))
-                .and_then(|m| get(m, "agent"))
+            let c = shift_cost(t, id);
+            let driver = t
+                .get_key(&shift_key(id, "meta"))
+                .and_then(|m| get(m, "driver"))
                 .and_then(as_str)
                 .unwrap_or("")
                 .to_owned();
             let status = t
-                .get_key(&run_key(id, "status"))
+                .get_key(&shift_key(id, "status"))
                 .and_then(as_str)
                 .unwrap_or("")
                 .to_owned();
             (
                 c,
                 map([
-                    ("agent", s(&agent)),
+                    ("driver", s(&driver)),
                     ("run", s(&short(id))),
                     ("status", s(&status)),
                     ("cost", s(&dollars(c))),
@@ -874,10 +876,10 @@ mod tests {
 
     #[test]
     fn fuzzy_needs_the_letters_in_order_and_prefers_tight_matches() {
-        assert!(fuzzy("agt", "agents screen").is_some());
-        assert!(fuzzy("tga", "agents screen").is_none());
-        let tight = fuzzy("agent", "agents screen").unwrap();
-        let loose = fuzzy("agent", "a great enterprise").unwrap();
+        assert!(fuzzy("agt", "drivers screen").is_some());
+        assert!(fuzzy("tga", "drivers screen").is_none());
+        let tight = fuzzy("driver", "drivers screen").unwrap();
+        let loose = fuzzy("driver", "a great enterprise").unwrap();
         assert!(tight > loose, "{tight} vs {loose}");
         assert_eq!(fuzzy("", "anything"), Some(0));
         assert!(
@@ -888,8 +890,8 @@ mod tests {
             fuzzy("a c", "accounts screen").is_some(),
             "spaces in the needle are ignored"
         );
-        let word_start = fuzzy("s", "agents screen").unwrap();
-        let mid = fuzzy("g", "agents screen").unwrap();
+        let word_start = fuzzy("s", "drivers screen").unwrap();
+        let mid = fuzzy("g", "drivers screen").unwrap();
         assert!(word_start != mid);
     }
 }

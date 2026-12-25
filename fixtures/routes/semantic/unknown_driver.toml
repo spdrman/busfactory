@@ -1,0 +1,7 @@
+[[stop]]
+driver = "explore"
+prompt = "Look: {{input}}"
+
+[[stop]]
+driver = "ghost"
+prompt = "Go on: {{prev.summary}}"

@@ -13,7 +13,7 @@ import type { SpanDto } from "./SpanDto";
 import type { ToolCallDto } from "./ToolCallDto";
 import type { TranscriptDto } from "./TranscriptDto";
 
-export type Reply = { "kind": "runs", runs: Array<RunDto>, } | { "kind": "projection", projection: ProjectionDto, } | { "kind": "events", batch: EventBatch, } | { "kind": "graph", delta: GraphDelta, } | { "kind": "agent_tools", agent_id: string, offset: number, total: number, tools: Array<ToolCallDto>, } | { "kind": "edge", edge: EdgeDto, total_sources: number, } | { "kind": "rows", 
+export type Reply = { "kind": "runs", runs: Array<RunDto>, } | { "kind": "projection", projection: ProjectionDto, } | { "kind": "events", batch: EventBatch, } | { "kind": "graph", delta: GraphDelta, } | { "kind": "driver_tools", driver_id: string, offset: number, total: number, tools: Array<ToolCallDto>, } | { "kind": "edge", edge: EdgeDto, total_sources: number, } | { "kind": "rows", 
 /**
  * Events in the run.
  */
@@ -27,6 +27,6 @@ matched: number, offset: number, rows: Array<RowDto>, } | { "kind": "spans", tot
  */
 run_ms: number, 
 /**
- * The row of the agent asked for, when it is not under a collapsed one.
+ * The row of the driver asked for, when it is not under a collapsed one.
  */
 reveal: number | null, spans: Array<SpanDto>, } | { "kind": "metrics", metrics: MetricsDto, } | { "kind": "transcript", transcript: TranscriptDto, } | { "kind": "replay", replay: ReplayDto, } | { "kind": "compare", comparison: ComparisonDto, } | { "kind": "diagnostics", diagnostics: DiagnosticsDto, };

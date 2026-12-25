@@ -10,14 +10,14 @@ use std::path::{Path, PathBuf};
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{DepotError, ErrorCode};
-use busfactory_depot_core::{JobId, JobState, Priority};
+use busfactory_depot_core::{TicketId, PassengerState, Priority};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "busfactory depot",
     bin_name = "busfactory depot",
-    about = "Queue builds and tests on a local pool of workers; without an action, open the depot screen"
+    about = "Queue builds and tests on a local fleet of buses; without an action, open the depot screen"
 )]
 pub struct DepotCli {
     /// depot config file (default: $DEPOT_CONFIG, else <config home>/depot/config.toml)
@@ -27,7 +27,7 @@ pub struct DepotCli {
         long,
         global = true,
         value_name = "NAME",
-        help = "A pool named in the config's [coordinators.<name>] tables instead of [client]"
+        help = "A fleet named in the config's [coordinators.<name>] tables instead of [client]"
     )]
     pub coordinator: Option<String>,
     /// Machine output on stdout, diagnostics on stderr
@@ -44,78 +44,78 @@ pub enum Action {
     /// Submit, follow the output and exit with the command's status
     Run {
         #[command(flatten)]
-        job: JobArgs,
-        /// Ctrl-C cancels the job instead of detaching from it
+        passenger: PassengerArgs,
+        /// Ctrl-C cancels the passenger instead of detaching from it
         #[arg(long)]
         cancel_on_interrupt: bool,
     },
-    /// Submit and print the job id
-    Submit(JobArgs),
-    /// Jobs, newest first
+    /// Submit and print the passenger id
+    Submit(PassengerArgs),
+    /// Passengers, newest first
     List {
         #[arg(long, value_name = "STATE")]
-        state: Option<JobState>,
+        state: Option<PassengerState>,
         #[arg(long, value_name = "NAME")]
         project: Option<String>,
         #[arg(long, value_name = "NAME")]
-        agent: Option<String>,
+        driver: Option<String>,
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
         /// The cursor the previous page printed
         #[arg(long, value_name = "ID")]
-        cursor: Option<JobId>,
+        cursor: Option<TicketId>,
     },
     #[command(
-        about = "One job, or with no job id the pool: queue, waits, workers and what binds first"
+        about = "One passenger, or with no passenger id the fleet: queue, waits, buses and what binds first"
     )]
-    Status { job: Option<JobId> },
-    /// Wait until a job settles; giving up never cancels it
+    Status { passenger: Option<TicketId> },
+    /// Wait until a passenger settles; giving up never cancels it
     Wait {
-        #[arg(required = true, value_name = "JOB")]
-        jobs: Vec<JobId>,
+        #[arg(required = true, value_name = "PASSENGER")]
+        passengers: Vec<TicketId>,
         #[arg(
             long,
             conflicts_with = "all",
-            help = "Return when the first of the jobs settles"
+            help = "Return when the first of the passengers settles"
         )]
         any: bool,
         #[arg(
             long,
-            help = "Return when every job has settled (the default with several jobs)"
+            help = "Return when every passenger has settled (the default with several passengers)"
         )]
         all: bool,
         /// e.g. 45s, 30m, 2h
         #[arg(long, value_name = "DURATION")]
         timeout: Option<String>,
     },
-    /// A job's output
+    /// A passenger's output
     Logs {
-        job: JobId,
-        /// Keep printing until the job is over
+        passenger: TicketId,
+        /// Keep printing until the passenger is over
         #[arg(long)]
         follow: bool,
         /// Start after this log cursor
         #[arg(long, value_name = "N", default_value_t = 0)]
         cursor: u64,
     },
-    /// A job's saved files
+    /// A passenger's saved files
     #[command(subcommand)]
-    Artifacts(ArtifactsAction),
-    /// Ask for a job to stop
+    Parcels(ParcelsAction),
+    /// Ask for a passenger to stop
     Cancel {
-        job: JobId,
+        passenger: TicketId,
         #[arg(long)]
         force: bool,
     },
-    /// A new attempt of a finished job
+    /// A new trip of a finished passenger
     Retry {
-        job: JobId,
-        /// Accept that the previous attempt, outcome unknown, may already have had effects
+        passenger: TicketId,
+        /// Accept that the previous trip, outcome unknown, may already have had effects
         #[arg(long)]
         acknowledge_unknown: bool,
     },
-    /// Workers, their capacity and their reservations
-    Workers,
+    /// Buses, their capacity and their seat reservations
+    Buses,
     #[command(about = "Make the running coordinator re-read its config file (run on the manager; --config is a path inside the container, default /depot/config.toml)")]
     Reload,
     #[command(about = "Restart the coordinator and record why (run on the manager, with an operator token in the client config)")]
@@ -123,22 +123,22 @@ pub enum Action {
         #[arg(long, value_name = "WHY")]
         reason: String,
     },
-    #[command(about = "A node of the pool", subcommand)]
-    Node(NodeAction),
+    #[command(about = "A bus of the fleet", subcommand)]
+    Bus(BusAction),
     #[command(about = "The saved build caches per cache key", subcommand)]
     Cache(CacheAction),
     #[command(about = "The coordinator's state directory", subcommand)]
     State(StateAction),
-    #[command(about = "A node's guard service", subcommand)]
+    #[command(about = "A bus's guard service", subcommand)]
     Guard(GuardAction),
-    #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
+    #[command(about = "What the coordinator and the buses did, from the journal: starts, stops, label changes, bus removals")]
     Audit {
         #[arg(long, value_name = "DURATION", default_value = "1h", help = "How far back: 90s, 30m, 24h")]
         since: String,
     },
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
-    #[command(about = "One document for the periodic audit: reserved against measured per node, slow passes, leftovers, pending removals, waits against run times, jobs per arch, and what looks wrong (use --json)")]
+    #[command(about = "One document for the periodic audit: reserved against measured per bus, slow passes, leftovers, pending removals, waits against run times, passengers per arch, and what looks wrong (use --json)")]
     Report,
     /// Change the config file
     #[command(subcommand)]
@@ -155,7 +155,7 @@ pub enum Action {
         #[arg(long)]
         env: bool,
     },
-    /// Check that a backup restores: open a copy of it in a scratch directory and count the jobs
+    /// Check that a backup restores: open a copy of it in a scratch directory and count the passengers
     BackupDrill {
         backup: PathBuf,
         /// Where to open the copy (default: a temporary directory)
@@ -181,7 +181,7 @@ pub enum Action {
         /// Where the backup is copied to on the target
         #[arg(long, value_name = "DIR")]
         restore_dir: String,
-        /// The address clients and workers use from now on
+        /// The address clients and buses use from now on
         #[arg(long, value_name = "URL")]
         new_url: String,
         /// A file to write the new address to
@@ -193,11 +193,11 @@ pub enum Action {
     },
     /// What the recorded durations say about the timeouts and the report wait
     Tune {
-        /// Per job class: reserved memory against the anonymous peak, CPU, and a suggested reserve_memory
+        /// Per passenger class: reserved memory against the anonymous peak, CPU, and a suggested reserve_memory
         #[arg(long)]
-        reservations: bool,
-        /// How many days of finished jobs to read (with --reservations)
-        #[arg(long, value_name = "DAYS", requires = "reservations", default_value_t = busfactory_depot_core::reservations::DEFAULT_DAYS)]
+        seat_reservations: bool,
+        /// How many days of finished passengers to read (with --seat_reservations)
+        #[arg(long, value_name = "DAYS", requires = "seat_reservations", default_value_t = busfactory_depot_core::seat_reservations::DEFAULT_DAYS)]
         days: u32,
     },
     /// Time each candidate volume for the coordinator's journal and say which one to use
@@ -218,17 +218,17 @@ pub enum Action {
         #[arg(long, value_name = "PATH")]
         iscsi_config: Option<PathBuf>,
     },
-    #[command(about = "Report this node's pressure and load to the coordinator, for the guard service to run")]
+    #[command(about = "Report this bus's pressure and load to the coordinator, for the guard service to run")]
     Probe {
         #[arg(long, value_name = "ID", help = "The Swarm node id this runs on")]
-        node: String,
+        bus: String,
         #[arg(long, value_name = "SECONDS", default_value_t = 10, help = "Seconds between reports")]
         interval: u64,
         #[arg(long, help = "Report once and exit")]
         once: bool,
-        #[arg(long, value_name = "IMAGE", help = "An image on this node with nvidia-smi: also ask it which cards the node still sees. Use the image of the gpu-amd64 alias, so the probe and the jobs run the same one")]
+        #[arg(long, value_name = "IMAGE", help = "An image on this bus with nvidia-smi: also ask it which cards the bus still sees. Use the image of the gpu-amd64 alias, so the probe and the passengers run the same one")]
         gpu_image: Option<String>,
-        #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the node should list")]
+        #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the bus should list")]
         gpu_expect: u32,
     },
 }
@@ -239,74 +239,74 @@ pub enum StateAction {
     Move {
         #[arg(long, value_name = "DIR")]
         to: PathBuf,
-        #[arg(long, value_name = "DIR", help = "Put snapshots, artifacts, staging and job output here, apart from the journal")]
+        #[arg(long, value_name = "DIR", help = "Put luggage, parcels, staging and passenger output here, apart from the journal")]
         blobs: Option<PathBuf>,
     },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum GuardAction {
-    #[command(about = "Update a node's guard service in place to the guard image (run on the manager; needs no coordinator restart)")]
+    #[command(about = "Update a bus's guard service in place to the guard image (run on the manager; needs no coordinator restart)")]
     Update {
-        node: String,
-        #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the node's architecture in setup.toml next to the config, else guard_image")]
+        bus: String,
+        #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the bus's architecture in setup.toml next to the config, else guard_image")]
         image: Option<String>,
-        #[arg(long, value_name = "IMAGE", help = "Also run the card probe from this guard: an image on the node with nvidia-smi (gives the guard the engine socket and root)")]
+        #[arg(long, value_name = "IMAGE", help = "Also run the card probe from this guard: an image on the bus with nvidia-smi (gives the guard the engine socket and root)")]
         gpu_image: Option<String>,
-        #[arg(long, value_name = "N", default_value_t = 1, help = "With --gpu-image, how many cards the node should list")]
+        #[arg(long, value_name = "N", default_value_t = 1, help = "With --gpu-image, how many cards the bus should list")]
         gpu_expect: u32,
     },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum CacheAction {
-    #[command(about = "Every cache key you can see: pull request, state, generation, nodes and sizes")]
+    #[command(about = "Every cache key you can see: pull request, state, generation, buses and sizes")]
     List,
     #[command(about = "One cache key in detail")]
     Status { key: String },
-    #[command(about = "Remove a key's volumes on every node, by key or by pull request (refused while a job holds the key)")]
+    #[command(about = "Remove a key's volumes on every bus, by key or by pull request (refused while a passenger holds the key)")]
     Drop {
         key: Option<String>,
         #[arg(long, value_name = "N", help = "The pull request number instead of the key")]
         pr: Option<u64>,
-        #[arg(long, value_name = "OWNER/NAME", help = "With --pr, when several repositories use the pool")]
+        #[arg(long, value_name = "OWNER/NAME", help = "With --pr, when several repositories use the fleet")]
         repo: Option<String>,
         #[arg(
             long,
             value_name = "TEXT",
             default_value = "by hand",
-            help = "Why, kept in the audit; merged or closed destroys the key at once, cancelling its jobs"
+            help = "Why, kept in the audit; merged or closed destroys the key at once, cancelling its passengers"
         )]
         reason: String,
-        #[arg(long, value_name = "NODE", help = "Forget the cache copies a node held without asking it (operators; for a node gone for good)")]
-        forget_node: Option<String>,
+        #[arg(long, value_name = "BUS", help = "Forget the cache copies a bus held without asking it (operators; for a bus gone for good)")]
+        forget_bus: Option<String>,
     },
 }
 
 #[derive(Subcommand, Debug)]
-pub enum NodeAction {
-    #[command(about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers")]
+pub enum BusAction {
+    #[command(about = "Take a bus out of the fleet on purpose: drop its label and its name in fleet.expected_buses")]
     Remove {
         name: String,
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
     },
-    #[command(about = "Put a node in the pool: roster entry in, label on")]
+    #[command(about = "Put a bus in the fleet: roster entry in, label on")]
     Add {
         name: String,
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
     },
-    #[command(about = "Keep a node in the roster but out of placement until node add: label off")]
+    #[command(about = "Keep a bus in the roster but out of placement until bus add: label off")]
     Maintain {
         name: String,
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
     },
-    #[command(about = "Set a node's role in the roster: control keeps jobs off it, worker lets it take them")]
+    #[command(about = "Set a bus's role in the roster: control keeps passengers off it, bus lets it take them")]
     Role {
         name: String,
-        #[arg(value_parser = parse_role, help = "control or worker")]
+        #[arg(value_parser = parse_role, help = "control or bus")]
         role: busfactory_depot_core::config::Role,
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
@@ -314,7 +314,7 @@ pub enum NodeAction {
             long = "for",
             value_name = "DURATION",
             value_parser = parse_lease,
-            help = "Hold the role for this long (90, 45s, 30m, 2h; at most 24h), then put back the one the node had; run it again to renew"
+            help = "Hold the role for this long (90, 45s, 30m, 2h; at most 24h), then put back the one the bus had; run it again to renew"
         )]
         lease: Option<String>,
     },
@@ -328,8 +328,8 @@ fn parse_role(text: &str) -> Result<busfactory_depot_core::config::Role, String>
     use busfactory_depot_core::config::Role;
     match text {
         "control" => Ok(Role::Control),
-        "worker" => Ok(Role::Worker),
-        other => Err(format!("{other:?} is not a role: control or worker")),
+        "bus" => Ok(Role::Bus),
+        other => Err(format!("{other:?} is not a role: control or bus")),
     }
 }
 
@@ -340,23 +340,23 @@ pub enum ConfigAction {
 }
 
 #[derive(Subcommand, Debug)]
-pub enum ArtifactsAction {
+pub enum ParcelsAction {
     /// Names, sizes and digests
-    List { job: JobId },
+    List { passenger: TicketId },
     /// Download into a directory, checking each digest
     Fetch {
-        job: JobId,
+        passenger: TicketId,
         #[arg(long, value_name = "DIR")]
         output: PathBuf,
-        /// Only this artifact id (repeatable; default all)
-        #[arg(long = "artifact", value_name = "ID")]
-        artifacts: Vec<String>,
+        /// Only this parcel id (repeatable; default all)
+        #[arg(long = "parcel", value_name = "ID")]
+        parcels: Vec<String>,
     },
 }
 
 /// What `run` and `submit` share.
 #[derive(Args, Debug, Default)]
-pub struct JobArgs {
+pub struct PassengerArgs {
     /// Resource profile: lint, unit-test, build, integration, e2e, release-build or your own
     #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,
@@ -369,7 +369,7 @@ pub struct JobArgs {
     #[arg(
         long,
         value_name = "SIZE",
-        help = "Disk to reserve on the node, e.g. 10GiB; counted against the node's [nodes.<name>] disk budget"
+        help = "Disk to reserve on the bus, e.g. 10GiB; counted against the bus's [buses.<name>] disk budget"
     )]
     pub disk: Option<String>,
     /// An approved image alias
@@ -381,13 +381,13 @@ pub struct JobArgs {
         help = "amd64, arm64 or any (default: what the image alias is built for)"
     )]
     pub platform: Option<PlatformChoice>,
-    /// The worktree to snapshot (default: the one around the current directory)
+    /// The worktree to luggage (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
     #[arg(
         long = "extra-workspace",
         value_name = "NAME=DIR",
-        help = "Another worktree to send; the variable NAME holds the path the job sees it at (repeatable)"
+        help = "Another worktree to send; the variable NAME holds the path the passenger sees it at (repeatable)"
     )]
     pub extra_workspaces: Vec<String>,
     /// Working directory, relative to the workspace
@@ -396,7 +396,7 @@ pub struct JobArgs {
     /// How long the command may run, e.g. 30m
     #[arg(long, value_name = "DURATION")]
     pub timeout: Option<String>,
-    /// How long the job may wait to start
+    /// How long the passenger may wait to start
     #[arg(long, value_name = "DURATION")]
     pub queue_timeout: Option<String>,
     #[arg(
@@ -409,31 +409,31 @@ pub struct JobArgs {
     /// GPUs to reserve, e.g. 1
     #[arg(long, value_name = "N", default_value_t = 0)]
     pub gpus: u32,
-    /// Run again by itself this many times when the pool, not the command, ended the job
+    /// Run again by itself this many times when the fleet, not the command, ended the passenger
     #[arg(long, value_name = "N")]
     pub retries: Option<u32>,
     /// Also retry after this ending (only timed_out)
     #[arg(long = "retry-on", value_name = "ENDING", value_parser = ["timed_out"])]
     pub retry_on: Option<String>,
-    /// A label the worker must carry (repeatable)
+    /// A label the bus must carry (repeatable)
     #[arg(long = "require", value_name = "LABEL")]
     pub requires: Vec<String>,
     /// Save files matching this glob (repeatable)
-    #[arg(long = "artifact", value_name = "GLOB")]
-    pub artifacts: Vec<String>,
-    /// Like --artifact, and the job fails when nothing matches (repeatable)
-    #[arg(long = "require-artifact", value_name = "GLOB")]
-    pub required_artifacts: Vec<String>,
+    #[arg(long = "parcel", value_name = "GLOB")]
+    pub parcels: Vec<String>,
+    /// Like --parcel, and the passenger fails when nothing matches (repeatable)
+    #[arg(long = "require-parcel", value_name = "GLOB")]
+    pub required_parcels: Vec<String>,
     /// Set a variable for the command (repeatable)
     #[arg(long = "env", value_name = "KEY=VALUE")]
     pub env: Vec<String>,
-    /// Submitting again with the same key returns the same job
+    /// Submitting again with the same key returns the same passenger
     #[arg(long, value_name = "KEY")]
     pub idempotency_key: Option<String>,
     #[arg(
         long,
         value_name = "KEY",
-        help = "Keep the build cache of jobs with this key together (lower case letters, digits, . _ -)"
+        help = "Keep the build cache of passengers with this key together (lower case letters, digits, . _ -)"
     )]
     pub cache_key: Option<String>,
     #[arg(
@@ -445,25 +445,25 @@ pub struct JobArgs {
     pub pr: Option<u64>,
     #[arg(long, value_name = "OWNER/NAME", help = "Repository of --pr; needed with it, so one number in two repositories never shares a cache")]
     pub repo: Option<String>,
-    #[arg(long, help = "Throw the saved build cache of the key away before this job starts")]
+    #[arg(long, help = "Throw the saved build cache of the key away before this passenger starts")]
     pub cache_reset: bool,
     #[arg(
         long,
         value_name = "NAME",
-        help = "Name the kind of job (lower case letters, digits, . _ -), so jobs of one kind share what the queue learns about their memory"
+        help = "Name the kind of passenger (lower case letters, digits, . _ -), so passengers of one kind share what the queue learns about their memory"
     )]
     pub class: Option<String>,
     #[arg(long, value_name = "NAME")]
     pub project: Option<String>,
     #[arg(long, value_name = "NAME")]
-    pub agent: Option<String>,
+    pub driver: Option<String>,
     #[arg(
         long,
         value_name = "MODE",
         num_args = 0..=1,
         require_equals = true,
         default_missing_value = "required",
-        help = "Tell the open busfactory session about the job; with no session nothing is submitted, unless =optional"
+        help = "Tell the open busfactory session about the passenger; with no session nothing is submitted, unless =optional"
     )]
     pub register: Option<RegisterMode>,
     #[arg(
@@ -565,7 +565,7 @@ pub fn run(cli: DepotCli) -> u8 {
             crate::state_move::run(cli.config.as_deref(), &to, blobs.as_deref(), cli.json)
         }
         Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
-        Some(Action::Tune { reservations: false, .. }) => crate::tuning::run(cli.config.as_deref(), cli.json),
+        Some(Action::Tune { seat_reservations: false, .. }) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,
             privileged_ok,

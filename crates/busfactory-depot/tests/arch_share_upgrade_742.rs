@@ -3,11 +3,11 @@ mod rig;
 
 use busfactory_depot_core::client::DepotClient;
 use busfactory_depot_core::config::Image;
-use busfactory_depot_core::{Arch, DepotError, ErrorCode, JobRequest, Platform};
+use busfactory_depot_core::{Arch, DepotError, ErrorCode, PassengerRequest, Platform};
 use rig::{operator, request, rig_with, Rig, GIB};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn any(key: &str) -> JobRequest {
+fn any(key: &str) -> PassengerRequest {
     let mut wanted = serde_json::to_value(request(key, &[])).unwrap();
     wanted["alternatives"] = serde_json::json!([
         {"image": "rust", "platform": {"arch": "amd64"}},
@@ -18,7 +18,7 @@ fn any(key: &str) -> JobRequest {
 
 async fn both_images() -> Rig {
     rig_with(|config, _| {
-        config.pool.max_memory_overcommit = 8.0;
+        config.fleet.max_memory_overcommit = 8.0;
         let mut arm: Image = config.images["rust"].clone();
         arm.platform = Platform { arch: Arch::Arm64 };
         config.images.insert("rust-arm64".into(), arm);
@@ -30,7 +30,7 @@ fn older_answer(body: &[u8]) -> String {
     let unknown = String::from_utf8(body.to_vec())
         .unwrap()
         .replace("\"alternatives\"", "\"alternativez\"");
-    let refused = serde_json::from_str::<JobRequest>(&unknown).unwrap_err();
+    let refused = serde_json::from_str::<PassengerRequest>(&unknown).unwrap_err();
     let message = format!("request body: {refused}").replace("alternativez", "alternatives");
     serde_json::to_string(&DepotError::new(ErrorCode::InvalidArgument, message)).unwrap()
 }
@@ -100,10 +100,10 @@ async fn a_current_coordinator_that_refuses_the_pair_is_not_called_old_742() {
 }
 
 #[tokio::test]
-async fn a_back_off_on_one_image_takes_the_reserve_off_a_job_that_may_run_on_it_742() {
+async fn a_back_off_on_one_image_takes_the_reserve_off_a_passenger_that_may_run_on_it_742() {
     let rig = both_images().await;
     rig.coordinator.report_memory_available("w1", 16 * GIB);
-    let sized = |mut wanted: JobRequest| {
+    let sized = |mut wanted: PassengerRequest| {
         wanted.class = Some("test".into());
         wanted.resources.memory_bytes = 8 * GIB;
         wanted.reserve_memory_bytes = Some(GIB);
@@ -118,6 +118,10 @@ async fn a_back_off_on_one_image_takes_the_reserve_off_a_job_that_may_run_on_it_
     let mut wanted = sized(any("next"));
     wanted.image = "rust-arm64".into();
     wanted.platform = Platform { arch: Arch::Arm64 };
-    let job = rig.coordinator.submit(&operator(), &wanted).unwrap().job_id;
-    assert_eq!(rig.status(job).request.reserve_memory_bytes, None);
+    let passenger = rig
+        .coordinator
+        .submit(&operator(), &wanted)
+        .unwrap()
+        .ticket_id;
+    assert_eq!(rig.status(passenger).request.reserve_memory_bytes, None);
 }

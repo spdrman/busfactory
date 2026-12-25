@@ -5,7 +5,7 @@
 
 use std::io::BufRead;
 
-use busfactory_core::{Decision, PermissionId, RunId};
+use busfactory_core::{Decision, PermissionId, ShiftId};
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -19,7 +19,7 @@ pub enum Control {
         decision: Decision,
     },
     SendMessage {
-        run: RunId,
+        run: ShiftId,
         text: String,
     },
 }
@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn permission_and_send_message_parse() {
         let id = PermissionId::new();
-        let run = RunId::new();
+        let run = ShiftId::new();
         assert_eq!(
             parse(&format!(
                 r#"{{"type":"Permission","id":"{id}","decision":"allow"}}"#
@@ -150,12 +150,12 @@ mod tests {
     /// the text to a run as the words of a user turn. Nothing on it can name a command.
     #[test]
     fn a_slash_line_on_the_headless_control_channel_is_rejected() {
-        let run = RunId::new();
+        let run = ShiftId::new();
         let lines = [
             "/login anthropic",
             "/cancel @lead",
             "/model haiku",
-            "/workflow save x --force",
+            "/route save x --force",
         ];
         for line in lines {
             assert!(parse(line).is_err(), "{line}");
@@ -165,7 +165,7 @@ mod tests {
                 "SetModel",
                 "Cancel",
                 "Login",
-                "Workflow",
+                "Route",
             ] {
                 let v = serde_json::json!({"type": kind, "text": line, "line": line, "run": run.to_string()});
                 let why = parse(&v.to_string()).expect_err(kind);

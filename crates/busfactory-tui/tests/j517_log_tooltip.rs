@@ -123,7 +123,7 @@ fn j517_the_attach_row_from_the_report_is_whole() {
         ask: Ask::Present {
             claim: None,
             title: "t".into(),
-            message: "three steps".into(),
+            message: "three stops".into(),
             columns: vec![],
             rows: vec![],
             flow: None,

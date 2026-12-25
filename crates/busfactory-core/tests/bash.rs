@@ -25,7 +25,7 @@ fn eff(allow: &[&str]) -> EffectiveTools {
 
 fn cx(cwd: &Path) -> ToolCx {
     ToolCx {
-        run: RunId::new(),
+        run: ShiftId::new(),
         cwd: cwd.to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -345,11 +345,11 @@ async fn the_environment_is_scrubbed_and_the_busfactory_variables_are_set() {
     assert!(out.lines().any(|l| l == "BUSFACTORY_SESSION_ID=sess-1"));
     assert!(out
         .lines()
-        .any(|l| l == format!("BUSFACTORY_RUN_ID={}", c.run)));
+        .any(|l| l == format!("BUSFACTORY_SHIFT_ID={}", c.run)));
 }
 
 #[tokio::test]
-async fn the_working_directory_is_the_runs_and_both_streams_are_captured() {
+async fn the_working_directory_is_the_shifts_and_both_streams_are_captured() {
     let dir = xdg_temp();
     std::fs::create_dir(dir.path().join("sub")).unwrap();
     let (ex, _) = rig(dir.path(), 20, &[], &[]);

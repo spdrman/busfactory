@@ -11,12 +11,12 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
 
-pub const JOB_TASK: &str = "task-1";
+pub const PASSENGER_TASK: &str = "task-1";
 
 #[derive(Default)]
 pub struct Api {
     pub swarm_active: bool,
-    pub nodes: Vec<Value>,
+    pub buses: Vec<Value>,
     /// Service objects; the id is `id-<name>`.
     pub services: Vec<Value>,
     pub tasks: Vec<Value>,
@@ -43,7 +43,7 @@ pub struct Api {
 
 pub type Shared = Arc<Mutex<Api>>;
 
-pub fn node(id: &str, cpus: u64, gib: u64) -> Value {
+pub fn bus(id: &str, cpus: u64, gib: u64) -> Value {
     json!({
         "ID": id,
         "Spec": {"Availability": "active", "Role": "worker", "Labels": {"depot.enabled": "true"}},
@@ -62,15 +62,15 @@ pub fn service(name: &str, labels: Value) -> Value {
 }
 
 /// A task of `service`, as its record reads in `state`.
-pub fn task(service: &Value, state: &str, node: &str, err: &str) -> Value {
+pub fn task(service: &Value, state: &str, bus: &str, err: &str) -> Value {
     let name = service["Spec"]["Name"].as_str().unwrap();
     let mut labels = service["Spec"]["Labels"].clone();
     labels["depot.service"] = json!(name);
     json!({
-        "ID": JOB_TASK,
+        "ID": PASSENGER_TASK,
         "Version": {"Index": 12},
         "ServiceID": service["ID"],
-        "NodeID": node,
+        "NodeID": bus,
         "Spec": {"ContainerSpec": {"Labels": labels},
                  "Resources": {"Reservations": {"NanoCPUs": 1_000_000_000u64, "MemoryBytes": 1u64 << 30}}},
         "Status": {"State": state, "Err": err, "ContainerStatus": {"ExitCode": 0}},
@@ -138,7 +138,7 @@ fn answer(
                 "LocalNodeState": if api.swarm_active { "active" } else { "inactive" },
                 "ControlAvailable": api.swarm_active}}),
         ),
-        ("GET", ["nodes"]) => reply(200, json!(api.nodes)),
+        ("GET", ["buses"]) => reply(200, json!(api.buses)),
         ("GET", ["secrets"]) => reply(200, json!(api.secrets)),
         ("POST", ["secrets", "create"]) => {
             let spec: Value = serde_json::from_slice(body).unwrap();

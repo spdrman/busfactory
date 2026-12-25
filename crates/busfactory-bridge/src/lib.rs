@@ -108,7 +108,7 @@ impl From<&busfactory_trace::ToolNode> for ToolCallDto {
         Self {
             attempt_id: t.attempt_id.to_string(),
             tool_use_id: clean(&t.tool_use_id, TEXT),
-            agent_id: t.agent_id.as_deref().map(|a| clean(a, TEXT)),
+            driver_id: t.driver_id.as_deref().map(|a| clean(a, TEXT)),
             name: t.name.as_deref().map(|n| clean(n, TEXT)),
             outcome: t.outcome.into(),
             evidence: t.evidence.iter().map(Into::into).collect(),
@@ -147,8 +147,8 @@ pub struct EventDto {
     pub origin: String,
     pub visibility: Visibility,
     pub attempt_id: String,
-    pub agent_id: Option<String>,
-    pub parent_agent_id: Option<String>,
+    pub driver_id: Option<String>,
+    pub parent_driver_id: Option<String>,
     pub parent_tool_use_id: Option<String>,
     pub tool_use_id: Option<String>,
     /// The event this one confirms, when it is a second channel reporting the same fact.
@@ -166,8 +166,8 @@ impl From<&TraceEvent> for EventDto {
             origin: wire(e.origin),
             visibility: e.visibility.into(),
             attempt_id: e.attempt_id.to_string(),
-            agent_id: e.agent_id.as_deref().map(|a| clean(a, TEXT)),
-            parent_agent_id: e.parent_agent_id.as_deref().map(|a| clean(a, TEXT)),
+            driver_id: e.driver_id.as_deref().map(|a| clean(a, TEXT)),
+            parent_driver_id: e.parent_driver_id.as_deref().map(|a| clean(a, TEXT)),
             parent_tool_use_id: e.parent_tool_use_id.as_deref().map(|t| clean(t, TEXT)),
             tool_use_id: e.native.tool_use_id.as_deref().map(|t| clean(t, TEXT)),
             corroborates: e.corroborates.map(|c| c.to_string()),
@@ -185,7 +185,7 @@ pub struct RunDto {
     pub last_seen: Option<String>,
     pub events: u32,
     pub attempts: u32,
-    pub agents: u32,
+    pub drivers: u32,
     pub tools: u32,
     /// Delegation edges by level, in the order observed, correlated, inferred, unavailable.
     pub edges: [u32; 4],
@@ -194,9 +194,9 @@ pub struct RunDto {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-pub struct AgentDto {
+pub struct DriverDto {
     pub attempt_id: String,
-    pub agent_id: String,
+    pub driver_id: String,
     pub role: Option<String>,
     pub status: Option<String>,
     pub evidence: Vec<EvidenceDto>,
@@ -206,7 +206,7 @@ pub struct AgentDto {
 pub struct ToolCallDto {
     pub attempt_id: String,
     pub tool_use_id: String,
-    pub agent_id: Option<String>,
+    pub driver_id: Option<String>,
     pub name: Option<String>,
     pub outcome: ToolOutcome,
     pub evidence: Vec<EvidenceDto>,
@@ -233,14 +233,14 @@ pub struct GapDto {
     pub reason: String,
 }
 
-/// The materialized read model of one run: runs, agents, tool calls and their relationships. `head`
+/// The materialized read model of one run: runs, drivers, tool calls and their relationships. `head`
 /// is the cursor to subscribe from after loading it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct ProjectionDto {
     pub schema_version: u32,
     pub run: String,
     pub head: Option<String>,
-    pub agents: Vec<AgentDto>,
+    pub drivers: Vec<DriverDto>,
     pub tools: Vec<ToolCallDto>,
     pub edges: Vec<EdgeDto>,
     pub gaps: Vec<GapDto>,
@@ -269,15 +269,15 @@ pub struct AttemptDto {
     pub requires_reconciliation: bool,
 }
 
-/// One agent of the graph with the delegation edge into it and its tool calls counted, not listed.
+/// One driver of the graph with the delegation edge into it and its tool calls counted, not listed.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct GraphNodeDto {
     pub attempt_id: String,
-    pub agent_id: String,
+    pub driver_id: String,
     pub provider: Option<String>,
     pub role: Option<String>,
     pub status: Option<String>,
-    /// busfactory's clock at the agent's first event, and at its stop when one was recorded.
+    /// busfactory's clock at the driver's first event, and at its stop when one was recorded.
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub parent: Option<String>,
@@ -293,7 +293,7 @@ pub struct GraphNodeDto {
     pub tools_open: u32,
 }
 
-/// What changed in a run's graph after the cursor `after`. Apply `nodes` by (attempt, agent) over
+/// What changed in a run's graph after the cursor `after`. Apply `nodes` by (attempt, driver) over
 /// what is held and take `next` as the new cursor; `more` says another delta is waiting.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct GraphDelta {
@@ -302,9 +302,9 @@ pub struct GraphDelta {
     pub after: Option<String>,
     pub next: Option<String>,
     pub more: bool,
-    pub workflow_run_id: Option<String>,
+    pub journey_id: Option<String>,
     pub events: u32,
-    pub agents: u32,
+    pub drivers: u32,
     pub tools: u32,
     /// Gaps the trace reported. Edges of level `unavailable` are gaps too and show as edges.
     pub gaps: u32,
@@ -320,9 +320,9 @@ pub struct GraphDelta {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct RowFilter {
-    /// With `agent_id`, one agent's events.
+    /// With `driver_id`, one driver's events.
     pub attempt_id: Option<String>,
-    pub agent_id: Option<String>,
+    pub driver_id: Option<String>,
     pub tool_use_id: Option<String>,
     /// The trace's `EventKind` wire name.
     pub kind: Option<String>,
@@ -349,10 +349,10 @@ pub struct RowDto {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SpanKind {
-    Agent,
+    Driver,
     Tool,
     /// A delegation: the moment (or the tool call) that started a child.
-    Handoff,
+    DriverHandoff,
 }
 
 /// One bar of the waterfall. Times are milliseconds on busfactory's clock after the run's first event.
@@ -360,7 +360,7 @@ pub enum SpanKind {
 pub struct SpanDto {
     pub kind: SpanKind,
     pub attempt_id: String,
-    pub agent_id: Option<String>,
+    pub driver_id: Option<String>,
     pub tool_use_id: Option<String>,
     /// The first event behind this bar.
     pub event_id: Option<String>,
@@ -386,7 +386,7 @@ pub struct MetricDto {
     pub source: Option<String>,
 }
 
-/// The numbers of one agent, or of an attempt.
+/// The numbers of one driver, or of an attempt.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct MetricsDto {
     pub duration: String,
@@ -493,7 +493,7 @@ pub struct ReplayDto {
     pub run_ms: Option<u32>,
     /// The last events up to the cursor, oldest first.
     pub rows: Vec<RowDto>,
-    /// The whole graph at the cursor (the first `MAX_GRAPH_NODES` agents), as one delta from nothing.
+    /// The whole graph at the cursor (the first `MAX_GRAPH_NODES` drivers), as one delta from nothing.
     pub graph: GraphDelta,
     pub provenance: Vec<CompareRowDto>,
     /// What replay is, in words.
@@ -520,11 +520,11 @@ pub enum Command {
         after: Option<String>,
         limit: Option<u32>,
     },
-    /// A page of one agent's tool calls, for an expanded node.
-    AgentTools {
+    /// A page of one driver's tool calls, for an expanded node.
+    DriverTools {
         run: String,
         attempt_id: String,
-        agent_id: String,
+        driver_id: String,
         offset: u32,
         limit: Option<u32>,
     },
@@ -541,7 +541,7 @@ pub enum Command {
         offset: Option<u32>,
         limit: Option<u32>,
     },
-    /// A window of the waterfall. `collapsed` and `reveal` name agents as `attempt/agent`.
+    /// A window of the waterfall. `collapsed` and `reveal` name drivers as `attempt/driver`.
     Spans {
         run: String,
         collapsed: Vec<String>,
@@ -552,7 +552,7 @@ pub enum Command {
     Metrics {
         run: String,
         attempt_id: String,
-        agent_id: Option<String>,
+        driver_id: Option<String>,
     },
     Transcript {
         run: String,
@@ -598,8 +598,8 @@ pub enum Reply {
     Graph {
         delta: GraphDelta,
     },
-    AgentTools {
-        agent_id: String,
+    DriverTools {
+        driver_id: String,
         offset: u32,
         total: u32,
         tools: Vec<ToolCallDto>,
@@ -621,7 +621,7 @@ pub enum Reply {
         offset: u32,
         /// First to last event of the run.
         run_ms: u32,
-        /// The row of the agent asked for, when it is not under a collapsed one.
+        /// The row of the driver asked for, when it is not under a collapsed one.
         reveal: Option<u32>,
         spans: Vec<SpanDto>,
     },
@@ -726,7 +726,7 @@ fn runs(rows: &[view::RunRow]) -> Vec<RunDto> {
             last_seen: r.last_seen.as_deref().map(|t| clean(t, TEXT)),
             events: r.events as u32,
             attempts: r.attempts as u32,
-            agents: r.agents as u32,
+            drivers: r.drivers as u32,
             tools: r.tools as u32,
             edges: r.edges.map(|n| n as u32),
             gaps: r.gaps as u32,
@@ -741,12 +741,12 @@ fn projection(run: &str, events: &[TraceEvent]) -> ProjectionDto {
         schema_version: BRIDGE_SCHEMA,
         run: run.to_owned(),
         head: events.last().map(|e| e.event_id.to_string()),
-        agents: p
-            .agents
+        drivers: p
+            .drivers
             .iter()
-            .map(|a| AgentDto {
+            .map(|a| DriverDto {
                 attempt_id: a.attempt_id.to_string(),
-                agent_id: clean(&a.agent_id, TEXT),
+                driver_id: clean(&a.driver_id, TEXT),
                 role: a.role.as_deref().map(|r| clean(r, TEXT)),
                 status: a.status.as_deref().map(|s| clean(s, TEXT)),
                 evidence: a.evidence.iter().map(Into::into).collect(),

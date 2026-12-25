@@ -20,7 +20,7 @@ user and no `BUSFACTORY_*` key variables set:
       macOS Keychain Access, Windows Credential Manager, Linux Secret Service
       (`secret-tool search service busfactory`).
 * [ ] `busfactory account test smoke` reaches the provider. A wrong key reports an auth error.
-* [ ] `busfactory run --agent explore "hello"` works with the key coming from the store.
+* [ ] `busfactory run --driver explore "hello"` works with the key coming from the store.
 * [ ] Nothing under `~/.config/busfactory`, `~/.local/share/busfactory`, `~/.local/state/busfactory` or
       `~/.cache/busfactory` contains the key: `grep -r "$KEY" ~/.config/busfactory ~/.local/share/busfactory
       ~/.local/state/busfactory ~/.cache/busfactory` finds nothing.
@@ -417,7 +417,7 @@ message too. A bump never rides in a patch release.
   order) after `verify`, in the `release` environment, with the secret `BUSFACTORY_CARGO_TOKEN`. A version the
   registry already has is skipped, so a rerun after a partial publish is safe. A crate has to package on its own:
   `cargo package` ships only the crate's folder, so no `include_str!` in a published crate's `src/` may point outside it
-  (the embedded catalog, workflows, schema, demo recording, shell deny list and default script live under their crates,
+  (the embedded catalog, routes, schema, demo recording, shell deny list and default script live under their crates,
   e.g. `crates/busfactory-provider/catalog/`), and every dependency on a workspace crate carries `version` and
   `registry`. `tools/release-gate/check-include-paths.sh` and `publish-crates.sh --plan` check both, and the lint job of
   `release-verify.yml` runs them.

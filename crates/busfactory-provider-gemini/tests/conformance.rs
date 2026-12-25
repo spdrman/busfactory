@@ -9,7 +9,7 @@ use busfactory_provider::{
     AuthMethodKind, ProviderConfig, ProviderErrorKind::*, ProviderFactory, StopReason,
 };
 use busfactory_provider_gemini::Factory;
-use busfactory_testkit::conformance::{run, Case, Expect, FakeServer, Fixture, Fixtures};
+use busfactory_testkit::conformance::{shift, Case, Expect, FakeServer, Fixture, Fixtures};
 use serde_json::json;
 
 fn cassette(name: &str) -> Fixture {

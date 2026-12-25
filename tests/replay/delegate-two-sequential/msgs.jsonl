@@ -1,24 +1,24 @@
-{"account":"fake","agent":"lead","model":"fake-small","msg":"RunStarted","parent":null,"role":"lead","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"chunks":[{"k":"text","v":"Two searches, one after the other."},{"id":"00000000000000000000000001","k":"tool_start","name":"delegate"}],"msg":"Stream","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"agent\":\"explore\",\"background\":false,\"prompt\":\"map src\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"msg":"UsageUpdate","run":"01M769A5X3C78TCZ8K3J0T6DXY","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"call":"00000000000000000000000001","input":{"agent":"explore","background":false,"prompt":"map src"},"msg":"ToolCallRequested","name":"delegate","needs_permission":false,"run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"account":"fake","agent":"explore","model":"fake-small","msg":"RunStarted","parent":"01M769A5X3C78TCZ8K3J0T6DXY","role":"worker","run":"01M769A5Y0PBKXP9GZ8VAM9XXG"}
-{"chunks":[{"k":"text","v":"src has a main.rs"},{"k":"done","v":"EndTurn"}],"msg":"Stream","run":"01M769A5Y0PBKXP9GZ8VAM9XXG"}
-{"msg":"UsageUpdate","run":"01M769A5Y0PBKXP9GZ8VAM9XXG","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"msg":"RunFinished","result":{"agent":"explore","duration":{"nanos":10344699,"secs":0},"error":null,"run_id":"01M769A5Y0PBKXP9GZ8VAM9XXG","status":"Completed","summary":"","summary_file":null,"summary_len":17,"turns":1,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"run":"01M769A5Y0PBKXP9GZ8VAM9XXG"}
-{"call":"00000000000000000000000001","content_len":193,"is_error":false,"ms":16,"msg":"ToolCallFinished","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"delegate"}],"msg":"Stream","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"agent\":\"explore\",\"background\":false,\"prompt\":\"map the docs\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"msg":"UsageUpdate","run":"01M769A5X3C78TCZ8K3J0T6DXY","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"call":"00000000000000000000000001","input":{"agent":"explore","background":false,"prompt":"map the docs"},"msg":"ToolCallRequested","name":"delegate","needs_permission":false,"run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"account":"fake","agent":"explore","model":"fake-small","msg":"RunStarted","parent":"01M769A5X3C78TCZ8K3J0T6DXY","role":"worker","run":"01M769A5YH4YP8MRVZZHWZ0J9G"}
-{"chunks":[{"k":"text","v":"the docs are one README"},{"k":"done","v":"EndTurn"}],"msg":"Stream","run":"01M769A5YH4YP8MRVZZHWZ0J9G"}
-{"msg":"UsageUpdate","run":"01M769A5YH4YP8MRVZZHWZ0J9G","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"msg":"RunFinished","result":{"agent":"explore","duration":{"nanos":69252227,"secs":0},"error":null,"run_id":"01M769A5YH4YP8MRVZZHWZ0J9G","status":"Completed","summary":"","summary_file":null,"summary_len":23,"turns":1,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"run":"01M769A5YH4YP8MRVZZHWZ0J9G"}
-{"call":"00000000000000000000000001","content_len":199,"is_error":false,"ms":76,"msg":"ToolCallFinished","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"chunks":[{"k":"text","v":"Both reports are in: a main.rs and a README."},{"k":"done","v":"EndTurn"}],"msg":"Stream","run":"01M769A5X3C78TCZ8K3J0T6DXY"}
-{"msg":"UsageUpdate","run":"01M769A5X3C78TCZ8K3J0T6DXY","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
-{"msg":"RunFinished","result":{"agent":"lead","duration":{"nanos":105426459,"secs":0},"error":null,"run_id":"01M769A5X3C78TCZ8K3J0T6DXY","status":"Completed","summary":"","summary_file":null,"summary_len":44,"turns":3,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"run":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"account":"fake","driver":"lead","model":"fake-small","msg":"ShiftStarted","parent":null,"role":"lead","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"chunks":[{"k":"text","v":"Two searches, one after the other."},{"id":"00000000000000000000000001","k":"tool_start","name":"assign_driver"}],"msg":"Stream","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"driver\":\"explore\",\"background\":false,\"prompt\":\"map src\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"msg":"UsageUpdate","shift":"01M769A5X3C78TCZ8K3J0T6DXY","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"call":"00000000000000000000000001","input":{"driver":"explore","background":false,"prompt":"map src"},"msg":"ToolCallRequested","name":"assign_driver","needs_permission":false,"shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"account":"fake","driver":"explore","model":"fake-small","msg":"ShiftStarted","parent":"01M769A5X3C78TCZ8K3J0T6DXY","role":"driver","shift":"01M769A5Y0PBKXP9GZ8VAM9XXG"}
+{"chunks":[{"k":"text","v":"src has a main.rs"},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A5Y0PBKXP9GZ8VAM9XXG"}
+{"msg":"UsageUpdate","shift":"01M769A5Y0PBKXP9GZ8VAM9XXG","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"msg":"ShiftFinished","result":{"driver":"explore","duration":{"nanos":10344699,"secs":0},"error":null,"shift_id":"01M769A5Y0PBKXP9GZ8VAM9XXG","status":"Completed","summary":"","summary_file":null,"summary_len":17,"turns":1,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"shift":"01M769A5Y0PBKXP9GZ8VAM9XXG"}
+{"call":"00000000000000000000000001","content_len":193,"is_error":false,"ms":16,"msg":"ToolCallFinished","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_start","name":"assign_driver"}],"msg":"Stream","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"chunks":[{"id":"00000000000000000000000001","k":"tool_input","v":"{\"driver\":\"explore\",\"background\":false,\"prompt\":\"map the docs\"}"},{"id":"00000000000000000000000001","k":"tool_end"}],"msg":"Stream","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"chunks":[{"k":"done","v":"ToolUse"}],"msg":"Stream","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"msg":"UsageUpdate","shift":"01M769A5X3C78TCZ8K3J0T6DXY","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"call":"00000000000000000000000001","input":{"driver":"explore","background":false,"prompt":"map the docs"},"msg":"ToolCallRequested","name":"assign_driver","needs_permission":false,"shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"account":"fake","driver":"explore","model":"fake-small","msg":"ShiftStarted","parent":"01M769A5X3C78TCZ8K3J0T6DXY","role":"driver","shift":"01M769A5YH4YP8MRVZZHWZ0J9G"}
+{"chunks":[{"k":"text","v":"the docs are one README"},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A5YH4YP8MRVZZHWZ0J9G"}
+{"msg":"UsageUpdate","shift":"01M769A5YH4YP8MRVZZHWZ0J9G","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"msg":"ShiftFinished","result":{"driver":"explore","duration":{"nanos":69252227,"secs":0},"error":null,"shift_id":"01M769A5YH4YP8MRVZZHWZ0J9G","status":"Completed","summary":"","summary_file":null,"summary_len":23,"turns":1,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"shift":"01M769A5YH4YP8MRVZZHWZ0J9G"}
+{"call":"00000000000000000000000001","content_len":199,"is_error":false,"ms":76,"msg":"ToolCallFinished","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"chunks":[{"k":"text","v":"Both reports are in: a main.rs and a README."},{"k":"done","v":"EndTurn"}],"msg":"Stream","shift":"01M769A5X3C78TCZ8K3J0T6DXY"}
+{"msg":"UsageUpdate","shift":"01M769A5X3C78TCZ8K3J0T6DXY","usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null}}
+{"msg":"ShiftFinished","result":{"driver":"lead","duration":{"nanos":105426459,"secs":0},"error":null,"shift_id":"01M769A5X3C78TCZ8K3J0T6DXY","status":"Completed","summary":"","summary_file":null,"summary_len":44,"turns":3,"usage":{"cache_read":0,"cache_write":0,"cost_usd":0.0,"input_tokens":0,"output_tokens":0,"reasoning_tokens":null},"verified":false},"shift":"01M769A5X3C78TCZ8K3J0T6DXY"}

@@ -1,6 +1,6 @@
 //! `command` hooks (01 section 6): shell commands that get one JSON object on stdin and can
 //! block by exit code. The runner is built once per session from `[hooks]`; a definition's own
-//! hooks come in with each call, so they only ever run for that agent's runs.
+//! hooks come in with each call, so they only ever run for that driver's runs.
 
 mod exec;
 mod remote;
@@ -17,25 +17,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{HookKind, HookSet, HookSpec, PermissionMode, Role};
 use crate::config;
-use crate::ids::RunId;
+use crate::driver::{HookKind, HookSet, HookSpec, PermissionMode, Role};
+use crate::ids::ShiftId;
 use crate::msg::{HookEvent, HookOutcome};
 use crate::persist::fs::{create_private_dir, write_private};
 use crate::redact::Redactor;
+use crate::route::GateVerdict;
 use crate::tools::scrubbed_env;
 use crate::triggers::Triggers;
-use crate::workflow::GateVerdict;
 
 /// What a hook is told. The fields every event carries (01 section 6.2) are named; the
 /// per-event extras (`tool_name`, `last_assistant_message`, `trigger`, ...) go in `extra`.
 pub struct HookInput<'a> {
     pub event: HookEvent,
-    /// What a hook's `matcher` is tested against: the tool name, the agent name, the trigger.
+    /// What a hook's `matcher` is tested against: the tool name, the driver name, the trigger.
     /// `None` for the events that have no matcher input, which run every hook of the event.
     pub matcher: Option<&'a str>,
-    pub run: Option<RunId>,
-    pub agent: &'a str,
+    pub shift: Option<ShiftId>,
+    pub driver: &'a str,
     pub role: Role,
     pub cwd: &'a Path,
     pub transcript_path: Option<PathBuf>,
@@ -87,7 +87,7 @@ pub struct HookRunner {
     pass_env: Vec<String>,
     project_dir: PathBuf,
     session: String,
-    /// `logs/hooks/<session>`; every run of a hook leaves a file here.
+    /// `logs/hooks/<session>`; every shift of a hook leaves a file here.
     log_dir: Option<PathBuf>,
     redactor: Option<Redactor>,
     seq: AtomicU64,
@@ -145,7 +145,7 @@ impl HookRunner {
         let _ = self.transport.set(transport);
     }
 
-    /// A workflow gate (01 section 8.4): `command` runs like a hook command with `stdin` on its
+    /// A route gate (01 section 8.4): `command` runs like a hook command with `stdin` on its
     /// standard input. Exit 2 blocks with stderr as the reason, so does `{"decision":"deny"}` on
     /// stdout; a gate that cannot start or times out blocks too (fail closed); any other exit is a
     /// non-blocking error. Under `--no-hooks` nothing runs and the gate passes.
@@ -153,10 +153,10 @@ impl HookRunner {
         &self,
         command: &str,
         stdin: String,
-        run: Option<RunId>,
+        shift: Option<ShiftId>,
         cancel: &CancellationToken,
-    ) -> Result<GateVerdict, crate::workflow::HostError> {
-        use crate::workflow::HostError;
+    ) -> Result<GateVerdict, crate::route::HostError> {
+        use crate::route::HostError;
         const GATE_TIMEOUT_SECS: u64 = 60;
         if !self.enabled {
             return Ok(GateVerdict::Pass);
@@ -169,7 +169,7 @@ impl HookRunner {
                 &self.pass_env,
                 &self.project_dir,
                 &self.session,
-                &run.map(|r| r.to_string()).unwrap_or_default(),
+                &shift.map(|r| r.to_string()).unwrap_or_default(),
             ),
             stdin: stdin.clone().into_bytes(),
         };
@@ -227,7 +227,7 @@ impl HookRunner {
 
     /// `fire` with two choices. `with_global` false runs only `scoped`, not `[hooks]`, for a
     /// caller that already fired the event and must not run those twice (the `done_when` check).
-    /// `cwd` is where a command runs when it is not the project directory (a run in a worktree).
+    /// `cwd` is where a command runs when it is not the project directory (a shift in a worktree).
     pub async fn fire_from(
         &self,
         input: &HookInput<'_>,
@@ -270,9 +270,9 @@ impl HookRunner {
                             .is_ok_and(|g| g.compile_matcher().is_match(input))
                 })
         };
-        // A worker's `stop` is delivered as `subagent_stop` (01 section 6.1).
+        // A driver's `stop` is delivered as `subagent_stop` (01 section 6.1).
         let alias =
-            (event == HookEvent::SubagentStop && input.role == Role::Worker).then_some("stop");
+            (event == HookEvent::SubagentStop && input.role == Role::Driver).then_some("stop");
         let specs: Vec<&HookSpec> = self
             .global
             .get(event.as_str())
@@ -332,7 +332,7 @@ impl HookRunner {
                             &self.pass_env,
                             &self.project_dir,
                             &self.session,
-                            &input.run.map(|r| r.to_string()).unwrap_or_default(),
+                            &input.shift.map(|r| r.to_string()).unwrap_or_default(),
                         ),
                         stdin: body.clone().into_bytes(),
                     };
@@ -489,8 +489,8 @@ impl HookRunner {
     fn stdin(&self, input: &HookInput<'_>, extra: &Map<String, Value>) -> String {
         let mut body = json!({
             "session_id": self.session,
-            "run_id": input.run.map(|r| r.to_string()),
-            "agent_type": input.agent,
+            "shift_id": input.shift.map(|r| r.to_string()),
+            "agent_type": input.driver,
             "role": input.role.as_str(),
             "cwd": input.cwd,
             "transcript_path": input.transcript_path,

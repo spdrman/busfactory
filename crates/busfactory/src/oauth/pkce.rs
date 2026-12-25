@@ -61,7 +61,7 @@ padding:2px 6px;border-radius:6px}\
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;");
-    let (title, class, glyph, headline, body, step, note) = if connected {
+    let (title, class, glyph, headline, body, stop, note) = if connected {
         (
             "busfactory: connected",
             "ok",
@@ -89,7 +89,7 @@ padding:2px 6px;border-radius:6px}\
 <body><main><div class=\"card\"><div class=\"top\"><span class=\"mark\">busfactory</span><span>Login</span></div>\
 <div class=\"head\"><div class=\"icon {class}\"><svg width=\"28\" height=\"28\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{glyph}\"/></svg></div>\
 <h1>{headline}</h1><p>{body}</p></div>\
-<ol><li><span class=\"n\">1</span>Close this tab.</li><li><span class=\"n\">2</span><span>{step}</span></li></ol>\
+<ol><li><span class=\"n\">1</span>Close this tab.</li><li><span class=\"n\">2</span><span>{stop}</span></li></ol>\
 <p class=\"note\">{note}</p></div></main></body></html>"
     )
 }

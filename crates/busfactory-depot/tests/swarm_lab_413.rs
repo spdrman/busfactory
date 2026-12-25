@@ -1,4 +1,4 @@
-//! #413 against a real Swarm: the disposable two node lab of #410. Ignored by default;
+//! #413 against a real Swarm: the disposable two bus lab of #410. Ignored by default;
 //! `tools/depot-lab/test-413.sh` builds this, brings the lab up and runs it next to the manager.
 
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use busfactory_depot_core::backend::{
 use busfactory_depot_core::clock::SystemClock;
 use busfactory_depot_core::config::{DepotConfig, Image};
 use busfactory_depot_core::{
-    Arch, AttemptId, JobId, JobRequest, JobState, Platform, ResourceRequest, WorkerInfo,
+    Arch, TripId, TicketId, PassengerRequest, PassengerState, Platform, ResourceRequest, BusInfo,
 };
 use serde_json::json;
 
@@ -33,16 +33,16 @@ fn platform() -> Platform {
     }
 }
 
-fn backend(pool: &str) -> SwarmBackend {
-    SwarmBackend::new(None, pool, "depot.enabled=true")
+fn backend(fleet: &str) -> SwarmBackend {
+    SwarmBackend::new(None, fleet, "depot.enabled=true")
 }
 
 fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> ServiceSpec {
     ServiceSpec {
-        pool: "lab".into(),
-        job_id: JobId::new(),
-        attempt_id: AttemptId::new(),
-        attempt_number: 1,
+        fleet: "lab".into(),
+        ticket_id: TicketId::new(),
+        trip_id: TripId::new(),
+        trip_number: 1,
         image: image(),
         command: vec!["sh".into(), "-c".into(), script.into()],
         env: Default::default(),
@@ -108,26 +108,26 @@ async fn removed(backend: &SwarmBackend, name: &str) -> u32 {
     unconfirmed
 }
 
-async fn biggest() -> WorkerInfo {
+async fn biggest() -> BusInfo {
     backend("lab")
-        .workers()
+        .buses()
         .await
         .unwrap()
         .into_iter()
         .filter(|w| w.eligible)
         .max_by_key(|w| w.total.nano_cpus)
-        .expect("an eligible worker")
+        .expect("an eligible bus")
 }
 
 #[tokio::test]
 #[ignore = "needs the Swarm lab"]
-async fn the_manager_and_both_workers_are_seen() {
+async fn the_manager_and_both_buses_are_seen() {
     let backend = backend("lab");
     println!("{}", backend.health().await.unwrap());
-    let workers = backend.workers().await.unwrap();
-    println!("{workers:#?}");
-    assert_eq!(workers.iter().filter(|w| w.eligible).count(), 2);
-    assert_ne!(workers[0].total.nano_cpus, workers[1].total.nano_cpus);
+    let buses = backend.buses().await.unwrap();
+    println!("{buses:#?}");
+    assert_eq!(buses.iter().filter(|w| w.eligible).count(), 2);
+    assert_ne!(buses[0].total.nano_cpus, buses[1].total.nano_cpus);
 }
 
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn limits_reach_the_cgroup_and_one_name_runs_once() {
     assert_eq!(again.kind, BackendErrorKind::AlreadyExists, "{again}");
     let seen = finished(&backend, &name).await;
     assert_eq!((seen.task, seen.exit_code), (TaskState::Complete, Some(0)));
-    assert!(seen.worker_id.is_some());
+    assert!(seen.bus_id.is_some());
     let out: String = backend
         .logs(&name, 1 << 20)
         .await
@@ -187,7 +187,7 @@ async fn failures_carry_the_exit_code_and_a_missing_image_is_rejected() {
 
 #[tokio::test]
 #[ignore = "needs the Swarm lab"]
-async fn a_full_pool_waits_and_freed_capacity_is_used() {
+async fn a_full_fleet_waits_and_freed_capacity_is_used() {
     let backend = backend("lab");
     let all = biggest().await.total.nano_cpus;
     let first = spec("sleep 15", all, 64 * MIB);
@@ -237,10 +237,10 @@ async fn a_stop_is_unconfirmed_while_the_container_still_runs() {
 
 #[tokio::test]
 #[ignore = "needs the Swarm lab"]
-async fn another_pools_service_is_left_alone() {
+async fn another_fleets_service_is_left_alone() {
     let (ours, theirs) = (backend("lab"), backend("other"));
     let mut spec = small("sleep 60");
-    spec.pool = "other".into();
+    spec.fleet = "other".into();
     theirs.create(&spec).await.unwrap();
     let name = spec.name();
     assert!(ours.inspect(&name).await.unwrap().is_none());
@@ -253,14 +253,14 @@ async fn another_pools_service_is_left_alone() {
 
 #[tokio::test]
 #[ignore = "needs the Swarm lab"]
-async fn the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history() {
+async fn the_coordinator_runs_a_passenger_through_a_restart_and_keeps_its_history() {
     let dir = tempfile::tempdir().unwrap();
     let open = || {
         let mut config = DepotConfig::default();
-        config.pool.name = "lab".into();
+        config.fleet.name = "lab".into();
         config.server.state_dir = dir.path().to_path_buf();
         config.images.insert(
-            "job".into(),
+            "passenger".into(),
             Image {
                 reference: image(),
                 platform: platform(),
@@ -279,9 +279,9 @@ async fn the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history() {
         name: "alice".into(),
         operator: false,
     };
-    let request: JobRequest = serde_json::from_value(json!({
+    let request: PassengerRequest = serde_json::from_value(json!({
         "argv": ["sh", "-c", "echo ran; sleep 5"],
-        "image": "job",
+        "image": "passenger",
         "resources": {"nano_cpus": 500_000_000u64, "memory_bytes": 128 * MIB},
         "execution_timeout_seconds": 600,
         "idempotency_key": "lab",
@@ -290,31 +290,31 @@ async fn the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history() {
     .unwrap();
 
     let first = open();
-    let job = first.submit(&alice, &request).unwrap().job_id;
+    let passenger = first.submit(&alice, &request).unwrap().ticket_id;
     first.reconcile().await.unwrap();
     drop(first);
 
     let second = open();
     let start = Instant::now();
-    while !second.status(&alice, job).unwrap().state.is_settled() {
+    while !second.status(&alice, passenger).unwrap().state.is_settled() {
         assert!(start.elapsed() < WAIT);
         second.reconcile().await.unwrap();
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    let status = second.status(&alice, job).unwrap();
+    let status = second.status(&alice, passenger).unwrap();
     println!("{status:#?}");
-    assert_eq!(status.state, JobState::Succeeded);
-    assert!(status.attempt.worker_id.is_some());
+    assert_eq!(status.state, PassengerState::Succeeded);
+    assert!(status.trip.bus_id.is_some());
     assert!(backend("lab").list_owned().await.unwrap().is_empty());
-    let page = second.logs(&alice, job, 0, 1 << 20).await.unwrap();
+    let page = second.logs(&alice, passenger, 0, 1 << 20).await.unwrap();
     let out: String = page.chunks.iter().map(|c| c.data.as_str()).collect();
     assert_eq!(out, "ran\n");
 }
 
-/// The script around this pauses and unpauses node B when it prints the two markers.
+/// The script around this pauses and unpauses bus B when it prints the two markers.
 #[tokio::test]
 #[ignore = "needs the Swarm lab and its script"]
-async fn a_lost_worker_makes_the_stop_unconfirmed() {
+async fn a_lost_bus_makes_the_stop_unconfirmed() {
     if std::env::var_os("DEPOT_LAB_PAUSE_B").is_none() {
         return;
     }
@@ -331,7 +331,7 @@ async fn a_lost_worker_makes_the_stop_unconfirmed() {
     .await;
     for _ in 0..2 {
         let e = backend.remove(&name).await.unwrap_err();
-        println!("remove with the worker away: {e}");
+        println!("remove with the bus away: {e}");
         assert_eq!(e.kind, BackendErrorKind::Ambiguous);
         println!("record: {:?}", backend.inspect(&name).await.unwrap());
     }
@@ -341,7 +341,7 @@ async fn a_lost_worker_makes_the_stop_unconfirmed() {
 
 #[tokio::test]
 #[ignore = "needs the Swarm lab"]
-async fn one_snapshot_agrees_with_each_call_and_costs_three() {
+async fn one_observation_agrees_with_each_call_and_costs_three() {
     let backend = backend("lab");
     let running = small("sleep 120");
     let failing = small("exit 3");
@@ -355,26 +355,26 @@ async fn one_snapshot_agrees_with_each_call_and_costs_three() {
     backend.remove(&stubborn.name()).await.unwrap_err();
 
     let before = backend.calls();
-    let snapshot = backend.snapshot().await.unwrap();
+    let fleet_observation = backend.fleet_observation().await.unwrap();
     assert_eq!(backend.calls() - before, 3);
 
-    assert_eq!(snapshot.workers.iter().filter(|w| w.eligible).count(), 2);
+    assert_eq!(fleet_observation.buses.iter().filter(|w| w.eligible).count(), 2);
     for spec in [&running, &failing] {
-        let seen = snapshot
+        let seen = fleet_observation
             .services
             .iter()
             .find(|s| s.name == spec.name())
-            .unwrap_or_else(|| panic!("{} is missing from {snapshot:#?}", spec.name()));
+            .unwrap_or_else(|| panic!("{} is missing from {fleet_observation:#?}", spec.name()));
         let asked = backend.inspect(&spec.name()).await.unwrap().unwrap();
         assert_eq!(seen.task, asked.task, "{}", spec.name());
         assert_eq!(seen.exit_code, asked.exit_code, "{}", spec.name());
-        assert_eq!(seen.worker_id, asked.worker_id, "{}", spec.name());
+        assert_eq!(seen.bus_id, asked.bus_id, "{}", spec.name());
     }
-    let gone = snapshot
+    let gone = fleet_observation
         .services
         .iter()
         .find(|s| s.name == stubborn.name())
-        .expect("a removed service whose container still runs stays in the snapshot");
+        .expect("a removed service whose container still runs stays in the fleet_observation");
     println!("removed but running: {gone:?}");
     assert_eq!(gone.task, TaskState::Running);
 
@@ -403,17 +403,17 @@ async fn removing_a_stubborn_service_does_not_wait_inside_the_call() {
 #[ignore = "needs the Swarm lab"]
 async fn an_image_is_pulled_ahead_and_the_one_shot_service_goes_away() {
     let backend = backend("lab");
-    let node = biggest().await;
+    let bus = biggest().await;
     let started = Instant::now();
     loop {
-        match backend.prepull(&image(), &node.id).await.unwrap() {
+        match backend.prepull(&image(), &bus.id).await.unwrap() {
             Pull::Pulled => break,
             Pull::Pulling => tokio::time::sleep(Duration::from_secs(1)).await,
             Pull::Failed(why) => panic!("the pull failed: {why}"),
         }
         assert!(started.elapsed() < WAIT, "still pulling");
     }
-    println!("pulled on {} after {:?}", node.hostname, started.elapsed());
+    println!("pulled on {} after {:?}", bus.hostname, started.elapsed());
     let left: Vec<_> = backend
         .list_owned()
         .await
@@ -435,7 +435,7 @@ async fn a_removed_service_whose_container_still_runs_is_named_as_a_leftover() {
     let left = backend.leftovers().await.unwrap();
     println!("{left:?}");
     let ours = left.iter().find(|l| l.service == spec.name()).expect("it is listed");
-    assert!(ours.worker.starts_with("bf-lab-"), "{ours:?}");
+    assert!(ours.bus.starts_with("bf-lab-"), "{ours:?}");
     assert!(!ours.container.is_empty());
     removed(&backend, &spec.name()).await;
     assert!(backend.leftovers().await.unwrap().iter().all(|l| l.service != spec.name()));

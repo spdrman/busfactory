@@ -1,7 +1,7 @@
 //! CPU and memory. CPU is NanoCPUs and memory is bytes, both integers; the text forms are parsed
 //! with decimal arithmetic so `2.5` and `1.5GiB` convert exactly or not at all.
 //!
-//! One pair of numbers covers reservation and limit: the Swarm service reserves exactly what it
+//! One pair of numbers covers seat reservation and limit: the Swarm service reserves exactly what it
 //! is limited to, so nothing is overcommitted.
 
 use schemars::JsonSchema;
@@ -50,13 +50,13 @@ impl ResourceRequest {
         Ok(())
     }
 
-    /// The operator's per-job ceiling.
+    /// The operator's per-passenger ceiling.
     pub fn check_cap(&self, cap: &Self) -> Result<(), DepotError> {
         if self.nano_cpus > cap.nano_cpus {
             return Err(DepotError::new(
                 ErrorCode::ResourceCapExceeded,
                 format!(
-                    "cpu {} is over this pool's limit of {}",
+                    "cpu {} is over this fleet's limit of {}",
                     format_cpu(self.nano_cpus),
                     format_cpu(cap.nano_cpus)
                 ),
@@ -66,7 +66,7 @@ impl ResourceRequest {
             return Err(DepotError::new(
                 ErrorCode::ResourceCapExceeded,
                 format!(
-                    "memory {} is over this pool's limit of {}",
+                    "memory {} is over this fleet's limit of {}",
                     format_memory(self.memory_bytes),
                     format_memory(cap.memory_bytes)
                 ),

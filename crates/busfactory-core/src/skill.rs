@@ -1,6 +1,6 @@
 //! Skills (EPIC H, H1.1): a directory with a `SKILL.md` whose frontmatter carries a `name` and a
 //! `description`. The model sees an index of those and loads a body with the `skill` tool when the
-//! task matches; `skills:` on an agent still preloads bodies into its system prompt.
+//! task matches; `skills:` on a driver still preloads bodies into its system prompt.
 //!
 //! Scopes, first match by name wins: the project (`.busfactory/skills`), the user
 //! (`~/.config/busfactory/skills`), then `skills.extra_dirs`. A skill is `<dir>/<name>/SKILL.md`.
@@ -13,11 +13,11 @@ use std::sync::OnceLock;
 use indexmap::IndexMap;
 use yaml_rust2::{Yaml, YamlLoader};
 
-use crate::agent::discover::project_root;
-use crate::agent::import::Outcome;
-use crate::agent::roster::estimate_tokens;
-use crate::agent::validate::{Finding, Report};
-use crate::agent::{AgentDef, Scope};
+use crate::driver::discover::project_root;
+use crate::driver::import::Outcome;
+use crate::driver::roster::estimate_tokens;
+use crate::driver::validate::{Finding, Report};
+use crate::driver::{DriverDef, Scope};
 use crate::tools::policy::resolve;
 
 /// The index in the `skill` tool description stays under this many tokens.
@@ -97,7 +97,7 @@ pub fn valid_name(name: &str) -> bool {
 
 static SESSION_DIRS: OnceLock<(Option<PathBuf>, Vec<PathBuf>)> = OnceLock::new();
 
-/// Records where this process looks for user and extra skills, once, at startup, so that a run's
+/// Records where this process looks for user and extra skills, once, at startup, so that a shift's
 /// preloaded skills (`context::build`) resolve in the same scopes as the `skill` tool. A second call
 /// is ignored.
 pub fn set_session_dirs(user_dir: Option<PathBuf>, extra_dirs: Vec<PathBuf>) {
@@ -314,7 +314,7 @@ pub fn index(set: &SkillSet, budget_tokens: u64) -> (String, usize) {
 }
 
 /// What a definition's `skills:` promise against what exists: an unresolved name is an error.
-pub fn check_agents<'a>(defs: impl IntoIterator<Item = &'a AgentDef>, set: &SkillSet) -> Report {
+pub fn check_drivers<'a>(defs: impl IntoIterator<Item = &'a DriverDef>, set: &SkillSet) -> Report {
     let mut r = Report::default();
     for def in defs {
         for name in def

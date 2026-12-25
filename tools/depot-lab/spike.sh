@@ -18,17 +18,17 @@ main() {
   say "depot Swarm spike, lab $LAB_ID, $DIND_IMAGE"
   show dk version --format 'outer engine {{.Server.Version}} api {{.Server.APIVersion}}'
   # never tear down a lab this run did not start
-  ! dk container inspect "$NODE_A" >/dev/null 2>&1 || die "a lab with id $LAB_ID is already up"
+  ! dk container inspect "$BUS_A" >/dev/null 2>&1 || die "a lab with id $LAB_ID is already up"
   # a host that takes this long over an empty container cannot give answers about timing or recovery
-  local t0 took; dk image inspect "$JOB_BASE" >/dev/null 2>&1 || dk pull -q --platform "$PLATFORM" "$JOB_BASE" >/dev/null
+  local t0 took; dk image inspect "$PASSENGER_BASE" >/dev/null 2>&1 || dk pull -q --platform "$PLATFORM" "$PASSENGER_BASE" >/dev/null
   t0=$(date +%s)
-  dk run --rm --name "bf-lab-$LAB_ID-preflight" --network none --platform "$PLATFORM" "$JOB_BASE" true
+  dk run --rm --name "bf-lab-$LAB_ID-preflight" --network none --platform "$PLATFORM" "$PASSENGER_BASE" true
   took=$(( $(date +%s) - t0 ))
   say "preflight: an empty container took ${took}s"
   [ "$took" -le "${DEPOT_LAB_MAX_START:-20}" ] || die "the host is too loaded, not starting the lab (DEPOT_LAB_MAX_START to override)"
   [ "${DEPOT_LAB_KEEP:-}" = 1 ] || trap './down.sh' EXIT
   ./up.sh
-  JOB_IMAGE=$(cat "$JOB_IMAGE_FILE")
+  PASSENGER_IMAGE=$(cat "$PASSENGER_IMAGE_FILE")
   local fn want
   for fn in $(declare -F | awk '$3 ~ /^e[0-9][0-9]_/ { print $3 }'); do
     if [ $# -gt 0 ]; then
@@ -37,12 +37,12 @@ main() {
     fi
     say ""; say "==== $fn"
     CURRENT=${fn%%_*}
-    snapshot
+    luggage
     if [ "$fn" != e00_versions_and_capacity ] && ! lab_healthy; then
-      check "$CURRENT" INCONC "lab unhealthy before $fn, stopping here"; snapshot; break
+      check "$CURRENT" INCONC "lab unhealthy before $fn, stopping here"; luggage; break
     fi
     "$fn" || check "$CURRENT" INCONC "the experiment itself stopped early"
-    reset_jobs
+    reset_passengers
   done
   say ""; say "==== summary"
   cat "$checks"

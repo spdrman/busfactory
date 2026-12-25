@@ -30,14 +30,14 @@ main() {
   inner commit mk3 registry.local/depot-rust:busy >/dev/null
   inner rm mk1 mk2 mk3 >/dev/null
   inner run -d --name busy registry.local/depot-rust:busy sleep 3600 >/dev/null
-  inner run --name pooljob --label com.docker.swarm.service.name=depot-lab-j1-1 -v /data "$BASE_IMAGE" sh -c 'head -c 100000 /dev/zero >/data/x'
-  inner run --name pool2 --label com.docker.swarm.service.name=depot-lab-j2-1 "$BASE_IMAGE" true
+  inner run --name fleetpassenger --label com.docker.swarm.service.name=depot-lab-j1-1 -v /data "$BASE_IMAGE" sh -c 'head -c 100000 /dev/zero >/data/x'
+  inner run --name fleet2 --label com.docker.swarm.service.name=depot-lab-j2-1 "$BASE_IMAGE" true
   inner run --name theirs -v /data "$BASE_IMAGE" sh -c 'head -c 100000 /dev/zero >/data/x'
   echo "before: containers $(inner ps -a --format '{{.Names}}' | sort | tr '\n' ' ') volumes $(inner volume ls -q | wc -l | tr -d ' ')"
   docker run --rm --network "container:$NAME" -e LAB_DOCKER_HOST=tcp://127.0.0.1:2375 -v "$OUT_VOLUME:/target:ro" "$RUNNER_IMAGE" "$TEST_BINARY" --ignored --nocapture
   echo "after: containers $(inner ps -a --format '{{.Names}}' | sort | tr '\n' ' ') volumes $(inner volume ls -q | wc -l | tr -d ' ')"
   inner ps -a --format '{{.Names}}' | grep -qx theirs
-  ! inner ps -a --format '{{.Names}}' | grep -qx pooljob
+  ! inner ps -a --format '{{.Names}}' | grep -qx fleetpassenger
   [ "$(inner volume ls -q | wc -l | tr -d ' ')" = 1 ]
   echo "OUTER PASSED"
 }

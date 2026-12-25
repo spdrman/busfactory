@@ -7,7 +7,7 @@ use busfactory_mcp::SessionLink;
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::cli::{JobArgs, RegisterMode};
+use crate::cli::{PassengerArgs, RegisterMode};
 
 const CLIENT: &str = "busfactory-depot";
 
@@ -32,28 +32,33 @@ fn exit_for(why: &str) -> u8 {
     }
 }
 
-pub fn before(job: &JobArgs, sessions: &Path) -> Result<Pending, u8> {
+pub fn before(passenger: &PassengerArgs, sessions: &Path) -> Result<Pending, u8> {
     let mut pending = Pending {
         link: None,
-        mode: job.register,
-        submitter: job
-            .agent
+        mode: passenger.register,
+        submitter: passenger
+            .driver
             .clone()
             .or_else(|| std::env::var("BUSFACTORY_CLIENT_NAME").ok())
             .unwrap_or_else(|| CLIENT.into()),
-        profile: job.profile.clone().unwrap_or_else(|| "default".into()),
-        argv: job.argv.clone(),
+        profile: passenger
+            .profile
+            .clone()
+            .unwrap_or_else(|| "default".into()),
+        argv: passenger.argv.clone(),
     };
-    let Some(mode) = job.register else {
+    let Some(mode) = passenger.register else {
         return Ok(pending);
     };
-    let probe = Link::new(sessions.to_owned(), job.session.clone());
+    let probe = Link::new(sessions.to_owned(), passenger.session.clone());
     let reached = probe
         .target()
         .and_then(|_| probe.call(CLIENT, json!({"op": "transcript", "limit": 1})));
     drop(probe);
     match (reached, mode) {
-        (Ok(_), _) => pending.link = Some(Link::new(sessions.to_owned(), job.session.clone())),
+        (Ok(_), _) => {
+            pending.link = Some(Link::new(sessions.to_owned(), passenger.session.clone()))
+        }
         (Err(why), RegisterMode::Optional) => {
             eprintln!("depot: the session was not told: {why}");
         }
@@ -74,8 +79,8 @@ impl Pending {
             CLIENT,
             json!({
                 "op": "depot_register",
-                "job": reply.job_id.to_string(),
-                "attempt": reply.attempt_id.to_string(),
+                "passenger": reply.ticket_id.to_string(),
+                "trip": reply.trip_id.to_string(),
                 "submitter": self.submitter,
                 "profile": self.profile,
                 "argv": self.argv,
@@ -86,15 +91,15 @@ impl Pending {
             (Ok(_), _) => Ok(true),
             (Err(why), Some(RegisterMode::Optional)) => {
                 eprintln!(
-                    "depot: the session was not told about job {}: {why}",
-                    reply.job_id
+                    "depot: the session was not told about passenger {}: {why}",
+                    reply.ticket_id
                 );
                 Ok(false)
             }
             (Err(why), _) => {
                 eprintln!(
-                    "depot: job {} is submitted but the session was not told: {why}",
-                    reply.job_id
+                    "depot: passenger {} is submitted but the session was not told: {why}",
+                    reply.ticket_id
                 );
                 Err(exit_for(&why))
             }

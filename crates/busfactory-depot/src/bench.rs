@@ -13,7 +13,7 @@ const OWNER_LABEL: &str = "depot.paused_by";
 pub struct BenchSpec {
     pub manager: HostSpec,
     pub hostname: String,
-    pub job: String,
+    pub passenger: String,
     pub wait_tries: u32,
     pub wait_delay_ms: u64,
 }
@@ -28,13 +28,13 @@ fn failure(step: &str, done: &[String], why: String) -> StepFailure {
     StepFailure { step: step.to_owned(), done: done.to_vec(), why }
 }
 
-fn job_is_label_safe(job: &str) -> bool {
-    !job.is_empty() && job.len() <= 63 && job.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+fn passenger_is_label_safe(passenger: &str) -> bool {
+    !passenger.is_empty() && passenger.len() <= 63 && passenger.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 async fn inspect(shell: &dyn HostShell, spec: &BenchSpec, done: &[String]) -> Result<Seen, StepFailure> {
     if !plain_host(&spec.hostname) {
-        return Err(failure("hostname", done, "a node name is letters, digits, dot, dash and underscore".into()));
+        return Err(failure("hostname", done, "a bus name is letters, digits, dot, dash and underscore".into()));
     }
     let command = format!(
         "docker node inspect {} --format '{{{{.ID}}}} {{{{.Spec.Availability}}}} {{{{index .Spec.Labels \"{OWNER_LABEL}\"}}}}'",
@@ -48,11 +48,11 @@ async fn inspect(shell: &dyn HostShell, spec: &BenchSpec, done: &[String]) -> Re
             availability: availability.to_owned(),
             owner: words.next().unwrap_or_default().to_owned(),
         }),
-        _ => Err(failure("inspect", done, format!("no node named {} answered", spec.hostname))),
+        _ => Err(failure("inspect", done, format!("no bus named {} answered", spec.hostname))),
     }
 }
 
-async fn pool_tasks(shell: &dyn HostShell, spec: &BenchSpec) -> Result<usize, String> {
+async fn fleet_tasks(shell: &dyn HostShell, spec: &BenchSpec) -> Result<usize, String> {
     let command = format!(
         "docker node ps {} --filter desired-state=running --format '{{{{.Name}}}}'",
         spec.hostname
@@ -76,11 +76,11 @@ async fn release(shell: &dyn HostShell, spec: &BenchSpec, id: &str) -> Result<St
 
 pub async fn pause(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<String>, StepFailure> {
     let mut done = Vec::new();
-    if !job_is_label_safe(&spec.job) {
-        return Err(failure("job", &done, "a job name is letters, digits, dot, dash and underscore".into()));
+    if !passenger_is_label_safe(&spec.passenger) {
+        return Err(failure("passenger", &done, "a passenger name is letters, digits, dot, dash and underscore".into()));
     }
     let seen = inspect(shell, spec, &done).await?;
-    if !seen.owner.is_empty() && seen.owner != spec.job {
+    if !seen.owner.is_empty() && seen.owner != spec.passenger {
         return Err(failure(
             "inspect",
             &done,
@@ -101,7 +101,7 @@ pub async fn pause(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<String
             &spec.manager,
             &format!(
                 "docker node update --availability pause --label-add {OWNER_LABEL}={} {}",
-                spec.job, seen.id
+                spec.passenger, seen.id
             ),
         )
         .await
@@ -109,7 +109,7 @@ pub async fn pause(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<String
     done.push("pause".into());
 
     for _ in 0..spec.wait_tries {
-        match pool_tasks(shell, spec).await {
+        match fleet_tasks(shell, spec).await {
             Ok(0) => {
                 done.push("drained".into());
                 return Ok(done);
@@ -125,7 +125,7 @@ pub async fn pause(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<String
     Err(failure(
         "drained",
         &done,
-        format!("pool containers were still running on {} after {} tries", spec.hostname, spec.wait_tries),
+        format!("fleet containers were still running on {} after {} tries", spec.hostname, spec.wait_tries),
     ))
 }
 
@@ -133,7 +133,7 @@ pub async fn resume(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<Strin
     let mut done = Vec::new();
     let seen = inspect(shell, spec, &done).await?;
     done.push("inspect".into());
-    if seen.owner != spec.job {
+    if seen.owner != spec.passenger {
         done.push("not ours".into());
         return Ok(done);
     }
@@ -144,7 +144,7 @@ pub async fn resume(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<Strin
 
 pub fn hook_script(manager_ssh: &str, hostname: &str) -> Result<String, String> {
     if !plain_host(hostname) {
-        return Err("a node name is letters, digits, dot, dash and underscore".into());
+        return Err("a bus name is letters, digits, dot, dash and underscore".into());
     }
     if manager_ssh.is_empty() || manager_ssh.starts_with('-') {
         return Err("the manager needs an ssh target that does not start with a dash".into());
@@ -155,21 +155,21 @@ pub fn hook_script(manager_ssh: &str, hostname: &str) -> Result<String, String> 
 set -eu
 manager={manager_ssh}
 phase="${{1:-}}"
-job="${{2:-}}"
-case "$phase" in pause|resume) ;; *) echo "usage: $0 pause|resume JOB" >&2; exit 64;; esac
-case "$job" in ""|*[!A-Za-z0-9._-]*) echo "bad job name" >&2; exit 64;; esac
+passenger="${{2:-}}"
+case "$phase" in pause|resume) ;; *) echo "usage: $0 pause|resume PASSENGER" >&2; exit 64;; esac
+case "$passenger" in ""|*[!A-Za-z0-9._-]*) echo "bad passenger name" >&2; exit 64;; esac
 id_owner=$(ssh -- "$manager" "docker node inspect {hostname} --format '{{{{.ID}}}} {{{{.Spec.Availability}}}} {{{{index .Spec.Labels \"{OWNER_LABEL}\"}}}}'") || {{ echo "could not ask the manager" >&2; exit 75; }}
 [ -n "$id_owner" ] || {{ echo "the manager did not know {hostname}" >&2; exit 75; }}
 set -- $id_owner
 id="$1"; availability="$2"; owner="${{3:-}}"
 if [ "$phase" = resume ]; then
-  [ "$owner" = "$job" ] || exit 0
+  [ "$owner" = "$passenger" ] || exit 0
   ssh -- "$manager" "docker node update --availability active --label-rm {OWNER_LABEL} $id"
   exit 0
 fi
-if [ -n "$owner" ] && [ "$owner" != "$job" ]; then echo "paused by $owner" >&2; exit 75; fi
+if [ -n "$owner" ] && [ "$owner" != "$passenger" ]; then echo "paused by $owner" >&2; exit 75; fi
 if [ -z "$owner" ] && [ "$availability" != active ]; then echo "{hostname} is $availability, left alone" >&2; exit 75; fi
-ssh -- "$manager" "docker node update --availability pause --label-add {OWNER_LABEL}=$job $id" || exit 75
+ssh -- "$manager" "docker node update --availability pause --label-add {OWNER_LABEL}=$passenger $id" || exit 75
 tries=0
 while [ "$tries" -lt 720 ]; do
   listing=$(ssh -- "$manager" "docker node ps {hostname} --filter desired-state=running --format '{{{{.Name}}}}'") || {{
@@ -183,7 +183,7 @@ while [ "$tries" -lt 720 ]; do
   sleep 5
 done
 ssh -- "$manager" "docker node update --availability active --label-rm {OWNER_LABEL} $id" || true
-echo "pool containers still running on {hostname}" >&2
+echo "fleet containers still running on {hostname}" >&2
 exit 75
 "#
     ))

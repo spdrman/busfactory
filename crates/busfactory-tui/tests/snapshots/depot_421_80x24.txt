@@ -1,15 +1,15 @@
                        BUSFACTORY   ·   SONNET 5.5 LEADS
 ──┌ depot ───────────────────────────────────────────────────────────────────┐──
   │ connected, updated 0s ago                                                │
-  │ eligible 16 cpu 32GiB on 2 of 3 workers                                  │
+  │ eligible 16 cpu 32GiB on 2 of 3 buses                                  │
   │ reserved on them: 6 cpu 8GiB (+ 1 unknown)                               │
-  │ jobs: 1 waiting, 1 running, 3 settled                                    │
-  │   workers                                                                │
+  │ passengers: 1 waiting, 1 running, 3 settled                                    │
+  │   buses                                                                │
   │   mars           ready      6/8cpu    8GiB/16GiB rsvd                    │
   │   nas            ready      ?/8cpu    ?/16GiB rsvd                       │
   │   mercury        down       0.001/8c… 0GiB/16GiB rsvd                    │
-  │ > jobs  sort: newest  show: all                                          │
-  │   job      state             dur    worker       command                 │
+  │ > passengers  sort: newest  show: all                                          │
+  │   passenger      state             dur    bus       command                 │
   │ > 00000005 pending_capacity  -      -            cargo test --workspace  │
   │   00000004 running           1h35m  mars         cargo build --release   │
   │   00000003 outcome_unknown   1h36m  nas          make e2e                │
@@ -17,8 +17,8 @@
   │   00000001 succeeded         1m00s  nas          cargo fmt --check       │
 ┌ │                                                                          │─┐
 │ │ 00000005 created 1h ago, started -, finished -                           │ │
-│ │ reason: no worker has 2 cpu free                                         │ │
-│ │ bars are declared reservations, not measured use                         │ │
+│ │ reason: no bus has 2 cpu free                                         │ │
+│ │ bars are declared seat reservations, not measured use                         │ │
 └─│ Enter  Tab  s  f  /  r  ? keys  Esc                                      │─┘
  ~└──────────────────────────────────────────────────────────────────────────┘
- swarm [idle]  subagents [0/0]  opus [on call]  jev [ 0 forks]
+ swarm [idle]  subdrivers [0/0]  opus [on call]  jev [ 0 junctions]

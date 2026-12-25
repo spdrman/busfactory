@@ -4,24 +4,24 @@
 use busfactory_core::state::store::Store;
 use busfactory_core::state::value::{as_i64, as_list, as_str, get, list, map, n, s, with};
 use busfactory_core::state::{
-    router_last, run_key, ADVISOR_ADVICE, ADVISOR_STATE, AGENTS_DEFS, CHECKPOINT_PENDING, CLOCK_MS,
-    LEDGER, LOG, LOG_FILTER, MEM, MENU, PERMISSIONS_BYPASS, PERMISSIONS_OPEN, ROUTER_FORKS,
-    RUNS_ORDER, SELECTED_CARD, SESSION_ASSIST, SESSION_MODEL_FLAG, TICK,
+    navigator_last, shift_key, CHECKPOINT_PENDING, CLOCK_MS, DRIVERS_DEFS, INSTRUCTOR_ADVICE,
+    INSTRUCTOR_STATE, LOG, LOGBOOK, LOG_FILTER, MEM, MENU, NAVIGATOR_JUNCTIONS, PERMISSIONS_BYPASS,
+    PERMISSIONS_OPEN, SELECTED_CARD, SESSION_ASSIST, SESSION_MODEL_FLAG, SHIFTS_ORDER, TICK,
 };
-use busfactory_core::RunStatus;
+use busfactory_core::ShiftStatus;
 use busfactory_graph::{Graph, NodeKey, Tracker, Value};
 
 pub const HEADER: &str = "view:header";
-pub const RAIL: &str = "view:advisor_rail";
+pub const RAIL: &str = "view:instructor_rail";
 pub const LEAD_BOX: &str = "view:lead_box";
-pub const DELEGATE_ROW: &str = "view:delegate_row";
-pub const FORK_LAYER: &str = "view:fork_layer";
+pub const ASSIGN_ROW: &str = "view:assign_row";
+pub const JUNCTION_LAYER: &str = "view:junction_layer";
 pub const CARDS: &str = "view:cards";
 pub const RETURN_BOX: &str = "view:return_box";
 pub const LOG_LINES: &str = "view:session_log:lines";
 pub const STATUS_BAR: &str = "view:status_bar";
 /// What a tooltip says about each run: the things a card or row cuts off.
-pub const RUN_TIPS: &str = "view:run_tips";
+pub const RUN_TIPS: &str = "view:shift_tips";
 /// The context menu: the run it is for and which items apply.
 pub const MENU_VIEW: &str = "view:menu";
 pub const DIRTY: &str = "view:dirty";
@@ -31,8 +31,8 @@ pub const WIDGETS: [(&str, &str); 21] = [
     ("header", HEADER),
     ("rail", RAIL),
     ("lead_box", LEAD_BOX),
-    ("delegate_row", DELEGATE_ROW),
-    ("fork_layer", FORK_LAYER),
+    ("assign_row", ASSIGN_ROW),
+    ("junction_layer", JUNCTION_LAYER),
     ("cards", CARDS),
     ("return_box", RETURN_BOX),
     ("log", LOG_LINES),
@@ -41,18 +41,18 @@ pub const WIDGETS: [(&str, &str); 21] = [
     ("menu", MENU_VIEW),
     ("permission", crate::views::PERMISSION),
     ("palette", crate::views::PALETTE),
-    ("agents", crate::views::AGENTS),
+    ("drivers", crate::views::DRIVERS),
     ("accounts", crate::views::ACCOUNTS_VIEW),
     ("models", crate::views::MODELS),
     ("providers", crate::views::PROVIDERS),
     ("transcript", crate::views::TRANSCRIPT),
     ("run_status", crate::views::RUN_STATUS),
     ("cost", crate::views::COST),
-    ("workflows", crate::views::WORKFLOWS_VIEW),
+    ("routes", crate::views::ROUTES_VIEW),
 ];
 
-/// The router questions the fork layer shows, as `(kind, row label)`.
-pub(crate) const FORK_KINDS: [(&str, &str); 3] = [
+/// The navigator questions the junction layer shows, as `(kind, row label)`.
+pub(crate) const JUNCTION_KINDS: [(&str, &str); 3] = [
     ("which_file", "which file"),
     ("which_tool", "which tool"),
     ("retry_or_stop", "retry or stop"),
@@ -65,12 +65,12 @@ const LOG_LINES_KEPT: usize = 128;
 const IN_FLIGHT_MS: i64 = 3000;
 
 fn runs<'a>(t: &mut Tracker<'a>, role: &str) -> Vec<(&'a str, &'a Value)> {
-    let Some(order) = t.get_key(RUNS_ORDER) else {
+    let Some(order) = t.get_key(SHIFTS_ORDER) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for id in as_list(order).iter().filter_map(as_str) {
-        if let Some(meta) = t.get_key(&run_key(id, "meta")) {
+        if let Some(meta) = t.get_key(&shift_key(id, "meta")) {
             if get(meta, "role").and_then(as_str) == Some(role) {
                 out.push((id, meta));
             }
@@ -79,19 +79,19 @@ fn runs<'a>(t: &mut Tracker<'a>, role: &str) -> Vec<(&'a str, &'a Value)> {
     out
 }
 
-/// The workers that have a card: not one dismissed with `x`, and not a finished one that a later
-/// run of the same agent replaced (05 section 2.6). The reducer's `visible_workers` is the same
+/// The drivers that have a card: not one dismissed with `x`, and not a finished one that a later
+/// run of the same driver replaced (05 section 2.6). The reducer's `visible_drivers` is the same
 /// rule, so the selected index means the same run on both sides.
-fn shown_workers<'a>(t: &mut Tracker<'a>) -> Vec<(&'a str, &'a Value)> {
-    let all = runs(t, "worker");
+fn shown_drivers<'a>(t: &mut Tracker<'a>) -> Vec<(&'a str, &'a Value)> {
+    let all = runs(t, "driver");
     let mut out = Vec::new();
     for (i, (id, m)) in all.iter().enumerate() {
         let dismissed = matches!(get(m, "dismissed"), Some(Value::Bool(true)));
-        let finished = status(t, id).is_some_and(RunStatus::is_terminal);
-        let agent = get(m, "agent").and_then(as_str);
+        let finished = status(t, id).is_some_and(ShiftStatus::is_terminal);
+        let driver = get(m, "driver").and_then(as_str);
         let replaced = all[i + 1..]
             .iter()
-            .any(|(_, later)| get(later, "agent").and_then(as_str) == agent);
+            .any(|(_, later)| get(later, "driver").and_then(as_str) == driver);
         if !(dismissed || (finished && replaced)) {
             out.push((*id, *m));
         }
@@ -99,8 +99,8 @@ fn shown_workers<'a>(t: &mut Tracker<'a>) -> Vec<(&'a str, &'a Value)> {
     out
 }
 
-fn status<'a>(t: &mut Tracker<'a>, id: &str) -> Option<RunStatus> {
-    as_str(t.get_key(&run_key(id, "status"))?).and_then(RunStatus::parse)
+fn status<'a>(t: &mut Tracker<'a>, id: &str) -> Option<ShiftStatus> {
+    as_str(t.get_key(&shift_key(id, "status"))?).and_then(ShiftStatus::parse)
 }
 
 fn checkpoint<'a>(t: &mut Tracker<'a>) -> Option<&'a str> {
@@ -111,9 +111,9 @@ fn field(v: &Value, key: &str, default: &str) -> Value {
     get(v, key).cloned().unwrap_or_else(|| s(default))
 }
 
-fn is_running(st: Option<RunStatus>) -> bool {
-    st.is_some_and(RunStatus::is_active)
-        || matches!(st, Some(RunStatus::Compacting | RunStatus::Starting))
+fn is_running(st: Option<ShiftStatus>) -> bool {
+    st.is_some_and(ShiftStatus::is_active)
+        || matches!(st, Some(ShiftStatus::Compacting | ShiftStatus::Starting))
 }
 
 /// `Haiku 5.5` as `haiku`: the short name the status bar and the log use.
@@ -156,15 +156,15 @@ fn lead_box(t: &mut Tracker) -> Value {
     ])
 }
 
-/// The worker a `same_error_x2` checkpoint is about: the newest one that has failed.
-fn failing_worker(t: &mut Tracker) -> Option<String> {
+/// The driver a `same_error_x2` checkpoint is about: the newest one that has failed.
+fn failing_driver(t: &mut Tracker) -> Option<String> {
     if checkpoint(t) != Some("same_error_x2") {
         return None;
     }
     let mut found = None;
-    for (id, _) in runs(t, "worker") {
-        let errored = !matches!(t.get_key(&run_key(id, "error")), None | Some(Value::Null));
-        if errored || status(t, id) == Some(RunStatus::Failed) {
+    for (id, _) in runs(t, "driver") {
+        let errored = !matches!(t.get_key(&shift_key(id, "error")), None | Some(Value::Null));
+        if errored || status(t, id) == Some(ShiftStatus::Failed) {
             found = Some(id.to_owned());
         }
     }
@@ -185,19 +185,19 @@ fn bounce(x: i64, span: i64) -> i64 {
 fn cards(t: &mut Tracker) -> Value {
     let tick = t.get_key(TICK).and_then(as_i64).unwrap_or(0);
     let selected = t.get_key(SELECTED_CARD).and_then(as_i64).unwrap_or(0);
-    let failing = failing_worker(t);
+    let failing = failing_driver(t);
     let mut out = Vec::new();
-    for (i, (id, m)) in shown_workers(t).into_iter().enumerate() {
+    for (i, (id, m)) in shown_drivers(t).into_iter().enumerate() {
         let st = status(t, id);
         let state = match st {
-            Some(RunStatus::Completed | RunStatus::Partial) => "done",
-            Some(RunStatus::Failed | RunStatus::Cancelled | RunStatus::Denied) => "failed",
-            Some(RunStatus::Queued) | None => "queued",
+            Some(ShiftStatus::Completed | ShiftStatus::Partial) => "done",
+            Some(ShiftStatus::Failed | ShiftStatus::Cancelled | ShiftStatus::Denied) => "failed",
+            Some(ShiftStatus::Queued) | None => "queued",
             Some(_) => "running",
         };
-        // The phase is per card, seeded by the run id, and only moves while the card runs.
+        // The phase is per card, seeded by the shift id, and only moves while the card runs.
         let seed = id.bytes().fold(0i64, |a, b| a + i64::from(b));
-        let progress = match (state, t.get_key(&run_key(id, "progress"))) {
+        let progress = match (state, t.get_key(&shift_key(id, "progress"))) {
             ("done", _) => map([("kind", s("done")), ("value", Value::F64(1.0))]),
             (_, Some(Value::F64(p))) => map([("kind", s("fraction")), ("value", Value::F64(*p))]),
             _ => map([
@@ -207,13 +207,13 @@ fn cards(t: &mut Tracker) -> Value {
         };
         let phase = if is_running(st) { (tick + seed) % 4 } else { 0 };
         let border = if failing.as_deref() == Some(id) {
-            "advisor"
+            "instructor"
         } else {
             "swarm"
         };
         out.push(map([
-            ("run_id", s(id)),
-            ("name", field(m, "agent", "")),
+            ("shift_id", s(id)),
+            ("name", field(m, "driver", "")),
             ("model_label", field(m, "model", "")),
             ("progress", progress),
             ("label", field(m, "label", "")),
@@ -226,14 +226,14 @@ fn cards(t: &mut Tracker) -> Value {
     list(out)
 }
 
-fn delegate_row(t: &mut Tracker) -> Value {
+fn assign_row(t: &mut Tracker) -> Value {
     let tick = t.get_key(TICK).and_then(as_i64).unwrap_or(0);
-    let workers = shown_workers(t);
-    let label = workers
+    let drivers = shown_drivers(t);
+    let label = drivers
         .first()
         .map_or_else(|| s(""), |(_, m)| field(m, "model", ""));
     let mut dots = Vec::new();
-    for (id, _) in workers {
+    for (id, _) in drivers {
         let seed = id.bytes().fold(0i64, |a, b| a + i64::from(b));
         // A dot travels only towards a card that is working; -1 is no dot.
         dots.push(n(if is_running(status(t, id)) {
@@ -245,12 +245,12 @@ fn delegate_row(t: &mut Tracker) -> Value {
     map([("swarm_model_label", label), ("connectors", list(dots))])
 }
 
-fn fork_layer(t: &mut Tracker) -> Value {
+fn junction_layer(t: &mut Tracker) -> Value {
     let mut any_split = false;
     let mut rows = Vec::new();
-    for (kind, label) in FORK_KINDS {
+    for (kind, label) in JUNCTION_KINDS {
         let last = t
-            .get_key(&router_last(kind))
+            .get_key(&navigator_last(kind))
             .cloned()
             .unwrap_or(Value::Null);
         let verdict = get(&last, "verdict").and_then(as_str).unwrap_or("");
@@ -261,14 +261,17 @@ fn fork_layer(t: &mut Tracker) -> Value {
             ("verdict", s(verdict)),
         ]));
     }
-    let (label, enabled) = seat(t, "router");
+    let (label, enabled) = seat(t, "navigator");
     let title = label.map_or_else(
-        || "ROUTER · fork layer".to_owned(),
-        |l| format!("{} · fork layer", l.to_uppercase()),
+        || "NAVIGATOR · junction layer".to_owned(),
+        |l| format!("{} · junction layer", l.to_uppercase()),
     );
     map([
         ("title", s(&title)),
-        ("forks", t.get_key(ROUTER_FORKS).cloned().unwrap_or(n(0))),
+        (
+            "junctions",
+            t.get_key(NAVIGATOR_JUNCTIONS).cloned().unwrap_or(n(0)),
+        ),
         ("rows", list(rows)),
         ("any_split", Value::Bool(any_split)),
         ("enabled", Value::Bool(enabled)),
@@ -280,12 +283,12 @@ fn fork_layer(t: &mut Tracker) -> Value {
 fn advice(store: &Store, t: &mut Tracker) -> (Vec<String>, usize, bool) {
     let tick = t.get_key(TICK).and_then(as_i64).unwrap_or(0);
     let since = t
-        .get_key(ADVISOR_STATE)
+        .get_key(INSTRUCTOR_STATE)
         .and_then(|a| get(a, "advice_tick"))
         .and_then(as_i64)
         .unwrap_or(0);
     let lines: Vec<String> = t
-        .get_key(ADVISOR_ADVICE)
+        .get_key(INSTRUCTOR_ADVICE)
         .map(as_list)
         .unwrap_or_default()
         .iter()
@@ -302,10 +305,10 @@ fn advice(store: &Store, t: &mut Tracker) -> (Vec<String>, usize, bool) {
     (lines, cursor, cursor < len)
 }
 
-/// The advisor's state word: `reading` while a checkpoint's packet is read, `advising` while the
+/// The instructor's state word: `reading` while a checkpoint's packet is read, `advising` while the
 /// advice is typed out, `on_call` otherwise, `off` when the seat is not running.
-fn advisor_word(t: &mut Tracker, typing: bool) -> &'static str {
-    if !seat(t, "advisor").1 {
+fn instructor_word(t: &mut Tracker, typing: bool) -> &'static str {
+    if !seat(t, "instructor").1 {
         "off"
     } else if checkpoint(t).is_some() {
         "reading"
@@ -327,33 +330,33 @@ pub fn rail_typing(rail: &Value) -> bool {
 }
 
 fn status_bar(store: &Store, t: &mut Tracker) -> Value {
-    let workers = shown_workers(t);
-    let total = workers.len();
-    let running = workers
+    let drivers = shown_drivers(t);
+    let total = drivers.len();
+    let running = drivers
         .iter()
         .filter(|(id, _)| is_running(status(t, id)))
         .count();
-    let swarm_label = workers
+    let swarm_label = drivers
         .first()
         .and_then(|(_, m)| get(m, "model").and_then(as_str))
         .map_or_else(|| "swarm".to_owned(), short);
     let (_, _, typing) = advice(store, t);
-    let adv_word = match advisor_word(t, typing) {
+    let adv_word = match instructor_word(t, typing) {
         "on_call" => "on call",
         other => other,
     };
-    let adv_label = seat(t, "advisor")
+    let adv_label = seat(t, "instructor")
         .0
-        .map_or_else(|| "advisor".to_owned(), short);
-    let (router_label, router_on) = seat(t, "router");
-    let goal = t.get_key(LEDGER).and_then(|l| get(l, "goal"));
-    let now = t.get_key(LEDGER).and_then(|l| get(l, "now"));
+        .map_or_else(|| "instructor".to_owned(), short);
+    let (navigator_label, navigator_on) = seat(t, "navigator");
+    let goal = t.get_key(LOGBOOK).and_then(|l| get(l, "goal"));
+    let now = t.get_key(LOGBOOK).and_then(|l| get(l, "now"));
     let text = |v: Option<&Value>| match v {
         Some(Value::Handle(h)) => store.text(h).map(|t| t.to_string()).unwrap_or_default(),
         other => other.and_then(as_str).unwrap_or("").to_owned(),
     };
     let (goal, now) = (text(goal), text(now));
-    let ledger = if goal.is_empty() {
+    let logbook = if goal.is_empty() {
         Value::Null
     } else {
         map([("goal", s(&goal)), ("now", s(&now))])
@@ -382,25 +385,28 @@ fn status_bar(store: &Store, t: &mut Tracker) -> Value {
             ]),
         ),
         (
-            "subagents",
+            "drivers",
             map([("running", n(running)), ("total", n(total))]),
         ),
         (
-            "advisor",
+            "instructor",
             map([("label", s(&adv_label)), ("state", s(adv_word))]),
         ),
         (
-            "router",
+            "navigator",
             map([
                 (
                     "label",
-                    s(&router_label.map_or_else(|| "router".to_owned(), short)),
+                    s(&navigator_label.map_or_else(|| "navigator".to_owned(), short)),
                 ),
-                ("forks", t.get_key(ROUTER_FORKS).cloned().unwrap_or(n(0))),
-                ("enabled", Value::Bool(router_on)),
+                (
+                    "junctions",
+                    t.get_key(NAVIGATOR_JUNCTIONS).cloned().unwrap_or(n(0)),
+                ),
+                ("enabled", Value::Bool(navigator_on)),
             ]),
         ),
-        ("ledger", ledger),
+        ("logbook", logbook),
         ("alerts", list(alerts)),
         ("mem", mem),
         (
@@ -411,15 +417,15 @@ fn status_bar(store: &Store, t: &mut Tracker) -> Value {
 }
 
 fn rail(store: &Store, t: &mut Tracker) -> Value {
-    let adv = t.get_key(ADVISOR_STATE).cloned().unwrap_or(Value::Null);
+    let adv = t.get_key(INSTRUCTOR_STATE).cloned().unwrap_or(Value::Null);
     let active = checkpoint(t);
     let (advice, cursor, typing) = advice(store, t);
-    let status = advisor_word(t, typing);
+    let status = instructor_word(t, typing);
     let subtitle = match status {
-        "off" => "advisor · off",
-        "reading" => "advisor · reading",
-        "advising" => "advisor · advising",
-        _ => "advisor · on call",
+        "off" => "instructor · off",
+        "reading" => "instructor · reading",
+        "advising" => "instructor · advising",
+        _ => "instructor · on call",
     };
     let marks = [
         ("before a plan", "before_plan"),
@@ -432,9 +438,9 @@ fn rail(store: &Store, t: &mut Tracker) -> Value {
             ("active", Value::Bool(active == Some(key))),
         ])
     });
-    let title = seat(t, "advisor")
+    let title = seat(t, "instructor")
         .0
-        .map_or_else(|| "ADVISOR".to_owned(), str::to_uppercase);
+        .map_or_else(|| "INSTRUCTOR".to_owned(), str::to_uppercase);
     map([
         ("title", s(&title)),
         ("subtitle", s(subtitle)),
@@ -455,9 +461,9 @@ fn return_box(t: &mut Tracker) -> Value {
     let lead = runs(t, "lead").into_iter().next();
     let label = lead.map_or_else(|| s(""), |(_, m)| field(m, "model", ""));
     let lead_going = lead.is_some_and(|(id, _)| is_running(status(t, id)));
-    // A result is in flight while the lead is still going and a worker has just ended.
+    // A result is in flight while the lead is still going and a driver has just ended.
     let mut recent = false;
-    for (_, m) in runs(t, "worker") {
+    for (_, m) in runs(t, "driver") {
         let ended = get(m, "ended_at").and_then(as_i64);
         recent |= ended.is_some_and(|e| clock - e <= IN_FLIGHT_MS && clock >= e);
     }
@@ -475,29 +481,29 @@ fn header(t: &mut Tracker) -> Value {
     let lead = runs(t, "lead")
         .first()
         .and_then(|(_, m)| get(m, "model").and_then(as_str).map(str::to_owned));
-    let swarm = runs(t, "worker")
+    let swarm = runs(t, "driver")
         .first()
         .and_then(|(_, m)| get(m, "model").and_then(as_str).map(str::to_owned));
-    let (adv_label, adv_on) = seat(t, "advisor");
-    let adv = t.get_key(ADVISOR_STATE).cloned().unwrap_or(Value::Null);
-    let advisor_present =
+    let (adv_label, adv_on) = seat(t, "instructor");
+    let adv = t.get_key(INSTRUCTOR_STATE).cloned().unwrap_or(Value::Null);
+    let instructor_present =
         adv_on && (checkpoint(t).is_some() || get(&adv, "calls").and_then(as_i64).unwrap_or(0) > 0);
-    let forks = t.get_key(ROUTER_FORKS).and_then(as_i64).unwrap_or(0);
+    let junctions = t.get_key(NAVIGATOR_JUNCTIONS).and_then(as_i64).unwrap_or(0);
     let entry = |text: String, role: &str| map([("text", s(&text)), ("role", s(role))]);
     let mut legend = Vec::new();
     if let Some(l) = &lead {
         legend.push(entry(format!("{l} · lead"), "lead"));
     }
     if let Some(w) = &swarm {
-        legend.push(entry(format!("{w} · swarm"), "swarm"));
+        legend.push(entry(format!("{w} · drivers"), "swarm"));
     }
-    if forks > 0 {
-        legend.push(entry("router · forks".to_owned(), "router"));
+    if junctions > 0 {
+        legend.push(entry("navigator · junctions".to_owned(), "navigator"));
     }
-    if advisor_present {
+    if instructor_present {
         legend.push(entry(
-            adv_label.map_or_else(|| "advisor".to_owned(), |l| format!("{l} · advisor")),
-            "advisor",
+            adv_label.map_or_else(|| "instructor".to_owned(), |l| format!("{l} · instructor")),
+            "instructor",
         ));
     }
     map([
@@ -520,15 +526,15 @@ fn session_log(store: &Store, t: &mut Tracker) -> Value {
         .and_then(as_str)
         .unwrap_or("")
         .to_lowercase();
-    let lead_agent = runs(t, "lead")
+    let lead_driver = runs(t, "lead")
         .first()
-        .and_then(|(_, m)| get(m, "agent").and_then(as_str).map(str::to_owned));
-    let router_name = seat(t, "router")
+        .and_then(|(_, m)| get(m, "driver").and_then(as_str).map(str::to_owned));
+    let navigator_name = seat(t, "navigator")
         .0
-        .map_or_else(|| "router".to_owned(), short);
-    let advisor_name = seat(t, "advisor")
+        .map_or_else(|| "navigator".to_owned(), short);
+    let instructor_name = seat(t, "instructor")
         .0
-        .map_or_else(|| "advisor".to_owned(), str::to_lowercase);
+        .map_or_else(|| "instructor".to_owned(), str::to_lowercase);
     let rows = store
         .log_rows(LOG_LINES_KEPT * 4)
         .into_iter()
@@ -537,9 +543,9 @@ fn session_log(store: &Store, t: &mut Tracker) -> Value {
             let level = get(&r, "level").and_then(as_str).unwrap_or("info");
             let said = get(&r, "actor").and_then(as_str).unwrap_or("");
             let (actor, colour) = match (said, level) {
-                ("router", _) => (router_name.clone(), "router"),
-                ("advisor", _) => (advisor_name.clone(), "advisor"),
-                (a, _) if !a.is_empty() && Some(a) == lead_agent.as_deref() => {
+                ("navigator", _) => (navigator_name.clone(), "navigator"),
+                ("instructor", _) => (instructor_name.clone(), "instructor"),
+                (a, _) if !a.is_empty() && Some(a) == lead_driver.as_deref() => {
                     (a.to_owned(), "lead")
                 }
                 (a, _) if !a.is_empty() => (a.to_owned(), "swarm"),
@@ -577,27 +583,27 @@ fn session_log(store: &Store, t: &mut Tracker) -> Value {
     list(rows.into_iter().skip(skip).collect())
 }
 
-/// What a tooltip says about each run: the full agent name and description, the model and
+/// What a tooltip says about each run: the full driver name and description, the model and
 /// account, the cost so far, the id.
-fn run_tips(t: &mut Tracker) -> Value {
-    let Some(order) = t.get_key(RUNS_ORDER) else {
+fn shift_tips(t: &mut Tracker) -> Value {
+    let Some(order) = t.get_key(SHIFTS_ORDER) else {
         return list(Vec::new());
     };
-    let defs = t.get_key(AGENTS_DEFS).map(as_list).unwrap_or_default();
+    let defs = t.get_key(DRIVERS_DEFS).map(as_list).unwrap_or_default();
     let mut out = Vec::new();
     for id in as_list(order).iter().filter_map(as_str) {
-        let Some(meta) = t.get_key(&run_key(id, "meta")) else {
+        let Some(meta) = t.get_key(&shift_key(id, "meta")) else {
             continue;
         };
-        let agent = get(meta, "agent").and_then(as_str).unwrap_or("");
+        let driver = get(meta, "driver").and_then(as_str).unwrap_or("");
         let description = defs
             .iter()
-            .find(|d| get(d, "name").and_then(as_str) == Some(agent))
+            .find(|d| get(d, "name").and_then(as_str) == Some(driver))
             .and_then(|d| get(d, "description"))
             .and_then(as_str)
             .unwrap_or("");
         let cost = t
-            .get_key(&run_key(id, "usage"))
+            .get_key(&shift_key(id, "usage"))
             .and_then(|u| get(u, "cost_usd"))
             .and_then(|c| match c {
                 Value::F64(x) => Some(*x),
@@ -606,8 +612,8 @@ fn run_tips(t: &mut Tracker) -> Value {
             })
             .unwrap_or(0.0);
         out.push(map([
-            ("run_id", s(id)),
-            ("name", s(agent)),
+            ("shift_id", s(id)),
+            ("name", s(driver)),
             ("description", s(description)),
             ("model", field(meta, "model", "")),
             ("account", field(meta, "account", "")),
@@ -629,20 +635,20 @@ fn menu(t: &mut Tracker) -> Value {
     let id = get(&m, "run").and_then(as_str).unwrap_or("").to_owned();
     let st = status(t, &id);
     let name = t
-        .get_key(&run_key(&id, "meta"))
-        .and_then(|meta| get(meta, "agent"))
+        .get_key(&shift_key(&id, "meta"))
+        .and_then(|meta| get(meta, "driver"))
         .and_then(as_str)
         .unwrap_or("")
         .to_owned();
-    let live = st.is_some_and(|x| x.is_active() || x == RunStatus::Queued);
+    let live = st.is_some_and(|x| x.is_active() || x == ShiftStatus::Queued);
     let items: Vec<Value> = crate::commands::menu_items()
         .into_iter()
         .map(|(item, label)| {
             let enabled = match item {
                 "cancel" => live,
-                "resume" => st == Some(RunStatus::Partial),
-                "copy_result" => matches!(st, Some(RunStatus::Completed | RunStatus::Partial)),
-                "fork" => st.is_some(),
+                "resume" => st == Some(ShiftStatus::Partial),
+                "copy_result" => matches!(st, Some(ShiftStatus::Completed | ShiftStatus::Partial)),
+                "junction" => st.is_some(),
                 _ => true,
             };
             map([
@@ -653,7 +659,7 @@ fn menu(t: &mut Tracker) -> Value {
         })
         .collect();
     map([
-        ("run_id", s(&id)),
+        ("shift_id", s(&id)),
         ("title", s(&name)),
         ("col", get(&m, "col").cloned().unwrap_or(n(0))),
         ("row", get(&m, "row").cloned().unwrap_or(n(0))),
@@ -681,12 +687,12 @@ pub fn ensure_lines<G: Graph>(g: &mut G) -> Option<NodeKey> {
 
 /// Registers the `view:` nodes and `view:dirty`, and returns their keys.
 ///
-/// The router rows are inputs the core creates on the first answer; registering them here
-/// first means the fork layer is already subscribed when that answer arrives.
+/// The navigator rows are inputs the core creates on the first answer; registering them here
+/// first means the junction layer is already subscribed when that answer arrives.
 pub fn register<G: Graph>(g: &mut G, store: Store) -> Vec<NodeKey> {
     let mut keys = Vec::new();
-    for (kind, _) in FORK_KINDS {
-        let key = router_last(kind);
+    for (kind, _) in JUNCTION_KINDS {
+        let key = navigator_last(kind);
         g.input(&key, Value::Null);
         keys.push(key);
     }
@@ -697,23 +703,23 @@ pub fn register<G: Graph>(g: &mut G, store: Store) -> Vec<NodeKey> {
             "header" => Box::new(header),
             "rail" => Box::new(move |t| rail(&st, t)),
             "lead_box" => Box::new(lead_box),
-            "delegate_row" => Box::new(delegate_row),
-            "fork_layer" => Box::new(fork_layer),
+            "assign_row" => Box::new(assign_row),
+            "junction_layer" => Box::new(junction_layer),
             "cards" => Box::new(cards),
             "return_box" => Box::new(return_box),
             "log" => Box::new(move |t| session_log(&st, t)),
-            "tips" => Box::new(run_tips),
+            "tips" => Box::new(shift_tips),
             "menu" => Box::new(menu),
             "permission" => Box::new(move |t| crate::views::permission(&st, t)),
             "palette" => Box::new(crate::views::palette),
-            "agents" => Box::new(move |t| crate::views::agents(&st, t)),
+            "drivers" => Box::new(move |t| crate::views::drivers(&st, t)),
             "accounts" => Box::new(crate::views::accounts),
             "models" => Box::new(crate::views::models),
             "providers" => Box::new(crate::views::providers),
             "transcript" => Box::new(move |t| crate::views::transcript(&st, t)),
             "run_status" => Box::new(crate::views::run_status),
             "cost" => Box::new(crate::views::cost),
-            "workflows" => Box::new(move |t| crate::views::workflows(&st, t)),
+            "routes" => Box::new(move |t| crate::views::routes(&st, t)),
             _ => Box::new(move |t| status_bar(&st, t)),
         };
         let key = NodeKey::from(key);

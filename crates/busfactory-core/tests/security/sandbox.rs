@@ -85,7 +85,7 @@ impl World {
 
     async fn run(&self, bash: &Bash, command: &str) -> String {
         let cx = ToolCx {
-            run: RunId::new(),
+            shift: ShiftId::new(),
             cwd: self.base.path().join("proj"),
             cancel: CancellationToken::new(),
             limits: ToolLimits::default(),
@@ -173,7 +173,7 @@ async fn a_configured_sandbox_that_is_missing_refuses_the_call_and_never_runs_ou
             network: true,
         });
     let cx = ToolCx {
-        run: RunId::new(),
+        shift: ShiftId::new(),
         cwd: w.base.path().join("proj"),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
