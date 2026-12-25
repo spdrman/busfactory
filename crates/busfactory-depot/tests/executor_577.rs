@@ -51,6 +51,7 @@ struct Lab {
     fail_on: Mutex<Option<String>>,
     config: Mutex<String>,
     bare_manager: Mutex<bool>,
+    proof_state: Mutex<Option<String>>,
 }
 
 impl Lab {
@@ -125,6 +126,12 @@ impl HostShell for Lab {
                 rows.join("\n")
             } else if command.contains("join-token") {
                 TOKEN.into()
+            } else if command.contains("docker service ps depot-proof") {
+                self.proof_state
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_else(|| "Complete 2 seconds ago ".into())
             } else if command.contains("docker service ps depot-guard") {
                 "Running 2 seconds ago".into()
             } else if command.contains("{{.Architecture}}") {
@@ -486,6 +493,22 @@ async fn a_failed_join_stops_there_without_the_join_token_and_a_second_apply_res
     assert!(applied.skipped.contains(&"bootstrap:higara".to_owned()));
     assert_eq!(applied.done.len(), plan.steps.len());
     assert_eq!(rig.lab.count("--name depot-coordinator"), 1);
+}
+
+#[tokio::test]
+async fn a_failed_proof_passenger_stops_setup_at_its_join_with_the_tasks_own_error() {
+    let rig = rig(None);
+    let plan = plan(&reports(), &defaults()).unwrap();
+    *rig.lab.proof_state.lock().unwrap() =
+        Some("Failed 2 seconds ago \"task: non-zero exit (7)\"".into());
+    let stopped = apply(&plan, &rig.dir.path().join("setup.json"), &rig.executor)
+        .await
+        .unwrap_err();
+    assert_eq!(stopped.step, "join:higara");
+    assert!(stopped.why.contains("did not complete"), "{}", stopped.why);
+    assert!(stopped.why.contains("non-zero exit (7)"), "{}", stopped.why);
+    assert!(rig.lab.count("docker service rm depot-proof-higara") >= 1);
+    assert_eq!(rig.lab.count("--label-add"), 0);
 }
 
 #[tokio::test]
