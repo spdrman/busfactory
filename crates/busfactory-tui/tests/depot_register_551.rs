@@ -11,7 +11,7 @@ fn rig() -> Rig {
 
 fn register(passenger: &str, submitter: &str) -> Ask {
     Ask::DepotRegister {
-        passenger: passenger.into(),
+        ticket: passenger.into(),
         trip: "a1".into(),
         submitter: submitter.into(),
         profile: "rust".into(),

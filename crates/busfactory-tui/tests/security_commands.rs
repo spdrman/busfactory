@@ -149,7 +149,7 @@ fn cancel_lead_asks() {
         assert!(
             !msgs(line)
                 .iter()
-                .any(|m| matches!(m, Msg::Command(Command::Cancel { run: r }) if *r == run(LEAD))),
+                .any(|m| matches!(m, Msg::Command(Command::Cancel { shift: r }) if *r == run(LEAD))),
             "{line}"
         );
     }
@@ -259,7 +259,7 @@ fn no_login_secret_in_a_frame_a_notice_or_ui_toml() {
         seen.push(format!("{:?}", r.ui.prompt.notice));
     };
     let finish = |r: &Rig, seen: &mut Vec<String>| {
-        seen.push(format!("{:?}", r.passengers));
+        seen.push(format!("{:?}", r.jobs));
         seen.push(format!("{:?}", r.ui.prompt.history));
         seen.push(format!("{:?}", r.app.store.log_rows(1_000)));
         seen.push(format!("{:?}", r.app.graph.snapshot()));

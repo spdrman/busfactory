@@ -178,7 +178,7 @@ use busfactory_core::driver::discover::discover;
 use busfactory_core::attach::{Attachments, Dispatch};
 use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;
-use busfactory_core::route::host::{RoutePort, Timetable, VendorStop};
+use busfactory_core::route::host::{RoutePort, RouteSchedule, VendorStop};
 use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::tool::Tool;
 use busfactory_core::tools::RunRoute;
@@ -309,7 +309,7 @@ async fn j518_a_live_run_shows_each_stop_changing_and_the_session_it_is_on() {
         hooks,
         route::dirs(root.path(), None),
         Some(bridge),
-        Some(Timetable {
+        Some(RouteSchedule {
             root: root.path().join("runs"),
             grants: Mutex::new(None),
             by: "rom".into(),
@@ -319,7 +319,7 @@ async fn j518_a_live_run_shows_each_stop_changing_and_the_session_it_is_on() {
         Some(pool),
     );
     let cx = ToolCx {
-        run: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: root.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -521,7 +521,7 @@ fn live_pool_journey(journals: &std::path::Path, from: &std::path::Path) -> dura
     let wf = Route::parse("pool-fanout", POOL).unwrap();
     let plan = compile(&wf, POOL, &drivers(), &Redactor::new()).unwrap();
     let run = durable::Run::create(journals, &plan).unwrap();
-    let dir = journals.join(run.shift_id().to_string());
+    let dir = journals.join(run.journey_id().to_string());
     std::fs::write(
         dir.join("project.txt"),
         from.canonicalize().unwrap().to_string_lossy().as_bytes(),
@@ -605,7 +605,7 @@ fn j518_a_run_of_the_same_name_in_another_project_does_not_take_the_diagram() {
     r.ui.open_flow(&pool_view(root.path()), None);
     assert_eq!(
         r.ui.flow.as_ref().unwrap().run,
-        Some(ours.shift_id().to_string())
+        Some(ours.journey_id().to_string())
     );
     drop(theirs);
 }

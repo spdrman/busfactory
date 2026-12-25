@@ -441,7 +441,7 @@ fn borders_turn_purple_for_the_checkpoint_they_belong_to() {
         let mut app = session();
         driver(&mut app, 2, "search", "maps the repo", Some(0.5), "running");
         app.step(Msg::ShiftFailed {
-            run: shift_id(2),
+            shift: shift_id(2),
             error: ShiftError {
                 kind: ShiftErrorKind::Tool,
                 message: "e".into(),
@@ -1036,7 +1036,7 @@ fn a_waiting_permission_a_bypass_and_memory_have_their_own_segments() {
         request: PermissionRequest {
             id: busfactory_core::PermissionId(ulid::Ulid::from_parts(1, 2)),
             driver: "search".parse().unwrap(),
-            run: shift_id(1),
+            shift: shift_id(1),
             call: busfactory_core::ToolCallId(ulid::Ulid::from_parts(1, 3)),
             tool: "bash".into(),
             summary: "cargo test".into(),

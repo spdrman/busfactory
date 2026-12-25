@@ -27,7 +27,7 @@ fn passenger(
     n: u32,
     state: PassengerState,
     argv: &[&str],
-    driver: Option<&str>,
+    bus: Option<&str>,
     reason: Option<&str>,
 ) -> PassengerStatus {
     let request = DepotConfig::default()
@@ -130,7 +130,7 @@ fn with_bus() -> DepotView {
     w.held_back = Some("waits for disk (io pressure 52%)".to_owned());
     w.ineligible_reasons = Vec::new();
     DepotView {
-        passengers: vec![job(
+        passengers: vec![passenger(
             1,
             PassengerState::Succeeded,
             &["cargo", "test"],
@@ -419,10 +419,10 @@ fn with_everything() -> DepotView {
         "engine_tunnel": true, "gpus": 1,
     });
     fleet
-        .workers
-        .workers
+        .buses
+        .buses
         .push(serde_json::from_value(value).unwrap());
-    fleet.workers.limits = serde_json::from_value(serde_json::json!({
+    fleet.buses.limits = serde_json::from_value(serde_json::json!({
         "max_cpu_pressure": 81, "max_io_pressure": 55, "max_memory_pressure": 33,
         "unreported_max_passengers": 3,
     }))
@@ -520,8 +520,8 @@ fn issue_724_a_virtual_machine_says_so_with_the_host_it_runs_on() {
     value["host"] = serde_json::json!("macbook");
     value["hardware"]["virtualized"] = serde_json::json!(true);
     fleet
-        .workers
-        .workers
+        .buses
+        .buses
         .push(serde_json::from_value(value).unwrap());
     let mut r = open((140, 44), Theme::recording());
     show(&mut r, fleet);
@@ -536,12 +536,12 @@ fn issue_724_a_virtual_machine_says_so_with_the_host_it_runs_on() {
 #[test]
 fn issue_724_control_characters_in_reported_values_are_shown_escaped() {
     let mut fleet = with_everything();
-    let mut value = serde_json::to_value(fleet.workers.workers.remove(0)).unwrap();
+    let mut value = serde_json::to_value(fleet.buses.buses.remove(0)).unwrap();
     value["hardware"]["cpu"]["model"] = serde_json::json!("Evil\u{1b}[2J CPU");
     value["engine"]["os"] = serde_json::json!("linux\u{1b}[31m");
     fleet
-        .workers
-        .workers
+        .buses
+        .buses
         .push(serde_json::from_value(value).unwrap());
     let mut r = open((140, 44), Theme::recording());
     show(&mut r, fleet);

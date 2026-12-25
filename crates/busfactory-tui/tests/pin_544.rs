@@ -9,7 +9,7 @@ use busfactory_core::attach_pool::Shared;
 use busfactory_core::config::Hooks;
 use busfactory_core::tool::Tool;
 use busfactory_core::tools::RunRoute;
-use busfactory_core::route::host::{Timetable, RoutePort, VendorStop};
+use busfactory_core::route::host::{RouteSchedule, RoutePort, VendorStop};
 use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::*;
 use busfactory_tui::app::{sync, terminal_events, CtrlC};
@@ -180,7 +180,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
         hooks,
         route::dirs(root.path(), None),
         Some(bridge),
-        Some(Timetable {
+        Some(RouteSchedule {
             root: root.path().join("runs"),
             grants: Mutex::new(None),
             by: "rom".into(),
@@ -190,7 +190,7 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
         Some(pool),
     );
     let cx = ToolCx {
-        run: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: root.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),
@@ -291,7 +291,7 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
         hooks,
         route::dirs(root.path(), None),
         Some(bridge),
-        Some(Timetable {
+        Some(RouteSchedule {
             root: root.path().join("runs"),
             grants: Mutex::new(None),
             by: "rom".into(),

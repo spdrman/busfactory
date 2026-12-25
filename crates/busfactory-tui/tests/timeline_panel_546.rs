@@ -119,7 +119,7 @@ fn rig(root: &tempfile::TempDir) -> Rig {
 fn timeline_546_the_command_opens_the_panel_for_a_running_run() {
     let (root, run) = journal(false);
     let mut r = rig(&root);
-    command(&mut r, &format!("/route timeline {}", run.shift_id()));
+    command(&mut r, &format!("/route timeline {}", run.journey_id()));
     let text = r.text();
     assert!(text.contains("timeline"), "{text}");
     assert!(text.contains("queued") && text.contains("parallel"), "{text}");
@@ -129,7 +129,7 @@ fn timeline_546_the_command_opens_the_panel_for_a_running_run() {
 #[test]
 fn timeline_546_the_command_opens_the_panel_for_a_recorded_run() {
     let (root, run) = journal(true);
-    let id = run.shift_id();
+    let id = run.journey_id();
     drop(run);
     let mut r = rig(&root);
     command(&mut r, &format!("/route timeline {id}"));
@@ -143,7 +143,7 @@ fn timeline_546_the_command_opens_the_panel_for_a_recorded_run() {
 #[test]
 fn timeline_546_ctrl_t_switches_between_the_diagram_and_the_timeline() {
     let (root, run) = journal(true);
-    let id = run.shift_id();
+    let id = run.journey_id();
     drop(run);
     let mut r = rig(&root);
     command(&mut r, &format!("/route timeline {id}"));
@@ -162,7 +162,7 @@ fn shown(r: &Rig) -> (bool, bool) {
 #[test]
 fn timeline_546_ctrl_r_and_ctrl_t_switch_each_other_off() {
     let (root, run) = journal(true);
-    let id = run.shift_id();
+    let id = run.journey_id();
     drop(run);
     let mut r = rig(&root);
     command(&mut r, &format!("/route timeline {id}"));
@@ -176,7 +176,7 @@ fn timeline_546_ctrl_r_and_ctrl_t_switch_each_other_off() {
 #[test]
 fn timeline_546_the_command_switches_the_matrix_off() {
     let (root, run) = journal(true);
-    let id = run.shift_id();
+    let id = run.journey_id();
     drop(run);
     let mut r = rig(&root);
     command(&mut r, &format!("/route timeline {id}"));

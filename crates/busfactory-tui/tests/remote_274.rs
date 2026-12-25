@@ -626,11 +626,11 @@ fn cancel_names_a_run_the_way_a_target_does() {
     .unwrap();
     assert_eq!(
         names(&msgs),
-        names(&[Msg::Command(Command::Cancel { run: shift_id(2) })])
+        names(&[Msg::Command(Command::Cancel { shift: shift_id(2) })])
     );
     let by_id = remote::msgs(
         &Ask::Cancel {
-            run: shift_id(2).to_string(),
+            shift: shift_id(2).to_string(),
         },
         &Context::read(&r.app.graph),
         false,
@@ -641,7 +641,7 @@ fn cancel_names_a_run_the_way_a_target_does() {
     assert!(call(
         &mut r,
         Ask::Cancel {
-            run: "nobody".into()
+            shift: "nobody".into()
         },
         false
     )
@@ -649,7 +649,7 @@ fn cancel_names_a_run_the_way_a_target_does() {
     call(
         &mut r,
         Ask::Cancel {
-            run: "search".into(),
+            shift: "search".into(),
         },
         false,
     )
@@ -695,7 +695,7 @@ fn status_and_transcript_are_what_the_screen_holds() {
     assert_eq!(asks[0]["tool"], "bash");
     assert_eq!(status["client"], "editor");
 
-    let read = call(&mut r, Ask::Transcript { run: None, limit: None, since: None }, false).unwrap();
+    let read = call(&mut r, Ask::Transcript { shift: None, limit: None, since: None }, false).unwrap();
     assert_eq!(read["run"], lead.to_string());
     assert!(
         read["transcript"]
@@ -708,7 +708,7 @@ fn status_and_transcript_are_what_the_screen_holds() {
     let other = call(
         &mut r,
         Ask::Transcript {
-            run: Some("search".into()),
+            shift: Some("search".into()),
             limit: None,
             since: None,
         },
@@ -719,7 +719,7 @@ fn status_and_transcript_are_what_the_screen_holds() {
     assert!(call(
         &mut r,
         Ask::Transcript {
-            run: Some("nobody".into()),
+            shift: Some("nobody".into()),
             limit: None,
             since: None,
         },
@@ -768,7 +768,7 @@ mod rig {
                 ui: Ui::new(theme),
                 input: Input::default(),
                 now: Instant::now(),
-                passengers: Vec::new(),
+                jobs: Vec::new(),
             };
             rig.settle();
             rig
@@ -787,7 +787,7 @@ mod rig {
             for m in out.msgs.iter().cloned() {
                 self.app.step(m).unwrap();
             }
-            self.passengers.extend(out.passengers);
+            self.jobs.extend(out.jobs);
             self.settle();
             out.msgs
         }
@@ -859,7 +859,7 @@ mod rig {
             background: false,
             isolation: Isolation::None,
             parent: None,
-            run: None,
+            shift: None,
             model: None,
             account: None,
         }))
@@ -880,7 +880,7 @@ mod rig {
     pub fn text_stream(app: &mut App<MiniGraph>, seq: u128, text: &str) {
         let chunks = vec![busfactory_provider::StreamChunk::TextDelta(text.into())];
         app.step(Msg::Stream {
-            run: shift_id(seq),
+            shift: shift_id(seq),
             chunks,
         })
         .unwrap();
@@ -897,7 +897,7 @@ mod rig {
         let request = PermissionRequest {
             id,
             driver: driver.parse().unwrap(),
-            run: shift_id(seq),
+            shift: shift_id(seq),
             call: ToolCallId(ulid::Ulid::from_parts(NOW, n)),
             tool: "bash".into(),
             summary: summary.into(),

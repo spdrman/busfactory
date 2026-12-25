@@ -15,7 +15,7 @@ use busfactory_core::config::Hooks;
 use busfactory_core::remote::{Ask, Remote};
 use busfactory_core::tool::Tool;
 use busfactory_core::tools::RunRoute;
-use busfactory_core::route::host::{Timetable, RoutePort, VendorStop};
+use busfactory_core::route::host::{RouteSchedule, RoutePort, VendorStop};
 use busfactory_core::route::{distribution, HostError, StopOutcome};
 use busfactory_core::*;
 use busfactory_testkit::assert_frame;
@@ -473,7 +473,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
         hooks,
         route::dirs(root.path(), None),
         Some(bridge),
-        Some(Timetable {
+        Some(RouteSchedule {
             root: root.path().join("runs"),
             grants: Mutex::new(None),
             by: "rom".into(),
@@ -483,7 +483,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
         Some(pool),
     );
     let cx = ToolCx {
-        run: ShiftId::new(),
+        shift: ShiftId::new(),
         cwd: root.path().to_path_buf(),
         cancel: CancellationToken::new(),
         limits: ToolLimits::default(),

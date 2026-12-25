@@ -33,7 +33,7 @@ async fn ticks_flow_while_a_run_is_running() {
     app.start_ticker(30);
     app.step(Msg::SubmitPrompt { text: "go".into() }).unwrap();
     app.step(Msg::ShiftStarted {
-        run: ShiftId(ulid::Ulid::from_parts(NOW, 1)),
+        shift: ShiftId(ulid::Ulid::from_parts(NOW, 1)),
         driver: "lead".parse().unwrap(),
         role: Role::Lead,
         parent: None,

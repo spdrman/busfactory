@@ -68,7 +68,7 @@ fn streaming(r: &mut Rig) {
         let chunks = vec![StreamChunk::TextDelta("some more output ".into())];
         r.app
             .step(Msg::Stream {
-                run: shift_id(2 + i),
+                shift: shift_id(2 + i),
                 chunks,
             })
             .unwrap();
