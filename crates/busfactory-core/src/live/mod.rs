@@ -1,10 +1,14 @@
 mod ask;
+mod file;
 mod host;
 mod journal;
 mod registry;
+mod telemetry;
 mod watch;
 
 pub use ask::{Ask, Asked};
+pub use file::{read_live, LiveFile};
+pub use telemetry::{needs_person, telemetry, CliTelemetry};
 pub use host::{
     delivered, frame, CliError, CliHost, CliLaunch, LiveCap, LiveCli, PermissionMode, Screen,
     SessionStart, Typed, PROMPT_MAX,
