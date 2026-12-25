@@ -92,8 +92,25 @@ fn the_search_finds_the_command_in_the_message_the_route_hint_used_to_be() {
     );
 }
 
+fn texts(home: &Path, top_help: &str, top: &BTreeSet<String>) -> Vec<(String, String)> {
+    let mut texts: Vec<(String, String)> = sources()
+        .into_iter()
+        .map(|f| {
+            (
+                f.display().to_string(),
+                std::fs::read_to_string(&f).unwrap(),
+            )
+        })
+        .collect();
+    texts.push(("busfactory --help".to_owned(), top_help.to_owned()));
+    for group in top {
+        texts.push((format!("busfactory {group} --help"), help(home, &[group])));
+    }
+    texts
+}
+
 #[test]
-fn every_command_and_flag_a_source_file_tells_the_user_to_use_exists() {
+fn every_command_and_flag_a_source_file_or_a_help_text_tells_the_user_to_use_exists() {
     let home = xdg_temp();
     let top_help = help(home.path(), &[]);
     let top = subcommands(&top_help);
@@ -114,8 +131,7 @@ fn every_command_and_flag_a_source_file_tells_the_user_to_use_exists() {
         "may",
         "went",
     ];
-    for file in sources() {
-        let text = std::fs::read_to_string(&file).unwrap();
+    for (origin, text) in texts(home.path(), &top_help, &top) {
         for (group, action, flag, named) in mentions(&text) {
             if !top.contains(&group) {
                 continue;
@@ -127,7 +143,7 @@ fn every_command_and_flag_a_source_file_tells_the_user_to_use_exists() {
             let actions = subcommands(&group_help);
             if actions.is_empty() || !actions.contains(&action) {
                 if named && !actions.is_empty() && !english.contains(&action.as_str()) {
-                    wrong.insert(format!("busfactory {group} {action}  ({})", file.display()));
+                    wrong.insert(format!("busfactory {group} {action}  ({origin})"));
                 }
                 continue;
             }
@@ -136,13 +152,50 @@ fn every_command_and_flag_a_source_file_tells_the_user_to_use_exists() {
                     .entry(vec![group.clone(), action.clone()])
                     .or_insert_with(|| help(home.path(), &[&group, &action]));
                 if !own.contains(&flag) && !top_help.contains(&flag) {
-                    wrong.insert(format!(
-                        "{group} {action} has no {flag}  ({})",
-                        file.display()
-                    ));
+                    wrong.insert(format!("{group} {action} has no {flag}  ({origin})"));
                 }
             }
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_actions_a_command_line_in_the_top_help_lists_are_actions_it_has() {
+    let home = xdg_temp();
+    let top_help = help(home.path(), &[]);
+    let block = top_help
+        .split("\nCommands:\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n\n").next())
+        .unwrap();
+    let mut entries: Vec<String> = Vec::new();
+    for line in block.lines() {
+        match line.starts_with("  ") && !line.starts_with("   ") {
+            true => entries.push(line.trim().to_owned()),
+            false => {
+                let last = entries.last_mut().unwrap();
+                last.push(' ');
+                last.push_str(line.trim());
+            }
+        }
+    }
+    let list = Regex::new(r": ([a-z][a-z-]*(?:, [a-z][a-z-]*)+)").unwrap();
+    let mut wrong = BTreeSet::new();
+    let mut checked = 0;
+    for entry in entries {
+        let command = entry.split_whitespace().next().unwrap().to_owned();
+        let Some(found) = list.captures(&entry) else {
+            continue;
+        };
+        let actions = subcommands(&help(home.path(), &[&command]));
+        for action in found[1].split(", ") {
+            checked += 1;
+            if !actions.contains(action) {
+                wrong.insert(format!("busfactory {command} has no action {action}"));
+            }
+        }
+    }
+    assert!(checked > 0, "no help line lists actions");
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
