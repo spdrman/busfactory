@@ -232,7 +232,11 @@ fn journal(dirs: &Dirs, name: &str) -> Run {
     )
     .unwrap();
     let mut run = Run::create(&dirs.runs, &plan).unwrap();
-    let keys: Vec<String> = run.route_scheduler().stops().map(|(k, _)| k.to_owned()).collect();
+    let keys: Vec<String> = run
+        .route_scheduler()
+        .stops()
+        .map(|(k, _)| k.to_owned())
+        .collect();
     for stop in keys {
         run.apply(Input::SetAccount {
             stop,
@@ -243,7 +247,9 @@ fn journal(dirs: &Dirs, name: &str) -> Run {
     }
     run.apply(Input::Advance).unwrap();
     fs::write(
-        dirs.runs.join(run.journey_id().to_string()).join("input.txt"),
+        dirs.runs
+            .join(run.journey_id().to_string())
+            .join("input.txt"),
         "task",
     )
     .unwrap();

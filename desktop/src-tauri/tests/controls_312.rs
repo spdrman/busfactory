@@ -80,7 +80,11 @@ fn held(d: &Dirs) -> (String, String, Vec<String>) {
     )
     .unwrap();
     let mut run = Run::create(&d.runs, &plan).unwrap();
-    let keys: Vec<String> = run.route_scheduler().stops().map(|(k, _)| k.to_owned()).collect();
+    let keys: Vec<String> = run
+        .route_scheduler()
+        .stops()
+        .map(|(k, _)| k.to_owned())
+        .collect();
     for (key, provider) in keys.iter().zip(["anthropic", "openai"]) {
         run.apply(Input::SetAccount {
             stop: key.clone(),

@@ -37,7 +37,13 @@ fn replayed(root: &Path) -> (Host, String) {
 fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands_310() {
     let words = |text: &str, from: &str| -> Vec<String> {
         let tail = text.split(from).nth(1).unwrap();
-        tail.split(']').next().unwrap().split(',').map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect()
+        tail.split(']')
+            .next()
+            .unwrap()
+            .split(',')
+            .map(|c| c.trim().to_owned())
+            .filter(|c| !c.is_empty())
+            .collect()
     };
 
     let permissions: Value = serde_json::from_str(&here("capabilities/default.json")).unwrap();
@@ -45,7 +51,13 @@ fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands
         .as_array()
         .unwrap()
         .iter()
-        .map(|p| p.as_str().unwrap().strip_prefix("allow-").unwrap().replace('-', "_"))
+        .map(|p| {
+            p.as_str()
+                .unwrap()
+                .strip_prefix("allow-")
+                .unwrap()
+                .replace('-', "_")
+        })
         .collect();
 
     let declared: BTreeSet<String> = words(&here("build.rs"), ".commands(&[")
@@ -65,7 +77,13 @@ fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands
         while let Some(line) = lines.next() {
             if line.trim_start().starts_with("#[tauri::command") {
                 let signature = lines.find(|l| l.contains("fn ")).unwrap();
-                let name = signature.split("fn ").nth(1).unwrap().split('(').next().unwrap();
+                let name = signature
+                    .split("fn ")
+                    .nth(1)
+                    .unwrap()
+                    .split('(')
+                    .next()
+                    .unwrap();
                 defined.insert(name.to_owned());
             }
         }
@@ -79,7 +97,8 @@ fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             if path.is_dir() {
                 folders.push(path);
-            } else if (name.ends_with(".ts") || name.ends_with(".tsx")) && !name.contains(".test.") {
+            } else if (name.ends_with(".ts") || name.ends_with(".tsx")) && !name.contains(".test.")
+            {
                 let text = fs::read_to_string(&path).unwrap();
                 for piece in text.split("invoke").skip(1) {
                     let call = match piece.strip_prefix('<') {
@@ -99,10 +118,22 @@ fn the_permissions_the_build_the_handlers_and_the_webview_name_the_same_commands
         granted.iter().all(|command| !command.starts_with("run_")),
         "a journey is not a run: {granted:?}"
     );
-    assert_eq!(granted, declared, "capabilities/default.json against build.rs");
-    assert_eq!(granted, handled, "capabilities/default.json against commands/mod.rs");
-    assert_eq!(granted, defined, "capabilities/default.json against #[tauri::command] functions");
-    assert_eq!(granted, invoked, "capabilities/default.json against what the webview invokes");
+    assert_eq!(
+        granted, declared,
+        "capabilities/default.json against build.rs"
+    );
+    assert_eq!(
+        granted, handled,
+        "capabilities/default.json against commands/mod.rs"
+    );
+    assert_eq!(
+        granted, defined,
+        "capabilities/default.json against #[tauri::command] functions"
+    );
+    assert_eq!(
+        granted, invoked,
+        "capabilities/default.json against what the webview invokes"
+    );
     assert!(!here("Cargo.toml").contains("tauri-plugin"));
 }
 
