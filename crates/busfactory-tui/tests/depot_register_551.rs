@@ -87,6 +87,56 @@ fn j551_the_answer_has_the_documented_shape() {
 }
 
 #[test]
+fn j551_the_page_names_the_keys_the_op_takes_and_the_entry_answers_with() {
+    let page = include_str!("../../../docs/MCP.md");
+    let section = page
+        .split("### Registering a passenger")
+        .nth(1)
+        .and_then(|s| s.split("\n## ").next())
+        .expect("the section");
+    let op: std::collections::BTreeSet<String> = section
+        .split("`depot_register {")
+        .nth(1)
+        .and_then(|s| s.split("}`").next())
+        .expect("the op")
+        .split(',')
+        .map(|k| k.trim().to_owned())
+        .collect();
+    let schema: Json = serde_json::from_str(
+        section
+            .split("```json\n")
+            .nth(1)
+            .and_then(|s| s.split("\n```").next())
+            .expect("the answer's schema"),
+    )
+    .unwrap();
+    let documented = |keys: &Json| -> std::collections::BTreeSet<String> {
+        keys.as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let mut r = rig();
+    let out = call(&mut r, register("passenger1", "claude-a")).unwrap();
+    let answered: std::collections::BTreeSet<String> =
+        out["entry"].as_object().unwrap().keys().cloned().collect();
+    assert_eq!(op, answered, "the op the page names");
+    assert_eq!(
+        documented(&schema["properties"]["entry"]["required"]),
+        answered,
+        "the entry the page describes"
+    );
+    let described: std::collections::BTreeSet<String> = schema["properties"]["entry"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(described, answered);
+}
+
+#[test]
 fn j551_the_table_is_capped_and_a_known_passenger_still_answers_when_it_is_full() {
     let mut r = rig();
     for i in 0..256 {
