@@ -61,6 +61,8 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("control-eligible", "the coordinator's own bus takes passengers", "busfactory depot bus role <bus> control keeps passengers off the bus that runs the coordinator, busfactory depot bus role <bus> bus (with server.reserve) lets it take passengers, which is also how to undo doctor --fix control-eligible, except that the fix sets a bus the roster has in to out, so after the bus role run busfactory depot bus check-in <bus>"),
     ("no-load-report", "a guard does not report load, so placement is blind", "the operator runs busfactory depot guard update <bus> on the manager, because it needs the docker CLI there and the coordinator's container has none, then watches busfactory depot buses for the load column; a bus with no depot-guard service gets one first, from the depot-setup join step or with docker service create as docs/depot/INSTALL.md shows"),
     ("io-attribution", "io pressure stays high and nobody can say who writes, because the guard has no cgroup mount", "the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly depot-guard-<bus> on the manager (the mount is read-only and the probe only reads io.stat), then busfactory depot buses during the next plateau names the top users"),
+    ("drive-wear", "a disk of a bus has less than a year of writes left at the rate it is used, is past its rated writes, or reports a failing health check", "busfactory depot buses for the numbers per disk, then plan the replacement before the years run out; a rating in [buses.<name>.drive_tbw] for the disk replaces the table's"),
+    ("drive-reader", "drive counters are switched on for a bus but nothing is read, because the smartctl image or the bus's engine address is missing", "set fleet.smartctl_image to an image that has smartctl and pull it on the bus, give the bus an address in fleet.bus_engines (a restart picks that one up), then busfactory depot reload"),
     ("automatic-retries", "passengers retry again and again, or the retry brake holds them", "busfactory depot buses and busfactory depot passengers to see which bus or image is failing passengers; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory depot audit --since 1h to see what started and stopped the coordinator, restart with busfactory depot restart --reason \"<why>\", and apply config changes with busfactory depot reload instead of restarting"),
     ("roster-config-diff", "the roster and fleet.expected_buses disagree", "busfactory doctor --depot --fix roster-config-diff=<bus> runs busfactory depot bus check-in <bus> through the coordinator for a Swarm bus the roster does not know yet; for any other difference make [fleet] expected_buses in the coordinator's config match the roster and run busfactory depot reload (doctor never changes a bus the roster has out or in maintenance)"),
@@ -292,6 +294,55 @@ fn load_report_checks(
             )
         })
         .collect()
+}
+
+fn drive_checks(
+    config: &DepotConfig,
+    buses: &[BusInfo],
+    life: &BTreeMap<String, Vec<busfactory_depot_core::drive_life::DriveLife>>,
+) -> Vec<Check> {
+    let mut found = Vec::new();
+    for bus in buses {
+        let declared = config
+            .buses
+            .get(&bus.hostname)
+            .or_else(|| config.buses.get(&bus.id));
+        if !declared.is_some_and(|declared| declared.drive_counters) {
+            continue;
+        }
+        let engine = config.fleet.bus_engines.contains_key(&bus.hostname)
+            || config.fleet.bus_engines.contains_key(&bus.id)
+            || config.cleanup.docker_hosts.contains_key(&bus.hostname);
+        if config.fleet.smartctl_image.is_none() {
+            found.push(check(
+                format!("drive reader {}", bus.hostname),
+                Verdict::Warn,
+                format!(
+                    "{}: drive counters are on but fleet.smartctl_image is not set, so nothing is read",
+                    bus.hostname
+                ),
+            ));
+        } else if !engine {
+            found.push(check(
+                format!("drive reader {}", bus.hostname),
+                Verdict::Warn,
+                format!(
+                    "{}: drive counters are on but fleet.bus_engines has no address for the bus, so nothing is read",
+                    bus.hostname
+                ),
+            ));
+        }
+        for drive in life.get(&bus.id).into_iter().flatten() {
+            if let Some(why) = drive.warning() {
+                found.push(check(
+                    format!("drive wear {} {}", bus.hostname, drive.device),
+                    Verdict::Warn,
+                    format!("{} {}: {why}", bus.hostname, drive.device),
+                ));
+            }
+        }
+    }
+    found
 }
 
 fn io_attribution_checks(
@@ -1078,6 +1129,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
     let mut takers = Vec::new();
     let mut seen_buses = Vec::new();
     let mut io_top = BTreeMap::new();
+    let mut drive_life = BTreeMap::new();
     match (explained, seen) {
         (Some(Ok(found)), _) => {
             for (bus, why) in found {
@@ -1098,6 +1150,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
             }
             every_bus = reply.buses.clone();
             io_top = reply.io_top.clone();
+            drive_life = reply.drive_life.clone();
             seen_buses.extend(reply.buses.iter().cloned());
             (buses, takers) = from_coordinator(reply.buses);
         }
@@ -1119,6 +1172,7 @@ pub async fn examine(config: &DepotConfig) -> Report {
         local.is_ok().then_some(guard_names.as_slice()),
     ));
     checks.extend(io_attribution_checks(&every_bus, &io_top));
+    checks.extend(drive_checks(config, &every_bus, &drive_life));
     if !buses.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
@@ -2697,6 +2751,122 @@ mod tests {
             cache_engine_checks(&stale, true, Some(&[]), &[bus(true, &[])]).len(),
             1
         );
+    }
+
+    fn life(
+        device: &str,
+        healthy: Option<bool>,
+        left_tb: u64,
+    ) -> busfactory_depot_core::drive_life::DriveLife {
+        use busfactory_depot_core::drive_life::{
+            assemble, DriveKind, DriveReading, Rated, RatingSource,
+        };
+        let reading = DriveReading {
+            device: device.into(),
+            kind: DriveKind::Nvme,
+            model: None,
+            read_bytes: Some(1),
+            written_bytes: Some((600 - left_tb) * 1_000_000_000_000),
+            read_ops: None,
+            write_ops: None,
+            wear_percent: None,
+            power_on_hours: Some(10_000),
+            healthy,
+        };
+        let rated = Rated {
+            tbw_tb: 600.0,
+            source: RatingSource::Table,
+            url: None,
+        };
+        assemble(&reading, Some(&rated), &[1_000_000_000_000; 4], 1)
+    }
+
+    fn drive_config(image: bool, engine: bool) -> DepotConfig {
+        let mut config = DepotConfig::default();
+        config.buses.insert(
+            "h".into(),
+            busfactory_depot_core::config::Bus {
+                drive_counters: true,
+                ..Default::default()
+            },
+        );
+        if image {
+            config.fleet.smartctl_image = Some("registry.local/smartctl@sha256:aa".into());
+        }
+        if engine {
+            config
+                .fleet
+                .bus_engines
+                .insert("h".into(), "unix:///run/depot-engines/h.sock".into());
+        }
+        config
+    }
+
+    #[test]
+    fn a_drive_under_a_year_left_or_with_a_failing_check_is_a_warning_naming_the_disk_764() {
+        let life_by_bus = BTreeMap::from([(
+            "n".to_string(),
+            vec![
+                life("nvme0n1", Some(true), 500),
+                life("nvme1n1", Some(true), 10),
+                life("sda", Some(false), 500),
+            ],
+        )]);
+        let checks = drive_checks(&drive_config(true, true), &[bus(true, &[])], &life_by_bus);
+        assert_eq!(
+            checks.len(),
+            2,
+            "{:?}",
+            checks.iter().map(|c| &c.detail).collect::<Vec<_>>()
+        );
+        assert!(checks.iter().all(|c| c.verdict == Verdict::Warn));
+        assert!(checks[0].detail.contains("nvme1n1"), "{}", checks[0].detail);
+        assert!(checks[0].detail.contains("year"), "{}", checks[0].detail);
+        assert!(checks[1].detail.contains("sda"), "{}", checks[1].detail);
+        assert!(
+            checks[1].detail.contains("health check"),
+            "{}",
+            checks[1].detail
+        );
+        assert!(checks.iter().all(|c| !c.fix.is_empty()));
+    }
+
+    #[test]
+    fn healthy_drives_with_years_to_spare_are_not_a_warning_764() {
+        let life_by_bus =
+            BTreeMap::from([("n".to_string(), vec![life("nvme0n1", Some(true), 500)])]);
+        assert!(
+            drive_checks(&drive_config(true, true), &[bus(true, &[])], &life_by_bus).is_empty()
+        );
+    }
+
+    #[test]
+    fn a_bus_with_the_switch_on_but_no_image_or_no_engine_says_why_nothing_is_read_764() {
+        let none = BTreeMap::new();
+        let no_image = drive_checks(&drive_config(false, true), &[bus(true, &[])], &none);
+        assert_eq!(no_image.len(), 1);
+        assert!(
+            no_image[0].detail.contains("smartctl_image"),
+            "{}",
+            no_image[0].detail
+        );
+        let no_engine = drive_checks(&drive_config(true, false), &[bus(true, &[])], &none);
+        assert_eq!(no_engine.len(), 1);
+        assert!(
+            no_engine[0].detail.contains("bus_engines"),
+            "{}",
+            no_engine[0].detail
+        );
+        assert!(drive_checks(&drive_config(true, true), &[bus(true, &[])], &none).is_empty());
+    }
+
+    #[test]
+    fn a_bus_with_the_switch_off_is_never_a_drive_warning_764() {
+        let life_by_bus = BTreeMap::from([("n".to_string(), vec![life("sda", Some(false), 5)])]);
+        assert!(
+            drive_checks(&DepotConfig::default(), &[bus(true, &[])], &BTreeMap::new()).is_empty()
+        );
+        assert!(drive_checks(&DepotConfig::default(), &[bus(true, &[])], &life_by_bus).is_empty());
     }
 
     #[test]

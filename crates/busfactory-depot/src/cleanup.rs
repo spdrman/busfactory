@@ -71,6 +71,12 @@ pub trait BusDocker: Send + Sync {
     async fn exited(&self) -> Result<Vec<Exited>, String> {
         Ok(Vec::new())
     }
+    async fn read_drives(&self, image: &str, devices: &[String]) -> Result<String, String> {
+        Err(format!(
+            "this engine cannot read {} drives with {image}",
+            devices.len()
+        ))
+    }
 }
 
 pub fn fleet_repos<'a>(references: impl IntoIterator<Item = &'a str>) -> Vec<String> {

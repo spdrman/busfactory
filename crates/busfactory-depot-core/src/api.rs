@@ -388,6 +388,8 @@ pub struct BusesResponse {
     pub limits: Option<FleetLimits>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub io_top: BTreeMap<String, crate::io_attribution::IoTop>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drive_life: BTreeMap<String, Vec<crate::drive_life::DriveLife>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -448,7 +450,7 @@ fn span(ms: u64) -> String {
     }
 }
 
-fn label(text: &str) -> String {
+pub(crate) fn label(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")

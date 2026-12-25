@@ -119,6 +119,8 @@ pub struct Bus {
     pub work_volume: Option<BTreeMap<String, String>>,
     pub disk_slots: Option<u32>,
     pub disk_group: Option<String>,
+    pub drive_counters: bool,
+    pub drive_tbw: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +156,7 @@ pub struct Fleet {
     pub arch_share: BTreeMap<Arch, f64>,
     pub io_attribution_percent: u32,
     pub io_attribution_minutes: u64,
+    pub smartctl_image: Option<String>,
 }
 
 impl Fleet {
@@ -205,6 +208,7 @@ impl Default for Fleet {
             arch_share: BTreeMap::new(),
             io_attribution_percent: 15,
             io_attribution_minutes: 5,
+            smartctl_image: None,
         }
     }
 }

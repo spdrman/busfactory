@@ -76,6 +76,8 @@ pub struct LoadReport {
     pub hardware: Option<Hardware>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub io_top: Option<crate::io_attribution::IoTop>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disk_rates: Vec<crate::io_attribution::DiskRate>,
 }
 
 impl BusLoad {

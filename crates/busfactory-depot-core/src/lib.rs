@@ -12,6 +12,7 @@ pub mod client;
 pub mod clock;
 pub mod config;
 pub mod defaults;
+pub mod drive_life;
 pub mod error;
 pub mod fake;
 pub mod fake_client;

@@ -1,0 +1,46 @@
+{
+  "json_format_version": [
+    1,
+    0
+  ],
+  "smartctl": {
+    "version": [
+      7,
+      4
+    ],
+    "svn_revision": "5530",
+    "platform_info": "x86_64-linux-6.8.0",
+    "build_info": "(local build)",
+    "argv": [
+      "smartctl",
+      "--json=c",
+      "-x",
+      "/dev/sde"
+    ],
+    "exit_status": 0
+  },
+  "local_time": {
+    "time_t": 1766000000,
+    "asctime": "Thu Dec 18 00:00:00 2025"
+  },
+  "device": {
+    "name": "/dev/sde",
+    "info_name": "/dev/sde",
+    "type": "scsi",
+    "protocol": "SCSI"
+  },
+  "vendor": "QEMU",
+  "product": "QEMU HARDDISK",
+  "model_name": "QEMU QEMU HARDDISK",
+  "serial_number": "TESTSERIAL0003",
+  "user_capacity": {
+    "blocks": 104857600,
+    "bytes": 53687091200
+  },
+  "logical_block_size": 512,
+  "rotation_rate": 0,
+  "smart_support": {
+    "available": false,
+    "enabled": false
+  }
+}

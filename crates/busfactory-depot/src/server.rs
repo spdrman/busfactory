@@ -335,6 +335,9 @@ impl Api {
         if let Some(top) = report.io_top {
             self.coordinator.report_io_top(bus, top);
         }
+        if !report.disk_rates.is_empty() {
+            self.coordinator.report_disk_rates(bus, report.disk_rates);
+        }
         ok(&serde_json::json!({ "sample_io": self.coordinator.sampling_io(bus) }))
     }
 
@@ -476,7 +479,9 @@ impl Api {
                 ok(&c.seat_reservations(&who, days)?)
             }
             (&Method::GET, ["metrics"]) => {
-                let mut reply = bytes(c.fleet_status().await.prometheus());
+                let mut text = c.fleet_status().await.prometheus();
+                text.push_str(&c.drive_metrics().await);
+                let mut reply = bytes(text);
                 reply.headers_mut().insert(
                     header::CONTENT_TYPE,
                     header::HeaderValue::from_static("text/plain; version=0.0.4"),

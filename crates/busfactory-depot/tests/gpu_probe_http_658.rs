@@ -91,6 +91,7 @@ async fn a_runner_token_cannot_report_a_gpu_probe() {
         gpu: Some(failing("forged")),
         hardware: None,
         io_top: None,
+        disk_rates: Vec::new(),
     })
     .unwrap();
     let status = rig.send(reqwest::Method::POST, url, &a.token, body).await;
@@ -132,6 +133,7 @@ async fn a_client_token_that_is_not_an_operator_is_stopped_by_the_operator_check
         gpu: Some(failing("forged by a client token")),
         hardware: None,
         io_top: None,
+        disk_rates: Vec::new(),
     })
     .unwrap();
     let status = rig.send(reqwest::Method::POST, url, CI_TOKEN, body).await;

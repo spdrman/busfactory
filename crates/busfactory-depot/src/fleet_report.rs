@@ -31,6 +31,8 @@ pub struct BusReport {
     pub binds_first: Option<String>,
     pub measured: Option<BusLoad>,
     pub io_top: Option<IoTop>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drives: Vec<busfactory_depot_core::drive_life::DriveLife>,
     pub anon_peak_percent_of_reserved_hour: Spread,
     pub running_passengers: u32,
     pub idle_ms: Option<u64>,
@@ -109,6 +111,7 @@ pub struct ArchPassengers {
 pub enum FlagKind {
     IdleBus,
     CacheKeyChain,
+    DriveWear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +207,7 @@ fn bus_report(
             .and_then(|u| u.binds_first.clone()),
         measured: w.load,
         io_top: buses.io_top.get(&w.id).cloned(),
+        drives: buses.drive_life.get(&w.id).cloned().unwrap_or_default(),
         anon_peak_percent_of_reserved_hour: spread(
             here()
                 .filter(|j| {
@@ -374,6 +378,17 @@ pub fn build(
     }
 
     let mut flags = idle_flags(now, &reports, &buses.buses, passengers);
+    flags.extend(reports.iter().flat_map(|report| {
+        report.drives.iter().filter_map(|drive| {
+            Some(Flag {
+                kind: FlagKind::DriveWear,
+                bus: Some(report.hostname.clone()),
+                cache_key: None,
+                reasons: Vec::new(),
+                message: format!("{} {}: {}", report.hostname, drive.device, drive.warning()?),
+            })
+        })
+    }));
     flags.extend(
         queue
             .cache_chains
@@ -600,6 +615,11 @@ impl FleetReport {
                     None => "?".to_string(),
                 },
             ));
+            lines.extend(
+                n.drives
+                    .iter()
+                    .map(|drive| format!("{:<16} drive {}", n.hostname, drive.describe())),
+            );
         }
         lines.push(format!(
             "{} queued, {} running or starting, last pass {}",

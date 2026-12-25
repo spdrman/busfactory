@@ -147,6 +147,7 @@ async fn issue_739_the_probe_report_carries_the_available_memory_to_the_coordina
         gpu: None,
         hardware: None,
         io_top: None,
+        disk_rates: Vec::new(),
     };
     rig.client().send_report("w1", &report).await.unwrap();
     let passenger = submit(&rig, &big("a", "test", Some(1)));

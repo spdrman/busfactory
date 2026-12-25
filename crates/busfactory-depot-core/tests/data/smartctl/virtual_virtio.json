@@ -1,0 +1,35 @@
+{
+  "json_format_version": [
+    1,
+    0
+  ],
+  "smartctl": {
+    "version": [
+      7,
+      4
+    ],
+    "argv": [
+      "smartctl",
+      "--json=c",
+      "-x",
+      "/dev/vda"
+    ],
+    "messages": [
+      {
+        "string": "/dev/vda: Unable to detect device type",
+        "severity": "error"
+      }
+    ],
+    "exit_status": 1
+  },
+  "local_time": {
+    "time_t": 1766000000,
+    "asctime": "Thu Dec 18 00:00:00 2025"
+  },
+  "device": {
+    "name": "/dev/vda",
+    "info_name": "/dev/vda",
+    "type": "scsi",
+    "protocol": "SCSI"
+  }
+}

@@ -17,6 +17,61 @@ pub struct IoUser {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiskRate {
+    pub device: String,
+    pub read_bytes_per_s: u64,
+    pub write_bytes_per_s: u64,
+    pub read_ops_per_s: u64,
+    pub write_ops_per_s: u64,
+}
+
+pub fn disk_rates(
+    before: &str,
+    after: &str,
+    elapsed_ms: u64,
+    counted: impl Fn(&str) -> bool,
+) -> Vec<DiskRate> {
+    let counters = |text: &str| -> BTreeMap<String, [u64; 4]> {
+        text.lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                let name = *fields.get(2)?;
+                let at = |i: usize| fields.get(i)?.parse::<u64>().ok();
+                counted(name).then_some(())?;
+                Some((
+                    name.to_owned(),
+                    [
+                        at(3)?,
+                        at(5)?.saturating_mul(SECTOR_BYTES),
+                        at(7)?,
+                        at(9)?.saturating_mul(SECTOR_BYTES),
+                    ],
+                ))
+            })
+            .collect()
+    };
+    let then = counters(before);
+    let elapsed = u128::from(elapsed_ms);
+    if elapsed == 0 {
+        return Vec::new();
+    }
+    let rate = |now: u64, was: u64| (u128::from(now.saturating_sub(was)) * 1000 / elapsed) as u64;
+    counters(after)
+        .into_iter()
+        .filter_map(|(device, now)| {
+            let was = then.get(&device)?;
+            Some(DiskRate {
+                device,
+                read_ops_per_s: rate(now[0], was[0]),
+                read_bytes_per_s: rate(now[1], was[1]),
+                write_ops_per_s: rate(now[2], was[2]),
+                write_bytes_per_s: rate(now[3], was[3]),
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct IoTop {
     pub read_bytes_per_s: u64,
     pub write_bytes_per_s: u64,

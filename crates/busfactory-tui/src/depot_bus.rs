@@ -3,6 +3,7 @@ use std::cell::{Cell, RefCell};
 use busfactory_core::KeyCode;
 use busfactory_depot_core::api::FleetLimits;
 use busfactory_depot_core::bus::{EngineInfo, GpuCard, Hardware, StorageDevice, StorageKind};
+use busfactory_depot_core::drive_life::{DriveKind, DriveLife};
 use busfactory_depot_core::resources::format_cpu;
 use busfactory_depot_core::{Availability, BusInfo, PassengerStatus};
 use busfactory_trace::view::clean;
@@ -51,6 +52,7 @@ pub(crate) struct Seen<'a> {
     pub(crate) running: Vec<&'a PassengerStatus>,
     pub(crate) now_ms: u64,
     pub(crate) limits: Option<FleetLimits>,
+    pub(crate) drives: &'a [DriveLife],
 }
 
 impl BusView {
@@ -551,7 +553,11 @@ fn root_detail(w: &BusInfo, seen: &Seen<'_>) -> Vec<(String, Vec<(String, String
     ]
 }
 
-fn part_detail(part: Part, w: &BusInfo) -> Vec<(String, Vec<(String, String)>)> {
+fn part_detail(
+    part: Part,
+    w: &BusInfo,
+    drives: &[DriveLife],
+) -> Vec<(String, Vec<(String, String)>)> {
     let hw = w.hardware.as_ref();
     let engine = w.engine.as_ref();
     let said = |pick: fn(&EngineInfo) -> Option<&String>| known(engine.and_then(pick));
@@ -653,7 +659,85 @@ fn part_detail(part: Part, w: &BusInfo) -> Vec<(String, Vec<(String, String)>)> 
                 )
             });
             rows.push(pair("depot may use", not_set(budget)));
-            vec![("Storage detail".to_owned(), rows)]
+            let mut sections = vec![("Storage detail".to_owned(), rows)];
+            let devices = hw.map_or(&[][..], |h| h.storage.as_slice());
+            for (n, device) in devices.iter().enumerate() {
+                if matches!(part, Part::Disk(i) if i != n) {
+                    continue;
+                }
+                let Some(drive) = drives.iter().find(|d| d.device == device.name) else {
+                    continue;
+                };
+                let tb = |bytes: u64| format!("{:.1} TB", bytes as f64 / 1e12);
+                let total = |bytes: Option<u64>, ops: Option<u64>| {
+                    bytes.map(|b| match ops {
+                        Some(ops) => format!("{}, {ops} operations", tb(b)),
+                        None => tb(b),
+                    })
+                };
+                let mut rows = Vec::new();
+                if drive.kind != DriveKind::Virtual {
+                    rows.push(pair(
+                        "written",
+                        known(total(drive.written_bytes, drive.write_ops)),
+                    ));
+                    rows.push(pair("read", known(total(drive.read_bytes, drive.read_ops))));
+                    rows.push(pair(
+                        "wear",
+                        known(drive.wear_percent.map(|w| format!("{w}%"))),
+                    ));
+                    rows.push(pair(
+                        "power on",
+                        known(drive.power_on_hours.map(|h| format!("{h} h"))),
+                    ));
+                    rows.push(pair(
+                        "health",
+                        match drive.healthy {
+                            Some(true) => "ok".to_owned(),
+                            Some(false) => "FAILING".to_owned(),
+                            None => "unknown".to_owned(),
+                        },
+                    ));
+                    rows.push(pair(
+                        "now",
+                        drive.rate.as_ref().map_or_else(
+                            || "not measured".to_owned(),
+                            |r| {
+                                format!(
+                                    "read {:.1} MB/s write {:.1} MB/s, {} + {} ops/s",
+                                    r.read_bytes_per_s as f64 / 1e6,
+                                    r.write_bytes_per_s as f64 / 1e6,
+                                    r.read_ops_per_s,
+                                    r.write_ops_per_s
+                                )
+                            },
+                        ),
+                    ));
+                    rows.push(pair(
+                        "rated",
+                        drive.rating_tbw_tb.map_or_else(
+                            || "no rating".to_owned(),
+                            |tbw| {
+                                let from = if drive.rating_url.is_some() {
+                                    "table"
+                                } else {
+                                    "config"
+                                };
+                                format!("{tbw} TB ({from})")
+                            },
+                        ),
+                    ));
+                }
+                rows.push(pair("years left", drive.years_text()));
+                if let Some(why) = drive.warning() {
+                    rows.extend(
+                        why.split("; ")
+                            .map(|reason| pair("warning", reason.to_owned())),
+                    );
+                }
+                sections.push((format!("{} lifetime", clean(&device.name, 20)), rows));
+            }
+            sections
         }
         Part::Network => vec![(
             "Network detail".to_owned(),
@@ -830,7 +914,7 @@ pub(crate) fn render(
     let sections = if view.at == Part::Root {
         root_detail(w, seen)
     } else {
-        part_detail(view.at, w)
+        part_detail(view.at, w, seen.drives)
     };
     let key_w = 13usize;
     for (heading, pairs) in &sections {
@@ -840,7 +924,12 @@ pub(crate) fn render(
             put(buf, line, 0, 0, &clip(k, key_w), dim);
             let x = u16::try_from(key_w + 1).unwrap_or(u16::MAX);
             let room = usize::from(line.width.saturating_sub(x));
-            put(buf, line, x, 0, &clip(v, room), fg);
+            let style = if k == "warning" {
+                Style::new().fg(th.warn)
+            } else {
+                fg
+            };
+            put(buf, line, x, 0, &clip(v, room), style);
             if v.chars().count() > room && room > 0 {
                 detail.cuts.push(Cut {
                     rect: Rect {
