@@ -886,6 +886,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ulid",
+ "uuid",
  "wiremock",
  "zstd",
 ]

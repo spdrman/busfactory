@@ -101,6 +101,16 @@ fn ours(procs: &[Proc], seen: &HashMap<u32, String>) -> HashSet<u32> {
     set
 }
 
+pub fn descends(pid: u32, ancestor: u32) -> bool {
+    let procs = table();
+    let seen = procs
+        .iter()
+        .filter(|p| p.pid == ancestor)
+        .map(|p| (p.pid, p.start.clone()))
+        .collect();
+    pid != ancestor && ours(&procs, &seen).contains(&pid)
+}
+
 fn signal(pids: impl IntoIterator<Item = u32>, sig: Signal) {
     for pid in pids {
         if let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
