@@ -82,6 +82,22 @@ pub struct LiveSetup {
     pub run: StopRun,
 }
 
+struct LiveEnd(Option<(Arc<Journeys>, Uuid)>);
+
+impl LiveEnd {
+    fn finish(&mut self, state: JourneyState) {
+        if let Some((journeys, id)) = self.0.take() {
+            journeys.finish(id, state);
+        }
+    }
+}
+
+impl Drop for LiveEnd {
+    fn drop(&mut self) {
+        self.finish(JourneyState::Interrupted);
+    }
+}
+
 /// What the person said on the command line, for the one journey of the route they named. A model
 /// calling the `route` tool gets the default: nothing approved, no vendor CLI.
 #[derive(Debug, Default)]
@@ -250,6 +266,19 @@ pub async fn run(
         .stops()
         .filter_map(|(k, _)| wf.index(k).map(|i| (k.to_owned(), i)))
         .collect();
+    let live_of: BTreeMap<String, LiveSetup> = scheduled
+        .iter()
+        .filter(|(_, i)| wf.stops[*i].runtime == Runtime::ClaudeCli)
+        .filter_map(|(k, _)| Some((k.clone(), schedule.port.live(k)?)))
+        .collect();
+    let mut live_end = LiveEnd(None);
+    if let Some(live) = live_of.values().next() {
+        let project = schedule.port.project().unwrap_or_default();
+        live.journeys
+            .begin(journey.journey_id(), &wf.name, &project)
+            .map_err(|refused| format!("route {}: {refused}", wf.name))?;
+        live_end.0 = Some((live.journeys.clone(), journey.journey_id()));
+    }
     let party = |i: usize| {
         let stop = &wf.stops[i];
         let (provider, account) = if stop.runtime == Runtime::Busfactory {
@@ -377,13 +406,29 @@ pub async fn run(
             let batch: Vec<(String, usize)> = starting
                 .iter()
                 .filter_map(|k| Some((k.clone(), wf.index(k)?)))
-                .filter(|(_, i)| wf.stops[*i].runtime == Runtime::Attached)
+                .filter(|(k, i)| {
+                    wf.stops[*i].runtime == Runtime::Attached || live_of.contains_key(k)
+                })
                 .collect();
+            let jid = journey.journey_id();
             let mut futs: Vec<Ran<'_>> = batch
                 .iter()
-                .map(|(_, i)| {
+                .map(|(key, i)| {
                     let stop = &wf.stops[*i];
                     let prompt = prompt_for(*i, &summaries, &note);
+                    if let Some(live) = live_of.get(key) {
+                        let attempt =
+                            attempts.iter().filter(|a| a.stop == *i + 1).count() as u32 + 1;
+                        let run = StopRun {
+                            stop: key.clone(),
+                            attempt,
+                            prompt,
+                            ..live.run.clone()
+                        };
+                        let ran: Ran<'_> =
+                            Box::pin(async move { live.journeys.run_stop(jid, run, cancel).await });
+                        return ran;
+                    }
                     let ran: Ran<'_> = Box::pin(async move {
                         stops
                             .run_attached(
@@ -470,6 +515,9 @@ pub async fn run(
                 failure: None,
             };
             let ran = match stop.runtime {
+                _ if live_of.contains_key(&key) => attached_ran.remove(&key).unwrap_or_else(|| {
+                    Err(HostError::Failed("the live stop was not started".into()))
+                }),
                 // The keyboard's accept of the session is the person's yes to an attached stop.
                 Runtime::Attached => attached_ran.remove(&key).unwrap_or_else(|| {
                     Err(HostError::Failed(
@@ -602,6 +650,7 @@ pub async fn run(
 
     let sched = journey.route_scheduler();
     let state = sched.state();
+    live_end.finish(state);
     let ending = match state {
         JourneyState::Completed => Ending::Completed,
         JourneyState::Cancelled if stopped.is_none() => Ending::Cancelled,

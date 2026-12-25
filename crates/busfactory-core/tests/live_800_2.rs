@@ -375,6 +375,7 @@ async fn two_processes_together_do_not_pass_a_limit() {
 
     let roomy = |state: &Path, n| rig_in(state, scripts(n), caps(4, 1, 4));
     let (a, b) = (roomy(dir.path(), 1), roomy(dir.path(), 1));
+    begin(&a, 1);
     begin(&b, 2);
     let first = spawn(&a, 1, run("s0", "/repo/0"));
     started(&a, 1).await;
@@ -440,7 +441,7 @@ fn a_killed_process_gives_its_slots_back() {
         .unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     assert!(
-        lines.any(|l| l.unwrap() == "held"),
+        lines.any(|l| l.unwrap().ends_with("held")),
         "the holder never held a slot"
     );
     assert!(slots.take("cli", "", 1).unwrap().is_none());
@@ -635,10 +636,17 @@ async fn next_stop_gives_the_task_again_and_then_says_there_is_nothing_more_and_
             .as_deref(),
         Some("reading")
     );
-    complete(&r, cli, "ok").await;
+    let done = Ask::Result {
+        completed: true,
+        summary: "ok".to_owned(),
+    };
+    ask(&r, cli, done).await.unwrap();
+    let after = ask(&r, cli, Ask::NextStop {}).await.unwrap();
+    assert!(after["prompt"].is_null());
+    assert!(after["message"].as_str().unwrap().contains("nothing more"));
+    use busfactory_core::live::LiveCli;
+    r.host.started()[0].person_typed(b"x").await.unwrap();
     waited(task).await.unwrap();
-    let after = ask(&r, cli, Ask::NextStop {}).await;
-    assert!(after.is_err() || after.unwrap()["prompt"].is_null());
 }
 
 #[tokio::test]

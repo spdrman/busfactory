@@ -28,6 +28,8 @@ pub enum Refusal {
         live: usize,
         max: usize,
     },
+    #[error("the limit files could not be used: {reason}")]
+    Files { reason: String },
     #[error("another stop is writing in {path}: this one waits for it")]
     Checkout { path: String },
     #[error("the journey is still going with {clis} CLIs: stop it first")]
