@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Added
+
+* `busfactory depot buses` says who holds the seats on each bus (#767): the ticket, the driver and project, the cache key and the cpus it reserved, then the reserved share of the bus's cpus next to the p95 of the busy cpu share the guard measured over the last 15 minutes (`reserved cpu 100% (6 of 6)  measured p95 3% over 15m`). `/v1/buses` carries it as an optional `seats` map keyed by bus id, so an older client ignores it and an older coordinator simply has none. The p95 needs a guard that sends `cpu_busy_pct`, and the coordinator keeps only the last 15 minutes in memory, so it starts empty after a restart.
+
 ## [0.4.1] - 2026-12-25
 
 The depot fleet gets better at using the machines it has: a bus that only looks busy takes passengers again, a passenger can run on either architecture, and the fleet says where its time, disk and memory go. This is not a normal upgrade, because every name changed (see Changed). Stop the fleet and convert its journal and config while it is down: this release does not read the files of 0.4.0 and never changes them. Then start the coordinator, then the guard and runner images, then every client, because the new coordinator refuses a client, a guard or a runner from an earlier release. Only after that use `--platform any`, `platform = "any"` or `--class` (docs/depot/DEPLOY.md).

@@ -64,6 +64,7 @@ mod headroom;
 mod reap;
 mod runner;
 mod seat_reservations;
+mod seats;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
@@ -108,6 +109,7 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (BusLoad, u64)>>,
+    load_history: Mutex<busfactory_depot_core::seats::LoadHistory>,
     hold_log: crate::holdback::HoldLog,
     mem_available: Mutex<HashMap<String, (u64, u64)>>,
     backoff: Mutex<busfactory_depot_core::headroom::Backoff>,
@@ -465,6 +467,7 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            load_history: Mutex::default(),
             hold_log: Default::default(),
             mem_available: Mutex::default(),
             backoff: Mutex::new(backoff),
@@ -2243,6 +2246,9 @@ impl Coordinator {
     pub fn report_load(&self, bus: &str, load: BusLoad) {
         let now = self.clock.now_ms();
         lock(&self.loads).insert(bus.to_string(), (load, now));
+        if let Some(busy) = load.cpu_busy_pct {
+            lock(&self.load_history).record(bus, now, busy);
+        }
         let change =
             lock(&self.io_watch).observe(bus, now, load.io_pct, LOAD_TTL_MS, &self.config().fleet);
         if let Some(detail) = change {
@@ -2483,8 +2489,10 @@ impl Coordinator {
         let seen = buses.clone();
         let (gone, fleet_now, fleet_peak_24h) = self.bus_summary(&buses, now).unwrap_or_default();
         let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &buses);
+        let seats = self.seats(&buses);
         BusesResponse {
             io_top,
+            seats,
             buses,
             observed_at_ms: now,
             backend_healthy: backend_error.is_none(),
