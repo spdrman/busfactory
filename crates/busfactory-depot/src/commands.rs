@@ -150,25 +150,16 @@ fn change_bus(
             .enable_all()
             .build()
             .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?;
-        let change = crate::roster::BusChange {
-            standing,
-            why: why.to_owned(),
-            now,
-        };
-        let riding = runtime.block_on(async {
-            HttpClient::connect_following(&config)
-                .await?
-                .set_bus(name, &change)
+        runtime.block_on(async {
+            let client = HttpClient::connect_following(&config).await?;
+            crate::fleet_admin::bus_standing(&client, path.as_deref(), name, standing, why, now)
                 .await
-        })?;
-        match (&path, standing) {
-            (Some(file), Standing::Out) => crate::buses::remove_from_config(file, name),
-            _ => Ok(false),
-        }
-        .map(|listed| (listed, riding))
+        })
     });
     match done {
-        Ok((listed, riding)) => {
+        Ok(done) => {
+            let riding = done["riding"].as_u64().unwrap_or(0);
+            let listed = done["dropped_from_expected"].as_bool().unwrap_or(false);
             let said = match standing {
                 Standing::In => format!("{name} is in the fleet: its label is on and the roster says in"),
                 Standing::Maintenance if riding > 0 => format!(
@@ -183,9 +174,7 @@ fn change_bus(
                 ),
             };
             if json {
-                say_json(
-                    &serde_json::json!({ "bus": name, "standing": standing, "why": why, "dropped_from_expected": listed, "riding": riding }),
-                );
+                say_json(&done);
             } else {
                 say(&said);
             }
@@ -204,68 +193,47 @@ fn guard_update(
     json: bool,
 ) -> u8 {
     let path = discover(config_path);
+    let mut said = String::new();
     let done = DepotConfig::load(path.as_deref()).and_then(|config| {
-        let invalid = |message: String| DepotError::new(ErrorCode::InvalidArgument, message);
-        let setup = path.as_deref().and_then(Path::parent).map(|dir| dir.join("setup.toml")).filter(|file| file.exists());
-        let settings = match &setup {
-            Some(file) => Some(
-                std::fs::read_to_string(file)
-                    .map_err(|e| invalid(format!("cannot read {}: {e}", file.display())))
-                    .and_then(|text| crate::setup_config::SetupSettings::parse(&text).map_err(|e| invalid(format!("{}: {e}", file.display()))))?,
-            ),
-            None => None,
-        };
         let config = match coordinator {
             Some(name) => config.select(name)?,
             None => config,
         };
-        let buses = match flag {
-            Some(_) => Vec::new(),
-            None => {
+        crate::fleet_admin::guard_update(
+            bus,
+            flag,
+            gpu,
+            path.as_deref(),
+            || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?;
-                runtime.block_on(async { Ok::<_, DepotError>(HttpClient::connect_following(&config).await?.buses().await?.buses) })?
-            }
-        };
-        let listed: Vec<String> = std::process::Command::new("docker")
-            .args(["service", "ls", "--format", "{{.Name}}"])
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect())
-            .unwrap_or_default();
-        let (guard_bus, arch) = crate::guard::target(bus, &buses, &listed);
-        let empty = BTreeMap::new();
-        let (images, single) = settings.as_ref().map_or((&empty, None), |s| (&s.guard_images, s.guard_image.as_deref()));
-        let image = crate::guard::choose_image(flag, images, single, arch).map_err(invalid)?;
-        let command = crate::guard::update_bus(&guard_bus, &image, gpu).map_err(invalid)?;
-        let wanted = format!("depot-guard-{guard_bus}");
-        let service = listed.iter().find(|name| name.eq_ignore_ascii_case(&wanted)).cloned();
-        let output = std::process::Command::new("sh")
-            .args(["-c", &command])
-            .stderr(std::process::Stdio::inherit())
-            .output()
-            .map_err(|e| DepotError::new(ErrorCode::Internal, format!("cannot run docker: {e}")))?;
-        let said = String::from_utf8_lossy(&output.stdout);
-        if !json {
-            print!("{said}");
-        }
-        let paused = said.contains(crate::guard::PAUSED);
-        let status = output.status;
-        match (status.success(), service) {
-            (true, Some(service)) => Ok((image, service, paused)),
-            (true, None) => Ok((image, wanted, paused)),
-            (false, Some(service)) => Err(DepotError::new(ErrorCode::Internal, format!("docker service update {service} exited with {status}; run this on the manager"))),
-            (false, None) => Err(DepotError::new(ErrorCode::Internal, format!("the swarm has no guard service for {bus} ({wanted} in any letter case); run this on the manager, and use join once if the guard does not exist yet"))),
-        }
+                runtime.block_on(async {
+                    Ok::<_, DepotError>(
+                        HttpClient::connect_following(&config)
+                            .await?
+                            .buses()
+                            .await?
+                            .buses,
+                    )
+                })
+            },
+            &mut said,
+        )
     });
+    if !json {
+        print!("{said}");
+    }
     match done {
-        Ok((image, service, paused)) => {
+        Ok(done) => {
+            let (image, service) = (
+                done["image"].as_str().unwrap_or_default(),
+                done["service"].as_str().unwrap_or_default(),
+            );
             if json {
-                say_json(
-                    &serde_json::json!({ "bus": bus, "service": service, "image": image, "paused": paused }),
-                );
-            } else if paused {
+                say_json(&done);
+            } else if done["paused"] == true {
                 say(&format!(
                     "{service} will run {image} once the bus is resumed"
                 ));
@@ -291,36 +259,15 @@ fn change_role(
             .enable_all()
             .build()
             .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?;
-        let change = crate::roster::RoleChange {
-            role,
-            why: why.to_owned(),
-        };
-        let for_seconds = lease
-            .map(busfactory_depot_core::config::parse_duration_seconds)
-            .transpose()?;
         runtime.block_on(async {
             let client = HttpClient::connect_following(&config).await?;
-            match for_seconds {
-                Some(for_seconds) => {
-                    client
-                        .lease_role(
-                            name,
-                            &crate::role_lease::RoleLeaseChange {
-                                role,
-                                why: why.to_owned(),
-                                for_seconds,
-                            },
-                        )
-                        .await
-                }
-                None => client.set_role(name, &change).await,
-            }
+            crate::fleet_admin::bus_role(&client, name, role, why, lease).await
         })
     });
     match done {
-        Ok(()) => {
+        Ok(done) => {
             if json {
-                say_json(&serde_json::json!({ "bus": name, "role": role, "why": why }));
+                say_json(&done);
             } else {
                 let role_name = serde_json::to_value(role)
                     .ok()
@@ -748,13 +695,7 @@ async fn act(
                 CacheAction::List | CacheAction::Status { .. } => {
                     let mut reply = client.cache_status().await?;
                     if let CacheAction::Status { key } = &action {
-                        reply.keys.retain(|k| &k.key == key);
-                        if reply.keys.is_empty() {
-                            return Err(DepotError::new(
-                                ErrorCode::NotFound,
-                                format!("no cache key {key}; nothing is held for it"),
-                            ));
-                        }
+                        reply = reply.only(key)?;
                     }
                     if json {
                         say_json(&reply);

@@ -713,6 +713,19 @@ pub struct CacheStatus {
     pub engine_buses: Option<Vec<String>>,
 }
 
+impl CacheStatus {
+    pub fn only(mut self, key: &str) -> Result<Self, crate::DepotError> {
+        self.keys.retain(|k| k.key == key);
+        if self.keys.is_empty() {
+            return Err(crate::DepotError::new(
+                crate::ErrorCode::NotFound,
+                format!("no cache key {key}; nothing is held for it"),
+            ));
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheDrop {
     #[serde(default, skip_serializing_if = "Option::is_none")]

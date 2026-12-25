@@ -301,7 +301,7 @@ fn both_protocols_list_the_tools_and_an_unreachable_fleet_is_said_so() {
         );
         assert_eq!(
             names.iter().filter(|n| n.starts_with("depot_")).count(),
-            11,
+            12,
             "{names:?}"
         );
 
@@ -371,10 +371,10 @@ fn depot_control_adds_cancel_and_retry_and_the_instructions_say_what_is_on() {
     )
     .unwrap();
     for (extra, tools, said) in [
-        (&[][..], 11, "depot_cancel and depot_retry are off"),
+        (&[][..], 12, "depot_cancel and depot_retry are off"),
         (
             &["--allow", "depot-control"][..],
-            13,
+            20,
             "depot_cancel and depot_retry are on",
         ),
     ] {

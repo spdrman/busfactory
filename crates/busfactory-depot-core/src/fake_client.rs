@@ -545,7 +545,7 @@ impl DepotClient for FakeClient {
         &self,
         drop: &crate::api::CacheDrop,
     ) -> Result<crate::api::CacheDropped, DepotError> {
-        let mut state = self.up()?;
+        let mut state = self.answer("cache_drop")?;
         let known = state.cache.as_ref().is_some_and(|c| {
             c.keys.iter().any(|k| {
                 drop.key.as_ref().is_none_or(|key| &k.key == key)

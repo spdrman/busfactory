@@ -10,6 +10,7 @@ mod cli_read;
 mod cmd;
 mod confirm;
 mod depot;
+mod depot_fleet;
 mod hosts;
 mod limits;
 pub mod prompts;
@@ -46,6 +47,7 @@ use audit::AuditLog;
 use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
+pub use depot_fleet::Fleet;
 pub use hosts::SshShell;
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
@@ -256,6 +258,7 @@ pub struct Server {
     depot_off: Option<String>,
     host_shell: Option<Arc<dyn busfactory_depot_core::probe::HostShell>>,
     setup: Option<Arc<dyn Setup>>,
+    fleet: Option<Arc<dyn Fleet>>,
     /// The binary the command tools start (#473).
     commands: Option<PathBuf>,
     /// The token of the stop this server handed its client and has no result for yet (#322).
@@ -330,6 +333,7 @@ impl Server {
             depot_off: None,
             host_shell: None,
             setup: None,
+            fleet: None,
             commands: None,
             session_limiter: Mutex::new(RateLimiter::new(
                 SESSION_CHANGES_PER_MINUTE,
@@ -945,6 +949,7 @@ pub(crate) fn every_tool() -> Vec<Tool> {
     tools.extend(session::tools());
     tools.extend(attach::tools());
     tools.extend(depot::tools());
+    tools.extend(depot_fleet::tools());
     tools.push(hosts::tool());
     tools.extend(setup::tools());
     tools.extend(cmd::tools());
