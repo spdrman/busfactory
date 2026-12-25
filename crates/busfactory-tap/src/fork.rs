@@ -89,7 +89,7 @@ pub fn launch(
             helper: None,
         },
         AttemptRef {
-            workflow_run_id: run,
+            journey_id: run,
             attempt_id: Uuid::now_v7(),
             parent_attempt_id: None,
             provider_extension: EXTENSION_ID.into(),

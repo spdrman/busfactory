@@ -67,7 +67,7 @@ impl Tap {
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let norm = Normalizer::with_ids(
             AttemptRef {
-                workflow_run_id: uuid_of("tap-run", session_id),
+                journey_id: uuid_of("tap-run", session_id),
                 attempt_id: uuid_of("tap-attempt", session_id),
                 parent_attempt_id: None,
                 provider_extension: format!("busfactory.tap.{client}"),
