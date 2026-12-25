@@ -93,9 +93,6 @@ pub type Answer = Box<dyn FnMut(&Value) -> Value>;
 pub fn mcp_command(home: &Path, args: &[&str]) -> Command {
     let mut c = super::command(home);
     c.arg("mcp").args(args);
-    if !args.contains(&"--confirm") {
-        c.args(["--confirm", "never"]);
-    }
     c
 }
 

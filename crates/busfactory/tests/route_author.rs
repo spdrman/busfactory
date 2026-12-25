@@ -145,6 +145,42 @@ fn new_assigns_to_the_author_and_returns_validated_toml() {
 }
 
 #[test]
+fn the_write_child_creates_the_route_it_was_allowed_to_though_it_can_not_be_asked() {
+    use busfactory_core::config::McpServer;
+    use busfactory_core::mcp::{Client, WRITE_SERVER};
+    use tokio_util::sync::CancellationToken;
+
+    let home = xdg_temp();
+    let project = home.path().join("proj");
+    fs::create_dir_all(project.join(".busfactory")).unwrap();
+    let server = McpServer {
+        command: env!("CARGO_BIN_EXE_busfactory").to_owned(),
+        args: ["mcp", "--allow", "write"].map(str::to_owned).to_vec(),
+        env: [("HOME".to_owned(), home.path().display().to_string())].into(),
+        ..McpServer::default()
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (answer, failed) = runtime.block_on(async {
+        let (client, _) = Client::connect(WRITE_SERVER, &server, &[], &project, "s")
+            .await
+            .expect("the write child starts");
+        client
+            .call(
+                "route_create",
+                json!({"name": "pr-review", "scope": "project", "toml": GOOD}),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("route_create answers")
+    });
+    assert!(!failed, "{answer}");
+    assert!(project.join(".busfactory/routes/pr-review.toml").exists());
+}
+
+#[test]
 fn the_child_is_read_only_and_the_tool_list_has_no_write_tool() {
     let home = xdg_temp();
     let script = format!(

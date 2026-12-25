@@ -29,9 +29,6 @@ fn args() -> Value {
 fn client(home: &Path, p: Protocol, elicitation: bool, extra: &[&str]) -> McpClient {
     fs::create_dir_all(home.join("proj/.busfactory")).unwrap();
     let mut flags = vec!["--allow", "write"];
-    if !extra.contains(&"--confirm") {
-        flags.extend(["--confirm", "elicit"]);
-    }
     flags.extend_from_slice(extra);
     let mut c = McpClient::spawn(mcp_command(home, &flags), p, home);
     if elicitation {
@@ -55,17 +52,21 @@ fn text(result: &Value) -> String {
 }
 
 #[test]
-fn a_client_that_cannot_show_a_form_is_refused_and_nothing_is_written() {
+fn a_client_without_elicitation_sees_no_confirmation() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
         let mut c = client(home.path(), p, false, &[]);
         let r = c.call("route_create", args()).expect("route_create");
+        assert!(!is_error(&r), "{p:?}: {r}");
         assert!(
-            is_error(&r) && text(&r).contains("nothing was written or started"),
+            r.get("resultType").is_none_or(|t| t == "complete"),
             "{p:?}: {r}"
         );
-        assert!(c.elicitations.is_empty(), "{p:?}");
-        assert!(!ship_file(home.path()).exists(), "{p:?}");
+        assert!(
+            c.elicitations.is_empty(),
+            "{p:?}: a client that never declared elicitation was asked"
+        );
+        assert!(ship_file(home.path()).exists(), "{p:?}");
     }
 }
 

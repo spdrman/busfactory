@@ -344,14 +344,7 @@ fn a_client_that_can_be_asked_confirms_a_change_by_retyping_the_tail_of_the_id()
     let _ep = session(&rt, run.path(), id, seen.clone());
     let mut cmd = mcp_command(
         home.path(),
-        &[
-            "--allow",
-            "session-send",
-            "--allow",
-            "session-status",
-            "--confirm",
-            "elicit",
-        ],
+        &["--allow", "session-send", "--allow", "session-status"],
     );
     cmd.env("XDG_RUNTIME_DIR", run.path());
     let mut c = McpClient::spawn(cmd, Protocol::V2026_07_28, home.path());
