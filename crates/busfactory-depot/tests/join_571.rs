@@ -129,6 +129,15 @@ fn world(w: World) -> Script {
                 w.buses
             }
             .into(),
+            ("higara", c)
+                if c.starts_with("docker service ps") && c.contains("depot-proof-mars") =>
+            {
+                if w.proof_ok {
+                    "Complete 1 second ago \n".into()
+                } else {
+                    "Failed 1 second ago \"task failed\"\n".into()
+                }
+            }
             ("higara", c) if c.starts_with("docker service ps") => {
                 let mut n = polls.lock().unwrap();
                 *n += 1;
@@ -136,13 +145,6 @@ fn world(w: World) -> Script {
                     "Running 2 seconds ago\n".into()
                 } else {
                     "Pending 1 second ago\n".into()
-                }
-            }
-            ("higara", c) if c.contains("depot-proof-mars") && c.contains("service create") => {
-                if w.proof_ok {
-                    String::new()
-                } else {
-                    return Err("task failed".into());
                 }
             }
             _ => String::new(),
@@ -189,7 +191,8 @@ async fn a_fresh_bus_joins_gets_a_guard_proves_itself_and_only_then_is_labelled(
         .find(|c| c.contains("service create") && c.contains("depot-proof-mars"))
         .unwrap();
     assert!(proof.contains("--mode replicated-job"), "{proof}");
-    assert!(proof.contains("--detach=false"), "{proof}");
+    assert!(proof.contains("--detach "), "{proof}");
+    assert!(!proof.contains("--detach=false"), "{proof}");
     assert!(
         proof.contains("--constraint node.hostname==mars"),
         "{proof}"
@@ -380,17 +383,21 @@ async fn a_guard_image_makes_the_guard_run_the_probe_for_its_own_bus_667() {
     );
     assert!(update.contains("--args"), "{update}");
     assert!(update.contains("busfactory depot probe --bus"), "{update}");
-    assert!(update.contains("--env-add BUS_ID={{.Node.ID}}"), "{update}");
+    assert!(update.contains("BUS_ID={{.Node.ID}}"), "{update}");
     assert!(
-        update.contains("--env-add DEPOT_CONFIG=/etc/depot/config.toml"),
+        update.contains("DEPOT_CONFIG=/etc/depot/config.toml"),
         "{update}"
     );
     assert!(
-        update.contains("--secret-add source=depot-guard-token,target=depot-guard-token"),
+        update.contains("secret depot-guard-token depot-guard-token"),
         "{update}"
     );
     assert!(
-        update.contains("--config-add source=depot-guard-config,target=/etc/depot/config.toml"),
+        update.contains("config depot-guard-config /etc/depot/config.toml"),
+        "{update}"
+    );
+    assert!(
+        update.contains("config depot-ca /etc/depot/ca.pem"),
         "{update}"
     );
 }
@@ -471,4 +478,129 @@ async fn ordinary_names_labels_images_and_addresses_still_pass_the_check() {
         assert_ne!(failure.step, "input");
     }
     assert!(!shell.log().is_empty());
+}
+
+#[tokio::test]
+async fn issue_798_the_guard_is_created_detached_and_one_that_cannot_start_fails_with_the_tasks_error(
+) {
+    for image in [None, Some("registry:5000/depot-guard@sha256:abc")] {
+        let mut spec = spec();
+        spec.guard_image = image.map(str::to_owned);
+        let inner = world(World {
+            running_after: 99,
+            ..World::default()
+        });
+        let shell = Script::new(move |host, command, input| {
+            if host == "higara" && command.contains("{{.Error}}") {
+                Ok("Rejected 1 second ago \"failed to resolve reference: not found\"\n".to_owned())
+            } else {
+                (inner.answer)(host, command, input)
+            }
+        });
+        let failure = join(&shell, &spec).await.unwrap_err();
+        assert_eq!(failure.step, "guard running", "{image:?}");
+        assert!(
+            failure.why.contains("failed to resolve reference"),
+            "{image:?}: {}",
+            failure.why
+        );
+        assert!(
+            shell
+                .commands()
+                .iter()
+                .any(|c| c.contains("docker service update --detach")),
+            "{image:?}: {:?}",
+            shell.commands()
+        );
+        assert!(
+            shell
+                .commands()
+                .iter()
+                .any(|c| c.contains("docker service create --detach --name depot-guard-mars")),
+            "{image:?}: {:?}",
+            shell.commands()
+        );
+    }
+}
+
+#[tokio::test]
+async fn issue_798_a_proof_passenger_that_cannot_start_is_waited_for_a_few_times_cleaned_up_and_shows_the_tasks_error(
+) {
+    for (answer, shown) in [
+        (
+            "Rejected 1 second ago \"failed to resolve reference: not found\"\n",
+            "failed to resolve reference",
+        ),
+        (
+            "Pending 3 seconds ago \"no suitable node (insufficient resources on 1 node)\"\n",
+            "no suitable node",
+        ),
+    ] {
+        let inner = world(World::default());
+        let shell = Script::new(move |host, command, input| {
+            if host == "higara"
+                && command.contains("depot-proof-mars")
+                && command.contains("service ps")
+            {
+                Ok(answer.to_owned())
+            } else {
+                (inner.answer)(host, command, input)
+            }
+        });
+        let failure = join(&shell, &spec()).await.unwrap_err();
+        assert_eq!(failure.step, "proof passenger", "{shown}");
+        assert!(failure.why.contains(shown), "{shown}: {}", failure.why);
+        assert!(
+            shell.ran("higara", "docker service rm depot-proof-mars"),
+            "{shown}"
+        );
+        assert!(!shell.ran("higara", "--label-add"), "{shown}");
+        assert!(
+            shell
+                .commands()
+                .iter()
+                .any(|c| c.contains("service create --detach --name depot-proof-mars")),
+            "{shown}: {:?}",
+            shell.commands()
+        );
+    }
+}
+
+#[tokio::test]
+async fn issue_798_a_proof_job_that_fails_and_is_restarted_stops_the_join_with_its_exit_code_and_output(
+) {
+    let inner = world(World::default());
+    let shell = Script::new(move |host, command, input| {
+        if host == "higara"
+            && command.contains("depot-proof-mars")
+            && command.contains("service ps")
+        {
+            Ok(
+                "Ready 1 second ago \nFailed 3 seconds ago \"task: non-zero exit (3)\"\n"
+                    .to_owned(),
+            )
+        } else if host == "higara" && command.contains("service logs depot-proof-mars") {
+            Ok("proof says no\n".to_owned())
+        } else {
+            (inner.answer)(host, command, input)
+        }
+    });
+    let failure = join(&shell, &spec()).await.unwrap_err();
+    assert_eq!(failure.step, "proof passenger");
+    assert!(failure.why.contains("non-zero exit (3)"), "{}", failure.why);
+    assert!(failure.why.contains("proof says no"), "{}", failure.why);
+    let logs = shell
+        .commands()
+        .into_iter()
+        .find(|c| c.contains("service logs depot-proof-mars"))
+        .unwrap();
+    assert!(logs.contains("timeout 10 docker service logs"), "{logs}");
+    assert!(logs.contains("sleep 10"), "{logs}");
+    let polls = shell
+        .commands()
+        .iter()
+        .filter(|c| c.contains("service ps depot-proof-mars"))
+        .count();
+    assert_eq!(polls, 1);
+    assert!(shell.ran("higara", "docker service rm depot-proof-mars"));
 }

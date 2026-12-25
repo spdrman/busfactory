@@ -47,32 +47,22 @@ fn the_in_place_update_swaps_image_command_env_secret_and_configs_without_touchi
         command.contains("busfactory depot probe --bus"),
         "{command}"
     );
-    assert!(
-        command.contains("--env-add BUS_ID={{.Node.ID}}"),
-        "{command}"
-    );
-    assert!(
-        command.contains("--secret-add source=depot-guard-token,target=depot-guard-token"),
-        "{command}"
-    );
-    assert!(
-        command.contains("--config-add source=depot-guard-config,target=/etc/depot/config.toml"),
-        "{command}"
-    );
-    assert!(
-        command.contains("--config-add source=depot-ca,target=/etc/depot/ca.pem"),
-        "{command}"
-    );
-    assert!(
-        command.trim_end().ends_with("depot-guard-mars"),
-        "{command}"
-    );
+    assert!(command.contains("BUS_ID={{.Node.ID}}"), "{command}");
+    for wanted in [
+        "secret depot-guard-token depot-guard-token",
+        "config depot-guard-config /etc/depot/config.toml",
+        "config depot-ca /etc/depot/ca.pem",
+        "g=depot-guard-mars",
+    ] {
+        assert!(command.contains(wanted), "{wanted}: {command}");
+    }
+    assert!(!command.contains("-rm"), "{command}");
     assert!(
         !command.contains("--reserve-cpu") && !command.contains("service create"),
         "{command}"
     );
     assert!(
-        !command.trim_end().ends_with("2>&1"),
+        !command.contains("/dev/null"),
         "an update the operator runs shows its errors: {command}"
     );
 }
@@ -90,7 +80,7 @@ fn the_update_join_runs_keeps_its_seat_reservation_and_stays_quiet_667() {
         command.contains("--reserve-cpu 1 --reserve-memory 4GiB --image"),
         "{command}"
     );
-    assert!(command.trim_end().ends_with(">/dev/null 2>&1"), "{command}");
+    assert!(command.contains("\"$g\" >/dev/null 2>&1"), "{command}");
 }
 
 #[test]
@@ -258,7 +248,7 @@ fn run_with_fake_docker(command: &str, missing: &str) -> (bool, String) {
     let docker = dir.path().join("docker");
     std::fs::write(
         &docker,
-        format!("#!/bin/sh\necho \"$*\" >> {log}\ncase \"$*\" in *\"{missing}\"*) exit 1;; \"service ls\"*) echo depot-registry; echo depot-guard-higara; echo depot-guard-mars;; esac\nexit 0\n", log = dir.path().join("calls").display()),
+        format!("#!/bin/sh\necho \"$*\" >> {log}\ncase \"$*\" in *\"{missing}\"*) exit 1;; *UpdateStatus.State*) echo completed started-1;; *UpdateStatus.StartedAt*) echo started-0;; \"service ls\"*) echo depot-registry; echo depot-guard-higara; echo depot-guard-mars;; esac\nexit 0\n", log = dir.path().join("calls").display()),
     )
     .unwrap();
     std::os::unix::fs::PermissionsExt::set_mode(
@@ -317,7 +307,11 @@ fn a_guard_that_runs_the_card_probe_gets_root_the_engine_socket_and_the_probe_fl
         false,
         Some(("192.168.0.10:5000/depot-gpu@sha256:aa", 1)),
     );
-    assert!(command.contains("--user 0 --mount-add type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock --image"), "{command}");
+    assert!(command.contains("--user 0 --image"), "{command}");
+    assert!(
+        command.contains("--mount-add type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"),
+        "{command}"
+    );
     assert!(command.contains("--bus \\\"\\$BUS_ID\\\" --gpu-image 192.168.0.10:5000/depot-gpu@sha256:aa --gpu-expect 1'"), "{command}");
     let plain = update_command("depot-guard-mars", "", AMD64, false, None);
     assert!(

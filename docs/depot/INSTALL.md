@@ -32,10 +32,12 @@ docker node update --label-add depot.enabled=true <bus>  # on the manager, per b
 To keep some of a bus back for other work, reserve it with a guard service. What it reserves comes off the capacity depot offers:
 
 ```sh
-docker service create --name depot-guard-<bus> --label depot.guard=true \
+docker service create --detach --name depot-guard-<bus> --label depot.guard=true \
   --constraint node.hostname==<node> --reserve-cpu 1 --reserve-memory 4g \
   alpine:3.20 sleep infinity
 ```
+
+With `--detach` the command returns at once, also when the machine cannot pull the image (without it Docker waits for the service to settle with no limit). Look at `docker service ps depot-guard-<bus> --no-trunc` for the task's error, and remove the service with `docker service rm` before you try again with another image.
 
 A guard from `alpine:3.20 sleep infinity` holds capacity but never reports load, so the pressure limits in OPERATIONS.md do not apply to its bus and `doctor --depot` fails for an eligible bus that has no fresh load report (setup and connect do not count that one, so a fleet with the placeholder guard still sets up and connects). To make the guard report, set `guard_image` in `setup.toml` to an image that has the `busfactory` binary and run `join` for the bus again: it updates the guard to run `busfactory depot probe --bus "$BUS_ID"`.
 
@@ -81,6 +83,8 @@ To move a bus's running guard onto the image without a coordinator restart or a 
 ```sh
 busfactory depot guard update <bus>
 ```
+
+The command reads the service with `docker service inspect` and then makes one `docker service update` with the image and only the secret and configs the guard is missing (a guard that has them all gets none), so a refused update changes nothing and its error is printed, and the guard keeps its reservations, mounts, user and labels. It then waits up to two minutes for the new guard and says when it runs, or ends with the failed task's error. On a paused or drained bus it returns at once and says so, because the guard only starts when the bus is resumed; a guard whose task stays Pending on an active bus (no free CPU, say) is waited for and the command fails with the task's error, and a bus that is down fails with that reason. Updating to the image the guard already runs changes nothing and ends as soon as its task is running. Running it again heals a guard an earlier version of the command left without its token or config. If the guard has `depot-guard-token`, `depot-guard-config` or `depot-ca` at another path than `/etc/depot` expects, it stops before changing anything and says which one, and you change that by hand.
 
 `<bus>` can be the Swarm hostname (`MARS`, as `buses` and `doctor` print it) or the name the bus has in `setup.toml`: the command looks for the `depot-guard-<bus>` service in any letter case, and stops with a message when the bus has none.
 

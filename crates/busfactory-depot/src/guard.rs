@@ -5,6 +5,8 @@ use busfactory_depot_core::bus::{Arch, BusInfo};
 use crate::bootstrap::{word, API_PORT};
 use crate::join::plain;
 
+pub const PAUSED: &str = "the bus is paused, so";
+
 pub fn digest_pinned(image: &str) -> bool {
     image
         .split_once("@sha256:")
@@ -22,13 +24,13 @@ pub fn update_command(
     quiet: bool,
     gpu: Option<(&str, u32)>,
 ) -> String {
-    let (cards, socket) = gpu.map_or_else(
-        || (String::new(), String::new()),
+    let (cards, user, socket) = gpu.map_or_else(
+        || (String::new(), "", ":"),
         |(gpu_image, expect)| {
             (
                 format!(" --gpu-image {gpu_image} --gpu-expect {expect}"),
-                "--user 0 --mount-add type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock "
-                    .to_owned(),
+                "--user 0 ",
+                "printf '%s\\n' \"$have\" | grep -qx -F 'mount /var/run/docker.sock' || set -- \"$@\" --mount-add type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock",
             )
         },
     );
@@ -37,10 +39,39 @@ pub fn update_command(
     } else {
         format!("{seat_reservation} ")
     };
-    let silence = if quiet { " >/dev/null 2>&1" } else { "" };
-    format!(
-        "docker service update --detach --secret-rm depot-guard-token {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-guard-config {guard} >/dev/null 2>&1; docker service update --detach --config-rm depot-ca {guard} >/dev/null 2>&1; docker service update --detach {seat_reservation}{socket}--image {image} --args \"sh -c 'busfactory depot probe --bus \\\"\\$BUS_ID\\\"{cards}'\" --env-add BUS_ID={{{{.Node.ID}}}} --env-add DEPOT_CONFIG=/etc/depot/config.toml --secret-add source=depot-guard-token,target=depot-guard-token --config-add source=depot-guard-config,target=/etc/depot/config.toml --config-add source=depot-ca,target=/etc/depot/ca.pem {guard}{silence}"
-    )
+    let (silence, quiet) = if quiet {
+        (" >/dev/null 2>&1", "1")
+    } else {
+        ("", "0")
+    };
+    r#"(
+g=@GUARD@
+have=$(docker service inspect --format '{{range .Spec.TaskTemplate.ContainerSpec.Secrets}}secret {{.SecretName}} {{.File.Name}}{{"\n"}}{{end}}{{range .Spec.TaskTemplate.ContainerSpec.Configs}}config {{.ConfigName}} {{.File.Name}}{{"\n"}}{{end}}{{range .Spec.TaskTemplate.ContainerSpec.Mounts}}mount {{.Target}}{{"\n"}}{{end}}{{range .Spec.TaskTemplate.ContainerSpec.Env}}env {{.}}{{"\n"}}{{end}}' "$g" 2>&1) || { case "$have" in *[Nn]o\ such\ service*) [ @QUIET@ -eq 1 ] && exit 1;; esac; echo "$have" >&2; exit 1; }
+set --
+while read -r kind name target; do
+  printf '%s\n' "$have" | grep -qx -F "$kind $name $target" && continue
+  found=$(printf '%s\n' "$have" | grep -F "$kind $name " | head -n 1)
+  [ -z "$found" ] || { echo "$g has $found, not $target: change it by hand, nothing was updated" >&2; exit 1; }
+  set -- "$@" "--$kind-add" "source=$name,target=$target"
+done <<'WANTED'
+secret depot-guard-token depot-guard-token
+config depot-guard-config /etc/depot/config.toml
+config depot-ca /etc/depot/ca.pem
+WANTED
+for variable in 'BUS_ID={{.Node.ID}}' 'DEPOT_CONFIG=/etc/depot/config.toml'; do
+  printf '%s\n' "$have" | grep -qx -F "env $variable" || set -- "$@" --env-add "$variable"
+done
+@SOCKET@
+docker service update --detach "$@" @SEAT@@USER@--image @IMAGE@ --args "sh -c 'busfactory depot probe --bus \"\$BUS_ID\"@CARDS@'" "$g"@SILENCE@
+)"#
+    .replace("@GUARD@", guard)
+    .replace("@QUIET@", quiet)
+    .replace("@SOCKET@", socket)
+    .replace("@SEAT@", &seat_reservation)
+    .replace("@USER@", user)
+    .replace("@IMAGE@", image)
+    .replace("@CARDS@", &cards)
+    .replace("@SILENCE@", silence)
 }
 
 pub fn material_command(scratch: &str, name: &str) -> String {
@@ -146,8 +177,66 @@ pub fn update_bus(bus: &str, image: &str, gpu: Option<(&str, u32)>) -> Result<St
     let find = format!(
         "guard=$(docker service ls --format '{{{{.Name}}}}' | grep -i -x -F '{named}' | head -n 1); [ -n \"$guard\" ] || {{ echo 'the swarm has no guard service {named} in any letter case: run join for the bus once' >&2; exit 1; }}; "
     );
+    let before = r#"before=$(docker service inspect --format '{{if .UpdateStatus}}{{.UpdateStatus.StartedAt}}{{end}}' "$guard" 2>/dev/null); "#;
+    let wait = r#"(
+n=0
+quiet=0
+last=
+while [ "$n" -lt 60 ]; do
+  reading=$(docker service inspect --format '{{if .UpdateStatus}}{{.UpdateStatus.State}} {{.UpdateStatus.StartedAt}}{{end}}' "$guard")
+  state=${reading%% *}
+  started=${reading#* }
+  [ "$state" = completed ] && [ "$started" = "$before" ] && state=
+  case "$state" in
+    completed) echo "the new guard of $guard is running"; exit 0;;
+    paused|rollback_started|rollback_completed)
+      echo "$guard did not come up: $(docker service inspect --format '{{.UpdateStatus.Message}}' "$guard")" >&2
+      docker service ps "$guard" --no-trunc --format '{{.CurrentState}} {{.Error}}' | head -n 3 >&2
+      exit 1;;
+  esac
+  task=$(docker service ps "$guard" --filter desired-state=running --no-trunc --format '{{.ID}}|{{.CurrentState}}|{{.Image}}' | head -n 1)
+  id=${task%%|*}
+  task=${task#*|}
+  [ "$id" = "$last" ] || quiet=0
+  last=$id
+  case "$task" in
+    Running*)
+      if [ -z "$state" ] && [ "${task#*|}" = "$(docker service inspect --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' "$guard")" ]; then
+        quiet=$((quiet+1))
+        if [ "$quiet" -ge 4 ]; then echo "the new guard of $guard is running"; exit 0; fi
+      else
+        quiet=0
+      fi;;
+    Pending*)
+      quiet=0
+      node=$(docker service inspect --format '{{range .Spec.TaskTemplate.Placement.Constraints}}{{.}}{{"\n"}}{{end}}' "$guard" | sed -n 's/^node.hostname *== *//p' | head -n 1)
+      [ -n "$node" ] || node=$(docker service ps "$guard" --no-trunc --format '{{.Node}}' | grep -v '^$' | head -n 1)
+      node=$(docker node ls --format '{{.Hostname}}' | grep -i -x -F "$node" | head -n 1)
+      if [ -n "$node" ]; then
+        reading=$(docker node inspect --format '{{.Spec.Availability}} {{.Status.State}}' "$node")
+        availability=${reading%% *}
+        health=${reading#* }
+        if [ "$health" = down ]; then
+          echo "$guard did not start: the bus $node is down" >&2
+          docker service ps "$guard" --no-trunc --format '{{.CurrentState}} {{.Error}}' | head -n 3 >&2
+          exit 1
+        fi
+        case "$availability" in
+          pause|drain) echo "@PAUSED@ $guard starts on the new image when the bus is resumed"; exit 0;;
+        esac
+      fi;;
+    *) quiet=0;;
+  esac
+  n=$((n+1))
+  sleep 2
+done
+echo "$guard did not come up within two minutes" >&2
+docker service ps "$guard" --no-trunc --format '{{.CurrentState}} {{.Error}}' | head -n 3 >&2
+exit 1
+)"#
+    .replace("@PAUSED@", PAUSED);
     Ok(format!(
-        "{present}{find}{}",
+        "{present}{find}{before}{} && {wait}",
         update_command("\"$guard\"", "", image, false, gpu)
     ))
 }

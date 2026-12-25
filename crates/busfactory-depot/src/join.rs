@@ -169,11 +169,11 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     let seat_reservation = format!("--reserve-cpu {cpus} --reserve-memory {memory}");
     let guard_command = match &spec.guard_image {
         Some(image) => format!(
-            "{} || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} --env BUS_ID={{{{.Node.ID}}}} --env DEPOT_CONFIG=/etc/depot/config.toml --secret source=depot-guard-token,target=depot-guard-token --config source=depot-guard-config,target=/etc/depot/config.toml --config source=depot-ca,target=/etc/depot/ca.pem {image} sh -c 'busfactory depot probe --bus \"$BUS_ID\"'",
+            "{} || docker service create --detach --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} --env BUS_ID={{{{.Node.ID}}}} --env DEPOT_CONFIG=/etc/depot/config.toml --secret source=depot-guard-token,target=depot-guard-token --config source=depot-guard-config,target=/etc/depot/config.toml --config source=depot-ca,target=/etc/depot/ca.pem {image} sh -c 'busfactory depot probe --bus \"$BUS_ID\"'",
             crate::guard::update_command(&guard, &seat_reservation, image, true, None)
         ),
         None => format!(
-            "docker service update {seat_reservation} {guard} >/dev/null 2>&1 || docker service create --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} {} sleep infinity",
+            "docker service update --detach {seat_reservation} {guard} >/dev/null 2>&1 || docker service create --detach --name {guard} --label depot.guard=true --constraint node.hostname=={name} {seat_reservation} {} sleep infinity",
             spec.helper_image
         ),
     };
@@ -198,25 +198,74 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
         tokio::time::sleep(delay).await;
     }
     if !running {
+        let errors = shell
+            .run(
+                manager,
+                &format!("docker service ps {guard} --no-trunc --format '{{{{.CurrentState}}}} {{{{.Error}}}}' | head -n 3"),
+            )
+            .await
+            .unwrap_or_default();
         return Err(run.fail(
             "guard running",
-            format!("{guard} is not running after {} tries", spec.wait_tries),
+            format!(
+                "{guard} is not running after {} tries: {}",
+                spec.wait_tries,
+                errors.trim()
+            ),
         ));
     }
     run.passed("guard running");
 
     let proof = format!("depot-proof-{name}");
-    let proved = run
-        .ask(
+    let proved = async {
+        run.ask(
             "proof passenger",
             manager,
             &format!(
-                "docker service create --name {proof} --mode replicated-job --constraint node.hostname=={name} --detach=false {} true",
+                "docker service create --detach --name {proof} --mode replicated-job --constraint node.hostname=={name} {} true",
                 spec.helper_image
             ),
             None,
         )
-        .await;
+        .await?;
+        let mut last = String::new();
+        for _ in 0..spec.wait_tries {
+            last = run
+                .ask(
+                    "proof passenger",
+                    manager,
+                    &format!("docker service ps {proof} --no-trunc --format '{{{{.CurrentState}}}} {{{{.Error}}}}' | head -n 3"),
+                    None,
+                )
+                .await?;
+            if last.lines().next().is_some_and(|newest| newest.starts_with("Complete")) {
+                return Ok(());
+            }
+            if last
+                .lines()
+                .any(|task| task.starts_with("Failed") || task.starts_with("Rejected"))
+            {
+                break;
+            }
+            tokio::time::sleep(delay).await;
+        }
+        let output = shell
+            .run(
+                manager,
+                &format!("if command -v timeout >/dev/null 2>&1; then timeout 10 docker service logs {proof} --tail 5 2>&1; else docker service logs {proof} --tail 5 >/tmp/{proof}.logs 2>&1 & p=$!; (sleep 10; kill $p 2>/dev/null) & k=$!; wait $p; kill $k 2>/dev/null; cat /tmp/{proof}.logs; rm -f /tmp/{proof}.logs; fi"),
+            )
+            .await
+            .unwrap_or_default();
+        Err(run.fail(
+            "proof passenger",
+            format!(
+                "{proof} did not complete: {} (output: {})",
+                last.trim(),
+                output.trim()
+            ),
+        ))
+    }
+    .await;
     let _ = shell
         .run(manager, &format!("docker service rm {proof}"))
         .await;
