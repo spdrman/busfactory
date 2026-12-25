@@ -513,7 +513,7 @@ fn a_stale_socket_is_replaced_and_a_live_one_is_not() {
 
 #[test]
 fn a_long_state_path_falls_back_to_a_short_directory_and_never_to_tcp() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
     let long = tmp.path().join("x".repeat(90)).join("state");
     let short = tmp.path().join("s");
     let p = hooks::socket_path(&long, &short).unwrap();
