@@ -1,7 +1,7 @@
 //! What the coordinator asks of a container fleet. Swarm implements it (#413);
 //! [`crate::fake::FakeBackend`] stands in for it in tests. Only the coordinator calls it.
 //!
-//! Every implementation creates one service per trip in `replicated-passenger` mode with one
+//! Every implementation creates one service per trip in `replicated-job` mode with one
 //! replica, `restart-condition none`, seat reservation equal to limit, a PID limit, `--init` and an
 //! image pinned by digest, and never touches a service that lacks this fleet's labels.
 

@@ -123,7 +123,7 @@ async fn a_fresh_bus_joins_gets_a_guard_proves_itself_and_only_then_is_labelled(
     assert_eq!(commands.last().unwrap(), "higara: docker node update --label-add depot.enabled=true n7");
     assert!(commands.iter().any(|c| c.starts_with("higara: docker service rm depot-proof-mars")));
     let proof = commands.iter().find(|c| c.contains("service create") && c.contains("depot-proof-mars")).unwrap();
-    assert!(proof.contains("--mode replicated-passenger"), "{proof}");
+    assert!(proof.contains("--mode replicated-job"), "{proof}");
     assert!(proof.contains("--detach=false"), "{proof}");
     assert!(proof.contains("--constraint node.hostname==mars"), "{proof}");
 }

@@ -7,7 +7,7 @@ I've run depot on a two bus lab (Docker-in-Docker on one x86_64 box) and not on 
 | Name here | Role |
 |---|---|
 | `manager` | Swarm manager, coordinator and registry (a control bus: it takes no passengers unless you set `server.reserve` and make it a bus) |
-| `worker` | Swarm worker |
+| `bus` | Swarm worker, a bus of the fleet |
 | client | wherever you or your drivers run `busfactory depot` |
 
 ## Before you start

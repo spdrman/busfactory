@@ -17,7 +17,7 @@ passenger() {
   local err rc=0
   err=$(na service create --detach --quiet --name "$name" \
     --label depot.managed=true --label depot.fleet=lab \
-    --mode replicated-passenger --replicas 1 --restart-condition none \
+    --mode replicated-job --replicas 1 --restart-condition none \
     --constraint node.labels.depot.enabled==true --init \
     ${flags[@]+"${flags[@]}"} "$PASSENGER_IMAGE" sh -c "$1" 2>&1 >/dev/null) || rc=$?
   [ $rc != 0 ] || return 0
@@ -222,7 +222,7 @@ e50_exit_oom() {
 }
 
 e55_pending_causes_network_secrets() {
-  na service create --detach --quiet --name no-image --label depot.managed=true --mode replicated-passenger --restart-condition none --no-resolve-image "$REG_ADDR/depot-lab/passenger@sha256:$(printf '%064d' 0)" true >/dev/null
+  na service create --detach --quiet --name no-image --label depot.managed=true --mode replicated-job --restart-condition none --no-resolve-image "$REG_ADDR/depot-lab/passenger@sha256:$(printf '%064d' 0)" true >/dev/null
   sleep 30; describe no-image
   [ -n "$(state no-image)" ] || { check AC3 INCONC "no task for the missing-image service"; return 0; }
   check AC3 SEEN "missing image: $(state no-image) '$(field no-image '{{.Status.Err}}')'"

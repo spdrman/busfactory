@@ -22,7 +22,7 @@ r10_flood() {
   dk exec "$BUS_A" sh -c '
     for n; do
       docker service create --detach --quiet --name "$n" --label depot.managed=true --label depot.fleet=lab \
-        --mode replicated-passenger --replicas 1 --restart-condition none --constraint node.labels.depot.enabled==true \
+        --mode replicated-job --replicas 1 --restart-condition none --constraint node.labels.depot.enabled==true \
         --init --reserve-cpu 1 --limit-cpu 1 --reserve-memory 256M --limit-memory 256M \
         --container-label depot.passenger-lab=1 "$0" sleep 15 >/dev/null &
     done

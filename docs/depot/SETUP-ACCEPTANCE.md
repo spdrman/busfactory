@@ -39,7 +39,7 @@ The lab was torn down by `down.sh`, and the images it had pulled and the coordin
 ## What it found, and what changed
 
 * the manager step required the host to be a Swarm manager already, so a bare host stopped it at the first step. The executor now runs `docker swarm init --advertise-addr` first when the manager's Swarm state is inactive
-* the proof passenger in the join flow (`docker service create --restart-condition none --detach=false ... true`) never returned on Engine 29, because the task ends before the CLI sees the service converge. It is now a `replicated-passenger`
+* the proof passenger in the join flow (`docker service create --restart-condition none --detach=false ... true`) never returned on Engine 29, because the task ends before the CLI sees the service converge. It is now a `replicated-job`
 * the images the setup builds only exist in the coordinator's config on the manager, so nothing used them. The executor now reads the config on the manager, adds the images by digest, writes it back and restarts the coordinator, and the client check looks the alias up from the defaults instead of the client's own config
 * one throw-away passenger at a time always landed on the same bus, so `verify` could not reach the other one. The client check now submits passengers that together fill the architecture's free CPU, so every bus must run one, and `Check::spread` carries that (the old repeated probe stays as its default)
 * `SshShell` killed any command after 25 s, which a build cannot meet. It now takes a `command_time`, with 25 s as the default

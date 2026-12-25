@@ -1,4 +1,4 @@
-//! The Docker Swarm [`Backend`] (#413): one `replicated-passenger` service per trip, and a task state
+//! The Docker Swarm [`Backend`] (#413): one `replicated-job` service per trip, and a task state
 //! that is only as certain as what the manager can actually see (ADR-I-001).
 //!
 //! Nothing here updates a service, since an update runs a finished passenger again. Only services
@@ -348,7 +348,7 @@ impl SwarmBackend {
     fn role_reason(&self, hostname: &str, is_local: bool) -> Option<String> {
         let role = self.roles.lock().unwrap_or_else(|e| e.into_inner()).get(&hostname.to_ascii_lowercase()).copied();
         match (role, is_local) {
-            (Some(Role::Control), _) => Some(format!("nodes.{hostname}.role is control")),
+            (Some(Role::Control), _) => Some(format!("buses.{hostname}.role is control")),
             (Some(Role::Bus), true) if self.reserve == ResourceRequest::default() => Some(format!(
                 "buses.{hostname}.role is bus and the coordinator runs here, which needs server.reserve"
             )),

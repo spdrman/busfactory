@@ -12,7 +12,7 @@ actually do it, and to know where it does not.
 
 ## Decision
 
-* One Swarm service per trip, `replicated-passenger`, one replica, `restart-condition none`, reserve equal to
+* One Swarm service per trip, `replicated-job`, one replica, `restart-condition none`, reserve equal to
   limit for CPU and memory, **swap set to 0**, a PID limit, `--init`, the image by digest.
 * Name `depot-<fleet>-<passenger>-a<trip>`, labels `depot.managed=true` and `depot.fleet`, constraint
   `node.labels.depot.enabled==true`.
