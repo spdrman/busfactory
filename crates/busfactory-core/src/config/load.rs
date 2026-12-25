@@ -264,16 +264,27 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
             .flatten()
             .enumerate()
         {
-            for name in hook.matcher.as_deref().unwrap_or("").split('|') {
+            for name in hook
+                .matcher
+                .as_deref()
+                .unwrap_or("")
+                .split('|')
+                .map(str::trim)
+            {
                 let plain =
                     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if plain
-                    && !crate::driver::validate::tool_is_known(name)
-                    && !crate::driver::validate::tool_is_known(&name.to_ascii_lowercase())
-                {
+                let lower = name.to_ascii_lowercase();
+                if !plain || crate::driver::validate::tool_exists(name) {
+                    continue;
+                }
+                let at = i + 1;
+                if lower != name && crate::driver::validate::tool_exists(&lower) {
                     warnings.push(format!(
-                        "hooks.{event}[{}]: matcher `{name}` names no tool busfactory knows, so this hook never runs for it",
-                        i + 1
+                        "hooks.{event}[{at}]: matcher `{name}` never matches, because busfactory's tool names are lower-case: write `{lower}`"
+                    ));
+                } else if !crate::driver::validate::tool_is_known(name) {
+                    warnings.push(format!(
+                        "hooks.{event}[{at}]: matcher `{name}` names no tool busfactory knows, so this hook never runs for it"
                     ));
                 }
             }
@@ -838,8 +849,7 @@ mod tests {
             "read",
             "bash|grep",
             "assign_driver",
-            "Bash",
-            "Edit|Write",
+            " read | grep ",
             "Task",
             "Agent",
             "NotebookEdit",
@@ -857,6 +867,23 @@ mod tests {
         assert!(
             said(hook("subagent_stop", &old)).is_empty(),
             "a driver name is not a tool name"
+        );
+
+        let spaced = said(hook("pre_tool_use", &format!("read | {old}")));
+        assert_eq!(spaced.len(), 1, "{spaced:?}");
+        assert!(spaced[0].contains(&format!("`{old}`")), "{spaced:?}");
+
+        let upper = said(hook("pre_tool_use", "Bash"));
+        assert_eq!(upper.len(), 1, "{upper:?}");
+        assert!(
+            upper[0].contains("never matches") && upper[0].contains("write `bash`"),
+            "{upper:?}"
+        );
+        let both = said(hook("pre_tool_use", "Edit|Write"));
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert!(
+            both[0].contains("write `edit`") && both[1].contains("write `write`"),
+            "{both:?}"
         );
     }
 
