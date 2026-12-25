@@ -339,7 +339,12 @@ async fn issue_800_1_the_arguments_always_have_the_permission_mode_and_never_the
         assert_eq!(body["disableAllHooks"], false);
         assert_eq!(body["editorMode"], "normal");
         assert_eq!(body["autoContinueAtUsageLimit"], false);
-        for event in ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"] {
+        for event in [
+            "SessionStart",
+            "UserPromptSubmit",
+            "PermissionRequest",
+            "Stop",
+        ] {
             assert!(body["hooks"][event].is_array(), "{event} has no hook");
         }
         assert!(body["statusLine"]["command"].is_string());
@@ -363,10 +368,16 @@ async fn issue_800_1_a_missing_flag_refuses_the_start() {
     let b = bench();
     let out = b.tmp.path().join("o20");
     for flag in ["--strict-mcp-config", "--permission-mode", "--allowedTools"] {
-        let err = begin_with(&b, 20, PermissionMode::Default, false, &[("STANDIN_OMIT", flag)])
-            .await
-            .err()
-            .expect("the start is refused");
+        let err = begin_with(
+            &b,
+            20,
+            PermissionMode::Default,
+            false,
+            &[("STANDIN_OMIT", flag)],
+        )
+        .await
+        .err()
+        .expect("the start is refused");
         assert!(
             matches!(&err, CliError::Refused(why) if why.contains(flag)),
             "{err:?}"
@@ -379,11 +390,20 @@ async fn issue_800_1_a_missing_flag_refuses_the_start() {
 async fn issue_800_1_a_key_in_the_environment_never_reaches_the_child() {
     let b = bench();
     for name in ["ANTHROPIC_API_KEY", "GH_TOKEN", "SOME_SECRET"] {
-        let err = begin_with(&b, 30, PermissionMode::Default, false, &[(name, "sk-test-value")])
-            .await
-            .err()
-            .expect("the start is refused");
-        assert!(matches!(&err, CliError::Refused(why) if why.contains(name)), "{err:?}");
+        let err = begin_with(
+            &b,
+            30,
+            PermissionMode::Default,
+            false,
+            &[(name, "sk-test-value")],
+        )
+        .await
+        .err()
+        .expect("the start is refused");
+        assert!(
+            matches!(&err, CliError::Refused(why) if why.contains(name)),
+            "{err:?}"
+        );
     }
     let run = begin(&b, 31, &[]).await;
     idle(&run).await;
@@ -399,7 +419,11 @@ async fn issue_800_1_a_hook_event_from_outside_the_cli_tree_is_dropped() {
     let run = begin(&b, 40, &[]).await;
     idle(&run).await;
     let socket = hook_socket(&run);
-    let outsider = hook(&run, "UserPromptSubmit", json!({ "prompt": "from outside" }));
+    let outsider = hook(
+        &run,
+        "UserPromptSubmit",
+        json!({ "prompt": "from outside" }),
+    );
     let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
     std::io::Write::write_all(&mut stream, outsider.to_string().as_bytes()).unwrap();
     stream.shutdown(std::net::Shutdown::Write).unwrap();
@@ -408,7 +432,10 @@ async fn issue_800_1_a_hook_event_from_outside_the_cli_tree_is_dropped() {
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(run.cli.state(), CliState::Idle);
     post(&run, "UserPromptSubmit", json!({ "prompt": "from inside" }));
-    until("the event from inside", || run.cli.state() == CliState::Working).await;
+    until("the event from inside", || {
+        run.cli.state() == CliState::Working
+    })
+    .await;
     run.cli.stop(Duration::from_millis(300)).await;
 }
 
@@ -421,8 +448,11 @@ fn issue_800_1_the_hook_mode_exits_zero_with_no_output_when_nobody_listens() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    std::io::Write::write_all(child.stdin.as_mut().unwrap(), br#"{"hook_event_name":"Stop"}"#)
-        .unwrap();
+    std::io::Write::write_all(
+        child.stdin.as_mut().unwrap(),
+        br#"{"hook_event_name":"Stop"}"#,
+    )
+    .unwrap();
     drop(child.stdin.take());
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0));
@@ -439,14 +469,26 @@ async fn issue_800_1_stop_ends_a_child_that_ignores_term_and_its_background_gran
     })
     .await;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let pids = [text(&run, "pid"), text(&run, "grandchild"), text(&run, "escaped")];
-    assert!(pids.iter().all(|p| alive(p)), "all three run before the stop");
+    let pids = [
+        text(&run, "pid"),
+        text(&run, "grandchild"),
+        text(&run, "escaped"),
+    ];
+    assert!(
+        pids.iter().all(|p| alive(p)),
+        "all three run before the stop"
+    );
     let started = Instant::now();
     let end = run.cli.stop(Duration::from_millis(400)).await;
     assert_eq!(end, CliEnd::Stopped);
     assert!(started.elapsed() < Duration::from_secs(10));
     until("everything gone", || pids.iter().all(|p| !alive(p))).await;
-    assert!(matches!(run.cli.state(), CliState::Ended { end: CliEnd::Stopped }));
+    assert!(matches!(
+        run.cli.state(),
+        CliState::Ended {
+            end: CliEnd::Stopped
+        }
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -479,7 +521,9 @@ async fn issue_800_1_two_clis_started_together_do_not_hold_each_others_terminal(
         let starts: Vec<_> = (0..6u128)
             .map(|n| {
                 let b = b.clone();
-                tokio::spawn(async move { begin(&b, 100 + round * 10 + n, &[("STANDIN_MODE", "fds")]).await })
+                tokio::spawn(async move {
+                    begin(&b, 100 + round * 10 + n, &[("STANDIN_MODE", "fds")]).await
+                })
             })
             .collect();
         let mut runs = Vec::new();
@@ -490,7 +534,10 @@ async fn issue_800_1_two_clis_started_together_do_not_hold_each_others_terminal(
             until("the fd list", || run.out.join("fds").exists()).await;
             tokio::time::sleep(Duration::from_millis(100)).await;
             let listed = text(run, "fds").lines().count();
-            assert!(listed <= 6, "the CLI holds {listed} descriptors, a terminal leaked into it");
+            assert!(
+                listed <= 6,
+                "the CLI holds {listed} descriptors, a terminal leaked into it"
+            );
         }
         let first = runs.remove(0);
         let pid = text(&first, "pid");
@@ -523,7 +570,10 @@ async fn issue_800_1_stopping_leaves_no_process_and_no_terminal_behind() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(open_fds(), before, "a terminal or socket is still open");
     assert!(
-        std::fs::read_dir(b.tmp.path().join("h")).unwrap().next().is_none(),
+        std::fs::read_dir(b.tmp.path().join("h"))
+            .unwrap()
+            .next()
+            .is_none(),
         "the per CLI folder is gone"
     );
 }
@@ -536,7 +586,11 @@ async fn issue_800_1_the_cli_has_a_controlling_terminal_of_the_size_asked_and_it
     assert_eq!(text(&run, "ctty").trim(), "yes");
     assert_eq!(text(&run, "size").trim(), "30 100");
     until("the screen text", || {
-        run.cli.screen().lines.iter().any(|l| l.contains("hello screen"))
+        run.cli
+            .screen()
+            .lines
+            .iter()
+            .any(|l| l.contains("hello screen"))
     })
     .await;
     assert!(run.cli.screen().revision > 0);
@@ -550,12 +604,20 @@ async fn issue_800_1_a_cli_that_exits_by_itself_is_reported_with_its_end() {
     let run = begin(&b, 90, &[]).await;
     idle(&run).await;
     let pid = text(&run, "pid");
-    let status = Command::new("kill").args(["-9", pid.trim()]).status().unwrap();
+    let status = Command::new("kill")
+        .args(["-9", pid.trim()])
+        .status()
+        .unwrap();
     assert!(status.success());
-    until("the end", || matches!(run.cli.state(), CliState::Ended { .. })).await;
+    until("the end", || {
+        matches!(run.cli.state(), CliState::Ended { .. })
+    })
+    .await;
     assert!(matches!(
         run.cli.state(),
-        CliState::Ended { end: CliEnd::Signalled { signal: 9 } }
+        CliState::Ended {
+            end: CliEnd::Signalled { signal: 9 }
+        }
     ));
     assert!(matches!(
         run.cli.prompt(Uuid::from_u128(1), "build", "go").await,
