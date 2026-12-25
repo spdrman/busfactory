@@ -474,3 +474,27 @@ fn issue_796_join_shows_an_inspect_error_that_is_not_a_missing_service() {
     let (_, said) = gone.run(&command);
     assert!(!said.contains("No such service"), "{said}");
 }
+
+#[test]
+fn issue_796_a_constraint_in_another_letter_case_still_finds_the_bus_and_its_paused_state() {
+    let service = Service::with(FULL, "pending");
+    service.mark("avail", "pause");
+    service.mark("constraint", "MARS");
+    let (ok, said) = service.run(&mars());
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("the bus is paused") && said.contains("resumed"),
+        "{said}"
+    );
+    assert!(!said.contains("No such node"), "{said}");
+}
+
+#[test]
+fn issue_796_a_guard_whose_task_is_replaced_between_the_polls_is_not_called_running() {
+    let service = Service::with(&current(), "completed");
+    service.mark("churn", "");
+    let (ok, said) = service.run(&mars());
+    assert!(!ok, "{said}");
+    assert!(!said.contains("is running"), "{said}");
+    assert!(said.contains("did not come up"), "{said}");
+}

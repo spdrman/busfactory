@@ -4,7 +4,13 @@ echo "$*" >> "$d/calls"
 [ "$1" = secret ] && exit 0
 [ "$1" = config ] && exit 0
 [ "$1 $2" = "service ls" ] && { echo depot-guard-mars; exit 0; }
-if [ "$1 $2" = "node inspect" ]; then echo "$(cat "$d/avail") $(cat "$d/nodestate")"; exit 0; fi
+if [ "$1 $2" = "node ls" ]; then echo mars; exit 0; fi
+if [ "$1 $2" = "node inspect" ]; then
+  for last; do :; done
+  [ "$last" = mars ] || { echo "Error: No such node: $last" >&2; exit 1; }
+  echo "$(cat "$d/avail") $(cat "$d/nodestate")"
+  exit 0
+fi
 [ "$1" = service ] || exit 0
 if [ -e "$d/gone" ]; then echo "Error: No such service: $*" >&2; exit 1; fi
 if [ -e "$d/transient" ] && [ "$2" = inspect ]; then rm "$d/transient"; echo "Error response from daemon: rpc error: code = DeadlineExceeded desc = context deadline exceeded" >&2; exit 1; fi
@@ -24,7 +30,7 @@ if [ "$2" = inspect ]; then
     *UpdateStatus.StartedAt*) echo started-0;;
     *UpdateStatus.Message*) echo "update paused due to failure or early termination of task t1";;
     *ContainerSpec.Image*) echo "$image";;
-    *Placement.Constraints*) echo "node.hostname==mars";;
+    *Placement.Constraints*) echo "node.hostname==$(cat "$d/constraint" 2>/dev/null || echo mars)";;
     *) grep -E '^(secret|config|mount|env) ' "$d/spec";;
   esac
   exit 0
@@ -38,6 +44,7 @@ if [ "$2" = ps ]; then
   case "$*" in
     *.Error*) echo "$state $error";;
     *.Node*) case "$outcome" in pending|noroom) echo;; *) echo mars;; esac;;
+    *.ID*) c=$(cat "$d/ids" 2>/dev/null || echo 0); [ -e "$d/churn" ] && c=$((c+1)); echo $c > "$d/ids"; echo "t$c|$state|$image";;
     *.Image*) echo "$state|$image";;
     *) echo "$state";;
   esac

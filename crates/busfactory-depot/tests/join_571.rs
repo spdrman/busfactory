@@ -505,6 +505,14 @@ async fn issue_798_the_guard_is_created_detached_and_one_that_cannot_start_fails
             shell
                 .commands()
                 .iter()
+                .any(|c| c.contains("docker service update --detach")),
+            "{image:?}: {:?}",
+            shell.commands()
+        );
+        assert!(
+            shell
+                .commands()
+                .iter()
                 .any(|c| c.contains("docker service create --detach --name depot-guard-mars")),
             "{image:?}: {:?}",
             shell.commands()
