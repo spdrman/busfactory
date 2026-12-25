@@ -168,8 +168,8 @@ impl Timetable {
 pub fn argv(s: &Timetable, bin: &str) -> Vec<String> {
     [
         bin,
-        "shift",
-        "--agent",
+        "run",
+        "--driver",
         &s.driver,
         "--permission-mode",
         "dont-ask",

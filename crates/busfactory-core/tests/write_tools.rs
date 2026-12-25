@@ -141,7 +141,7 @@ async fn replacing_a_file_keeps_its_permissions() {
         &eff(&["write"]),
         dir.path(),
         "write",
-        json!({"path": "shift.sh", "content": "new"}),
+        json!({"path": "run.sh", "content": "new"}),
     )
     .await
     .unwrap();

@@ -361,7 +361,7 @@ impl LiveTools {
     /// The text after `/tool`: `add tea`, `list`, `remove tea`, `allow tea`.
     pub fn run_line(&self, args: &str, via: Option<&str>) -> Result<String, String> {
         let mut w = words(args)?.into_iter();
-        let usage = "/tool add <tool> [--desc text] [--agents a,b] [--grants cap,..] [--save] | list | remove <tool> | allow <tool>";
+        let usage = "/tool add <tool> [--desc text] [--drivers a,b] [--grants cap,..] [--save] | list | remove <tool> | allow <tool>";
         let action = w.next().ok_or(usage)?;
         let mut request = json!({ "action": action });
         let mut positional = None;
@@ -369,7 +369,7 @@ impl LiveTools {
             let mut value = |what: &str| w.next().ok_or(format!("{word} needs {what}"));
             match word.as_str() {
                 "--desc" => request["description"] = json!(value("a text")?),
-                "--agents" => {
+                "--drivers" => {
                     request["drivers"] = json!(value("names")?
                         .split(',')
                         .map(str::trim)

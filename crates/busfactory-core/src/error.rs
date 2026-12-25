@@ -55,7 +55,7 @@ pub enum BusfactoryError {
     /// The config or settings file is invalid; the message carries `path:line`.
     #[error("config: {0}")]
     ConfigFile(#[from] crate::config::ConfigFileError),
-    /// `--agent <name>` or `@driver-<name>` names no definition.
+    /// `--driver <name>` or `@driver-<name>` names no definition.
     #[error("no driver named {0}; see: busfactory driver list")]
     UnknownDriver(String),
     #[error("auth: {0}")]

@@ -212,7 +212,7 @@ async fn j477_answering_allow_for_the_session_at_the_prompt_approves_the_held_to
 #[test]
 fn j477_a_tool_goes_to_named_drivers_or_to_all() {
     let live = LiveTools::default();
-    live.run_line("add tea --agents explore,plan", None)
+    live.run_line("add tea --drivers explore,plan", None)
         .unwrap();
     live.run_line("add jq", None).unwrap();
     let names = |a: &str| {
@@ -301,19 +301,19 @@ fn j477_a_step_that_requires_a_capability_a_live_tool_grants_validates() {
 
     let live = LiveTools::default();
     assert_eq!(capability_problems(&wf, &drivers, &live).len(), 1);
-    live.run_line("add tea --agents plan", None).unwrap();
+    live.run_line("add tea --drivers plan", None).unwrap();
     assert_eq!(
         capability_problems(&wf, &drivers, &live).len(),
         1,
         "a tool for another driver grants nothing here"
     );
-    live.run_line("add glab --agents explore", None).unwrap();
+    live.run_line("add glab --drivers explore", None).unwrap();
     assert!(capability_problems(&wf, &drivers, &live).is_empty());
 
     let net = "[[stop]]\ndriver = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";
     let wf = Route::parse("t", net).unwrap();
     assert_eq!(capability_problems(&wf, &drivers, &live).len(), 1);
-    live.run_line("add curl --agents explore --grants network", None)
+    live.run_line("add curl --drivers explore --grants network", None)
         .unwrap();
     assert!(capability_problems(&wf, &drivers, &live).is_empty());
 }
