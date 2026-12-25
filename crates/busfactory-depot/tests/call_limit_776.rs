@@ -178,6 +178,8 @@ async fn one_slow_bus_does_not_hold_the_pass_or_the_buses_after_it_776() {
     coordinator.reconcile().await.unwrap();
     let took = began.elapsed();
     assert!(took < Duration::from_secs(5), "{took:?}");
+    let cleaning = tokio::time::timeout(Duration::from_secs(10), coordinator.cleanup_pass()).await;
+    assert!(cleaning.is_err());
     assert!(!slow.asked.lock().unwrap().is_empty());
     assert!(
         quick.asked.lock().unwrap().contains(&"stopped containers"),

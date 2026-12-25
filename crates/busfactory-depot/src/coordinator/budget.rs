@@ -7,7 +7,6 @@ pub(super) enum Phase {
     Prepull,
     Membership,
     Sweep,
-    Cleanup,
     Watch,
     Lock,
     Health,
@@ -15,13 +14,12 @@ pub(super) enum Phase {
 }
 
 impl Phase {
-    pub(super) const DEFERRABLE: [Phase; 7] = [
+    pub(super) const DEFERRABLE: [Phase; 6] = [
         Phase::Expire,
         Phase::Gc,
         Phase::Prepull,
         Phase::Membership,
         Phase::Sweep,
-        Phase::Cleanup,
         Phase::Watch,
     ];
 }

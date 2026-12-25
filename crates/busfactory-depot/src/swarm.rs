@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -20,9 +20,9 @@ use bollard::models::{
     TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
-    ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
-    ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-    RemoveVolumeOptionsBuilder,
+    ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptions,
+    ListTasksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
 };
 use bollard::Docker;
 use busfactory_depot_core::backend::{
@@ -67,11 +67,41 @@ pub struct SwarmBackend {
     engines: HashMap<String, String>,
     call_timeout: Duration,
     stale_limit: Duration,
-    answers: Mutex<HashMap<&'static str, Answer>>,
+    slots: Arc<Mutex<HashMap<&'static str, Slot>>>,
     stale: Mutex<HashMap<&'static str, (String, std::time::Instant)>>,
+    pass_info: Mutex<Option<(models::SystemInfo, std::time::Instant)>>,
 }
 
-type Answer = (Box<dyn std::any::Any + Send + Sync>, std::time::Instant);
+#[derive(Default)]
+struct Slot {
+    answer: Option<Landed>,
+    flight: Option<tokio::sync::watch::Receiver<Option<Outcome>>>,
+}
+
+struct Landed {
+    value: Box<dyn std::any::Any + Send + Sync>,
+    started: std::time::Instant,
+    landed: std::time::Instant,
+    seen: bool,
+}
+
+#[derive(Clone)]
+enum Outcome {
+    Landed,
+    TimedOut,
+    Failed(String),
+}
+
+impl Slot {
+    fn unseen<T: Clone + 'static>(&mut self, within: Duration) -> Option<T> {
+        let answer = self
+            .answer
+            .as_mut()
+            .filter(|a| !a.seen && a.landed.elapsed() <= within)?;
+        answer.seen = true;
+        answer.value.downcast_ref::<T>().cloned()
+    }
+}
 
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(120);
 
@@ -351,8 +381,9 @@ impl SwarmBackend {
             engines: HashMap::new(),
             call_timeout: Duration::from_secs(5),
             stale_limit: Duration::from_secs(30),
-            answers: Mutex::default(),
+            slots: Arc::default(),
             stale: Mutex::default(),
+            pass_info: Mutex::default(),
         }
     }
 
@@ -423,6 +454,27 @@ impl SwarmBackend {
             .map_err(unavailable("cannot reach Docker"))
     }
 
+    fn note_call(&self, call: &str, began: std::time::Instant) {
+        let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let mut slowest = self.slowest_call.lock().unwrap_or_else(|e| e.into_inner());
+        if slowest.as_ref().is_none_or(|(_, kept)| ms > *kept) {
+            *slowest = Some((call.to_string(), ms));
+        }
+    }
+
+    fn timed_out(&self, limit: Duration) -> Error {
+        Error::IOError {
+            err: std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "did not answer within {} ms on {}",
+                    limit.as_millis(),
+                    self.host.as_deref().unwrap_or("the local engine")
+                ),
+            ),
+        }
+    }
+
     async fn timed<T>(
         &self,
         call: &str,
@@ -431,69 +483,134 @@ impl SwarmBackend {
         let began = std::time::Instant::now();
         let answer = match tokio::time::timeout(self.call_timeout, running).await {
             Ok(answer) => answer,
-            Err(_) => Err(Error::IOError {
-                err: std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    format!(
-                        "did not answer within {} ms on {}",
-                        self.call_timeout.as_millis(),
-                        self.host.as_deref().unwrap_or("the local engine")
-                    ),
-                ),
-            }),
+            Err(_) => Err(self.timed_out(self.call_timeout)),
         };
-        let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let mut slowest = self.slowest_call.lock().unwrap_or_else(|e| e.into_inner());
-        if slowest.as_ref().is_none_or(|(_, kept)| ms > *kept) {
-            *slowest = Some((call.to_string(), ms));
-        }
+        self.note_call(call, began);
         answer
     }
 
-    async fn read<T: Clone + Send + Sync + 'static>(
+    fn flight_limit(&self) -> Duration {
+        (self.stale_limit / 2).max(self.call_timeout)
+    }
+
+    async fn read<T, Fut>(
         &self,
         key: &'static str,
         call: &str,
-        running: impl std::future::Future<Output = Result<T, Error>>,
-    ) -> Result<T, Error> {
-        let answer = self.timed(call, running).await;
-        match answer {
-            Ok(fresh) => {
-                self.answers
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key, (Box::new(fresh.clone()), std::time::Instant::now()));
-                self.stale
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(key);
-                Ok(fresh)
+        docker: &Docker,
+        start: impl FnOnce(Docker) -> Fut,
+    ) -> Result<T, Error>
+    where
+        T: Clone + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let began = std::time::Instant::now();
+        let mut flight = {
+            let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            let slot = slots.entry(key).or_default();
+            match &slot.flight {
+                Some(flight) => flight.clone(),
+                None => {
+                    if let Some(unseen) = slot.unseen::<T>(self.call_timeout * 2) {
+                        self.stale
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(key);
+                        return Ok(unseen);
+                    }
+                    let (sender, receiver) = tokio::sync::watch::channel(None);
+                    slot.flight = Some(receiver.clone());
+                    let running = start(docker.clone());
+                    let slots = Arc::clone(&self.slots);
+                    let limit = self.flight_limit();
+                    let started = std::time::Instant::now();
+                    tokio::spawn(async move {
+                        let finished = tokio::time::timeout(limit, running).await;
+                        let outcome = {
+                            let mut slots = slots.lock().unwrap_or_else(PoisonError::into_inner);
+                            let slot = slots.entry(key).or_default();
+                            slot.flight = None;
+                            match finished {
+                                Ok(Ok(value)) => {
+                                    slot.answer = Some(Landed {
+                                        value: Box::new(value),
+                                        started,
+                                        landed: std::time::Instant::now(),
+                                        seen: false,
+                                    });
+                                    Outcome::Landed
+                                }
+                                Ok(Err(e)) => Outcome::Failed(e.to_string()),
+                                Err(_) => Outcome::TimedOut,
+                            }
+                        };
+                        let _ = sender.send(Some(outcome));
+                    });
+                    receiver
+                }
             }
-            Err(Error::IOError { err }) if err.kind() == std::io::ErrorKind::TimedOut => {
-                let kept = self
-                    .answers
+        };
+        let outcome =
+            match tokio::time::timeout(self.call_timeout, flight.wait_for(Option::is_some)).await {
+                Ok(Ok(done)) => done.clone(),
+                Ok(Err(_)) => Some(Outcome::TimedOut),
+                Err(_) => None,
+            };
+        self.note_call(call, began);
+        match outcome {
+            Some(Outcome::Landed) => {
+                let fresh = self
+                    .slots
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .get(key)
-                    .and_then(|(old, at)| Some((old.downcast_ref::<T>()?.clone(), *at)))
-                    .filter(|(_, at)| at.elapsed() <= self.stale_limit);
-                let Some((old, at)) = kept else {
-                    return Err(Error::IOError { err });
-                };
-                tracing::warn!(
-                    call,
-                    host = self.host.as_deref().unwrap_or("the local engine"),
-                    age_ms = at.elapsed().as_millis() as u64,
-                    "{err}; going on with the last answer"
-                );
-                self.stale
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key, (call.to_string(), at));
-                Ok(old)
+                    .get_mut(key)
+                    .and_then(|slot| slot.answer.as_mut())
+                    .and_then(|answer| {
+                        answer.seen = true;
+                        answer.value.downcast_ref::<T>().cloned()
+                    });
+                if let Some(fresh) = fresh {
+                    self.stale
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(key);
+                    return Ok(fresh);
+                }
             }
-            Err(other) => Err(other),
+            Some(Outcome::Failed(why)) => {
+                return Err(Error::IOError {
+                    err: std::io::Error::other(why),
+                })
+            }
+            Some(Outcome::TimedOut) | None => {}
         }
+        let limit = match outcome {
+            None => self.call_timeout,
+            Some(_) => self.flight_limit(),
+        };
+        let err = self.timed_out(limit);
+        let kept = self
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .and_then(|slot| slot.answer.as_ref())
+            .and_then(|a| Some((a.value.downcast_ref::<T>()?.clone(), a.started)))
+            .filter(|(_, at)| at.elapsed() <= self.stale_limit);
+        let Some((old, at)) = kept else {
+            return Err(err);
+        };
+        tracing::warn!(
+            call,
+            host = self.host.as_deref().unwrap_or("the local engine"),
+            age_ms = at.elapsed().as_millis() as u64,
+            "{err}; going on with the last answer"
+        );
+        self.stale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, (call.to_string(), at));
+        Ok(old)
     }
 
     fn ours(&self, labels: Option<&HashMap<String, String>>) -> bool {
@@ -525,12 +642,25 @@ impl SwarmBackend {
             let filters = HashMap::from([("service", vec![id])]);
             ListTasksOptionsBuilder::new().filters(&filters).build()
         });
-        let listing = docker.list_tasks(options);
-        let mut tasks = match service_id {
-            None => self.read("tasks", "list tasks", listing).await,
-            Some(_) => self.timed("list tasks", listing).await,
-        }
-        .map_err(unavailable("list tasks"))?;
+        let tasks = self
+            .timed("list tasks", docker.list_tasks(options))
+            .await
+            .map_err(unavailable("list tasks"))?;
+        Ok(self.with_cards(tasks, service_id).await)
+    }
+
+    async fn observed_tasks(&self) -> Result<Vec<Task>, BackendError> {
+        let docker = self.docker().await?;
+        let tasks = self
+            .read("tasks", "list tasks", docker, |docker| async move {
+                docker.list_tasks(None::<ListTasksOptions>).await
+            })
+            .await
+            .map_err(unavailable("list tasks"))?;
+        Ok(self.with_cards(tasks, None).await)
+    }
+
+    async fn with_cards(&self, mut tasks: Vec<Task>, service_id: Option<&str>) -> Vec<Task> {
         if tasks
             .iter()
             .any(|t| t.assigned_generic_resources.is_none() && reserves_a_card(t))
@@ -550,7 +680,7 @@ impl SwarmBackend {
                 Err(why) => tracing::debug!(%why, "could not read the cards assigned to tasks"),
             }
         }
-        Ok(tasks)
+        tasks
     }
 
     async fn assigned_cards(
@@ -915,7 +1045,9 @@ impl SwarmBackend {
     pub async fn explained_buses(&self) -> Result<Vec<(BusInfo, Vec<String>)>, BackendError> {
         let docker = self.docker().await?;
         let buses = self
-            .read("nodes", "list buses", docker.list_nodes(None))
+            .read("nodes", "list buses", docker, |docker| async move {
+                docker.list_nodes(None).await
+            })
             .await
             .map_err(unavailable("list buses"))?;
         let filters = HashMap::from([("label", vec!["depot.guard=true"])]);
@@ -928,12 +1060,14 @@ impl SwarmBackend {
             .filter_map(|s| s.id)
             .collect();
         let local_bus = self
-            .read("info", "docker info", docker.info())
+            .read("info", "docker info", docker, |docker| async move {
+                docker.info().await
+            })
             .await
             .map_err(unavailable("docker info"))?
             .swarm
             .and_then(|s| s.node_id);
-        let tasks = self.tasks(None).await?;
+        let tasks = self.observed_tasks().await?;
         Ok(self.describe(buses, &guards, &tasks, local_bus.as_ref()))
     }
 
@@ -1323,9 +1457,16 @@ impl Backend for SwarmBackend {
     async fn health(&self) -> Result<String, BackendError> {
         let docker = self.docker().await?;
         let info = self
-            .read("info", "docker info", docker.info())
+            .read("info", "docker info", docker, |docker| async move {
+                docker.info().await
+            })
             .await
             .map_err(unavailable("docker info"))?;
+        *self
+            .pass_info
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            Some((info.clone(), std::time::Instant::now()));
         let version = info.server_version.unwrap_or_default();
         let manager = info.swarm.is_some_and(|s| {
             s.local_node_state == Some(models::LocalNodeState::ACTIVE)
@@ -1380,21 +1521,40 @@ impl Backend for SwarmBackend {
     async fn fleet_observation(&self) -> Result<FleetObservation, BackendError> {
         let docker = self.docker().await?;
         self.calls.fetch_add(1, Ordering::Relaxed);
-        let buses = self
-            .read("nodes", "list buses", docker.list_nodes(None))
-            .await
-            .map_err(unavailable("list buses"))?;
-        let services = self
-            .read("services", "list services", docker.list_services(None))
-            .await
-            .map_err(unavailable("list services"))?;
-        let local_bus = self
-            .read("info", "docker info", docker.info())
-            .await
+        let handed = self
+            .pass_info
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .filter(|(_, at)| at.elapsed() <= self.call_timeout)
+            .map(|(info, _)| info);
+        let (buses, services, info, tasks) = tokio::join!(
+            self.read("nodes", "list buses", docker, |docker| async move {
+                docker.list_nodes(None).await
+            }),
+            self.read("services", "list services", docker, |docker| async move {
+                docker.list_services(None).await
+            }),
+            async {
+                match handed {
+                    Some(info) => Ok(info),
+                    None => {
+                        self.read("info", "docker info", docker, |docker| async move {
+                            docker.info().await
+                        })
+                        .await
+                    }
+                }
+            },
+            self.observed_tasks(),
+        );
+        let buses = buses.map_err(unavailable("list buses"))?;
+        let services = services.map_err(unavailable("list services"))?;
+        let local_bus = info
             .map_err(unavailable("docker info"))?
             .swarm
             .and_then(|s| s.node_id);
-        let tasks = self.tasks(None).await?;
+        let tasks = tasks?;
         let ready: HashSet<String> = buses
             .iter()
             .filter(|n| n.status.as_ref().and_then(|s| s.state) == Some(NodeState::READY))

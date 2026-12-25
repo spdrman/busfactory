@@ -477,7 +477,7 @@ impl Default for Limits {
             max_auto_retries_per_hour: 20,
             pass_budget_ms: 2_000,
             docker_call_timeout_ms: 5_000,
-            manager_stale_seconds: 30,
+            manager_stale_seconds: 150,
         }
     }
 }
@@ -1148,6 +1148,8 @@ impl DepotConfig {
                         | "fleet.node_label"
                         | "fleet.bus_engines"
                         | "fleet.manager_takes_passengers"
+                        | "limits.docker_call_timeout_ms"
+                        | "limits.manager_stale_seconds"
                 )
                 || (key.starts_with("buses.") && key.ends_with(".role"))
         };

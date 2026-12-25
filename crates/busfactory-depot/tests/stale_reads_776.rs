@@ -51,7 +51,7 @@ async fn a_slow_read_goes_on_with_the_last_answer_and_says_how_old_it_is_776() {
     let (backend, api) = engine(5_000).await;
     let first = backend.buses().await.unwrap();
     assert!(backend.stale_reads().is_empty());
-    slow(&api, "GET /nodes");
+    lock(&api).delays = vec![("GET /nodes", Duration::from_millis(300))];
     let second = backend.buses().await.unwrap();
     assert_eq!(
         first.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
@@ -62,6 +62,7 @@ async fn a_slow_read_goes_on_with_the_last_answer_and_says_how_old_it_is_776() {
     assert_eq!(stale[0].0, "list buses");
     assert!(stale[0].1 < 5_000, "{stale:?}");
     lock(&api).delays.clear();
+    tokio::time::sleep(Duration::from_millis(330)).await;
     backend.buses().await.unwrap();
     assert!(backend.stale_reads().is_empty());
 }
@@ -110,8 +111,8 @@ async fn a_failure_that_is_not_a_timeout_is_never_papered_over_776() {
 }
 
 #[test]
-fn the_manager_stale_limit_defaults_to_thirty_seconds_and_cannot_be_zero_776() {
-    assert_eq!(DepotConfig::default().limits.manager_stale_seconds, 30);
+fn the_manager_stale_limit_defaults_to_two_and_a_half_minutes_and_cannot_be_zero_776() {
+    assert_eq!(DepotConfig::default().limits.manager_stale_seconds, 150);
     let set = DepotConfig::parse("[limits]\nmanager_stale_seconds = 12\n").unwrap();
     assert_eq!(set.limits.manager_stale_seconds, 12);
     assert!(DepotConfig::parse("[limits]\nmanager_stale_seconds = 0\n").is_err());
@@ -332,6 +333,6 @@ async fn a_removal_on_a_bus_keeps_the_long_limit_while_a_read_has_the_short_one_
             fleet_repos: vec!["registry.local/depot-rust".into()],
         },
     });
-    coordinator.reconcile().await.unwrap();
+    coordinator.cleanup_pass().await;
     assert_eq!(*bus.removed.lock().unwrap(), ["old"]);
 }
