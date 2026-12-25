@@ -6,7 +6,7 @@ import { expect, HELD_DESIGNS, test } from "./replay";
 
 const nav = (page: Page, name: string) => page.getByRole("navigation", { name: "Workspaces" }).getByRole("button", { name });
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
-const card = (page: Page, route: string, id: string) => page.getByRole("article", { name: `Run ${route} ${id}` });
+const card = (page: Page, route: string, id: string) => page.getByRole("article", { name: `Journey ${route} ${id}` });
 
 test("a route is authored, launched, watched, approved, cancelled and reopened", async ({ page, host }) => {
   host.designs = HELD_DESIGNS;

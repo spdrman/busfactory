@@ -87,7 +87,7 @@ Rules:
 
 ### Old configs
 
-A 0.1.0 config loads unchanged. `docs/MIGRATION.md` has the three cases that change shape.
+The `[[account]]` and `[[provider]]` tables of a 0.1.0 config still load, but the rest of an old config does not, because 0.4.1 renamed it: see To 0.4.1 at the top of `docs/MIGRATION.md`. The three cases that change shape for providers are further down that page.
 
 ### What a model can do, and the wire quirks
 

@@ -204,17 +204,17 @@ impl Server {
                 "Confirm: answer a permission prompt of the live busfactory session {name}."
             ),
             "attached_journey_resume" => format!(
-                "Confirm: carry on an attached route run in the live busfactory session {name}."
+                "Confirm: carry on an attached journey in the live busfactory session {name}."
             ),
             "attached_journey_cancel" => format!(
-                "Confirm: cancel an attached route run in the live busfactory session {name}."
+                "Confirm: cancel an attached journey in the live busfactory session {name}."
             ),
             "attached_route_run" => {
                 format!("Confirm: start the route {name} on your attached session.")
             }
             "route_run" => format!("Confirm: start a journey of the route {name}."),
             "journey_resume" => format!("Confirm: carry on a journey of the route {name}."),
-            "driver_run" => format!("Confirm: start a run of the driver {name}."),
+            "driver_run" => format!("Confirm: start a shift of the driver {name}."),
             t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
             "route_update" => format!("Confirm: overwrite the route {name}."),
             _ => format!("Confirm: create the route {name}."),
