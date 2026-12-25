@@ -476,7 +476,9 @@ impl Api {
                 ok(&c.seat_reservations(&who, days)?)
             }
             (&Method::GET, ["metrics"]) => {
-                let mut reply = bytes(c.fleet_status().await.prometheus());
+                let mut text = c.fleet_status().await.prometheus();
+                text.push_str(&c.drive_metrics().await);
+                let mut reply = bytes(text);
                 reply.headers_mut().insert(
                     header::CONTENT_TYPE,
                     header::HeaderValue::from_static("text/plain; version=0.0.4"),

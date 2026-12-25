@@ -827,6 +827,11 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Depot, th: &Theme) -> Vec
             running,
             now_ms: d.fleet_now(),
             limits: d.fleet.as_ref().and_then(|p| p.buses.limits),
+            drives: d
+                .fleet
+                .as_ref()
+                .and_then(|p| p.buses.drive_life.get(&view.id))
+                .map_or(&[][..], Vec::as_slice),
         };
         return depot_bus::render(buf, full, view, &seen, th);
     }

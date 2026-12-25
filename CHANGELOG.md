@@ -8,6 +8,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 ### Added (depot)
 
 * Lifetime reads, writes, wear and years left (average plus or minus standard deviation) per disk of a bus (#764). It is off until a bus sets `drive_counters = true`, then a short read-only container with only the disk devices and no network runs `smartctl --json` on the bus's own engine once a day (`fleet.smartctl_image`, `fleet.bus_engines`). Ratings come from `drive_tbw` in the config, then from a table of published maker ratings with its sources (about 25 KiB in the coordinator), then from the wear percentage. `buses`, `buses --json` and `doctor` show it. Serial numbers are never kept.
+* The disk lifetime numbers (#764) are also on the bus detail screen under Storage, in the periodic report (a `drives` list per bus, a `drive_wear` flag under one year left or on a failing health check) and in `/metrics` as `depot_drive_*` gauges. A bus that did not switch it on shows and exports nothing new.
 
 ## [0.4.1] - 2026-12-25
 

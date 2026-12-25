@@ -166,7 +166,20 @@ impl Coordinator {
     }
 
     pub async fn drive_metrics(&self) -> String {
-        String::new()
+        let reply = self.buses().await;
+        reply
+            .drive_life
+            .iter()
+            .flat_map(|(id, drives)| {
+                let name = reply
+                    .buses
+                    .iter()
+                    .find(|bus| &bus.id == id)
+                    .map_or(id.as_str(), |bus| bus.hostname.as_str());
+                busfactory_depot_core::drive_life::prometheus_lines(name, drives)
+            })
+            .map(|line| line + "\n")
+            .collect()
     }
 
     pub fn report_disk_rates(&self, bus: &str, mut rates: Vec<DiskRate>) {

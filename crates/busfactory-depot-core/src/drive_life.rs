@@ -512,7 +512,62 @@ impl DriveLife {
 }
 
 pub fn prometheus_lines(bus: &str, drives: &[DriveLife]) -> Vec<String> {
-    unimplemented!("{bus} {drives:?}")
+    let mut lines = Vec::new();
+    for drive in drives.iter().filter(|d| d.kind != DriveKind::Virtual) {
+        let label = format!(
+            "{{bus=\"{}\",device=\"{}\"}}",
+            crate::api::label(bus),
+            crate::api::label(&drive.device)
+        );
+        let mut put = |name: &str, value: String| lines.push(format!("{name}{label} {value}"));
+        let counters = [
+            ("depot_drive_read_bytes_total", drive.read_bytes),
+            ("depot_drive_written_bytes_total", drive.written_bytes),
+            ("depot_drive_read_ops_total", drive.read_ops),
+            ("depot_drive_write_ops_total", drive.write_ops),
+            ("depot_drive_power_on_hours", drive.power_on_hours),
+        ];
+        for (name, value) in counters {
+            if let Some(value) = value {
+                put(name, value.to_string());
+            }
+        }
+        if let Some(wear) = drive.wear_percent {
+            put("depot_drive_wear_percent", wear.to_string());
+        }
+        if let Some(healthy) = drive.healthy {
+            put("depot_drive_healthy", u8::from(healthy).to_string());
+        }
+        if let Outlook::Years { mean, sd, .. } = &drive.outlook {
+            put("depot_drive_years_left", mean.to_string());
+            if let Some(sd) = sd {
+                put("depot_drive_years_left_sd", sd.to_string());
+            }
+        }
+        put(
+            "depot_drive_warning",
+            u8::from(drive.warning().is_some()).to_string(),
+        );
+        if let Some(rate) = &drive.rate {
+            put(
+                "depot_drive_read_bytes_per_second",
+                rate.read_bytes_per_s.to_string(),
+            );
+            put(
+                "depot_drive_write_bytes_per_second",
+                rate.write_bytes_per_s.to_string(),
+            );
+            put(
+                "depot_drive_read_ops_per_second",
+                rate.read_ops_per_s.to_string(),
+            );
+            put(
+                "depot_drive_write_ops_per_second",
+                rate.write_ops_per_s.to_string(),
+            );
+        }
+    }
+    lines
 }
 
 #[cfg(test)]

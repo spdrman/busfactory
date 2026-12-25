@@ -450,7 +450,7 @@ fn span(ms: u64) -> String {
     }
 }
 
-fn label(text: &str) -> String {
+pub(crate) fn label(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
