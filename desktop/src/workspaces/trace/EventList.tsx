@@ -138,7 +138,7 @@ export function EventList() {
             if (!row) return <div key={v.index} className="event muted" role="row" aria-rowindex={v.index + 1} style={style}>loading...</div>;
             const e = row.event;
             const driver = e.driver_id === null ? "" : keyOf(e.attempt_id, e.driver_id);
-            const pick = () => select({ kind: "agent", key: driver, event: e.event_id });
+            const pick = () => select({ kind: "driver", key: driver, event: e.event_id });
             return (
               <div
                 key={v.index}

@@ -6,7 +6,7 @@ import type { ArtifactAction } from "../../data/ipc";
 /** A node of the graph, or the delegation edge into it. `key` is `keyOf(attempt, driver)`, or empty
     for an event no driver owns. `event` is set when one event was picked in the timeline. */
 export interface Selection {
-  kind: "agent" | "edge";
+  kind: "driver" | "edge";
   key: string;
   event?: string;
 }

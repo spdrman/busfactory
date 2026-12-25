@@ -301,7 +301,7 @@ function Designer({ invoke }: { invoke: Invoke }) {
                 </section>
               ) : (
                 <>
-                  <StopInspector draft={open.draft} index={selected} agents={agents} onChange={change} />
+                  <StopInspector draft={open.draft} index={selected} drivers={drivers} onChange={change} />
                   <RouteInspector draft={open.draft} onChange={change} />
                 </>
               )}

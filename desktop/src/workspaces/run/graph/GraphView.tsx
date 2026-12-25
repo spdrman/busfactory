@@ -35,7 +35,7 @@ function Canvas() {
     const next = new Map<string, { stamp: unknown[]; node: DriverFlowNode }>();
     for (const s of visible.shown) {
       const at = positions.get(s.key)!;
-      const selected = selection?.key === s.key && selection.kind === "agent";
+      const selected = selection?.key === s.key && selection.kind === "driver";
       const stamp = [s.node, at.x, at.y, s.children, s.collapsed, s.match, selected];
       const had = cache.current.get(s.key);
       next.set(
@@ -46,7 +46,7 @@ function Canvas() {
               stamp,
               node: {
                 id: s.key,
-                type: "agent",
+                type: "driver",
                 position: at,
                 width: NODE_W,
                 height: NODE_H,
@@ -59,7 +59,7 @@ function Canvas() {
                   collapsed: s.collapsed,
                   match: s.match,
                   selected,
-                  onSelect: () => select({ kind: "agent", key: s.key }),
+                  onSelect: () => select({ kind: "driver", key: s.key }),
                   onToggle: () => toggle(s.key),
                   onEdge: () => select({ kind: "edge", key: s.key }),
                 },

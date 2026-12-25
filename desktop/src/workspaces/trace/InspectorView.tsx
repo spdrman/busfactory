@@ -79,7 +79,7 @@ export function InspectorView() {
     <div className="panel" data-testid="inspector">
       {selection?.event && <Transcript key={selection.event} eventId={selection.event} />}
       {!node && !selection?.event && <><h3>Details</h3><p className="muted">Pick a driver, an edge label or a timeline row.</p></>}
-      {node && selection?.kind === "agent" && (
+      {node && selection?.kind === "driver" && (
         <>
           <h3>Driver {node.role ?? ""}</h3>
           <dl>

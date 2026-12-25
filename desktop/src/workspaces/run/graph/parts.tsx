@@ -17,14 +17,14 @@ export type DriverData = {
   onToggle: () => void;
   onEdge: () => void;
 };
-export type DriverFlowNode = Node<DriverData, "agent">;
+export type DriverFlowNode = Node<DriverData, "driver">;
 
 export const DriverNode = memo(function DriverNode({ data }: NodeProps<DriverFlowNode>) {
   const { node: n, children, collapsed, match, selected } = data;
   const status = statusOf(n);
   const name = n.role ?? n.driver_id;
   return (
-    <div className="agent" data-status={status} data-selected={selected} data-match={match}>
+    <div className="driver" data-status={status} data-selected={selected} data-match={match}>
       <Handle type="target" position={Position.Top} isConnectable={false} />
       <button type="button" className="driver__main nodrag nopan" aria-pressed={selected} onClick={data.onSelect} aria-label={`Driver ${name}, ${status}`}>
         <strong>{name}</strong>

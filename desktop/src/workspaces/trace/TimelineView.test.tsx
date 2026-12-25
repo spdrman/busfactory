@@ -85,7 +85,7 @@ const invoke: Invoke = async (json) => {
   if (command.cmd === "spans")
     return ok({
       kind: "spans", total: 3, offset: command.offset, run_ms: 1000, reveal: command.reveal ? 1 : null,
-      spans: [span("agent", "lead-1", "lead", { children: 2 }), span("agent", "child-1", "driver", { depth: 1, start_ms: 100, end_ms: 500 }), span("tool", "child-1", "Read", { depth: 2, failed: true, status: "failed" })],
+      spans: [span("driver", "lead-1", "lead", { children: 2 }), span("driver", "child-1", "driver", { depth: 1, start_ms: 100, end_ms: 500 }), span("tool", "child-1", "Read", { depth: 2, failed: true, status: "failed" })],
     });
   if (command.cmd === "metrics")
     return ok({ kind: "metrics", metrics: { duration: "unknown", status: null, tools: 0, tools_failed: 0, retries: NOT_REPORTED, usage: [{ name: "cost", text: NOT_REPORTED, quality: null, source: null }] } });
@@ -164,7 +164,7 @@ describe("timeline over a long run", () => {
     const user = userEvent.setup();
     render(<Harness />);
     await waitFor(() => expect(count()).toHaveTextContent("100000 events"));
-    act(() => pickOutside({ kind: "agent", key: "att/child-1" }));
+    act(() => pickOutside({ kind: "driver", key: "att/child-1" }));
     await waitFor(() => expect(count()).toHaveTextContent("50000 events of 100000"));
     const shown = await screen.findAllByRole("row");
     await waitFor(() => expect(screen.getAllByRole("row").every((r) => r.getAttribute("aria-selected") === "true")).toBe(true));
@@ -201,7 +201,7 @@ describe("timeline over a long run", () => {
     const write = vi.fn(async () => {});
     render(<Harness />);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: write } });
-    act(() => pickOutside({ kind: "agent", key: "att/child-1", event: "0190-000001" }));
+    act(() => pickOutside({ kind: "driver", key: "att/child-1", event: "0190-000001" }));
     const text = await screen.findByLabelText("Transcript");
     expect(text.textContent).toContain("<img src=x>");
     expect(text.querySelector("img")).toBeNull();
@@ -216,7 +216,7 @@ describe("timeline over a long run", () => {
 
   it("labels missing numbers with the stored text", async () => {
     render(<Harness />);
-    act(() => pickOutside({ kind: "agent", key: "att/child-1" }));
+    act(() => pickOutside({ kind: "driver", key: "att/child-1" }));
     const metrics = await screen.findByRole("region", { name: "Driver metrics" });
     await waitFor(() => expect(within(metrics).getAllByText(NOT_REPORTED)).toHaveLength(2));
     expect(metrics.textContent).not.toMatch(/Unavailable|\$0/);
@@ -229,7 +229,7 @@ describe("timeline over a long run", () => {
     const driver = await screen.findByRole("row", { name: "driver driver, completed, 0.400 s" });
     expect(driver.querySelector<HTMLElement>(".span__bar")!.style.left).toBe("10%");
     expect(driver.querySelector<HTMLElement>(".span__bar")!.style.width).toBe("40%");
-    act(() => pickOutside({ kind: "agent", key: "att/child-1" }));
+    act(() => pickOutside({ kind: "driver", key: "att/child-1" }));
     expect(driver).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("row", { name: /^driver lead/ })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("row", { name: "tool Read, failed, 0.400 s" })).toHaveTextContent("(failed)");

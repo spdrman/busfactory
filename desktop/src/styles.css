@@ -136,7 +136,7 @@ dd { margin: 0; word-break: break-all; }
 .span[data-kind="driver_handoff"] .span__bar { background: none; border: 2px solid var(--ui-text-primary); }
 .span[data-failed="true"] .span__bar { background: var(--ui-text-danger); }
 .span__bar[data-open="true"] { border-right: 4px dotted var(--ui-text-primary); }
-.span[aria-selected="true"][data-kind="agent"] .span__bar { top: 3px; bottom: 3px; outline: 2px solid var(--ui-focus-ring); }
+.span[aria-selected="true"][data-kind="driver"] .span__bar { top: 3px; bottom: 3px; outline: 2px solid var(--ui-focus-ring); }
 .metric { display: contents; }
 .transcript { max-height: 24rem; overflow: auto; padding: var(--ui-space-2); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); white-space: pre-wrap; word-break: break-word; font-family: var(--ui-font-mono); }
 .transcript mark { background: var(--ui-surface-selected); color: var(--ui-text-primary); }

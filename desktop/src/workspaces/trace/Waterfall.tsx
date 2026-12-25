@@ -60,7 +60,7 @@ export function Waterfall() {
             const pick = () => {
               shown.current = driver || null;
               // A driver bar picks the driver (the event list narrows to it); the others pick their event.
-              select({ kind: "agent", key: driver, event: s.kind === "agent" ? undefined : (s.event_id ?? undefined) });
+              select({ kind: "driver", key: driver, event: s.kind === "driver" ? undefined : (s.event_id ?? undefined) });
             };
             const open = s.end_ms === null;
             const from = s.start_ms ?? 0;
@@ -71,7 +71,7 @@ export function Waterfall() {
                 role="row"
                 aria-rowindex={v.index + 1}
                 aria-level={s.depth + 1}
-                aria-expanded={s.kind === "agent" && s.children > 0 ? !s.collapsed : undefined}
+                aria-expanded={s.kind === "driver" && s.children > 0 ? !s.collapsed : undefined}
                 aria-selected={mine}
                 aria-label={`${s.kind} ${s.label}, ${s.status}, ${s.duration}`}
                 data-kind={s.kind}
@@ -87,7 +87,7 @@ export function Waterfall() {
                 }}
               >
                 <span className="span__name" role="gridcell" style={{ paddingInlineStart: s.depth * 14 }}>
-                  {s.kind === "agent" && s.children > 0 && (
+                  {s.kind === "driver" && s.children > 0 && (
                     <button
                       type="button"
                       className="chip"
