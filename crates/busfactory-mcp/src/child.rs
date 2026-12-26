@@ -45,12 +45,17 @@ impl Server {
     }
 
     pub(crate) fn child_json(&self, args: &[String], wall: Duration) -> Result<Finished, String> {
-        self.child_spec()?.run(args, wall)
+        self.child_spec()?.run(args, wall, None)
     }
 }
 
 impl ChildSpec {
-    pub(crate) fn run(&self, args: &[String], wall: Duration) -> Result<Finished, String> {
+    pub(crate) fn run(
+        &self,
+        args: &[String],
+        wall: Duration,
+        mut caller: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) -> Result<Finished, String> {
         let mut command = Command::new(&self.program);
         command.arg("--cwd").arg(&self.project);
         if let Some(config) = &self.config {
@@ -76,7 +81,17 @@ impl ChildSpec {
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
-                Ok(None) if started.elapsed() < wall => thread::sleep(Duration::from_millis(20)),
+                Ok(None)
+                    if started.elapsed() < wall
+                        && !caller.as_mut().is_some_and(|c| {
+                            matches!(
+                                c.try_recv(),
+                                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+                            )
+                        }) =>
+                {
+                    thread::sleep(Duration::from_millis(20));
+                }
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();

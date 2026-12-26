@@ -1287,13 +1287,6 @@ impl Server {
         if let Err(why) = winner.runner() {
             return Ok(self.fail(format!("nothing was started: {}", self.shorten(&why))));
         }
-        let planned = winner.text.as_deref().and_then(|file| {
-            let parsed = route::Route::parse(name, file).ok()?;
-            self.plan_for(&parsed, file).ok()
-        });
-        if planned.is_none_or(|p| p["plan_hash"] != plan["plan_hash"]) {
-            return Ok(self.fail("that journey was planned from a different route or drivers than this project has now, so it is not resumed here"));
-        }
         let stops = sched["stops"].as_array().cloned().unwrap_or_default();
         for stop in &approve {
             let Some(row) = stops.iter().find(|s| s["stop"] == stop.as_str()) else {

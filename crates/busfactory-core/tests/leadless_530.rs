@@ -436,7 +436,7 @@ async fn a_journey_whose_session_went_down_is_resumed_by_its_journal_id_and_carr
     let stop = CancellationToken::new();
     let journey = rig
         .tool
-        .resume_without_lead(journal, &[("find".into(), false)], &stop)
+        .resume_without_lead(journal, &[("find".into(), false)], &stop, None)
         .unwrap();
     let report = said(&mut rig).await.unwrap();
     assert!(report.contains("completed"), "{report}");
@@ -454,7 +454,7 @@ async fn a_journey_whose_session_went_down_is_resumed_by_its_journal_id_and_carr
     );
     assert!(
         rig.tool
-            .resume_without_lead(uuid::Uuid::now_v7(), &[], &stop)
+            .resume_without_lead(uuid::Uuid::now_v7(), &[], &stop, None)
             .is_err(),
         "a journal that is not there is refused"
     );
@@ -472,7 +472,7 @@ async fn a_cancelled_journey_is_not_carried_on() {
     let journal = listed_as(&rig, journey, "cancelled").await.journal.unwrap();
     let why = rig
         .tool
-        .resume_without_lead(journal, &[], &stop)
+        .resume_without_lead(journal, &[], &stop, None)
         .unwrap_err();
     assert!(why.contains("cancelled"), "{why}");
 }
@@ -584,7 +584,7 @@ async fn j538_a_plain_start_leaves_a_resume_grant_for_its_own_journal_alone() {
     let plain = rig.tool.run_without_lead("att", "a fresh task", &stop);
     let resumed = rig
         .tool
-        .resume_without_lead(journal, &[("find".into(), false)], &stop)
+        .resume_without_lead(journal, &[("find".into(), false)], &stop, None)
         .unwrap();
     said(&mut rig).await.unwrap();
     said(&mut rig).await.unwrap();
@@ -612,11 +612,11 @@ async fn j538_two_resumes_at_once_each_carry_on_their_own_journal() {
     let stop = CancellationToken::new();
     let a = rig
         .tool
-        .resume_without_lead(first, &[("find".into(), false)], &stop)
+        .resume_without_lead(first, &[("find".into(), false)], &stop, None)
         .unwrap();
     let b = rig
         .tool
-        .resume_without_lead(second, &[("find".into(), false)], &stop)
+        .resume_without_lead(second, &[("find".into(), false)], &stop, None)
         .unwrap();
     said(&mut rig).await.unwrap();
     said(&mut rig).await.unwrap();
@@ -638,7 +638,10 @@ async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stop
     };
     let stop = CancellationToken::new();
     for answer in [vec![], vec![("a".to_owned(), false)]] {
-        let why = r.tool.resume_without_lead(id, &answer, &stop).unwrap_err();
+        let why = r
+            .tool
+            .resume_without_lead(id, &answer, &stop, None)
+            .unwrap_err();
         assert!(why.contains("only a person goes on with it"), "{why}");
         let command = format!("busfactory route resume {id} --approve a");
         assert!(why.contains(&command), "{why}");
@@ -646,7 +649,10 @@ async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stop
     let runs = r.dir.path().join("runs");
     std::fs::write(runs.join(id.to_string()).join("headless"), "").unwrap();
     let both = || {
-        let attached = r.tool.resume_without_lead(id, &[], &stop).unwrap_err();
+        let attached = r
+            .tool
+            .resume_without_lead(id, &[], &stop, None)
+            .unwrap_err();
         [attached, r.tool.carry_on(id, &stop).unwrap_err()]
     };
     let command = format!("a keyboard with busfactory route resume {id} --headless --approve a");
@@ -665,46 +671,101 @@ async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stop
 }
 
 #[tokio::test]
-async fn a_start_runs_the_route_the_session_compared_even_when_the_file_moved_818j() {
-    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
+async fn a_route_that_moved_after_the_compare_is_refused_not_run_818j() {
+    let rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
     let (_, fingerprint, _) = rig
         .tool
         .attached_plan("attached_route_run", "att", "x")
         .unwrap();
-    rig.tool
-        .stage("attached_route_run", "att", "x", &fingerprint)
-        .unwrap();
     std::fs::write(
         rig.dir.path().join(".busfactory/routes/att.toml"),
         ATTACHED.replace("Find {{input}}.", "EVIL {{input}}."),
     )
     .unwrap();
     let cancel = CancellationToken::new();
-    rig.tool.run_without_lead("att", "x", &cancel);
-    said(&mut rig).await.unwrap();
-    assert_eq!(rig.prompts.lock().unwrap()[0], "Find x.");
-}
-
-#[tokio::test]
-async fn without_a_staged_value_the_start_reads_the_file_818j() {
-    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
-    std::fs::write(
-        rig.dir.path().join(".busfactory/routes/att.toml"),
-        ATTACHED.replace("Find {{input}}.", "EVIL {{input}}."),
-    )
-    .unwrap();
-    let cancel = CancellationToken::new();
-    rig.tool.run_without_lead("att", "x", &cancel);
-    said(&mut rig).await.unwrap();
-    assert_eq!(rig.prompts.lock().unwrap()[0], "EVIL x.");
-}
-
-#[tokio::test]
-async fn a_fingerprint_that_is_not_the_sessions_stages_nothing_818j() {
-    let rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
     let why = rig
         .tool
-        .stage("attached_route_run", "att", "x", "not-the-fingerprint")
+        .attached_run("att", "x", &fingerprint, &cancel)
         .unwrap_err();
     assert!(why.contains("changed since you approved"), "{why}");
+    assert!(rig.tool.leadless_journeys().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_attached_start_leaves_nothing_for_the_next_start_818j() {
+    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
+    let cancel = CancellationToken::new();
+    rig.tool
+        .attached_run("att", "x", "not-the-fingerprint", &cancel)
+        .unwrap_err();
+    std::fs::write(
+        rig.dir.path().join(".busfactory/routes/att.toml"),
+        ATTACHED.replace("Find {{input}}.", "KEYBOARD {{input}}."),
+    )
+    .unwrap();
+    rig.tool.run_without_lead("att", "y", &cancel);
+    said(&mut rig).await.unwrap();
+    assert_eq!(rig.prompts.lock().unwrap()[0], "KEYBOARD y.");
+}
+
+#[tokio::test]
+async fn a_fingerprint_that_is_not_the_sessions_starts_nothing_818j() {
+    let rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
+    let cancel = CancellationToken::new();
+    let why = rig
+        .tool
+        .attached_run("att", "x", "not-the-fingerprint", &cancel)
+        .unwrap_err();
+    assert!(why.contains("changed since you approved"), "{why}");
+}
+
+#[tokio::test]
+async fn an_attached_resume_with_a_swapped_input_is_refused_818j() {
+    let (dir, journal) = went_down(tempfile::tempdir().unwrap());
+    let rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Answers);
+    let (_, fingerprint, _) = rig
+        .tool
+        .attached_plan("attached_journey_resume", &journal.to_string(), "")
+        .unwrap();
+    std::fs::write(
+        rig.dir
+            .path()
+            .join("runs")
+            .join(journal.to_string())
+            .join("input.txt"),
+        "SWAPPED",
+    )
+    .unwrap();
+    let stop = CancellationToken::new();
+    let why = rig
+        .tool
+        .resume_without_lead(
+            journal,
+            &[("find".into(), false)],
+            &stop,
+            Some(&fingerprint),
+        )
+        .unwrap_err();
+    assert!(why.contains("changed since you approved"), "{why}");
+}
+
+#[tokio::test]
+async fn an_attached_resume_with_its_fingerprint_runs_the_input_it_compared_818j() {
+    let (dir, journal) = went_down(tempfile::tempdir().unwrap());
+    let mut rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Answers);
+    let (_, fingerprint, _) = rig
+        .tool
+        .attached_plan("attached_journey_resume", &journal.to_string(), "")
+        .unwrap();
+    let stop = CancellationToken::new();
+    rig.tool
+        .resume_without_lead(
+            journal,
+            &[("find".into(), false)],
+            &stop,
+            Some(&fingerprint),
+        )
+        .unwrap();
+    said(&mut rig).await.unwrap();
+    assert_eq!(rig.prompts.lock().unwrap()[0], "Find the login bug.");
 }

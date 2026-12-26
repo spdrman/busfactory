@@ -191,8 +191,8 @@ pub fn saved(root: &std::path::Path, journey_id: Uuid) -> Result<(String, String
 #[derive(Clone)]
 pub struct Staged {
     pub found: crate::route::Found,
+    pub input: String,
     pub plan: Option<(Uuid, Value)>,
-    pub at: std::time::Instant,
 }
 
 tokio::task_local! {

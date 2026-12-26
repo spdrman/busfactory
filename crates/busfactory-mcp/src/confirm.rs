@@ -257,20 +257,22 @@ fn binding(tool: &str, args: &Value, client: Option<&Implementation>, plan: &Pla
     .into_bytes()
 }
 
-const NOT_FROZEN: &str = " This is not frozen and is read when it is used: the scripts a gate calls, skills, project rules, a driver's memory and the environment.";
+fn not_frozen_sentence() -> String {
+    format!(
+        " This form does not fix, and the run reads when it uses them: {}.",
+        crate::NOT_FROZEN.join(", ")
+    )
+}
 
-fn hooks_line(message: &mut String, planned: &Value) {
-    for (event, specs) in planned["hooks"].as_object().into_iter().flatten() {
+fn hooks_line(message: &mut String, hooks: &Value, sentence: &'static str) {
+    for (event, specs) in hooks.as_object().into_iter().flatten() {
         for spec in specs.as_array().into_iter().flatten() {
             let command = spec["command"]
                 .as_str()
                 .or_else(|| spec["prompt"].as_str())
                 .or_else(|| spec["url"].as_str())
                 .unwrap_or("");
-            message.push_str(&say(
-                " A hook of the config runs on {}: {}.",
-                &[event, command],
-            ));
+            message.push_str(&say(sentence, &[event, command]));
         }
     }
 }
@@ -411,7 +413,7 @@ impl Server {
                         planned["route_sha256"].as_str().unwrap_or(""),
                     ],
                 ));
-                message.push_str(NOT_FROZEN);
+                message.push_str(&not_frozen_sentence());
                 (resolved, message, None)
             }
             t if crate::RESOLVING_TOOLS.contains(&t) => {
@@ -527,12 +529,16 @@ impl Server {
                 }
             }
         }
-        hooks_line(&mut message, planned);
+        hooks_line(
+            &mut message,
+            &planned["config_hooks"],
+            " A hook of the config runs on {}: {}.",
+        );
         message.push_str(&say(
             " The config read is {}. It is loaded once, compared with what you approve here, and the run gets that same copy, so a change to anything above after this question refuses the run.",
             &[planned["config"].as_str().unwrap_or("")],
         ));
-        message.push_str(NOT_FROZEN);
+        message.push_str(&not_frozen_sentence());
         Ok(message)
     }
 
@@ -680,12 +686,14 @@ impl Server {
                 let planned = match (tail, self.child_spec()) {
                     (Ok(mut argv), Ok(spec)) => {
                         argv.insert(0, "--plan".to_owned());
+                        let (alive, gone) = tokio::sync::oneshot::channel::<()>();
                         let done = tokio::task::spawn_blocking(move || {
-                            spec.run(&argv, Duration::from_secs(30))
+                            spec.run(&argv, Duration::from_secs(30), Some(gone))
                         })
                         .await
                         .map_err(|e| format!("the plan child could not be waited for: {e}"))
                         .and_then(|done| done);
+                        drop(alive);
                         match done {
                             Ok(done) if done.code == 0 => done.json(),
                             Ok(done) => Err(format!(
@@ -1268,7 +1276,16 @@ fn eval_message(planned: &Value) -> String {
     if let Some(command) = planned["driver_done_when"].as_str() {
         message.push_str(&say(" The driver's own done_when runs: {}.", &[command]));
     }
-    hooks_line(&mut message, planned);
+    hooks_line(
+        &mut message,
+        &planned["hooks"],
+        " A hook of the driver runs on {}: {}.",
+    );
+    hooks_line(
+        &mut message,
+        &planned["config_hooks"],
+        " A hook of the config runs on {}: {}.",
+    );
     message.push_str(&say(
         " The cases are read from {} and run these done_when commands:",
         &[&text("cases_dir")],
@@ -1286,6 +1303,53 @@ fn eval_message(planned: &Value) -> String {
         " The config read is {}. It is loaded once, compared with what you approve here, and every case runs that same copy, so a change to anything above after this question refuses the run.",
         &[&text("config")],
     ));
-    message.push_str(NOT_FROZEN);
+    message.push_str(&not_frozen_sentence());
     message
+}
+
+#[cfg(test)]
+mod hooks_818j {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_eval_form_names_the_config_hooks_and_the_drivers_apart_818j() {
+        let hook = |c: &str| json!({ "stop": [{ "command": c }] });
+        let cases = [
+            (json!({}), json!({}), vec![], vec!["A hook of"]),
+            (
+                hook("cfg.sh"),
+                json!({}),
+                vec!["A hook of the config runs on \"stop\": \"cfg.sh\"."],
+                vec!["A hook of the driver"],
+            ),
+            (
+                json!({}),
+                hook("drv.sh"),
+                vec!["A hook of the driver runs on \"stop\": \"drv.sh\"."],
+                vec!["A hook of the config"],
+            ),
+            (
+                hook("cfg.sh"),
+                hook("drv.sh"),
+                vec![
+                    "A hook of the config runs on \"stop\": \"cfg.sh\".",
+                    "A hook of the driver runs on \"stop\": \"drv.sh\".",
+                ],
+                vec![],
+            ),
+        ];
+        for (config_hooks, driver_hooks, shown, hidden) in cases {
+            let message = eval_message(&json!({
+                "driver": "d", "model": "m", "built_in": true, "cases": [],
+                "hooks": driver_hooks, "config_hooks": config_hooks,
+            }));
+            for line in shown {
+                assert!(message.contains(line), "{message}");
+            }
+            for line in hidden {
+                assert!(!message.contains(line), "{message}");
+            }
+        }
+    }
 }

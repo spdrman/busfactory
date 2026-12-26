@@ -107,9 +107,9 @@ fn load_cases(dir: &Path) -> Result<(Vec<Case>, String), BusfactoryError> {
 }
 
 /// The exit code of `cmd`, or `None` when it did not start or ran past `limit` (it is killed then).
-fn exit_within(mut cmd: Command, limit: Duration) -> Option<i32> {
+fn exit_within(mut cmd: Command, stdin: Stdio, limit: Duration) -> Option<i32> {
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -174,7 +174,7 @@ pub fn eval(
                 "cases_dir": dir,
                 "cases": cases.iter().map(|c| json!({ "case": c.name, "done_when": c.done_when })).collect::<Vec<_>>(),
                 "config": start.config_file,
-                "config_hooks": serde_json::to_value(&start.loaded.config.hooks).unwrap_or_default(),
+                "config_hooks": serde_json::to_value(&start.loaded.config.hooks.events).unwrap_or_default(),
                 "fingerprint": fingerprint,
             })
         );
@@ -188,24 +188,34 @@ pub fn eval(
     let limit = Duration::from_secs(timeout_secs);
     let state = g.paths()?.state;
     create_private_dir(&state)?;
+    for old in fs::read_dir(&state).into_iter().flatten().flatten() {
+        let stale = old.file_name().to_string_lossy().starts_with("frozen-")
+            && old
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(3600)));
+        if stale {
+            let _ = fs::remove_file(old.path());
+        }
+    }
     let mut rows = Vec::new();
     for c in &cases {
         let handed = state.join(format!("frozen-{}.json", uuid::Uuid::now_v7()));
         write_private(&handed, start.hand_over(c.script.clone())?.as_bytes())?;
+        let opened = fs::File::open(&handed);
+        let _ = fs::remove_file(&handed);
         let mut run = Command::new(&exe);
         run.current_dir(&cwd)
-            .args(["run", "--json", "--driver", name.as_str(), "--frozen"])
-            .arg(&handed);
+            .args(["run", "--json", "--driver", name.as_str(), "--frozen"]);
         if let Some(cfg) = &g.config {
             run.arg("--config").arg(cfg);
         }
         run.arg(&c.prompt);
-        let run_exit = exit_within(run, limit);
-        let _ = fs::remove_file(&handed);
+        let run_exit = exit_within(run, Stdio::from(opened?), limit);
         let mut check = Command::new("sh");
         check.current_dir(&cwd).args(["-c", &c.done_when]);
         let done_exit = if run_exit == Some(0) {
-            exit_within(check, Duration::from_secs(60))
+            exit_within(check, Stdio::null(), Duration::from_secs(60))
         } else {
             None
         };

@@ -180,8 +180,8 @@ pub struct Global {
     /// For `run`, `route resume` and `driver eval`: refuse unless what resolves now has this fingerprint, and run exactly the definitions that were compared
     #[arg(long, global = true, value_name = "FINGERPRINT")]
     pub expect: Option<String>,
-    #[arg(long, global = true, hide = true, value_name = "FILE")]
-    pub frozen: Option<PathBuf>,
+    #[arg(long, global = true, hide = true)]
+    pub frozen: bool,
     /// UI theme
     #[arg(long, global = true, value_name = "NAME")]
     pub theme: Option<String>,

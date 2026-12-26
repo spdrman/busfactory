@@ -96,8 +96,8 @@ fn discover_in(
 
 impl Start {
     pub(crate) fn load(g: &Global, args: &mut RunArgs) -> Result<Self, BusfactoryError> {
-        if let Some(file) = &g.frozen {
-            return Self::from_hand_over(file);
+        if g.frozen {
+            return Self::from_hand_over(std::io::stdin().lock());
         }
         let (cwd, paths) = (g.project_dir()?, g.paths()?);
         let config_file = paths.config_file();
@@ -162,11 +162,9 @@ impl Start {
         serde_json::to_string(&wire).map_err(|e| std::io::Error::other(e).into())
     }
 
-    fn from_hand_over(file: &Path) -> Result<Self, BusfactoryError> {
-        let bytes = std::fs::read(file)?;
-        let _ = std::fs::remove_file(file);
-        let wire: Wire = serde_json::from_slice(&bytes)
-            .map_err(|e| BusfactoryError::Usage(format!("{}: {e}", file.display())))?;
+    fn from_hand_over(handed: impl std::io::Read) -> Result<Self, BusfactoryError> {
+        let wire: Wire = serde_json::from_reader(handed)
+            .map_err(|e| BusfactoryError::Usage(format!("the frozen start on stdin: {e}")))?;
         let loaded = config::load_texts(
             &wire.config_file,
             wire.user_text,

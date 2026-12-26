@@ -203,7 +203,6 @@ pub(crate) fn gate(
             "scope": listed.source(),
             "stops": stops,
             "approvals": parsed.approvals.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>(),
-            "hooks": serde_json::to_value(&start.loaded.config.hooks).unwrap_or_default(),
         });
     }
 
@@ -231,6 +230,7 @@ pub(crate) fn gate(
                     "input_bytes": args.prompt.as_deref().map_or(0, str::len),
                 })),
                 "config": start.config_file,
+                "config_hooks": serde_json::to_value(&start.loaded.config.hooks.events).unwrap_or_default(),
                 "fingerprint": fingerprint,
             })
         );

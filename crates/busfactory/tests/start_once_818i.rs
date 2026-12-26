@@ -257,7 +257,7 @@ fn cut_off_after_route_run(home: &Path, protocol: Protocol) -> (PathBuf, String)
     assert!(started["isError"] != true, "{started}");
     let found = wait_for_journal(home);
     let killed = std::process::Command::new("pkill")
-        .args(["-9", "-f", "route.*two|two.*route"])
+        .args(["-9", "-P", client.pid().to_string().as_str()])
         .status();
     assert!(killed.is_ok());
     let began = Instant::now();
@@ -532,5 +532,34 @@ fn plan_and_expect_are_refused_by_commands_where_they_mean_nothing_818i() {
             !h.join("proj/.busfactory/drivers/zed.md").exists(),
             "{args:?}"
         );
+    }
+}
+
+#[test]
+fn every_plan_carries_the_config_hooks_under_one_key_818j() {
+    let home = xdg_temp();
+    let h = home.path();
+    put(
+        &h.join(".config/busfactory/config.toml"),
+        "[[hooks.stop]]\ncommand = \"cfg-hook.sh\"\n",
+    );
+    put(&h.join("proj/.busfactory/routes/two.toml"), TWO);
+    put(
+        &h.join("proj/.busfactory/evals/explore/one.toml"),
+        "prompt = \"map\"\ndone_when = \"true\"\n",
+    );
+    for args in [
+        vec!["--json", "--plan", "run", "hello"],
+        vec!["--json", "--plan", "route", "run", "two", "x"],
+        vec!["--json", "--plan", "driver", "eval", "explore"],
+    ] {
+        let out = common::busfactory(h, &args);
+        let plan: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("{args:?}: {e}: {}", common::stderr(&out)));
+        assert_eq!(
+            plan["config_hooks"]["stop"][0]["command"], "cfg-hook.sh",
+            "{args:?}: {plan}"
+        );
+        assert!(plan["route"].get("hooks").is_none(), "{args:?}");
     }
 }

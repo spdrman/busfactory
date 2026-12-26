@@ -237,6 +237,17 @@ impl Caps {
     }
 }
 
+pub const NOT_FROZEN: [&str; 8] = [
+    "the scripts a gate calls",
+    "the scripts a hook calls",
+    "skills",
+    "project rules (BUSFACTORY.md, AGENTS.md)",
+    "a driver's memory",
+    "the environment variables",
+    "the approvals file and the journal files of a journey that is running",
+    "the extension policy file",
+];
+
 pub const SESSION_PLANNED_TOOLS: [&str; 2] = ["attached_route_run", "attached_journey_resume"];
 
 pub const RESOLVING_TOOLS: [&str; 4] = ["driver_eval", "driver_run", "route_run", "journey_resume"];

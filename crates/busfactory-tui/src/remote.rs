@@ -959,6 +959,8 @@ fn short(text: &str, max: usize) -> String {
 
 /// What a client asks of the attachment (#322): attach, pull a stop, answer one, show a panel.
 /// The outer `Err` is the loop's (a failed stop), the inner is the sentence for the client.
+const LEAD_RUNNING: &str = "a lead is running in this session, and a route started through it is read again by the lead, so attached_route_run starts a route only while no lead runs; nothing was started";
+
 fn attached<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
@@ -995,6 +997,9 @@ fn attached<G: Graph>(
             target,
             input,
         } => match ui.leadless.as_ref() {
+            Some(_) if tool == "attached_route_run" && cx.lead_shift.is_some() => {
+                Err(LEAD_RUNNING.to_owned())
+            }
             None => Err(
                 "this session has no route scheduler, so it cannot say what it would start".into(),
             ),
@@ -1007,15 +1012,6 @@ fn attached<G: Graph>(
             input,
             expect,
         } => {
-            if let Some(expect) = expect.as_deref() {
-                let staged = match ui.leadless.as_ref() {
-                    Some((route, _)) => route.stage("attached_route_run", name, input, expect),
-                    None => Err("this session has no route scheduler, so it cannot compare what it would start".to_owned()),
-                };
-                if let Err(why) = staged {
-                    return Ok(Err(why));
-                }
-            }
             note_row(
                 app,
                 step,
@@ -1041,6 +1037,24 @@ fn attached<G: Graph>(
                 // The same command the keyboard's `/route run` sends: with no lead running the
                 // route tool takes it (#530). Only a run this start added is its handle, so an
                 // older run of the same route is never named, and with a lead running there is none.
+                if let Some(expect) = expect.as_deref() {
+                    if cx.lead_shift.is_some() {
+                        return Ok(Err(LEAD_RUNNING.to_owned()));
+                    }
+                    let Some((tool, stop)) = ui.leadless.as_ref() else {
+                        return Ok(Err("this session has no route scheduler, so it cannot compare what it would start".to_owned()));
+                    };
+                    return Ok(tool
+                        .attached_run(name, input, expect, stop)
+                        .map(|journey| {
+                            json!({
+                                "state": "starting",
+                                "route": name,
+                                "journey": journey.to_string(),
+                                "note": "watch it with attached_journey_status and pull its stops with next_stop",
+                            })
+                        }));
+                }
                 let before = ui
                     .leadless
                     .as_ref()
@@ -1125,11 +1139,6 @@ fn attached<G: Graph>(
                     "this session has no route scheduler, so a journey cannot be resumed".into(),
                 ));
             };
-            if let Some(expect) = expect {
-                if let Err(why) = tool.stage("attached_journey_resume", journey_id, "", expect) {
-                    return Ok(Err(why));
-                }
-            }
             let journal: uuid::Uuid =
                 match journey_id.parse() {
                     Ok(j) => j,
@@ -1138,7 +1147,7 @@ fn attached<G: Graph>(
                             .into(),
                     )),
                 };
-            match tool.resume_without_lead(journal, reconcile, stop) {
+            match tool.resume_without_lead(journal, reconcile, stop, expect.as_deref()) {
                 Ok(journey) => {
                     note_row(
                         app,

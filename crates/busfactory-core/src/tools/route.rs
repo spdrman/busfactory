@@ -42,7 +42,6 @@ pub struct RunRoute {
     /// The journeys started without a lead (#530), oldest first, each with the token that cancels it.
     journeys: std::sync::Mutex<Vec<(LeadlessJourney, CancellationToken)>>,
     called: std::sync::Mutex<Vec<(String, Call)>>,
-    staged: std::sync::Mutex<Option<host::Staged>>,
 }
 
 #[derive(Clone, Debug)]
@@ -75,7 +74,6 @@ impl RunRoute {
             pool,
             journeys: std::sync::Mutex::default(),
             called: std::sync::Mutex::default(),
-            staged: std::sync::Mutex::default(),
         }
     }
 
@@ -99,7 +97,7 @@ impl RunRoute {
         input: &str,
         session: &CancellationToken,
     ) -> ShiftId {
-        self.spawn_shift(name, input, session, None)
+        self.spawn_shift(name, input, session, None, None)
     }
 
     /// `own` is the grant of a resume, which only that run holds: a start of the same route
@@ -110,6 +108,7 @@ impl RunRoute {
         input: &str,
         session: &CancellationToken,
         own: Option<host::Grants>,
+        staged: Option<host::Staged>,
     ) -> ShiftId {
         let journey = ShiftId::default();
         let cancel = session.child_token();
@@ -127,14 +126,6 @@ impl RunRoute {
                 },
                 cancel.clone(),
             ));
-        let staged = self
-            .staged
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            .filter(|s| {
-                s.found.name == name && s.at.elapsed() < std::time::Duration::from_secs(10)
-            });
         let (me, name, input) = (self.clone(), name.to_owned(), input.to_owned());
         let task = async move {
             let tx = me.orch.sender();
@@ -246,10 +237,26 @@ impl RunRoute {
         journal: uuid::Uuid,
         reconcile: &[(String, bool)],
         session: &CancellationToken,
+        expect: Option<&str>,
     ) -> Result<ShiftId, String> {
+        let staged = expect
+            .map(|expect| {
+                let (_, fingerprint, staged) =
+                    self.attached_plan("attached_journey_resume", &journal.to_string(), "")?;
+                if fingerprint == expect {
+                    Ok(staged)
+                } else {
+                    Err("the journey or its route changed since you approved it, so nothing was started".to_owned())
+                }
+            })
+            .transpose()?;
         if let Some(root) = self.schedule.as_ref().map(|schedule| &schedule.root) {
-            let plan = std::fs::read(root.join(journal.to_string()).join("plan.json")).ok();
-            let plan = plan.and_then(|plan| serde_json::from_slice(&plan).ok());
+            let plan = match staged.as_ref().and_then(|s| s.plan.as_ref()) {
+                Some((_, plan)) => Some(plan.clone()),
+                None => std::fs::read(root.join(journal.to_string()).join("plan.json"))
+                    .ok()
+                    .and_then(|plan| serde_json::from_slice(&plan).ok()),
+            };
             if plan.is_some_and(|plan| crate::live::needs_approval(&plan)) {
                 if let Some(why) = host::went_headless(root, journal) {
                     return Err(why);
@@ -260,7 +267,24 @@ impl RunRoute {
                 ));
             }
         }
-        self.resume_saved(journal, reconcile, session, false)
+        self.resume_saved(journal, reconcile, session, false, staged)
+    }
+
+    pub fn attached_run(
+        self: &Arc<Self>,
+        name: &str,
+        input: &str,
+        expect: &str,
+        session: &CancellationToken,
+    ) -> Result<ShiftId, String> {
+        let (_, fingerprint, staged) = self.attached_plan("attached_route_run", name, input)?;
+        if fingerprint != expect {
+            return Err(
+                "the route or its input changed since you approved it, so nothing was started"
+                    .into(),
+            );
+        }
+        Ok(self.spawn_shift(name, input, session, None, Some(staged)))
     }
 
     pub fn carry_on(
@@ -272,7 +296,7 @@ impl RunRoute {
         if let Some(why) = root.and_then(|root| host::went_headless(root, journal)) {
             return Err(why);
         }
-        self.resume_saved(journal, &[], session, true)
+        self.resume_saved(journal, &[], session, true, None)
     }
 
     pub fn discard(&self, journal: uuid::Uuid) -> Result<(), String> {
@@ -359,29 +383,10 @@ impl RunRoute {
         });
         let staged = host::Staged {
             found,
+            input,
             plan: plan_on_disk,
-            at: std::time::Instant::now(),
         };
         Ok((plan, fingerprint, staged))
-    }
-
-    pub fn stage(&self, tool: &str, target: &str, input: &str, expect: &str) -> Result<(), String> {
-        let (_, fingerprint, staged) = self.attached_plan(tool, target, input)?;
-        if fingerprint != expect {
-            return Err("it changed since you approved it, so nothing was started".into());
-        }
-        *self
-            .staged
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(staged);
-        Ok(())
-    }
-
-    pub fn unstage(&self) {
-        *self
-            .staged
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     pub fn runs_beside(&self, name: &str) -> bool {
@@ -398,12 +403,16 @@ impl RunRoute {
         reconcile: &[(String, bool)],
         session: &CancellationToken,
         carry_on: bool,
+        staged: Option<host::Staged>,
     ) -> Result<ShiftId, String> {
         let schedule = self
             .schedule
             .as_ref()
             .ok_or("this session has no route scheduler, so a journey cannot be resumed")?;
-        let (name, input) = host::saved(&schedule.root, journal)?;
+        let (name, input) = match &staged {
+            Some(staged) => (staged.found.name.clone(), staged.input.clone()),
+            None => host::saved(&schedule.root, journal)?,
+        };
         let state = crate::route::durable::Run::open(&schedule.root, journal)
             .map_err(|e| format!("journey {journal}: {e}"))?
             .route_scheduler()
@@ -430,7 +439,7 @@ impl RunRoute {
             carry_on,
             ..host::Grants::default()
         };
-        Ok(self.spawn_shift(&name, &input, session, Some(own)))
+        Ok(self.spawn_shift(&name, &input, session, Some(own), staged))
     }
 }
 
