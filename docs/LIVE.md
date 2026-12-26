@@ -69,7 +69,7 @@ The first tab is the screen there always was. Every journey gets a tab of its ow
 | `a` | answer the question a CLI asked with `gate_request`, whichever row is chosen. When several ask, the chosen row comes first and then the oldest question, and the line I type in names the stop. When nobody asks the tab says so |
 | `f` | fail the stop of the chosen CLI. The route may try it again |
 | `x` | stop the stop of the chosen CLI for good. Other journeys go on |
-| `y` | go on with an interrupted journey. It asks first and says what it may cost, and when it can't go on, the tab says why and what to run instead |
+| `y` | go on with an interrupted journey. It asks first and says at what cost it stops (each working CLI can go over by one message), which drivers have a limit of their own, and what was spent, with "at least" when a CLI never reported its cost. A journey with a limit and an unknown cost is not offered at all: the tab says why and what to run instead |
 | `d` | discard an interrupted journey for good |
 | `Ctrl+C` | ask about quitting. A second `Ctrl+C` stops every CLI and quits |
 | `w` | close the tab, and stop the journey if it is still going. The tab then goes when I leave it |
@@ -81,8 +81,8 @@ One rule holds for all of it: what a key does changes only through a key I press
 * A tab never goes away or loses the front by itself. When the journey of another terminal ends, or one I stopped with `w`, its tab says `(ended)` and goes when I leave it. My own finished journeys stay until I close them with `w`. The row I chose stays chosen, and `all` stays open when nothing is left in it.
 * The line for an answer belongs to one question. When its CLI ends, or asks something else, the line stays with my text, says that nothing is sent, and `Enter` or `Esc` closes it. The next question needs a new `a`.
 * With the keyboard given to a CLI, my keys go to that CLI and to nothing else. When it ends they go nowhere until `Ctrl+]`. It is like typing in my own terminal, so a permission prompt that comes up while I type gets the keys too.
-* A tab takes no text. The first letter that has no meaning in it, and every letter in one of the questions, counts as the start of a text: the tab says so and ignores all that follows, `Enter` included, until `Esc`, `Up`, `Down`, `Ctrl+]` or another tab. So a question that comes in while I type a sentence gets no part of it. A sentence that starts with `a` while a CLI is asking is an answer, and `Enter` sends it.
-* `Enter` in a tab does nothing, so a second line can't end up in a CLI. Pasted text goes into the line for an answer or to the CLI that has the keyboard, and is dropped everywhere else in a tab.
+* A tab takes no text. The first letter that has no meaning in it, and every letter in one of the questions, counts as the start of a text: the tab says so and ignores all that follows, `Enter` included, until `Esc`, `Up`, `Down`, `Ctrl+]` or another tab. On a small screen the list of CLIs gives way, so that line, the line for an answer and the one about the keyboard are always there. So a question that comes in while I type a sentence gets no part of it. A sentence that starts with `a` while a CLI is asking is an answer, and `Enter` sends it.
+* `Enter` in a tab does nothing, so a second line can't end up in a CLI. Pasted text goes into the line for an answer, with a space for every line break, or to the CLI that has the keyboard, and is dropped everywhere else in a tab.
 
 What I type in a tab never reaches the prompt of the first tab. It gets there once I am back in the first tab: with a key that goes there, or by closing or discarding the journey I was looking at.
 

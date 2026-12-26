@@ -1121,14 +1121,53 @@ fn issue_800_the_tab_says_why_y_does_not_go_on() {
     let mut t = tui(&home);
     t.shows("alpha (ro) !");
     t.keys("\u{1b}2");
-    t.shows("y goes on with all of it");
+    t.shows("y says why it can't go on");
     t.keys("y");
-    t.shows("Costs at most ~$5.00, what it spent so far is unknown.");
+    says(&mut t, "It can't go on. ");
+    assert!(!t.text().contains("[ Not now ]"), "{}", t.text());
     t.keys(SURE);
     says(&mut t, "never reported a cost");
     says(&mut t, "busfactory route run alpha --cwd '");
     says(&mut t, "-- 'one'");
     assert_eq!(did(&home, "start").len(), 1);
+}
+
+#[test]
+fn issue_800_y_says_that_the_cost_can_go_over_its_limit() {
+    let over = "each working CLI can go over by one message";
+    for (limit, second, asks) in [
+        (
+            "max_cost_usd = 1.0\n",
+            "pay\nwait: go\npay\npay\n",
+            format!("Stops once it cost ~$1.00, {over}. ~$0.84 spent so far."),
+        ),
+        (
+            "",
+            "wait: go\n",
+            "No cost limit. At least ~$0.42 spent so far.".to_owned(),
+        ),
+        (
+            CHEAP,
+            "pay\nwait: go\n",
+            format!("No cost limit for all of it. Limits of its drivers: a ~$0.50, b ~$0.50, {over}. ~$0.84 spent so far."),
+        ),
+    ] {
+        let home = home();
+        killed_at_work(&home, limit, second);
+        let mut t = tui(&home);
+        t.shows("alpha (ro) !");
+        t.keys("\u{1b}2");
+        t.shows("y goes on with all of it");
+        t.keys("y");
+        t.shows("[ Not now ]");
+        t.resize(76, 30);
+        says(&mut t, &asks);
+        t.keys(SURE);
+        wait_for("it goes on", || (did(&home, "start").len() > 2).then_some(()));
+        if limit.starts_with("max") {
+            says(&mut t, "cost an estimated $1.26 and the limit is $1.00");
+        }
+    }
 }
 
 #[test]
@@ -1234,6 +1273,10 @@ fn issue_800_a_project_too_big_to_look_through_names_the_setting_that_lets_it_in
     std::fs::write(&theirs, "[limits]\nmax_project_entries = 1\n").unwrap();
     let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
     assert_eq!(code, Some(0), "{said}");
+    let warnings = said
+        .matches("limits.max_project_entries is user-only")
+        .count();
+    assert_eq!(warnings, 1, "{said}");
 }
 
 fn fan(limits: &str, more: &str, count: usize) -> String {

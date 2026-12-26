@@ -474,15 +474,17 @@ impl Approvals {
                 all.join(", ")
             }
         };
-        let usd = |v: &Value| {
-            v.as_f64().map_or("no limit".to_owned(), |usd| {
-                format!("${usd:.2}, checked after each message")
+        let usd = |what: &str, v: &Value| {
+            v.as_f64().map_or("No cost limit.".to_owned(), |usd| {
+                format!(
+                    "{what} once it cost ~${usd:.2}, each working CLI can go over by one message."
+                )
             })
         };
         out.push_str(&format!(
-            "\n== The stops ==\nBusfactory tools the CLIs get through MCP: {}\nMost this journey may cost: {}\n{COST_LIMIT}\n",
+            "\n== The stops ==\nBusfactory tools the CLIs get through MCP: {}\nThis journey: {}\n{COST_LIMIT}\n",
             list(&plan["live"]["mcp"]),
-            usd(&plan["live"]["max_cost_usd"])
+            usd("Stops", &plan["live"]["max_cost_usd"])
         ));
         for stop in &stops {
             let live = stop["live"] == true;
@@ -499,12 +501,12 @@ impl Approvals {
             if live {
                 let held = &stop["invocation"];
                 out.push_str(&format!(
-                    "  Permission mode: {}\n  Tools it has: {}\n  Model: {}, from {}\n  Most it may cost: {}\n",
+                    "  Permission mode: {}\n  Tools it has: {}\n  Model: {}, from {}\n  Cost: {}\n",
                     text(&held["permission_mode"]),
                     list(&held["tools"]),
                     held["model"].as_str().map_or("not set".to_owned(), quoted),
                     text(&held["model_from"]),
-                    usd(&held["max_cost_usd"])
+                    usd("Ends", &held["max_cost_usd"])
                 ));
                 if held["not_held"].as_array().is_some_and(|n| !n.is_empty()) {
                     out.push_str(&format!(

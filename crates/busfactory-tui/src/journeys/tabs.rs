@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use busfactory_core::live::{
     needs_person, telemetry, Caps, Change, CliState, Journey, JourneyEvent, Registry, Screen,
 };
+use busfactory_core::route::host::CostSoFar;
 use busfactory_core::route::sched::JourneyState;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -63,7 +64,7 @@ pub struct Tabs {
     pub(super) stopping: BTreeSet<Uuid>,
     pub(super) screens: BTreeMap<Uuid, Screen>,
     pub(super) waiting: Vec<(Uuid, String, String)>,
-    pub(super) limits: BTreeMap<Uuid, Option<f64>>,
+    pub(super) costs: BTreeMap<Uuid, CostSoFar>,
     pub(super) answering: Option<Answer>,
     pub(super) typing: bool,
     pub(super) over: Option<Uuid>,
@@ -93,7 +94,7 @@ impl Default for Tabs {
             stopping: BTreeSet::new(),
             screens: BTreeMap::new(),
             waiting: Vec::new(),
-            limits: BTreeMap::new(),
+            costs: BTreeMap::new(),
             answering: None,
             typing: false,
             over: None,
@@ -254,8 +255,25 @@ impl Tabs {
         self.refused = refused;
     }
 
-    pub fn set_limits(&mut self, limits: BTreeMap<Uuid, Option<f64>>) {
-        self.limits = limits;
+    pub fn set_costs(&mut self, costs: BTreeMap<Uuid, CostSoFar>) {
+        self.costs = costs;
+    }
+
+    pub(super) fn cannot_go_on(&self, id: Uuid) -> Option<&String> {
+        self.costs.get(&id)?.refused.as_ref()
+    }
+
+    fn says_why_not(&mut self, id: Uuid) -> bool {
+        let Some(why) = self.cannot_go_on(id).cloned() else {
+            return false;
+        };
+        let spent = self.journey(id).map(|(journey, _)| journey.cost_usd());
+        let spent = spent.filter(|usd| *usd > 0.0);
+        let spent = spent.map_or(String::new(), |usd| {
+            format!("At least ~${usd:.2} spent so far. ")
+        });
+        self.say(format!("It can't go on. {spent}The reason: {why}"));
+        true
     }
 
     pub fn say(&mut self, notice: String) {
@@ -410,8 +428,10 @@ impl Tabs {
             }
             Sure::Discard(journey) => return Action::Discard { journey },
             Sure::GoOn(journey) => {
-                self.chosen.remove(&journey);
-                return Action::CarryOn { journey };
+                if !self.says_why_not(journey) {
+                    self.chosen.remove(&journey);
+                    return Action::CarryOn { journey };
+                }
             }
         }
         Action::Nothing
@@ -697,7 +717,9 @@ impl Tabs {
             KeyCode::Char('f') if plain => self.end_stop(id, Sure::Retry),
             KeyCode::Char('x') if plain => self.end_stop(id, Sure::Stop),
             KeyCode::Char('y') if plain && interrupted => {
-                self.sure = Some((Sure::GoOn(id), true));
+                if !self.says_why_not(id) {
+                    self.sure = Some((Sure::GoOn(id), true));
+                }
             }
             KeyCode::Char('d') if plain && interrupted => {
                 self.sure = Some((Sure::Discard(id), true));
@@ -725,7 +747,12 @@ impl Tabs {
             return Action::Type { cli, bytes };
         }
         if let Some(answer) = &mut self.answering {
-            answer.text.extend(text.chars().filter(|c| !c.is_control()));
+            let text = text.trim_end_matches(['\r', '\n']).replace("\r\n", "\n");
+            let breaks = text.chars().map(|c| match c {
+                '\r' | '\n' => ' ',
+                c => c,
+            });
+            answer.text.extend(breaks.filter(|c| !c.is_control()));
             return Action::Nothing;
         }
         if self.selected == Selected::Main {

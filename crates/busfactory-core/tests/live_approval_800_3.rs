@@ -478,7 +478,7 @@ fn issue_800_the_screen_says_what_really_holds_for_each_stop() {
         "Tools it has: \"Glob\", \"Grep\", \"Read\"",
         "Model: \"haiku\", from the stop",
         "You never edit anything",
-        "$2.50, checked after each message",
+        "This journey: Stops once it cost ~$2.50, each working CLI can go over by one message.",
         "does NOT hold: \"omit_project_rules\"",
     ] {
         assert!(shown.contains(needle), "{needle} is not in\n{shown}");

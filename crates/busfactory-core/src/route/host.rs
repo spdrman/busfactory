@@ -13,7 +13,7 @@
 //! cannot hold, and its cap is the journey cap.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,8 +23,8 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::driver_handoff::{self, Context, Decision, DriverTransfer, Party};
-use super::durable::{resume_command, DurableError, Input, Run};
-use super::sched::{Action, EventKind, JourneyState, Outcome, Status};
+use super::durable::{peek, resume_command, DurableError, Input, Run};
+use super::sched::{Action, EventKind, JourneyState, Outcome, RouteScheduler, Status};
 use super::{
     compile, render, tail, Attempt, Ending, GateCall, GateVerdict, HostError, Report, Route,
     Runtime, Scope, StopHost, StopIsolation, StopOutcome, REASON_BYTES,
@@ -182,6 +182,71 @@ pub fn saved(root: &std::path::Path, journey_id: Uuid) -> Result<(String, String
     Ok((name.to_owned(), read("input.txt")?))
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct CostSoFar {
+    pub limit: Option<f64>,
+    pub stop_limits: Vec<(String, f64)>,
+    pub spent: Option<BTreeMap<String, f64>>,
+    pub refused: Option<String>,
+}
+
+fn cost_so_far(
+    dir: &Path,
+    plan: &Value,
+    (attempt, sched): (Uuid, &RouteScheduler),
+    (id, route): (Uuid, &str),
+    (project, input): (&str, &str),
+) -> CostSoFar {
+    let stops = plan["stops"].as_array().into_iter().flatten();
+    let lives: Vec<(&str, &Value)> = stops
+        .filter(|stop| stop["live"] == true)
+        .filter_map(|stop| Some((stop["key"].as_str()?, stop)))
+        .collect();
+    let began: Vec<(String, Status)> = lives
+        .iter()
+        .filter(|(key, _)| sched.attempts(key) > 0)
+        .filter_map(|(key, _)| Some(((*key).to_owned(), sched.status(key)?.clone())))
+        .collect();
+    let limit = plan["live"]["max_cost_usd"].as_f64();
+    let stop_limits: Vec<(String, f64)> = lives
+        .iter()
+        .filter_map(|(key, stop)| {
+            let usd = stop["invocation"]["max_cost_usd"].as_f64()?;
+            Some(((*key).to_owned(), usd))
+        })
+        .collect();
+    let found = live::spent(dir, attempt, &began);
+    let limited = limit.is_some() || !stop_limits.is_empty();
+    let refused = found.as_ref().err().filter(|_| limited).map(|why| {
+        format!(
+            "journey {id} of route {route} has a limit on its cost, and what it spent so far is not known ({why}), so it does not go on. Discard it with d in its tab, and start the route anew: busfactory route run {route} --cwd {} -- {}",
+            for_a_shell(project),
+            for_a_shell(input)
+        )
+    });
+    CostSoFar {
+        limit,
+        stop_limits,
+        spent: found.ok(),
+        refused,
+    }
+}
+
+pub fn cost_of_left(root: &Path, id: Uuid) -> Option<CostSoFar> {
+    let dir = root.join(id.to_string());
+    let (route, input) = saved(root, id).ok()?;
+    let plan: Value = serde_json::from_slice(&std::fs::read(dir.join("plan.json")).ok()?).ok()?;
+    let project = std::fs::read_to_string(dir.join("project.txt")).ok()?;
+    let found = peek(root, id).ok()?;
+    Some(cost_so_far(
+        &dir,
+        &plan,
+        (found.attempt_id, &found.route_scheduler),
+        (id, &route),
+        (&project, &input),
+    ))
+}
+
 /// How a scheduled journey ended, or where it stopped.
 #[derive(Debug)]
 pub struct Scheduled {
@@ -276,33 +341,18 @@ pub async fn run(
                 live::journal_path(&schedule.root.join(id.to_string()), journey.attempt_id());
             let known = known.exists();
             if setup.is_some() {
-                let sched = journey.route_scheduler();
-                let began: Vec<(String, Status)> = sched
-                    .stops()
-                    .filter(|(key, _)| {
-                        wf.index(key).is_some_and(is_live) && sched.attempts(key) > 0
-                    })
-                    .map(|(key, status)| (key.to_owned(), status.clone()))
-                    .collect();
-                let dir = schedule.root.join(id.to_string());
-                let limited = plan["live"]["max_cost_usd"].is_number()
-                    || (0..wf.stops.len())
-                        .filter(|i| is_live(*i))
-                        .any(|i| plan["stops"][i]["invocation"]["max_cost_usd"].is_number());
-                spent = match live::spent(&dir, journey.attempt_id(), &began) {
-                    Ok(by_stop) => by_stop,
-                    Err(why) if limited => {
-                        let project = schedule.port.project().unwrap_or_default();
-                        return Err(format!(
-                            "journey {id} of route {} has a limit on its cost, and what it spent so far is not known ({why}), so it does not go on. Discard it with d in its tab, and start the route anew: busfactory route run {} --cwd {} -- {}",
-                            wf.name,
-                            wf.name,
-                            for_a_shell(&project.to_string_lossy()),
-                            for_a_shell(input)
-                        ));
-                    }
-                    Err(_) => BTreeMap::new(),
-                };
+                let project = schedule.port.project().unwrap_or_default();
+                let cost = cost_so_far(
+                    &schedule.root.join(id.to_string()),
+                    &plan,
+                    (journey.attempt_id(), journey.route_scheduler()),
+                    (id, &wf.name),
+                    (&project.to_string_lossy(), input),
+                );
+                if let Some(why) = cost.refused {
+                    return Err(why);
+                }
+                spent = cost.spent.unwrap_or_default();
             }
             let yes = grants.carry_on || !grants.approve.is_empty() || !grants.reconcile.is_empty();
             if let (Some(setup), true) = (&setup, yes) {

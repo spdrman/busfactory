@@ -331,6 +331,7 @@ pub struct Peek {
     /// A process holds the journey.
     pub live: bool,
     pub since: std::collections::BTreeMap<String, u64>,
+    pub attempt_id: Uuid,
 }
 
 /// Reads run `journey_id` without changing it: nothing is written, truncated or marked interrupted,
@@ -380,6 +381,7 @@ pub fn peek(root: &Path, journey_id: Uuid) -> Result<Peek, DurableError> {
             records,
             live,
             since,
+            attempt_id,
         });
     }
     Err(journal_error(&dir, "no attempt has begun"))

@@ -7,9 +7,10 @@
 //! SQLite index (B2.4) at 3, hydrating a snapshot (B2.4) at 4, the hook runner and file watcher
 //! (B1.3) at 7 and 9, the TUI at 8.
 
+use std::collections::BTreeSet;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::assist::Seat;
@@ -310,6 +311,16 @@ impl Step for ParseCli {
 
 // 2 ---------------------------------------------------------------------------------------
 
+pub(crate) fn warn_once(warnings: &[String]) {
+    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    for warning in warnings {
+        if said.insert(warning.clone()) {
+            eprintln!("busfactory: warning: {warning}");
+        }
+    }
+}
+
 struct LoadConfig;
 
 impl Step for LoadConfig {
@@ -321,9 +332,7 @@ impl Step for LoadConfig {
         let paths = ctx.global.paths()?;
         let project = project_dir(&ctx.cwd).join("settings.toml");
         let mut loaded = config::load(&paths.config_file(), Some(&project))?;
-        for w in &loaded.warnings {
-            eprintln!("busfactory: warning: {w}");
-        }
+        warn_once(&loaded.warnings);
         crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
         // `[control]` switches on what the `--control-*` flags do (#516); a flag stays on over `false`.
         let control = &loaded.config.control;
@@ -488,9 +497,7 @@ impl Step for DiscoverDrivers {
             &dirs(&cfg.drivers.trusted_dirs),
         )
         .map_err(|e| BusfactoryError::Usage(e.to_string()))?;
-        for w in &found.warnings {
-            eprintln!("busfactory: warning: {w}");
-        }
+        warn_once(&found.warnings);
         let app = ctx.app.as_mut().ok_or_else(|| not_ready("graph"))?;
         app.step(Msg::DriversReloaded {
             defs: found.drivers.values().cloned().collect(),

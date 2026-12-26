@@ -5,6 +5,7 @@ use busfactory_core::live::{
     Change, CliEnd, CliEvent, CliHost, CliLaunch, CliState, Journey, JourneyEvent, PermissionMode,
     Screen, SessionStart, Usage, Wait,
 };
+use busfactory_core::route::host::CostSoFar;
 use busfactory_core::route::sched::{JourneyState, Status};
 use busfactory_testkit::live_cli::{FakeCliHost, Play};
 use busfactory_tui::journeys::{encode, Action, Selected, Tabs};
@@ -790,6 +791,12 @@ fn every_drawn_character_passes_aa_in_both_themes_at_both_widths() {
     let state = JourneyState::Interrupted;
     goes_on.tell(1, NOW, Change::State { state });
     goes_on.press(ch('y'));
+    let mut stays = left_rig(Some(CostSoFar {
+        refused: Some("its cost is not known".to_owned()),
+        ..CostSoFar::default()
+    }));
+    stays.press(ch('y'));
+    assert!(frame_texts(&stays, (160, 40)).contains("It can't go on."));
     let end = || CliEnd::Exited { code: 0 };
     let mut unsent = tour_rig(true);
     unsent.press(ch('a'));
@@ -807,7 +814,7 @@ fn every_drawn_character_passes_aa_in_both_themes_at_both_widths() {
     let themes = [("dark", Theme::recording()), ("light", Theme::light())];
     for ((name, theme), r) in themes.into_iter().flat_map(|theme| {
         [
-            &r, &asked, &all, &quits, &drops, &told, &goes_on, &unsent, &lost, &left,
+            &r, &asked, &all, &quits, &drops, &told, &goes_on, &stays, &unsent, &lost, &left,
         ]
         .map(|r| (theme, r))
     }) {
@@ -1414,27 +1421,67 @@ fn issue_800_a_question_goes_with_the_cli_that_asked_it() {
     assert!(!frame_texts(&r, (160, 40)).contains("Which colour?"));
 }
 
+fn left_rig(cost: Option<CostSoFar>) -> Rig {
+    let mut r = busy_rig();
+    r.press(next_tab());
+    let state = JourneyState::Interrupted;
+    r.tell(1, NOW, Change::State { state });
+    r.0.set_costs(cost.map(|cost| (id(1), cost)).into_iter().collect());
+    r
+}
+
+fn words(rig: &Rig, size: (u16, u16)) -> String {
+    let shown = frame_texts(rig, size);
+    shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[test]
 fn issue_800_y_asks_with_the_cost_and_the_approval_and_letters_do_nothing() {
-    for (limit, says) in [
+    let over = "each working CLI can go over by one message";
+    let spent = || Some(std::iter::once(("build".to_owned(), 0.84)).collect());
+    let own = |n: usize| (0..n).map(|i| (format!("s{i}"), 0.5)).collect();
+    let cost = |limit, stop_limits, spent| CostSoFar {
+        limit,
+        stop_limits,
+        spent,
+        refused: None,
+    };
+    for (cost, says) in [
         (
-            Some(Some(5.0)),
-            "Costs at most ~$5.00, ~$0.42 spent so far.",
+            Some(cost(Some(1.0), own(0), spent())),
+            format!("Stops once it cost ~$1.00, {over}. ~$0.84 spent so far."),
         ),
-        (Some(None), "No limit on the total, ~$0.42 spent so far."),
-        (None, "Its limit is not known, ~$0.42 spent so far."),
+        (
+            Some(cost(None, own(0), spent())),
+            "No cost limit. ~$0.84 spent so far.".to_owned(),
+        ),
+        (
+            Some(cost(None, own(0), None)),
+            "No cost limit. At least ~$0.42 spent so far.".to_owned(),
+        ),
+        (
+            Some(cost(None, own(1), spent())),
+            format!("No cost limit for all of it. Limits of its drivers: s0 ~$0.50, {over}."),
+        ),
+        (
+            Some(cost(Some(1.0), own(5), spent())),
+            format!("~$1.00, {over}. Limits of its drivers: s0 ~$0.50, s1 ~$0.50, s2 ~$0.50, 2 more. ~$0.84 spent so far."),
+        ),
+        (
+            None,
+            "Its cost limit is not known. At least ~$0.42 spent so far.".to_owned(),
+        ),
     ] {
-        let mut r = busy_rig();
-        r.press(next_tab());
-        let state = JourneyState::Interrupted;
-        r.tell(1, NOW, Change::State { state });
-        r.0.set_limits(limit.map(|usd| (id(1), usd)).into_iter().collect());
+        let mut r = left_rig(cost);
         assert_eq!(r.press(ch('y')), Action::Nothing);
-        let shown = frame_texts(&r, (80, 24));
-        assert!(shown.contains("Go on with \"fix\"?"), "{shown}");
-        assert!(shown.contains(says), "{shown}");
-        assert!(shown.contains("Runs only what was approved."), "{shown}");
-        assert!(shown.contains("[ Not now ]"), "{shown}");
+        for size in [(76, 24), (76, 16)] {
+            let shown = words(&r, size);
+            assert!(shown.contains("Go on with \"fix\"?"), "{shown}");
+            assert!(shown.contains(&says), "{says}: {shown}");
+            assert!(shown.contains("Runs only what was approved."), "{shown}");
+            assert!(shown.contains("[ Not now ]"), "{shown}");
+            assert!(!shown.contains("at most"), "{shown}");
+        }
         assert_eq!(r.types("yes\n"), []);
         r.press(key(KeyCode::Esc));
         r.press(ch('y'));
@@ -1444,6 +1491,138 @@ fn issue_800_y_asks_with_the_cost_and_the_approval_and_letters_do_nothing() {
             Action::CarryOn { journey: id(1) }
         );
     }
+}
+
+#[test]
+fn issue_800_y_says_why_and_offers_nothing_when_the_cost_is_not_known() {
+    let refused = || CostSoFar {
+        limit: Some(1.0),
+        refused: Some("a CLI of stop test worked and never reported a cost".to_owned()),
+        ..CostSoFar::default()
+    };
+    let mut r = left_rig(Some(refused()));
+    assert!(!words(&r, (120, 24)).contains("y goes on"));
+    assert_eq!(r.press(ch('y')), Action::Nothing);
+    let says = "It can't go on. At least ~$0.42 spent so far. The reason: a CLI of stop test worked and never reported a cost";
+    let shown = words(&r, (80, 24));
+    assert!(shown.contains(says), "{shown}");
+    assert!(!shown.contains("Go on with"), "{shown}");
+    assert_eq!(r.press(key(KeyCode::Right)), Action::Nothing);
+    assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+    let mut r = left_rig(None);
+    r.press(ch('y'));
+    r.press(key(KeyCode::Right));
+    r.0.set_costs(std::iter::once((id(1), refused())).collect());
+    assert!(words(&r, (76, 24)).contains("It can't go on, because"));
+    assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+    assert!(words(&r, (80, 24)).contains(says));
+}
+
+fn crowd(count: u128) -> Rig {
+    let mut r = Rig::new();
+    r.journey(1, "tour");
+    r.journey(2, "other");
+    for i in 0..count {
+        r.cli(1, 20 + i, &format!("s{i}"), "claude");
+        r.state(1, 20 + i, NOW, CliState::Working);
+    }
+    r.press(next_tab());
+    r
+}
+
+#[test]
+fn issue_800_what_my_keys_do_is_visible_on_a_small_screen_with_many_clis() {
+    let ignored = "so what you type is ignored";
+    for (count, size) in [(12, (80, 16)), (20, (80, 24)), (20, (60, 16))] {
+        let last = 20 + count - 1;
+        let mut r = crowd(count);
+        r.types("the");
+        let shown = words(&r, size);
+        assert!(shown.contains(ignored), "{size:?}: {shown}");
+        r.press(key(KeyCode::Esc));
+        for _ in 0..count {
+            r.press(key(KeyCode::Down));
+        }
+        let row = format!("> s{} ", count - 1);
+        r.asks(last, Some("Which?"));
+        r.press(ch('a'));
+        r.types("zebra");
+        let shown = frame_texts(&r, size);
+        assert!(shown.contains(": zebra_"), "{size:?}: {shown}");
+        assert!(shown.contains(&row), "{size:?}: {shown}");
+        r.state(
+            1,
+            last,
+            NOW,
+            CliState::Ended {
+                end: CliEnd::Stopped,
+            },
+        );
+        let shown = frame_texts(&r, size);
+        assert!(shown.contains("Nothing is sent to"), "{size:?}: {shown}");
+        assert!(shown.contains(": zebra_"), "{size:?}: {shown}");
+        let mut r = crowd(count);
+        r.state(1, 20, NOW, CliState::Idle);
+        r.press(ctrl(']'));
+        let shown = frame_texts(&r, size);
+        assert!(shown.contains("every key goes to s0"), "{size:?}: {shown}");
+        let mut r = crowd(count);
+        r.press(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::ALT));
+        assert_eq!(r.0.selected(), Selected::Overview);
+        r.types("the");
+        let shown = words(&r, size);
+        assert!(shown.contains(ignored), "{size:?}: {shown}");
+    }
+}
+
+#[test]
+fn issue_800_a_pasted_line_break_becomes_a_space_in_the_answer() {
+    for pasted in [
+        "parser\nas it is",
+        "parser\r\nas it is\n",
+        "parser\ras it is\r",
+    ] {
+        let mut r = tour_rig(true);
+        r.press(ch('a'));
+        assert_eq!(r.0.paste(pasted), Action::Nothing);
+        let text = "parser as it is".to_owned();
+        let cli = id(12);
+        assert_eq!(r.press(key(KeyCode::Enter)), Action::Answer { cli, text });
+    }
+}
+
+#[test]
+fn issue_800_a_journey_that_starts_again_keeps_its_place() {
+    let mut r = busy_rig();
+    r.press(next_tab());
+    r.press(next_tab());
+    let state = JourneyState::Interrupted;
+    r.tell(2, NOW, Change::State { state });
+    let before = r.0.titles().len();
+    for closed in [false, true] {
+        if closed {
+            let end = CliEnd::Stopped;
+            r.state(2, 21, NOW, CliState::Ended { end });
+            r.tell(2, NOW, Change::State { state });
+            r.tell(2, NOW, Change::Closed);
+        }
+        r.journey(2, "review");
+        let titles = r.0.titles();
+        assert_eq!(titles.len(), before);
+        assert_eq!(titles[2], "review", "{titles:?}");
+        assert_eq!(r.0.selected(), Selected::Journey(id(2)));
+    }
+}
+
+#[test]
+fn issue_800_a_notice_from_the_host_closes_no_dialog() {
+    let mut r = tour_rig(false);
+    r.press(ch('w'));
+    r.press(key(KeyCode::Right));
+    r.0.say("That CLI asks nothing any more, so nothing was sent.".to_owned());
+    assert!(frame_texts(&r, (80, 24)).contains("[ Stop and close ]"));
+    let journey = id(1);
+    assert_eq!(r.press(key(KeyCode::Enter)), Action::Stop { journey });
 }
 
 #[test]
@@ -1535,14 +1714,22 @@ enum Goes {
     Overview,
     Line,
     Keyboard,
+    Dialog,
 }
 
 #[derive(Debug)]
 enum Place {
     First,
-    Ignored,
+    Ignored {
+        fresh: bool,
+    },
     Tab {
         fresh: bool,
+    },
+    Dialog {
+        does: &'static str,
+        keep: bool,
+        typed: bool,
     },
     Line {
         cli: u128,
@@ -1560,6 +1747,8 @@ struct World {
     going: Vec<(u128, u128)>,
     asks: Vec<(u128, u128, String)>,
     others: Vec<(Uuid, Journey)>,
+    over: Vec<u128>,
+    size: (u16, u16),
     next: u128,
 }
 
@@ -1571,9 +1760,11 @@ impl World {
             going: Vec::new(),
             asks: Vec::new(),
             others: vec![(id(9), tour_rig(false).snapshot().remove(0).1)],
+            over: Vec::new(),
+            size: (120, 60),
             next: 100,
         };
-        world.rig.journey(1, "own");
+        world.rig.journey(1, "new1");
         world.start(1);
         world.start(1);
         world.rig.0.follow(world.others.clone());
@@ -1627,7 +1818,7 @@ impl World {
     fn event(&mut self) -> String {
         let at = self.roll(self.going.len().max(1));
         let picked = self.going.get(at).copied();
-        let kind = self.roll(9);
+        let kind = self.roll(15);
         match (kind, picked) {
             (0 | 1, Some((journey, cli))) => {
                 self.next += 1;
@@ -1650,22 +1841,53 @@ impl World {
                 if self.roll(2) == 0 {
                     self.rig.tell(journey, NOW, Change::Closed);
                 }
+                self.over.push(journey);
             }
             (5, Some((journey, _))) => self.start(journey),
             (6, _) => {
                 self.next += 1;
                 let journey = self.next;
-                self.rig.journey(journey, "new");
+                self.rig.journey(journey, &format!("new{journey}"));
                 self.start(journey);
             }
             (7, _) => {
                 self.next += 1;
                 let other = self.others.first().cloned();
-                let journey = tour_rig(false).snapshot().remove(0).1;
+                let mut journey = tour_rig(false).snapshot().remove(0).1;
+                journey.route = format!("other{}", self.next);
                 self.others = [vec![(id(self.next), journey)], Vec::new()][self.roll(2)].clone();
                 self.others.extend(other.filter(|_| self.next % 2 == 0));
                 self.rig.0.follow(self.others.clone());
             }
+            (9 | 10, _) if !self.over.is_empty() => {
+                let at = self.roll(self.over.len());
+                let journey = self.over.remove(at);
+                self.rig.journey(journey, &format!("new{journey}"));
+                self.start(journey);
+            }
+            (11, _) => self.rig.0.say("The host says something.".to_owned()),
+            (12, _) => {
+                let why = || "the host says so".to_owned();
+                let ids = [id(1), id(self.next)];
+                self.rig
+                    .0
+                    .set_waiting(vec![(ids[0], "s1".to_owned(), why())]);
+                self.rig
+                    .0
+                    .set_refused(ids.map(|id| (id, why())).into_iter().collect());
+            }
+            (13, _) => {
+                let refused =
+                    [None, Some("its cost is not known".to_owned())][self.roll(2)].clone();
+                let cost = CostSoFar {
+                    limit: Some(1.0),
+                    refused,
+                    ..CostSoFar::default()
+                };
+                let ids = self.over.iter().map(|journey| (id(*journey), cost.clone()));
+                self.rig.0.set_costs(ids.collect());
+            }
+            (14, _) => self.size = [(120, 60), (80, 24), (80, 16), (60, 20)][self.roll(4)],
             (_, Some((journey, cli))) => {
                 let state = [CliState::Idle, CliState::Working][self.roll(2)].clone();
                 self.rig.state(journey, cli, NOW, state);
@@ -1706,7 +1928,12 @@ impl World {
             Goes::Overview => {
                 self.alt(self.rig.0.titles().len());
                 assert_eq!(self.rig.0.selected(), Selected::Overview);
-                return Some(Place::Ignored);
+                return Some(Place::Ignored { fresh: true });
+            }
+            Goes::Dialog => {
+                self.alt(2);
+                assert_eq!(self.rig.press(ch('w')), Action::Nothing);
+                return Some(self.opened());
             }
             Goes::Line => {
                 self.alt(2);
@@ -1733,11 +1960,101 @@ impl World {
         Some(Place::Tab { fresh: true })
     }
 
+    fn dialog(&self) -> Option<(&'static str, bool)> {
+        let shown = frame_texts(&self.rig, (80, 24));
+        let does = [
+            "Stop and close",
+            "Close",
+            "Fail it",
+            "Stop it",
+            "Discard",
+            "Go on",
+        ];
+        does.into_iter().find_map(|does| {
+            let stays = shown.contains(&format!(" ]    {does}"));
+            let ends = shown.contains(&format!("    [ {does} ]"));
+            (stays || ends).then_some((does, stays))
+        })
+    }
+
+    fn opened(&self) -> Place {
+        match self.dialog() {
+            Some((does, keep)) => Place::Dialog {
+                does,
+                keep,
+                typed: false,
+            },
+            None => Place::Tab {
+                fresh: !frame_texts(&self.rig, (120, 60)).contains("Nothing here takes text"),
+            },
+        }
+    }
+
+    fn presses(&self, place: Place, code: KeyCode) -> (Action, Place) {
+        let moves = matches!(code, KeyCode::Up | KeyCode::Down);
+        let next = match place {
+            Place::First => return (Action::Pass, place),
+            Place::Keyboard { cli } => {
+                let going = self.going.iter().any(|(_, other)| *other == cli);
+                let bytes = encode(key(code)).filter(|_| going);
+                let cli = id(cli);
+                let action = bytes.map_or(Action::Nothing, |bytes| Action::Type { cli, bytes });
+                return (action, place);
+            }
+            Place::Line { .. } | Place::Dialog { .. } if code == KeyCode::Esc => {
+                Place::Tab { fresh: true }
+            }
+            Place::Dialog { does, keep, typed } if !moves => Place::Dialog {
+                does,
+                keep: !keep,
+                typed,
+            },
+            Place::Tab { fresh: true } | Place::Ignored { fresh: true } if code == KeyCode::Esc => {
+                Place::First
+            }
+            Place::Tab { .. } if moves || code == KeyCode::Esc => Place::Tab { fresh: true },
+            Place::Ignored { .. } if moves || code == KeyCode::Esc => {
+                Place::Ignored { fresh: true }
+            }
+            same => same,
+        };
+        (Action::Nothing, next)
+    }
+
+    fn pastes(&self, mut place: Place) -> (Action, Place) {
+        let action = match &mut place {
+            Place::First => Action::Pass,
+            Place::Keyboard { cli } if self.going.iter().any(|(_, other)| other == cli) => {
+                Action::Type {
+                    cli: id(*cli),
+                    bytes: b"\x1b[200~x\ny\x1b[201~".to_vec(),
+                }
+            }
+            Place::Line { text, .. } => {
+                text.push_str("x y");
+                Action::Nothing
+            }
+            _ => Action::Nothing,
+        };
+        (action, place)
+    }
+
     fn types(&mut self, place: Place, c: char) -> (Action, Place) {
         let going = |cli: u128| self.going.iter().any(|(_, other)| *other == cli);
         match place {
             Place::First => (Action::Pass, place),
-            Place::Ignored => (Action::Nothing, place),
+            Place::Ignored { .. } => (Action::Nothing, Place::Ignored { fresh: false }),
+            Place::Dialog { does, keep, typed } => {
+                let next = match c {
+                    '\n' => Place::Tab { fresh: !typed },
+                    _ => Place::Dialog {
+                        does,
+                        keep,
+                        typed: true,
+                    },
+                };
+                (Action::Nothing, next)
+            }
             Place::Keyboard { cli } if going(cli) => {
                 let bytes = if c == '\n' {
                     b"\r".to_vec()
@@ -1824,11 +2141,22 @@ fn typing_goes_where_i_last_chose(to: Goes) {
             while world.roll(5) == 0 {
                 let was = (world.rig.0.selected(), world.rig.0.keyboard());
                 let (row, tabs) = (world.rig.0.shown_cli(), world.tabs());
+                let over = world.over.len();
                 story.push(world.event());
+                if let Place::Dialog { does, keep, .. } = &place {
+                    assert_eq!(
+                        world.dialog(),
+                        Some((*does, *keep)),
+                        "seed {seed}: {story:?}"
+                    );
+                }
+                let again = world.over.len() < over;
                 let now = (world.rig.0.selected(), world.rig.0.keyboard());
                 let held = now == was
                     && world.tabs().starts_with(&tabs)
-                    && (row.is_none() || world.rig.0.shown_cli() == row);
+                    && (row.is_none()
+                        || world.rig.0.shown_cli() == row
+                        || (again && world.rig.0.shown_cli().is_none()));
                 if !held {
                     let after = &text[..at];
                     wrong.entry("an event moved me").or_insert(format!(
@@ -1838,6 +2166,40 @@ fn typing_goes_where_i_last_chose(to: Goes) {
                     break 'typing;
                 }
             }
+            if c != '\n' && world.roll(8) == 0 {
+                let was = world.rig.0.selected();
+                let codes = [
+                    KeyCode::Up,
+                    KeyCode::Down,
+                    KeyCode::Left,
+                    KeyCode::Right,
+                    KeyCode::Esc,
+                ];
+                let code = codes.get(world.roll(6)).copied();
+                let (expected, next) = match code {
+                    Some(code) => world.presses(place, code),
+                    None => world.pastes(place),
+                };
+                let got = match code {
+                    Some(code) => world.rig.press(key(code)),
+                    None => world.rig.0.paste("x\ny"),
+                };
+                let now = match next {
+                    Place::First => Selected::Main,
+                    _ => was,
+                };
+                story.push(format!("{code:?}"));
+                assert_eq!(got, expected, "seed {seed}: {story:?}");
+                assert_eq!(world.rig.0.selected(), now, "seed {seed}: {story:?}");
+                place = next;
+            }
+            if let Place::Dialog { keep, .. } = &mut place {
+                if c == '\n' && !*keep {
+                    *keep = true;
+                    assert_eq!(world.rig.press(key(KeyCode::Left)), Action::Nothing);
+                }
+            }
+            let opens = matches!(place, Place::Tab { fresh: true }) && "wfxyd".contains(c);
             let (expected, next) = world.types(place, c);
             let selected = world.rig.0.selected();
             let k = if c == '\n' {
@@ -1855,11 +2217,11 @@ fn typing_goes_where_i_last_chose(to: Goes) {
                 ));
                 break;
             }
-            place = next;
+            place = if opens { world.opened() } else { next };
             if !matches!(c, 'a' | '\n') {
                 continue;
             }
-            let line = frame_texts(&world.rig, (120, 60)).contains("answer to ");
+            let line = frame_texts(&world.rig, world.size).contains("answer to ");
             assert_eq!(
                 line,
                 matches!(place, Place::Line { .. }),
@@ -1900,4 +2262,9 @@ fn issue_800_property_an_answer_reaches_only_the_question_it_was_typed_for() {
 #[test]
 fn issue_800_property_the_keyboard_stays_with_the_cli_i_gave_it_to() {
     typing_goes_where_i_last_chose(Goes::Keyboard);
+}
+
+#[test]
+fn issue_800_property_a_sentence_in_a_dialog_ends_nothing_and_no_event_closes_it() {
+    typing_goes_where_i_last_chose(Goes::Dialog);
 }

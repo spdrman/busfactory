@@ -182,7 +182,7 @@ impl Server {
             properties["max_cost_usd"] = json!({
                 "type": "number",
                 "title": "Cost cap (USD)",
-                "description": format!("The most this run may spend, at most {cap} USD."),
+                "description": format!("The run stops once it cost this much, and can go over by one message. {cap} USD is the highest limit you can give."),
                 "minimum": 0,
                 "maximum": cap,
             });
