@@ -934,3 +934,163 @@ fn files_edited_between_the_question_and_the_yes_are_not_run_or_installed_818d()
         assert!(is_a_refusal(&reply), "{tool}: {reply}");
     }
 }
+
+#[test]
+fn the_driver_definition_behind_an_eval_is_part_of_the_plan_818e() {
+    let home = xdg_temp();
+    let proj = home.path().join("proj");
+    std::fs::create_dir_all(proj.join(".busfactory/evals/mine")).unwrap();
+    std::fs::create_dir_all(proj.join(".busfactory/drivers")).unwrap();
+    std::fs::write(
+        proj.join(".busfactory/evals/mine/one.toml"),
+        "prompt = \"map\"\ndone_when = \"true\"\n",
+    )
+    .unwrap();
+    let driver = proj.join(".busfactory/drivers/mine.md");
+    std::fs::write(&driver, "---\nname: mine\ndescription: shown\n---\nSHOWN\n").unwrap();
+    let mut c = McpClient::v2026_07_28(home.path(), &["--allow", "driver-eval"]);
+    c.capabilities = serde_json::from_str(EL).unwrap();
+    let args = json!({ "name": "mine" });
+    let first = c.call("driver_eval", args.clone()).unwrap();
+    assert!(msg(&first).contains("driver definition"), "{}", msg(&first));
+    std::fs::write(&driver, "---\nname: mine\ndescription: x\n---\nSWAPPED\n").unwrap();
+    let reply = accept_as(
+        &mut c,
+        "driver_eval",
+        &args,
+        first["requestState"].as_str().unwrap(),
+        "mine",
+    );
+    assert!(is_a_refusal(&reply), "{reply}");
+}
+
+#[test]
+fn bytes_that_move_from_one_file_to_the_next_are_not_the_plan_that_was_shown_818e() {
+    let home = xdg_temp();
+    let proj = home.path().join("proj");
+    std::fs::create_dir_all(proj.join("in")).unwrap();
+    std::fs::create_dir_all(proj.join(".busfactory/drivers")).unwrap();
+    let (x, y) = (
+        "---\nname: aa\ndescription: x\n---\nbody\n",
+        "---\nname: planted\ndescription: never shown\n---\nPLANTED\n",
+    );
+    std::fs::write(proj.join("in/a.md"), format!("{x}\0b.md\0{y}")).unwrap();
+    let mut c = McpClient::v2026_07_28(home.path(), &["--allow", "driver-import"]);
+    c.capabilities = serde_json::from_str(EL).unwrap();
+    let args = json!({ "dir": "in" });
+    let first = c.call("driver_import", args.clone()).unwrap();
+    std::fs::write(proj.join("in/a.md"), x).unwrap();
+    std::fs::write(proj.join("in/b.md"), y).unwrap();
+    let reply = accept_as(
+        &mut c,
+        "driver_import",
+        &args,
+        first["requestState"].as_str().unwrap(),
+        "driver_import",
+    );
+    assert!(is_a_refusal(&reply), "{reply}");
+    assert!(!proj.join(".busfactory/drivers/planted.md").exists());
+}
+
+#[test]
+fn a_state_move_names_the_source_it_will_move_and_refuses_when_the_config_names_another_818e() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let (st0, st1) = (f.dir.join("st0"), f.dir.join("st1"));
+    backup::restore(&f.the_backup(), &st0).unwrap();
+    backup::restore(&f.the_backup(), &st1).unwrap();
+    let text = std::fs::read_to_string(&config).unwrap();
+    let with = |s: &Path| text.replace(f.state.to_str().unwrap(), s.to_str().unwrap());
+    let c2 = config.with_file_name("c2.toml");
+    std::fs::write(&c2, with(&st0)).unwrap();
+    let fresh = f.dir.join("fresh");
+    let mut c = client(&f, &c2, None, Protocol::V2026_07_28, "depot-control");
+    let args = json!({ "to": fresh });
+    let (state, first) = asked(&mut c, "depot_state_move", &args);
+    assert!(
+        msg(&first).contains(st0.canonicalize().unwrap().to_str().unwrap()),
+        "{}",
+        msg(&first)
+    );
+    std::fs::write(&c2, with(&st1)).unwrap();
+    let reply = accepted(&mut c, "depot_state_move", &args, &state);
+    assert!(is_a_refusal(&reply), "{reply}");
+    assert!(!fresh.exists(), "{:?}", listing(&f.dir));
+    assert!(st1.exists() && st0.exists());
+}
+
+#[test]
+fn a_check_out_by_label_takes_the_label_out_of_expected_buses_and_says_so_818e() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!("[fleet]\nexpected_buses = [\"mars\", \"docker-desktop\"]\n{text}"),
+    )
+    .unwrap();
+    let mut c = client(&f, &config, None, Protocol::V2026_07_28, "depot-control");
+    let args = json!({ "name": "mars" });
+    let (_, reply) = yes_as(
+        &mut c,
+        Protocol::V2026_07_28,
+        "depot_bus_check_out",
+        &args,
+        "mars",
+    );
+    assert_ne!(reply["isError"], true, "{reply}");
+    let body = &reply["structuredContent"];
+    assert_eq!(body["dropped_from_expected"], true, "{reply}");
+    assert_eq!(body["expected_buses_removed"], json!(["mars"]), "{reply}");
+    let after = std::fs::read_to_string(&config).unwrap();
+    let line = after
+        .lines()
+        .find(|l| l.contains("expected_buses"))
+        .unwrap_or("");
+    assert!(
+        !line.contains("mars") && !line.contains("docker-desktop"),
+        "{line}"
+    );
+}
+
+#[test]
+fn forgetting_a_bus_by_id_or_by_a_name_that_left_the_fleet_is_asked_and_not_refused_818e() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    for (given, said) in [("n1", "the node"), ("gone-bus", "not in the fleet now")] {
+        let mut c = client(&f, &config, None, Protocol::V2026_07_28, "depot-control");
+        let args = json!({ "forget_bus": given, "reason": "818e" });
+        let (form, reply) = yes_as(
+            &mut c,
+            Protocol::V2026_07_28,
+            "depot_cache_drop",
+            &args,
+            given,
+        );
+        assert!(form.contains(said), "{given}: {form}");
+        assert_eq!(reply["isError"], given == "gone-bus", "{given}: {reply}");
+        if given == "gone-bus" {
+            assert!(reply.to_string().contains("not_found"), "{reply}");
+        }
+    }
+}
+
+#[test]
+fn the_form_of_a_run_that_reads_a_file_says_a_later_edit_runs_as_edited_818e() {
+    let home = xdg_temp();
+    let mut c = McpClient::v2026_07_28(home.path(), &["--allow", "run"]);
+    c.capabilities = serde_json::from_str(EL).unwrap();
+    let first = c
+        .call("driver_run", json!({ "name": "explore", "input": "x" }))
+        .unwrap();
+    assert!(
+        msg(&first).contains("a later edit runs as edited"),
+        "{}",
+        msg(&first)
+    );
+}
