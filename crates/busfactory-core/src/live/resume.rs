@@ -47,6 +47,7 @@ pub struct Plan {
     pub stop: String,
     pub attempt: u32,
     pub account: String,
+    pub session: Uuid,
     pub cwd: PathBuf,
     pub action: Action,
 }
@@ -130,11 +131,24 @@ pub async fn resume(restart: &Restart<'_>) -> Result<Vec<Plan>, ResumeError> {
             stop: found.stop,
             attempt: found.attempt,
             account: found.account,
+            session,
             cwd: found.cwd,
             action,
         });
     }
     Ok(plans)
+}
+
+pub fn transcript(claude_home: &Path, cwd: &Path, session: Uuid) -> PathBuf {
+    let folder: String = cwd
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    claude_home
+        .join("projects")
+        .join(folder)
+        .join(format!("{session}.jsonl"))
 }
 
 pub struct System {
@@ -177,16 +191,7 @@ impl Ground for System {
     }
 
     async fn delivery_seen(&self, session: Uuid, cwd: &Path, delivery: Uuid) -> Option<bool> {
-        let folder: String = cwd
-            .to_string_lossy()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
-        let path = self
-            .claude_home
-            .join("projects")
-            .join(folder)
-            .join(format!("{session}.jsonl"));
+        let path = transcript(&self.claude_home, cwd, session);
         let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
             .await
             .ok()?

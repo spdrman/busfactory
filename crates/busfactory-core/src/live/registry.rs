@@ -117,7 +117,7 @@ pub struct Journey {
 }
 
 impl Journey {
-    fn live_clis(&self) -> usize {
+    pub(super) fn live_clis(&self) -> usize {
         self.clis.values().filter(|c| c.live()).count()
     }
 
@@ -221,6 +221,10 @@ impl Registry {
             Change::State { state } => journey.state = *state,
             Change::Stop { stop, status } => {
                 journey.stops.insert(stop.clone(), status.clone());
+                let newest = journey.clis.values_mut().rfind(|row| row.stop == *stop);
+                if let (Status::Failed { reason, .. }, Some(row)) = (status, newest) {
+                    row.failure.get_or_insert_with(|| reason.clone());
+                }
             }
             Change::CliStarted {
                 cli,

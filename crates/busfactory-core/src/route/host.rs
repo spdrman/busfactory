@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 use serde_json::{json, Value};
@@ -31,7 +31,7 @@ use super::{
 };
 use crate::driver::DriverDef;
 use crate::ids::{DriverName, ShiftId};
-use crate::live::{Journeys, StopRun};
+use crate::live::{self, Approvals, CliJournal, Ground, Journeys, Keep, Restart, StopRun};
 use crate::persist::fs::write_private;
 use crate::run::ShiftStatus;
 use crate::Redactor;
@@ -65,8 +65,8 @@ pub trait RoutePort: Send + Sync {
     /// decide on OpenRouter approval and on consent for a driver handoff.
     fn account(&self, driver: &DriverName, lead: ShiftId) -> (String, String);
 
-    fn live(&self, _stop: &str) -> Option<LiveSetup> {
-        None
+    async fn live(&self) -> Result<LiveSetup, String> {
+        Err("this program has no terminal host for live CLIs".to_owned())
     }
 
     /// Runs a vendor CLI stop through its installed extension.
@@ -77,8 +77,10 @@ pub trait RoutePort: Send + Sync {
     ) -> Result<StopOutcome, HostError>;
 }
 
+#[derive(Clone)]
 pub struct LiveSetup {
     pub journeys: Arc<Journeys>,
+    pub ground: Arc<dyn Ground>,
     pub run: StopRun,
 }
 
@@ -113,6 +115,7 @@ pub struct Grants {
     /// Run at most this many stops at once, below the route's own limit (`--max-parallel`).
     pub max_parallel: Option<u32>,
     pub headless: bool,
+    pub carry_on: bool,
 }
 
 /// How a session runs routes on the route scheduler.
@@ -193,6 +196,8 @@ impl Scheduled {
     }
 }
 
+const RESTARTED: &str = "restart:vendor_session";
+
 /// Runs `wf` (read from `source`) on the route scheduler under `grants`. `stops` runs the `busfactory` stops
 /// and the gates.
 #[allow(clippy::too_many_arguments)]
@@ -214,7 +219,8 @@ pub async fn run(
         let why: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
         format!("route {}: {}", wf.name, why.join("; "))
     })?;
-    if crate::live::needs_approval(&plan) {
+    let mut approval = (None, String::new());
+    if live::needs_approval(&plan) {
         let project = schedule.port.project().ok_or_else(|| {
             format!(
                 "route {} has live stops and this session has no project, so no approval can apply; nothing was started",
@@ -222,12 +228,27 @@ pub async fn run(
             )
         })?;
         let state = schedule.root.parent().unwrap_or(&schedule.root);
-        crate::live::Approvals::in_state(state)
+        let approvals = Approvals::in_state(state);
+        approvals
             .check(&project, &plan)
+            .and_then(|()| approvals.digests(&project, &plan))
+            .map(|found| approval = found)
             .map_err(|why| why.refusal(&wf.name))?;
     }
+    let is_live = |i: usize| wf.stops[i].live && !grants.headless;
+    let setup = if (0..wf.stops.len()).any(is_live) {
+        Some(schedule.port.live().await.map_err(|why| {
+            format!(
+                "route {} has live stops and no live CLI can start here ({why}); nothing was started. busfactory route run --headless {} runs them as headless children",
+                wf.name, wf.name
+            )
+        })?)
+    } else {
+        None
+    };
     let says = |e: DurableError| format!("route {}: {e}", wf.name);
     let io = |e: std::io::Error| format!("route {}: {e}", wf.name);
+    let mut plans = Vec::new();
     let mut journey = match grants.resume {
         Some(id) => {
             let pinned = schedule.root.join(id.to_string()).join("plan.json");
@@ -240,7 +261,52 @@ pub async fn run(
                 ));
             }
             let mut journey = Run::open(&schedule.root, id).map_err(says)?;
+            let yes = grants.carry_on || !grants.approve.is_empty() || !grants.reconcile.is_empty();
+            if let (Some(setup), true) = (&setup, yes) {
+                let restart = Restart {
+                    dir: &schedule.root.join(id.to_string()),
+                    attempt: journey.attempt_id(),
+                    ground: setup.ground.as_ref(),
+                    yes,
+                    approved: approval.0.as_deref(),
+                    digest: &approval.1,
+                    resend: &BTreeSet::new(),
+                };
+                let sched = journey.route_scheduler();
+                plans = live::resume(&restart)
+                    .await
+                    .map_err(|e| format!("route {}: {e}", wf.name))?;
+                plans.retain(|p| {
+                    let open = match sched.status(&p.stop) {
+                        Some(Status::Interrupted | Status::RequiresReconciliation) => true,
+                        Some(Status::WaitingApproval) => {
+                            sched.pending(&p.stop).iter().any(|h| h == RESTARTED)
+                        }
+                        _ => false,
+                    };
+                    open && p.attempt == sched.attempts(&p.stop)
+                });
+            }
             journey.apply(Input::Resume).map_err(says)?;
+            if grants.carry_on {
+                let asked: Vec<String> = plans
+                    .iter()
+                    .filter(|p| {
+                        journey.route_scheduler().status(&p.stop)
+                            == Some(&Status::RequiresReconciliation)
+                    })
+                    .map(|p| p.stop.clone())
+                    .collect();
+                for stop in asked {
+                    journey
+                        .apply(Input::Reconcile {
+                            stop,
+                            applied: false,
+                            by: schedule.by.clone(),
+                        })
+                        .map_err(says)?;
+                }
+            }
             journey
         }
         None => Run::create(&schedule.root, &plan).map_err(says)?,
@@ -279,18 +345,52 @@ pub async fn run(
         .stops()
         .filter_map(|(k, _)| wf.index(k).map(|i| (k.to_owned(), i)))
         .collect();
-    let live_of: BTreeMap<String, LiveSetup> = scheduled
+    let live_of: BTreeMap<String, StopRun> = setup
         .iter()
-        .filter(|(_, i)| wf.stops[*i].runtime == Runtime::ClaudeCli)
-        .filter_map(|(k, _)| Some((k.clone(), schedule.port.live(k)?)))
+        .flat_map(|setup| {
+            scheduled.iter().filter(|(_, i)| is_live(*i)).map(|(k, i)| {
+                let config = wf.live.clone().unwrap_or_default();
+                let model = plan["drivers"][wf.stops[*i].driver.as_str()]["model"]
+                    .as_str()
+                    .filter(|m| ["haiku", "sonnet", "opus"].contains(m))
+                    .map(str::to_owned);
+                let risk = |d: &Value| {
+                    d["stop"] == k.as_str() && d["request"]["risk_class"] != "read_only"
+                };
+                let run = StopRun {
+                    stop: k.clone(),
+                    model,
+                    permission_mode: config.permission_mode,
+                    caps: config.mcp,
+                    writes: plan["jev"]["decisions"]
+                        .as_array()
+                        .is_none_or(|all| all.iter().any(risk)),
+                    ..setup.run.clone()
+                };
+                (k.clone(), run)
+            })
+        })
         .collect();
     let mut live_end = LiveEnd(None);
-    if let Some(live) = live_of.values().next() {
+    if let Some(setup) = &setup {
         let project = schedule.port.project().unwrap_or_default();
-        live.journeys
-            .begin(journey.journey_id(), &wf.name, &project)
-            .map_err(|refused| format!("route {}: {refused}", wf.name))?;
-        live_end.0 = Some((live.journeys.clone(), journey.journey_id()));
+        let id = journey.journey_id();
+        let begun = setup.journeys.begin(id, &wf.name, &project);
+        if begun.is_err() && grants.resume.is_none() {
+            let by = schedule.by.clone();
+            journey.apply(Input::Cancel { by }).map_err(says)?;
+        }
+        begun.map_err(|refused| format!("route {}: {refused}", wf.name))?;
+        live_end.0 = Some((setup.journeys.clone(), id));
+        let kept = CliJournal::open(&dir, journey.attempt_id()).map_err(io)?;
+        setup.journeys.keep(
+            id,
+            Keep {
+                dir: dir.clone(),
+                journal: kept,
+                plans,
+            },
+        );
     }
     let party = |i: usize| {
         let stop = &wf.stops[i];
@@ -370,10 +470,14 @@ pub async fn run(
             })
             .map_err(says)?;
         let actions = journey.apply(Input::Advance).map_err(says)?;
+        let mut tries: BTreeMap<String, u32> = BTreeMap::new();
         let starting: Vec<String> = actions
             .into_iter()
             .filter_map(|a| match a {
-                Action::Start { stop, .. } => Some(stop),
+                Action::Start { stop, attempt, .. } => {
+                    tries.insert(stop.clone(), attempt);
+                    Some(stop)
+                }
                 Action::Stop { .. } => None,
             })
             .collect();
@@ -383,10 +487,16 @@ pub async fn run(
                 if journey.route_scheduler().status(key) != Some(&Status::WaitingApproval) {
                     continue;
                 }
-                let Some(at) = approve.iter().position(|a| a == key) else {
+                let named = approve.iter().position(|a| a == key);
+                let goes_on = grants.carry_on
+                    && live_of.contains_key(key)
+                    && journey.route_scheduler().pending(key) == [RESTARTED];
+                if named.is_none() && !goes_on {
                     continue;
-                };
-                approve.remove(at);
+                }
+                if let Some(at) = named {
+                    approve.remove(at);
+                }
                 for hold in journey.route_scheduler().pending(key) {
                     if let Some((from, to)) = hold
                         .strip_prefix(driver_handoff::HOLD_PREFIX)
@@ -429,17 +539,28 @@ pub async fn run(
                 .map(|(key, i)| {
                     let stop = &wf.stops[*i];
                     let prompt = prompt_for(*i, &summaries, &note);
-                    if let Some(live) = live_of.get(key) {
-                        let attempt =
-                            attempts.iter().filter(|a| a.stop == *i + 1).count() as u32 + 1;
+                    if let (Some(live), Some(setup)) = (live_of.get(key), &setup) {
                         let run = StopRun {
-                            stop: key.clone(),
-                            attempt,
+                            attempt: tries.get(key).copied().unwrap_or(1),
                             prompt,
-                            ..live.run.clone()
+                            ..live.clone()
                         };
-                        let ran: Ran<'_> =
-                            Box::pin(async move { live.journeys.run_stop(jid, run, cancel).await });
+                        let left = wf
+                            .limits
+                            .as_ref()
+                            .and_then(|l| l.max_wall_seconds)
+                            .map(|s| {
+                                Duration::from_secs(u64::from(s)).saturating_sub(started.elapsed())
+                            });
+                        let ran: Ran<'_> = Box::pin(async move {
+                            let stop = setup.journeys.run_stop(jid, run, cancel);
+                            let Some(left) = left else { return stop.await };
+                            tokio::time::timeout(left, stop).await.unwrap_or_else(|_| {
+                                Err(HostError::Failed(
+                                    "the journey's max_wall_seconds passed".to_owned(),
+                                ))
+                            })
+                        });
                         return ran;
                     }
                     let ran: Ran<'_> = Box::pin(async move {
@@ -549,10 +670,6 @@ pub async fn run(
                         .await
                 }
                 Runtime::Busfactory => stops.run(&stop.driver, stop.model.as_deref(), prompt).await,
-                _ if stop.live && !grants.headless => Err(HostError::Failed(format!(
-                    "stop {key} is live, and nothing here runs a live CLI yet: busfactory route run --headless {} runs it as the headless child",
-                    wf.name
-                ))),
                 runtime => {
                     let natives = compile::native_drivers(wf, &drivers, i)
                         .into_iter()
@@ -576,10 +693,15 @@ pub async fn run(
                 }
             };
             let mut valid = true;
+            let mut retryable = true;
             let failure = match ran {
                 Err(HostError::Cancelled) => {
                     cancelled = true;
                     Some("cancelled".to_owned())
+                }
+                Err(HostError::Stop(reason)) if live_of.contains_key(&key) => {
+                    retryable = false;
+                    Some(reason)
                 }
                 Err(HostError::Stop(reason)) => {
                     cancelled = true;
@@ -654,7 +776,7 @@ pub async fn run(
                     note = Some((tail(why, REASON_BYTES).to_owned(), i));
                     stopped = Some((i + 1, why.clone()));
                     Outcome::Failed {
-                        retryable: true,
+                        retryable,
                         reason: schedule.redactor.redact(why).into_owned(),
                     }
                 }

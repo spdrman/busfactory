@@ -1,6 +1,7 @@
 mod helper;
 mod hook;
 mod live;
+mod meter;
 mod settings;
 mod term;
 
@@ -21,10 +22,12 @@ use busfactory_core::live::{
 use rustix::process::{kill_process_group, Pid, Signal as Sig};
 use tokio::net::UnixListener;
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 use crate::cli::{bounded_env, parse_help, MIN_VERSION};
 use crate::descendants::Tracker;
 use live::{accept_hooks, read_terminal, PtyCli, Shared};
+use meter::Meter;
 
 #[cfg(target_os = "linux")]
 pub(crate) use helper::parse;
@@ -44,14 +47,24 @@ const REQUIRED_FLAGS: [&str; 7] = [
     "--allowedTools",
 ];
 
+pub struct HookLine {
+    pub cli: Uuid,
+    pub body: Vec<u8>,
+}
+
 pub struct PtyHost {
+    pub lines: Option<mpsc::Sender<HookLine>>,
     helper: PathBuf,
     dir: PathBuf,
 }
 
 impl PtyHost {
     pub fn new(helper: PathBuf, dir: PathBuf) -> Self {
-        Self { helper, dir }
+        Self {
+            lines: None,
+            helper,
+            dir,
+        }
     }
 }
 
@@ -211,7 +224,15 @@ impl PtyHost {
         let pid = child.id();
 
         let (SessionStart::New(id) | SessionStart::Resume(id)) = launch.session;
+        let var = |name: &str| launch.env.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+        let claude_home = var("CLAUDE_CONFIG_DIR").map_or_else(
+            || PathBuf::from(var("HOME").cloned().unwrap_or_default()).join(".claude"),
+            PathBuf::from,
+        );
         let shared = Arc::new(Shared {
+            meter: Mutex::new(Meter::new(claude_home, launch.cwd.clone())),
+            lines: self.lines.clone(),
+            cli: launch.cli,
             watch: Mutex::new(Watch::new(id)),
             order: tokio::sync::Mutex::new(()),
             parser: Mutex::new(vt100::Parser::new(launch.rows, launch.cols, HISTORY_LINES)),

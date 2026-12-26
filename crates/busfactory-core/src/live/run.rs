@@ -3,21 +3,26 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc, oneshot, Notify};
 use tokio::time::{sleep, sleep_until, Instant, Sleep};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::ask::{Ask, Asked};
-use super::host::{CliError, CliHost, CliLaunch, LiveCap, PermissionMode, SessionStart};
+use super::host::{CliError, CliHost, CliLaunch, LiveCap, LiveCli, PermissionMode, SessionStart};
+use super::journal::{CliFact, CliJournal};
 use super::registry::{Caps, Change, Journey, JourneyEvent, Refusal, Registry};
+use super::resume::{Action, Ground, Plan, System, RESUME_PROMPT};
 use super::slots::{Slot, Slots};
 use super::watch::{CliEnd, CliEvent, CliState};
+use crate::persist::fs::write_atomic;
+use crate::redact::Redactor;
 use crate::route::sched::{JourneyState, Status};
 use crate::route::{HostError, StopOutcome};
 use crate::run::ShiftStatus;
@@ -26,6 +31,15 @@ pub trait Link: Send + Sync {
     fn open(&self, cli: Uuid, caps: &[LiveCap], asked: mpsc::Sender<Asked>) -> io::Result<PathBuf>;
     fn bind(&self, cli: Uuid, pid: u32);
     fn close(&self, cli: Uuid);
+    fn tools(&self, _caps: &[LiveCap]) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+pub struct Keep {
+    pub dir: PathBuf,
+    pub journal: CliJournal,
+    pub plans: Vec<Plan>,
 }
 
 #[derive(Clone, Debug)]
@@ -53,8 +67,20 @@ struct Waiter {
     slots: Option<Vec<Slot>>,
 }
 
+struct Kept {
+    dir: PathBuf,
+    journal: Arc<Mutex<CliJournal>>,
+    plans: Vec<Plan>,
+}
+
+struct Running {
+    live: Option<Arc<dyn LiveCli>>,
+    end: Option<oneshot::Sender<HostError>>,
+}
+
 struct Entry {
     cancel: CancellationToken,
+    kept: Option<Kept>,
     _slot: Slot,
 }
 
@@ -63,6 +89,8 @@ struct Inner {
     journeys: BTreeMap<Uuid, Entry>,
     waiting: Vec<Waiter>,
     gates: BTreeMap<Uuid, oneshot::Sender<String>>,
+    running: BTreeMap<Uuid, Running>,
+    size: (u16, u16),
     next: u64,
 }
 
@@ -79,6 +107,8 @@ pub struct Journeys {
     pub delivery_wait: Duration,
     pub poll: Duration,
     pub other_shifts: AtomicUsize,
+    pub redactor: Redactor,
+    quitting: AtomicBool,
     caps: Caps,
     host: Arc<dyn CliHost>,
     link: Arc<dyn Link>,
@@ -92,10 +122,12 @@ impl Journeys {
     pub fn new(host: Arc<dyn CliHost>, link: Arc<dyn Link>, slots: Slots, caps: Caps) -> Self {
         Self {
             grace: Duration::from_secs(5),
-            gate_wait: Duration::from_secs(60),
+            gate_wait: Duration::from_secs(55),
             delivery_wait: Duration::from_secs(15),
             poll: Duration::from_millis(250),
             other_shifts: AtomicUsize::new(0),
+            redactor: Redactor::new(),
+            quitting: AtomicBool::new(false),
             caps,
             host,
             link,
@@ -105,6 +137,8 @@ impl Journeys {
                 journeys: BTreeMap::new(),
                 waiting: Vec::new(),
                 gates: BTreeMap::new(),
+                running: BTreeMap::new(),
+                size: (120, 40),
                 next: 0,
             }),
             events: broadcast::channel(4096).0,
@@ -174,10 +208,87 @@ impl Journeys {
             journey,
             Entry {
                 cancel,
+                kept: None,
                 _slot: slot,
             },
         );
         Ok(())
+    }
+
+    pub fn keep(&self, journey: Uuid, keep: Keep) {
+        if let Some(entry) = self.lock().journeys.get_mut(&journey) {
+            entry.kept = Some(Kept {
+                dir: keep.dir,
+                journal: Arc::new(Mutex::new(keep.journal)),
+                plans: keep.plans,
+            });
+        }
+    }
+
+    fn record(&self, journey: Uuid, cli: Uuid, fact: CliFact) -> io::Result<()> {
+        let journal = self
+            .lock()
+            .journeys
+            .get(&journey)
+            .and_then(|e| Some(e.kept.as_ref()?.journal.clone()));
+        journal.map_or(Ok(()), |j| {
+            j.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record(cli, fact)
+        })
+    }
+
+    pub fn clis(&self) -> usize {
+        self.lock()
+            .registry
+            .journeys()
+            .values()
+            .map(Journey::live_clis)
+            .sum()
+    }
+
+    pub fn live(&self, cli: Uuid) -> Option<Arc<dyn LiveCli>> {
+        self.lock().running.get(&cli)?.live.clone()
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let live: Vec<Arc<dyn LiveCli>> = {
+            let mut inner = self.lock();
+            inner.size = (cols.max(20), rows.max(5));
+            inner
+                .running
+                .values()
+                .filter_map(|r| r.live.clone())
+                .collect()
+        };
+        for cli in live {
+            let _ = cli.resize(cols.max(20), rows.max(5));
+        }
+    }
+
+    pub fn end_stop(&self, cli: Uuid, again: bool) -> bool {
+        let end = self.lock().running.get_mut(&cli).and_then(|r| r.end.take());
+        let why = if again {
+            HostError::Failed("a person failed this stop".to_owned())
+        } else {
+            HostError::Stop("a person stopped this stop".to_owned())
+        };
+        end.is_some_and(|e| e.send(why).is_ok())
+    }
+
+    pub async fn quit(&self) {
+        self.quitting.store(true, Ordering::SeqCst);
+        let going: Vec<Uuid> = self.lock().journeys.keys().copied().collect();
+        let mut stops: Vec<_> = going.iter().map(|id| Box::pin(self.stop(*id))).collect();
+        std::future::poll_fn(|cx| {
+            stops.retain_mut(|s| std::future::Future::poll(s.as_mut(), cx).is_pending());
+            if stops.is_empty() {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        })
+        .await;
     }
 
     pub fn finish(&self, journey: Uuid, state: JourneyState) {
@@ -383,11 +494,76 @@ impl Journeys {
             .ok_or_else(|| {
                 HostError::Failed(format!("journey {journey} was not started with begin"))
             })?;
-        let (cli, slots) = self.admit(journey, &run, cancel, &journey_cancel).await?;
-        let ran = self
-            .drive(journey, cli, &run, cancel, &journey_cancel)
-            .await;
-        let status = match &ran {
+        let (plan, dir) = {
+            let mut inner = self.lock();
+            let kept = inner
+                .journeys
+                .get_mut(&journey)
+                .and_then(|e| e.kept.as_mut());
+            match kept {
+                Some(kept) => {
+                    let mine = kept.plans.iter().rposition(|p| p.stop == run.stop);
+                    let plan = mine.map(|at| kept.plans.remove(at));
+                    kept.plans.retain(|p| p.stop != run.stop);
+                    (plan, Some(kept.dir.clone()))
+                }
+                None => (None, None),
+            }
+        };
+        let recorded = match plan.as_ref().map(|p| &p.action) {
+            Some(Action::ReportResult {
+                completed,
+                summary_file,
+            }) => {
+                let file = Path::new(summary_file).file_name().unwrap_or_default();
+                let summary = std::fs::read_to_string(dir.unwrap_or_default().join(file));
+                Some(
+                    summary
+                        .map(|s| finished(*completed, s))
+                        .map_err(|e| HostError::Failed(format!("the recorded result: {e}"))),
+                )
+            }
+            Some(Action::ReportEnd { end }) => Some(Err(HostError::Failed(format!(
+                "the CLI crashed before it finished the stop ({end:?})"
+            )))),
+            _ => None,
+        };
+        if let Some(ran) = recorded {
+            self.settle(journey, &run.stop, &ran);
+            return ran;
+        }
+        let (cli, slots) = match self.admit(journey, &run, cancel, &journey_cancel).await {
+            Ok(admitted) => admitted,
+            Err(e) => return self.unless_quitting(Err(e)).await,
+        };
+        let ran = {
+            let _closing = Closing {
+                journeys: self,
+                journey,
+                cli,
+            };
+            self.drive(journey, cli, &run, plan, cancel, &journey_cancel)
+                .await
+        };
+        drop(slots);
+        self.changed.notify_waiters();
+        let ran = self.unless_quitting(ran).await;
+        self.settle(journey, &run.stop, &ran);
+        ran
+    }
+
+    async fn unless_quitting(
+        &self,
+        ran: Result<StopOutcome, HostError>,
+    ) -> Result<StopOutcome, HostError> {
+        if matches!(ran, Err(HostError::Cancelled)) && self.quitting.load(Ordering::SeqCst) {
+            return std::future::pending().await;
+        }
+        ran
+    }
+
+    fn settle(&self, journey: Uuid, stop: &str, ran: &Result<StopOutcome, HostError>) {
+        let status = match ran {
             Ok(out) if out.status == ShiftStatus::Completed => Status::Completed,
             Ok(_) => Status::Failed {
                 retryable: true,
@@ -403,16 +579,43 @@ impl Journeys {
                 reason: reason.clone(),
             },
         };
-        {
-            let mut inner = self.lock();
-            inner.gates.remove(&cli);
-            let stop = run.stop.clone();
-            self.emit(&mut inner, journey, Change::Stop { stop, status });
+        let stop = stop.to_owned();
+        self.emit(&mut self.lock(), journey, Change::Stop { stop, status });
+    }
+
+    async fn person_says(
+        &self,
+        journey: Uuid,
+        cli: Uuid,
+        question: &str,
+        ends: [&CancellationToken; 2],
+        ended: &mut oneshot::Receiver<HostError>,
+    ) -> Result<bool, HostError> {
+        let ask = |question: Option<String>| {
+            self.emit(&mut self.lock(), journey, Change::Asks { cli, question });
+        };
+        loop {
+            let (tx, answer) = oneshot::channel();
+            self.lock().gates.insert(cli, tx);
+            ask(Some(question.to_owned()));
+            let answer = tokio::select! {
+                () = ends[0].cancelled() => return Err(HostError::Cancelled),
+                () = ends[1].cancelled() => return Err(HostError::Cancelled),
+                Ok(why) = &mut *ended => return Err(why),
+                answer = answer => answer.unwrap_or_default(),
+            };
+            match answer.trim() {
+                "send" => {
+                    ask(None);
+                    return Ok(true);
+                }
+                "go on" => {
+                    ask(None);
+                    return Ok(false);
+                }
+                _ => {}
+            }
         }
-        drop(slots);
-        self.link.close(cli);
-        self.changed.notify_waiters();
-        ran
     }
 
     async fn drive(
@@ -420,9 +623,45 @@ impl Journeys {
         journey: Uuid,
         cli: Uuid,
         run: &StopRun,
+        plan: Option<Plan>,
         cancel: &CancellationToken,
         journey_cancel: &CancellationToken,
     ) -> Result<StopOutcome, HostError> {
+        let (end_tx, mut person_ended) = oneshot::channel();
+        self.lock().running.insert(
+            cli,
+            Running {
+                live: None,
+                end: Some(end_tx),
+            },
+        );
+        let replaces = plan.as_ref().map(|p| p.cli);
+        let mut session = SessionStart::New(Uuid::now_v7());
+        let mut first = run.prompt.as_str();
+        if let Some(plan) = plan {
+            let go_on = match plan.action {
+                Action::ResumeSession { .. } => true,
+                Action::AskDelivery { .. } | Action::AskPerson => {
+                    let question = "busfactory restarted and cannot tell whether the CLI got its task. Answer send to give the task to a new CLI, or go on to continue the old session";
+                    let ends = [cancel, journey_cancel];
+                    match self
+                        .person_says(journey, cli, question, ends, &mut person_ended)
+                        .await
+                    {
+                        Ok(again) => !again,
+                        Err(why) => {
+                            self.ended(journey, cli, CliEnd::Stopped);
+                            return Err(why);
+                        }
+                    }
+                }
+                _ => false,
+            };
+            if go_on {
+                session = SessionStart::Resume(plan.session);
+                first = RESUME_PROMPT;
+            }
+        }
         let (asked_tx, mut asked_rx) = mpsc::channel::<Asked>(8);
         let lost = CliEnd::Exited { code: -1 };
         let mcp_config = match self.link.open(cli, &run.caps, asked_tx) {
@@ -435,26 +674,70 @@ impl Journeys {
             }
         };
         let (events_tx, mut events) = mpsc::channel::<CliEvent>(64);
+        let (SessionStart::New(id) | SessionStart::Resume(id)) = session;
+        let unwritten =
+            |e: io::Error| HostError::Failed(format!("the CLI journal cannot be written: {e}"));
+        let starting = CliFact::Starting {
+            stop: run.stop.clone(),
+            attempt: run.attempt,
+            account: run.account.clone(),
+            session: id,
+            cwd: run.cwd.clone(),
+            replaces,
+        };
+        if let Err(e) = self.record(journey, cli, starting) {
+            self.ended(journey, cli, lost);
+            return Err(unwritten(e));
+        }
+        let (cols, rows) = self.lock().size;
         let launch = CliLaunch {
             cli,
-            session: SessionStart::New(Uuid::now_v7()),
+            session,
             exe: run.exe.clone(),
             cwd: run.cwd.clone(),
             env: run.env.clone(),
             model: run.model.clone(),
             permission_mode: run.permission_mode,
             mcp_config,
-            cols: 120,
-            rows: 40,
+            allowed_tools: self.link.tools(&run.caps),
+            cols,
+            rows,
         };
         let live = match self.host.start(launch, events_tx).await {
             Ok(live) => live,
             Err(e) => {
+                let _ = self.record(journey, cli, CliFact::Ended { end: lost.clone() });
                 self.ended(journey, cli, lost);
                 return Err(HostError::Failed(e.to_string()));
             }
         };
         self.link.bind(cli, live.pid());
+        let (now, kept) = {
+            let mut inner = self.lock();
+            if let Some(running) = inner.running.get_mut(&cli) {
+                running.live = Some(live.clone());
+            }
+            let kept = inner
+                .journeys
+                .get(&journey)
+                .and_then(|e| Some(e.kept.as_ref()?.dir.clone()));
+            (inner.size, kept)
+        };
+        if now != (cols, rows) {
+            let _ = live.resize(now.0, now.1);
+        }
+        if kept.is_some() {
+            let pid = live.pid();
+            let ground = System {
+                claude_home: PathBuf::new(),
+            };
+            let began = ground.began(pid).await.unwrap_or_default();
+            if let Err(e) = self.record(journey, cli, CliFact::Started { pid, began }) {
+                let end = live.stop(self.grace).await;
+                self.ended(journey, cli, end);
+                return Err(unwritten(e));
+            }
+        }
 
         enum GateEvent {
             Answered(Option<String>),
@@ -497,7 +780,7 @@ impl Journeys {
         let outcome: Result<StopOutcome, HostError> = loop {
             if matches!(state, CliState::Idle) && awaiting.is_none() && !stuck {
                 let next = if !sent_task {
-                    Some((Typing::Task, task, run.prompt.clone()))
+                    Some((Typing::Task, task, first.to_owned()))
                 } else if !late.is_empty() {
                     Some((Typing::Answer, Uuid::now_v7(), late.join("\n")))
                 } else if turn_over && result.is_none() && !reminded {
@@ -507,6 +790,16 @@ impl Journeys {
                     None
                 };
                 if let Some((kind, delivery, text)) = next {
+                    let sha256 = Sha256::digest(text.as_bytes())
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    if matches!(kind, Typing::Task) {
+                        let sending = CliFact::PromptSending { delivery, sha256 };
+                        if let Err(e) = self.record(journey, cli, sending) {
+                            break Err(unwritten(e));
+                        }
+                    }
                     match live.prompt(delivery, &run.stop, &text).await {
                         Ok(()) => {
                             awaiting = Some(Instant::now() + self.delivery_wait);
@@ -530,6 +823,7 @@ impl Journeys {
             tokio::select! {
                 () = cancel.cancelled() => break Err(HostError::Cancelled),
                 () = journey_cancel.cancelled() => break Err(HostError::Cancelled),
+                Ok(why) = &mut person_ended => break Err(why),
                 event = events.recv() => {
                     let Some(event) = event else {
                         break Err(HostError::Failed("the CLI crashed: its event channel closed".to_owned()));
@@ -560,7 +854,16 @@ impl Journeys {
                             }
                             state = now;
                         }
-                        CliEvent::PromptSeen { .. } => awaiting = None,
+                        CliEvent::PromptSeen { delivery } => {
+                            awaiting = None;
+                            if let Err(e) = self.record(journey, cli, CliFact::PromptSeen { delivery }) {
+                                break Err(unwritten(e));
+                            }
+                        }
+                        CliEvent::TurnEnded { failed: Some(error) } if error == "interrupted" => {
+                            asked_person = true;
+                            say(self, Some("a person interrupted the turn: go on in the CLI, or fail the stop".to_owned()));
+                        }
                         CliEvent::TurnEnded { failed: Some(error) } => {
                             let why = format!("the CLI's turn failed: {error}");
                             break Err(if matches!(error.as_str(), "rate_limit" | "server_error") {
@@ -575,7 +878,12 @@ impl Journeys {
                             }
                             turn_over = true;
                         }
-                        CliEvent::Session { .. } | CliEvent::Usage { .. } => {}
+                        CliEvent::Session { session } => {
+                            if let Err(e) = self.record(journey, cli, CliFact::Session { session }) {
+                                break Err(unwritten(e));
+                            }
+                        }
+                        CliEvent::Usage { .. } => {}
                     }
                 }
                 asked = asked_rx.recv(), if asks_open => {
@@ -602,7 +910,7 @@ impl Journeys {
                             }));
                         }
                         Ask::Note { text } => {
-                            let text: String = text.chars().filter(|c| !c.is_control()).take(200).collect();
+                            let text: String = self.redactor.redact(&text).chars().filter(|c| !c.is_control()).take(200).collect();
                             let mut inner = self.lock();
                             self.emit(&mut inner, journey, Change::Note { cli, text });
                             let _ = reply.send(Ok(json!({ "ok": true })));
@@ -613,7 +921,7 @@ impl Journeys {
                             } else {
                                 let (tx, answer) = oneshot::channel();
                                 self.lock().gates.insert(cli, tx);
-                                say(self, Some(question.clone()));
+                                say(self, Some(self.redactor.redact(&question).into_owned()));
                                 gate = Some(Gate {
                                     question,
                                     answer,
@@ -628,6 +936,8 @@ impl Journeys {
                                 let _ = reply.send(Err("stop_result was already called: the first one counts".to_owned()));
                             } else if summary.len() > SUMMARY_MAX {
                                 let _ = reply.send(Err(format!("the summary is {} bytes and the limit is {SUMMARY_MAX}", summary.len())));
+                            } else if let Err(e) = self.keep_result(journey, cli, kept.as_deref(), completed, &summary) {
+                                let _ = reply.send(Err(format!("the result could not be recorded, call stop_result again: {e}")));
                             } else {
                                 let _ = reply.send(Ok(json!({ "recorded": true })));
                                 if turn_over {
@@ -650,14 +960,12 @@ impl Journeys {
                         }
                         GateEvent::Answered(text) => {
                             if let (Some(mut g), Some(text)) = (gate.take(), text) {
-                                match g.reply.take() {
-                                    Some(reply) => {
-                                        let _ = reply.send(Ok(json!({ "answer": text })));
-                                    }
-                                    None => late.push(format!(
+                                let heard = g.reply.take().is_some_and(|r| r.send(Ok(json!({ "answer": text }))).is_ok());
+                                if !heard {
+                                    late.push(format!(
                                         "The person answered your question \"{}\": {text}",
                                         g.question
-                                    )),
+                                    ));
                                 }
                             }
                             gate = None;
@@ -679,8 +987,48 @@ impl Journeys {
             let mut inner = self.lock();
             self.emit(&mut inner, journey, Change::Cli { cli, event });
         }
+        let _ = self.record(journey, cli, CliFact::Ended { end: end.clone() });
         self.ended(journey, cli, end);
         outcome
+    }
+
+    fn keep_result(
+        &self,
+        journey: Uuid,
+        cli: Uuid,
+        dir: Option<&Path>,
+        completed: bool,
+        summary: &str,
+    ) -> io::Result<()> {
+        let Some(dir) = dir else { return Ok(()) };
+        let summary_file = format!("result-{}.txt", cli.simple());
+        write_atomic(
+            &dir.join(&summary_file),
+            self.redactor.redact(summary).as_bytes(),
+        )?;
+        let fact = CliFact::Result {
+            completed,
+            summary_file,
+        };
+        self.record(journey, cli, fact)
+    }
+}
+
+struct Closing<'a> {
+    journeys: &'a Journeys,
+    journey: Uuid,
+    cli: Uuid,
+}
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        self.journeys.link.close(self.cli);
+        {
+            let mut inner = self.journeys.lock();
+            inner.gates.remove(&self.cli);
+            inner.running.remove(&self.cli);
+        }
+        self.journeys.ended(self.journey, self.cli, CliEnd::Stopped);
     }
 }
 

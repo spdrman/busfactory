@@ -48,7 +48,7 @@ use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
 pub use hosts::SshShell;
-pub use journey::{JourneyAsk, JourneyServer};
+pub use journey::{journey_tool_names, JourneyAsk, JourneyServer};
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,

@@ -19,7 +19,6 @@ use crate::msg::{Command, Msg};
 use crate::orchestrator::{Orchestrator, Waited};
 use crate::route::host::{self, RouteSchedule};
 use crate::route::sched::JourneyState;
-use crate::route::Runtime;
 use crate::route::{self, GateCall, GateVerdict, HostError, StopHost, StopOutcome};
 use crate::run::{result, ShiftStatus};
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
@@ -130,13 +129,20 @@ impl RunRoute {
                         text: format!("route {name} cancelled"),
                     },
                 ),
-                Err(e) => (
-                    "failed".to_owned(),
-                    Msg::IoError {
-                        context: format!("route {name}"),
-                        error: e.to_string(),
-                    },
-                ),
+                Err(e) => {
+                    let why = match &e {
+                        ToolError::Invalid(why) => why.clone(),
+                        e => e.to_string(),
+                    };
+                    let named = format!("route {name}");
+                    let context = if why.starts_with(&named) {
+                        why
+                    } else {
+                        format!("{named}: {why}")
+                    };
+                    let error = e.to_string();
+                    ("failed".to_owned(), Msg::IoError { context, error })
+                }
             };
             // The listing says it ended before the log does.
             {
@@ -194,6 +200,32 @@ impl RunRoute {
         reconcile: &[(String, bool)],
         session: &CancellationToken,
     ) -> Result<ShiftId, String> {
+        self.resume_saved(journal, reconcile, session, false)
+    }
+
+    pub fn carry_on(
+        self: &Arc<Self>,
+        journal: uuid::Uuid,
+        session: &CancellationToken,
+    ) -> Result<ShiftId, String> {
+        self.resume_saved(journal, &[], session, true)
+    }
+
+    pub fn runs_beside(&self, name: &str) -> bool {
+        route::list(&self.dirs)
+            .iter()
+            .find(|f| f.name == name)
+            .and_then(|f| f.trusted().ok())
+            .is_some_and(|wf| wf.runs_without_lead() && wf.stops.iter().any(|s| s.live))
+    }
+
+    fn resume_saved(
+        self: &Arc<Self>,
+        journal: uuid::Uuid,
+        reconcile: &[(String, bool)],
+        session: &CancellationToken,
+        carry_on: bool,
+    ) -> Result<ShiftId, String> {
         let schedule = self
             .schedule
             .as_ref()
@@ -222,6 +254,7 @@ impl RunRoute {
             route: name.clone(),
             resume: Some(journal),
             reconcile: reconcile.to_vec(),
+            carry_on,
             ..host::Grants::default()
         };
         Ok(self.spawn_shift(&name, &input, session, Some(own)))
@@ -577,9 +610,9 @@ impl RunRoute {
                 None,
             ),
         };
-        if parent.is_none() && wf.stops.iter().any(|s| s.runtime != Runtime::Attached) {
+        if parent.is_none() && !wf.runs_without_lead() {
             return Err(ToolError::Invalid(format!(
-                "route {} needs a lead, because some of its stops run on busfactory and only an all-attached route can run without one; nothing was started",
+                "route {} needs a lead, because some of its stops run on busfactory and only a route of attached or live stops can run without one; nothing was started",
                 wf.name
             )));
         }

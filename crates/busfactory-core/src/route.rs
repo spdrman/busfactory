@@ -597,6 +597,14 @@ impl Route {
         }
     }
 
+    pub fn runs_without_lead(&self) -> bool {
+        !self.stops.is_empty()
+            && self
+                .stops
+                .iter()
+                .all(|s| s.live || s.runtime == Runtime::Attached)
+    }
+
     /// Whether a stop hands its work to the attached driver session (#353). Only the interactive
     /// session started with `--control-attach` has one to give it to.
     pub fn uses_attached(&self) -> bool {
@@ -1279,6 +1287,8 @@ pub struct RouteRow {
     pub bundle: Option<String>,
     /// Every stop has `runtime = "attached"` (#529), so no lead or account is needed to start it.
     pub all_attached: bool,
+    /// Every stop is live or attached (#800): the interactive session starts it without a lead.
+    pub without_lead: bool,
 }
 
 /// The rows of `dirs` (as `list` finds them); the first directory is the project's. Text from a
@@ -1290,6 +1300,7 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<RouteRow> {
             let all_attached = found.parsed.as_ref().is_ok_and(|w| {
                 !w.stops.is_empty() && w.stops.iter().all(|s| s.runtime == Runtime::Attached)
             });
+            let without_lead = found.parsed.as_ref().is_ok_and(Route::runs_without_lead);
             let (description, drivers, error, runner) = match &found.parsed {
                 Ok(w) => {
                     let (runner, error) = match found.runner() {
@@ -1319,6 +1330,7 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<RouteRow> {
                 runner,
                 bundle: found.bundle,
                 all_attached,
+                without_lead,
             }
         })
         .collect()

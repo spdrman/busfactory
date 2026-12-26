@@ -3,6 +3,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use super::registry::Journey;
+use super::watch::{CliEnd, CliState};
+use crate::route::sched::JourneyState;
 
 const WRITE_EVERY_MS: u64 = 1000;
 const READ_MAX: u64 = 1024 * 1024;
@@ -78,6 +80,30 @@ pub fn read_live(dir: &Path) -> Option<Journey> {
     if !matches!(lock.try_lock(), Err(TryLockError::WouldBlock)) {
         return None;
     }
+    read(dir)
+}
+
+pub fn read_left(dir: &Path) -> Option<Journey> {
+    let lock = File::open(dir.join("live.lock")).ok()?;
+    lock.try_lock().ok()?;
+    let mut left = read(dir)?;
+    if matches!(
+        left.state,
+        JourneyState::Completed | JourneyState::Failed | JourneyState::Cancelled
+    ) {
+        return None;
+    }
+    left.state = JourneyState::Interrupted;
+    for row in left.clis.values_mut() {
+        if !matches!(row.state, CliState::Ended { .. }) {
+            row.state = CliState::Ended { end: CliEnd::Lost };
+        }
+        row.asks = None;
+    }
+    Some(left)
+}
+
+fn read(dir: &Path) -> Option<Journey> {
     let file = File::open(dir.join("live.json")).ok()?;
     let mut body = Vec::new();
     file.take(READ_MAX + 1).read_to_end(&mut body).ok()?;

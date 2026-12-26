@@ -13,7 +13,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::term;
+use super::meter::Meter;
+use super::{term, HookLine};
 use crate::descendants::{descends, Tracker};
 
 const BODY_MAX: u64 = 1024 * 1024;
@@ -30,6 +31,9 @@ pub(super) struct Shared {
     pub(super) hook_seq: AtomicU64,
     pub(super) last_output: Mutex<Instant>,
     pub(super) stopped: AtomicBool,
+    pub(super) meter: Mutex<Meter>,
+    pub(super) lines: Option<mpsc::Sender<HookLine>>,
+    pub(super) cli: Uuid,
 }
 
 impl Shared {
@@ -121,6 +125,28 @@ async fn take_hook(mut stream: UnixStream, shared: Arc<Shared>, tree: u32, me: u
     if let Ok(hook) = Hook::parse(&body) {
         shared.hook_seq.fetch_add(1, Ordering::Relaxed);
         shared.signal(Signal::Hook(hook)).await;
+    }
+    let Ok(line) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return;
+    };
+    let status_line = line["cost"].is_object();
+    if status_line || line["hook_event_name"] == "Stop" {
+        let reader = shared.clone();
+        let usage = tokio::task::spawn_blocking(move || {
+            reader
+                .meter
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .heard(&line)
+        })
+        .await;
+        if let Ok(Some(usage)) = usage {
+            let _ = shared.events.send(CliEvent::Usage { usage }).await;
+        }
+    }
+    if let (false, Some(lines)) = (status_line, &shared.lines) {
+        let cli = shared.cli;
+        let _ = lines.send(HookLine { cli, body }).await;
     }
 }
 

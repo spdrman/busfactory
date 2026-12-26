@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use busfactory_core::driver::discover::discover;
 use busfactory_core::live::{
-    Ask, Asked, Caps, Journeys, Link, LiveCap, LiveCli, PermissionMode, Slots, StopRun,
+    Approvals, Ask, Asked, Caps, Journeys, Link, LiveCap, LiveCli, PermissionMode, Slots, StopRun,
+    System,
 };
+use busfactory_core::route::compile::compile;
 use busfactory_core::route::host::{run, Grants, LiveSetup, RoutePort, RouteSchedule, VendorStop};
 use busfactory_core::route::sched::JourneyState;
 use busfactory_core::route::{GateCall, GateVerdict, HostError, Route, StopHost, StopOutcome};
@@ -52,11 +54,18 @@ impl RoutePort for Port {
         ("anthropic".into(), "main".into())
     }
 
-    fn live(&self, stop: &str) -> Option<LiveSetup> {
-        Some(LiveSetup {
+    fn project(&self) -> Option<PathBuf> {
+        Some(std::env::temp_dir())
+    }
+
+    async fn live(&self) -> Result<LiveSetup, String> {
+        Ok(LiveSetup {
             journeys: self.journeys.clone(),
+            ground: Arc::new(System {
+                claude_home: PathBuf::from("/none"),
+            }),
             run: StopRun {
-                stop: stop.to_owned(),
+                stop: String::new(),
                 attempt: 1,
                 prompt: String::new(),
                 exe: PathBuf::from("/opt/claude"),
@@ -101,11 +110,13 @@ const ROUTE: &str = r#"
 [[stop]]
 driver = "explore"
 runtime = "cli.claude"
+live = true
 prompt = "look at {{input}}"
 
 [[stop]]
 driver = "general"
 runtime = "cli.claude"
+live = true
 prompt = "do: {{prev.summary}}"
 "#;
 
@@ -163,6 +174,10 @@ async fn drive(
     schedule: &RouteSchedule,
 ) -> Result<busfactory_core::route::host::Scheduled, String> {
     let wf = Route::parse("t", ROUTE).unwrap();
+    let plan = compile(&wf, ROUTE, &schedule.port.drivers(), &schedule.redactor).unwrap();
+    Approvals::in_state(schedule.root.parent().unwrap())
+        .grant(&std::env::temp_dir(), &plan)
+        .unwrap();
     run(
         &wf,
         ROUTE,
@@ -180,7 +195,7 @@ async fn drive(
 async fn live_stops_run_in_live_clis_hand_on_their_summary_and_close_the_journey() {
     let (port, host, link, _state) = setup(4);
     let root = tempfile::tempdir().unwrap();
-    let schedule = schedule(root.path(), port.clone());
+    let schedule = schedule(&root.path().join("route-runs"), port.clone());
     let pilot = {
         let (host, link) = (host.clone(), link.clone());
         tokio::spawn(async move {
@@ -232,7 +247,9 @@ async fn live_stops_run_in_live_clis_hand_on_their_summary_and_close_the_journey
 async fn a_journey_past_the_limit_is_refused_before_its_first_stop() {
     let (port, host, _link, _state) = setup(0);
     let root = tempfile::tempdir().unwrap();
-    let why = drive(&schedule(root.path(), port)).await.unwrap_err();
+    let why = drive(&schedule(&root.path().join("route-runs"), port))
+        .await
+        .unwrap_err();
     assert!(why.contains("limits.max_live_journeys"), "{why}");
     assert!(host.started().is_empty());
 }

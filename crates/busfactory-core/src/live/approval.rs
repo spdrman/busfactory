@@ -242,6 +242,18 @@ impl Approvals {
         }
     }
 
+    pub fn digests(&self, project: &Path, plan: &Value) -> Result<(Option<String>, String), Why> {
+        let project = project_key(project)?;
+        let now = digest(&project, &sealed(plan)?);
+        let route = plan["route"]["name"].as_str().unwrap_or_default();
+        let stored = self
+            .load()?
+            .into_iter()
+            .find(|e| e.project == project && e.route == route)
+            .map(|e| e.digest);
+        Ok((stored, now))
+    }
+
     pub fn grant(&self, project: &Path, plan: &Value) -> io::Result<()> {
         let refused =
             |why: Why| io::Error::new(io::ErrorKind::InvalidInput, why.refusal("this route"));

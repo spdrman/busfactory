@@ -316,6 +316,7 @@ async fn the_file_holds_no_prompt_no_screen_text_and_no_token() {
     ]]);
     let session = Uuid::from_u128(7);
     let launch = CliLaunch {
+        allowed_tools: Vec::new(),
         cli: CLI,
         session: SessionStart::New(session),
         exe: PathBuf::from("/opt/claude"),

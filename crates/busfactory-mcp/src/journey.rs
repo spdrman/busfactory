@@ -107,6 +107,14 @@ fn depot_tools(caps: &[LiveCap]) -> Vec<Tool> {
     out
 }
 
+pub fn journey_tool_names(caps: &[LiveCap]) -> Vec<String> {
+    [own_tools(), depot_tools(caps)]
+        .concat()
+        .iter()
+        .map(|t| format!("mcp__busfactory__{}", t.name))
+        .collect()
+}
+
 impl JourneyServer {
     pub fn new(link: Arc<dyn JourneyAsk>, caps: &[LiveCap], redactor: Redactor) -> Self {
         Self {

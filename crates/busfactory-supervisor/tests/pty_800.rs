@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use busfactory_core::live::{
@@ -17,7 +17,7 @@ use tempfile::TempDir;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-static FDS: RwLock<()> = RwLock::new(());
+static FDS: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
 const HELPER: &str = env!("CARGO_BIN_EXE_busfactory-pty");
 
@@ -218,7 +218,7 @@ fn hook_socket(run: &Run) -> PathBuf {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_a_prompt_with_escape_and_control_text_arrives_as_one_paste_and_one_enter() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let run = begin(&b, 1, &[]).await;
     idle(&run).await;
     let delivery = Uuid::from_u128(77);
@@ -247,7 +247,7 @@ async fn issue_800_1_a_prompt_with_escape_and_control_text_arrives_as_one_paste_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_a_missing_prompt_submit_never_causes_a_second_enter() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let run = begin(&b, 2, &[]).await;
     idle(&run).await;
     run.cli
@@ -265,7 +265,7 @@ async fn issue_800_1_a_missing_prompt_submit_never_causes_a_second_enter() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_nothing_is_typed_while_starting_working_or_waiting() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let run = begin(&b, 3, &[("STANDIN_QUIET", "1")]).await;
     let refused = |run: &Run| {
         let cli = run.cli.clone();
@@ -304,7 +304,7 @@ async fn issue_800_1_nothing_is_typed_while_starting_working_or_waiting() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_the_arguments_always_have_the_permission_mode_and_never_the_prompt() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let cases = [
         (PermissionMode::Default, "default", false),
         (PermissionMode::AcceptEdits, "acceptEdits", true),
@@ -372,7 +372,7 @@ async fn issue_800_1_the_arguments_always_have_the_permission_mode_and_never_the
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_a_missing_flag_refuses_the_start() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let out = b.tmp.path().join("o20");
     for flag in ["--strict-mcp-config", "--permission-mode", "--allowedTools"] {
         let err = begin_with(
@@ -396,7 +396,7 @@ async fn issue_800_1_a_missing_flag_refuses_the_start() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_a_key_in_the_environment_never_reaches_the_child() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     for name in ["ANTHROPIC_API_KEY", "GH_TOKEN", "SOME_SECRET"] {
         let err = begin_with(
             &b,
@@ -424,7 +424,7 @@ async fn issue_800_1_a_key_in_the_environment_never_reaches_the_child() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_a_hook_event_from_outside_the_cli_tree_is_dropped() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let run = begin(&b, 40, &[]).await;
     idle(&run).await;
     let socket = hook_socket(&run);
@@ -471,7 +471,7 @@ fn issue_800_1_the_hook_mode_exits_zero_with_no_output_when_nobody_listens() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_stop_ends_a_child_that_ignores_term_and_its_background_grandchildren() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let run = begin(&b, 50, &[("STANDIN_MODE", "ignore_term")]).await;
     idle(&run).await;
     until("the grandchildren", || {
@@ -504,7 +504,7 @@ async fn issue_800_1_stop_ends_a_child_that_ignores_term_and_its_background_gran
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_a_cli_that_flooded_the_terminal_leaves_memory_flat() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let run = begin(&b, 60, &[("STANDIN_MODE", "flood")]).await;
     idle(&run).await;
     let before = rss_kb();
@@ -525,7 +525,7 @@ async fn issue_800_1_a_cli_that_flooded_the_terminal_leaves_memory_flat() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn issue_800_1_two_clis_started_together_do_not_hold_each_others_terminal() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let warm = begin(&b, 69, &[("STANDIN_MODE", "fds")]).await;
     idle(&warm).await;
     warm.cli.stop(Duration::from_millis(300)).await;
@@ -567,7 +567,7 @@ async fn issue_800_1_two_clis_started_together_do_not_hold_each_others_terminal(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_stopping_leaves_no_process_and_no_terminal_behind() {
     let b = bench();
-    let _alone = FDS.write().unwrap();
+    let _alone = FDS.write().await;
     let warm = begin(&b, 70, &[]).await;
     idle(&warm).await;
     warm.cli.stop(Duration::from_millis(300)).await;
@@ -594,7 +594,7 @@ async fn issue_800_1_stopping_leaves_no_process_and_no_terminal_behind() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_the_cli_has_a_controlling_terminal_of_the_size_asked_and_its_screen_is_read() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let run = begin(&b, 80, &[("STANDIN_MODE", "hello")]).await;
     idle(&run).await;
     assert_eq!(text(&run, "ctty").trim(), "yes");
@@ -615,7 +615,7 @@ async fn issue_800_1_the_cli_has_a_controlling_terminal_of_the_size_asked_and_it
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_800_1_a_cli_that_exits_by_itself_is_reported_with_its_end() {
     let b = bench();
-    let _share = FDS.read().unwrap();
+    let _share = FDS.read().await;
     let run = begin(&b, 90, &[]).await;
     idle(&run).await;
     let pid = text(&run, "pid");
