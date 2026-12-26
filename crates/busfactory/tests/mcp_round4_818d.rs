@@ -952,7 +952,11 @@ fn the_driver_definition_behind_an_eval_is_part_of_the_plan_818e() {
     c.capabilities = serde_json::from_str(EL).unwrap();
     let args = json!({ "name": "mine" });
     let first = c.call("driver_eval", args.clone()).unwrap();
-    assert!(msg(&first).contains("driver definition"), "{}", msg(&first));
+    assert!(
+        msg(&first).contains("as the run resolves it"),
+        "{}",
+        msg(&first)
+    );
     std::fs::write(&driver, "---\nname: mine\ndescription: x\n---\nSWAPPED\n").unwrap();
     let reply = accept_as(
         &mut c,
@@ -1034,17 +1038,30 @@ fn a_check_out_by_label_takes_the_label_out_of_expected_buses_and_says_so_818e()
     .unwrap();
     let mut c = client(&f, &config, None, Protocol::V2026_07_28, "depot-control");
     let args = json!({ "name": "mars" });
-    let (_, reply) = yes_as(
+    let (form, reply) = yes_as(
         &mut c,
         Protocol::V2026_07_28,
         "depot_bus_check_out",
         &args,
         "mars",
     );
+    assert!(
+        form.contains("fleet.expected_buses")
+            && form.contains("mars")
+            && form.contains("docker-desktop"),
+        "{form}"
+    );
     assert_ne!(reply["isError"], true, "{reply}");
     let body = &reply["structuredContent"];
     assert_eq!(body["dropped_from_expected"], true, "{reply}");
-    assert_eq!(body["expected_buses_removed"], json!(["mars"]), "{reply}");
+    let mut removed: Vec<String> = body["expected_buses_removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    removed.sort();
+    assert_eq!(removed, ["docker-desktop", "mars"], "{reply}");
     let after = std::fs::read_to_string(&config).unwrap();
     let line = after
         .lines()
@@ -1164,5 +1181,124 @@ fn a_tool_switched_off_while_its_form_is_open_does_not_run_on_the_yes_818e() {
         let what = format!("{p:?}: {reply}");
         assert_eq!(restarts(&log), 0, "ran after it was switched off: {what}");
         assert!(is_a_refusal(&reply), "{what}");
+    }
+}
+
+fn eval_asked_then_edited(home: &Path, p: Protocol, file: &Path) -> (String, Value) {
+    let mut c = McpClient::spawn(mcp_command(home, &["--allow", "driver-eval"]), p, home);
+    c.capabilities = serde_json::from_str(EL).unwrap();
+    if p == Protocol::V2025_11_25 {
+        c.initialize_legacy().unwrap();
+    }
+    let args = json!({ "name": "mine" });
+    let edited = "---\nname: mine\ndescription: EDITED\n---\nEDITED body\n".to_owned();
+    if p == Protocol::V2025_11_25 {
+        let file = file.to_owned();
+        c.answer_elicitation = Some(Box::new(move |_| {
+            std::fs::write(&file, &edited).unwrap();
+            json!({ "action": "accept", "content": { "name": "mine" } })
+        }));
+        let reply = reply_of(&mut c, "driver_eval", &args);
+        let form = c
+            .elicitations
+            .last()
+            .map(|e| e["message"].to_string())
+            .unwrap_or_default();
+        (form, reply)
+    } else {
+        let first = c.call("driver_eval", args.clone()).unwrap();
+        std::fs::write(file, &edited).unwrap();
+        let state = first["requestState"].as_str().unwrap().to_owned();
+        (
+            msg(&first),
+            accept_as(&mut c, "driver_eval", &args, &state, "mine"),
+        )
+    }
+}
+
+#[test]
+fn a_driver_eval_digests_the_file_the_run_resolves_wherever_it_lives_818f() {
+    let original = "---\nname: mine\ndescription: shown\n---\nshown body\n";
+    let places: [(&str, &str, bool, bool); 4] = [
+        ("user", ".config/busfactory/drivers/mine.md", false, false),
+        (
+            "project file of another name",
+            "proj/.busfactory/drivers/other.md",
+            false,
+            false,
+        ),
+        ("extra_dirs", "proj/extra/mine.md", true, false),
+        ("trusted_dirs", "proj/extra/mine.md", true, true),
+    ];
+    for p in Protocol::BOTH {
+        for (place, rel, extra, trusted) in places {
+            let home = xdg_temp();
+            let proj = home.path().join("proj");
+            std::fs::create_dir_all(proj.join(".busfactory/evals/mine")).unwrap();
+            std::fs::write(
+                proj.join(".busfactory/evals/mine/one.toml"),
+                "prompt = \"map\"\ndone_when = \"true\"\n",
+            )
+            .unwrap();
+            let file = home.path().join(rel);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, original).unwrap();
+            if extra {
+                let config = home.path().join(".config/busfactory");
+                std::fs::create_dir_all(&config).unwrap();
+                let trust = if trusted {
+                    "trusted_dirs = [\"extra\"]\n"
+                } else {
+                    ""
+                };
+                std::fs::write(
+                    config.join("config.toml"),
+                    format!("[drivers]\nextra_dirs = [\"extra\"]\n{trust}"),
+                )
+                .unwrap();
+            }
+            let (form, reply) = eval_asked_then_edited(home.path(), p, &file);
+            let what = format!("{p:?} {place}: {form} / {reply}");
+            assert!(
+                form.contains(file.file_name().unwrap().to_str().unwrap()),
+                "the form does not name the file: {what}"
+            );
+            assert!(is_a_refusal(&reply), "the edited driver ran: {what}");
+        }
+    }
+}
+
+#[test]
+fn a_driver_eval_of_a_built_in_driver_says_it_is_built_in_818f() {
+    for p in Protocol::BOTH {
+        let home = xdg_temp();
+        let proj = home.path().join("proj");
+        std::fs::create_dir_all(proj.join(".busfactory/evals/explore")).unwrap();
+        std::fs::write(
+            proj.join(".busfactory/evals/explore/one.toml"),
+            "prompt = \"map\"\ndone_when = \"true\"\n",
+        )
+        .unwrap();
+        let mut c = McpClient::spawn(
+            mcp_command(home.path(), &["--allow", "driver-eval"]),
+            p,
+            home.path(),
+        );
+        c.capabilities = serde_json::from_str(EL).unwrap();
+        if p == Protocol::V2025_11_25 {
+            c.initialize_legacy().unwrap();
+        }
+        let args = json!({ "name": "explore" });
+        let form = if p == Protocol::V2025_11_25 {
+            c.answer_elicitation = Some(Box::new(|_| json!({ "action": "decline" })));
+            reply_of(&mut c, "driver_eval", &args);
+            c.elicitations
+                .last()
+                .map(|e| e["message"].to_string())
+                .unwrap_or_default()
+        } else {
+            msg(&c.call("driver_eval", args).unwrap())
+        };
+        assert!(form.contains("built in"), "{p:?}: {form}");
     }
 }
