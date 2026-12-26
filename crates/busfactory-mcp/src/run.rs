@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use busfactory_core::ids::DriverName;
 use busfactory_core::route;
 use busfactory_core::route::durable;
+use busfactory_core::route::host::cost_of_left;
 use busfactory_core::route::sched::EventKind;
 use busfactory_core::run::result::escape_markers;
 use busfactory_core::Redactor;
@@ -123,6 +124,7 @@ struct Entry {
     /// How many of the `--max-concurrent-executions` slots it holds while it lives: the width it was started with.
     width: u32,
     max_cost_usd: f64,
+    before_usd: f64,
     /// A route's child runs on the scheduler and keeps a journal; a driver's never does, so nothing
     /// looks for one.
     scheduled: bool,
@@ -682,24 +684,32 @@ impl Runs {
                 .splice(at..at, ["--max-parallel".to_owned(), width.to_string()]);
         }
         let held: f64 = live.iter().map(|e| e.max_cost_usd).sum();
-        let spent: f64 = entries
-            .values()
-            .filter(|e| e.ended())
-            .map(|e| {
-                let view = e.view.lock().unwrap_or_else(|p| p.into_inner());
-                view.cost_usd.unwrap_or(e.max_cost_usd)
-            })
-            .sum();
+        let (mut spent, mut lost, mut killed) = (0.0, 0.0, 0);
+        for e in entries.values().filter(|e| e.ended()) {
+            let view = e.view.lock().unwrap_or_else(|p| p.into_inner());
+            spent += view.cost_usd.unwrap_or_else(|| {
+                let known = (self.known_usd(view.journal) - e.before_usd).max(view.usage.2);
+                let known = known.clamp(0.0, e.max_cost_usd);
+                lost += e.max_cost_usd - known;
+                killed += 1;
+                known
+            });
+        }
         const LEAST_USD: f64 = 1e-6;
-        let left = self.cfg.max_cost_usd - spent - held;
+        let left = self.cfg.max_cost_usd - spent - lost - held;
         if left < LEAST_USD {
             let kept = if held > 0.0 {
                 format!(" and ${held:.2} is kept for the runs that are going")
             } else {
                 String::new()
             };
+            let lost = match killed {
+                0 => String::new(),
+                1 => format!(" spent, ${lost:.2} held for a run that was killed,"),
+                n => format!(" spent, ${lost:.2} held for {n} runs that were killed,"),
+            };
             return Err(format!(
-                "the cost cap is spent (${spent:.2} of ${:.2}, --max-cost-usd){kept}",
+                "the cost cap is spent (${spent:.2}{lost} of ${:.2}, --max-cost-usd){kept}",
                 self.cfg.max_cost_usd
             ));
         }
@@ -751,6 +761,7 @@ impl Runs {
             charge: s.charge,
             width,
             max_cost_usd,
+            before_usd: self.known_usd(s.journal),
             scheduled: s.scheduled,
             since,
             changed: watch::channel(0).0,
@@ -906,6 +917,19 @@ impl Runs {
     pub(crate) fn plan_of(&self, id: Uuid) -> Option<Value> {
         let text = std::fs::read(self.cfg.journals.join(id.to_string()).join("plan.json")).ok()?;
         serde_json::from_slice(&text).ok()
+    }
+
+    pub(crate) fn is_headless(&self, id: Uuid) -> bool {
+        self.cfg
+            .journals
+            .join(id.to_string())
+            .join("headless")
+            .exists()
+    }
+
+    fn known_usd(&self, journal: Option<Uuid>) -> f64 {
+        let cost = journal.and_then(|id| cost_of_left(&self.cfg.journals, id));
+        cost.map_or(0.0, |cost| cost.known_usd)
     }
 
     /// The handles this process gave out, oldest first (a ulid sorts by start time).
@@ -1183,16 +1207,8 @@ impl Server {
     }
 
     /// The plan `parsed` (read from `file`) compiles to against this project's drivers.
-    fn plan_for(&self, parsed: &route::Route, file: &str) -> Result<Value, String> {
-        let drivers = busfactory_core::driver::discover::discover(
-            None,
-            &self.project,
-            Some(&self.config.join("drivers")),
-            &[],
-            &[],
-        )
-        .map_err(|e| format!("driver discovery failed: {e}"))?
-        .drivers;
+    pub(crate) fn plan_for(&self, parsed: &route::Route, file: &str) -> Result<Value, String> {
+        let drivers = self.drivers()?.drivers;
         route::compile::compile(parsed, file, &drivers, &self.redactor)
             .map_err(|_| "the route does not compile, no run was started".to_owned())
     }
@@ -1654,6 +1670,7 @@ mod tests {
             charge: 1,
             width: 1,
             max_cost_usd: 1.0,
+            before_usd: 0.0,
             scheduled: false,
             since: SystemTime::now(),
             changed: watch::channel(0).0,

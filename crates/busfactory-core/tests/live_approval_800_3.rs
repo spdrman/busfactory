@@ -478,11 +478,23 @@ fn issue_800_the_screen_says_what_really_holds_for_each_stop() {
         "Tools it has: \"Glob\", \"Grep\", \"Read\"",
         "Model: \"haiku\", from the stop",
         "You never edit anything",
-        "This journey: Stops once it cost ~$2.50, each working CLI can go over by one message.",
+        "This journey: Stops once the cost it knows of reaches ~$2.50. Each working shift or CLI can go over by one message.",
         "does NOT hold: \"omit_project_rules\"",
     ] {
         assert!(shown.contains(needle), "{needle} is not in\n{shown}");
     }
+}
+
+#[test]
+fn issue_800_the_screen_names_the_stops_that_the_limit_does_not_count() {
+    let h = Home::new();
+    let text = ROUTE.replace("mcp =", "max_cost_usd = 2.5\nmcp =").replace(
+        "gate =",
+        "id = \"first\"\ngate =",
+    ) + "\n[[stop]]\nid = \"second\"\ndriver = \"explore\"\nruntime = \"cli.codex\"\nprompt = \"look\"\n";
+    let shown = h.approvals().review(&h.project, &plan(&text), false).0;
+    let says = "Only live stops count for it, and it can't stop the others (second).";
+    assert!(shown.contains(says), "{shown}");
 }
 
 #[test]

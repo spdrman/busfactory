@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use super::cost_words::{stops_once, CostOf};
 use super::driver_handoff::{self, Context, Decision, DriverTransfer, Party};
 use super::durable::{peek, resume_command, DurableError, Input, Run};
 use super::sched::{Action, EventKind, JourneyState, Outcome, RouteScheduler, Status};
@@ -79,6 +80,8 @@ pub trait RoutePort: Send + Sync {
     fn run_cost(&self) -> Option<Arc<RunCost>> {
         None
     }
+
+    fn note(&self, _text: &str) {}
 
     async fn live(&self) -> Result<LiveSetup, String> {
         Err("this program has no terminal host for live CLIs".to_owned())
@@ -192,7 +195,8 @@ pub fn saved(root: &std::path::Path, journey_id: Uuid) -> Result<(String, String
 
 #[derive(Clone, Debug, Default)]
 pub struct CostSoFar {
-    pub limit: Option<f64>,
+    pub stops_once: Option<String>,
+    pub known_usd: f64,
     pub stop_limits: Vec<(String, f64)>,
     pub spent: Option<BTreeMap<String, f64>>,
     pub refused: Option<String>,
@@ -254,7 +258,7 @@ fn cost_so_far(
     let live = found.as_ref().map_or(0.0, |by_stop| by_stop.values().sum());
     let kept = kept_limit(dir, live, more);
     let own = plan["live"]["max_cost_usd"].as_f64();
-    let run = kept.as_ref().map_or(None, |(limit, _)| *limit);
+    let (run, known_usd) = kept.as_ref().map_or((None, live), |kept| *kept);
     let limit = own.into_iter().chain(run).reduce(f64::min);
     let limited = limit.is_some() || !stop_limits.is_empty();
     let unknown = found.as_ref().err().filter(|_| limited);
@@ -266,7 +270,8 @@ fn cost_so_far(
         )
     });
     CostSoFar {
-        limit,
+        stops_once: limit.map(|usd| stops_once(&format!("~${usd:.2}"), &CostOf::LiveOnly(plan))),
+        known_usd,
         stop_limits,
         spent: found.ok(),
         refused,
@@ -470,7 +475,16 @@ pub async fn run(
         }
         run.keep_in(costs);
         if let Some(limit) = limit {
-            run.allow_only(limit - before);
+            run.allow_only(limit, before);
+            let of = CostOf::Run {
+                plan: &plan,
+                headless,
+            };
+            let mut says = stops_once(&format!("~${limit:.2}"), &of);
+            if before > 0.0 {
+                says.push_str(&format!(" ~${before:.2} was spent before this run."));
+            }
+            schedule.port.note(&format!("route {}: {says}", wf.name));
         }
     }
     if grants.resume.is_none() {

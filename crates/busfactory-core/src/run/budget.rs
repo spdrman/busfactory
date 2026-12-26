@@ -7,6 +7,7 @@ use crate::config::Limits;
 #[derive(Debug, Default)]
 struct Purse {
     limit: Option<f64>,
+    resumed: Option<(f64, f64)>,
     spent: f64,
     journeys: Vec<PathBuf>,
 }
@@ -61,19 +62,25 @@ impl RunCost {
         Some((purse.limit? - purse.spent).max(0.0))
     }
 
-    pub fn allow_only(&self, more: f64) {
+    pub fn allow_only(&self, journey_limit: f64, before: f64) {
         let mut purse = self.lock();
-        let limit = purse.spent + more.max(0.0);
-        purse.limit = Some(purse.limit.map_or(limit, |old| old.min(limit)));
+        let limit = purse.spent + (journey_limit - before).max(0.0);
+        if purse.limit.is_none_or(|old| limit < old) {
+            purse.limit = Some(limit);
+            purse.resumed = (before > 0.0).then_some((journey_limit, before));
+        }
     }
 
     pub fn over(&self) -> Option<String> {
         let purse = self.lock();
         let limit = purse.limit.filter(|limit| purse.spent >= *limit)?;
-        Some(format!(
-            "max_cost_usd reached: this run cost ${:.4} of ${limit:.2}",
-            purse.spent
-        ))
+        let spent = purse.spent;
+        Some(match purse.resumed {
+            Some((limit, before)) => format!(
+                "max_cost_usd reached: the limit is ${limit:.2}, ${before:.4} was spent before this run and ${spent:.4} by it"
+            ),
+            None => format!("max_cost_usd reached: this run cost ${spent:.4} of ${limit:.2}"),
+        })
     }
 }
 

@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use super::project::{acts, project_files, Act, ActKind, PROJECT_ENTRIES};
 use crate::persist::fs::{create_private_dir, write_atomic};
 use crate::route::compile::plan_hash;
+use crate::route::cost_words::{stops_once, CostOf};
 use crate::shown::{boxed, columns, fitted, for_a_shell, quoted};
 
 const VERSION: u64 = 1;
@@ -474,17 +475,13 @@ impl Approvals {
                 all.join(", ")
             }
         };
-        let usd = |what: &str, v: &Value| {
-            v.as_f64().map_or("No cost limit.".to_owned(), |usd| {
-                format!(
-                    "{what} once it cost ~${usd:.2}, each working CLI can go over by one message."
-                )
-            })
-        };
+        let journey = plan["live"]["max_cost_usd"].as_f64();
+        let journey = journey.map_or("No cost limit.".to_owned(), |usd| {
+            stops_once(&format!("~${usd:.2}"), &CostOf::LiveOnly(plan))
+        });
         out.push_str(&format!(
-            "\n== The stops ==\nBusfactory tools the CLIs get through MCP: {}\nThis journey: {}\n{COST_LIMIT}\n",
+            "\n== The stops ==\nBusfactory tools the CLIs get through MCP: {}\nThis journey: {journey}\n{COST_LIMIT}\n",
             list(&plan["live"]["mcp"]),
-            usd("Stops", &plan["live"]["max_cost_usd"])
         ));
         for stop in &stops {
             let live = stop["live"] == true;
@@ -506,7 +503,11 @@ impl Approvals {
                     list(&held["tools"]),
                     held["model"].as_str().map_or("not set".to_owned(), quoted),
                     text(&held["model_from"]),
-                    usd("Ends", &held["max_cost_usd"])
+                    held["max_cost_usd"]
+                        .as_f64()
+                        .map_or("No cost limit.".to_owned(), |usd| {
+                            stops_once(&format!("~${usd:.2}"), &CostOf::OneDriver)
+                        })
                 ));
                 if held["not_held"].as_array().is_some_and(|n| !n.is_empty()) {
                     out.push_str(&format!(

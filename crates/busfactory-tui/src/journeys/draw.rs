@@ -588,13 +588,11 @@ fn costs(cost: Option<&CostSoFar>, journey: &Journey) -> String {
         stops.push(format!("{} more", own.len() - stops.len()));
     }
     let stops = stops.join(", ");
-    let limit = match cost.map(|cost| (cost.limit, own.is_empty())) {
+    let limit = match cost.map(|cost| (&cost.stops_once, own.is_empty())) {
         None => "Its cost limit is not known.".to_owned(),
         Some((None, true)) => "No cost limit.".to_owned(),
-        Some((Some(usd), true)) => format!("Stops once it cost ~${usd:.2}, {OVER}."),
-        Some((Some(usd), false)) => {
-            format!("Stops once it cost ~${usd:.2}, {OVER}. Limits of its drivers: {stops}.")
-        }
+        Some((Some(says), true)) => says.clone(),
+        Some((Some(says), false)) => format!("{says} Limits of its drivers: {stops}."),
         Some((None, false)) => {
             format!("No cost limit for all of it. Limits of its drivers: {stops}, {OVER}.")
         }

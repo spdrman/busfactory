@@ -459,7 +459,9 @@ fn issue_800_a_run_that_was_killed_counts_for_all_it_could_have_cost() {
     assert_eq!(done["usage"]["cost_usd"], 0.0, "{done}");
     let next = rig.start("ok");
     assert!(
-        is_error(&next) && message(&next).contains("the cost cap is spent ($1.00 of $1.00"),
+        is_error(&next) && message(&next).contains(
+                "the cost cap is spent ($0.00 spent, $1.00 held for a run that was killed, of $1.00, --max-cost-usd)"
+            ),
         "{next}"
     );
 }

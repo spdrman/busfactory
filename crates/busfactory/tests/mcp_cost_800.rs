@@ -4,6 +4,7 @@ mod common;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -121,6 +122,10 @@ fn home(hangs_at: usize) -> (Xdg, Arc<AtomicUsize>) {
 fn client(home: &Path, flags: &[&str], cost: Value) -> McpClient {
     let mut server = command(home);
     server.args(["mcp", "--allow", "run"]).args(flags);
+    server.env(
+        "PATH",
+        format!("{}:/usr/bin:/bin", home.join("bin").display()),
+    );
     let mut client = McpClient::spawn(server, Protocol::V2025_11_25, home);
     client.capabilities = json!({ "elicitation": { "form": {} } });
     client.answer_elicitation = Some(Box::new(move |form| {
@@ -261,4 +266,112 @@ fn issue_800_nothing_is_left_of_the_servers_cap_after_it_was_spent() {
     over(&mut client, &started);
     let next = client.call(driver, name).unwrap();
     assert!(next.to_string().contains("the cost cap is spent"), "{next}");
+}
+
+fn stop(id: &str, runtime: &str) -> String {
+    format!("[[stop]]\nid = \"{id}\"\ndriver = \"explore\"\nruntime = \"{runtime}\"\nprompt = \"look\"\n\n")
+}
+
+fn chain(home: &Path, stops: &[(&str, &str)]) {
+    let stops: String = stops
+        .iter()
+        .map(|(id, runtime)| stop(id, runtime))
+        .collect();
+    let file = home.join("proj/.busfactory/routes/chain.toml");
+    std::fs::write(file, format!("description = \"d\"\n\n{stops}")).unwrap();
+}
+
+#[test]
+fn issue_800_the_form_says_what_the_number_can_stop_in_this_route() {
+    let (home, _) = home(usize::MAX);
+    let first = "Stops once the cost it knows of reaches this. Each working shift or CLI can go over by one message.";
+    let whole = "Headless Claude Code stops (b) can go over by the whole stop.";
+    let silent = "Codex and Gemini stops (c, d) report no cost, so this can't stop them.";
+    let most = "1 USD is the highest limit you can give.";
+    let [(route, args), (driver, rich)] = calls();
+    let mut client = client(home.path(), &["--max-cost-usd", "1"], json!(5));
+    let mut asked = |tool: &str, args: &Value| {
+        client.call(tool, args.clone()).unwrap();
+        let form = client.elicitations.last().unwrap();
+        let about = &form["requestedSchema"]["properties"]["max_cost_usd"]["description"];
+        about.as_str().unwrap().to_owned()
+    };
+    let (own, claude) = (("a", "busfactory"), ("b", "cli.claude"));
+    let (codex, gemini) = (("c", "cli.codex"), ("d", "cli.gemini"));
+    for (stops, says) in [
+        (vec![own], format!("{first} {most}")),
+        (vec![own, claude], format!("{first} {whole} {most}")),
+        (vec![claude, codex, gemini], format!("{first} {whole} {silent} {most}")),
+        (vec![codex, gemini], format!("This number can't stop anything in this route: Codex and Gemini stops (c, d) report no cost. What does hold: each try of a stop ends after 30 minutes at most. {most}")),
+    ] {
+        chain(home.path(), &stops);
+        assert_eq!(asked(route, &args), says);
+    }
+    assert_eq!(asked(driver, &rich), format!("{first} {most}"));
+    let any = "Headless Claude Code stops can go over by the whole stop. Codex and Gemini stops report no cost, so this can't stop them.";
+    let general = json!({ "name": "general", "input": "x" });
+    assert_eq!(asked(driver, &general), format!("{first} {any} {most}"));
+    chain(home.path(), &[("a", "nothing")]);
+    assert_eq!(asked(route, &args), format!("{first} {any} {most}"));
+}
+
+fn claude_that_costs(home: &Path, usd: f64) {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let open = || std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(&bin, open()).unwrap();
+    let recorded = repo.join("fixtures/claude-code/spike-281");
+    for (from, to) in [
+        ("01-version.txt", "version.txt"),
+        ("02-help.txt", "help.txt"),
+    ] {
+        std::fs::copy(recorded.join(from), bin.join(to)).unwrap();
+    }
+    let package = repo.join("examples/extensions/reference-cli");
+    let stream = std::fs::read_to_string(package.join("fixtures/basic.jsonl")).unwrap();
+    let paid = stream.lines().map(|line| {
+        let mut line: Value = serde_json::from_str(line).unwrap();
+        if line["type"] == "result" {
+            line["total_cost_usd"] = json!(usd);
+        }
+        format!("{line}\n")
+    });
+    std::fs::write(bin.join("stream.jsonl"), paid.collect::<String>()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nD='{}'\ncase \"$1\" in --version) cat \"$D/version.txt\"; exit 0;; --help) cat \"$D/help.txt\"; exit 0;; esac\ncat > /dev/null\necho started >> \"$D/started\"\ncat \"$D/stream.jsonl\"\n",
+        bin.display()
+    );
+    std::fs::write(bin.join("claude"), script).unwrap();
+    std::fs::set_permissions(bin.join("claude"), open()).unwrap();
+    let registry = home.join("registry").display().to_string();
+    let package = package.display().to_string();
+    for args in [
+        ["publish", &package],
+        ["install", "org.devshell.busfactory.reference-cli"],
+    ] {
+        let mut install = command(home);
+        install
+            .args(["extensions", "--registry", &registry])
+            .args(args);
+        let out = install.output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+    }
+}
+
+#[test]
+fn issue_800_headless_claude_stops_count_and_none_starts_over_the_limit() {
+    let (home, _) = home(usize::MAX);
+    claude_that_costs(home.path(), 0.42);
+    let stops = ["a", "b", "c", "d"].map(|id| (id, "cli.claude"));
+    chain(home.path(), &stops);
+    let mut client = client(home.path(), &["--max-cost-usd", "1"], json!(0.5));
+    let [(tool, args), _] = calls();
+    let started = client.call(tool, args).unwrap();
+    let ended = over(&mut client, &started);
+    let began = std::fs::read_to_string(home.path().join("bin/started")).unwrap();
+    assert_eq!(began.lines().count(), 2, "{ended}");
+    assert_ne!(ended["exit_code"], 0, "{ended}");
+    let cost = ended["usage"]["cost_usd"].as_f64().unwrap();
+    assert!((0.84..0.95).contains(&cost), "{ended}");
 }
