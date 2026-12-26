@@ -17,20 +17,6 @@ fn def(name: &str, extra: &str) -> String {
 fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
-fn verdict(r: &Value) -> &'static str {
-    let s = r.to_string();
-    if s.contains("changed since you approved") || s.contains("changed after the question") {
-        "REFUSED-AS-CHANGED"
-    } else if r["isError"] == true {
-        "ERROR"
-    } else if r.is_null() {
-        "NO-FORM"
-    } else if !r.is_object() {
-        "RPC-ERROR"
-    } else {
-        "RAN"
-    }
-}
 fn status(c: &mut McpClient, r: &Value) -> Value {
     let id = r["structuredContent"]["execution"]
         .as_str()
@@ -200,7 +186,7 @@ fn k1_forms_show_the_hooks_that_run() {
                     "driver_eval" => json!({"name":"explore"}),
                     _ => json!({"journey_id": id}),
                 };
-                let (form, r, _) = go(
+                let (form, _, _) = go(
                     mcp_command(
                         &h,
                         &[

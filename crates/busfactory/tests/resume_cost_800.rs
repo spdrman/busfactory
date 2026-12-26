@@ -431,7 +431,11 @@ impl Cell {
             }),
             None,
         ));
-        match tool.resume_without_lead(id, &[], &CancellationToken::new()) {
+        let fingerprint = tool
+            .attached_plan("attached_journey_resume", &id.to_string(), "")
+            .ok()
+            .map(|planned| planned.1);
+        match tool.resume_without_lead(id, &[], &CancellationToken::new(), fingerprint.as_deref()) {
             Ok(_) => "it went on".to_owned(),
             Err(why) => why,
         }
@@ -645,11 +649,11 @@ fn issue_800_every_door_to_a_resume_is_in_the_table() {
             r#"busfactory-core/src/tools/route.rs: fn resume_saved("#,
             r#"busfactory-core/src/tools/route.rs: let own = host::Grants {"#,
             r#"busfactory-core/src/tools/route.rs: pub fn resume_without_lead("#,
-            r#"busfactory-core/src/tools/route.rs: self.resume_saved(journal, &[], session, true)"#,
-            r#"busfactory-core/src/tools/route.rs: self.resume_saved(journal, reconcile, session, false)"#,
+            r#"busfactory-core/src/tools/route.rs: self.resume_saved(journal, &[], session, true, None)"#,
+            r#"busfactory-core/src/tools/route.rs: self.resume_saved(journal, reconcile, session, false, staged)"#,
             r#"busfactory-mcp/src/run.rs: let mut tail = vec!["route".to_owned(), "resume".into(), id.to_string()];"#,
             r#"busfactory-tui/src/app.rs: tool.carry_on(*journey, stop).map(|_| ())"#,
-            r#"busfactory-tui/src/remote.rs: match tool.resume_without_lead(journal, reconcile, stop) {"#,
+            r#"busfactory-tui/src/remote.rs: match tool.resume_without_lead(journal, reconcile, stop, expect.as_deref()) {"#,
             r#"busfactory/src/cli.rs: ["--cwd", "/some/dir", "route", "resume", "id"].as_slice(),"#,
             r#"busfactory/src/main.rs: carry_on: Some(journey_id),"#,
             r#"busfactory/src/startup.rs: grants: std::sync::Mutex::new(ctx.run.route.clone().map(|route| Grants {"#,
