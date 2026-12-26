@@ -651,7 +651,7 @@ fn issue_800_every_door_to_a_resume_is_in_the_table() {
             r#"busfactory-core/src/tools/route.rs: pub fn resume_without_lead("#,
             r#"busfactory-core/src/tools/route.rs: self.resume_saved(journal, &[], session, true, None)"#,
             r#"busfactory-core/src/tools/route.rs: self.resume_saved(journal, reconcile, session, false, staged)"#,
-            r#"busfactory-mcp/src/run.rs: let mut tail = vec!["route".to_owned(), "resume".into(), id.to_string()];"#,
+            r#"busfactory-mcp/src/run.rs: "journey_resume" => vec!["route".to_owned(), "resume".into(), text("journey_id")?],"#,
             r#"busfactory-tui/src/app.rs: tool.carry_on(*journey, stop).map(|_| ())"#,
             r#"busfactory-tui/src/remote.rs: match tool.resume_without_lead(journal, reconcile, stop, expect.as_deref()) {"#,
             r#"busfactory/src/cli.rs: ["--cwd", "/some/dir", "route", "resume", "id"].as_slice(),"#,
