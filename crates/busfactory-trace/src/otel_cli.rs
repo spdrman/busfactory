@@ -104,7 +104,10 @@ pub fn to_otlp(journey: Uuid, route: &str, rows: &[CliTelemetry], redactor: &Red
             }
         }
         if let Some(failure) = &row.failure {
-            attrs.push(attr("busfactory.cli.failure", json!(failure_label(failure))));
+            attrs.push(attr(
+                "busfactory.cli.failure",
+                json!(failure_label(failure)),
+            ));
         }
         for (name, value) in TOKEN_NAMES.iter().zip(
             row.usage
