@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use busfactory_core::ids::DriverName;
 use busfactory_core::route;
 use busfactory_core::route::durable;
+use busfactory_core::route::host::cost_of_left;
 use busfactory_core::route::sched::EventKind;
 use busfactory_core::run::result::escape_markers;
 use busfactory_core::Redactor;
@@ -57,6 +58,7 @@ pub struct ShiftConfig {
     /// `--max-cost-usd`: what the finished runs of this process may have cost in total, and so
     /// the cost limit the next run is started with is whatever is left.
     pub max_cost_usd: f64,
+    pub run_max_cost_usd: f64,
     /// The longest `execution_status` waits, whatever `wait_ms` says.
     pub max_wait: Duration,
     /// How long a cancelled run gets to wind down and write its snapshot before it is killed.
@@ -73,6 +75,7 @@ impl ShiftConfig {
             max_executions: 10,
             max_concurrent_executions: 1,
             max_cost_usd,
+            run_max_cost_usd: f64::INFINITY,
             max_wait: MAX_WAIT,
             cancel_grace: Duration::from_secs(10),
             journals: PathBuf::new(),
@@ -102,6 +105,7 @@ struct View {
     lead: Option<String>,
     session: Option<String>,
     usage: (u64, u64, f64),
+    cost_usd: Option<f64>,
     exit_code: Option<i32>,
     tail: String,
     /// Everything the tail sees, kept longer (the end of it), for `busfactory://executions/{execution}/log`.
@@ -119,6 +123,8 @@ struct Entry {
     charge: u32,
     /// How many of the `--max-concurrent-executions` slots it holds while it lives: the width it was started with.
     width: u32,
+    max_cost_usd: f64,
+    before_usd: f64,
     /// A route's child runs on the scheduler and keeps a journal; a driver's never does, so nothing
     /// looks for one.
     scheduled: bool,
@@ -149,6 +155,11 @@ pub(crate) struct Start {
     pub scheduled: bool,
     /// The scheduler's run, when it is known before the child starts.
     pub journal: Option<Uuid>,
+}
+
+pub(crate) struct Called {
+    pub id: Option<String>,
+    pub max_cost_usd: Option<f64>,
 }
 
 pub(crate) struct Runs {
@@ -264,6 +275,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "execution": handle,
                 "status": { "type": "string" },
                 "session": { "type": ["string", "null"] },
+                "max_cost_usd": { "type": "number" },
             },
             "required": ["execution", "status", "session"],
             "additionalProperties": false,
@@ -290,6 +302,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "execution": handle,
                 "status": { "type": "string" },
                 "session": { "type": ["string", "null"] },
+                "max_cost_usd": { "type": "number" },
             },
             "required": ["execution", "status", "session"],
             "additionalProperties": false,
@@ -345,6 +358,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "execution": handle,
                 "status": { "type": "string" },
                 "session": { "type": ["string", "null"] },
+                "max_cost_usd": { "type": "number" },
             },
             "required": ["execution", "status", "session"],
             "additionalProperties": false,
@@ -571,6 +585,8 @@ impl View {
             }
             Some("SessionEnd") => {
                 self.session = str_of("session");
+                self.usage.2 = ev["cost_usd"].as_f64().unwrap_or(self.usage.2);
+                self.cost_usd = Some(self.usage.2);
                 if self.exit_code.is_none() {
                     self.exit_code = ev
                         .get("exit_code")
@@ -626,10 +642,11 @@ impl Runs {
     fn start(
         &self,
         mut s: Start,
+        typed: Option<f64>,
         project: &std::path::Path,
         allow_tools: &[String],
         redactor: &Redactor,
-    ) -> Result<String, String> {
+    ) -> Result<(String, f64), String> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         // A scheduled route counts the most driver runs it can start, so a fan-out of 20 cannot go past it.
         let used: u32 = entries.values().map(|e| e.charge).sum();
@@ -666,18 +683,41 @@ impl Runs {
             s.tail
                 .splice(at..at, ["--max-parallel".to_owned(), width.to_string()]);
         }
-        let spent: f64 = entries
-            .values()
-            .filter(|e| e.ended())
-            .map(|e| e.view.lock().unwrap_or_else(|p| p.into_inner()).usage.2)
-            .sum();
-        let left = self.cfg.max_cost_usd - spent;
-        if left <= 0.0 {
+        let held: f64 = live.iter().map(|e| e.max_cost_usd).sum();
+        let (mut spent, mut lost, mut killed) = (0.0, 0.0, 0);
+        for e in entries.values().filter(|e| e.ended()) {
+            let view = e.view.lock().unwrap_or_else(|p| p.into_inner());
+            spent += view.cost_usd.unwrap_or_else(|| {
+                let known = (self.known_usd(view.journal) - e.before_usd).max(view.usage.2);
+                let known = known.clamp(0.0, e.max_cost_usd);
+                lost += e.max_cost_usd - known;
+                killed += 1;
+                known
+            });
+        }
+        const LEAST_USD: f64 = 1e-6;
+        let left = self.cfg.max_cost_usd - spent - lost - held;
+        if left < LEAST_USD {
+            let kept = if held > 0.0 {
+                format!(" and ${held:.2} is kept for the runs that are going")
+            } else {
+                String::new()
+            };
+            let lost = match killed {
+                0 => String::new(),
+                1 => format!(" spent, ${lost:.2} held for a run that was killed,"),
+                n => format!(" spent, ${lost:.2} held for {n} runs that were killed,"),
+            };
             return Err(format!(
-                "the cost cap is spent (${spent:.2} of ${:.2}, --max-cost-usd)",
+                "the cost cap is spent (${spent:.2}{lost} of ${:.2}, --max-cost-usd){kept}",
                 self.cfg.max_cost_usd
             ));
         }
+        let share = || left * f64::from(width) / f64::from(budget);
+        let max_cost_usd = typed
+            .unwrap_or_else(share)
+            .min(left)
+            .min(self.cfg.run_max_cost_usd);
 
         let mut cmd = Command::new(&self.cfg.program);
         cmd.arg("--cwd")
@@ -690,7 +730,7 @@ impl Runs {
         // readable by every local user for as long as the child lives, and the input may hold a key.
         cmd.args(&s.tail);
         cmd.env_remove("BUSFACTORY_I_KNOW")
-            .env("BUSFACTORY_MAX_COST_USD", format!("{left}"))
+            .env("BUSFACTORY_MAX_COST_USD", format!("{max_cost_usd}"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -710,6 +750,7 @@ impl Runs {
                 lead: None,
                 session: None,
                 usage: (0, 0, 0.0),
+                cost_usd: None,
                 exit_code: None,
                 tail: String::new(),
                 log: String::new(),
@@ -719,6 +760,8 @@ impl Runs {
             }),
             charge: s.charge,
             width,
+            max_cost_usd,
+            before_usd: self.known_usd(s.journal),
             scheduled: s.scheduled,
             since,
             changed: watch::channel(0).0,
@@ -783,6 +826,9 @@ impl Runs {
                 for a in v.attempts.iter_mut().filter(|a| a.status == "running") {
                     a.status = if v.cancelled { "cancelled" } else { "failed" }.into();
                 }
+                if v.lead.is_none() {
+                    v.cost_usd.get_or_insert(0.0);
+                }
                 v.ended = true;
                 // The last look: once the process is gone nothing asks again.
                 if v.journal.is_none() && entry.scheduled {
@@ -793,7 +839,7 @@ impl Runs {
             entry.done.store(true, Ordering::SeqCst);
             entry.changed.send_modify(|n| *n += 1);
         });
-        Ok(id)
+        Ok((id, max_cost_usd))
     }
 
     /// The `execution_status` body, or `None` for a handle this process never gave out.
@@ -837,6 +883,27 @@ impl Runs {
         if let Some(s) = scheduler {
             body["route_scheduler"] = s;
         }
+        let now_ms = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let live = v.journal.and_then(|j| {
+            let seen = busfactory_core::live::read_live(&self.cfg.journals.join(j.to_string()))?;
+            Some(busfactory_core::live::telemetry(j, &seen, now_ms))
+        });
+        if let Some(clis) = live.filter(|clis| !clis.is_empty()) {
+            body["clis"] = json!(clis);
+        }
+        let held = v.journal.and_then(|j| {
+            use busfactory_core::live::{read_left, read_live};
+            let dir = self.cfg.journals.join(j.to_string());
+            Some(read_live(&dir).or_else(|| read_left(&dir))?.held)
+        });
+        if let Some(held) = held.filter(|held| !held.is_empty()) {
+            let waits = held.iter();
+            body["waits"] = waits
+                .map(|(stop, reason)| json!({ "stop": stop, "reason": reason }))
+                .collect();
+        }
         Some(body)
     }
 
@@ -850,6 +917,19 @@ impl Runs {
     pub(crate) fn plan_of(&self, id: Uuid) -> Option<Value> {
         let text = std::fs::read(self.cfg.journals.join(id.to_string()).join("plan.json")).ok()?;
         serde_json::from_slice(&text).ok()
+    }
+
+    pub(crate) fn is_headless(&self, id: Uuid) -> bool {
+        self.cfg
+            .journals
+            .join(id.to_string())
+            .join("headless")
+            .exists()
+    }
+
+    fn known_usd(&self, journal: Option<Uuid>) -> f64 {
+        let cost = journal.and_then(|id| cost_of_left(&self.cfg.journals, id));
+        cost.map_or(0.0, |cost| cost.known_usd)
     }
 
     /// The handles this process gave out, oldest first (a ulid sorts by start time).
@@ -997,7 +1077,7 @@ impl Server {
         &self,
         args: &Value,
         now: Instant,
-        run: &mut Option<String>,
+        run: &mut Called,
     ) -> Result<CallToolResult, ErrorData> {
         let map = arguments("route_run", args, &["name", "scope", "input"], &["approve"])?;
         let (name, scope, input) = (
@@ -1085,7 +1165,7 @@ impl Server {
             });
             if held {
                 return Ok(self.fail(format!(
-                    "stop {stop} is held for the keyboard: a person approves it with busfactory route run --approve {stop}, not a client; no run was started"
+                    "stop {stop} is held for the keyboard: a person approves it with busfactory route run {name} --approve {stop} and the input, not a client; no run was started"
                 )));
             }
         }
@@ -1127,16 +1207,8 @@ impl Server {
     }
 
     /// The plan `parsed` (read from `file`) compiles to against this project's drivers.
-    fn plan_for(&self, parsed: &route::Route, file: &str) -> Result<Value, String> {
-        let drivers = busfactory_core::driver::discover::discover(
-            None,
-            &self.project,
-            Some(&self.config.join("drivers")),
-            &[],
-            &[],
-        )
-        .map_err(|e| format!("driver discovery failed: {e}"))?
-        .drivers;
+    pub(crate) fn plan_for(&self, parsed: &route::Route, file: &str) -> Result<Value, String> {
+        let drivers = self.drivers()?.drivers;
         route::compile::compile(parsed, file, &drivers, &self.redactor)
             .map_err(|_| "the route does not compile, no run was started".to_owned())
     }
@@ -1147,7 +1219,7 @@ impl Server {
         &self,
         args: &Value,
         now: Instant,
-        run: &mut Option<String>,
+        run: &mut Called,
     ) -> Result<CallToolResult, ErrorData> {
         let map = arguments("journey_resume", args, &["journey_id"], &["approve"])?;
         let approve = approvals("journey_resume", map)?;
@@ -1206,8 +1278,9 @@ impl Server {
                 .any(|h| !h.starts_with(route::driver_handoff::HOLD_PREFIX))
             {
                 return Ok(self.fail(format!(
-                    "stop {stop} is held for the keyboard ({}): a person approves it with busfactory route resume --approve {stop}, not a client; nothing was started",
-                    held.join(", ")
+                    "stop {stop} is held for the keyboard ({}): a person approves it with {}, not a client; nothing was started",
+                    held.join(", "),
+                    durable::resume_command(&runs.cfg.journals, id)
                 )));
             }
         }
@@ -1252,7 +1325,7 @@ impl Server {
         &self,
         args: &Value,
         now: Instant,
-        run: &mut Option<String>,
+        run: &mut Called,
     ) -> Result<CallToolResult, ErrorData> {
         let map = arguments("driver_run", args, &["name", "input"], &[])?;
         let (name, input) = (
@@ -1297,7 +1370,7 @@ impl Server {
     fn begin(
         &self,
         now: Instant,
-        run: &mut Option<String>,
+        run: &mut Called,
         start: Start,
     ) -> Result<CallToolResult, ErrorData> {
         let Some(runs) = &self.runs else {
@@ -1315,14 +1388,20 @@ impl Server {
         }
         match runs.start(
             start,
+            run.max_cost_usd,
             &self.project,
             &self.caps().allow_tools,
             &self.redactor,
         ) {
             Err(why) => Ok(self.fail(why)),
-            Ok(id) => {
-                *run = Some(id.clone());
-                Ok(self.done(json!({ "execution": id, "status": "starting", "session": null })))
+            Ok((id, max_cost_usd)) => {
+                run.id = Some(id.clone());
+                Ok(self.done(json!({
+                    "execution": id,
+                    "status": "starting",
+                    "session": null,
+                    "max_cost_usd": max_cost_usd,
+                })))
             }
         }
     }
@@ -1434,6 +1513,7 @@ mod tests {
             lead: None,
             session: None,
             usage: (0, 0, 0.0),
+            cost_usd: None,
             exit_code: None,
             tail: String::new(),
             log: String::new(),
@@ -1589,6 +1669,8 @@ mod tests {
             view: Mutex::new(v),
             charge: 1,
             width: 1,
+            max_cost_usd: 1.0,
+            before_usd: 0.0,
             scheduled: false,
             since: SystemTime::now(),
             changed: watch::channel(0).0,

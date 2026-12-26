@@ -7,10 +7,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use busfactory_core::route::host::{RoutePort, VendorStop};
+use busfactory_core::live::Journeys;
+use busfactory_core::route::cost_words::CLI_TRY;
+use busfactory_core::route::host::{LiveSetup, RoutePort, VendorStop};
 use busfactory_core::route::{HostError, Runtime, StopOutcome};
 use busfactory_core::run::result::escape_markers;
-use busfactory_core::{expand, DriverDef, DriverName, Redactor, SelectHints, ShiftStatus};
+use busfactory_core::{expand, DriverDef, DriverName, Redactor, RunCost, SelectHints, ShiftStatus};
 use busfactory_extension::extension_id;
 use busfactory_extension::policy::Policy;
 use busfactory_extension::sandbox::{engine_for, prepare, Driver, Grant, TypedValue};
@@ -40,6 +42,11 @@ pub struct Port {
     /// `<state>/traces`, where `busfactory runs` looks.
     pub traces: PathBuf,
     pub redactor: Redactor,
+    pub journeys: Option<Arc<Journeys>>,
+    pub project_entries: usize,
+    pub max_cost_usd: Option<f64>,
+    pub run_cost: Option<Arc<RunCost>>,
+    pub notes: bool,
 }
 
 /// The extension's engine, with the CLI's answer kept on the side. The trace itself stays
@@ -48,6 +55,7 @@ struct Answer {
     inner: Box<dyn Engine>,
     runtime: Runtime,
     text: String,
+    cost_usd: f64,
 }
 
 impl Engine for Answer {
@@ -59,6 +67,9 @@ impl Engine for Answer {
     }
     fn stream_line(&mut self, line: &[u8], at: SystemTime) -> Batch {
         if let Ok(v) = serde_json::from_slice::<Value>(line) {
+            if self.runtime == Runtime::ClaudeCli && v["type"] == "result" {
+                self.cost_usd = v["total_cost_usd"].as_f64().unwrap_or(self.cost_usd);
+            }
             // Claude Code ends with one `result`; Codex sends whole driver messages and the last
             // one is the answer; Gemini sends the answer in assistant chunks.
             let (text, whole) = match self.runtime {
@@ -106,6 +117,27 @@ impl RoutePort for Port {
         Some(self.cwd.clone())
     }
 
+    fn project_entries(&self) -> usize {
+        self.project_entries
+    }
+
+    fn max_cost_usd(&self) -> Option<f64> {
+        match &self.run_cost {
+            Some(run) => run.left(),
+            None => self.max_cost_usd,
+        }
+    }
+
+    fn run_cost(&self) -> Option<Arc<RunCost>> {
+        self.run_cost.clone()
+    }
+
+    fn note(&self, text: &str) {
+        if self.notes {
+            eprintln!("busfactory: {text}");
+        }
+    }
+
     fn drivers(&self) -> IndexMap<DriverName, DriverDef> {
         let Some(launcher) = self.launcher.get() else {
             return IndexMap::new();
@@ -118,6 +150,15 @@ impl RoutePort for Port {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
+    }
+
+    async fn live(&self) -> Result<LiveSetup, String> {
+        #[cfg(unix)]
+        if let Some(journeys) = &self.journeys {
+            return crate::live_host::setup(journeys, &self.cwd).await;
+        }
+        let _ = &self.journeys;
+        Err("this program has no terminal host for live CLIs".to_owned())
     }
 
     fn account(&self, driver: &DriverName, parent: busfactory_core::ShiftId) -> (String, String) {
@@ -165,6 +206,9 @@ impl RoutePort for Port {
     ) -> Result<StopOutcome, HostError> {
         let failed = |why: String| HostError::Failed(clean(&self.redactor.redact(&why), 600));
         let runtime = stop.runtime.as_str();
+        if let Some(why) = self.run_cost.as_ref().and_then(|run| run.over()) {
+            return Err(failed(why));
+        }
         let id = extension_id(stop.runtime)
             .ok_or_else(|| failed(format!("{runtime} has no extension")))?;
         let policy = Policy::load(&self.policy).map_err(|e| failed(format!("policy: {e}")))?;
@@ -207,7 +251,10 @@ impl RoutePort for Port {
                 .filter(|p| p.is_absolute())
                 .collect(),
             parent_env: std::env::vars_os().collect(),
-            ceiling: Limits::default(),
+            ceiling: Limits {
+                wall_time: CLI_TRY,
+                ..Limits::default()
+            },
             extra_programs: policy.extra_official_clis.clone(),
             os: std::env::consts::OS.to_owned(),
             typed,
@@ -237,10 +284,13 @@ impl RoutePort for Port {
             inner: engine_for(&package, attempt),
             runtime: stop.runtime,
             text: String::new(),
+            cost_usd: 0.0,
         };
-        let outcome = supervise(prepared.launch, &mut engine, &mut store, cancel.clone())
-            .await
-            .map_err(|e| failed(format!("{id}: {e}")))?;
+        let outcome = supervise(prepared.launch, &mut engine, &mut store, cancel.clone()).await;
+        if let Some(run) = &self.run_cost {
+            run.add_shift(engine.cost_usd);
+        }
+        let outcome = outcome.map_err(|e| failed(format!("{id}: {e}")))?;
         if outcome.ending == Ending::Cancelled {
             return Err(HostError::Cancelled);
         }

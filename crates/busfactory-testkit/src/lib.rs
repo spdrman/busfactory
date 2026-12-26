@@ -4,6 +4,7 @@
 pub mod capability_matrix;
 pub mod catalog_sync;
 pub mod conformance;
+pub mod live_cli;
 pub mod oauth;
 pub mod replay;
 mod session;

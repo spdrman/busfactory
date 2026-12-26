@@ -31,7 +31,9 @@ use uuid::Uuid;
 use super::compile::{content_hash, plan_refusal};
 use super::driver_handoff::{self, Context, DriverHandoffError, TransferRecord};
 use super::sched::{Action, JourneyState, Outcome, RouteScheduler, Status};
+use crate::live;
 use crate::persist::fs::{create_private_dir, version_refusal};
+use crate::shown::for_a_shell;
 
 pub const JOURNAL_VERSION: u32 = 2;
 
@@ -329,6 +331,7 @@ pub struct Peek {
     /// A process holds the journey.
     pub live: bool,
     pub since: std::collections::BTreeMap<String, u64>,
+    pub attempt_id: Uuid,
 }
 
 /// Reads run `journey_id` without changing it: nothing is written, truncated or marked interrupted,
@@ -378,9 +381,55 @@ pub fn peek(root: &Path, journey_id: Uuid) -> Result<Peek, DurableError> {
             records,
             live,
             since,
+            attempt_id,
         });
     }
     Err(journal_error(&dir, "no attempt has begun"))
+}
+
+pub fn resume_command(root: &Path, journey_id: Uuid) -> String {
+    let dir = root.join(journey_id.to_string());
+    let mut command = format!("busfactory route resume {journey_id}");
+    let headless = dir.join("headless").exists();
+    if headless {
+        command.push_str(" --headless");
+    }
+    if let Ok(found) = peek(root, journey_id) {
+        let plan = fs::read(dir.join("plan.json")).unwrap_or_default();
+        let plan: Value = serde_json::from_slice(&plan).unwrap_or_default();
+        let all = attempts(root, journey_id).unwrap_or_default();
+        let clis = all
+            .last()
+            .is_some_and(|a| live::journal_path(&dir, *a).exists());
+        let mut next = found.route_scheduler;
+        next.interrupt();
+        next.resume();
+        let mut named = BTreeSet::new();
+        for stop in plan["stops"].as_array().into_iter().flatten() {
+            let key = stop["key"].as_str().unwrap_or_default();
+            if clis
+                && !headless
+                && stop["live"] == true
+                && next.status(key) == Some(&Status::RequiresReconciliation)
+                && next.reconcile(key, false, "nobody yet").is_ok()
+            {
+                named.insert(key.to_owned());
+            }
+        }
+        next.advance();
+        for (key, status) in next.stops() {
+            if named.contains(key) || *status == Status::WaitingApproval {
+                command.push_str(&format!(" --approve {key}"));
+            }
+        }
+    }
+    let here = std::env::current_dir().and_then(|here| here.canonicalize());
+    if let Ok(project) = fs::read_to_string(dir.join("project.txt")) {
+        if here.is_ok_and(|here| here != Path::new(&project)) {
+            command.push_str(&format!(" --cwd {}", for_a_shell(&project)));
+        }
+    }
+    command
 }
 
 impl Peek {

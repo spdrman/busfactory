@@ -34,6 +34,7 @@ const MAX_RETRIES: u32 = 5;
 const REASON_BYTES: usize = 2048;
 
 pub mod compile;
+pub mod cost_words;
 pub mod distribution;
 pub mod driver_handoff;
 pub mod durable;
@@ -47,7 +48,7 @@ pub mod native;
 pub mod sched;
 pub mod timeline;
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Route {
     pub name: String,
     pub description: String,
@@ -60,10 +61,19 @@ pub struct Route {
     pub limits: Option<RouteLimits>,
     /// `[approvals] required_for`: what needs a person's yes before it happens.
     pub approvals: Vec<Capability>,
+    pub live: Option<LiveConfig>,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct LiveConfig {
+    pub permission_mode: crate::live::PermissionMode,
+    pub mcp: Vec<crate::live::LiveCap>,
+    pub max_cost_usd: Option<f64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Stop {
+    pub live: bool,
     /// Overrides the driver's model for this stop (#309).
     pub model: Option<String>,
     /// The stop's key (`Route::key`), worked out once when the file is read.
@@ -243,6 +253,7 @@ struct File {
     connections: Vec<RawConnection>,
     limits: Option<RouteLimits>,
     approvals: Option<RawApprovals>,
+    live: Option<RawLive>,
     /// `[ui]`: where the designer put each stop's node. Nothing here reads it.
     #[serde(default, rename = "ui")]
     _ui: Option<serde::de::IgnoredAny>,
@@ -250,7 +261,19 @@ struct File {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawLive {
+    #[serde(default)]
+    permission_mode: crate::live::PermissionMode,
+    #[serde(default)]
+    mcp: Vec<crate::live::LiveCap>,
+    max_cost_usd: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawStop {
+    #[serde(default)]
+    live: bool,
     driver: String,
     prompt: String,
     model: Option<String>,
@@ -351,6 +374,7 @@ impl Route {
         // With connections the order of the file is not the order of the journey, so which stop comes
         // before which is the graph's to say (`graph::check`), not the loop's.
         let routed = !file.connections.is_empty();
+        let has_live = file.stops.iter().any(|s| s.live);
         let mut stops: Vec<Stop> = Vec::new();
         for (i, raw) in file.stops.into_iter().enumerate() {
             let n = i + 1;
@@ -358,6 +382,14 @@ impl Route {
             let driver = DriverName::new(&raw.driver).map_err(|e| bad(e.to_string()))?;
             if raw.prompt.trim().is_empty() {
                 return Err(bad("the prompt is empty".into()));
+            }
+            if raw.live && raw.runtime != Runtime::ClaudeCli {
+                return Err(bad("live = true needs runtime = \"cli.claude\"".into()));
+            }
+            if raw.live && raw.mode == Mode::Native {
+                return Err(bad(
+                    "a native stop is a subagent of its parent and has no CLI of its own, so it cannot be live".into(),
+                ));
             }
             let mut seen = Vec::new();
             scan(&raw.prompt, |_, key| seen.extend(key))
@@ -390,6 +422,16 @@ impl Route {
             };
             if raw.gate.as_deref().is_some_and(|g| g.trim().is_empty()) {
                 return Err(bad("the gate is empty".into()));
+            }
+            if let Some(gate) = raw.gate.as_deref().filter(|_| has_live) {
+                const LINES: usize = 200;
+                const BYTES: usize = 8 * 1024;
+                let (lines, bytes) = (gate.lines().count(), gate.len());
+                if lines > LINES || bytes > BYTES {
+                    return Err(bad(format!(
+                        "the gate has {lines} lines and {bytes} bytes. A person has to read it before a route with live stops runs, so it may have at most {LINES} lines and {BYTES} bytes: put the rest into a script and call that"
+                    )));
+                }
             }
             let id = raw
                 .id
@@ -433,6 +475,7 @@ impl Route {
                 isolation: raw.isolation,
                 output: raw.output,
                 attach_to: raw.attach_to,
+                live: raw.live,
             });
         }
         let keys = stop_keys(
@@ -468,6 +511,39 @@ impl Route {
                 max_iterations: r.max_iterations,
             });
         }
+        let any_live = stops.iter().any(|s| s.live);
+        if any_live && cfg!(windows) {
+            return Err(RouteError::Invalid(
+                "a live stop needs a pty host, which this platform does not have".into(),
+            ));
+        }
+        if file.live.is_some() && !any_live {
+            return Err(RouteError::Invalid(
+                "[live] is for a route with a live stop (live = true on a cli.claude stop)".into(),
+            ));
+        }
+        if let Some(usd) = file.live.as_ref().and_then(|l| l.max_cost_usd) {
+            if !(usd.is_finite() && usd > 0.0) {
+                return Err(RouteError::Invalid(format!(
+                    "live.max_cost_usd = {usd}: want a number above 0"
+                )));
+            }
+        }
+        let live = any_live.then(|| {
+            let table = file.live.unwrap_or(RawLive {
+                permission_mode: crate::live::PermissionMode::default(),
+                mcp: Vec::new(),
+                max_cost_usd: None,
+            });
+            let mut mcp = table.mcp;
+            mcp.sort();
+            mcp.dedup();
+            LiveConfig {
+                permission_mode: table.permission_mode,
+                mcp,
+                max_cost_usd: table.max_cost_usd,
+            }
+        });
         let wf = Self {
             name: file.name.unwrap_or_else(|| stem.to_owned()),
             description: file.description,
@@ -476,7 +552,14 @@ impl Route {
             connections,
             limits: file.limits,
             approvals: file.approvals.map(|a| a.required_for).unwrap_or_default(),
+            live,
         };
+        if let Some(i) = (0..wf.stops.len()).find(|&i| wf.stops[i].live && wf.native(i)) {
+            return Err(RouteError::Stop {
+                stop: i + 1,
+                why: "a native stop is a subagent of its parent and has no CLI of its own, so it cannot be live".into(),
+            });
+        }
         graph::check(&wf)?;
         Ok(wf)
     }
@@ -535,6 +618,14 @@ impl Route {
             }
             Some(k) => self.index(&k),
         }
+    }
+
+    pub fn runs_without_lead(&self) -> bool {
+        !self.stops.is_empty()
+            && self
+                .stops
+                .iter()
+                .all(|s| s.live || s.runtime == Runtime::Attached)
     }
 
     /// Whether a stop hands its work to the attached driver session (#353). Only the interactive
@@ -1219,6 +1310,8 @@ pub struct RouteRow {
     pub bundle: Option<String>,
     /// Every stop has `runtime = "attached"` (#529), so no lead or account is needed to start it.
     pub all_attached: bool,
+    /// Every stop is live or attached (#800): the interactive session starts it without a lead.
+    pub without_lead: bool,
 }
 
 /// The rows of `dirs` (as `list` finds them); the first directory is the project's. Text from a
@@ -1230,6 +1323,7 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<RouteRow> {
             let all_attached = found.parsed.as_ref().is_ok_and(|w| {
                 !w.stops.is_empty() && w.stops.iter().all(|s| s.runtime == Runtime::Attached)
             });
+            let without_lead = found.parsed.as_ref().is_ok_and(Route::runs_without_lead);
             let (description, drivers, error, runner) = match &found.parsed {
                 Ok(w) => {
                     let (runner, error) = match found.runner() {
@@ -1259,6 +1353,7 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<RouteRow> {
                 runner,
                 bundle: found.bundle,
                 all_attached,
+                without_lead,
             }
         })
         .collect()

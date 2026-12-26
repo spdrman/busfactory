@@ -25,6 +25,9 @@ use crate::logging;
 use crate::mcp_http;
 
 pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, BusfactoryError> {
+    if let Some(link) = &args.journey_link {
+        return crate::journey_cmd::serve(g, link, redactor);
+    }
     if args.depot && args.http.is_some() {
         return Err(BusfactoryError::Usage(
             "--depot is served on stdio only: its paths are the caller's own machine".into(),
@@ -174,6 +177,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             args.max_cost_usd
                 .unwrap_or(loaded.config.limits.max_cost_usd),
         );
+        runs.run_max_cost_usd = loaded.config.limits.max_cost_usd;
         runs.max_executions = args.max_executions.unwrap_or(runs.max_executions);
         runs.max_concurrent_executions = args
             .max_concurrent_executions
@@ -184,7 +188,9 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     };
     let confirm = ConfirmConfig {
         elicit: args.confirm == ConfirmMode::Elicit,
-        run_cap_usd: runs.as_ref().map(|r| r.max_cost_usd),
+        run_cap_usd: runs
+            .as_ref()
+            .map(|r| r.max_cost_usd.min(r.run_max_cost_usd)),
         ..ConfirmConfig::default()
     };
     let mut server = Server::new(
@@ -260,7 +266,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
 
 /// The fleet behind `--depot`: the coordinator over HTTP, and the same luggage packer
 /// `busfactory depot submit` uses. The MCP tools check the workspace roots before they call it.
-fn depot_fleet(
+pub(crate) fn depot_fleet(
     config: DepotConfig,
     flag: Option<&Path>,
     coordinator: Option<&str>,

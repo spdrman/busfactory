@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "busfactory route ps --json",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["journey", "route", "state", "waits"],
+    "properties": {
+      "journey": { "type": "string" },
+      "route": { "type": "string" },
+      "state": { "type": "string" },
+      "waits": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["stop", "reason"],
+          "properties": {
+            "stop": { "type": "string" },
+            "reason": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

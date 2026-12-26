@@ -135,6 +135,8 @@ A run is a child `busfactory run --route <name> --json` of the server process, s
 
 Once a scheduled run has planned, `execution_status` gains `route_scheduler: {journey_id, state, live, stops, running}`. Each stop is `{stop, driver, parent, status}` with `status` one of `queued`, `held`, `running`, `done`, `failed`, `skipped`, `cancelled`, `interrupted` or `needs_reconciliation`; a held stop also lists what it waits for in `held_for`. `running` names the stops going at once, and a stop the journal calls running while no process holds the run is shown as `interrupted`. `journey_id` is what `journey_resume` takes. The view is read from the run's journal without changing it, and the stops are not the model's words, so they are not wrapped as data.
 
+When a stop of a live Journey needs a new approval, `execution_status` has `waits`, one `{stop, reason}` per stop, also after the run ended for it. When the run is a Journey with live CLIs (#800) and the process that owns it still holds its lock, it also has `clis`, one row per CLI: `stop`, `attempt`, `account`, `state`, `needs_person`, `started_ms`, `ended_ms`, `in_state_ms`, `stop_ms`, `usage`, `stalled` and `failure`. `usage` is `null` while nothing is known, and its `estimated_cost_usd` is `null` when only the tokens are, so an unknown number is never read as zero. The field is not there for any other run, and older clients that do not look for it see no change.
+
 *Approval.* `approve` is the MCP form of `--approve <stop>`, with one difference: a client can only give the yes that the route does not keep for a person. A stop that the route's own `[approvals]` holds (and any other hold that is not a transfer consent) is held for the keyboard, and `route_run` or `journey_resume` with that stop in `approve` is an `isError` that starts nothing; so is naming a stop the route does not have, or one that is not waiting. The answer to "did this cut-off stop happen" (`--applied`, `--not-applied`) is a person's too, and there is no MCP form of it.
 
 *Caps.* The three caps count what the route scheduler runs. `--max-executions` is charged one execution for a chain and, for a scheduled route, the most driver runs its plan says it can start (`envelope.worst_case_driver_shifts`, so routes back and retries count; a resume is charged the stops it has left), and a start that would pass the cap is an `isError`. `--max-concurrent-executions` bounds the stops that may run at once as well as the live runs: each live run holds as many slots as stops it may run at once, a scheduled run is started with `--max-parallel` set to its width, cut to what is left when it is wider (the plan and its hash are not touched; the route scheduler records the cap in the run's journal), and one that finds no slot left is an `isError`. `running` never lists more than the cap. `busfactory route run|resume` and `run --route` take `--max-parallel N` for the same purpose; it only ever lowers the route's own limit. `journey_resume` only resumes a run of a route this project has, that a run may start (the gate trust of `route_run`) and that has not changed since it was planned. `--max-cost-usd` goes to the child as its cost cap, so every stop it starts spends from the one budget. The rate limit, `--confirm` (a resume asks for the name of the route the run was planned from) and `--allow run` apply as before.
@@ -155,7 +157,9 @@ The caps are process flags, so a model can neither see nor change them:
 
 * `--max-executions` (10): the eleventh `route_run` is an `isError`.
 * `--max-concurrent-executions` (1): a second execution while one is live is an `isError`.
-* `--max-cost-usd` (`limits.max_cost_usd`): the sum of the finished runs' `cost_usd`. Each run starts with what is left of it as its own limit, so a run that would overspend ends with the budget reason and exit code 8; once it is spent no run starts.
+* `--max-cost-usd` (`limits.max_cost_usd`): what all runs of this server may cost together. Each run gets a limit when it starts, and that amount is kept for it until it ends, so starting ten at once doesn't get past the cap. The limit is the smallest of the number you typed in the form, what is left of the cap and `limits.max_cost_usd`. Without a typed number a run gets its share of what is left, by the slots of `--max-concurrent-executions` it takes, which is all of it when one run goes at a time. The answer to `route_run`, `driver_run` and `journey_resume` has it as `max_cost_usd`. When the run ends I count what it really cost and the rest is free again. A run that was killed before it could say what it cost counts for all it was given, and the refusal says how much is held for it.
+
+  The limit is for the whole run: the lead, every driver it starts and every live CLI. It holds next to the limits of the route and of its drivers, and whichever is reached first ends the work. It is checked after each message, so every shift or CLI that is working can go over by one message. A `driver_run` that reaches it ends with exit code 8. In a route the stop fails with that reason and nothing else starts, with 8 or 10. A headless Claude Code stop reports its cost only at its end, so it can go over by the whole stop. Codex and Gemini stops report no cost, so the limit can't stop them, and in a route with only such stops it stops nothing. What holds there is that each try of a stop ends after 30 minutes at most, and that no stop starts after `max_wall_seconds`. The cap of the server doesn't count them either. The limit is stored with the journey, and a resume can lower it and never raise it. If a live CLI worked and never reported a cost, the journey is not resumed. Start it anew for a higher limit.
 * 5 `route_run` and `driver_run` calls a minute, together.
 
 When stdin closes (or the HTTP server stops) every live run gets SIGINT, 10 seconds to write its snapshot, and then a kill. Handles live as long as the process; a handle from an earlier process is an unknown one.
@@ -199,7 +203,7 @@ A call starts `busfactory --cwd <project> <command> ...` as a child of the serve
 
 `busfactory mcp` starts a run when a client asks. For a run that starts without anyone asking (every morning, say) a scheduler outside busfactory starts the same child, and busfactory does not install or keep that scheduler. There is no daemon: `docs/DECISIONS.md` (D-391) says why, and what would reopen it.
 
-The command is `busfactory run --driver <name> --permission-mode dont-ask --cwd <project> -- '<prompt>'`. Nothing can answer a prompt, so a tool call that would ask is denied; add `--allow 'bash(cargo *)'` for what the run may do. Put the cost limit in `BUSFACTORY_MAX_COST_USD` (the run ends with exit code 8 when it is spent), and use a full path to the binary, since cron, launchd and systemd do not have your `PATH`. The prompt is on the command line here, so keep keys out of it.
+The command is `busfactory run --driver <name> --permission-mode dont-ask --cwd <project> -- '<prompt>'`. Nothing can answer a prompt, so a tool call that would ask is denied; add `--allow 'bash(cargo *)'` for what the run may do. Put the cost limit in `BUSFACTORY_MAX_COST_USD` (it holds for the whole run with all its drivers and live CLIs, and the run ends with exit code 8 when it is spent), and use a full path to the binary, since cron, launchd and systemd do not have your `PATH`. The prompt is on the command line here, so keep keys out of it.
 
 Write the run as a `[[timetable]]` in the user config (spec 07 section 3; a project's `settings.toml` can't set one, it is ignored with a warning) and let `busfactory timetable print [<name>]` render it. It prints a crontab line, a launchd plist and a systemd service with its timer, and nothing else: it installs nothing, starts nothing and writes no file. `--bin <path>` sets the binary (default: this one) and `--json` gives the same text as data. `cron` is five fields; a day of month together with a day of week is refused, because cron runs on either and launchd and systemd only on both.
 
@@ -217,6 +221,7 @@ What a scheduler should do with the exit code of `busfactory run` (06 section 3)
 | 5 | the provider failed after its retries | try again later; the next tick is usually enough |
 | 7 | interrupted (SIGINT or SIGTERM) | nothing, or look at why it was stopped |
 | 8 | the token or cost budget was spent | raise `max_cost_usd` or shrink the prompt; do not retry in a loop |
+| 9 | the journey of a route needs a person | look at it, then `busfactory route resume <journey>` |
 | 3, 4 | config or driver definition invalid; no credential | fix it, a retry will fail the same way |
 | 6, 10 | a tool was denied, or the run failed or ended partial | alert someone; add an `--allow` or fix the prompt |
 | 1, 2 | unexpected error, usage error | alert someone |
@@ -463,12 +468,28 @@ session's token, or any lineage as long as the bound (1), is refused. The echo i
 `next_stop` when a turn ends, bounded and off until you create a marker file. busfactory never installs it, and it never answers a
 permission prompt or an elicitation. Channels (`--dangerously-load-development-channels`) are a later opt-in and are not here.
 
+## The server of one live CLI (`--journey-link`, #800)
+
+`busfactory mcp --journey-link <file>` is not the server of the other sections. Busfactory starts it as the one MCP server of a live Claude Code CLI (`--mcp-config` with `--strict-mcp-config`), and the file names that CLI's socket and token file and the depot tools its route asked for. It stands alone: it takes no `--allow`, `--session`, `--http` or any other flag, and it has no resources, no prompts and no capability to change.
+
+| Tool | What it does |
+|---|---|
+| `journey_status` | this journey's stops and their states, and this CLI's own stop |
+| `next_stop` | the task of this CLI again, for instance after a compaction; after the result it says there is nothing more |
+| `stop_note` | one line of at most 200 characters for the tab |
+| `gate_request {question}` | asks the person; the answer is the result, or the next prompt when it takes more than 60 seconds |
+| `stop_result` with `completed` and `summary` | finishes the stop, summary at most 24 KiB; the first call counts |
+| the depot tools that read | only with `mcp = ["depot_read"]` in the route's `[live]` table |
+| `depot_submit` | only with `mcp = ["depot_submit"]` |
+
+No tool takes a journey, a CLI or a route, and a call with an argument it does not list is `-32602`. Which CLI is asking comes from the connection: each CLI has its own socket in a private directory and its own random token in a 0600 file, the token is compared in constant time, the peer has to be this user, and it has to be a process below that CLI. A CLI that reads another one's token file still cannot use it. This keeps a misled model inside its journey; it is not a wall against a program that runs as you.
+
 ## Confirmation
 
 `route_create`, `route_update` and `route_run` can stop and ask you before they do anything, and so can the four session tools that change a live session. This is a second check on top of the flags, not a replacement: a tool that is off is still not listed, whatever you answer.
 
 * **When.** Only when the tool is listed (its flag is on) and the client declared `elicitation` in form mode when it connected. A client that did not declare it is never asked, and the call goes on as it always did, because the flags are then the only gate. A client that did declare it and calls with no target the form could ask about (the argument is missing, empty, of the wrong type, or names a route or journey this server does not know) is refused: the call ends as an `isError` and nothing is written or started. A bare `elicitation: {}` counts as form mode.
-* **What is asked.** A form with one field, the route name, which you have to retype exactly. For `session_send`, `session_command`, `session_cancel` and `session_permission` it is the last 8 characters of the live session's id (its random part), which the form shows. For `route_run` under a cost cap it also holds `max_cost_usd`, with the cap as its maximum, so the cost line of a run is in front of you before it starts. Only `accept` with the exact name goes on. `decline`, `cancel`, a different name or a cost that is missing or over the cap ends the call as an `isError` and nothing is written or started. The form never asks for a credential, and the answer is compared on the server.
+* **What is asked.** A form with one field, the route name, which you have to retype exactly. For `session_send`, `session_command`, `session_cancel` and `session_permission` it is the last 8 characters of the live session's id (its random part), which the form shows. For `route_run`, `driver_run` and `journey_resume` it also holds `max_cost_usd`, with the smaller of `--max-cost-usd` and `limits.max_cost_usd` as its maximum. What you type there is the limit the run gets, or less if less is left of the cap. The text of the field is made from the route or driver: it names the headless Claude Code stops, which can go over by the whole stop, and the Codex and Gemini stops, which the number can't stop. When the route can't be read, or the driver may start routes itself, it says so for any such stop. Only `accept` with the exact name goes on. `decline`, `cancel`, a different name or a cost that is missing, not a number, 0, negative or over that maximum ends the call as an `isError` and nothing is written or started. The form never asks for a credential, and the answer is compared on the server.
 * **How, per protocol.** A `2025-11-25` client gets an `elicitation/create` request in the middle of the call. A `2026-07-28` client gets an `input_required` result (multi round-trip requests, MRTR) carrying a `requestState`, and retries the same call with its answer. The `requestState` is sealed with an HMAC under a key made when the process starts and never stored. It is bound to the tool, the exact arguments and the client, it is good once for 10 minutes, and a state that was edited, expired, replayed or taken from another client is one `isError`.
 * **Turning it off.** `busfactory mcp --confirm never` skips the form, for scripted use where nobody is there to answer. The flags stay the only gate. The default is `--confirm elicit`.
 
@@ -564,6 +585,9 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `route plan` | `route_plan` | `default` (read-only) | - | - |
 | `route run` | `route_run` | `--allow run` | - | - |
 | `route resume` | `journey_resume` | `--allow run` | - | - |
+| `route approve` | - | - | the approval of a route with live stops is given at a keyboard only, so no client can give it | - |
+| `route ps` | - | - | lists the journeys running in the terminals of this user, which only that user at a keyboard needs | - |
+| `route stop` | - | - | stops a journey that another busfactory process owns, which is the keyboard's to do | - |
 | `route pack` | `route_pack` | `route-pack` | - | - |
 | `route install` | `route_install` | `route-install` | - | - |
 | `route diff` | `route_diff` | `route-diff` | - | - |

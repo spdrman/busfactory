@@ -18,6 +18,7 @@ pub mod compare;
 pub mod eval;
 pub mod experiment;
 pub mod otel;
+pub mod otel_cli;
 mod project;
 pub mod replay;
 mod store;
