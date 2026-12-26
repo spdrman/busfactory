@@ -7,14 +7,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::project::{acts, project_files};
+use super::project::{acts, project_files, Act, ActKind};
 use crate::persist::fs::{create_private_dir, write_atomic};
 use crate::route::compile::plan_hash;
-use crate::shown::{boxed, quoted};
+use crate::shown::{boxed, columns, fitted, quoted};
 
 const VERSION: u64 = 1;
 const FILE_MAX: u64 = 1024 * 1024;
 const LINES_SHOWN: usize = 40;
+const ACTS_SHOWN: usize = 10;
+const COST_LIMIT: &str = "A limit on the cost counts every try of a stop and what was spent before a restart. It is Claude Code's own estimate, checked after each message, so every CLI that is working can go over it by one message, and it never fires if Claude Code reports no cost.";
+const NOT_COVERED: &str = "It does not cover your own settings (~/.claude), managed settings, a CLAUDE.md above the top of this repository (or above this folder when there is no .git) or in an outer repository, a CLAUDE.md in a folder below this one, files that a CLAUDE.md imports, .claude/workflows, or scripts and programs that a hook, a gate or a skill starts from elsewhere.";
 const DOMAIN: &[u8] = b"busfactory live approval v1\0";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -27,9 +30,11 @@ pub enum Why {
 
 impl Why {
     pub fn refusal(&self, route: &str) -> String {
-        let ask = format!(
-            "run busfactory route approve {route} at a keyboard, in a terminal; nothing was started"
-        );
+        format!("{}; nothing was started", self.asks(route))
+    }
+
+    pub fn asks(&self, route: &str) -> String {
+        let ask = format!("run busfactory route approve {route} at a keyboard, in a terminal");
         match self {
             Why::First => format!("route {route} has live stops and nobody approved it here: {ask}"),
             Why::Changed(what) => format!(
@@ -364,7 +369,7 @@ impl Approvals {
         std::fs::rename(&self.file, target)
     }
 
-    pub fn review(&self, project: &Path, plan: &Value, all: bool) -> String {
+    pub fn review(&self, project: &Path, plan: &Value, all: bool) -> (String, bool) {
         let most = if all { usize::MAX } else { LINES_SHOWN };
         let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         let shown = project_key(project).unwrap_or_else(|_| project.display().to_string());
@@ -392,27 +397,49 @@ impl Approvals {
 
         let stops: Vec<&Value> = plan["stops"].as_array().into_iter().flatten().collect();
         out.push_str("\n== What runs or is allowed without asking you again ==\n");
-        let mut quiet = true;
+        let mut acting: Vec<Act> = Vec::new();
         for stop in &stops {
             let Some(gate) = stop["gate"].as_str() else {
                 continue;
             };
-            quiet = false;
+            let key = text(&stop["key"]);
             out.push_str(&format!(
                 "GATE of stop {}, a shell command that runs as you:\n{}",
-                quoted(&text(&stop["key"])),
+                quoted(&key),
                 boxed(gate, usize::MAX)
             ));
             if runs_a_script(gate) {
                 out.push_str("  This gate runs a script of the repository: the approval covers the command, not what the script does today.\n");
             }
+            if gate.chars().any(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')) {
+                out.push_str("  This gate has letters that are written from right to left: your terminal may show it in another order than it runs.\n");
+            }
+            acting.push(Act {
+                kind: ActKind::Gate,
+                from: key,
+                text: gate.to_owned(),
+            });
         }
         let files = project_files(Path::new(&shown));
         let from_files = files.as_ref().map(|f| acts(f, most)).unwrap_or_default();
-        quiet &= from_files.is_empty();
-        out.push_str(&from_files);
-        if quiet {
-            out.push_str("Nothing: no gate, no hook and no permission rule in this project.\n");
+        out.push_str(&from_files.detail);
+        let some =
+            |n: usize, one: &str, more: &str| format!("{n} {}", if n == 1 { one } else { more });
+        let looked_at = format!(
+            "{} (hooks, permissions, servers and every other key) and {} (the keys at the start, and commands marked with !)",
+            some(from_files.settings_files, "settings file", "settings files"),
+            some(
+                from_files.text_files,
+                "skill, agent and command file",
+                "skill, agent and command files"
+            )
+        );
+        acting.extend(from_files.all);
+        acting.sort_by_key(|act| act.kind);
+        if acting.is_empty() {
+            out.push_str(&format!(
+                "No gate in the route. No hook, command or permission rule in what was looked at: {looked_at}.\n"
+            ));
         }
 
         let list = |v: &Value| {
@@ -430,11 +457,11 @@ impl Approvals {
         };
         let usd = |v: &Value| {
             v.as_f64().map_or("no limit".to_owned(), |usd| {
-                format!("${usd:.2}, checked between messages")
+                format!("${usd:.2}, checked after each message")
             })
         };
         out.push_str(&format!(
-            "\n== The stops ==\nBusfactory tools the CLIs get through MCP: {}\nMost this journey may cost: {}\n",
+            "\n== The stops ==\nBusfactory tools the CLIs get through MCP: {}\nMost this journey may cost: {}\n{COST_LIMIT}\n",
             list(&plan["live"]["mcp"]),
             usd(&plan["live"]["max_cost_usd"])
         ));
@@ -488,25 +515,63 @@ impl Approvals {
         out.push_str("\n== What the CLI itself loads from this project ==\n");
         match &files {
             Err(why) => out.push_str(&format!("These files cannot be approved: {why}\n")),
-            Ok(files) => {
+            Ok(files) if all => {
                 for file in files {
                     out.push_str(&format!(
-                        "  {}, {} bytes, sha256 {}\n",
+                        "  {}, {} bytes, sha256 {}\n{}",
                         quoted(&file.path),
                         file.bytes.len(),
-                        &file.sha256[..12]
+                        &file.sha256[..12],
+                        boxed(&String::from_utf8_lossy(&file.bytes), most)
                     ));
-                    if all {
-                        out.push_str(&boxed(&String::from_utf8_lossy(&file.bytes), most));
-                    }
-                }
-                if files.is_empty() {
-                    out.push_str("  nothing\n");
                 }
             }
+            Ok(files) => out.push_str(&format!(
+                "  {}, {} bytes together: type all to see every one of them\n",
+                some(files.len(), "file", "files"),
+                files.iter().map(|f| f.bytes.len()).sum::<usize>()
+            )),
         }
-        out.push_str("Your yes covers these files as they are now, and a change asks again. It does not cover your own settings (~/.claude), a CLAUDE.md in a folder below this one, files that a CLAUDE.md imports, or scripts and programs that a hook, a gate or a skill starts from elsewhere.\n");
-        out
+        out.push_str(&format!(
+            "Your yes covers these files as they are now, and a change asks again. {NOT_COVERED}\n"
+        ));
+
+        let many = |kinds: &[ActKind]| acting.iter().filter(|a| kinds.contains(&a.kind)).count();
+        let rules = many(&[ActKind::Rule, ActKind::Refusal]);
+        out.push_str(&format!(
+            "\nOnce more, this runs or is allowed without asking you again: {}, {}, {}, {}\n",
+            some(many(&[ActKind::Gate]), "gate", "gates"),
+            some(
+                many(&[ActKind::Hook]),
+                "hook or command",
+                "hooks or commands"
+            ),
+            some(rules, "permission rule", "permission rules"),
+            some(many(&[ActKind::Setting]), "other setting", "other settings"),
+        ));
+        let listed = if all { usize::MAX } else { ACTS_SHOWN };
+        for act in acting.iter().take(listed) {
+            let label = match act.kind {
+                ActKind::Gate => "GATE",
+                ActKind::Hook => "HOOK",
+                ActKind::Setting => "SETTING",
+                ActKind::Rule | ActKind::Refusal => "RULE",
+            };
+            let start = format!("  {label:<7} {}: ", fitted(&act.from, 28));
+            let left = 78usize.saturating_sub(columns(&start));
+            out.push_str(&format!("{start}{}\n", fitted(&act.text, left)));
+        }
+        let hidden = acting.get(listed..).unwrap_or_default();
+        if !hidden.is_empty() {
+            out.push_str(&format!(
+                "  and {} more, type all to see them\n",
+                hidden.len()
+            ));
+        }
+        let unseen = hidden
+            .iter()
+            .any(|a| !matches!(a.kind, ActKind::Rule | ActKind::Refusal));
+        (out, unseen)
     }
 }
 

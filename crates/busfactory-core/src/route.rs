@@ -373,6 +373,7 @@ impl Route {
         // With connections the order of the file is not the order of the journey, so which stop comes
         // before which is the graph's to say (`graph::check`), not the loop's.
         let routed = !file.connections.is_empty();
+        let has_live = file.stops.iter().any(|s| s.live);
         let mut stops: Vec<Stop> = Vec::new();
         for (i, raw) in file.stops.into_iter().enumerate() {
             let n = i + 1;
@@ -420,6 +421,16 @@ impl Route {
             };
             if raw.gate.as_deref().is_some_and(|g| g.trim().is_empty()) {
                 return Err(bad("the gate is empty".into()));
+            }
+            if let Some(gate) = raw.gate.as_deref().filter(|_| has_live) {
+                const LINES: usize = 200;
+                const BYTES: usize = 8 * 1024;
+                let (lines, bytes) = (gate.lines().count(), gate.len());
+                if lines > LINES || bytes > BYTES {
+                    return Err(bad(format!(
+                        "the gate has {lines} lines and {bytes} bytes. A person has to read it before a route with live stops runs, so it may have at most {LINES} lines and {BYTES} bytes: put the rest into a script and call that"
+                    )));
+                }
             }
             let id = raw
                 .id

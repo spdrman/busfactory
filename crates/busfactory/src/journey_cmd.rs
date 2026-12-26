@@ -27,25 +27,36 @@ fn asked(
     loop {
         let seen = Approvals::seen(project, plan)
             .map_err(|why| BusfactoryError::Usage(why.refusal("this route")))?;
-        print!(
-            "{}\nType yes to approve exactly this version of the route{}, anything else cancels: ",
-            approvals.review(project, plan, all),
-            if all {
-                ""
-            } else {
-                ", all to see every text in full"
+        let (text, unseen) = approvals.review(project, plan, all);
+        print!("{text}");
+        loop {
+            print!(
+                "Type yes to approve exactly this version of the route{}, anything else cancels: ",
+                if all {
+                    ""
+                } else {
+                    ", all to see every text in full"
+                }
+            );
+            let _ = std::io::stdout().flush();
+            let mut answer = String::new();
+            std::io::stdin().lock().read_line(&mut answer)?;
+            match answer.trim() {
+                "yes" if unseen => {
+                    println!(
+                        "There are gates, hooks or settings you have not seen: type all first."
+                    );
+                }
+                "yes" => {
+                    approvals.grant(project, plan, &seen)?;
+                    return Ok(true);
+                }
+                "all" if !all => {
+                    all = true;
+                    break;
+                }
+                _ => return Ok(false),
             }
-        );
-        let _ = std::io::stdout().flush();
-        let mut answer = String::new();
-        std::io::stdin().lock().read_line(&mut answer)?;
-        match answer.trim() {
-            "yes" => {
-                approvals.grant(project, plan, &seen)?;
-                return Ok(true);
-            }
-            "all" if !all => all = true,
-            _ => return Ok(false),
         }
     }
 }
