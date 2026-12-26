@@ -377,6 +377,9 @@ pub struct McpArgs {
     /// Pre-approve a tool for runs started through MCP (repeatable)
     #[arg(long, value_name = "PATTERN", action = ArgAction::Append)]
     pub allow_tool: Vec<String>,
+    /// The link file of one live CLI: serve its journey tools and nothing else
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["allow", "session", "client_name", "allow_tool", "http", "max_executions", "max_concurrent_executions", "max_cost_usd", "max_route_stops"])]
+    pub journey_link: Option<PathBuf>,
     /// Ask the user to retype the route name before a create, an update or a run, when the
     /// client can be asked (elicit, the default), or never
     ///
@@ -465,6 +468,9 @@ pub struct RunArgs {
     /// `route resume`: the scheduled run to carry on
     #[arg(skip)]
     pub carry_on: Option<Uuid>,
+    /// `route run|resume --headless`: run the live stops as the headless child
+    #[arg(skip)]
+    pub headless: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1018,10 +1024,19 @@ pub enum RouteCmd {
         /// Run at most this many stops at once, below the route's own limit
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         max_parallel: Option<u32>,
+        /// Run the live stops as the headless child: a permission prompt is a denial and [live] mcp gives nothing
+        #[arg(long)]
+        headless: bool,
         /// Play this RON script on the fake provider (for tests)
         #[arg(long, value_name = "FILE", hide = true)]
         script: Option<PathBuf>,
     },
+    /// Show a route with live stops and say yes to exactly this version of it, at a keyboard
+    Approve { name: String },
+    /// The journeys running now in terminals of this user
+    Ps,
+    /// Stop a journey that another busfactory process owns
+    Stop { journey: Uuid },
     /// Carry on a stopped or interrupted run, by the id its report gave
     Resume {
         journey_id: Uuid,
@@ -1037,6 +1052,9 @@ pub enum RouteCmd {
         /// Run at most this many stops at once, below the route's own limit
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
         max_parallel: Option<u32>,
+        /// Run the live stops as the headless child: a permission prompt is a denial and [live] mcp gives nothing
+        #[arg(long)]
+        headless: bool,
         /// Play this RON script on the fake provider (for tests)
         #[arg(long, value_name = "FILE", hide = true)]
         script: Option<PathBuf>,

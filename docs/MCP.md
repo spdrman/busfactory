@@ -463,6 +463,22 @@ session's token, or any lineage as long as the bound (1), is refused. The echo i
 `next_stop` when a turn ends, bounded and off until you create a marker file. busfactory never installs it, and it never answers a
 permission prompt or an elicitation. Channels (`--dangerously-load-development-channels`) are a later opt-in and are not here.
 
+## The server of one live CLI (`--journey-link`, #800)
+
+`busfactory mcp --journey-link <file>` is not the server of the other sections. Busfactory starts it as the one MCP server of a live Claude Code CLI (`--mcp-config` with `--strict-mcp-config`), and the file names that CLI's socket and token file and the depot tools its route asked for. It stands alone: it takes no `--allow`, `--session`, `--http` or any other flag, and it has no resources, no prompts and no capability to change.
+
+| Tool | What it does |
+|---|---|
+| `journey_status` | this journey's stops and their states, and this CLI's own stop |
+| `next_stop` | the task of this CLI again, for instance after a compaction; after the result it says there is nothing more |
+| `stop_note` | one line of at most 200 characters for the tab |
+| `gate_request {question}` | asks the person; the answer is the result, or the next prompt when it takes more than 60 seconds |
+| `stop_result {completed, summary}` | finishes the stop, summary at most 64 KiB; the first call counts |
+| the depot tools that read | only with `mcp = ["depot_read"]` in the route's `[live]` table |
+| `depot_submit` | only with `mcp = ["depot_submit"]` |
+
+No tool takes a journey, a CLI or a route, and a call with an argument it does not list is `-32602`. Which CLI is asking comes from the connection: each CLI has its own socket in a private directory and its own random token in a 0600 file, the token is compared in constant time, the peer has to be this user, and it has to be a process below that CLI. A CLI that reads another one's token file still cannot use it. This keeps a misled model inside its journey; it is not a wall against a program that runs as you.
+
 ## Confirmation
 
 `route_create`, `route_update` and `route_run` can stop and ask you before they do anything, and so can the four session tools that change a live session. This is a second check on top of the flags, not a replacement: a tool that is off is still not listed, whatever you answer.
@@ -564,6 +580,9 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `route plan` | `route_plan` | `default` (read-only) | - | - |
 | `route run` | `route_run` | `--allow run` | - | - |
 | `route resume` | `journey_resume` | `--allow run` | - | - |
+| `route approve` | - | - | the approval of a route with live stops is given at a keyboard only, so no client can give it | - |
+| `route ps` | - | - | lists the journeys running in the terminals of this user, which only that user at a keyboard needs | - |
+| `route stop` | - | - | stops a journey that another busfactory process owns, which is the keyboard's to do | - |
 | `route pack` | `route_pack` | `route-pack` | - | - |
 | `route install` | `route_install` | `route-install` | - | - |
 | `route diff` | `route_diff` | `route-diff` | - | - |
