@@ -667,7 +667,20 @@ fn a_bus_label_that_moves_to_another_node_after_the_question_changes_nothing_818
                     disk_cache_bytes: None,
                     load: None,
                 });
-                runtime.block_on(coordinator.reconcile()).unwrap();
+                let mut shown = false;
+                for _ in 0..60 {
+                    runtime.block_on(coordinator.reconcile()).unwrap();
+                    shown = runtime
+                        .block_on(coordinator.buses())
+                        .buses
+                        .iter()
+                        .any(|b| b.id == "n2");
+                    if shown {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                assert!(shown, "the coordinator never showed the moved label");
             };
             let mut c = client(&f, &config, None, p, "depot-control");
             let args = json!({ "name": "mars", "why": "818d" });
