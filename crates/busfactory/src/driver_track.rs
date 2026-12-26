@@ -181,6 +181,7 @@ pub fn eval(
             )));
         }
     }
+    crate::run_plan::pause_after_compare();
     let inline = g
         .expect
         .as_ref()

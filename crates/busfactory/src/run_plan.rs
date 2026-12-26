@@ -111,6 +111,21 @@ pub(crate) fn summary(def: &DriverDef) -> Value {
     })
 }
 
+pub(crate) fn pause_after_compare() {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("BUSFACTORY_PAUSE_AFTER_COMPARE") {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(dir);
+        let said = std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join("compared"));
+        if let Ok(mut said) = said {
+            let _ = said.write_all(b"x");
+        }
+        let _ = std::fs::read(dir.join("go"));
+    }
+}
+
 pub(crate) fn gate(g: &mut Global, args: &RunArgs) -> Result<Option<u8>, BusfactoryError> {
     if !g.plan && g.expect.is_none() {
         return Ok(None);
@@ -205,6 +220,7 @@ pub(crate) fn gate(g: &mut Global, args: &RunArgs) -> Result<Option<u8>, Busfact
             )));
         }
     }
+    pause_after_compare();
     let inline: serde_json::Map<String, Value> = every.into_iter().collect();
     g.drivers = Some(Value::Object(inline).to_string());
     Ok(None)
