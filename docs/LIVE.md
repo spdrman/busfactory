@@ -45,7 +45,7 @@ Right above the question the screen says it once more: how many gates, hooks, pe
 
 Hooks and permissions don't only sit in the settings files. A skill, a command or an agent can bring its own hooks, `allowed-tools`, `tools`, `permissionMode` or MCP servers in the keys at its start, and a skill can run a command before Claude even reads it. All of those are in the same block. What busfactory doesn't know is shown and never dropped: a new key in one of those places, or a hook, a server or a rule in a shape it can't read, is there as it stands in the file. The screen also says how many files it looked at.
 
-The yes is for exactly this version in this folder. A changed prompt, driver file, gate, mode or tool asks again at the next start, and so does a change in what Claude Code itself loads from the project: `.claude/settings.json`, `settings.local.json`, hooks, skills, agents, commands, rules, output styles and plugins, `.mcp.json` and every `CLAUDE.md` and `AGENTS.md`. That goes for this folder, the folders above it up to the top of the repository, and every folder below it, `node_modules` and what git ignores included, since Claude Code loads the skills of a folder as soon as it touches a file there. In a git worktree the skills, agents and commands of the main checkout count too while the worktree has no folder of its own for them, and so does the main checkout's `settings.local.json`. More than 2,000 such files, 16 MiB of them, or 500,000 files and folders to look through is refused with the reason, and nothing is left out quietly.
+The yes is for exactly this version in this folder. A changed prompt, driver file, gate, mode or tool asks again at the next start, and so does a change in what Claude Code itself loads from the project: `.claude/settings.json`, `settings.local.json`, hooks, skills, agents, commands, rules, output styles and plugins, `.mcp.json` and every `CLAUDE.md` and `AGENTS.md`. That goes for this folder, the folders above it up to the top of the repository, and every folder below it, `node_modules` and what git ignores included, since Claude Code loads the skills of a folder as soon as it touches a file there. In a git worktree the skills, agents and commands of the main checkout count too while the worktree has no folder of its own for them, and so does the main checkout's `settings.local.json`. More than 2,000 such files, 16 MiB of them, or 500,000 files and folders to look through is refused with the reason, and nothing is left out quietly. For a project with more than that I raise `limits.max_project_entries`. A folder that can be entered but not listed is named on the screen, since nobody can see what is in it.
 
 If one of those files changes while a journey runs, its next stop waits until I approve again. A route file or a driver file that changes doesn't hold a journey that is already going: it goes on with the version I approved, and only the next start asks. An interrupted journey whose route or drivers changed is not carried on.
 
@@ -66,14 +66,16 @@ The first tab is the screen there always was. Every journey gets a tab of its ow
 | `Ctrl+Left`, `Ctrl+Right`, `Alt+1` to `Alt+9` | go to another tab. The journeys never notice |
 | `Up`, `Down` | choose a CLI |
 | `Enter` | give the keyboard to a CLI that is idle or waiting, for a permission prompt or the folder trust question. Every key goes to it until `Ctrl+]` |
-| `a` | answer a question the CLI asked with `gate_request` |
-| `f` twice | fail this stop. The route may try it again |
-| `x` twice | stop this stop for good. Other journeys go on |
-| `y` | go on with an interrupted journey |
-| `d` twice | discard an interrupted journey for good |
+| `a` | answer the question a CLI asked with `gate_request`, whichever row is chosen. When several ask, the chosen row comes first and then the oldest question, and the line I type in names the stop. When nobody asks the tab says so |
+| `f` | fail the stop of the chosen CLI. The route may try it again |
+| `x` | stop the stop of the chosen CLI for good. Other journeys go on |
+| `y` | go on with an interrupted journey. When it can't, the tab says why and what to run instead |
+| `d` | discard an interrupted journey for good |
 | `Ctrl+C` | ask about quitting. A second `Ctrl+C` stops every CLI and quits |
-| `w` | close the tab. A journey that is still going asks first, and keeping it is the default |
+| `w` | close the tab, and stop the journey if it is still going |
 | `Esc` | back to the first tab |
+
+`f`, `x`, `d` and `w` open a question with two buttons, and so does quitting. `Keep` is chosen, so ending something takes `Right` and then `Enter`. Letters do nothing there. If I type a sentence into a tab while nobody asks me anything, its letters are either ignored or open one of those questions, the rest of the sentence goes nowhere, and the `Enter` at its end keeps everything as it is. None of it reaches the prompt of the first tab.
 
 busfactory never answers a permission prompt for me. I do that in the CLI's own dialog, with the keyboard given to it.
 
@@ -86,15 +88,16 @@ A stop is done when its CLI calls `stop_result`. A turn that ends without it get
 | `limits.max_live_journeys` | 4 | the start is refused |
 | `limits.max_clis_per_account` | 4 | the stop waits, and the tab says why |
 | `limits.max_concurrent_shifts` | 8 | the stop waits. CLIs and drivers count together |
+| `limits.max_project_entries` | 500000 | the approval and the start are refused. It is how many files and folders busfactory looks through for what Claude Code loads |
 
 Two stops that may write never share a checkout. The second one waits, whichever journey it is in. The `explore` driver only reads, so its stops run side by side.
 
 ## Stopping, and after a restart
 
-* `w` and then `s` in a tab stops one journey. `busfactory route ps` lists the journeys going now, and those that ended to wait for an approval, with the reason (`--json` for scripts), and `busfactory route stop <journey>` stops one from another terminal.
+* `w`, `Right` and `Enter` in a tab stop one journey. `busfactory route ps` lists the journeys going now, and those that ended to wait for an approval, with the reason (`--json` for scripts), and `busfactory route stop <journey>` stops one from another terminal.
 * Quitting busfactory while CLIs work asks once: stay, which is the default, or stop them all and keep the journeys for later. SIGTERM and a closed terminal window do the second without asking.
-* After a restart or a crash the tab comes back with a `!` and nothing goes on by itself. `y` in the tab goes on with all of it: each CLI is started again in its own old session, without sending the task a second time. A result that was already in is not asked for again. If the approval no longer fits, it says so and starts nothing: approve again, or discard the journey with `d` twice.
-* `route run`, `route resume` and `route ps` print the whole command that goes on, with one `--approve` for every stop that waits for me, so I can paste it as it is. After a changed file `route approve` comes first. The one thing it can't decide for me is a stop outside a live CLI that may already have done something: there it prints two commands, `--applied` and `--not-applied`.
+* After a restart or a crash the tab comes back with a `!` and nothing goes on by itself. `y` in the tab goes on with all of it: each CLI is started again in its own old session, without sending the task a second time. A result that was already in is not asked for again. If the approval no longer fits, it says so and starts nothing: approve again, or discard the journey with `d`.
+* `route run`, `route resume` and `route ps` print the whole command that goes on, with one `--approve` for every stop that waits for me, so I can paste it as it is. The `route approve` command has the folder of the project with it, so it works from anywhere. After a changed file `route approve` comes first. The one thing it can't decide for me is a stop outside a live CLI that may already have done something: there it prints two commands, `--applied` and `--not-applied`.
 * If busfactory can't tell whether a task arrived before the crash, it asks. The answers are `send` (a new CLI gets the whole task) and `go on` (the old session carries on).
 
 ## Without a terminal

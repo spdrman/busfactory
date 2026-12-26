@@ -163,6 +163,7 @@ max_spawn_depth = 3
 max_concurrent_shifts = 8
 max_live_journeys = 4
 max_clis_per_account = 4
+max_project_entries = 500_000   # looked through for what a live CLI loads from the project
 max_shifts_per_session = 500
 result_max_bytes = 32768
 transcript_result_max_bytes = 65536
