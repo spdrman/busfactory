@@ -1,6 +1,7 @@
 //! The config file (07 section 3): every table with its default, so an empty file is valid.
 //! Loading, merging and validating live in `load`.
 
+pub mod edit;
 mod load;
 mod timetable;
 
@@ -213,6 +214,9 @@ pub struct Limits {
     pub max_cost_usd: f64,
     pub max_spawn_depth: u8,
     pub max_concurrent_shifts: u32,
+    pub max_live_journeys: u32,
+    pub max_clis_per_account: u32,
+    pub max_project_entries: usize,
     pub max_shifts_per_session: u32,
     pub result_max_bytes: usize,
     pub transcript_result_max_bytes: usize,
@@ -227,6 +231,9 @@ impl Default for Limits {
             max_cost_usd: 20.0,
             max_spawn_depth: 3,
             max_concurrent_shifts: 8,
+            max_live_journeys: 4,
+            max_clis_per_account: 4,
+            max_project_entries: crate::live::PROJECT_ENTRIES,
             max_shifts_per_session: 500,
             result_max_bytes: 32_768,
             transcript_result_max_bytes: 65_536,
@@ -631,12 +638,12 @@ impl Config {
             bad("limits.max_turns", "must be at least 1".into());
         }
         for cap in &self.control.mcp_allow {
-            if !crate::mcp_caps::ALL.contains(&cap.as_str()) {
+            if cap != crate::mcp_caps::EVERYTHING && !crate::mcp_caps::ALL.contains(&cap.as_str()) {
                 bad(
                     "control.mcp_allow",
                     format!(
                         "{cap:.40} is not a capability. They are: {}",
-                        crate::mcp_caps::ALL.join(", ")
+                        crate::mcp_caps::choices()
                     ),
                 );
             }

@@ -1,0 +1,80 @@
+use busfactory_core::process::Run;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::Server;
+
+pub(crate) struct Finished {
+    pub(crate) code: i32,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+impl Finished {
+    pub(crate) fn json(&self) -> Result<Value, String> {
+        serde_json::from_str(self.stdout.trim()).map_err(|_| {
+            format!(
+                "busfactory answered with something that is not JSON, exit {}: {}",
+                self.code,
+                self.stderr.trim()
+            )
+        })
+    }
+}
+
+impl Server {
+    pub(crate) fn child_json(&self, args: &[String], wall: Duration) -> Result<Finished, String> {
+        let program = self
+            .commands
+            .as_ref()
+            .ok_or("this server was started without a busfactory binary to run commands")?;
+        let mut command = Command::new(program);
+        command.arg("--cwd").arg(&self.project);
+        if let Some(config) = &self.paths.config_override {
+            command.arg("--config").arg(config);
+        }
+        let mut child = command
+            .arg("--json")
+            .args(args)
+            .env_remove("BUSFACTORY_I_KNOW")
+            .run_spawn(Stdio::null(), Stdio::piped(), Stdio::piped())
+            .map_err(|e| format!("could not start busfactory: {e}"))?;
+        let drain = |mut stream: Box<dyn Read + Send>| {
+            thread::spawn(move || {
+                let mut kept = Vec::new();
+                let _ = (&mut stream).take(1 << 20).read_to_end(&mut kept);
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+                String::from_utf8_lossy(&kept).into_owned()
+            })
+        };
+        let out = drain(Box::new(child.stdout.take().expect("piped")));
+        let err = drain(Box::new(child.stderr.take().expect("piped")));
+        let started = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if started.elapsed() < wall => thread::sleep(Duration::from_millis(20)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        let Some(status) = status else {
+            return Err(format!(
+                "busfactory did not finish in {} s and was stopped",
+                wall.as_secs()
+            ));
+        };
+        Ok(Finished {
+            code: status.code().unwrap_or(-1),
+            stdout: out.join().unwrap_or_default(),
+            stderr: err.join().unwrap_or_default(),
+        })
+    }
+}

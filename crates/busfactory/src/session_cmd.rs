@@ -1,27 +1,22 @@
 //! The `session` subcommands (06 section 1): they read what `busfactory run` left in the state
 //! directory, and the index that summarises it.
 
-use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use busfactory_core::config;
-use busfactory_core::persist::commits;
-use busfactory_core::persist::frames::read_lines;
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::persist::retention::{parse_age, prune, worktrees};
-use busfactory_core::persist::session::{load, read_snapshot, SessionMeta, MSGS};
-use busfactory_core::replay::replay_hash;
+use busfactory_core::persist::session::{read_snapshot, SessionMeta};
+use busfactory_core::persist::session_read::{self, markdown};
 use busfactory_core::state::value::{get, value_to_json};
 use busfactory_core::state::{LOGBOOK, TRANSFER_LATEST};
-use busfactory_core::{App, BusfactoryError, Redactor, SessionId, ShiftId};
-use busfactory_graph::mini::MiniGraph;
+use busfactory_core::{BusfactoryError, Redactor, SessionId, ShiftId};
 use serde_json::{json, Value as Json};
 
 use crate::cli::{Global, RunArgs, SessionCmd};
-use crate::startup::now_ms;
 
 /// `session resume <id> --run <run> "<message>"` as the arguments of a headless run that
 /// continues that shift in that session (01 section 5.4).
@@ -133,20 +128,12 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
             }
         }
         SessionCmd::Log { id } => {
-            for rec in commits::read_all(&dir_of(id)?)? {
-                writeln!(
-                    out,
-                    "{}",
-                    json!({"time": rec.time, "intent": rec.intent, "changed": rec.changed.len(), "at": rec.at})
-                )?;
+            for row in session_read::commit_rows(&dir_of(id)?)? {
+                writeln!(out, "{row}")?;
             }
         }
         SessionCmd::Replay { id, .. } => {
-            let recorded: String = read_lines(&dir_of(id)?.join(MSGS))?
-                .iter()
-                .map(|l| format!("{l}\n"))
-                .collect();
-            let hash = replay_hash(&recorded).map_err(BusfactoryError::Usage)?;
+            let hash = session_read::messages_hash(&dir_of(id)?)?;
             if g.json {
                 writeln!(out, "{}", json!({ "hash": hash }))?;
             } else {
@@ -157,15 +144,7 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
             let dir = dir_of(id)?;
             let md = format.as_deref() != Some("jsonl");
             for run in busfactory_core::persist::session::read_runs(&dir) {
-                let path = dir.join("runs").join(&run.id).join("transcript.jsonl");
-                let lines = fs::read_to_string(&path)?
-                    .lines()
-                    .filter_map(|l| serde_json::from_str::<Json>(l).ok())
-                    .map(|mut v| {
-                        redactor.redact_json(&mut v);
-                        v
-                    })
-                    .collect::<Vec<_>>();
+                let lines = session_read::run_transcript(&dir, &run.id, redactor)?;
                 if md {
                     let file = dir.join("export").join(format!("{}.md", run.id));
                     busfactory_core::persist::fs::create_private_dir(&dir.join("export"))?;
@@ -204,22 +183,14 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
             id, run, message, ..
         } => {
             let dir = dir_of(id)?;
-            let (snap, tail) = load(&dir)?;
-            let mut app = App::new(MiniGraph::new(), now_ms);
-            let at = snap.now;
-            app.hydrate(snap, &tail)?;
-            let runs = busfactory_core::persist::session::read_runs(&dir).len();
+            let resumed = session_read::resumed(&dir, id)?;
             if g.json {
-                writeln!(
-                    out,
-                    "{}",
-                    json!({"session": id, "runs": runs, "snapshot_time": at, "replayed": tail.len()})
-                )?;
+                writeln!(out, "{resumed}")?;
             } else {
                 writeln!(
                     out,
-                    "resumed {id}: {runs} runs, snapshot at {at}, {} commits replayed",
-                    tail.len()
+                    "resumed {id}: {} runs, snapshot at {}, {} commits replayed",
+                    resumed["runs"], resumed["snapshot_time"], resumed["replayed"]
                 )?;
             }
             if run.is_some() || message.is_some() {
@@ -242,70 +213,6 @@ pub(crate) fn index(paths: &Paths, rebuild: bool) -> Result<Index, BusfactoryErr
         idx.rebuild(&sessions)?;
     }
     Ok(idx)
-}
-
-/// One run's transcript as Markdown.
-fn markdown(run: &str, driver: &str, lines: &[Json]) -> String {
-    let mut md = format!("# Run {run} ({driver})\n");
-    for l in lines {
-        let when = l["t"].as_str().unwrap_or("");
-        match l["type"].as_str().unwrap_or("") {
-            "message" => {
-                // A line a client of `busfactory mcp` sent into a live session says so (#274).
-                let via = match (l["via"].as_str(), l["client"].as_str()) {
-                    (Some(via), Some(client)) => format!(", via {via} ({client})"),
-                    (Some(via), None) => format!(", via {via}"),
-                    _ => String::new(),
-                };
-                md.push_str(&format!(
-                    "\n## {}{via} ({when})\n",
-                    l["role"].as_str().unwrap_or("?")
-                ));
-                for b in l["blocks"].as_array().into_iter().flatten() {
-                    match b["type"].as_str().unwrap_or("") {
-                        "tool_use" => md.push_str(&format!(
-                            "\nTool call `{}`:\n\n```json\n{}\n```\n",
-                            b["name"].as_str().unwrap_or("?"),
-                            b["input"]
-                        )),
-                        "thinking" => {
-                            md.push_str(&format!("\n> {}\n", b["text"].as_str().unwrap_or("")))
-                        }
-                        _ => md.push_str(&format!("\n{}\n", b["text"].as_str().unwrap_or(""))),
-                    }
-                }
-            }
-            "tool_result" => {
-                let err = if l["is_error"] == true {
-                    " (error)"
-                } else {
-                    ""
-                };
-                md.push_str(&format!(
-                    "\n### Result{err}, {} bytes\n\n```text\n{}\n```\n",
-                    l["bytes"],
-                    l["content"].as_str().unwrap_or("")
-                ));
-                if l["truncated"] == true {
-                    md.push_str(&format!(
-                        "\nCut; the whole text is in `{}`.\n",
-                        l["full"].as_str().unwrap_or("")
-                    ));
-                }
-            }
-            "compact_boundary" => md.push_str(&format!(
-                "\n---\nCompacted at {} tokens.\n",
-                l["pre_tokens"]
-            )),
-            "end" => md.push_str(&format!(
-                "\n---\nEnded {} after {} turns.\n",
-                l["status"].as_str().unwrap_or("?"),
-                l["turns"]
-            )),
-            _ => {}
-        }
-    }
-    md
 }
 
 #[cfg(test)]

@@ -16,8 +16,23 @@ use rmcp::model::{ElicitResult, ElicitationAction, Implementation, InputResponse
 use serde_json::{json, Value};
 
 fn server(config: ConfirmConfig) -> (Server, busfactory_testkit::Xdg) {
+    use std::os::unix::fs::PermissionsExt;
     let (server, home) = common::server(Caps::default(), Redactor::new());
-    (server.with_confirm(config), home)
+    let program = home.path().join("plan.sh");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho '{\"lead\":{\"name\":\"general\",\"built_in\":true,\"model\":\"m\"},\"route\":null,\"config\":\"c\",\"fingerprint\":\"config=1;driver=2;route=3\"}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (server.with_commands(program).with_confirm(config), home)
+}
+
+fn form_of(server: &Server, tool: &str, args: &Value) -> Option<rmcp::model::ElicitRequestParams> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(server.confirmation_form_async(tool, args))
 }
 
 fn client(name: &str) -> Implementation {
@@ -53,7 +68,7 @@ fn confirm_never_skips_it() {
     });
     let args = json!({ "name": "ship" });
     for tool in ["route_create", "route_update", "route_run", "driver_run"] {
-        assert!(server.confirmation_form(tool, &args).is_none(), "{tool}");
+        assert!(form_of(&server, tool, &args).is_none(), "{tool}");
         assert!(
             server.confirmation_ask(tool, &args, None).is_none(),
             "{tool}"
@@ -72,26 +87,16 @@ fn only_the_three_tools_with_a_name_get_a_form_and_the_name_is_pinned() {
         "route_get",
     ] {
         assert!(
-            server
-                .confirmation_form(tool, &json!({ "name": "ship" }))
-                .is_none(),
+            form_of(&server, tool, &json!({ "name": "ship" })).is_none(),
             "{tool}"
         );
     }
     // No name to retype: the tool refuses the call on its own.
-    assert!(server
-        .confirmation_form("route_create", &json!({}))
-        .is_none());
-    assert!(server
-        .confirmation_form("route_create", &json!({ "name": "" }))
-        .is_none());
-    assert!(server
-        .confirmation_form("route_create", &json!({ "name": 7 }))
-        .is_none());
+    assert!(form_of(&server, "route_create", &json!({})).is_none());
+    assert!(form_of(&server, "route_create", &json!({ "name": "" })).is_none());
+    assert!(form_of(&server, "route_create", &json!({ "name": 7 })).is_none());
 
-    let form = server
-        .confirmation_form("route_create", &json!({ "name": "ship" }))
-        .expect("a form");
+    let form = form_of(&server, "route_create", &json!({ "name": "ship" })).expect("a form");
     let schema = properties(&form);
     assert_eq!(schema["required"], json!(["name"]));
     assert_eq!(schema["properties"]["name"]["minLength"], 4);
@@ -105,9 +110,7 @@ fn only_the_three_tools_with_a_name_get_a_form_and_the_name_is_pinned() {
 #[test]
 fn a_run_form_has_the_cost_field_only_under_a_cap() {
     let (uncapped, _h) = server(ConfirmConfig::default());
-    let form = uncapped
-        .confirmation_form("route_run", &json!({ "name": "ship" }))
-        .unwrap();
+    let form = form_of(&uncapped, "route_run", &json!({ "name": "ship" })).unwrap();
     assert!(properties(&form)["properties"]
         .get("max_cost_usd")
         .is_none());
@@ -116,18 +119,12 @@ fn a_run_form_has_the_cost_field_only_under_a_cap() {
         run_cap_usd: Some(5.0),
         ..ConfirmConfig::default()
     });
-    let schema = properties(
-        &capped
-            .confirmation_form("route_run", &json!({ "name": "ship" }))
-            .unwrap(),
-    );
+    let schema = properties(&form_of(&capped, "route_run", &json!({ "name": "ship" })).unwrap());
     assert_eq!(schema["properties"]["max_cost_usd"]["type"], "number");
     assert_eq!(schema["properties"]["max_cost_usd"]["maximum"], 5.0);
     assert_eq!(schema["required"], json!(["name", "max_cost_usd"]));
     // A create under the same cap is still just the name.
-    let create = capped
-        .confirmation_form("route_create", &json!({ "name": "ship" }))
-        .unwrap();
+    let create = form_of(&capped, "route_create", &json!({ "name": "ship" })).unwrap();
     assert!(properties(&create)["properties"]
         .get("max_cost_usd")
         .is_none());
@@ -193,6 +190,8 @@ fn only_accept_with_the_exact_name_goes_on() {
         json!({ "name": "ship" }),
         json!({ "name": "ship", "max_cost_usd": 5.01 }),
         json!({ "name": "ship", "max_cost_usd": 0 }),
+        json!({ "name": "ship", "max_cost_usd": -1 }),
+        json!({ "name": "ship", "max_cost_usd": "2" }),
     ] {
         assert!(
             server
@@ -245,7 +244,7 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
                 .unwrap(),
         )
     };
-    let refused = |r: Result<(), String>, what: &str| {
+    let refused = |r: Result<busfactory_mcp::Approved, String>, what: &str| {
         let e = r.expect_err(what);
         assert!(e.contains("Nothing was written or started"), "{what}: {e}");
     };
@@ -400,7 +399,7 @@ fn no_form_ever_asks_for_a_credential_shaped_field() {
         });
         for tool in ["route_create", "route_update", "route_run", "driver_run"] {
             for name in &names {
-                let Some(form) = server.confirmation_form(tool, &json!({ "name": name })) else {
+                let Some(form) = form_of(&server, tool, &json!({ "name": name })) else {
                     continue;
                 };
                 let wire = serde_json::to_value(&form).unwrap();
@@ -454,7 +453,7 @@ fn a_driver_run_asks_for_the_driver_name_and_the_cost_cap() {
     };
     let (server, _home) = server(cfg);
     let args = json!({ "name": "general" });
-    let form = server.confirmation_form("driver_run", &args).unwrap();
+    let form = form_of(&server, "driver_run", &args).unwrap();
     let schema = properties(&form);
     assert_eq!(schema["properties"]["name"]["minLength"], 7);
     assert_eq!(schema["required"], json!(["name", "max_cost_usd"]));

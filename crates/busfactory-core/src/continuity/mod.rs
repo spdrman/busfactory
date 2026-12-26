@@ -128,6 +128,7 @@ fn files_with(dir: &Path, ext: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::Run;
 
     #[test]
     fn a_topic_is_one_safe_path_segment() {
@@ -163,7 +164,7 @@ mod tests {
                 .arg(dir.path())
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
                 .args(args)
-                .status()
+                .run_status()
                 .unwrap()
                 .success();
             assert!(ok, "git {args:?}");

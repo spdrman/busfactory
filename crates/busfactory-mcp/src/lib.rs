@@ -6,12 +6,22 @@
 mod attach;
 mod audit;
 mod capability;
+#[cfg(test)]
+mod caps_all_tests;
+mod child;
 mod cli_read;
 mod cmd;
 mod confirm;
 mod depot;
+mod depot_admin;
+mod depot_fleet;
+mod digest;
+mod extension_tools;
 mod hosts;
+mod journey;
 mod limits;
+mod more;
+mod plan;
 pub mod prompts;
 mod read;
 pub mod resources;
@@ -43,10 +53,13 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
 
 use audit::AuditLog;
-use confirm::Confirm;
-pub use confirm::ConfirmConfig;
+pub use confirm::{Approved, ConfirmConfig};
+use confirm::{Confirm, Decision, Gate};
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
+pub use depot_admin::DepotAdmin;
+pub use depot_fleet::{Fleet, GuardPlan};
 pub use hosts::SshShell;
+pub use journey::{journey_tool_names, JourneyAsk, JourneyServer};
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,
@@ -178,7 +191,7 @@ impl Caps {
             "depot-control" => &mut self.depot_control,
             "depot-setup" => &mut self.depot_setup,
             "tools" => &mut self.tools,
-            other if cmd::CMDS.iter().any(|c| c.cap == other) => {
+            other if cmd::CMDS.iter().any(|c| c.cap == other) || more::CAPS.contains(&other) => {
                 if on {
                     self.commands.insert(other.to_owned());
                 } else {
@@ -223,6 +236,8 @@ impl Caps {
     }
 }
 
+pub const RESOLVING_TOOLS: [&str; 4] = ["driver_eval", "driver_run", "route_run", "journey_resume"];
+
 pub struct Server {
     shared: Arc<capability::Shared>,
     project: PathBuf,
@@ -256,6 +271,8 @@ pub struct Server {
     depot_off: Option<String>,
     host_shell: Option<Arc<dyn busfactory_depot_core::probe::HostShell>>,
     setup: Option<Arc<dyn Setup>>,
+    fleet: Option<Arc<dyn Fleet>>,
+    admin: Option<Arc<dyn DepotAdmin>>,
     /// The binary the command tools start (#473).
     commands: Option<PathBuf>,
     /// The token of the stop this server handed its client and has no result for yet (#322).
@@ -330,6 +347,8 @@ impl Server {
             depot_off: None,
             host_shell: None,
             setup: None,
+            fleet: None,
+            admin: None,
             commands: None,
             session_limiter: Mutex::new(RateLimiter::new(
                 SESSION_CHANGES_PER_MINUTE,
@@ -345,6 +364,7 @@ impl Server {
     /// so a client that only reads never causes a session or a credential lookup.
     pub fn with_runs(mut self, mut config: ShiftConfig) -> Self {
         config.journals = self.journals.clone();
+        config.config = self.paths.config_override.clone();
         self.runs = Some(Arc::new(run::Runs::new(config)));
         self
     }
@@ -434,19 +454,42 @@ impl Server {
         args: Option<JsonObject>,
         now: Instant,
     ) -> Result<CallToolResult, ErrorData> {
+        let decision = match self.gate_in_process(client, addr, name, &args) {
+            Ok(decision) => decision,
+            Err(refused) => return refused,
+        };
+        self.call_from_with(client, addr, name, args, now, decision)
+    }
+
+    fn call_from_with(
+        &self,
+        client: Option<&Implementation>,
+        addr: Option<SocketAddr>,
+        name: &str,
+        args: Option<JsonObject>,
+        now: Instant,
+        decision: Decision,
+    ) -> Result<CallToolResult, ErrorData> {
         let started = Instant::now();
-        let args = args.map_or(Value::Null, Value::Object);
-        let (mut run, mut session) = (None, None);
+        let approved = decision.into_approval();
+        let args = match &approved {
+            Some(a) => a.plan().given.clone(),
+            None => args.map_or(Value::Null, Value::Object),
+        };
+        let mut session = None;
+        let mut run = run::Called {
+            id: None,
+            max_cost_usd: approved.as_ref().and_then(Approved::max_cost_usd),
+        };
         let who = self.who(client);
-        // The session holds the truth: what the keyboard changed since the last call is learned here.
-        self.shared.sync(who);
+        let ticket = self.ticket(name, &args, approved);
         let result = match self.admit(name, &args, now, who) {
-            Ok(None) => self.dispatch(name, &args, who, now, &mut run, &mut session),
+            Ok(None) => self.dispatch(&ticket, who, now, &mut run, &mut session),
             Ok(Some(refused)) => Ok(refused),
             Err(e) => Err(e),
         };
         let ok = result.as_ref().is_ok_and(|r| r.is_error != Some(true));
-        let run = run.or_else(|| {
+        let run = run.id.or_else(|| {
             let given = args.get("execution")?.as_str()?;
             (given.starts_with("execution-") && given.len() <= 40).then(|| given.to_owned())
         });
@@ -475,17 +518,50 @@ impl Server {
         args: Option<JsonObject>,
         now: Instant,
     ) -> Result<CallToolResult, ErrorData> {
+        let decision = match self.gate_in_process(client, addr, name, &args) {
+            Ok(decision) => decision,
+            Err(refused) => return refused,
+        };
+        self.call_async_with(client, addr, name, args, now, decision)
+            .await
+    }
+
+    /// The run of a call the person said yes to: it takes what the form showed and nothing else.
+    pub async fn call_approved(
+        &self,
+        client: Option<&Implementation>,
+        addr: Option<SocketAddr>,
+        approved: Approved,
+        now: Instant,
+    ) -> Result<CallToolResult, ErrorData> {
+        let name = approved.tool().to_owned();
+        self.call_async_with(client, addr, &name, None, now, Decision::from(approved))
+            .await
+    }
+
+    async fn call_async_with(
+        &self,
+        client: Option<&Implementation>,
+        addr: Option<SocketAddr>,
+        name: &str,
+        args: Option<JsonObject>,
+        now: Instant,
+        decision: Decision,
+    ) -> Result<CallToolResult, ErrorData> {
         if name.starts_with("depot_") {
-            // The same gate and audit line as `call_from`, around calls that have to be awaited.
             let started = Instant::now();
-            let args = args.map_or(Value::Null, Value::Object);
+            let approved = decision.into_approval();
+            let args = match &approved {
+                Some(a) => a.plan().given.clone(),
+                None => args.map_or(Value::Null, Value::Object),
+            };
             let who = self.who(client);
-            self.shared.sync(who);
+            let ticket = self.ticket(name, &args, approved);
             let result = if let (None, why) = (&self.depot, &self.depot_off) {
                 Ok(self.fail(why.as_deref().unwrap_or(NO_DEPOT)))
             } else {
                 match self.admit(name, &args, now, who) {
-                    Ok(None) => self.depot_tool(who, name, &args).await,
+                    Ok(None) => self.depot_tool(who, &ticket).await,
                     Ok(Some(refused)) => Ok(refused),
                     Err(e) => Err(e),
                 }
@@ -520,15 +596,15 @@ impl Server {
                 .await;
         }
         let (Some(runs), true, Some(id)) = (&self.runs, self.shared.merged(who).run, id) else {
-            return self.call_from(client, addr, name, args, now);
+            return self.call_from_with(client, addr, name, args, now, decision);
         };
         if name == "execution_status" {
             if let Some(ms) = wait_ms.filter(|ms| *ms > 0) {
                 runs.wait_changed(&id, Duration::from_millis(ms)).await;
             }
-            return self.call_from(client, addr, name, args, now);
+            return self.call_from_with(client, addr, name, args, now, decision);
         }
-        let answered = self.call_from(client, addr, name, args, now);
+        let answered = self.call_from_with(client, addr, name, args, now, decision);
         if name == "execution_cancel" && answered.as_ref().is_ok_and(|r| r.is_error != Some(true)) {
             runs.wait_ended(&id).await;
             if let Some(body) = runs.body(&id, &self.redactor) {
@@ -552,27 +628,13 @@ impl Server {
                 None,
             ));
         }
-        if !self.shared.tools_for(who).iter().any(|t| t.name == name) {
-            // The name is the client's text, so it goes through the redactor like everything else.
-            // A tool that exists but is off says which command turns it on.
-            let hint = if matches!(name, "capability_allow" | "capability_deny") {
-                ": it needs a live busfactory session that has accepted this client (the user accepts it at the keyboard with /attach accept <code>)".to_owned()
-            } else {
-                self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
-                    format!(
-                        ": it is off. Enable it with /mcp allow {cap} at the keyboard{}",
-                        if busfactory_core::mcp_caps::client_can(cap) {
-                            " or capability_allow"
-                        } else {
-                            ""
-                        }
-                    )
-                })
-            };
-            return Err(ErrorData::invalid_params(
-                format!("unknown tool {}{hint}", self.redactor.redact(name)),
-                None,
-            ));
+        if !self.shared.lists(who, name) {
+            return Err(self.unknown_tool(name));
+        }
+        if RESOLVING_TOOLS.contains(&name) && args.get("expect").is_some() {
+            return Ok(Some(self.fail(format!(
+                "{name}: expect is set by the server after the question, never by a client, so nothing was started"
+            ))));
         }
         let limited = self
             .limiter
@@ -589,15 +651,42 @@ impl Server {
         Ok(None)
     }
 
+    async fn tell_if_moved(&self, before: u64) {
+        if self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst) != before {
+            self.shared.notify().await;
+        }
+    }
+
+    pub(crate) fn unknown_tool(&self, name: &str) -> ErrorData {
+        let hint = if matches!(name, "capability_allow" | "capability_deny") {
+            ": it needs a live busfactory session that has accepted this client (the user accepts it at the keyboard with /attach accept <code>)".to_owned()
+        } else {
+            self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
+                format!(
+                    ": it is off. Enable it with /mcp allow {cap} at the keyboard{}",
+                    if busfactory_core::mcp_caps::client_can(cap) {
+                        " or capability_allow"
+                    } else {
+                        ""
+                    }
+                )
+            })
+        };
+        ErrorData::invalid_params(
+            format!("unknown tool {}{hint}", self.redactor.redact(name)),
+            None,
+        )
+    }
+
     fn dispatch(
         &self,
-        name: &str,
-        args: &Value,
+        ticket: &confirm::Ticket,
         client: &str,
         now: Instant,
-        run: &mut Option<String>,
+        run: &mut run::Called,
         session: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
+        let (name, args) = (ticket.name(), ticket.args());
         // A stop from busfactory is in flight on this server's client: anything that would start more
         // work through busfactory is a loop (#322).
         if by_name(name).is_some_and(|r| r.loop_guard == LoopGuard::Guarded) {
@@ -645,8 +734,10 @@ impl Server {
             "route_run" => self.route_run(args, now, run),
             "driver_run" => self.driver_run(args, now, run),
             "journey_resume" => self.journey_resume(args, now, run),
-            "execution_status" | "execution_cancel" => self.run_tool(name, args, run),
+            "execution_status" | "execution_cancel" => self.run_tool(name, args, &mut run.id),
             n if cmd::is_tool(n) => self.command_tool(n, args, now),
+            n if more::is_tool(n) => self.more_tool(n, args, now),
+            n if extension_tools::is_ours(n) => self.extension_admin_tool(n, args),
             n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
@@ -760,28 +851,35 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let client = context.client_info();
         let addr = peer(&context);
-        if let Some(stop) = self
-            .confirm(&request, &context, client.as_ref(), addr)
-            .await
-        {
-            return Ok(stop);
-        }
         let before = self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst);
         self.shared
             .remember(&context.peer, self.who(client.as_ref()));
+        let decision = match self
+            .confirm(&request, &context, client.as_ref(), addr)
+            .await
+        {
+            Gate::Stop(stop) => {
+                self.tell_if_moved(before).await;
+                return Ok(stop);
+            }
+            Gate::Refused(refused) => {
+                self.tell_if_moved(before).await;
+                return Err(refused);
+            }
+            Gate::NoQuestionNeeded(decision) | Gate::Approved(decision) => decision,
+        };
         let answered = self
-            .call_async(
+            .call_async_with(
                 client.as_ref(),
                 addr,
                 &request.name,
                 request.arguments,
                 Instant::now(),
+                decision,
             )
             .await
             .map(CallToolResponse::from);
-        if self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst) != before {
-            self.shared.notify().await;
-        }
+        self.tell_if_moved(before).await;
         answered
     }
 
@@ -877,7 +975,7 @@ impl ServerHandler for Server {
 
 /// Serves `server` on stdin and stdout until the client closes stdin. Nothing else writes to
 /// stdout.
-pub fn serve_stdio(server: Server) -> Result<(), String> {
+pub fn serve_stdio(server: impl ServerHandler) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -900,7 +998,12 @@ pub fn serve_stdio(server: Server) -> Result<(), String> {
 }
 
 /// The tools a set of flags lists, in the epic's table order. A tool that is off is not listed.
-pub(crate) fn every_tool() -> Vec<Tool> {
+pub(crate) fn every_tool() -> &'static [Tool] {
+    static EVERY: std::sync::OnceLock<Vec<Tool>> = std::sync::OnceLock::new();
+    EVERY.get_or_init(build_every_tool)
+}
+
+fn build_every_tool() -> Vec<Tool> {
     let item = json!({
         "type": "object",
         "properties": {
@@ -945,10 +1048,14 @@ pub(crate) fn every_tool() -> Vec<Tool> {
     tools.extend(session::tools());
     tools.extend(attach::tools());
     tools.extend(depot::tools());
+    tools.extend(depot_fleet::tools());
+    tools.extend(depot_admin::tools());
     tools.push(hosts::tool());
     tools.extend(setup::tools());
     tools.extend(cmd::tools());
+    tools.extend(more::tools());
     tools.extend(tools_cap::tools());
+    tools.extend(extension_tools::tools());
     tools
 }
 
@@ -959,14 +1066,16 @@ pub(crate) fn listing(
     hosts: bool,
     changeable: bool,
 ) -> Vec<Tool> {
-    let mut tools = every_tool();
-    tools.retain(|t| {
-        by_name(&t.name).is_some_and(|r| {
-            r.needs
-                .listed(|cap| caps.on(cap), session, depot, hosts, changeable)
+    every_tool()
+        .iter()
+        .filter(|t| {
+            by_name(&t.name).is_some_and(|r| {
+                r.needs
+                    .listed(|cap| caps.on(cap), session, depot, hosts, changeable)
+            })
         })
-    });
-    tools
+        .cloned()
+        .collect()
 }
 
 /// The shared schema object of a tool.

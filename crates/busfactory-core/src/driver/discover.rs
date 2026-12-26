@@ -69,6 +69,18 @@ pub fn discover(
     }
 
     for (scope, dir) in scope_dirs(cwd, user_dir, extra_dirs) {
+        if matches!(scope, Scope::Project)
+            && dir
+                .ancestors()
+                .nth(2)
+                .is_some_and(|root| crate::driver::validate::leaves_project(&dir, root))
+        {
+            warnings.push(format!(
+                "{}: skipped, a link that leaves the project",
+                dir.display()
+            ));
+            continue;
+        }
         let defs = load_dir(&dir, &scope, &mut warnings);
         if !matches!(scope, Scope::Extra(_)) {
             found.extend(defs);

@@ -1,6 +1,7 @@
 //! What a driver starts with (01 section 5.1). It is built from scratch for each shift: the
 //! definition, the project and the task, and nothing of any parent's conversation.
 
+use crate::process::Run;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,7 +40,7 @@ pub fn gather_git(cwd: &Path) -> Option<Git> {
             .arg("-C")
             .arg(cwd)
             .args(args)
-            .output()
+            .run_output()
             .ok()?;
         out.status
             .success()

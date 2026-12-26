@@ -7,5 +7,6 @@ pub mod index;
 pub mod paths;
 pub mod retention;
 pub mod session;
+pub mod session_read;
 pub mod time;
 pub mod transcript;

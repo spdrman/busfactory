@@ -1,0 +1,8 @@
+disallowed-methods = [
+    { path = "std::process::Command::spawn", reason = "use busfactory_core::process::Run::run_spawn, which sets stdin, stdout and stderr" },
+    { path = "std::process::Command::status", reason = "use busfactory_core::process::Run::run_status" },
+    { path = "std::process::Command::output", reason = "use busfactory_core::process::Run::run_output" },
+    { path = "tokio::process::Command::spawn", reason = "use busfactory_core::process::RunAsync::run_spawn" },
+    { path = "tokio::process::Command::status", reason = "use a std Command through busfactory_core::process::Run" },
+    { path = "tokio::process::Command::output", reason = "use a std Command through busfactory_core::process::Run" },
+]

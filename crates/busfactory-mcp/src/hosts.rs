@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -90,15 +91,13 @@ fn run_blocking(
             p
         }
     };
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
     let mut child = process
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .run_spawn(stdin, Stdio::piped(), Stdio::piped())
         .map_err(|e| {
             format!(
                 "cannot start {}: {e}",

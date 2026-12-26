@@ -66,7 +66,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "tool_remove" => json!({ "removed": string }),
                 "extension_search" => json!({ "extensions": { "type": "array", "items": {
                     "type": "object",
-                    "properties": { "id": string, "version": string, "hash": string },
+                    "properties": { "id": string, "version": string, "hash": string, "path": string, "signature": { "type": "object" } },
                     "additionalProperties": false,
                 } } }),
                 "extension_install" => json!({ "id": string, "version": maybe, "hash": string, "verified": boolean, "enabled": boolean, "enable_with": string }),
@@ -212,7 +212,7 @@ impl Server {
                     let rows: Vec<Value> = registry()?
                         .search(given)
                         .into_iter()
-                        .map(|e| json!({ "id": e.id, "version": e.version, "hash": e.hash }))
+                        .filter_map(|e| serde_json::to_value(e).ok())
                         .collect();
                     Ok(json!({ "extensions": rows }))
                 }
@@ -241,13 +241,22 @@ impl Server {
                     }))
                 }
                 "extension_update" => {
+                    let (id, approved) = given
+                        .split_once('@')
+                        .map_or((given, None), |(id, version)| (id, Some(version)));
                     let reg = registry()?;
-                    let rec = store.update(&reg, &policy, given, &[]).map_err(store_err)?;
-                    let pkg = store
-                        .verify(given, &reg.revoked, &policy)
-                        .map_err(store_err)?;
+                    if let Some(approved) = approved {
+                        let newest = reg.find(id, None).map(|e| e.version.clone());
+                        if newest.as_deref() != Some(approved) {
+                            return Err(format!(
+                                "the registry's newest version of {id} is not the {approved} that was approved, so nothing was updated"
+                            ));
+                        }
+                    }
+                    let rec = store.update(&reg, &policy, id, &[]).map_err(store_err)?;
+                    let pkg = store.verify(id, &reg.revoked, &policy).map_err(store_err)?;
                     Ok(
-                        json!({ "id": given, "version": rec.active, "hash": pkg.hash, "verified": true, "enabled": !rec.disabled }),
+                        json!({ "id": id, "version": rec.active, "hash": pkg.hash, "verified": true, "enabled": !rec.disabled }),
                     )
                 }
                 "extension_verify" => {

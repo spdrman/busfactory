@@ -74,6 +74,8 @@ pub struct Env<'a> {
     /// The routes whose every stop runs on the attached session (#529): they need no lead and
     /// no account to start.
     pub attached_routes: &'a [String],
+    /// Those and the ones with live stops (#800): the keyboard starts them without a lead.
+    pub without_lead: &'a [String],
 }
 
 impl<'a> Env<'a> {
@@ -91,6 +93,7 @@ impl<'a> Env<'a> {
             mcp: true,
             account_names: &[],
             attached_routes: &[],
+            without_lead: &[],
         }
     }
 }
@@ -844,7 +847,7 @@ fn route(c: &Call, out: &mut Out) -> Result<(), String> {
         // Every stop of it is the attached session's work, so there is no lead to wait for and no
         // account to ask for. Whether a session is attached is the run host's refusal to make.
         if c.env.lacking(c.name, LEAD, None).is_none()
-            || c.env.attached_routes.iter().any(|w| w == name)
+            || c.env.without_lead.iter().any(|w| w == name)
         {
             return command(
                 out,
@@ -1208,7 +1211,7 @@ pub fn parse_mcp(args: &str) -> Result<McpCmd, String> {
         (Some("save"), None, None, None) => Ok(McpCmd::Save),
         (Some("lock"), None, None, None) => Ok(McpCmd::Lock),
         (Some("unlock"), None, None, None) => Ok(McpCmd::Unlock),
-        _ => Err(format!("usage: /mcp allow <cap> [client] | deny <cap> [client] | status | save | lock | unlock. Capabilities: {}", busfactory_core::mcp_caps::ALL.join(", "))),
+        _ => Err(format!("usage: /mcp allow <cap> [client] | deny <cap> [client] | status | save | lock | unlock. Capabilities: {}", busfactory_core::mcp_caps::choices())),
     }
 }
 
@@ -1521,7 +1524,7 @@ mod tests {
         let (fake, attached) = (["fake".to_owned()], ["xl".to_owned()]);
         let env = Env {
             account_names: &fake,
-            attached_routes: &attached,
+            without_lead: &attached,
             ..Env::bare(&[], &[])
         };
         let m = |line: &str| match send(line, &env) {

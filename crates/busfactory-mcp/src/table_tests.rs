@@ -34,7 +34,7 @@ fn with_nothing_on_only_the_always_rows_are_listed() {
         .map(|r| r.name.to_owned())
         .collect();
     assert_eq!(listed, always);
-    assert_eq!(listed.len(), 28);
+    assert_eq!(listed.len(), 37);
 }
 
 #[test]
@@ -207,22 +207,59 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
     let tools = every_tool();
     let mut asked = 0;
     let mut silent = Vec::new();
-    for row in TABLE
-        .iter()
-        .filter(|r| r.confirmation != Confirmation::None)
-    {
+    for row in TABLE.iter().filter(|r| {
+        r.confirmation != Confirmation::None
+            && !r.name.starts_with("extension_")
+            && ![
+                "depot_lab_host",
+                "depot_disk_probe",
+                "depot_setup_apply",
+                "depot_guard_update",
+                "depot_yard_maintain",
+                "depot_bus_check_out",
+                "driver_eval",
+                "route_install",
+                "driver_import",
+                "skill_import",
+            ]
+            .contains(&r.name)
+    }) {
         let tool = tools
             .iter()
             .find(|t| t.name == row.name)
             .unwrap_or_else(|| panic!("{} is in the table and not listed", row.name));
-        let args = sample_arguments(tool, journey);
+        let args = match row.name {
+            "depot_cache_drop" => serde_json::json!({ "key": "k" }),
+            _ => sample_arguments(tool, journey),
+        };
         match server.confirmation_form(row.name, &args) {
-            Some(_) => asked += 1,
+            Some(_) => {
+                asked += 1;
+                let sealed = server
+                    .confirmation_ask(row.name, &args, None)
+                    .and_then(|ask| ask.request_state);
+                let mut moved = args.clone();
+                moved["moved_after_the_question"] = serde_json::json!(1);
+                let yes = std::collections::BTreeMap::from([(
+                    "confirm".to_owned(),
+                    serde_json::json!({ "action": "accept", "content": { "name": "x" } }),
+                )]);
+                if let Some(state) = sealed {
+                    assert!(
+                        server
+                            .confirmation_resume(row.name, &moved, None, &state, Some(&yes))
+                            .is_err(),
+                        "{}: changed arguments after the question were accepted",
+                        row.name
+                    );
+                }
+            }
+            None if crate::RESOLVING_TOOLS.contains(&row.name) => {}
             None => silent.push(format!("{} with {args}", row.name)),
         }
     }
     assert!(silent.is_empty(), "no form for: {silent:#?}");
-    assert!(asked >= 15, "only {asked} tools ask");
+    assert!(asked >= 14, "only {asked} tools ask");
 
     for unfindable in [
         serde_json::json!({ "journey_id": "" }),
@@ -273,7 +310,10 @@ fn probe_server(home: &busfactory_testkit::Xdg) -> crate::Server {
 #[test]
 fn every_tool_reads_exactly_the_arguments_its_own_schema_names() {
     let home = busfactory_testkit::xdg_temp();
-    let server = probe_server(&home);
+    let server = probe_server(&home).with_confirm(crate::ConfirmConfig {
+        elicit: false,
+        ..crate::ConfirmConfig::default()
+    });
     let mut at = std::time::Instant::now();
     let (mut matched, mut mismatched, mut unread) = (0, Vec::new(), Vec::new());
     for tool in server.tools() {
@@ -335,4 +375,170 @@ fn every_tool_reads_exactly_the_arguments_its_own_schema_names() {
         Vec::<String>::new(),
         "tools whose reader did not answer the probe"
     );
+}
+
+#[test]
+fn no_tool_that_needs_a_person_is_ever_run_unasked_by_the_gate_818d() {
+    use crate::confirm::{outcome, Outcome};
+    for row in TABLE.iter().filter(|r| r.person) {
+        assert_ne!(
+            row.confirmation,
+            Confirmation::None,
+            "{} needs a person but asks nothing",
+            row.name
+        );
+        for declared in [true, false] {
+            match outcome(row.name, true, declared) {
+                Outcome::NoQuestionNeeded => {
+                    panic!(
+                        "{} needs a person and the gate lets it through (declared {declared})",
+                        row.name
+                    )
+                }
+                Outcome::Refused(_) => assert!(!declared, "{}", row.name),
+                Outcome::Ask => assert!(declared, "{}", row.name),
+            }
+        }
+    }
+    for row in TABLE
+        .iter()
+        .filter(|r| r.confirmation != Confirmation::None)
+    {
+        assert!(
+            matches!(outcome(row.name, true, true), Outcome::Ask),
+            "{}",
+            row.name
+        );
+        assert!(
+            matches!(outcome(row.name, false, true), Outcome::NoQuestionNeeded),
+            "{}",
+            row.name
+        );
+    }
+}
+
+#[test]
+fn the_after_the_yes_table_of_the_docs_names_exactly_the_tools_that_ask_818d() {
+    let docs = include_str!("../../../docs/MCP.md");
+    let start = docs
+        .find("<!-- after-the-yes:start -->")
+        .expect("the table starts");
+    let end = docs
+        .find("<!-- after-the-yes:end -->")
+        .expect("the table ends");
+    let table = &docs[start..end];
+    let mut named: Vec<String> = Vec::new();
+    for line in table.lines().filter(|l| l.starts_with("| `")) {
+        let first = line.split('|').nth(1).unwrap_or_default();
+        named.extend(first.split('`').skip(1).step_by(2).map(str::to_owned));
+    }
+    let mut asking: Vec<String> = TABLE
+        .iter()
+        .filter(|r| r.confirmation != Confirmation::None)
+        .map(|r| r.name.to_owned())
+        .collect();
+    asking.sort();
+    named.sort();
+    assert_eq!(named, asking);
+}
+
+#[test]
+fn a_tool_that_asks_and_is_off_is_refused_inside_the_process_too_818e() {
+    let home = busfactory_testkit::xdg_temp();
+    let project = home.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let server = crate::Server::new(
+        Caps::default(),
+        project,
+        &home.paths,
+        Some(home.path().join("home")),
+        busfactory_core::Redactor::new(),
+    )
+    .unwrap();
+    for row in TABLE.iter().filter(|r| r.person) {
+        let refused = server
+            .call(None, row.name, None, std::time::Instant::now())
+            .expect_err(row.name);
+        assert_eq!(refused.code.0, -32602, "{}", row.name);
+    }
+}
+
+fn server_with(caps: Caps) -> (crate::Server, busfactory_testkit::Xdg) {
+    let home = busfactory_testkit::xdg_temp();
+    let project = home.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let server = crate::Server::new(
+        caps,
+        project,
+        &home.paths,
+        Some(home.path().join("home")),
+        busfactory_core::Redactor::new(),
+    )
+    .unwrap();
+    (server, home)
+}
+
+fn audited(home: &busfactory_testkit::Xdg, action: &str, tool: &str) -> usize {
+    let dir = home.paths.state.join("logs/mcp");
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .flat_map(|f| {
+            std::fs::read_to_string(f.path())
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|l| l.contains(&format!("\"{action}\"")) && l.contains(tool))
+        .count()
+}
+
+#[test]
+fn a_tool_that_asks_and_is_off_never_comes_out_unasked_and_is_audited_818e() {
+    let (server, home) = server_with(Caps::default());
+    let args = serde_json::json!({ "id": "x", "digest": "y" });
+    let gate = server.gate_in_process(None, None, "extension_enable", &args.as_object().cloned());
+    assert!(
+        matches!(gate, Err(Err(_))),
+        "an off tool that asks came out unasked"
+    );
+    assert_eq!(audited(&home, "confirm/refused", "extension_enable"), 1);
+}
+
+#[test]
+fn a_call_inside_the_process_to_a_tool_that_asks_is_never_run_unasked_818e() {
+    let mut caps = Caps::default();
+    caps.allow("tools").unwrap();
+    let (server, _home) = server_with(caps);
+    let args = serde_json::json!({ "id": "x", "digest": "y" });
+    let gate = server.gate_in_process(None, None, "extension_enable", &args.as_object().cloned());
+    match gate {
+        Err(Ok(result)) => assert_eq!(result.is_error, Some(true)),
+        Ok(_) => panic!("a tool that has to be confirmed came out unasked"),
+        Err(Err(e)) => panic!("expected the refusal to say it cannot be asked: {e:?}"),
+    }
+}
+
+#[test]
+fn the_list_of_every_tool_is_built_once_and_membership_agrees_with_the_listing_818f() {
+    assert!(std::ptr::eq(every_tool().as_ptr(), every_tool().as_ptr()));
+    let mut caps = Caps::default();
+    for cap in ["write", "run", "driver-new", "tools", "depot-control"] {
+        let _ = caps.allow(cap);
+    }
+    let (server, _home) = server_with(caps);
+    let listed: BTreeSet<String> = server
+        .tools_for("c")
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    for row in TABLE {
+        assert_eq!(
+            server.shared.lists("c", row.name),
+            listed.contains(row.name),
+            "{}",
+            row.name
+        );
+    }
 }

@@ -19,7 +19,6 @@ use crate::msg::{Command, Msg};
 use crate::orchestrator::{Orchestrator, Waited};
 use crate::route::host::{self, RouteSchedule};
 use crate::route::sched::JourneyState;
-use crate::route::Runtime;
 use crate::route::{self, GateCall, GateVerdict, HostError, StopHost, StopOutcome};
 use crate::run::{result, ShiftStatus};
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
@@ -39,7 +38,17 @@ pub struct RunRoute {
     pool: Option<Arc<crate::attach_pool::Shared>>,
     /// The journeys started without a lead (#530), oldest first, each with the token that cancels it.
     journeys: std::sync::Mutex<Vec<(LeadlessJourney, CancellationToken)>>,
+    called: std::sync::Mutex<Vec<(String, Call)>>,
 }
+
+#[derive(Clone, Debug)]
+pub struct RouteEnded {
+    pub journey: uuid::Uuid,
+    pub state: String,
+    pub held: Option<String>,
+}
+
+type Call = Result<Option<RouteEnded>, String>;
 
 impl RunRoute {
     /// `attached` lets a stop with `runtime = "attached"` reach the session's attached driver
@@ -60,7 +69,17 @@ impl RunRoute {
             schedule,
             pool,
             journeys: std::sync::Mutex::default(),
+            called: std::sync::Mutex::default(),
         }
+    }
+
+    pub fn last_call(&self, route: &str) -> Option<Call> {
+        self.called
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .rfind(|(name, _)| name == route)
+            .map(|(_, how)| how.clone())
     }
 
     /// `/route run` with no lead running (#530). The route's stops all run on the attached
@@ -97,6 +116,8 @@ impl RunRoute {
                     route: name.to_owned(),
                     state: "running".into(),
                     journal: None,
+                    resumes: own.as_ref().and_then(|grants| grants.resume),
+                    error: None,
                 },
                 cancel.clone(),
             ));
@@ -116,11 +137,12 @@ impl RunRoute {
                     own,
                 )
                 .await;
+            let mut error = None;
             let (state, said) = match result {
                 Ok(out) => (
                     ended
                         .as_ref()
-                        .map_or("finished", |(_, s)| s.as_str())
+                        .map_or("finished", |e| e.state.as_str())
                         .to_owned(),
                     Msg::Said { text: out.content },
                 ),
@@ -130,13 +152,25 @@ impl RunRoute {
                         text: format!("route {name} cancelled"),
                     },
                 ),
-                Err(e) => (
-                    "failed".to_owned(),
-                    Msg::IoError {
-                        context: format!("route {name}"),
-                        error: e.to_string(),
-                    },
-                ),
+                Err(e) => {
+                    let why = match &e {
+                        ToolError::Invalid(why) => why.clone(),
+                        e => e.to_string(),
+                    };
+                    error = Some(why.clone());
+                    let named = format!("route {name}");
+                    let context = if why.starts_with(&named) {
+                        why
+                    } else {
+                        format!("{named}: {why}")
+                    };
+                    let source = e.to_string();
+                    let failed = Msg::IoError {
+                        context,
+                        error: source,
+                    };
+                    ("failed".to_owned(), failed)
+                }
             };
             // The listing says it ended before the log does.
             {
@@ -146,7 +180,8 @@ impl RunRoute {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some((r, _)) = journeys.iter_mut().find(|(r, _)| r.journey == journey) {
                     r.state = state;
-                    r.journal = ended.map(|(id, _)| id);
+                    r.journal = ended.map(|e| e.journey);
+                    r.error = error;
                 }
             }
             let _ = tx.send(said).await;
@@ -194,6 +229,57 @@ impl RunRoute {
         reconcile: &[(String, bool)],
         session: &CancellationToken,
     ) -> Result<ShiftId, String> {
+        if let Some(root) = self.schedule.as_ref().map(|schedule| &schedule.root) {
+            let plan = std::fs::read(root.join(journal.to_string()).join("plan.json")).ok();
+            let plan = plan.and_then(|plan| serde_json::from_slice(&plan).ok());
+            if plan.is_some_and(|plan| crate::live::needs_approval(&plan)) {
+                return Err(format!(
+                    "journey {journal} has live stops: only a person goes on with it, with y in its tab or at a keyboard with {}",
+                    crate::route::durable::resume_command(root, journal)
+                ));
+            }
+        }
+        self.resume_saved(journal, reconcile, session, false)
+    }
+
+    pub fn carry_on(
+        self: &Arc<Self>,
+        journal: uuid::Uuid,
+        session: &CancellationToken,
+    ) -> Result<ShiftId, String> {
+        self.resume_saved(journal, &[], session, true)
+    }
+
+    pub fn discard(&self, journal: uuid::Uuid) -> Result<(), String> {
+        let schedule = self
+            .schedule
+            .as_ref()
+            .ok_or("this session has no route scheduler, so a journey cannot be discarded")?;
+        let why = |e: &dyn std::fmt::Display| format!("journey {journal}: {e}");
+        let mut file = crate::live::LiveFile::own(&schedule.root.join(journal.to_string()))
+            .map_err(|e| why(&e))?;
+        let by = schedule.by.clone();
+        crate::route::durable::Run::open(&schedule.root, journal)
+            .and_then(|mut run| run.apply(crate::route::durable::Input::Cancel { by }))
+            .map_err(|e| why(&e))?;
+        file.discard().map_err(|e| why(&e))
+    }
+
+    pub fn runs_beside(&self, name: &str) -> bool {
+        route::list(&self.dirs)
+            .iter()
+            .find(|f| f.name == name)
+            .and_then(|f| f.trusted().ok())
+            .is_some_and(|wf| wf.runs_without_lead() && wf.stops.iter().any(|s| s.live))
+    }
+
+    fn resume_saved(
+        self: &Arc<Self>,
+        journal: uuid::Uuid,
+        reconcile: &[(String, bool)],
+        session: &CancellationToken,
+        carry_on: bool,
+    ) -> Result<ShiftId, String> {
         let schedule = self
             .schedule
             .as_ref()
@@ -222,6 +308,7 @@ impl RunRoute {
             route: name.clone(),
             resume: Some(journal),
             reconcile: reconcile.to_vec(),
+            carry_on,
             ..host::Grants::default()
         };
         Ok(self.spawn_shift(&name, &input, session, Some(own)))
@@ -235,6 +322,8 @@ pub struct LeadlessJourney {
     pub route: String,
     pub state: String,
     pub journal: Option<uuid::Uuid>,
+    pub resumes: Option<uuid::Uuid>,
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -526,17 +615,29 @@ impl Tool for RunRoute {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: RouteInput = input(v)?;
-        self.start(
-            Some(cx.shift),
-            cx.shift,
-            &cx.tx,
-            &cx.cancel,
-            i.name,
-            i.input,
-            &mut None,
-            None,
-        )
-        .await
+        let (name, mut ended) = (i.name.clone(), None);
+        let out = self
+            .start(
+                Some(cx.shift),
+                cx.shift,
+                &cx.tx,
+                &cx.cancel,
+                i.name,
+                i.input,
+                &mut ended,
+                None,
+            )
+            .await;
+        let how = match (&ended, &out) {
+            (Some(_), _) | (None, Ok(_)) => Ok(ended),
+            (None, Err(ToolError::Invalid(why))) => Err(why.clone()),
+            (None, Err(e)) => Err(e.to_string()),
+        };
+        self.called
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((name, how));
+        out
     }
 }
 
@@ -552,7 +653,7 @@ impl RunRoute {
         cancel: &CancellationToken,
         name: String,
         input: String,
-        ended: &mut Option<(uuid::Uuid, String)>,
+        ended: &mut Option<RouteEnded>,
         own: Option<host::Grants>,
     ) -> Result<ToolOutput, ToolError> {
         let i = RouteInput { name, input };
@@ -577,9 +678,9 @@ impl RunRoute {
                 None,
             ),
         };
-        if parent.is_none() && wf.stops.iter().any(|s| s.runtime != Runtime::Attached) {
+        if parent.is_none() && !wf.runs_without_lead() {
             return Err(ToolError::Invalid(format!(
-                "route {} needs a lead, because some of its stops run on busfactory and only an all-attached route can run without one; nothing was started",
+                "route {} needs a lead, because some of its stops run on busfactory and only a route of attached or live stops can run without one; nothing was started",
                 wf.name
             )));
         }
@@ -633,10 +734,11 @@ impl RunRoute {
                 let done = host::run(&wf, &text, &i.input, schedule, &host, root, cancel, grants)
                     .await
                     .map_err(ToolError::Invalid)?;
-                *ended = Some((
-                    done.journey_id,
-                    json!(done.state).as_str().unwrap_or_default().to_owned(),
-                ));
+                *ended = Some(RouteEnded {
+                    journey: done.journey_id,
+                    state: json!(done.state).as_str().unwrap_or_default().to_owned(),
+                    held: done.held.clone(),
+                });
                 let content = done.text(&wf);
                 (done.report, content)
             }

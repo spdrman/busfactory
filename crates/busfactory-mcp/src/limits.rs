@@ -17,6 +17,16 @@ pub const RUNS_PER_MINUTE: u32 = 5;
 /// The longest text a live-session tool sends (a prompt, a command line), like a written route.
 pub const SESSION_TEXT_MAX: usize = 64 * 1024;
 
+/// The most bytes of text one read tool puts in an answer (a replay, an export), cut with a note.
+pub const READ_TEXT_MAX_BYTES: usize = 64 * 1024;
+
+/// The most rows (log lines, recorded events) one read tool puts in an answer.
+pub const READ_ROWS_MAX: usize = 1000;
+
+/// The longest the validation children and the eval child may run.
+pub const CHILD_READ_SECS: u64 = 60;
+pub const EVAL_WALL_SECS: u64 = 600;
+
 /// Calls that change a live session (send, command, cancel, permission) per minute, per process.
 pub const SESSION_CHANGES_PER_MINUTE: u32 = 10;
 

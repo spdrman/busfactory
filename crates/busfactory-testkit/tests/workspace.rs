@@ -464,8 +464,8 @@ fn the_causl_crate_lock_and_deny_follow_the_root() {
 #[test]
 fn the_lock_holds_no_version_with_a_known_advisory_fix_missed() {
     let floors = [
-        // RUSTSEC-2026-0633, -0634, -0637 to -0640, -0642, -0646 and -0648 (#457)
-        ("wasmtime", [36, 0, 24]),
+        // RUSTSEC-2026-0691 and -0693
+        ("wasmtime", [36, 0, 25]),
         // RUSTSEC-2026-0592 (Url::origin stack overflow on nested blob: URLs)
         ("url", [2, 5, 9]),
         // RUSTSEC-2026-0649 and -0650 (#457)

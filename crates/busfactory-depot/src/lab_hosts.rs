@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use std::path::Path;
 use std::process::Command;
 
@@ -30,8 +31,18 @@ pub fn civil_date(unix_seconds: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-fn probe_host(entry: &HostEntry, ask: &Ask<'_>) -> Result<HostProbe, String> {
+fn docker_of(entry: &HostEntry) -> Result<&str, String> {
     let docker = entry.docker.as_deref().unwrap_or("docker");
+    if docker.split_whitespace().next().is_none() {
+        return Err(
+            "the docker command of this host is empty: name one, or leave it out for docker".into(),
+        );
+    }
+    Ok(docker)
+}
+
+fn probe_host(entry: &HostEntry, ask: &Ask<'_>) -> Result<HostProbe, String> {
+    let docker = docker_of(entry)?;
     let words = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<String>>();
     let info = parse_docker_info(&ask(docker, &words(&["info", "--format", "{{json .}}"]))?)?;
     let running = ask(docker, &words(&["ps", "-q"]))?;
@@ -71,27 +82,65 @@ pub fn candidates(inventory: &Inventory, today: &str, ask: &Ask<'_>) -> Vec<Cand
         .collect()
 }
 
-pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool) -> u8 {
-    let text = match std::fs::read_to_string(inventory) {
-        Ok(text) => text,
-        Err(e) => {
-            eprintln!("depot: cannot read {}: {e}", inventory.display());
-            return exit::VALIDATION;
+fn today() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    civil_date(seconds)
+}
+
+pub fn plan(text: &str) -> Result<Vec<String>, String> {
+    let inventory = Inventory::from_toml(text).map_err(|e| format!("the host inventory: {e}"))?;
+    if inventory.hosts.len() > 20 {
+        return Err("the inventory names more than 20 hosts".into());
+    }
+    let today = today();
+    let mut lines = Vec::new();
+    for (name, entry) in &inventory.hosts {
+        let Some(policy) = inventory.policy(name) else {
+            continue;
+        };
+        if policy
+            .excluded
+            .as_ref()
+            .is_some_and(|exclusion| exclusion_active(exclusion, &today))
+        {
+            lines.push(format!("{name}: not probed, it is excluded"));
+            continue;
         }
-    };
-    let inventory = match Inventory::from_toml(&text) {
-        Ok(inventory) => inventory,
-        Err(e) => {
-            eprintln!("depot: the host inventory: {e}");
-            return exit::VALIDATION;
-        }
-    };
+        let docker = docker_of(entry).map_err(|e| format!("{name}: {e}"))?;
+        lines.push(format!(
+            "{name}: {docker} info --format '{{{{json .}}}}'; {docker} ps -q; {docker} inspect <the ids ps printed>"
+        ));
+    }
+    Ok(lines)
+}
+
+pub fn pick(
+    inventory: &Path,
+    one_off_privileged_ok: bool,
+) -> Result<(busfactory_depot_core::lab_host::Choice, Inventory), (u8, Vec<String>)> {
+    let text = std::fs::read_to_string(inventory).map_err(|e| {
+        (
+            exit::VALIDATION,
+            vec![format!("cannot read {}: {e}", inventory.display())],
+        )
+    })?;
+    pick_text(&text, one_off_privileged_ok)
+}
+
+pub fn pick_text(
+    text: &str,
+    one_off_privileged_ok: bool,
+) -> Result<(busfactory_depot_core::lab_host::Choice, Inventory), (u8, Vec<String>)> {
+    let inventory = Inventory::from_toml(text)
+        .map_err(|e| (exit::VALIDATION, vec![format!("the host inventory: {e}")]))?;
     let ask = |docker: &str, args: &[String]| -> Result<String, String> {
         let words: Vec<&str> = docker.split_whitespace().collect();
         let output = Command::new(words[0])
             .args(&words[1..])
             .args(args)
-            .output()
+            .run_output()
             .map_err(|e| e.to_string())?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -99,13 +148,27 @@ pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool)
             Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
         }
     };
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let today = civil_date(seconds);
+    let today = today();
     let found = candidates(&inventory, &today, &ask);
     match choose(&lab_needs(), &found, &today, one_off_privileged_ok) {
-        Ok(choice) => {
+        Ok(choice) => Ok((choice, inventory)),
+        Err(refusals) => Err((
+            exit::INFRASTRUCTURE,
+            refusals
+                .iter()
+                .map(|r| format!("{}: {}", r.host, r.reason))
+                .collect(),
+        )),
+    }
+}
+
+pub fn choice_json(choice: &busfactory_depot_core::lab_host::Choice) -> serde_json::Value {
+    serde_json::json!({"host": choice.host, "cpu_sets": choice.cpu_sets, "why": choice.why})
+}
+
+pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool) -> u8 {
+    match pick(inventory, one_off_privileged_ok) {
+        Ok((choice, inventory)) => {
             let entry = &inventory.hosts[&choice.host];
             if env {
                 print!(
@@ -113,10 +176,7 @@ pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool)
                     env_lines(&choice, entry.docker.as_deref(), entry.privileged_lab)
                 );
             } else if json {
-                println!(
-                    "{}",
-                    serde_json::json!({"host": choice.host, "cpu_sets": choice.cpu_sets, "why": choice.why})
-                );
+                println!("{}", choice_json(&choice));
             } else {
                 println!(
                     "{} (CPU sets {})",
@@ -126,11 +186,15 @@ pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool)
             }
             0
         }
-        Err(refusals) => {
-            for refusal in &refusals {
-                eprintln!("{}: {}", refusal.host, refusal.reason);
-            }
-            exit::INFRASTRUCTURE
+        Err((code, lines)) => {
+            lines.iter().for_each(|line| {
+                if code == exit::VALIDATION {
+                    eprintln!("depot: {line}");
+                } else {
+                    eprintln!("{line}");
+                }
+            });
+            code
         }
     }
 }

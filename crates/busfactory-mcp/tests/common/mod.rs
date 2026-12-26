@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! A server over a throwaway home, called directly (no transport).
 
 #![allow(dead_code)]
@@ -79,6 +80,7 @@ case "$input" in
   ok)
     ev '{"type":"ShiftStarted","shift":"L1","driver":"lead"}'
     sleep 0.4
+    while [ -e "DIR/hold" ]; do sleep 0.05; done
     ev '{"type":"ShiftStarted","shift":"C1","driver":"plan"}'
     fin C1 completed 1 1 0.01 planned
     ev '{"type":"ShiftStarted","shift":"C2","driver":"general"}'

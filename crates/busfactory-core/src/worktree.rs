@@ -9,6 +9,7 @@
 //! `review` shows what an attempt changed, and nothing reaches the project's branch except
 //! `approve`, which the operator calls with the hash of the patch they looked at.
 
+use crate::process::Run;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -69,7 +70,7 @@ fn git_raw(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
             "core.fsmonitor=false",
         ])
         .args(args)
-        .output()
+        .run_output()
         .map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
         Ok(out.stdout)
@@ -459,7 +460,7 @@ mod tests {
             .arg(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             .args(args)
-            .status()
+            .run_status()
             .unwrap()
             .success();
         assert!(ok, "git {args:?}");

@@ -68,6 +68,8 @@ pub enum BusfactoryError {
     Interrupted,
     #[error("budget exceeded: {0}")]
     Budget(String),
+    #[error("a person is needed: {0}")]
+    NeedsPerson(String),
     #[error("shift failed: {0}")]
     Run(#[from] ShiftError),
     #[error(transparent)]
@@ -75,7 +77,7 @@ pub enum BusfactoryError {
 }
 
 impl BusfactoryError {
-    /// Process exit code (06 section 3). 9 is unassigned, 11 and 12 belong to `doctor` and
+    /// Process exit code (06 section 3). 11 and 12 belong to `doctor` and
     /// `driver validate`, which do not produce a `BusfactoryError`.
     pub fn exit_code(&self) -> u8 {
         match self {
@@ -89,6 +91,7 @@ impl BusfactoryError {
             BusfactoryError::Denied(_) => 6,
             BusfactoryError::Interrupted => 7,
             BusfactoryError::Budget(_) => 8,
+            BusfactoryError::NeedsPerson(_) => 9,
             BusfactoryError::Run(_) => 10,
         }
     }

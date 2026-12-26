@@ -7,9 +7,10 @@
 //! SQLite index (B2.4) at 3, hydrating a snapshot (B2.4) at 4, the hook runner and file watcher
 //! (B1.3) at 7 and 9, the TUI at 8.
 
+use std::collections::BTreeSet;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::assist::Seat;
@@ -28,9 +29,9 @@ use busfactory_core::{
     AutoTransfer, Bash, Budgets, BusfactoryError, Compactor, CreateTransfer, CredentialStore,
     DriverName, Effects, Fork, Gate, HookEvent, HookInput, HookRunner, Limits, LogbookUpdate,
     MemoryAppend, MemoryRead, MemoryWrite, ModelCompactor, ModelDefaults, ModelId, Msg,
-    Orchestrator, PermissionMode, Recall, Redactor, ResumeShift, Roster, RunRoute, Sandbox,
-    SelectHints, SendMessage, SessionId, ShiftConfig, ShiftDeps, ShiftHandle, ShiftResult, Start,
-    ToolExecutor, ToolLimits, ToolPattern, ToolRegistry, Triggers, WebFetch, MSG_CAPACITY,
+    Orchestrator, PermissionMode, Recall, Redactor, ResumeShift, Roster, RunCost, RunRoute,
+    Sandbox, SelectHints, SendMessage, SessionId, ShiftConfig, ShiftDeps, ShiftHandle, ShiftResult,
+    Start, ToolExecutor, ToolLimits, ToolPattern, ToolRegistry, Triggers, WebFetch, MSG_CAPACITY,
 };
 use busfactory_graph::mini::MiniGraph;
 use busfactory_provider::fake::{FakeProvider, Script};
@@ -112,6 +113,12 @@ pub struct Ctx {
     pub attach_pool: Option<Arc<busfactory_core::attach_pool::Shared>>,
     /// The `route` tool, which `/route run` reaches directly when no lead runs (#530).
     pub route_tool: Option<Arc<RunRoute>>,
+    /// The Journeys of live CLIs this process owns (#800); `None` where there is no pty host.
+    pub journeys: Option<Arc<busfactory_core::live::Journeys>>,
+    pub max_cost_usd: Option<f64>,
+    pub run_cost: Option<Arc<RunCost>>,
+    #[cfg(unix)]
+    pub otlp: Option<Arc<crate::live_host::Otlp>>,
     /// The outcome for the transfer from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
     pub outcome: Option<String>,
     /// The logbook, transfers, memory and learnings of the session (01 section 8).
@@ -155,6 +162,11 @@ impl Ctx {
             attached_stops: None,
             attach_pool: None,
             route_tool: None,
+            journeys: None,
+            max_cost_usd: None,
+            run_cost: None,
+            #[cfg(unix)]
+            otlp: None,
             outcome: None,
             continuity: None,
             trace_guard: None,
@@ -303,6 +315,16 @@ impl Step for ParseCli {
 
 // 2 ---------------------------------------------------------------------------------------
 
+pub(crate) fn warn_once(warnings: &[String]) {
+    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    for warning in warnings {
+        if said.insert(warning.clone()) {
+            eprintln!("busfactory: warning: {warning}");
+        }
+    }
+}
+
 struct LoadConfig;
 
 impl Step for LoadConfig {
@@ -314,10 +336,9 @@ impl Step for LoadConfig {
         let paths = ctx.global.paths()?;
         let project = project_dir(&ctx.cwd).join("settings.toml");
         let mut loaded = config::load(&paths.config_file(), Some(&project))?;
-        for w in &loaded.warnings {
-            eprintln!("busfactory: warning: {w}");
-        }
-        crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
+        warn_once(&loaded.warnings);
+        ctx.max_cost_usd = crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
+        ctx.run_cost = (!ctx.interactive).then(|| Arc::new(RunCost::new(ctx.max_cost_usd)));
         // `[control]` switches on what the `--control-*` flags do (#516); a flag stays on over `false`.
         let control = &loaded.config.control;
         ctx.global.control_present |= control.present;
@@ -481,9 +502,7 @@ impl Step for DiscoverDrivers {
             &dirs(&cfg.drivers.trusted_dirs),
         )
         .map_err(|e| BusfactoryError::Usage(e.to_string()))?;
-        for w in &found.warnings {
-            eprintln!("busfactory: warning: {w}");
-        }
+        warn_once(&found.warnings);
         let app = ctx.app.as_mut().ok_or_else(|| not_ready("graph"))?;
         app.step(Msg::DriversReloaded {
             defs: found.drivers.values().cloned().collect(),
@@ -650,6 +669,10 @@ impl Step for StartRuntime {
 
     fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
         ctx.signals = None;
+        #[cfg(unix)]
+        if let (Some(otlp), Some(journeys)) = (ctx.otlp.take(), &ctx.journeys) {
+            otlp.finish(journeys);
+        }
         if let Some(rt) = ctx.rt.take() {
             rt.shutdown_timeout(Duration::from_secs(1));
         }
@@ -771,6 +794,15 @@ impl Step for EnterLoop {
             let wf = found.trusted().map_err(BusfactoryError::Usage)?;
             if let Some(why) = busfactory_core::route::host::unhosted(wf) {
                 return Err(BusfactoryError::Usage(why));
+            }
+            #[cfg(unix)]
+            if wf.stops.iter().any(|s| s.live) && !ctx.run.headless {
+                let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
+                rt.block_on(crate::live_host::claude()).map_err(|why| {
+                    BusfactoryError::Usage(format!(
+                        "route {name} has live stops and {why}; nothing was started. To run them as the headless child instead: busfactory route run --headless {name}"
+                    ))
+                })?;
             }
             // A headless run has no attached session to hand the stop to, so nothing starts.
             if wf.uses_attached() {
@@ -993,6 +1025,24 @@ impl Step for EnterLoop {
                 limits.max_concurrent_shifts as usize,
             )));
         }
+        #[cfg(unix)]
+        {
+            let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
+            let _in = rt.enter();
+            let caps = busfactory_core::live::Caps {
+                journeys: cfg.limits.max_live_journeys as usize,
+                shifts: limits.max_concurrent_shifts as usize,
+                clis_per_account: cfg.limits.max_clis_per_account as usize,
+            };
+            match crate::live_host::start(&paths.state, caps, &ctx.redactor, ctx.run_cost.clone()) {
+                Ok((journeys, otlp)) => {
+                    let _ = orch.live.set(journeys.clone());
+                    ctx.journeys = Some(journeys);
+                    ctx.otlp = otlp;
+                }
+                Err(e) => eprintln!("busfactory: warning: live CLIs cannot run here: {e}"),
+            }
+        }
         // Routes run on the scheduler (#427). Approvals come only from the command line.
         let scheduled_launcher = Arc::new(std::sync::OnceLock::new());
         let timetable = RouteSchedule {
@@ -1003,6 +1053,8 @@ impl Step for EnterLoop {
                 reconcile: ctx.run.reconcile.clone(),
                 resume: ctx.run.carry_on,
                 max_parallel: ctx.run.max_parallel,
+                headless: ctx.run.headless,
+                carry_on: false,
             })),
             by: std::env::var("USER")
                 .ok()
@@ -1016,6 +1068,10 @@ impl Step for EnterLoop {
                 policy: paths.config.join("extension-policy.toml"),
                 traces: paths.state.join("traces"),
                 redactor: ctx.redactor.clone(),
+                journeys: ctx.journeys.clone(),
+                max_cost_usd: ctx.max_cost_usd,
+                run_cost: ctx.run_cost.clone(),
+                project_entries: cfg.limits.max_project_entries,
             }),
         };
         let route = Arc::new(RunRoute::new(
@@ -1096,7 +1152,10 @@ impl Step for EnterLoop {
             cwd: ctx.cwd.clone(),
             runs_dir: session.dir.join("runs"),
             limits: tool_limits,
-            budgets: Budgets::from(&cfg.limits),
+            budgets: Budgets {
+                run: ctx.run_cost.clone(),
+                ..Budgets::from(&cfg.limits)
+            },
             data_home: Some(paths.data.clone()),
             max_spawn_depth: limits.max_spawn_depth,
             chosen: Default::default(),
@@ -1226,7 +1285,10 @@ impl Step for EnterLoop {
                 limits: tool_limits,
                 date: events::date(SystemTime::now()),
                 data_home: Some(paths.data.clone()),
-                budgets: Budgets::from(&cfg.limits),
+                budgets: Budgets {
+                    run: ctx.run_cost.clone(),
+                    ..Budgets::from(&cfg.limits)
+                },
                 context: Vec::new(),
                 background: false,
                 max_spawn_depth: limits.max_spawn_depth,
@@ -1567,6 +1629,7 @@ mod tests {
                 reconcile: Vec::new(),
                 carry_on: None,
                 max_parallel: None,
+                headless: false,
             },
             Redactor::new(),
         )

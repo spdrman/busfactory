@@ -333,27 +333,30 @@ fn move_state_with(
     Ok(Moved { passengers, trips })
 }
 
-pub fn run(config: Option<&Path>, to: &Path, blobs: Option<&Path>, json: bool) -> u8 {
-    let Some(path) = discover(config) else {
-        eprintln!("depot: no config file found, pass --config");
-        return exit::VALIDATION;
-    };
+pub fn move_to(
+    config: Option<&Path>,
+    to: &Path,
+    blobs: Option<&Path>,
+) -> Result<serde_json::Value, DepotError> {
+    let path = discover(config).ok_or_else(|| fail("no config file found, pass --config"))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    match move_state(&path, to, blobs, now, &crate::audit::current_actor()) {
+    let moved = move_state(&path, to, blobs, now, &crate::audit::current_actor())?;
+    Ok(serde_json::json!({"passengers": moved.passengers, "trips": moved.trips}))
+}
+
+pub fn run(config: Option<&Path>, to: &Path, blobs: Option<&Path>, json: bool) -> u8 {
+    match move_to(config, to, blobs) {
         Ok(moved) if json => {
-            println!(
-                "{}",
-                serde_json::json!({"passengers": moved.passengers, "trips": moved.trips})
-            );
+            println!("{moved}");
             0
         }
         Ok(moved) => {
             println!(
                 "moved {} passengers and {} trips to {}; the old directory is kept as .superseded, start the coordinator again",
-                moved.passengers,
-                moved.trips,
+                moved["passengers"],
+                moved["trips"],
                 to.display()
             );
             0

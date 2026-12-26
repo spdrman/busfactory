@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write).
-pub const ALL: [&str; 33] = [
+pub const ALL: [&str; 35] = [
     "write",
     "gates",
     "run",
@@ -44,9 +44,17 @@ pub const ALL: [&str; 33] = [
     "skill-import",
     "session-prune",
     "extensions-test",
+    "driver-eval",
+    "config-edit",
     // The tool and extension tools (#477): the keyboard's too (client_can).
     "tools",
 ];
+
+pub const EVERYTHING: &str = "all";
+
+pub fn choices() -> String {
+    format!("{EVERYTHING}, {}", ALL.join(", "))
+}
 
 /// Whether a client may switch `cap` on for itself: run, write, gates and the session tools, and
 /// nothing else. A list of what is allowed, so a capability added later is the keyboard's until
@@ -163,6 +171,7 @@ pub struct Policy {
     allowed: BTreeSet<String>,
     denied: BTreeSet<String>,
     grants: BTreeMap<String, BTreeSet<String>>,
+    all: bool,
     base: BTreeSet<String>,
     tools: Vec<String>,
     depot: Option<bool>,
@@ -170,7 +179,8 @@ pub struct Policy {
 
 impl Policy {
     fn on(&self, cap: &str) -> bool {
-        (self.base.contains(cap) || self.allowed.contains(cap)) && !self.denied.contains(cap)
+        (self.all || self.base.contains(cap) || self.allowed.contains(cap))
+            && !self.denied.contains(cap)
     }
 
     /// Whether `client` has `cap`: the whole session's, or its own.
@@ -186,14 +196,20 @@ impl Policy {
         self.depot = Some(depot);
     }
 
-    /// What the keyboard has on for every client, which is what `/mcp save` writes.
-    pub fn allowed(&self) -> &BTreeSet<String> {
-        &self.allowed
+    /// What `/mcp save` writes: `all` when the keyboard switched everything on, else the names.
+    pub fn saved(&self) -> Vec<String> {
+        if self.all {
+            vec![EVERYTHING.to_owned()]
+        } else {
+            self.allowed.iter().cloned().collect()
+        }
     }
 
     /// What `[control] mcp_allow` saved, back on as the keyboard left it (#516).
     pub fn restore(&mut self, caps: &[String]) {
-        self.allowed.extend(caps.iter().cloned());
+        self.all |= caps.iter().any(|c| c == EVERYTHING);
+        self.allowed
+            .extend(caps.iter().filter(|c| *c != EVERYTHING).cloned());
     }
 
     /// What `client` is told: the revision (it bumps on every change), the lock, whether the
@@ -204,7 +220,15 @@ impl Policy {
             .get(client)
             .filter(|_| accepted)
             .map_or_else(Vec::new, |g| g.iter().collect());
-        json!({ "rev": self.rev, "locked": self.locked, "accepted": accepted, "allowed": self.allowed, "denied": self.denied, "own": own })
+        let allowed: BTreeSet<String> = if self.all {
+            ALL.iter()
+                .map(|c| (*c).to_owned())
+                .chain(self.allowed.iter().cloned())
+                .collect()
+        } else {
+            self.allowed.clone()
+        };
+        json!({ "rev": self.rev, "locked": self.locked, "accepted": accepted, "allowed": allowed, "denied": self.denied, "own": own, "all": self.all })
     }
 
     /// `/mcp allow|deny <cap> [client]`: the whole session's set, or one client's own.
@@ -214,10 +238,41 @@ impl Policy {
         cap: &str,
         client: Option<&str>,
     ) -> Result<String, String> {
+        if cap == EVERYTHING {
+            if client.is_some() {
+                return Err("all is the whole session's: type /mcp allow all or /mcp deny all with no client name".into());
+            }
+            if allow {
+                if self.all && self.denied.is_empty() {
+                    return Ok("all is already on".into());
+                }
+                self.all = true;
+                self.denied.clear();
+                self.rev += 1;
+                let depot = if self.depot == Some(false) {
+                    " The depot tools (depot-control, depot-setup) show up once the server has a depot fleet."
+                } else {
+                    ""
+                };
+                return Ok(format!("all is on: every one of the {} capabilities is on for every client, and so is any capability that is added later, until /mcp deny all or a /mcp deny of one of them. What a client may switch on for itself does not change.{depot}", ALL.len()));
+            }
+            let was = self.all || ALL.iter().any(|c| self.on(c));
+            let held = self.grants.values().any(|g| !g.is_empty());
+            self.grants.values_mut().for_each(BTreeSet::clear);
+            self.all = false;
+            self.allowed.clear();
+            let every: BTreeSet<String> = ALL.iter().map(|c| (*c).to_owned()).collect();
+            let moved = std::mem::replace(&mut self.denied, every.clone()) != every;
+            if !was && !held && !moved {
+                return Ok("all is already off".into());
+            }
+            self.rev += 1;
+            return Ok(format!("all is off: all {} capabilities are off for every client, and what a client switched on for itself is taken back", ALL.len()));
+        }
         if !ALL.contains(&cap) {
             return Err(format!(
                 "{cap:.40} is not a capability. They are: {}",
-                ALL.join(", ")
+                choices()
             ));
         }
         let mut gone = vec![cap];
@@ -255,6 +310,10 @@ impl Policy {
             self.denied.remove(cap);
             self.allowed.insert(cap.to_owned());
         } else {
+            if self.all {
+                self.allowed.extend(ALL.iter().map(|c| (*c).to_owned()));
+                self.all = false;
+            }
             let was = gone.iter().any(|c| self.on(c));
             let held = gone.iter().fold(false, |any, c| {
                 self.grants
@@ -288,10 +347,16 @@ impl Policy {
         if self.locked {
             return Err("the session is locked: the user froze the capabilities at the keyboard, so no client can change them until /mcp unlock".into());
         }
+        if cap == EVERYTHING {
+            return Err(
+                "all is the user's to change at the keyboard (/mcp allow all), not a client's"
+                    .into(),
+            );
+        }
         if !ALL.contains(&cap) {
             return Err(format!(
                 "{cap:.40} is not a capability. They are: {}",
-                ALL.join(", ")
+                choices()
             ));
         }
         if !client_can(cap) {
@@ -332,12 +397,29 @@ impl Policy {
 
     /// `/mcp status`: each capability, the lock, what clients hold, and the tools the server last said it lists.
     pub fn status(&self) -> String {
-        let mut out = String::from("capabilities:\n");
+        let off: Vec<&str> = ALL.iter().copied().filter(|c| !self.on(c)).collect();
+        let mut out = if off.is_empty() {
+            String::from("nothing is off: every capability is on\n")
+        } else {
+            format!(
+                "{} of {} capabilities are off: {}\n",
+                off.len(),
+                ALL.len(),
+                off.join(", ")
+            )
+        };
+        out += if self.all {
+            "all: on (also covers capabilities added later)\n"
+        } else {
+            "all: off (/mcp allow all switches on every capability, and the ones added later)\n"
+        };
+        out += "capabilities:\n";
         for cap in ALL {
-            let how = match (self.on(cap), self.allowed.contains(cap)) {
-                (true, true) => "on (keyboard)",
-                (true, false) => "on (--allow)",
-                (false, _) => "off",
+            let how = match (self.on(cap), self.allowed.contains(cap), self.all) {
+                (true, true, _) => "on (keyboard)",
+                (true, false, true) => "on (all)",
+                (true, false, false) => "on (--allow)",
+                (false, _, _) => "off",
             };
             out += &format!("  {cap}: {how}\n");
         }

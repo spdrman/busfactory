@@ -81,6 +81,7 @@ pub fn commands_send(data: &[u8]) {
         mcp: flags & 0b1000_0000 != 0,
         account_names: &accounts,
         attached_routes: &[],
+        without_lead: &[],
     };
 
     let sent = send(line, &env);

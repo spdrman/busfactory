@@ -117,7 +117,7 @@ Markdown with YAML frontmatter (01 section 1), TOML (01 section 8.4), YAML (01 s
 
 ## 3. Config file
 
-TOML. User config at `~/.config/busfactory/config.toml`, project overrides at `.busfactory/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]`, `[[timetable]]`, `[control]` and `tools.depot_local`, which are user-only, and `[hooks]` and `tools.depot_switchboard`, which concatenate). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
+TOML. User config at `~/.config/busfactory/config.toml`, project overrides at `.busfactory/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]`, `[[timetable]]`, `[control]`, `tools.depot_local` and `limits.max_project_entries`, which are user-only, and `[hooks]` and `tools.depot_switchboard`, which concatenate). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
 
 ```toml
 [defaults]
@@ -139,7 +139,7 @@ fast = "kimi/kimi-k2-turbo"
 present = false
 attach = false
 permission = false
-mcp_allow = []
+mcp_allow = []         # or ["all"]: every capability, and any a later version adds
 
 [[account]]            # see 04 section 6
 name = "anthropic-work"
@@ -161,6 +161,9 @@ max_tokens_total = 2_000_000
 max_cost_usd = 20.0
 max_spawn_depth = 3
 max_concurrent_shifts = 8
+max_live_journeys = 4
+max_clis_per_account = 4
+max_project_entries = 500_000   # user file only; looked through for what a live CLI loads from the project
 max_shifts_per_session = 500
 result_max_bytes = 32768
 transcript_result_max_bytes = 65536
@@ -204,7 +207,7 @@ driver = "explore"
 prompt = "summarise what changed overnight"
 cron = "30 7 * * 1-5"   # minute hour day-of-month month day-of-week; numbers, *, a-b, a,b, */n
 project = "/home/me/proj"
-max_cost_usd = 2.5      # optional, becomes BUSFACTORY_MAX_COST_USD for the run
+max_cost_usd = 2.5      # optional, becomes BUSFACTORY_MAX_COST_USD: the limit of the whole run, live CLIs included
 
 [persist]
 snapshot_every_commits = 64

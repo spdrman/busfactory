@@ -158,7 +158,7 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
 }
 
 /// Why a call did not give a result.
-enum Refused {
+pub(crate) enum Refused {
     /// The schema forbids the call.
     Schema(ErrorData),
     Depot(DepotError),
@@ -176,12 +176,12 @@ impl From<DepotError> for Refused {
     }
 }
 
-fn bad(message: String) -> ErrorData {
+pub(crate) fn bad(message: String) -> ErrorData {
     ErrorData::invalid_params(message, None)
 }
 
 /// The optional string at `key`.
-fn string<'a>(
+pub(crate) fn string<'a>(
     tool: &str,
     map: &'a Map<String, Value>,
     key: &str,
@@ -191,7 +191,11 @@ fn string<'a>(
         .transpose()
 }
 
-fn strings(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Vec<String>, ErrorData> {
+pub(crate) fn strings(
+    tool: &str,
+    map: &Map<String, Value>,
+    key: &str,
+) -> Result<Vec<String>, ErrorData> {
     let Some(value) = map.get(key) else {
         return Ok(Vec::new());
     };
@@ -201,14 +205,14 @@ fn strings(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Vec<String
         .ok_or_else(|| bad(format!("{tool}: {key} must be a list of strings")))
 }
 
-fn flag(tool: &str, map: &Map<String, Value>, key: &str) -> Result<bool, ErrorData> {
+pub(crate) fn flag(tool: &str, map: &Map<String, Value>, key: &str) -> Result<bool, ErrorData> {
     map.get(key).map_or(Ok(false), |v| {
         v.as_bool()
             .ok_or_else(|| bad(format!("{tool}: {key} must be true or false")))
     })
 }
 
-fn number(
+pub(crate) fn number(
     tool: &str,
     map: &Map<String, Value>,
     key: &str,
@@ -251,7 +255,11 @@ fn invalid(message: String) -> DepotError {
 }
 
 /// The directory `path` (relative to `project`) really is, which has to be inside a root.
-fn inside_roots(depot: &Depot, project: &Path, path: &Path) -> Result<PathBuf, DepotError> {
+pub(crate) fn inside_roots(
+    depot: &Depot,
+    project: &Path,
+    path: &Path,
+) -> Result<PathBuf, DepotError> {
     let real = project
         .join(path)
         .canonicalize()
@@ -637,6 +645,11 @@ impl Server {
         self
     }
 
+    pub fn with_fleet(mut self, fleet: std::sync::Arc<dyn crate::Fleet>) -> Self {
+        self.fleet = Some(fleet);
+        self
+    }
+
     pub fn with_depot(mut self, depot: Depot) -> Self {
         self.depot = Some(depot);
         self.shared
@@ -649,9 +662,9 @@ impl Server {
     pub(crate) async fn depot_tool(
         &self,
         client: &str,
-        name: &str,
-        args: &Value,
+        ticket: &crate::confirm::Ticket,
     ) -> Result<CallToolResult, ErrorData> {
+        let (name, args) = (ticket.name(), ticket.args());
         let Some(depot) = &self.depot else {
             return Err(bad(format!("unknown tool {name}")));
         };
@@ -672,7 +685,10 @@ impl Server {
                     setup.verify().await
                 }
                 _ => {
-                    let reports = crate::hosts::probe_reports(shell, args, name).await?;
+                    let reports = match ticket.world() {
+                        Some(approved) => approved.reports.clone().unwrap_or_default(),
+                        None => crate::hosts::probe_reports(shell, args, name).await?,
+                    };
                     if name == crate::setup::PLAN {
                         setup.plan(&reports)
                     } else {
@@ -685,7 +701,15 @@ impl Server {
                 answered,
             ));
         }
-        match answer(depot, &self.project, client, name, args).await {
+        if crate::depot_admin::is_ours(name) {
+            return self.admin_tool(depot, ticket).await;
+        }
+        let answered = if crate::depot_fleet::is_ours(name) {
+            crate::depot_fleet::answer(depot, self.fleet.as_ref(), name, args, ticket.world()).await
+        } else {
+            answer(depot, &self.project, client, name, args).await
+        };
+        match answered {
             Ok(value) => Ok(self.data_result(
                 "what the depot fleet answered about passengers, written in part by the passengers themselves",
                 value,

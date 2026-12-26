@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use busfactory_core::persist::paths::project_dir;
 use busfactory_core::{BusfactoryError, DriverName};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::cli::Global;
 use crate::driver_cmd::Env;
@@ -59,7 +60,8 @@ struct Case {
     script: Option<PathBuf>,
 }
 
-fn load_cases(dir: &Path) -> Result<Vec<Case>, BusfactoryError> {
+fn load_cases(dir: &Path) -> Result<(Vec<Case>, String), BusfactoryError> {
+    let mut digest = Sha256::new();
     let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| BusfactoryError::Usage(format!("{}: {e}", dir.display())))?
         .flatten()
@@ -70,9 +72,10 @@ fn load_cases(dir: &Path) -> Result<Vec<Case>, BusfactoryError> {
     let mut cases = Vec::new();
     for f in files {
         let bad = |why: &str| BusfactoryError::Usage(format!("{}: {why}", f.display()));
-        let table: toml::Table = fs::read_to_string(&f)?
-            .parse()
-            .map_err(|e| bad(&format!("{e}")))?;
+        let source = fs::read_to_string(&f)?;
+        digest.update((source.len() as u64).to_le_bytes());
+        digest.update(source.as_bytes());
+        let table: toml::Table = source.parse().map_err(|e| bad(&format!("{e}")))?;
         let text = |k: &str| table.get(k).and_then(|v| v.as_str()).map(str::to_owned);
         cases.push(Case {
             name: f
@@ -86,6 +89,11 @@ fn load_cases(dir: &Path) -> Result<Vec<Case>, BusfactoryError> {
                 .ok_or_else(|| bad("needs a done_when"))?,
             script: text("script").map(|s| f.parent().unwrap_or(dir).join(s)),
         });
+        if let Some(script) = cases.last().and_then(|c| c.script.as_ref()) {
+            let kept = fs::read(script).unwrap_or_default();
+            digest.update((kept.len() as u64).to_le_bytes());
+            digest.update(kept);
+        }
     }
     if cases.is_empty() {
         return Err(BusfactoryError::Usage(format!(
@@ -93,7 +101,7 @@ fn load_cases(dir: &Path) -> Result<Vec<Case>, BusfactoryError> {
             dir.display()
         )));
     }
-    Ok(cases)
+    Ok((cases, format!("{:x}", digest.finalize())))
 }
 
 /// The exit code of `cmd`, or `None` when it did not start or ran past `limit` (it is killed then).
@@ -128,12 +136,56 @@ pub fn eval(
     cases: Option<&Path>,
     timeout_secs: u64,
 ) -> Result<u8, BusfactoryError> {
-    let name = known(env, g, name)?;
+    let wanted = DriverName::new(name).map_err(|e| BusfactoryError::Usage(e.to_string()))?;
+    let def = env
+        .discover(g)?
+        .drivers
+        .get(&wanted)
+        .cloned()
+        .ok_or_else(|| BusfactoryError::UnknownDriver(name.to_owned()))?;
+    let name = wanted;
     let dir = cases.map_or_else(
         || project_dir(&env.cwd).join("evals").join(name.as_str()),
         |c| env.cwd.join(c),
     );
-    let cases = load_cases(&dir)?;
+    let (cases, cases_sha) = load_cases(&dir)?;
+    let (definition, driver_digest) = crate::run_plan::driver_part(&def);
+    let (config_digest, config_file) = crate::run_plan::config_part(env);
+    let fingerprint = format!("config={config_digest};driver={driver_digest};cases={cases_sha}");
+    if g.plan {
+        println!(
+            "{}",
+            json!({
+                "driver": name.as_str(),
+                "built_in": def.source.path.is_none(),
+                "path": def.source.path,
+                "scope": crate::run_plan::scope_name(&def.source),
+                "model": definition["model"],
+                "max_cost_usd": definition["max_cost_usd"],
+                "driver_done_when": definition["done_when"],
+                "hooks": definition.get("hooks").cloned().unwrap_or(json!({})),
+                "cases_dir": dir,
+                "cases": cases.iter().map(|c| json!({ "case": c.name, "done_when": c.done_when })).collect::<Vec<_>>(),
+                "config": config_file,
+                "fingerprint": fingerprint,
+            })
+        );
+        return Ok(0);
+    }
+    if let Some(expected) = &g.expect {
+        let moved = crate::run_plan::changed(expected, &fingerprint);
+        if !moved.is_empty() {
+            return Err(BusfactoryError::Usage(format!(
+                "changed since you approved: {}. Nothing was run",
+                moved.join(", ")
+            )));
+        }
+    }
+    crate::run_plan::pause_after_compare();
+    let inline = g
+        .expect
+        .as_ref()
+        .map(|_| json!({ name.as_str(): definition }).to_string());
     let exe = std::env::current_exe()?;
     let limit = Duration::from_secs(timeout_secs);
     let mut rows = Vec::new();
@@ -143,6 +195,9 @@ pub fn eval(
             .args(["run", "--json", "--driver", name.as_str()]);
         if let Some(cfg) = &g.config {
             run.arg("--config").arg(cfg);
+        }
+        if let Some(inline) = &inline {
+            run.arg("--drivers").arg(inline);
         }
         if let Some(s) = &c.script {
             run.arg("--script").arg(s);

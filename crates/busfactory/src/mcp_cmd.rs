@@ -25,6 +25,9 @@ use crate::logging;
 use crate::mcp_http;
 
 pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, BusfactoryError> {
+    if let Some(link) = &args.journey_link {
+        return crate::journey_cmd::serve(g, link, redactor);
+    }
     if args.depot && args.http.is_some() {
         return Err(BusfactoryError::Usage(
             "--depot is served on stdio only: its paths are the caller's own machine".into(),
@@ -163,7 +166,6 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     };
     // `--max-cost-usd` defaults to the configured per-run limit. Reading the config reads no
     // credential; the first run's own process does that, when it starts.
-    let commands = !caps.commands.is_empty();
     let runs = if caps.run {
         let loaded = config::load(
             &paths.config_file(),
@@ -174,6 +176,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             args.max_cost_usd
                 .unwrap_or(loaded.config.limits.max_cost_usd),
         );
+        runs.run_max_cost_usd = loaded.config.limits.max_cost_usd;
         runs.max_executions = args.max_executions.unwrap_or(runs.max_executions);
         runs.max_concurrent_executions = args
             .max_concurrent_executions
@@ -184,7 +187,9 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     };
     let confirm = ConfirmConfig {
         elicit: args.confirm == ConfirmMode::Elicit,
-        run_cap_usd: runs.as_ref().map(|r| r.max_cost_usd),
+        run_cap_usd: runs
+            .as_ref()
+            .map(|r| r.max_cost_usd.min(r.run_max_cost_usd)),
         ..ConfirmConfig::default()
     };
     let mut server = Server::new(
@@ -242,14 +247,22 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             .map_err(BusfactoryError::Usage)?;
             server = server.with_setup(Arc::new(setup));
         }
-        server = server.with_depot(depot).with_host_shell(shell);
+        server = server
+            .with_fleet(Arc::new(busfactory_depot::fleet_admin::FleetAdmin::new(
+                depot.config.clone(),
+                depot_config::discover(g.config.as_deref()),
+            )))
+            .with_depot(depot)
+            .with_host_shell(shell)
+            .with_depot_admin(Arc::new(busfactory_depot::mcp_admin::Admin {
+                config: g.config.clone(),
+                coordinator: args.coordinator.clone(),
+            }));
     }
     if let Some(why) = depot_off {
         server = server.with_depot_off(why);
     }
-    if commands {
-        server = server.with_commands(std::env::current_exe()?);
-    }
+    server = server.with_commands(std::env::current_exe()?);
     match http {
         Some((bind, token)) => mcp_http::serve(server, bind, args.origin.clone(), token),
         None => busfactory_mcp::serve_stdio(server),
@@ -260,7 +273,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
 
 /// The fleet behind `--depot`: the coordinator over HTTP, and the same luggage packer
 /// `busfactory depot submit` uses. The MCP tools check the workspace roots before they call it.
-fn depot_fleet(
+pub(crate) fn depot_fleet(
     config: DepotConfig,
     flag: Option<&Path>,
     coordinator: Option<&str>,

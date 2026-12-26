@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 use std::sync::Mutex;
 
 use async_trait::async_trait;

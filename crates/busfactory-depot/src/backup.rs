@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -40,6 +41,10 @@ fn sha256_file(path: &Path) -> Result<String, DepotError> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
+}
+
+pub fn manifest_digest(backup: &Path) -> Result<String, DepotError> {
+    sha256_file(&backup.join(MANIFEST))
 }
 
 fn copy_in(
@@ -572,7 +577,7 @@ pub fn command(argv: &[String]) -> Result<String, String> {
     let (program, args) = argv.split_first().ok_or("an empty command")?;
     let output = std::process::Command::new(program)
         .args(args)
-        .output()
+        .run_output()
         .map_err(|e| format!("{program}: {e}"))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())

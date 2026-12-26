@@ -26,6 +26,8 @@ Protocol versions: `2026-07-28` (stateless, `server/discover`) and `2025-11-25` 
 
 The surface is fixed when the process starts, and nothing a client sends can raise it. A tool that is off is not listed, and calling it by name is `-32602`, the same as a tool that never existed.
 
+The values `--allow` takes and the names `/mcp allow` takes are one list (`busfactory_core::mcp_caps::ALL`), and a test fails when a tool names a capability that is not in it, so a tool cannot ship that the keyboard has no way to switch on. `all` is not a value of `--allow`: it is for the keyboard and the config (see Capabilities at runtime).
+
 | Flag | Adds | In this release |
 |---|---|---|
 | none | the read tools, resources and prompts below | yes, the default |
@@ -50,9 +52,9 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
 | `--depot` | the depot tools that submit and read: `depot_submit` sends a workspace to the fleet and runs a command there (see depot) | yes |
 | `--coordinator <name>` | with `--depot`: which fleet to use, a name from the `[coordinators.<name>]` tables of the depot config; without it the `[client]` one | yes |
-| `--allow depot-control` | `depot_cancel` and `depot_retry`; needs `--depot` (exit 2 otherwise) | yes |
+| `--allow depot-control` | `depot_cancel`, `depot_retry` and the fleet tools `depot_yard_maintain`, `depot_bus_check_in`, `depot_bus_check_out`, `depot_bus_role`, `depot_guard_update` and `depot_cache_drop`; needs `--depot` (exit 2 otherwise) | yes |
 | `--allow depot-setup` | `depot_setup_plan`, `depot_setup_apply` and `depot_setup_verify`, the guided fleet setup; needs `--depot` and a `setup.toml` beside the depot config naming `address`, `coordinator_image` and `build_root` (exit 2 otherwise) | no, the keyboard's |
-| `--allow <command>` | one command tool each: `route-pack`, `route-install`, `route-diff`, `route-manifest`, `route-export`, `driver-new`, `driver-import`, `config-init`, `project-init`, `transfer-create`, `logbook-new`, `logbook-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |
+| `--allow <command>` | one command tool each: `route-pack`, `route-install`, `route-diff`, `route-manifest`, `route-export`, `driver-new`, `driver-import`, `config-init`, `project-init`, `transfer-create`, `logbook-new`, `logbook-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test`, `driver-eval`, `config-edit` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |
 | `--origin <value>` | one more `Origin` the HTTP server accepts (repeatable, needs `--http`) | yes |
@@ -91,6 +93,15 @@ These sit on the default surface too, each with the same `readOnlyHint`, an `out
 | `logbook_show {topic?}` | `logbook show` | the logbook of a topic, section by section |
 | `memory_recall {query, k?}` | `memory recall` | the best matches in the memory, logbook and transfer files. The index is built in memory for the call, so nothing on disk changes |
 | `recorded_runs_list`, `recorded_runs_inspect {run, node?, event?}` | `runs list`, `runs inspect` | the recorded runs under the state directory's `traces`, which a client cannot point elsewhere |
+| `recorded_runs_replay {run, events?}` | `runs replay` | one recorded run replayed offline as text, or with `events` the stored JSON lines; cut at 64 KiB of text or 1000 events, with `truncated` set |
+| `recorded_runs_compare {a, b, result_a?, result_b?}` | `runs compare` | the JSON of `--json runs compare`; the evaluation results are objects in the call, never file paths |
+| `recorded_runs_repro {run}` | `runs repro` | the JSON of `--json runs repro` |
+| `recorded_runs_rerun {run}` | `runs rerun` | says what the command says (a rerun is not available yet) and starts nothing |
+| `saved_session_log {id}` | `session log` | the commits of a saved session, oldest first, at most 1000 |
+| `saved_session_replay {id}` | `session replay` | `{hash}`, as `--json session replay` |
+| `saved_session_resume {id, run?, message?}` | `session resume` | loads the session in memory and answers the summary `--json session resume` prints; `run` and `message` are refused as the command refuses them |
+| `saved_session_export {id, format?}` | `session export` | only with `--allow session-transcript`, since it returns conversation text. The transcripts as Markdown or redacted JSON lines, cut at 64 KiB; it returns the text and writes no `export/` file |
+| `driver_validate {path?}`, `skill_validate` | `driver validate`, `skill validate` | the report of `--json driver validate` and `--json skill validate`; findings are an answer, so a report with `ok: false` is not an error. They run the `busfactory` binary of this server, because the check needs the providers of the build |
 | `config_path`, `config_show`, `config_validate` | `config path`, `config show`, `config validate` | where the config lives, the merged config, and whether the files load (`ok: false` with the reason when not) |
 | `timetable_print {name?, bin?}` | `timetable print` | the crontab line, launchd plist and systemd units of a `[[timetable]]`. Installs and writes nothing; `bin` has to be an absolute path |
 | `doctor` | `doctor` | the build, whether the config loads and whether the directories exist. It skips the keychain and provider checks of the command, since those need a credential lookup |
@@ -123,7 +134,7 @@ At most 10 writes a minute per process. Nothing here can reach `.busfactory/sett
 |---|---|
 | `route_run {name, scope, input, approve?}` | starts the route and answers at once with `{execution, status: "starting", session}` (`session` is `null` until the run has made one). `approve` lists stops whose hold is the client's to give (see Routes on the route scheduler) |
 | `journey_resume {journey_id, approve?}` | carries a stopped or interrupted scheduled run on by the `journey_id` that `execution_status` showed, as a new `run` handle, like `busfactory route resume`. It answers like `route_run`, counts against the same caps and is asked about the same way |
-| `driver_run {name, input}` | starts one driver (a built-in, or one in the project or user definitions) the same way and answers the same way. The caps below count it together with `route_run`, it is asked about like `route_run` (see Confirmation), and it is refused for a name no driver has |
+| `driver_run {name, input}` | starts one driver (a built-in, or one in the project or user definitions: this server refuses a driver that lives only in the config's `drivers.extra_dirs` or `trusted_dirs`, before it asks. A driver that overrides a built-in or a user one from there is shown, with its file, and runs as the form showed it) the same way and answers the same way. The caps below count it together with `route_run`, it is asked about like `route_run` (see Confirmation), and it is refused for a name no driver has |
 | `execution_status {execution, wait_ms?}` | `{execution, status, stop, attempts:[{stop, driver, status, failure?}], usage, exit_code, session, tail, verified, route_scheduler?}`. `wait_ms` is capped at 30 000 and returns early on any change. `route_scheduler` is there once a scheduled run has planned (see Scheduler routes) |
 | `execution_cancel {execution}` | cancels and answers with the final status; on a finished run it changes nothing |
 
@@ -134,6 +145,8 @@ A run is a child `busfactory run --route <name> --json` of the server process, s
 **Routes on the route scheduler (#480).** A route that uses routes, `[limits]`, `[approvals]`, a `parent`, `isolation` or a vendor CLI runtime goes to the route scheduler (#288) and its journal, the same path `busfactory route run` takes; a plain chain stays on the chain runner. The child is still `busfactory run --route <name> -- -` with the input on stdin, so nothing about how a run starts changes. `route_list` and `busfactory route list` say which one a route uses (`runner`: `chain` or `route_scheduler`, an optional field of each `route_list` item that older clients can ignore) and stop calling a route scheduler route "not runnable"; a route neither runner can start (the openrouter runtime, say) still starts nothing, with the reason.
 
 Once a scheduled run has planned, `execution_status` gains `route_scheduler: {journey_id, state, live, stops, running}`. Each stop is `{stop, driver, parent, status}` with `status` one of `queued`, `held`, `running`, `done`, `failed`, `skipped`, `cancelled`, `interrupted` or `needs_reconciliation`; a held stop also lists what it waits for in `held_for`. `running` names the stops going at once, and a stop the journal calls running while no process holds the run is shown as `interrupted`. `journey_id` is what `journey_resume` takes. The view is read from the run's journal without changing it, and the stops are not the model's words, so they are not wrapped as data.
+
+When a stop of a live Journey needs a new approval, `execution_status` has `waits`, one `{stop, reason}` per stop, also after the run ended for it. When the run is a Journey with live CLIs (#800) and the process that owns it still holds its lock, it also has `clis`, one row per CLI: `stop`, `attempt`, `account`, `state`, `needs_person`, `started_ms`, `ended_ms`, `in_state_ms`, `stop_ms`, `usage`, `stalled` and `failure`. `usage` is `null` while nothing is known, and its `estimated_cost_usd` is `null` when only the tokens are, so an unknown number is never read as zero. The field is not there for any other run, and older clients that do not look for it see no change.
 
 *Approval.* `approve` is the MCP form of `--approve <stop>`, with one difference: a client can only give the yes that the route does not keep for a person. A stop that the route's own `[approvals]` holds (and any other hold that is not a transfer consent) is held for the keyboard, and `route_run` or `journey_resume` with that stop in `approve` is an `isError` that starts nothing; so is naming a stop the route does not have, or one that is not waiting. The answer to "did this cut-off stop happen" (`--applied`, `--not-applied`) is a person's too, and there is no MCP form of it.
 
@@ -155,7 +168,9 @@ The caps are process flags, so a model can neither see nor change them:
 
 * `--max-executions` (10): the eleventh `route_run` is an `isError`.
 * `--max-concurrent-executions` (1): a second execution while one is live is an `isError`.
-* `--max-cost-usd` (`limits.max_cost_usd`): the sum of the finished runs' `cost_usd`. Each run starts with what is left of it as its own limit, so a run that would overspend ends with the budget reason and exit code 8; once it is spent no run starts.
+* `--max-cost-usd` (`limits.max_cost_usd`): what all runs of this server may cost together. Each run gets a limit when it starts, and that amount is kept for it until it ends, so starting ten at once doesn't get past the cap. The limit is the smallest of the number you typed in the form, what is left of the cap and `limits.max_cost_usd`. Without a typed number a run gets its share of what is left, by the slots of `--max-concurrent-executions` it takes, which is all of it when one run goes at a time. The answer to `route_run`, `driver_run` and `journey_resume` has it as `max_cost_usd`. When the run ends I count what it really cost and the rest is free again. A run that was killed before it could say what it cost counts for all it was given.
+
+  The limit is for the whole run: the lead, every driver it starts and every live CLI. It holds next to the limits of the route and of its drivers, and whichever is reached first ends the work. It is checked after each message, so every shift or CLI that is working can go over by one message. A `driver_run` that reaches it ends with exit code 8. In a route the stop fails with that reason and nothing else starts, with 8 or 10. A headless Claude Code stop reports its cost only at its end, so it can go over by the whole stop, and Codex and Gemini stops report none. The limit is stored with the journey, and a resume can lower it and never raise it. If a live CLI worked and never reported a cost, the journey is not resumed. Start it anew for a higher limit.
 * 5 `route_run` and `driver_run` calls a minute, together.
 
 When stdin closes (or the HTTP server stops) every live run gets SIGINT, 10 seconds to write its snapshot, and then a kill. Handles live as long as the process; a handle from an earlier process is an unknown one.
@@ -183,6 +198,10 @@ These run a busfactory command that changes something, for a client that was giv
 | `skill_import {dir}` | `skill-import` | `skill import` |
 | `session_prune {older_than?}` | `session-prune` | `session prune` |
 | `extensions_test {target}` | `extensions-test` | `extensions test` |
+| `driver_eval {name, timeout_secs?}` | `driver-eval` | `driver eval`, with the cases of `.busfactory/evals/<name>/` only; it asks first, says it starts one run of the driver per case and then each case's `done_when`, and the scorecard comes back as `--json driver eval` prints it. At most 5 starts a minute, 600 seconds in all |
+| `config_edit {key, value}` | `config-edit` | sets one `table.name` of the user `config.toml` in `ui`, `persist` or `memory`, keeping the comments and the rest of the file; it asks first and says the key and the value |
+
+`driver-eval` and `config-edit` are the keyboard's to grant, like the other command capabilities: a client cannot switch them on for itself. `config_edit` can never widen what a session may do. It refuses every table but `ui`, `persist` and `memory`, so permissions, `control.mcp_allow`, accounts, providers, tools, hooks, limits and directory settings stay with the person; after the edit the whole config is loaded again, and if anything outside the edited table would differ, or the file would no longer load, nothing is written. A value that looks like a credential is refused, and neither the audit line nor an error carries it.
 
 A call starts `busfactory --cwd <project> <command> ...` as a child of the server, so there is one implementation of each command and this page does not describe a second one. The answer is `{command, exit_code, stdout, stderr}` (the last 32 KiB of each, redacted), and a non-zero exit is an `isError` with the stderr. What every call passes, in order:
 
@@ -199,7 +218,7 @@ A call starts `busfactory --cwd <project> <command> ...` as a child of the serve
 
 `busfactory mcp` starts a run when a client asks. For a run that starts without anyone asking (every morning, say) a scheduler outside busfactory starts the same child, and busfactory does not install or keep that scheduler. There is no daemon: `docs/DECISIONS.md` (D-391) says why, and what would reopen it.
 
-The command is `busfactory run --driver <name> --permission-mode dont-ask --cwd <project> -- '<prompt>'`. Nothing can answer a prompt, so a tool call that would ask is denied; add `--allow 'bash(cargo *)'` for what the run may do. Put the cost limit in `BUSFACTORY_MAX_COST_USD` (the run ends with exit code 8 when it is spent), and use a full path to the binary, since cron, launchd and systemd do not have your `PATH`. The prompt is on the command line here, so keep keys out of it.
+The command is `busfactory run --driver <name> --permission-mode dont-ask --cwd <project> -- '<prompt>'`. Nothing can answer a prompt, so a tool call that would ask is denied; add `--allow 'bash(cargo *)'` for what the run may do. Put the cost limit in `BUSFACTORY_MAX_COST_USD` (it holds for the whole run with all its drivers and live CLIs, and the run ends with exit code 8 when it is spent), and use a full path to the binary, since cron, launchd and systemd do not have your `PATH`. The prompt is on the command line here, so keep keys out of it.
 
 Write the run as a `[[timetable]]` in the user config (spec 07 section 3; a project's `settings.toml` can't set one, it is ignored with a warning) and let `busfactory timetable print [<name>]` render it. It prints a crontab line, a launchd plist and a systemd service with its timer, and nothing else: it installs nothing, starts nothing and writes no file. `--bin <path>` sets the binary (default: this one) and `--json` gives the same text as data. `cron` is five fields; a day of month together with a day of week is refused, because cron runs on either and launchd and systemd only on both.
 
@@ -217,6 +236,7 @@ What a scheduler should do with the exit code of `busfactory run` (06 section 3)
 | 5 | the provider failed after its retries | try again later; the next tick is usually enough |
 | 7 | interrupted (SIGINT or SIGTERM) | nothing, or look at why it was stopped |
 | 8 | the token or cost budget was spent | raise `max_cost_usd` or shrink the prompt; do not retry in a loop |
+| 9 | the journey of a route needs a person | look at it, then `busfactory route resume <journey>` |
 | 3, 4 | config or driver definition invalid; no credential | fix it, a retry will fail the same way |
 | 6, 10 | a tool was denied, or the run failed or ended partial | alert someone; add an `--allow` or fix the prompt |
 | 1, 2 | unexpected error, usage error | alert someone |
@@ -447,10 +467,10 @@ reads `running on <session>`. The host a gate runs on is not reported by `execut
 present = false      # --control-present
 attach = false       # --control-attach
 permission = false   # --control-permission
-mcp_allow = []       # what /mcp allow <cap> has on for every client
+mcp_allow = []       # what /mcp allow <cap> has on for every client; ["all"] is every capability, and any added later
 ```
 
-`/attach control save` writes the three switches as they are now (a flag you started with counts), and `/mcp save` writes what the keyboard has allowed for every client. Both are typed at the keyboard, print the file they wrote, and keep the rest of the file, comments included. There is no MCP tool for either, `session_command` refuses both lines, and nothing a client switched on for itself is saved. A start flag wins over a `false` in the file. A `/mcp deny` of something `--allow` gave is not saved. When the file switches anything on, the session log says so at start (`config.toml [control] switched on: ...`). Only the user file counts: a project's `.busfactory/settings.toml` with a `[control]` table is ignored with a warning, so a repository cannot open your session to clients. Saved switches do not accept anyone. An accept still lasts only as long as the process, so after a restart every client is asked again, and so is the lock off again.
+`/attach control save` writes the three switches as they are now (a flag you started with counts), and `/mcp save` writes what the keyboard has allowed for every client (`mcp_allow = ["all"]` when `all` is on, so a later version's new capabilities are on from the start too, and the session log says so at start). Both are typed at the keyboard, print the file they wrote, and keep the rest of the file, comments included. There is no MCP tool for either, `session_command` refuses both lines, and nothing a client switched on for itself is saved. A start flag wins over a `false` in the file. A `/mcp deny` of something `--allow` gave is not saved. When the file switches anything on, the session log says so at start (`config.toml [control] switched on: ...`). Only the user file counts: a project's `.busfactory/settings.toml` with a `[control]` table is ignored with a warning, so a repository cannot open your session to clients. Saved switches do not accept anyone. An accept still lasts only as long as the process, so after a restart every client is asked again, and so is the lock off again.
 
 **A panel lives as long as the connection of the client that put it up.** When the client disconnects, its panel goes and an attachment ends; an accepted client that comes back with its token gets its attachment and its panel rights back without being asked. A request that still waits for the keyboard when its client disconnects (a script that makes one call per process) is kept for two minutes (#492): the pop-up says the client left before you answered, Enter or `/attach accept <code>` still accepts it, and the client is attached or shown when it asks again under the same name. Asking again before the answer gets the same request and code, and the answer says how long it still waits (`expires_in`). Only a client that holds the claim gets it back: the first `pending` answer carries a random claim, the session keeps its hash, and `busfactory mcp` stores the claim 0600 next to the token file (`<token file>.claim`, never shown to the driver) and sends it with the next `busfactory_attach` or `session_present`. `busfactory mcp` keeps the claim and the token in files named after the client, so two `busfactory mcp` processes of one user under one name that share the state directory (two Claude Code sessions that both send `claude-code`, say) share the claim and token files and count as one client: either can pick up what the other left, and the pop-up then shows the pid and directory of the one that asked last, which is the one an accept attaches. The claim keeps out a process that does not share those files (another tool on the socket, another `BUSFACTORY_CLIENT_TOKEN_FILE`, a sandbox without the state directory): it is told busy while the request waits, and it is asked like a stranger (no token, no panel) when the keyboard accepted the first one in the meantime. Separate names are what separate two sessions: give each its own `--client-name`, as the Claude Code plugin does with `claude-<pid>`. An accepted grant whose token nobody collects within the same two minutes is dropped. Nobody answering in that time drops the request, and `/attach revoke <client>` drops it at once.
 
@@ -463,16 +483,69 @@ session's token, or any lineage as long as the bound (1), is refused. The echo i
 `next_stop` when a turn ends, bounded and off until you create a marker file. busfactory never installs it, and it never answers a
 permission prompt or an elicitation. Channels (`--dangerously-load-development-channels`) are a later opt-in and are not here.
 
+## The server of one live CLI (`--journey-link`, #800)
+
+`busfactory mcp --journey-link <file>` is not the server of the other sections. Busfactory starts it as the one MCP server of a live Claude Code CLI (`--mcp-config` with `--strict-mcp-config`), and the file names that CLI's socket and token file and the depot tools its route asked for. It stands alone: it takes no `--allow`, `--session`, `--http` or any other flag, and it has no resources, no prompts and no capability to change.
+
+| Tool | What it does |
+|---|---|
+| `journey_status` | this journey's stops and their states, and this CLI's own stop |
+| `next_stop` | the task of this CLI again, for instance after a compaction; after the result it says there is nothing more |
+| `stop_note` | one line of at most 200 characters for the tab |
+| `gate_request {question}` | asks the person; the answer is the result, or the next prompt when it takes more than 60 seconds |
+| `stop_result` with `completed` and `summary` | finishes the stop, summary at most 24 KiB; the first call counts |
+| the depot tools that read | only with `mcp = ["depot_read"]` in the route's `[live]` table |
+| `depot_submit` | only with `mcp = ["depot_submit"]` |
+
+No tool takes a journey, a CLI or a route, and a call with an argument it does not list is `-32602`. Which CLI is asking comes from the connection: each CLI has its own socket in a private directory and its own random token in a 0600 file, the token is compared in constant time, the peer has to be this user, and it has to be a process below that CLI. A CLI that reads another one's token file still cannot use it. This keeps a misled model inside its journey; it is not a wall against a program that runs as you.
+
 ## Confirmation
 
 `route_create`, `route_update` and `route_run` can stop and ask you before they do anything, and so can the four session tools that change a live session. This is a second check on top of the flags, not a replacement: a tool that is off is still not listed, whatever you answer.
 
-* **When.** Only when the tool is listed (its flag is on) and the client declared `elicitation` in form mode when it connected. A client that did not declare it is never asked, and the call goes on as it always did, because the flags are then the only gate. A client that did declare it and calls with no target the form could ask about (the argument is missing, empty, of the wrong type, or names a route or journey this server does not know) is refused: the call ends as an `isError` and nothing is written or started. A bare `elicitation: {}` counts as form mode.
-* **What is asked.** A form with one field, the route name, which you have to retype exactly. For `session_send`, `session_command`, `session_cancel` and `session_permission` it is the last 8 characters of the live session's id (its random part), which the form shows. For `route_run` under a cost cap it also holds `max_cost_usd`, with the cap as its maximum, so the cost line of a run is in front of you before it starts. Only `accept` with the exact name goes on. `decline`, `cancel`, a different name or a cost that is missing or over the cap ends the call as an `isError` and nothing is written or started. The form never asks for a credential, and the answer is compared on the server.
+* **When.** Every call goes through one gate, in this order: the session is asked what the keyboard changed, one snapshot of what is on is taken for the decision. The run checks again, and that second look can only refuse a tool that was switched off in between, never let one through. A tool that is off is always refused (`-32602`), also on the first call after `/mcp allow`. A tool that needs a person (below) can never come out of the gate as "no question needed", whatever the keyboard did, and a call made inside the process (no client to ask) gets the same answer as a client that cannot be asked. The question is put only when the tool is listed (its flag is on) and the client declared `elicitation` in form mode when it connected. A client that did not declare it is never asked, and the call goes on as it always did, because the flags are then the only gate. A client that did declare it and calls with no target the form could ask about (the argument is missing, empty, of the wrong type, or names a route or journey this server does not know) is refused: the call ends as an `isError` and nothing is written or started. A bare `elicitation: {}` counts as form mode.
+* **What is asked.** A form with one field, the route name, which you have to retype exactly. For `session_send`, `session_command`, `session_cancel` and `session_permission` it is the last 8 characters of the live session's id (its random part), which the form shows. For `route_run`, `driver_run` and `journey_resume` it also holds `max_cost_usd`, with the smaller of `--max-cost-usd` and `limits.max_cost_usd` as its maximum. What you type there is the limit the run gets, or less if less is left of the cap. Only `accept` with the exact name goes on. `decline`, `cancel`, a different name or a cost that is missing, not a number, 0, negative or over that maximum ends the call as an `isError` and nothing is written or started. The form never asks for a credential, and the answer is compared on the server.
 * **How, per protocol.** A `2025-11-25` client gets an `elicitation/create` request in the middle of the call. A `2026-07-28` client gets an `input_required` result (multi round-trip requests, MRTR) carrying a `requestState`, and retries the same call with its answer. The `requestState` is sealed with an HMAC under a key made when the process starts and never stored. It is bound to the tool, the exact arguments and the client, it is good once for 10 minutes, and a state that was edited, expired, replayed or taken from another client is one `isError`.
 * **Turning it off.** `busfactory mcp --confirm never` skips the form, for scripted use where nobody is there to answer. The flags stay the only gate. The default is `--confirm elicit`.
+* **Tools that need a person.** A table row says so with `person`, and a test fails when a mutating depot row does not state it either way. The rows that have it are `depot_restart`, `depot_backup_restore`, `depot_failover`, `depot_state_move`, `depot_cache_drop`, `depot_lab_host`, `depot_guard_update`, `depot_yard_maintain`, `depot_bus_check_out`, `depot_disk_probe`, `depot_setup_apply` and `extension_enable`. They are never run for a client that did not declare `elicitation`: the answer is an `isError` that says so, with a `confirm/refused` line in the audit log, and nothing is done. Only a person who starts the server with `--confirm never` gets them unasked. Everything else that changes something keeps the rule above. What still runs for a client that cannot be asked: the route and session tools, the 18 command tools, the other 4 extension tools, `depot_cancel`, `depot_retry`, `depot_bus_check_in`, `depot_bus_role`, `depot_reload`, `depot_audit`, `depot_tune`, `depot_backup_status`, `depot_backup_drill`, `depot_setup_plan`, `depot_setup_verify`, `depot_submit`, `depot_fetch_parcel`, the capability tools and the read tools.
+* **What a form shows, and what runs.** Every form is rendered from one plan that the server resolves first, and every value in it goes through one renderer that quotes it and prints control, ANSI, bidi, line and paragraph separators, soft hyphen, word joiner and tag characters as `\u{..}` escapes, so text in it cannot pass as the server's own sentence. The plan holds resolved things only: real paths (links followed, a new directory by its nearest existing parent), the node id and host name a bus label stands for, the image and the exact docker command of a guard update (and whether the image is a tag, which can move, or a digest), the backup of a restore or a failover with the digest of its manifest and when it was taken, the text of an inventory, the probed hosts, the registry version and digest, and a digest of every file a driver eval, a driver import, a skill import or a route install reads or runs. The answer is bound to that plan, not only to the arguments: on `2026-07-28` the sealed state is bound to the plan's fingerprint, and the retry plans again and refuses when it differs; on `2025-11-25` the server plans again after the answer and refuses when it differs. That refusal says the call changed since you approved, and nothing is written or started. A form that cannot be built (an extension that is not in the registry, a guard image that cannot be resolved, an inventory that does not read, a bus that is not in the fleet) is never shown, so it cannot be approved. What the run still looks up after the yes, and why that cannot change what was approved, is the table below, and a test fails when an asking tool is missing from it or the table names one that does not ask. Two things the table says in plain words: a route, driver or journey is read by its name when it starts (the name was approved, not the file), and a window of its own stays between the plan after the yes and the run itself (a path swapped after it was resolved, for instance), which no check on this side closes.
 
-Each ask and each refusal leaves a `confirm/ask` or `confirm/refused` line in the audit log.
+<!-- after-the-yes:start -->
+| Tools | Bound into the plan | Still looked up after the yes | Why that cannot change what was approved |
+|---|---|---|---|
+| `route_create`, `route_update` | the route name and every argument | nothing | what is written is in the arguments, which the plan holds |
+| `route_run`, `driver_run`, `journey_resume` | what the child itself works out when asked with the same arguments and `--plan`: the lead and every stop's driver as it resolves after trust has stripped hooks and `done_when` from untrusted directories, the file each is defined in or the word built in, its model and cost cap, its own `done_when` and hooks with their commands, each stop's gate, the route file and where it was found, and the config file read; all of it as one fingerprint | nothing: the run is the same command with `--expect <fingerprint>`, which resolves again, refuses naming what changed, and runs the driver definitions it compared (handed to the rest of the run as inline definitions, so none is read from a file a second time) | the route text is read again by the route runner after the compare, inside one process and a few milliseconds later; a change in that window is not noticed |
+| `attached_route_run`, `attached_journey_resume`, `attached_journey_cancel` | the name (the route, driver or journey) and every argument | the route, driver or journey is read by that name when it starts | it can: a file edited between the question and the yes runs as edited. The name is what was approved, not the content. Nothing here is bound by a digest |
+| `session_send`, `session_command`, `session_cancel`, `session_permission` | the last 8 characters of the live session id and every argument | the live session by its id | a different session has a different id, and the plan holds the id |
+| `driver_eval` | what the child itself works out when asked with `busfactory driver eval <name> --plan`: the driver as it resolves after trust has stripped hooks and `done_when` from untrusted directories, the file it is defined in or the word built in, its model, its own `done_when` and hooks, the cases with their `done_when` and the config file that is read; all of it as one fingerprint | nothing: the run is `driver eval <name> --expect <fingerprint>`, which resolves again, refuses naming what changed, and runs the definition it compared, passed inline, without reading a file again | a file, the config, a trust setting or a driver of another scope that changes after the question changes the fingerprint, so the retry is refused |
+| `driver_import`, `skill_import`, `route_install` | the real path of the input, taken relative to the project exactly as the command resolves it, and a digest of every file under it | the same files | an input swapped after the question changes the digest, so the retry is refused |
+| `route_pack`, `route_manifest`, `route_export`, `driver_new`, `config_init`, `project_init`, `transfer_create`, `logbook_new`, `logbook_update`, `memory_add`, `memory_index`, `session_prune`, `extensions_test` | every argument | the routes, notes and files they name are read when they run | not bound: they work on what is there when they run. None of them runs a command out of a file |
+| `config_edit` | the key and the value | the config file as it is when it runs | the change is the key and the value, which the plan holds |
+| `depot_restart` | the reason | always the container `depot-coordinator` on this machine; the config only picks where the reason is recorded | not bound: the config is read when it runs, and it cannot change which container is restarted |
+| `depot_state_move`, `depot_backup_restore` | the real paths (every link followed, a new directory by its nearest existing parent); for a state move also the real path of the state directory the config names now, for a restore the backup and the digest of its manifest | nothing: the run takes those values, refuses a manifest that is not the shown one, and refuses a state move when the config names another state directory | a link moved, a backup replaced or the config pointed elsewhere after the question changes the plan or is refused as changed since you approved |
+| `depot_failover` | the backup (chosen when the form was made, never the newest at run time), its manifest digest and when it was taken, and every argument | nothing: it runs the backup it names, after comparing its manifest digest. The config has to load, but no step comes from it | a newer backup after the question changes the plan and the retry is refused |
+| `depot_lab_host` | the text of the inventory, the commands it would run and the real path | nothing: it runs the text that was shown, never the file again | an inventory edited after the question changes the plan |
+| `depot_disk_probe` | the real path of every volume and the docker command for each | nothing: the run takes the real paths. The file named by iscsi_config is read when it runs, and so is the depot config | a link moved after the question changes the plan |
+| `depot_setup_apply` | the hosts and what probing them answered, with the steps worked out from it | nothing: it applies the probed reports, it does not probe again | a host that answers differently at the yes makes another plan, so the retry is refused |
+| `depot_yard_maintain`, `depot_bus_check_out` | the node id and the host name the label resolved to | nothing: the run names the host name that was shown. A check out takes the names it goes by (the label given and the host name) out of fleet.expected_buses when they are listed; the form names them and the reply always carries expected_buses_removed with every name that was removed | a label moved to another node after the question changes the plan |
+| `depot_cache_drop` | the key or pull request, or the node the forget_bus name or id resolved to (a name that is not in the fleet now is shown as such and forgotten as given) | the cache key is looked up by the coordinator | the key is what was approved; a forgotten bus is the shown node |
+| `depot_guard_update` | the image and the exact docker command, and whether the image is a tag or a digest | nothing: it runs the command that was shown | a tag can point at another image by the time it is pulled; the form says so when the image is a tag |
+| `extension_install`, `extension_update` | the extension id and the version and digest the registry gave | nothing: the run installs that version | a registry that moved on makes the retry refuse |
+| `extension_remove`, `extension_rollback`, `extension_enable` | the id, and for enable its digest | the installed extension by its id | enable is bound by the digest, and the others act on the id that was shown |
+<!-- after-the-yes:end -->
+
+Tools that start a child and have the server work out the form while the child works out the run:
+
+* `driver_eval` is the one that asks the child for the plan and hands it back (`--expect`), so the question and the run cannot differ.
+* `route_run`, `driver_run` and `journey_resume` use the same mechanism as `driver_eval`: the child works out the plan with `--plan`, the form shows it, and the run gets `--expect`. A trust grant, an edit, a driver of higher precedence or a config change after the question refuses the run and starts nothing. A journey's drivers are all resolved once at the start and handed to the run as inline definitions, so a stop never resolves a driver on its own later (the run reads its drivers from the process, not from files, after the compare). `expect` is not an argument: a client that sends it is refused. A route or driver that this server does not list (a driver only in `config.toml`'s `extra_dirs` for `driver_run`, a route whose stop names one) is refused before the question.
+* `attached_route_run` and `attached_journey_resume` start nothing in a child: the live session resolves them, and the form shows the name and every argument.
+* The command tools (`route_pack`, `route_manifest`, `route_export`, `driver_new`, `config_init`, `project_init`, `transfer_create`, `logbook_*`, `memory_*`, `session_prune`, `extensions_test`) show the arguments and read what they name when they run; `driver_import`, `skill_import` and `route_install` also show a digest of what they read.
+* The extension tools check the registry entry and the package digest in the server and the child installs exactly that package (`extension_enable` takes the digest as an argument), so the child looks up nothing the form did not show.
+* Every child the server starts gets the server's own `--config` (or `BUSFACTORY_CONFIG`) when one is set, so the form and the run read the same config. With `--depot`, `--config` names the depot config and is not handed on.
+
+* **Who answers.** A client that declared `elicitation` can answer its own form: an agent that wants a tool to run can fill in the retyped name itself, and the server cannot tell a person from a client that answers for itself. The audit line `confirm/answered` records that the answer came from the client, never from the keyboard. So the form is a guard against mistakes and against text that misleads, not a lock against the client. The lock that holds is the capability a person gave at the keyboard. A client cannot switch on `depot-control`, `depot-setup` or `tools` for itself (it can for `run`, `write`, `gates` and the session tools, see Capabilities). Give these sparingly: `depot-control` (restart, state move, backup restore, failover, lab host, disk probe), `depot-setup` (runs ssh and installs on hosts), `tools` (extensions: an enabled extension lets the host run its program), `run` and `write`. A server that must not be driven by an agent is one where those are not switched on.
+
+Each ask, each answer and each refusal leaves a `confirm/ask`, `confirm/answered` or `confirm/refused` line in the audit log.
 
 Relaying a run's own permission prompts to the client through the same mechanism was considered and is a recorded no-go (E12 in `DECISIONS.md`): a run stays on `dont_ask`, and a tool call that would ask is denied. There is no flag for it.
 
@@ -520,7 +593,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `config show` | `config_show` | `default` (read-only) | - | - |
 | `config validate` | `config_validate` | `default` (read-only) | - | - |
 | `config init` | `config_init` | `config-init` | - | - |
-| `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
+| `config edit` | `config_edit` | `config-edit` | - | - |
 | `timetable print` | `timetable_print` | `default` (read-only) | - | - |
 | `transfer list` | `transfer_list` | `default` (read-only) | - | - |
 | `transfer show` | `transfer_show` | `default` (read-only) | - | - |
@@ -535,13 +608,13 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `driver show` | `driver_show` | `default` (read-only) | - | - |
 | `driver where` | `driver_where` | `default` (read-only) | - | - |
 | `driver stats` | `driver_stats` | `default` (read-only) | - | - |
-| `driver validate` | - | - | a lint of files on disk against the accounts and providers of this build, and no tool writes a driver file, so `driver_show` (the parsed definition) is what a client needs | - |
+| `driver validate` | `driver_validate` | `default` (read-only) | - | - |
 | `driver new` | `driver_new` | `driver-new` | - | - |
 | `driver import` | `driver_import` | `driver-import` | - | - |
-| `driver eval` | - | - | starts model runs to score a driver, which no cap counts; `driver_run` under `--allow run` is the way in that keeps the run caps | - |
+| `driver eval` | `driver_eval` | `driver-eval` | - | - |
 | `skill list` | `skill_list` | `default` (read-only) | - | - |
 | `skill show` | `skill_show` | `default` (read-only) | - | - |
-| `skill validate` | - | - | a lint of skill files on disk, and no tool writes a skill, so `skill_show` is what a client needs | - |
+| `skill validate` | `skill_validate` | `default` (read-only) | - | - |
 | `skill import` | `skill_import` | `skill-import` | - | - |
 | `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
 | `account list` | `account_list` | `default` (read-only) | - | - |
@@ -553,10 +626,10 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `account revoke` | - | - | forgets a key, and no key crosses MCP | - |
 | `session list` | `saved_session_list` | `default` (read-only) | - | - |
 | `session show` | `saved_session_show` | `default` (read-only) | - | - |
-| `session export` | - | - | its default form writes `export/<run>.md` into the session directory, so it is not a read; `saved_session_show` gives the data | - |
-| `session log` | - | - | prints the commit records of a session (intent and what changed), which no client asked for yet; `saved_session_show` gives the runs and their usage | - |
-| `session replay` | - | - | only computes and prints a hash of the message log, a check for people debugging the store | - |
-| `session resume` | - | - | opens the session on the terminal, which is a screen | - |
+| `session export` | `saved_session_export` | `session-transcript` | - | - |
+| `session log` | `saved_session_log` | `default` (read-only) | - | - |
+| `session replay` | `saved_session_replay` | `default` (read-only) | - | - |
+| `session resume` | `saved_session_resume` | `default` (read-only) | - | - |
 | `session prune` | `session_prune` | `session-prune` | - | - |
 | `route list` | `route_list` | `default` (read-only) | - | - |
 | `route show` | `route_get` | `default` (read-only) | - | - |
@@ -564,6 +637,9 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `route plan` | `route_plan` | `default` (read-only) | - | - |
 | `route run` | `route_run` | `--allow run` | - | - |
 | `route resume` | `journey_resume` | `--allow run` | - | - |
+| `route approve` | - | - | the approval of a route with live stops is given at a keyboard only, so no client can give it | - |
+| `route ps` | - | - | lists the journeys running in the terminals of this user, which only that user at a keyboard needs | - |
+| `route stop` | - | - | stops a journey that another busfactory process owns, which is the keyboard's to do | - |
 | `route pack` | `route_pack` | `route-pack` | - | - |
 | `route install` | `route_install` | `route-install` | - | - |
 | `route diff` | `route_diff` | `route-diff` | - | - |
@@ -571,10 +647,10 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `route export` | `route_export` | `route-export` | - | - |
 | `runs list` | `recorded_runs_list` | `default` (read-only) | - | - |
 | `runs inspect` | `recorded_runs_inspect` | `default` (read-only) | - | - |
-| `runs replay` | - | - | `recorded_runs_inspect` already answers with the timeline and, with `event`, one recorded event | - |
-| `runs compare` | - | - | reads two evaluation result files from paths the client would name, and a client does not get to point the server at a file | - |
-| `runs repro` | - | - | says what a rerun would need, and `runs rerun` is refused for now, so there is nothing a client could do with it | - |
-| `runs rerun` | - | - | starts a model run again outside the run caps; a client starts a fresh one with `route_run` or `driver_run` under `--allow run` | - |
+| `runs replay` | `recorded_runs_replay` | `default` (read-only) | - | - |
+| `runs compare` | `recorded_runs_compare` | `default` (read-only) | - | - |
+| `runs repro` | `recorded_runs_repro` | `default` (read-only) | - | - |
+| `runs rerun` | `recorded_runs_rerun` | `default` (read-only) | - | - |
 | `sessions list` | - | - | asks the `claude` binary for its sessions, which starts a process (the live ones are `session_list` under `--allow session-list`) | - |
 | `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
 | `sessions send` | - | - | types text into another session's prompt, and only a person confirms the exact text at the keyboard | - |
@@ -586,15 +662,15 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `extensions install` | `extension_install` | `tools` | - | - |
 | `extensions verify` | `extension_verify` | `tools` | - | - |
 | `extensions update` | `extension_update` | `tools` | - | - |
-| `extensions list` | - | - | a client reads the installed set with `extension_verify` for one id, and the full list stays at the keyboard | - |
-| `extensions enable` | - | - | turns an installed extension on, which is the keyboard's: `extension_install` leaves the package disabled so a person decides | - |
-| `extensions disable` | - | - | a switch on what runs in the session, so a person flips it at the keyboard | - |
-| `extensions pin` | - | - | holds an extension at one version, a choice a person makes at the keyboard | - |
-| `extensions unpin` | - | - | releases a pin, a choice a person makes at the keyboard | - |
-| `extensions rollback` | - | - | puts an older version back in place of the current one, so a person does it at the keyboard | - |
+| `extensions list` | `extension_list` | `tools` | - | - |
+| `extensions enable` | `extension_enable` | `tools` | - | - |
+| `extensions disable` | `extension_disable` | `tools` | - | - |
+| `extensions pin` | `extension_pin` | `tools` | - | - |
+| `extensions unpin` | `extension_unpin` | `tools` | - | - |
+| `extensions rollback` | `extension_rollback` | `tools` | - | - |
 | `extensions remove` | `extension_remove` | `tools` | - | - |
 | `extensions test` | `extensions_test` | `extensions-test` | - | - |
-| `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
+| `extensions publish` | `extension_publish` | `tools` | - | - |
 
 The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows in this table. They, `route_create` and `route_update` (`--allow write`), and the other tools no command stands behind are in the second table below. `demo` is hidden from `--help` and is not listed.
 
@@ -683,13 +759,48 @@ The depot config needs `client.url` and `client.token_file`, the same as the com
 | `depot_queue` | | `queued`, `outstanding`, the limits, the oldest wait per profile, why the head waits, and a `warning` when the queue is longer than the fleet can start in time |
 | `depot_parcels` | `ticket_id` | ids, names, sizes, sha256 |
 | `depot_fetch_parcel` | `ticket_id`, `parcel_id`, `destination` | the saved `path` and its checked sha256 |
+| `depot_cache_status` | `key` | the same JSON as `busfactory depot cache status <key> --json`: the one key, `not_found` when nothing is held for it |
+| `depot_yard_maintain` (`--allow depot-control`) | `name`; `why`, `now` | `{bus, standing, why, dropped_from_expected, riding}` as `yard maintain --json`; drains unless `now` is true, which stops the passengers riding there |
+| `depot_bus_check_in`, `depot_bus_check_out` (`--allow depot-control`) | `name`; `why` | the same JSON as `bus check-in` and `bus check-out`; check-out also drops the name from `fleet.expected_buses` in the depot config of the machine the server runs on |
+| `depot_bus_role` (`--allow depot-control`) | `name`, `role` (control or bus); `why`, `for` (a lease of at most 24h) | `{bus, role, why}` |
+| `depot_guard_update` (`--allow depot-control`) | `bus`; `image`, `gpu_image`, `gpu_expect` | `{bus, service, image, paused}`; runs docker on the machine the server runs on, so only on the swarm manager |
+| `depot_cache_drop` (`--allow depot-control`) | `key`, `pr`, `repo`, `reason`, `forget_bus` (one of key, pr or forget_bus) | the same JSON as `cache drop --json` |
 | `depot_probe_hosts` | `hosts`: 1 to 32 of `name`, `ssh` (user@host, left out for this machine), `address` | per host: `reachable`, `problem`, `arch`, `cpus`, `memory_bytes`, `docker_version`, `docker_supported` (29 or later), `daemon` (rootless or rootful), `runtime` (native, colima, docker_desktop), `swarm` (inactive, bus, manager) and `ports` (2377, 7946, 4789 udp, 5000 and 8787, from this machine; udp is not checked) |
 
 * `workspace` and `destination` have to be inside `client.workspace_roots`, or, when that is empty, the git worktree the server was started in. Symlinks are resolved first. A destination is a new file: nothing is overwritten and nothing goes into `.git`.
+* The fleet tools call the same functions as `busfactory depot yard`, `bus`, `guard` and `cache`, so their JSON is what `--json` prints. The coordinator decides who may change a bus or drop a cache: without an operator token it answers `permission_denied` and nothing changes. The token is never in a result, an error or the audit. `depot_yard_maintain`, `depot_bus_check_out`, `depot_guard_update` and `depot_cache_drop` ask the user to retype the name first, and the question says what will happen (a drain, taking the bus out of the fleet, a guard update, dropping a cache everywhere or forgetting a bus's copies). `why` and `reason` default to "via MCP".
 * `depot_wait` returning, timing out or being abandoned never cancels the passenger. Only `depot_cancel` does.
 * Passenger output, names and reasons are data. The text block of every answer says so.
 * A refusal by depot is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
 * `depot_probe_hosts` only reads: it runs `docker info` on each listed host (over `ssh` with BatchMode, or locally) and tries a TCP connect to the ports. Host names and ssh targets are checked before anything runs, so one cannot start with a dash or carry spaces. Hosts are probed side by side and a dead host is a row with its reason, never an error for the others. No other tool touches Docker, mounts a host path or asks for privileges.
+
+### Coordinator and maintenance tools (#799)
+
+These run from the machine the server was started on, with the depot config and operator token it has, and return the same JSON as the command with `--json`, through the same functions (not by starting `busfactory`). They need `--depot` and `--allow depot-control`, except `depot_report`, which only needs the fleet. Without the capability a tool is not listed and a call is `-32602`. The ones that change something (`depot_restart`, `depot_state_move`, `depot_backup_restore`, `depot_failover`), `depot_lab_host` and `depot_disk_probe` ask for confirmation like the other write tools: the form says what will happen and the user retypes the tool name. They are refused for a client that cannot be asked, unless a person started the server with `--confirm never` (see Confirmation). `depot_config_set` is not a tool (below). Nothing secret is in an answer, an error or the audit line.
+
+| Tool | Takes | Gives |
+|---|---|---|
+| `depot_reload` | | `changed`, `restart_needed` (operator token) |
+| `depot_restart` | `reason` | `restarted`, `reason`, `warning`. Only on the manager, where the container runs; anywhere else it is refused before the reason is recorded |
+| `depot_audit` | `since` (90s, 30m, 24h; default 1h) | the audit entries (operator token) |
+| `depot_report` | | the periodic fleet report |
+| `depot_tune` | `seat_reservations`, `days` | the timeout tuning for 7 and 30 days from the journal on this machine, or with `seat_reservations` the per-class report |
+| `depot_state_move` | `to`, `blobs` (absolute) | `passengers`, `trips`; the old directory is kept as `.superseded`; stop the coordinator first |
+| `depot_backup_status` | | `last_backup_ms`, `last_drill_ms`, `last_drill_ok`, `last_passing_drill_ms`, `late` |
+| `depot_backup_drill` | `backup` | `passengers`, `files` |
+| `depot_backup_restore` | `backup`, `state_dir` | `passengers`, `files`; files already there are kept as `.superseded` |
+| `depot_failover` | `target_host`, `state_dir`, `restore_dir`, `new_url`; `old_host`, `unit`, `pointer_file`, `dry_run` | with `dry_run` the `steps`, otherwise what was `done` |
+| `depot_lab_host` | `inventory`; `privileged_ok` | `host`, `cpu_sets`, `why` |
+| `depot_disk_probe` | `volumes` (at least one), `rounds`, `iscsi_config` | `volumes`, `ranking`, `chosen`, `pinned`, `failures` |
+
+* `backup` has to be a directory inside `server.backup.to` (by name or absolute path); `inventory`, `iscsi_config` and the folder of `pointer_file` have to be inside the workspace roots. A path outside is `permission_denied` and nothing runs. `depot_backup_drill` always uses a temporary scratch directory.
+* The host, unit and volume values are checked before anything runs (no leading dash, no spaces, no `:`), and `docker` is `docker` or `ssh <host> docker` only.
+* `depot_lab_host` runs the `docker` command each host of the inventory names, so it asks first and the form lists the exact commands per host (`<docker> info --format '{{json .}}'`, `<docker> ps -q`, `<docker> inspect <the ids ps printed>`, and `not probed` for an excluded host). An inventory of more than 20 hosts, or one that does not read, gets no form and nothing runs. It has no `env` option: the shell assignments are for `tools/depot-lab/up.sh`.
+* `depot_config_set` is out on purpose, like the account tools: `client.url`, `client.token_file` and `client.ca_file` decide where this machine sends its operator token, so a client could redirect the token. There is no tool, a call is `-32602`, and `busfactory depot config set` stays a command for the keyboard. `depot_failover` can also change where the token goes, through `new_url` and `pointer_file`, so its form shows both. `depot_state_move` only changes the local state directory, and `--coordinator` is fixed when the server starts.
+* `depot_disk_probe` takes no image and no `docker`: it runs the pool's own probe image (`python:3.13-slim` pinned by the digest of its multi-arch index, which is also the CLI's default) with this machine's docker, once per volume: no network, a read-only root, no capabilities, `no-new-privileges`, as the user that owns the probe directory. A fresh directory `.busfactory-probe-...` is made (mode 700) below each volume, mounted writable at `/probe` (the probe fsyncs files there, so the server's user needs write access on that volume) and removed afterwards. A volume has to be an existing directory; `/`, the system paths (`/etc`, `/usr`, `/boot`, `/proc`, `/sys`, `/dev`, `/var/lib/docker` and the like) are refused. The form shows the exact `docker run` command per volume.
+* `depot_guard_update` with `gpu_image` says in its form that the guard service gets the Docker socket and runs as root.
+* A coordinator that refuses (no operator token, not the manager) answers `isError` with the coordinator's own code and sentence, and nothing changes.
+* `busfactory depot probe` (the loop a guard runs on a bus to report that bus's load) is left out on purpose: it reports as a bus, so an MCP client calling it would be a second source of one bus's numbers, and it never ends. `depot_probe_hosts` is the read-only look from here.
 
 ### Registering a passenger with the open session (#551)
 
@@ -720,8 +831,21 @@ A shell client that submitted a depot passenger can tell the open session about 
 | `extension_verify` | `id` | the recorded hash checked again, with the registry's revocations and the policy |
 | `extension_update` | `id` | the newest version that passes, verified |
 | `extension_remove` | `id` | removed |
+| `extension_list` | none | the installed set, as `busfactory --json extensions list` prints it |
+| `extension_enable` | `id`, `digest` | enabled, once the package is re-checked and its digest is the one given |
+| `extension_disable` | `id` | disabled |
+| `extension_pin` | `id` | pinned |
+| `extension_unpin` | `id` | unpinned |
+| `extension_rollback` | `id` | the previous version active again, re-hashed and checked |
+| `extension_publish` | `dir` | the package directory added to the registry directory, with its hash |
 
-What a client adds starts at ask. The permission mode and the sandbox apply to the new tool as they do to any `bash` call, and a command that only a tool a client added covers asks in every mode that can ask (bypass included) until you type `/tool allow tea`, or answer a prompt for it with "allow for the session". There is no tool for allowing: that stays at the keyboard, and `session_command` refuses `/tool` lines. The log row says `mcp` and the client's name, and the audit line carries the client too. An extension install keeps what the CLI checks (`busfactory extensions install`: the policy, the signature, the per-CLI flag allowlist), verifies the package before anything else, takes no secret and no `accept` list (an escalation is refused with the CLI's own message), and leaves the extension disabled until you run `busfactory extensions enable <id>`.
+What a client adds starts at ask. The permission mode and the sandbox apply to the new tool as they do to any `bash` call, and a command that only a tool a client added covers asks in every mode that can ask (bypass included) until you type `/tool allow tea`, or answer a prompt for it with "allow for the session". There is no tool for allowing: that stays at the keyboard, and `session_command` refuses `/tool` lines. The log row says `mcp` and the client's name, and the audit line carries the client too. An extension install keeps what the CLI checks (`busfactory extensions install`: the policy, the signature, the per-CLI flag allowlist), verifies the package before anything else, takes no secret and no `accept` list (an escalation is refused with the CLI's own message), and leaves the extension disabled until it is enabled.
+
+Installing, updating, rolling back, enabling and removing an extension ask first, the way the other write tools do (see Confirmation): the form says where the package comes from (the registry directory), its digest, and what it lets the host run (each program and whether it is on the host's allowlist, and the argv), and the call goes on only when the person retypes the extension's id. Enabling is what lets the host run foreign code, so `extension_enable` also needs the `digest` the package really has (read it from `extension_list` or `extension_verify`): a missing or different digest, a revoked package or a copy that no longer matches its recorded hash is refused with nothing changed, whether or not the client can be asked. `extension_publish` reads a directory you name and writes only the registry directory, and installs and enables nothing. No tool takes a secret, an `accept` list or a way around the digest.
+
+### Accounts stay out of MCP
+
+No tool adds, tests, enables, disables, removes or revokes an account, or shows or resolves a credential, and none ever will without a new decision from the owner (EPIC #799, part 5). `account_list` stays: it names the accounts and never a key. The reason is that every one of those commands either takes a key, hands one back, spends one against a provider or changes which key a run uses, and a result, an error or the audit line of an MCP call is text a model reads. Whatever the redactor catches, the safe place for a credential is a path no model can call. A test (`busfactory-mcp/tests/extensions_799_5.rs`) lists every tool with every capability on and fails when one that touches accounts shows up besides `account_list`.
 
 With `tools` off, every one of these calls is refused with a sentence that names `/mcp allow tools`. `/mcp lock` freezes the capabilities, so a client cannot change what the keyboard left, and `/mcp unlock` lifts it. `/mcp deny tools` takes the tools away again.
 
@@ -770,8 +894,9 @@ The terminal session (the process that owns the keyboard) holds all of it: the l
 
 At the keyboard (typed on the prompt line; a client cannot send these, `session_command` refuses any `/mcp` line, so a client cannot unlock itself):
 
-- `/mcp status` lists every capability and whether it is on (and whether by `--allow` or by the keyboard), whether the session is locked, what clients hold for themselves, and the `tools/list` the server last said it returns.
+- `/mcp status` starts with what is still off (`3 of 33 capabilities are off: ...`, or `nothing is off`) and whether `all` is on, then lists every capability and whether it is on (and whether by `--allow`, by the keyboard or by `all`), whether the session is locked, what clients hold for themselves, and the `tools/list` the server last said it returns.
 - `/mcp allow <cap> [client]` and `/mcp deny <cap> [client]` change the whole session's set, or with a client name only that client's own set. The next call sees it. `gates` needs `write`, and denying `write` takes `gates` with it. A deny also takes back whatever a client had switched on for itself.
+- `/mcp allow all` switches on every capability the keyboard may grant, for every client, and `/mcp deny all` switches every one off again (and takes back what clients had switched on for themselves). `all` also covers a capability a later version adds: it is not a list of today's names, it stays on until you deny it. The text shown when you switch it on says so. A `/mcp deny <cap>` while `all` is on turns `all` into the list of every other capability, so what you denied stays off and nothing else changes. `all` is the whole session's, so `/mcp allow all <client>` is refused, and a client cannot switch it on for itself: `capability_allow` takes the names in its schema and nothing else, and `all` is not one of them. The keyboard holds the same limits as before, so `all` gives no client the right to change the set. `depot-control` and `depot-setup` are on with it, and their tools show up once the server has a depot fleet.
 - `depot-control` can be switched on this way, but it needs the depot fleet. When the server has none, the command says it needs `--depot` and a config with `client.token_file` instead of the server exiting.
 - `/mcp lock` freezes the capabilities: `capability_allow` and `capability_deny` refuse, and say the session is locked, until `/mcp unlock`. It works at any time. Lock, unlock and the saved default are keyboard only and have no MCP tool.
 - `/mcp save` writes what the keyboard allowed to `[control] mcp_allow`, so the next session starts with it (see "Keeping the switches across restarts"). An allow there reaches every client that connects to the session, accepted or not, the same as the typed `/mcp allow`.

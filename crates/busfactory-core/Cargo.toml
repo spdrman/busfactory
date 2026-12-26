@@ -30,7 +30,7 @@ subtle = "2"
 smol_str = { version = "0.3", features = ["serde"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v7", "serde"] }
-tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
+tokio = { version = "1", features = ["sync", "time", "rt", "macros", "process"] }
 tokio-util = "0.7"
 toml = "0.8"
 toml_edit = "0.22"

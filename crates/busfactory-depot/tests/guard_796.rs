@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 use std::process::Command;
 
 use busfactory_depot::guard::{update_bus, update_command};

@@ -205,6 +205,17 @@ impl<G: Graph> App<G> {
         !matches!(self.graph.read_key(SHUTDOWN), None | Some(Value::Null))
     }
 
+    pub fn stay(&mut self) -> Result<(), BusfactoryError> {
+        let node = self
+            .graph
+            .node(SHUTDOWN)
+            .ok_or_else(|| std::io::Error::other("shutdown key is not registered"))?;
+        self.graph
+            .commit("QuitWithdrawn", &[(node, Value::Null)])
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        Ok(())
+    }
+
     /// Registers the nodes a key names, if it is one that appears at run time.
     fn register_dynamic(&mut self, key: &str) -> Result<(), BusfactoryError> {
         let new = if let Some(rest) = key.strip_prefix("model:shift:") {

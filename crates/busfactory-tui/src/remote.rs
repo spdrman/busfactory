@@ -1325,13 +1325,10 @@ pub fn keyboard<G: Graph>(
         let said = match commands::parse_mcp(args) {
             Ok(McpCmd::Status) => return Some(Ok(ui.mcp.status())),
             Ok(McpCmd::Save) => {
-                let caps = ui.mcp.allowed();
-                let named = caps.iter().cloned().collect::<Vec<_>>().join(", ");
-                save(
-                    ui.config_file.as_deref(),
-                    [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())],
-                )
-                .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
+                let caps = ui.mcp.saved();
+                let named = caps.join(", ");
+                save(ui.config_file.as_deref(), [("mcp_allow", caps.into())])
+                    .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
             }
             Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
                 let lock = cmd == McpCmd::Lock;

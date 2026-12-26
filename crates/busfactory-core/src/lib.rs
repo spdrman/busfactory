@@ -16,6 +16,7 @@ pub mod error;
 pub mod hooks;
 pub mod ids;
 pub mod instructor;
+pub mod live;
 pub mod live_tools;
 pub mod mcp;
 pub mod mcp_caps;
@@ -26,11 +27,13 @@ pub mod navigator;
 pub mod orchestrator;
 pub mod permission;
 pub mod persist;
+pub mod process;
 pub mod redact;
 pub mod remote;
 pub mod replay;
 pub mod route;
 pub mod run;
+pub mod shown;
 pub mod skill;
 pub mod state;
 pub mod text;
@@ -60,8 +63,8 @@ pub use run::*;
 pub use tool::*;
 pub use tools::{
     effective_tools, AssignDriver, Bash, CreateTransfer, EffectiveTools, Fork, Gate, JobView,
-    LogbookUpdate, MemoryAppend, MemoryRead, MemoryWrite, Recall, ResumeShift, RunRoute, Sandbox,
-    SendMessage, ShellDeny, ToolExecutor, ToolRegistry, WebFetch, WebFetcher,
+    LogbookUpdate, MemoryAppend, MemoryRead, MemoryWrite, Recall, ResumeShift, RouteEnded,
+    RunRoute, Sandbox, SendMessage, ShellDeny, ToolExecutor, ToolRegistry, WebFetch, WebFetcher,
 };
 pub use triggers::Triggers;
 pub use worktree::WorktreeInfo;
