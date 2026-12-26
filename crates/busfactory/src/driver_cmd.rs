@@ -112,7 +112,17 @@ pub fn driver(cmd: &DriverCmd, g: &Global) -> Result<u8, BusfactoryError> {
             name,
             cases,
             timeout,
-        } => driver_track::eval(&env, g, name, cases.as_deref(), *timeout),
+            plan,
+            expect,
+        } => driver_track::eval(
+            &env,
+            g,
+            name,
+            cases.as_deref(),
+            *timeout,
+            *plan,
+            expect.as_deref(),
+        ),
     }
 }
 

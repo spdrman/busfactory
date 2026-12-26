@@ -462,7 +462,7 @@ impl Server {
     }
 
     /// The driver definitions of this project and user, and the built-ins. A bad definition is
-    /// skipped, as in the CLI. The server never reads `drivers.extra_dirs`, which lives in config.
+    /// skipped, as in the CLI.
     pub(crate) fn discovered(&self) -> driver::discover::Discovered {
         driver::discover::discover(
             None,
@@ -472,40 +472,6 @@ impl Server {
             &[],
         )
         .unwrap_or_default()
-    }
-
-    pub(crate) fn driver_file_the_run_uses(
-        &self,
-        name: &str,
-    ) -> Result<Option<(String, std::path::PathBuf)>, String> {
-        let loaded = busfactory_core::config::load(
-            &self.config.join("config.toml"),
-            Some(
-                &busfactory_core::persist::paths::project_dir(&self.project).join("settings.toml"),
-            ),
-        )
-        .map_err(|e| format!("the config does not load: {e}"))?;
-        let dirs = |listed: &[String]| -> Vec<std::path::PathBuf> {
-            listed.iter().map(|d| self.project.join(d)).collect()
-        };
-        let found = driver::discover::discover(
-            None,
-            &self.project,
-            Some(&self.config.join("drivers")),
-            &dirs(&loaded.config.drivers.extra_dirs),
-            &dirs(&loaded.config.drivers.trusted_dirs),
-        )
-        .map_err(|e| format!("driver discovery failed: {e}"))?;
-        let wanted = busfactory_core::ids::DriverName::new(name).map_err(|e| e.to_string())?;
-        let def = found
-            .drivers
-            .get(&wanted)
-            .ok_or_else(|| format!("no driver named {wanted}"))?;
-        Ok(def
-            .source
-            .path
-            .clone()
-            .map(|path| (format!("{:?} scope", def.source.scope), path)))
     }
 
     /// The drivers the CLI's `driver list --json` shows.

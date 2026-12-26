@@ -497,6 +497,12 @@ pub enum DriverCmd {
         /// Seconds one run may take
         #[arg(long, value_name = "SECS", default_value_t = 600)]
         timeout: u64,
+        /// Print what would run (the driver as resolved, its hooks and done_when, the cases) with a fingerprint, and run nothing
+        #[arg(long)]
+        plan: bool,
+        /// Refuse unless what resolves now has this fingerprint, and run exactly the definition that was compared
+        #[arg(long, value_name = "FINGERPRINT")]
+        expect: Option<String>,
     },
 }
 

@@ -2,8 +2,6 @@ use std::time::{Duration, Instant};
 
 use busfactory_core::config::edit;
 use busfactory_core::persist::fs::write_atomic;
-use busfactory_core::persist::paths::project_dir;
-use busfactory_core::DriverName;
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Value};
@@ -36,7 +34,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 CAPS[0]
             ),
             object(
-                json!({ "name": { "type": "string" }, "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 300 } }),
+                json!({ "name": { "type": "string" }, "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 300 }, "expect": { "type": "string", "description": "the fingerprint the question showed; the server sets it, and the run is refused when what resolves now differs" } }),
                 &["name"],
             ),
         )
@@ -69,7 +67,7 @@ impl Server {
         if name == "config_edit" {
             return self.config_edit(args, now);
         }
-        let map = arguments(name, args, &["name"], &["timeout_secs"])?;
+        let map = arguments(name, args, &["name"], &["timeout_secs", "expect"])?;
         let wrong = |key: &str, want: &str| {
             ErrorData::invalid_params(format!("{name}: {key} must be {want}"), None)
         };
@@ -83,28 +81,6 @@ impl Server {
                 .filter(|n| (1..=300).contains(n))
                 .ok_or_else(|| wrong("timeout_secs", "a whole number from 1 to 300"))?,
         };
-        let wanted = match DriverName::new(given) {
-            Ok(n) => n,
-            Err(e) => return Ok(self.fail(e.to_string())),
-        };
-        if !self.discovered().drivers.contains_key(&wanted) {
-            return Ok(self.fail(format!(
-                "no driver named {wanted} (driver_list shows what exists)"
-            )));
-        }
-        let cases = project_dir(&self.project)
-            .join("evals")
-            .join(wanted.as_str());
-        let has_cases = std::fs::read_dir(&cases)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|e| e.path().extension().is_some_and(|x| x == "toml"));
-        if !has_cases {
-            return Ok(self.fail(format!(
-                "no *.toml cases in .busfactory/evals/{wanted}, so nothing was started"
-            )));
-        }
         let limited = self
             .run_limiter
             .lock()
@@ -115,14 +91,12 @@ impl Server {
                 "rate limit: at most {RUNS_PER_MINUTE} run starts a minute, try again in {secs} s"
             )));
         }
-        let argv = [
-            "driver",
-            "eval",
-            wanted.as_str(),
-            "--timeout",
-            &timeout.to_string(),
-        ]
-        .map(str::to_owned);
+        let mut argv = ["driver", "eval", given, "--timeout", &timeout.to_string()]
+            .map(str::to_owned)
+            .to_vec();
+        if let Some(expect) = map.get("expect").and_then(Value::as_str) {
+            argv.extend(["--expect".to_owned(), expect.to_owned()]);
+        }
         let done = match self.child_json(&argv, Duration::from_secs(EVAL_WALL_SECS)) {
             Ok(done) => done,
             Err(why) => return Ok(self.fail(why)),

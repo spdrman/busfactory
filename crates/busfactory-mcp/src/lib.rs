@@ -360,6 +360,7 @@ impl Server {
     /// so a client that only reads never causes a session or a credential lookup.
     pub fn with_runs(mut self, mut config: ShiftConfig) -> Self {
         config.journals = self.journals.clone();
+        config.config = self.paths.config_override.clone();
         self.runs = Some(Arc::new(run::Runs::new(config)));
         self
     }

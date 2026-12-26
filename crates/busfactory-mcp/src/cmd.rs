@@ -298,11 +298,11 @@ impl Server {
         }
 
         let mut child = Command::new(program);
-        child
-            .arg("--cwd")
-            .arg(&self.project)
-            .args(spec.argv)
-            .args(&opts);
+        child.arg("--cwd").arg(&self.project);
+        if let Some(config) = &self.paths.config_override {
+            child.arg("--config").arg(config);
+        }
+        child.args(spec.argv).args(&opts);
         if !pos.is_empty() {
             child.arg("--").args(&pos);
         }

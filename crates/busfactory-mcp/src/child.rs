@@ -32,9 +32,12 @@ impl Server {
             .commands
             .as_ref()
             .ok_or("this server was started without a busfactory binary to run commands")?;
-        let mut child = Command::new(program)
-            .arg("--cwd")
-            .arg(&self.project)
+        let mut command = Command::new(program);
+        command.arg("--cwd").arg(&self.project);
+        if let Some(config) = &self.paths.config_override {
+            command.arg("--config").arg(config);
+        }
+        let mut child = command
             .arg("--json")
             .args(args)
             .env_remove("BUSFACTORY_I_KNOW")

@@ -64,6 +64,7 @@ pub struct ShiftConfig {
     pub cancel_grace: Duration,
     /// Where the scheduler keeps its journals (`<state>/route-runs`); `Server::with_runs` sets it.
     pub journals: PathBuf,
+    pub config: Option<PathBuf>,
 }
 
 impl ShiftConfig {
@@ -77,6 +78,7 @@ impl ShiftConfig {
             max_wait: MAX_WAIT,
             cancel_grace: Duration::from_secs(10),
             journals: PathBuf::new(),
+            config: None,
         }
     }
 }
@@ -677,9 +679,11 @@ impl Runs {
         }
 
         let mut cmd = Command::new(&self.cfg.program);
-        cmd.arg("--cwd")
-            .arg(project)
-            .args(["--json", "--permission-mode", "dont-ask"]);
+        cmd.arg("--cwd").arg(project);
+        if let Some(config) = &self.cfg.config {
+            cmd.arg("--config").arg(config);
+        }
+        cmd.args(["--json", "--permission-mode", "dont-ask"]);
         for pattern in allow_tools {
             cmd.arg("--allow").arg(pattern);
         }

@@ -366,9 +366,19 @@ impl Server {
                 let (resolved, message) = self.extension_plan(t, args)?;
                 (resolved, message, None)
             }
+            "driver_eval" => {
+                let planned = world
+                    .and_then(|w| w.eval.as_ref())
+                    .ok_or("the eval could not be worked out, so there is nothing to show")?
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                let mut resolved = args.clone();
+                resolved["expect"] = planned["fingerprint"].clone();
+                (resolved, eval_message(planned), None)
+            }
             _ => {
                 let mut message = generic_message(tool, args, n);
-                message.push_str(&self.inputs_note(tool, args, n)?);
+                message.push_str(&self.inputs_note(tool, args)?);
                 (args.clone(), message, None)
             }
         };
@@ -381,9 +391,8 @@ impl Server {
         })
     }
 
-    fn inputs_note(&self, tool: &str, args: &Value, name: &str) -> Result<String, String> {
+    fn inputs_note(&self, tool: &str, args: &Value) -> Result<String, String> {
         let mut said = String::new();
-        let mut built_in = String::new();
         let mut note = |what: &str, path: std::path::PathBuf| -> Result<(), String> {
             let (real, sha) = crate::digest::of(&path)?;
             said.push_str(&say(
@@ -392,27 +401,9 @@ impl Server {
             ));
             Ok(())
         };
-        if tool == "driver_eval" {
-            note(
-                "the cases, and runs the done_when commands in them, from",
-                busfactory_core::persist::paths::project_dir(&self.project)
-                    .join("evals")
-                    .join(name),
-            )?;
-            match self.driver_file_the_run_uses(name)? {
-                Some((scope, file)) => {
-                    note(&format!("the driver {name}, as the run resolves it ({scope}), from"), file)?
-                }
-                None => built_in = say(
-                    " The driver {} is built in, so no file of the project or the user stands behind it.",
-                    &[name],
-                ),
-            }
-        }
         for given in crate::cmd::input_paths(tool, args) {
             note("the files in", self.project.join(given))?;
         }
-        said.push_str(&built_in);
         if said.is_empty() {
             let reads_a_file = [
                 "route_run",
@@ -505,6 +496,23 @@ impl Server {
                 });
                 Some(World {
                     bus: found.map(|b| (b.id.clone(), b.hostname.clone())),
+                    ..World::default()
+                })
+            }
+            "driver_eval" => {
+                let name = args.get("name")?.as_str()?;
+                let argv = ["driver", "eval", name, "--plan"].map(str::to_owned);
+                let planned = self
+                    .child_json(&argv, Duration::from_secs(30))
+                    .and_then(|done| match done.code {
+                        0 => done.json(),
+                        code => Err(format!(
+                            "busfactory could not work out the eval, exit {code}: {}",
+                            done.stderr.trim()
+                        )),
+                    });
+                Some(World {
+                    eval: Some(planned),
                     ..World::default()
                 })
             }
@@ -1013,4 +1021,54 @@ impl Server {
             }
         }
     }
+}
+
+fn eval_message(planned: &Value) -> String {
+    let text = |key: &str| planned[key].as_str().unwrap_or("").to_owned();
+    let mut message = say(
+        "Confirm: run every eval case of the driver {}, on the model {}. Each case starts a run of it, which costs what it costs, and then runs the case's done_when command.",
+        &[&text("driver"), &text("model")],
+    );
+    if planned["built_in"] == true {
+        message.push_str(" The driver is built in, so no file stands behind it.");
+    } else {
+        message.push_str(&say(
+            " The driver is defined in {} ({} scope).",
+            &[&text("path"), &text("scope")],
+        ));
+    }
+    if let Some(cap) = planned["max_cost_usd"].as_f64() {
+        message.push_str(&say(" Each run stops at {} dollars.", &[&cap.to_string()]));
+    }
+    if let Some(command) = planned["driver_done_when"].as_str() {
+        message.push_str(&say(" The driver's own done_when runs: {}.", &[command]));
+    }
+    for (event, specs) in planned["hooks"].as_object().into_iter().flatten() {
+        for spec in specs.as_array().into_iter().flatten() {
+            let command = spec["command"]
+                .as_str()
+                .or_else(|| spec["prompt"].as_str())
+                .or_else(|| spec["url"].as_str())
+                .unwrap_or("");
+            message.push_str(&say(" A hook runs on {}: {}.", &[event, command]));
+        }
+    }
+    message.push_str(&say(
+        " The cases are read from {} and run these done_when commands:",
+        &[&text("cases_dir")],
+    ));
+    for case in planned["cases"].as_array().into_iter().flatten() {
+        message.push_str(&say(
+            " {}: {};",
+            &[
+                case["case"].as_str().unwrap_or(""),
+                case["done_when"].as_str().unwrap_or(""),
+            ],
+        ));
+    }
+    message.push_str(&say(
+        " The config read is {}. It is resolved again when it runs and refused if anything above changed.",
+        &[&text("config")],
+    ));
+    message
 }
