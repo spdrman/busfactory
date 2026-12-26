@@ -146,7 +146,7 @@ impl Reader {
                         let entry = entry.map_err(bad)?;
                         self.entries = self.entries.checked_sub(1).ok_or_else(|| {
                             format!(
-                                "there are more than {} files and folders in it, too many to look for what the CLI loads from the folders below: raise limits.max_project_entries in config.toml",
+                                "there are more than {} files and folders in it, too many to look for what the CLI loads from the folders below: raise limits.max_project_entries in your own config.toml, the settings.toml of a project cannot",
                                 self.most
                             )
                         })?;

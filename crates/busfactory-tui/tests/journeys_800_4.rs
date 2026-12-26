@@ -288,7 +288,7 @@ fn closing_the_tab_of_a_going_journey_asks_and_keep_is_the_default() {
 }
 
 #[test]
-fn stop_and_close_stops_the_journey_and_the_tab_goes_when_it_has_ended() {
+fn stop_and_close_stops_the_journey_and_the_ended_tab_goes_when_i_leave_it() {
     let mut r = busy_rig();
     r.press(next_tab());
     r.press(ch('w'));
@@ -330,16 +330,12 @@ fn stop_and_close_stops_the_journey_and_the_tab_goes_when_it_has_ended() {
             state: JourneyState::Cancelled,
         },
     );
-    assert!(
-        !r.0.titles().iter().any(|t| t.contains("fix")),
-        "{:?}",
-        r.0.titles()
-    );
-    assert_eq!(r.0.selected(), Selected::Main);
-    assert!(
-        r.0.titles().iter().any(|t| t.contains("review")),
-        "the others are left alone"
-    );
+    assert_eq!(r.0.titles()[1], "fix (ended)");
+    assert_eq!(r.0.selected(), Selected::Journey(id(1)));
+    assert!(frame_texts(&r, (80, 24)).contains("The tab goes when you leave it"));
+    r.press(next_tab());
+    assert_eq!(r.0.selected(), Selected::Journey(id(2)), "not one too far");
+    assert_eq!(r.0.titles(), ["main", "review", "release", "all"]);
 }
 
 #[test]
@@ -414,8 +410,10 @@ fn a_read_only_tab_never_gives_the_keyboard() {
     let mut r = Rig::new();
     r.0.follow(o.snapshot());
     r.press(next_tab());
-    assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
-    assert_eq!(r.0.keyboard(), None);
+    for k in [key(KeyCode::Enter), ctrl(']')] {
+        assert_eq!(r.press(k), Action::Nothing);
+        assert_eq!(r.0.keyboard(), None);
+    }
 }
 
 fn launch() -> CliLaunch {
@@ -460,6 +458,8 @@ async fn with_the_keyboard_given_every_key_but_ctrl_close_bracket_reaches_the_cl
     }
     r.press(next_tab());
     assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+    assert_eq!(r.0.keyboard(), None, "a second line must not reach a CLI");
+    assert_eq!(r.press(ctrl(']')), Action::Nothing);
     assert_eq!(r.0.keyboard(), Some(id(11)));
     let shown = text(&draw(&r.0, (80, 24), Theme::recording()));
     assert!(shown.contains("Ctrl+]"), "{shown}");
@@ -501,7 +501,7 @@ async fn with_the_keyboard_given_every_key_but_ctrl_close_bracket_reaches_the_cl
         again.cli(1, 11, "build", "claude");
         again.state(1, 11, T0 + 2_000, CliState::Idle);
         again.press(next_tab());
-        again.press(key(KeyCode::Enter));
+        again.press(back);
         assert_eq!(again.0.keyboard(), Some(id(11)));
         assert_eq!(again.press(back), Action::Nothing);
         assert_eq!(again.0.keyboard(), None);
@@ -535,7 +535,7 @@ fn the_keyboard_is_given_only_to_a_cli_that_waits_or_is_idle() {
     r.press(next_tab());
     for state in [CliState::Starting, CliState::Working] {
         r.state(1, 11, T0 + 2_000, state);
-        assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+        assert_eq!(r.press(ctrl(']')), Action::Nothing);
         assert_eq!(r.0.keyboard(), None);
     }
     for state in [
@@ -549,20 +549,20 @@ fn the_keyboard_is_given_only_to_a_cli_that_waits_or_is_idle() {
         },
     ] {
         r.state(1, 11, T0 + 3_000, state.clone());
-        r.press(key(KeyCode::Enter));
+        r.press(ctrl(']'));
         assert_eq!(r.0.keyboard(), Some(id(11)), "{state:?}");
         r.press(ctrl(']'));
     }
 }
 
 #[test]
-fn a_cli_that_ends_takes_the_keyboard_back() {
+fn issue_800_when_the_cli_with_the_keyboard_ends_the_keys_go_nowhere_until_i_take_it_back() {
     let mut r = Rig::new();
     r.journey(1, "fix");
     r.cli(1, 11, "build", "claude");
     r.state(1, 11, T0 + 2_000, CliState::Idle);
     r.press(next_tab());
-    r.press(key(KeyCode::Enter));
+    r.press(ctrl(']'));
     assert_eq!(r.0.keyboard(), Some(id(11)));
     r.state(
         1,
@@ -572,8 +572,16 @@ fn a_cli_that_ends_takes_the_keyboard_back() {
             end: CliEnd::Exited { code: 1 },
         },
     );
+    assert!(frame_texts(&r, (80, 24)).contains("build has ended and your keys go nowhere"));
+    assert_eq!(r.types("was the parser\nyes\n"), []);
+    assert_eq!(r.0.paste("yes\n"), Action::Nothing);
+    assert_eq!(r.press(key(KeyCode::Esc)), Action::Nothing);
+    assert_eq!(r.0.selected(), Selected::Journey(id(1)));
+    assert_eq!(r.0.closing(), None);
+    assert_eq!(r.press(ctrl(']')), Action::Nothing);
     assert_eq!(r.0.keyboard(), None);
-    assert!(!matches!(r.press(ch('a')), Action::Type { .. }));
+    r.press(ch('w'));
+    assert_eq!(r.0.closing(), Some(id(1)), "the keys work again");
 }
 
 #[test]
@@ -596,7 +604,7 @@ fn the_cli_list_is_chosen_with_the_arrows_and_the_keyboard_goes_to_the_chosen_on
     r.state(1, 12, T0 + 3_000, CliState::Idle);
     r.press(next_tab());
     r.press(key(KeyCode::Down));
-    r.press(key(KeyCode::Enter));
+    r.press(ctrl(']'));
     assert_eq!(r.0.keyboard(), Some(id(12)));
     assert!(matches!(r.press(ch('x')), Action::Type { cli, .. } if cli == id(12)));
 }
@@ -608,8 +616,9 @@ fn a_paste_goes_to_the_cli_only_with_the_keyboard_and_cannot_end_itself() {
     r.cli(1, 11, "build", "claude");
     r.state(1, 11, T0 + 2_000, CliState::Idle);
     r.press(next_tab());
-    assert_eq!(r.0.paste("hello"), Action::Nothing);
-    r.press(key(KeyCode::Enter));
+    assert_eq!(r.0.paste("hello\nyes\n"), Action::Nothing);
+    assert_eq!(r.0.keyboard(), None);
+    r.press(ctrl(']'));
     let Action::Type { bytes, .. } = r.0.paste("a\x1b[201~b") else {
         panic!("no paste")
     };
@@ -770,16 +779,38 @@ fn every_drawn_character_passes_aa_in_both_themes_at_both_widths() {
     drops.press(ch('d'));
     let mut told = tour_rig(false);
     told.press(ch('a'));
+    told.types("ll of it");
     let why = "its cost is not known, start it anew".to_owned();
     told.0.set_refused(std::iter::once((id(1), why)).collect());
     let shown = frame_texts(&told, (160, 40));
     assert!(shown.contains("It did not go on: its cost is not known"));
     assert!(shown.contains("asks you nothing now"));
+    assert!(shown.contains("Nothing here takes text"));
+    let mut goes_on = tour_rig(false);
+    let state = JourneyState::Interrupted;
+    goes_on.tell(1, NOW, Change::State { state });
+    goes_on.press(ch('y'));
+    let end = || CliEnd::Exited { code: 0 };
+    let mut unsent = tour_rig(true);
+    unsent.press(ch('a'));
+    unsent.types("the part about");
+    unsent.state(1, 12, NOW, CliState::Ended { end: end() });
+    let mut lost = tour_rig(false);
+    lost.press(key(KeyCode::Down));
+    lost.state(1, 12, NOW, CliState::Idle);
+    lost.press(ctrl(']'));
+    lost.state(1, 12, NOW, CliState::Ended { end: end() });
+    let mut left = Rig::new();
+    left.0.follow(tour_rig(false).snapshot());
+    left.press(next_tab());
+    left.0.follow(Vec::new());
     let themes = [("dark", Theme::recording()), ("light", Theme::light())];
-    for ((name, theme), r) in themes
-        .into_iter()
-        .flat_map(|theme| [&r, &asked, &all, &quits, &drops, &told].map(|r| (theme, r)))
-    {
+    for ((name, theme), r) in themes.into_iter().flat_map(|theme| {
+        [
+            &r, &asked, &all, &quits, &drops, &told, &goes_on, &unsent, &lost, &left,
+        ]
+        .map(|r| (theme, r))
+    }) {
         for size in [(80, 24), (160, 40)] {
             let buf = draw(&r.0, size, theme);
             let mut lowest = f64::MAX;
@@ -947,18 +978,20 @@ fn the_screen_of_the_chosen_cli_is_plain_text() {
 fn drawing_into_a_tiny_or_empty_area_does_not_panic() {
     let mut r = needs_a_person_rig();
     r.press(next_tab());
-    r.press(key(KeyCode::Enter));
+    r.press(key(KeyCode::Down));
+    r.press(ctrl(']'));
     for size in [(0, 0), (1, 1), (10, 2), (20, 5), (30, 3), (200, 1)] {
         let mut buf = Buffer::empty(Rect::new(0, 0, size.0, size.1));
         r.0.render(buf.area, &mut buf, &Theme::light(), NOW);
     }
+    r.press(ctrl(']'));
     r.press(ch('w'));
     let mut buf = Buffer::empty(Rect::new(0, 0, 12, 4));
     r.0.render(buf.area, &mut buf, &Theme::recording(), NOW);
 }
 
 #[test]
-fn a_closed_event_removes_a_finished_journey_and_keeps_a_going_one() {
+fn a_closed_event_marks_a_finished_journey_as_ended_and_keeps_a_going_one() {
     let mut r = busy_rig();
     r.tell(1, NOW, Change::Closed);
     assert!(
@@ -989,7 +1022,7 @@ fn a_closed_event_removes_a_finished_journey_and_keeps_a_going_one() {
         },
     );
     r.tell(1, NOW, Change::Closed);
-    assert!(!r.0.titles().iter().any(|t| t.contains("fix")));
+    assert!(r.0.titles().iter().any(|t| t == "fix (ro) (ended)"));
 }
 
 mod frames {
@@ -1127,6 +1160,7 @@ fn issue_800_an_interrupted_journey_is_discarded_only_by_choosing_it() {
         Action::Nothing,
         "a going one is not discarded"
     );
+    r.press(key(KeyCode::Esc));
     let state = JourneyState::Interrupted;
     r.tell(1, NOW, Change::State { state });
     r.press(ch('d'));
@@ -1134,6 +1168,7 @@ fn issue_800_an_interrupted_journey_is_discarded_only_by_choosing_it() {
     assert_eq!(r.press(ch('d')), Action::Nothing);
     assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
     assert!(!frame_texts(&r, (80, 24)).contains("Discard \"fix\""));
+    r.press(key(KeyCode::Esc));
     r.press(ch('d'));
     r.press(key(KeyCode::Right));
     assert_eq!(
@@ -1192,23 +1227,21 @@ impl Rig {
 #[test]
 fn issue_800_a_answers_the_cli_that_asked_whichever_row_is_chosen() {
     for steps in [&[][..], &[KeyCode::Down], &[KeyCode::Down, KeyCode::Up]] {
-        for open in [ch('a'), key(KeyCode::Enter)] {
-            let mut r = tour_rig(true);
-            for step in steps {
-                r.press(key(*step));
-            }
-            r.press(open);
-            let shown = frame_texts(&r, (80, 24));
-            assert!(shown.contains("answer to ask: _"), "{shown}");
-            assert!(shown.contains("screen of ask"), "{shown}");
-            assert_eq!(
-                r.types("what was the parser for\n"),
-                [Action::Answer {
-                    cli: id(12),
-                    text: "what was the parser for".to_owned()
-                }]
-            );
+        let mut r = tour_rig(true);
+        for step in steps {
+            r.press(key(*step));
         }
+        r.press(ch('a'));
+        let shown = frame_texts(&r, (80, 24));
+        assert!(shown.contains("answer to ask: _"), "{shown}");
+        assert!(shown.contains("screen of ask"), "{shown}");
+        assert_eq!(
+            r.types("what was the parser for\n"),
+            [Action::Answer {
+                cli: id(12),
+                text: "what was the parser for".to_owned()
+            }]
+        );
     }
 }
 
@@ -1305,8 +1338,7 @@ fn issue_800_no_three_letters_and_enter_stop_or_close_anything() {
             for c in letters.chars() {
                 for (what, mut r) in tabs_without_an_answer_line() {
                     let typed = r.types(&format!("{a}{b}{c}\n"));
-                    let harmless = |action: &Action| matches!(action, Action::CarryOn { .. });
-                    assert!(typed.iter().all(harmless), "{what} {a}{b}{c}: {typed:?}");
+                    assert_eq!(typed, [], "{what} {a}{b}{c}");
                     assert_eq!(r.0.selected(), Selected::Journey(id(1)));
                 }
             }
@@ -1380,4 +1412,492 @@ fn issue_800_a_question_goes_with_the_cli_that_asked_it() {
     let end = CliEnd::Stopped;
     r.state(1, 11, NOW, CliState::Ended { end });
     assert!(!frame_texts(&r, (160, 40)).contains("Which colour?"));
+}
+
+#[test]
+fn issue_800_y_asks_with_the_cost_and_the_approval_and_letters_do_nothing() {
+    for (limit, says) in [
+        (
+            Some(Some(5.0)),
+            "Costs at most ~$5.00, ~$0.42 spent so far.",
+        ),
+        (Some(None), "No limit on the total, ~$0.42 spent so far."),
+        (None, "Its limit is not known, ~$0.42 spent so far."),
+    ] {
+        let mut r = busy_rig();
+        r.press(next_tab());
+        let state = JourneyState::Interrupted;
+        r.tell(1, NOW, Change::State { state });
+        r.0.set_limits(limit.map(|usd| (id(1), usd)).into_iter().collect());
+        assert_eq!(r.press(ch('y')), Action::Nothing);
+        let shown = frame_texts(&r, (80, 24));
+        assert!(shown.contains("Go on with \"fix\"?"), "{shown}");
+        assert!(shown.contains(says), "{shown}");
+        assert!(shown.contains("Runs only what was approved."), "{shown}");
+        assert!(shown.contains("[ Not now ]"), "{shown}");
+        assert_eq!(r.types("yes\n"), []);
+        r.press(key(KeyCode::Esc));
+        r.press(ch('y'));
+        r.press(key(KeyCode::Right));
+        assert_eq!(
+            r.press(key(KeyCode::Enter)),
+            Action::CarryOn { journey: id(1) }
+        );
+    }
+}
+
+#[test]
+fn issue_800_a_dialog_whose_reason_is_over_does_nothing() {
+    for letter in ['f', 'x'] {
+        let mut r = tour_rig(false);
+        r.press(key(KeyCode::Down));
+        r.press(ch(letter));
+        r.press(key(KeyCode::Right));
+        let end = CliEnd::Exited { code: 0 };
+        r.state(1, 12, NOW, CliState::Ended { end });
+        assert!(frame_texts(&r, (80, 24)).contains("over by itself"));
+        assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+        assert!(frame_texts(&r, (80, 24)).contains("nothing was done"));
+    }
+}
+
+#[test]
+fn issue_800_the_answer_line_stays_when_its_cli_ends_and_the_next_question_needs_a_new_a() {
+    let mut r = tour_rig(true);
+    let other = Change::CliStarted {
+        cli: id(13),
+        stop: "other".to_owned(),
+        attempt: 1,
+        account: "claude".to_owned(),
+    };
+    r.tell(1, T0 + 2_600, other);
+    r.state(1, 13, T0 + 3_000, CliState::Working);
+    r.asks(13, Some("Drop the table?"));
+    r.press(ch('a'));
+    assert_eq!(r.types("keep th"), []);
+    let end = CliEnd::Signalled { signal: 9 };
+    r.state(1, 12, NOW, CliState::Ended { end });
+    assert_eq!(r.types("at parser"), []);
+    let shown = frame_texts(&r, (100, 24));
+    assert!(
+        shown.contains("answer to ask: keep that parser_"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Nothing is sent to ask: its CLI has ended"),
+        "{shown}"
+    );
+    assert_eq!(r.types("\nand all\n"), [], "closed, and not another answer");
+    assert!(!frame_texts(&r, (100, 24)).contains("answer to"));
+    r.press(key(KeyCode::Esc));
+    r.press(ch('a'));
+    assert!(frame_texts(&r, (100, 24)).contains("answer to other: _"));
+    r.asks(13, Some("Drop the index?"));
+    assert!(frame_texts(&r, (100, 24)).contains("it asks something else now"));
+    assert_eq!(r.types("yes\n"), []);
+}
+
+#[test]
+fn issue_800_a_question_that_comes_in_the_middle_of_a_sentence_gets_no_part_of_it() {
+    let mut r = tour_rig(false);
+    assert_eq!(r.types("try th"), []);
+    r.asks(12, Some("Which part?"));
+    assert_eq!(r.types("at again\nand the rest as well\n"), []);
+    assert!(!frame_texts(&r, (80, 24)).contains("answer to"));
+    r.press(key(KeyCode::Esc));
+    assert_eq!(r.0.selected(), Selected::Journey(id(1)));
+    r.press(ch('a'));
+    assert!(frame_texts(&r, (80, 24)).contains("answer to ask: _"));
+}
+
+#[test]
+fn issue_800_the_overview_stays_when_nothing_is_left_and_every_ended_tab_goes_when_i_leave_it() {
+    let mut r = Rig::new();
+    r.journey(1, "own");
+    r.0.follow(vec![(id(9), tour_rig(false).snapshot().remove(0).1)]);
+    r.press(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL));
+    assert_eq!(r.0.selected(), Selected::Overview);
+    r.0.follow(Vec::new());
+    assert_eq!(r.0.selected(), Selected::Overview);
+    assert_eq!(r.0.titles(), ["main", "own", "tour (ro) (ended)", "all"]);
+    let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
+    r.press(alt('3'));
+    r.press(alt('1'));
+    assert_eq!(r.0.titles(), ["main", "own"]);
+    assert_eq!(r.0.selected(), Selected::Main);
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Goes {
+    First,
+    Own,
+    Others,
+    Overview,
+    Line,
+    Keyboard,
+}
+
+#[derive(Debug)]
+enum Place {
+    First,
+    Ignored,
+    Tab {
+        fresh: bool,
+    },
+    Line {
+        cli: u128,
+        question: String,
+        text: String,
+    },
+    Keyboard {
+        cli: u128,
+    },
+}
+
+struct World {
+    rig: Rig,
+    seed: u64,
+    going: Vec<(u128, u128)>,
+    asks: Vec<(u128, u128, String)>,
+    others: Vec<(Uuid, Journey)>,
+    next: u128,
+}
+
+impl World {
+    fn new(seed: u64) -> Self {
+        let mut world = Self {
+            rig: Rig::new(),
+            seed: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
+            going: Vec::new(),
+            asks: Vec::new(),
+            others: vec![(id(9), tour_rig(false).snapshot().remove(0).1)],
+            next: 100,
+        };
+        world.rig.journey(1, "own");
+        world.start(1);
+        world.start(1);
+        world.rig.0.follow(world.others.clone());
+        world
+    }
+
+    fn roll(&mut self, sides: usize) -> usize {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        usize::try_from(self.seed % sides as u64).unwrap()
+    }
+
+    fn start(&mut self, journey: u128) {
+        self.next += 1;
+        let cli = self.next;
+        let change = Change::CliStarted {
+            cli: id(cli),
+            stop: format!("s{cli}"),
+            attempt: 1,
+            account: "claude".to_owned(),
+        };
+        self.rig.tell(journey, T0 + self.next as u64, change);
+        let state = [CliState::Idle, CliState::Working, asks_permission()][self.roll(3)].clone();
+        self.rig.state(journey, cli, NOW, state);
+        self.going.push((journey, cli));
+    }
+
+    fn end(&mut self, journey: u128, cli: u128) {
+        let end = CliEnd::Exited { code: 0 };
+        self.rig.state(journey, cli, NOW, CliState::Ended { end });
+        self.going.retain(|(_, other)| *other != cli);
+        self.asks.retain(|(_, other, _)| *other != cli);
+    }
+
+    fn ask(&mut self, journey: u128, cli: u128, question: Option<String>) {
+        let known = self.asks.iter().position(|(_, other, _)| *other == cli);
+        match (known, &question) {
+            (Some(at), Some(question)) => self.asks[at].2.clone_from(question),
+            (Some(at), None) => drop(self.asks.remove(at)),
+            (None, Some(question)) => self.asks.push((journey, cli, question.clone())),
+            (None, None) => {}
+        }
+        let change = Change::Asks {
+            cli: id(cli),
+            question,
+        };
+        self.rig.tell(journey, NOW, change);
+    }
+
+    fn event(&mut self) -> String {
+        let at = self.roll(self.going.len().max(1));
+        let picked = self.going.get(at).copied();
+        let kind = self.roll(9);
+        match (kind, picked) {
+            (0 | 1, Some((journey, cli))) => {
+                self.next += 1;
+                let question = format!("Question {}?", self.next);
+                self.ask(journey, cli, Some(question));
+            }
+            (2, Some((journey, cli))) => self.ask(journey, cli, None),
+            (3, Some((journey, cli))) => self.end(journey, cli),
+            (4, Some((journey, _))) => {
+                for (_, cli) in self
+                    .going
+                    .clone()
+                    .into_iter()
+                    .filter(|(j, _)| *j == journey)
+                {
+                    self.end(journey, cli);
+                }
+                let state = [JourneyState::Completed, JourneyState::Interrupted][self.roll(2)];
+                self.rig.tell(journey, NOW, Change::State { state });
+                if self.roll(2) == 0 {
+                    self.rig.tell(journey, NOW, Change::Closed);
+                }
+            }
+            (5, Some((journey, _))) => self.start(journey),
+            (6, _) => {
+                self.next += 1;
+                let journey = self.next;
+                self.rig.journey(journey, "new");
+                self.start(journey);
+            }
+            (7, _) => {
+                self.next += 1;
+                let other = self.others.first().cloned();
+                let journey = tour_rig(false).snapshot().remove(0).1;
+                self.others = [vec![(id(self.next), journey)], Vec::new()][self.roll(2)].clone();
+                self.others.extend(other.filter(|_| self.next % 2 == 0));
+                self.rig.0.follow(self.others.clone());
+            }
+            (_, Some((journey, cli))) => {
+                let state = [CliState::Idle, CliState::Working][self.roll(2)].clone();
+                self.rig.state(journey, cli, NOW, state);
+            }
+            _ => {}
+        }
+        format!("event {kind} for {picked:?}")
+    }
+
+    fn tabs(&self) -> Vec<String> {
+        let titles = self.rig.0.titles();
+        let names = titles.iter().filter_map(|t| t.split(' ').next());
+        names.filter(|t| *t != "all").map(str::to_owned).collect()
+    }
+
+    fn asker(&self) -> Option<(u128, String)> {
+        let Selected::Journey(at) = self.rig.0.selected() else {
+            return None;
+        };
+        let shown = self.rig.0.shown_cli();
+        let mut here = self.asks.iter().filter(|(journey, ..)| id(*journey) == at);
+        let chosen = here.clone().find(|(_, cli, _)| Some(id(*cli)) == shown);
+        let (_, cli, question) = chosen.or_else(|| here.next())?;
+        Some((*cli, question.clone()))
+    }
+
+    fn alt(&mut self, tab: usize) {
+        let digit = char::from_digit(u32::try_from(tab).unwrap(), 10).unwrap();
+        let key = KeyEvent::new(KeyCode::Char(digit), KeyModifiers::ALT);
+        assert_eq!(self.rig.press(key), Action::Nothing);
+    }
+
+    fn go(&mut self, to: Goes) -> Option<Place> {
+        match to {
+            Goes::First => return Some(Place::First),
+            Goes::Own => self.alt(2),
+            Goes::Others => self.alt(3),
+            Goes::Overview => {
+                self.alt(self.rig.0.titles().len());
+                assert_eq!(self.rig.0.selected(), Selected::Overview);
+                return Some(Place::Ignored);
+            }
+            Goes::Line => {
+                self.alt(2);
+                let (journey, cli) = self.going.iter().find(|(j, _)| *j == 1).copied()?;
+                self.ask(journey, cli, Some("First of all?".to_owned()));
+                let (cli, question) = self.asker()?;
+                assert_eq!(self.rig.press(ch('a')), Action::Nothing);
+                return Some(Place::Line {
+                    cli,
+                    question,
+                    text: String::new(),
+                });
+            }
+            Goes::Keyboard => {
+                self.alt(2);
+                let shown = self.rig.0.shown_cli();
+                let (_, cli) = *self.going.iter().find(|(_, cli)| Some(id(*cli)) == shown)?;
+                self.rig.state(1, cli, NOW, CliState::Idle);
+                assert_eq!(self.rig.press(ctrl(']')), Action::Nothing);
+                assert_eq!(self.rig.0.keyboard(), Some(id(cli)));
+                return Some(Place::Keyboard { cli });
+            }
+        }
+        Some(Place::Tab { fresh: true })
+    }
+
+    fn types(&mut self, place: Place, c: char) -> (Action, Place) {
+        let going = |cli: u128| self.going.iter().any(|(_, other)| *other == cli);
+        match place {
+            Place::First => (Action::Pass, place),
+            Place::Ignored => (Action::Nothing, place),
+            Place::Keyboard { cli } if going(cli) => {
+                let bytes = if c == '\n' {
+                    b"\r".to_vec()
+                } else {
+                    c.to_string().into_bytes()
+                };
+                (
+                    Action::Type {
+                        cli: id(cli),
+                        bytes,
+                    },
+                    place,
+                )
+            }
+            Place::Keyboard { .. } => (Action::Nothing, place),
+            Place::Tab { fresh } => {
+                let asker = self.asker().filter(|_| fresh && c == 'a');
+                let next = match asker {
+                    Some((cli, question)) => Place::Line {
+                        cli,
+                        question,
+                        text: String::new(),
+                    },
+                    None => Place::Tab {
+                        fresh: fresh && matches!(c, 'a' | '\n'),
+                    },
+                };
+                (Action::Nothing, next)
+            }
+            Place::Line {
+                cli,
+                question,
+                mut text,
+            } => {
+                let asked =
+                    |(_, other, asks): &(u128, u128, String)| *other == cli && *asks == question;
+                let open = self.asks.iter().any(asked);
+                if c != '\n' || (open && text.is_empty()) {
+                    text.extend(Some(c).filter(|c| *c != '\n'));
+                    let line = Place::Line {
+                        cli,
+                        question,
+                        text,
+                    };
+                    return (Action::Nothing, line);
+                }
+                let action = match open {
+                    true => Action::Answer { cli: id(cli), text },
+                    false => Action::Nothing,
+                };
+                (action, Place::Tab { fresh: open })
+            }
+        }
+    }
+}
+
+fn typing_goes_where_i_last_chose(to: Goes) {
+    let sentences = [
+        "was the parser stopped",
+        "and what about the rest",
+        "again, all of it",
+        "fix it and stop there",
+        "x marks the spot, y does not",
+        "yes do that",
+        "drop it all",
+        "try it again",
+        "is that so",
+        "a",
+    ];
+    let mut wrong = std::collections::BTreeMap::new();
+    let mut typed = 0;
+    for seed in 1..=1_000 {
+        let mut world = World::new(seed);
+        for _ in 0..world.roll(3) {
+            world.event();
+        }
+        let Some(mut place) = world.go(to) else {
+            continue;
+        };
+        let (first, second) = (world.roll(10), world.roll(10));
+        let text = format!("{}\n{}\n", sentences[first], sentences[second]);
+        let mut story = Vec::new();
+        'typing: for (at, c) in text.char_indices() {
+            while world.roll(5) == 0 {
+                let was = (world.rig.0.selected(), world.rig.0.keyboard());
+                let (row, tabs) = (world.rig.0.shown_cli(), world.tabs());
+                story.push(world.event());
+                let now = (world.rig.0.selected(), world.rig.0.keyboard());
+                let held = now == was
+                    && world.tabs().starts_with(&tabs)
+                    && (row.is_none() || world.rig.0.shown_cli() == row);
+                if !held {
+                    let after = &text[..at];
+                    wrong.entry("an event moved me").or_insert(format!(
+                        "seed {seed}, after {after:?}: {story:?}: {was:?} {tabs:?} became {now:?} {:?}",
+                        world.tabs()
+                    ));
+                    break 'typing;
+                }
+            }
+            let (expected, next) = world.types(place, c);
+            let selected = world.rig.0.selected();
+            let k = if c == '\n' {
+                key(KeyCode::Enter)
+            } else {
+                ch(c)
+            };
+            let got = world.rig.press(k);
+            typed += 1;
+            if got != expected || world.rig.0.selected() != selected {
+                wrong.entry("a key went elsewhere").or_insert(format!(
+                    "seed {seed}, {c:?} after {:?}: {story:?}: wanted {expected:?}, got {got:?} in {:?}",
+                    &text[..at],
+                    world.rig.0.selected()
+                ));
+                break;
+            }
+            place = next;
+            if !matches!(c, 'a' | '\n') {
+                continue;
+            }
+            let line = frame_texts(&world.rig, (120, 60)).contains("answer to ");
+            assert_eq!(
+                line,
+                matches!(place, Place::Line { .. }),
+                "seed {seed}, {c:?} after {:?}: {story:?}",
+                &text[..at]
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{to:?}: {wrong:#?}");
+    assert!(typed > 20_000, "{to:?}: only {typed} keys");
+}
+
+#[test]
+fn issue_800_property_a_sentence_in_the_first_tab_stays_there() {
+    typing_goes_where_i_last_chose(Goes::First);
+}
+
+#[test]
+fn issue_800_property_a_sentence_in_the_tab_of_a_journey_stays_there() {
+    typing_goes_where_i_last_chose(Goes::Own);
+}
+
+#[test]
+fn issue_800_property_a_sentence_in_a_read_only_tab_stays_there() {
+    typing_goes_where_i_last_chose(Goes::Others);
+}
+
+#[test]
+fn issue_800_property_a_sentence_in_the_overview_stays_there() {
+    typing_goes_where_i_last_chose(Goes::Overview);
+}
+
+#[test]
+fn issue_800_property_an_answer_reaches_only_the_question_it_was_typed_for() {
+    typing_goes_where_i_last_chose(Goes::Line);
+}
+
+#[test]
+fn issue_800_property_the_keyboard_stays_with_the_cli_i_gave_it_to() {
+    typing_goes_where_i_last_chose(Goes::Keyboard);
 }

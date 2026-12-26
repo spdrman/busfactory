@@ -21,4 +21,4 @@ Running cargo test
 
 
 
-Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main
+Up/Down CLI  Ctrl+] keyboard  a answer  f fail  x stop  w close  Esc main

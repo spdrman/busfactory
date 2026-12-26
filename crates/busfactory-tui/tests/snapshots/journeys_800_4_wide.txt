@@ -37,4 +37,4 @@ Running cargo test
 
 
 
-Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main
+Ctrl+Left/Right tabs  Up/Down CLI  Ctrl+] keyboard  a answer  f fail  x stop  w close  Esc main

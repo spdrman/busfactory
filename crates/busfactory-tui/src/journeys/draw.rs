@@ -7,12 +7,14 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use uuid::Uuid;
 
-use super::tabs::{Ends, Selected, Tabs};
+use super::tabs::{Selected, Sure, Tabs};
 use crate::theme::Theme;
 
 const STOP_MIN: usize = 10;
 const STOP_MAX: usize = 24;
 const STATE_WIDTH: usize = 26;
+const TYPING: &str =
+    "Nothing here takes text, so what you type is ignored. Esc, Up or Down, and the keys work again.";
 
 fn clean(text: &str) -> String {
     text.replace('\u{2800}', " ")
@@ -393,14 +395,15 @@ fn overview(tabs: &Tabs, canvas: &mut Canvas, look: &Look, theme: &Theme, now_ms
         .iter()
         .flat_map(|(id, _)| tabs.clis_of(*id).into_iter().map(|cli| (*id, cli)))
         .collect();
-    let chosen = rows.get(tabs.overview_row(&rows)).map(|(_, cli)| *cli);
+    let chosen = tabs.overview_row(&rows).map(|at| rows[at].1);
     let mut y = 1;
     for (id, journey) in journeys {
         if y >= bottom {
             break;
         }
         canvas.fill(y, look.plain);
-        let mark = if needs_person(journey) { "! " } else { "" };
+        let marked = needs_person(journey) && !tabs.has_ended(id);
+        let mark = if marked { "! " } else { "" };
         let head = format!("{mark}{}", journey.route);
         let style = if mark.is_empty() {
             look.plain.add_modifier(Modifier::BOLD)
@@ -408,7 +411,12 @@ fn overview(tabs: &Tabs, canvas: &mut Canvas, look: &Look, theme: &Theme, now_ms
             look.warn
         };
         let x = canvas.put(y, 0, &head, style);
-        canvas.put(y, x + 2, journey_word(journey.state), look.plain);
+        let word = if tabs.has_ended(id) {
+            "ended"
+        } else {
+            journey_word(journey.state)
+        };
+        canvas.put(y, x + 2, word, look.plain);
         y += 1;
         y = table(
             canvas,
@@ -426,6 +434,17 @@ fn overview(tabs: &Tabs, canvas: &mut Canvas, look: &Look, theme: &Theme, now_ms
         for (line, style) in asks.chain(waits(tabs, id).map(|why| (why, look.dim))) {
             if y < bottom {
                 canvas.put(y, 2, &line, style);
+                y += 1;
+            }
+        }
+    }
+    let empty = rows
+        .is_empty()
+        .then_some("Nothing is left to show here. Esc goes back to the first tab.");
+    for text in empty.into_iter().chain(tabs.typing.then_some(TYPING)) {
+        for row in wrapped(text, canvas.area.width) {
+            if y < bottom {
+                canvas.put(y, 0, &row, look.warn);
                 y += 1;
             }
         }
@@ -544,47 +563,80 @@ fn buttons(keep: &str, end: &str, kept: bool) -> String {
     }
 }
 
-fn end_question(tabs: &Tabs, ends: Ends, keep: bool) -> Option<[String; 4]> {
+fn sure_question(tabs: &Tabs, sure: Sure, keep: bool) -> Option<[String; 4]> {
     let route = |id: Uuid| Some(clean(&tabs.journey(id)?.0.route));
     let stop = |cli: Uuid| {
         let mut all = tabs.registry.journeys().values();
         all.find_map(|journey| Some(clean(&journey.clis.get(&cli)?.stop)))
     };
-    let (asks, about, end) = match ends {
-        Ends::Tab(id) if tabs.registry.may_close(id).is_err() => (
+    let still = |going: bool, then: &str| match going {
+        true => then.to_owned(),
+        false => "That is over by itself, so nothing is left to do here.".to_owned(),
+    };
+    let (asks, about, keeps, does) = match sure {
+        Sure::StopAll(id) => (
             format!("Stop \"{}\" and close its tab?", route(id)?),
             format!(
                 "{} CLIs are still going. Stopping ends all of them.",
                 going(tabs.journey(id)?.0)
             ),
+            "Keep",
             "Stop and close",
         ),
-        Ends::Tab(id) => (
+        Sure::Close(id) => (
             format!("Close the tab of \"{}\"?", route(id)?),
             "Nothing is stopped by it.".to_owned(),
+            "Keep",
             "Close",
         ),
-        Ends::Try(cli) => (
+        Sure::Retry(cli) => (
             format!("Fail stop \"{}\"?", stop(cli)?),
-            "Its CLI ends, and the route may try it again.".to_owned(),
+            still(
+                tabs.going(cli),
+                "Its CLI ends, and the route may try it again.",
+            ),
+            "Keep",
             "Fail it",
         ),
-        Ends::Stop(cli) => (
+        Sure::Stop(cli) => (
             format!("Stop \"{}\" for good?", stop(cli)?),
-            "Its CLI ends, and it is not tried again.".to_owned(),
+            still(tabs.going(cli), "Its CLI ends, and it is not tried again."),
+            "Keep",
             "Stop it",
         ),
-        Ends::Journey(id) => (
+        Sure::Discard(id) => (
             format!("Discard \"{}\" for good?", route(id)?),
-            "Nobody can go on with it after that.".to_owned(),
+            still(tabs.interrupted(id), "Nobody can go on with it after that."),
+            "Keep",
             "Discard",
         ),
+        Sure::GoOn(id) => {
+            let limit = match tabs.limits.get(&id) {
+                Some(Some(usd)) => format!("Costs at most ~${usd:.2}"),
+                Some(None) => "No limit on the total".to_owned(),
+                None => "Its limit is not known".to_owned(),
+            };
+            let journey = tabs.journey(id)?.0;
+            let spent = match journey.costs().is_empty() {
+                true => "what it spent so far is unknown".to_owned(),
+                false => format!("~${:.2} spent so far", journey.cost_usd()),
+            };
+            (
+                format!("Go on with \"{}\"?", route(id)?),
+                still(
+                    tabs.interrupted(id),
+                    &format!("{limit}, {spent}. Runs only what was approved."),
+                ),
+                "Not now",
+                "Go on",
+            )
+        }
     };
     Some([
         asks,
         about,
-        buttons("Keep", end, keep),
-        "Left/Right choose, Enter confirms, Esc keeps".to_owned(),
+        buttons(keeps, does, keep),
+        "Left/Right choose, Enter confirms, Esc leaves it as it is".to_owned(),
     ])
 }
 
@@ -625,7 +677,7 @@ fn dialog(lines: &[String; 4], canvas: &mut Canvas, look: &Look, theme: &Theme) 
         canvas.put(height - 1, 0, &one, look.raised);
         return;
     }
-    let (box_w, box_h) = (width.min(64), 6);
+    let (box_w, box_h) = (width.min(76), 6);
     let (left, top) = ((width - box_w) / 2, (height - box_h) / 2);
     let inside = Rect::new(canvas.area.x + left, canvas.area.y + top, box_w, box_h);
     canvas.buf.set_style(inside, look.raised);
@@ -664,7 +716,13 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         &journey.route,
         look.plain.add_modifier(Modifier::BOLD),
     );
-    x = canvas.put(1, x + 2, journey_word(journey.state), look.plain);
+    let ended = tabs.has_ended(id);
+    let word = if tabs.gone.contains(&id) {
+        "ended"
+    } else {
+        journey_word(journey.state)
+    };
+    x = canvas.put(1, x + 2, word, look.plain);
     x = canvas.put(
         1,
         x + 2,
@@ -682,7 +740,16 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
     canvas.put(1, x + 2, &journey.project.to_string_lossy(), look.dim);
     let mut y = 2;
 
-    if needs_person(journey) && y < bottom {
+    if ended && y < bottom {
+        let says = if tabs.gone.contains(&id) {
+            "This journey has ended. Below is what it said last, and the tab goes when you leave it."
+        } else {
+            "This journey has ended. The tab goes when you leave it."
+        };
+        canvas.put(y, 0, says, look.warn);
+        y += 1;
+    }
+    if !ended && needs_person(journey) && y < bottom {
         let why = reasons(journey, &rows).join("; ");
         canvas.put(y, 0, &format!("! needs a person: {why}"), look.warn);
         y += 1;
@@ -703,7 +770,11 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         .and_then(|row| Some(format!("{} failed: {}", row.stop, row.failure.as_ref()?)));
     let refused = tabs.refused.get(&id);
     let refused = refused.map(|why| (format!("It did not go on: {why}"), look.warn));
-    let notice = tabs.notice.clone().map(|notice| (notice, look.warn));
+    let lost = (chosen.is_none() && !rows.is_empty())
+        .then(|| "The CLI you chose is gone. Up and Down choose another.".to_owned());
+    let typing = tabs.typing.then(|| TYPING.to_owned());
+    let notice = lost.into_iter().chain(tabs.notice.clone()).chain(typing);
+    let notice = notice.map(|notice| (notice, look.warn));
     let dim = failed.into_iter().chain(waits(tabs, id));
     let said = dim.map(|why| (why, look.dim)).chain(refused).chain(notice);
     for (text, text_style) in said {
@@ -715,7 +786,7 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         }
     }
 
-    let asked: Vec<&CliTelemetry> = rows.iter().filter(|r| r.needs_person).collect();
+    let asked = rows.iter().filter(|r| r.needs_person && !ended);
     for row in asked {
         if y >= bottom {
             break;
@@ -724,7 +795,7 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         let text = match question {
             Some(q) => format!("? {} asks: {q}", row.stop),
             None => format!(
-                "? {} waits for you: choose it, press Enter, answer in its own dialog",
+                "? {} waits for you: choose it, press Ctrl+], answer in its own dialog",
                 row.stop
             ),
         };
@@ -740,13 +811,31 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
             y += 1;
         }
     }
-    let answering = tabs.answering.as_ref().filter(|_| y < bottom);
-    if let Some((cli, text)) = answering {
-        let stop = journey.clis.get(cli).map_or("the CLI", |c| c.stop.as_str());
-        let line = format!("answer to {stop}: {text}_  Enter sends, Esc keeps it open");
-        canvas.fill(y, look.raised);
-        canvas.put(y, 0, &line, look.raised);
-        y += 1;
+    if let Some(answer) = &tabs.answering {
+        let stop = journey
+            .clis
+            .get(&answer.cli)
+            .map_or("the CLI", |c| c.stop.as_str());
+        let unsent = tabs.why_unsent(answer);
+        let hint = if unsent.is_some() {
+            ""
+        } else {
+            "  Enter sends, Esc keeps it open"
+        };
+        let why = unsent.map(|why| {
+            (
+                format!("Nothing is sent to {stop}: {why}. Enter or Esc closes the line."),
+                look.warn,
+            )
+        });
+        let line = format!("answer to {stop}: {}_{hint}", answer.text);
+        for (text, text_style) in why.into_iter().chain([(line, look.raised)]) {
+            if y < bottom {
+                canvas.fill(y, text_style);
+                canvas.put(y, 0, &text, text_style);
+                y += 1;
+            }
+        }
     }
     if let Some(cli) = tabs.keyboard() {
         if y < bottom {
@@ -755,12 +844,14 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
                 .get(&cli)
                 .map_or("the CLI", |c| c.stop.as_str());
             canvas.fill(y, look.raised);
-            canvas.put(
-                y,
-                0,
-                &format!("keyboard: every key goes to {stop}. Ctrl+] takes it back."),
-                look.raised,
-            );
+            let says = if tabs.going(cli) {
+                format!("keyboard: every key goes to {stop}. Ctrl+] takes it back.")
+            } else {
+                format!(
+                    "keyboard: {stop} has ended and your keys go nowhere. Ctrl+] takes it back."
+                )
+            };
+            canvas.put(y, 0, &says, look.raised);
             y += 1;
         }
     }
@@ -792,14 +883,15 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
     if height >= 3 {
         let hint = match (tabs.keyboard().is_some(), owned) {
             (true, _) => "Ctrl+] gives the keyboard back",
-            (false, _) if journey.state == JourneyState::Interrupted => {
+            (false, _) if ended => "Ctrl+Left/Right tabs  w close  Esc main",
+            (false, _) if tabs.interrupted(id) => {
                 "y goes on with all of it  d discards it  Ctrl+Left/Right tabs  w close  Esc main"
             }
             (false, true) if canvas.area.width < 96 => {
-                "Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main"
+                "Up/Down CLI  Ctrl+] keyboard  a answer  f fail  x stop  w close  Esc main"
             }
             (false, true) => {
-                "Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main"
+                "Ctrl+Left/Right tabs  Up/Down CLI  Ctrl+] keyboard  a answer  f fail  x stop  w close  Esc main"
             }
             (false, false) => {
                 "read-only: another busfactory owns it  Ctrl+Left/Right tabs  w close"
@@ -811,7 +903,7 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         Some((_, stay)) => Some(quit_question(tabs, stay)),
         None => tabs
             .sure
-            .and_then(|(ends, keep)| end_question(tabs, ends, keep)),
+            .and_then(|(sure, keep)| sure_question(tabs, sure, keep)),
     };
     if let Some(lines) = question {
         dialog(&lines, canvas, look, theme);

@@ -1227,3 +1227,20 @@ fn every_request_a_tool_sends_carries_only_keys_its_op_reads() {
     ];
     assert_eq!(unsent, needs_an_accepted_attachment_or_an_earlier_answer);
 }
+
+#[test]
+fn issue_800_two_first_starts_at_once_both_get_the_private_folder() {
+    for _ in 0..200 {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("busfactory").join("live");
+        let gate = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    gate.wait();
+                    private_dir(&dir).unwrap();
+                });
+            }
+        });
+    }
+}

@@ -4,8 +4,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use busfactory_core::live::{read_left, read_live, Journey, JourneyEvent, Journeys};
+use busfactory_core::route::sched::JourneyState;
 use crossterm::event::Event;
 use ratatui::layout::Size;
+use serde_json::Value;
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
@@ -84,6 +86,16 @@ impl Host {
             })
             .collect();
         tabs.follow(others);
+        let limits = tabs.journeys().into_iter().filter_map(|(id, journey)| {
+            if journey.state != JourneyState::Interrupted {
+                return None;
+            }
+            let plan = std::fs::read(journals.join(id.to_string()).join("plan.json")).ok()?;
+            let plan: Value = serde_json::from_slice(&plan).ok()?;
+            Some((id, plan["live"]["max_cost_usd"].as_f64()))
+        });
+        let limits = limits.collect();
+        tabs.set_limits(limits);
     }
 
     pub fn take(

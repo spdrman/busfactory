@@ -111,6 +111,20 @@ fn journeys(home: &Xdg) -> Vec<(Uuid, PathBuf)> {
     found
 }
 
+fn goes_on(t: &mut Terminal) {
+    t.keys("y");
+    t.shows("Go on with \"");
+    t.shows("[ Not now ]");
+    t.keys(SURE);
+}
+
+fn slowly(t: &mut Terminal, text: &str) {
+    for c in text.chars() {
+        t.keys(&c.to_string());
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
 fn did(home: &Xdg, what: &str) -> Vec<Value> {
     log(home.path())
         .into_iter()
@@ -311,6 +325,8 @@ fn issue_800_two_routes_two_tabs_one_overview_and_the_keys_go_to_the_right_cli()
     t.shows("Bash wants to run");
     assert!(did(&home, "permission").is_empty(), "nothing answered it");
     t.keys("\r");
+    t.shows("Enter does nothing here");
+    t.keys("\u{1d}");
     t.shows("every key goes to work");
     t.keys("1");
     let answered = wait_for("the key arrived", || did(&home, "permission").pop());
@@ -318,6 +334,10 @@ fn issue_800_two_routes_two_tabs_one_overview_and_the_keys_go_to_the_right_cli()
     assert!(did(&home, "asked").is_empty(), "the other CLI got no key");
     t.shows("completed");
 
+    t.keys("\u{1b}3");
+    t.shows("work has ended and your keys go nowhere");
+    t.keys("\u{1d}");
+    t.shows("Up/Down CLI");
     t.keys("\u{1b}3");
     t.shows("Which colour?");
     t.keys("a");
@@ -458,7 +478,7 @@ fn issue_800_after_a_crash_one_yes_goes_on_in_the_same_session_and_sends_no_task
     assert_eq!(did(&home, "start").len(), 1, "nothing goes on by itself");
     t.keys("\u{1b}2");
     t.shows("y goes on with all of it");
-    t.keys("y");
+    goes_on(&mut t);
     let prompts = wait_for("the resumed session has its prompt", || {
         let prompts = did(&home, "prompt");
         (prompts.len() == 2).then_some(prompts)
@@ -492,7 +512,7 @@ fn issue_800_a_route_that_changed_since_the_crash_is_not_gone_on_with() {
     t.shows("alpha (ro) !");
     t.keys("\u{1b}2");
     t.shows("y goes on with all of it");
-    t.keys("y");
+    goes_on(&mut t);
     says(&mut t, "busfactory route approve alpha --cwd '");
     assert_eq!(did(&home, "start").len(), 1, "{}", t.text());
     t.shows("d discards it");
@@ -538,7 +558,7 @@ fn issue_800_quitting_the_terminal_ui_ends_every_cli_and_leaves_the_journey_to_g
     t.shows("alpha (ro) !");
     t.keys("\u{1b}2");
     t.shows("interrupted");
-    t.keys("y");
+    goes_on(&mut t);
     t.shows("completed");
     assert_eq!(did(&home, "prompt").len(), 2);
 }
@@ -644,7 +664,7 @@ fn issue_800_a_result_that_was_in_before_the_crash_is_used_and_no_cli_starts_for
     t.shows("alpha (ro) !");
     t.keys("\u{1b}2");
     t.shows("y goes on with all of it");
-    t.keys("y");
+    goes_on(&mut t);
     t.shows("completed");
     assert_eq!(did(&home, "start").len(), 1);
 }
@@ -751,7 +771,7 @@ fn issue_800_a_journey_that_runs_is_not_resumed_and_two_kills_send_the_task_once
         t.shows("alpha (ro) !");
         t.keys("\u{1b}2");
         t.shows("y goes on");
-        t.keys("y");
+        goes_on(&mut t);
         wait_for("a new CLI", || {
             (did(&home, "start").len() == round).then_some(())
         });
@@ -1103,6 +1123,8 @@ fn issue_800_the_tab_says_why_y_does_not_go_on() {
     t.keys("\u{1b}2");
     t.shows("y goes on with all of it");
     t.keys("y");
+    t.shows("Costs at most ~$5.00, what it spent so far is unknown.");
+    t.keys(SURE);
     says(&mut t, "never reported a cost");
     says(&mut t, "busfactory route run alpha --cwd '");
     says(&mut t, "-- 'one'");
@@ -1140,15 +1162,16 @@ fn issue_800_a_sentence_typed_where_nobody_asks_ends_nothing_and_starts_no_turn(
     t.keys("\u{1b}2");
     t.shows("Up/Down CLI");
     for text in ["awhat was the parser for\r", "fix xx off dd ff\r"] {
-        for c in text.chars() {
-            t.keys(&c.to_string());
-            std::thread::sleep(Duration::from_millis(40));
-        }
+        slowly(&mut t, text);
     }
     t.shows("Up/Down CLI");
     assert_eq!(read_live(&journeys(&home)[0].1).unwrap().route, "tour");
     std::fs::write(home.path().join("go"), "").unwrap();
     t.shows("completed");
+    t.keys("\u{1b}");
+    t.until("the keys work again", |s| {
+        !s.contains("Nothing here takes text")
+    });
     t.keys("\u{1b}");
     let main = t.until("the first tab", |s| !s.contains("Up/Down CLI"));
     assert!(
@@ -1186,10 +1209,14 @@ fn issue_800_a_project_too_big_to_look_through_names_the_setting_that_lets_it_in
         let text = format!("[limits]\nmax_project_entries = {n}\n");
         std::fs::write(dir.join("config.toml"), text).unwrap();
     };
+    let theirs = home.path().join("proj/.busfactory/settings.toml");
+    std::fs::write(&theirs, "[limits]\nmax_project_entries = 900000\n").unwrap();
     most(2);
     let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
     assert_ne!(code, Some(0), "{said}");
-    assert!(said.contains("limits.max_project_entries"), "{said}");
+    let way_out = "raise limits.max_project_entries in your own config.toml";
+    assert!(said.contains(way_out), "{said}");
+    assert!(said.contains("more than 2 files"), "{said}");
     let mut t = Terminal::open(program(&home, &["route", "approve", "alpha"]), 200, 60);
     assert!(!t.ended());
     let said = t.text();
@@ -1204,6 +1231,7 @@ fn issue_800_a_project_too_big_to_look_through_names_the_setting_that_lets_it_in
     t.ended();
     assert!(did(&home, "start").is_empty());
     most(100);
+    std::fs::write(&theirs, "[limits]\nmax_project_entries = 1\n").unwrap();
     let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
     assert_eq!(code, Some(0), "{said}");
 }
@@ -1486,4 +1514,104 @@ fn issue_800_a_route_of_a_cloned_repository_is_listed_and_starts_only_after_a_ye
     approve(&home, "alpha");
     assert!(journeys(&home).is_empty(), "an approval starts nothing");
     assert!(did(&home, "start").is_empty());
+}
+
+#[test]
+fn issue_800_the_rest_of_an_answer_whose_cli_died_reaches_no_other_cli() {
+    let home = home();
+    let text = fan("max_parallel = 4", "", 2)
+        .replacen("wait: go\n", "ask: First?\n", 1)
+        .replacen("wait: go\n", "ask: Second?\n", 1);
+    route(&home, "alpha", &text);
+    approve(&home, "alpha");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "x");
+    t.shows("alpha !");
+    t.keys("\u{1b}2");
+    t.shows("b0 asks");
+    t.shows("b1 asks");
+    t.keys("a");
+    let shown = t.shows("answer to b");
+    let (mine, question, other) = match shown.contains("answer to b0") {
+        true => ("b0", "ask: First?", "b1"),
+        false => ("b1", "ask: Second?", "b0"),
+    };
+    slowly(&mut t, "keep th");
+    let prompts = did(&home, "prompt");
+    let asked = prompts
+        .iter()
+        .find(|p| p["prompt"].as_str().unwrap().contains(question))
+        .unwrap();
+    let starts = did(&home, "start");
+    let started = starts
+        .iter()
+        .find(|s| s["session"] == asked["session"])
+        .unwrap();
+    let pid = i32::try_from(started["pid"].as_i64().unwrap()).unwrap();
+    let pid = rustix::process::Pid::from_raw(pid).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    t.shows(&format!("Nothing is sent to {mine}: its CLI has ended"));
+    slowly(&mut t, "at parser as it is");
+    t.shows("keep that parser as it is_");
+    slowly(&mut t, "\rand all the rest\r");
+    t.shows("Nothing here takes text");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(did(&home, "asked").is_empty(), "{:?}", did(&home, "asked"));
+    t.keys("\u{1b}");
+    t.until("the keys work again", |s| {
+        !s.contains("Nothing here takes text")
+    });
+    t.keys("a");
+    t.shows(&format!("answer to {other}: _"));
+    slowly(&mut t, "this one\r");
+    let asked = wait_for("the answer arrived", || did(&home, "asked").pop());
+    assert!(asked["answer"].as_str().unwrap().contains("this one"));
+}
+
+#[test]
+fn issue_800_a_journey_of_another_terminal_ends_under_a_sentence_and_the_lead_hears_nothing() {
+    let home = home();
+    ready(&home, "alpha", "wait: go\n");
+    let mut t = tui(&home);
+    let other = shell(&home, &["route", "run", "alpha", "x"]);
+    wait_for("the stop works", || did(&home, "waiting").pop());
+    t.shows("alpha (ro)");
+    t.keys("\u{1b}2");
+    t.shows("read-only: another busfactory owns it");
+    slowly(&mut t, "is the ");
+    std::fs::write(home.path().join("go"), "").unwrap();
+    t.shows("This journey has ended");
+    slowly(&mut t, "parser stopped\r");
+    std::thread::sleep(Duration::from_secs(1));
+    t.shows("alpha (ro) (ended)");
+    t.keys("\u{1b}1");
+    let main = t.until("the first tab", |s| !s.contains("This journey has ended"));
+    for word in ["parser", "stopped", "alpha (ro)"] {
+        assert!(!main.contains(word), "{word}\n{main}");
+    }
+    let (code, said) = ends(&home, other);
+    assert_eq!(code, Some(0), "{said}");
+}
+
+#[test]
+fn issue_800_try_it_again_starts_nothing_on_an_interrupted_journey() {
+    let home = home();
+    ready(&home, "alpha", "wait: go\n");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    wait_for("the stop works", || did(&home, "waiting").pop());
+    quit(&mut t);
+    drop(t);
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("y goes on with all of it");
+    slowly(&mut t, "try it again\r");
+    t.shows("Nothing here takes text");
+    t.keys("\u{1b}");
+    slowly(&mut t, "yes do that\r");
+    t.until("the question is gone", |s| !s.contains("Go on with"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(did(&home, "start").len(), 1, "{}", t.text());
+    t.shows("alpha (ro) !");
 }
