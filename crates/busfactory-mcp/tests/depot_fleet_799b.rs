@@ -649,7 +649,7 @@ fn a_guard_update_form_shows_the_image_it_will_put_on_the_service_818b() {
             &json!({ "bus": "alpha", "image": "evil.example/x:latest" }),
         )
         .expect("a form");
-    let ElicitRequestParams::FormElicitationParams { message, .. } = form else {
+    let rmcp::model::ElicitRequestParams::FormElicitationParams { message, .. } = form else {
         panic!("not a form");
     };
     assert!(message.contains("evil.example/x:latest"), "{message}");
