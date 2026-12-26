@@ -1,4 +1,4 @@
- 1 main [2 fix !] 3 review
+ 1 main [2 fix !] 3 review  4 all
 fix  running  10m00s  /work/shop
 ! needs a person: test waits at a permission prompt
   stop        try state                      in state time    tokens  cost~
@@ -21,4 +21,4 @@ Allow Bash: git push origin main?
 
 
 
-Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  w close  Esc main
+Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main

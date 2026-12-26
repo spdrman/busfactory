@@ -1,4 +1,4 @@
- 1 main [2 fix !] 3 review
+ 1 main [2 fix !] 3 review  4 all
 fix  running  10m00s  /work/shop
 ! needs a person: test waits at a permission prompt
   stop                     try account    state                      in state time    tokens  tokens (in, out, cache)        cost (est) last failure
@@ -37,4 +37,4 @@ Running cargo test
 
 
 
-Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  w close  Esc main
+Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main

@@ -393,7 +393,7 @@ fn a_read_only_tab_closes_at_once_stops_nothing_and_stays_closed() {
         "it does not come back"
     );
     owned.0.follow(Vec::new());
-    assert_eq!(owned.0.titles().len(), 4);
+    assert_eq!(owned.0.titles().len(), 5);
 }
 
 #[test]
@@ -411,6 +411,7 @@ fn a_read_only_tab_never_gives_the_keyboard() {
 
 fn launch() -> CliLaunch {
     CliLaunch {
+        allowed_tools: Vec::new(),
         cli: id(11),
         session: SessionStart::New(id(7)),
         exe: PathBuf::from("/opt/claude"),
@@ -730,7 +731,28 @@ fn every_drawn_character_passes_aa_in_both_themes_at_both_widths() {
             cursor: None,
         },
     );
-    for (name, theme) in [("dark", Theme::recording()), ("light", Theme::light())] {
+    let mut asked = needs_a_person_rig();
+    asked.press(next_tab());
+    asked.press(ch('a'));
+    asked
+        .0
+        .set_waiting(vec![(id(1), "ship".into(), "no slot is free".into())]);
+    let mut all = needs_a_person_rig();
+    all.0
+        .set_waiting(vec![(id(1), "ship".into(), "no slot is free".into())]);
+    for _ in 0..3 {
+        all.press(next_tab());
+    }
+    assert_eq!(all.0.selected(), Selected::Overview);
+    let shown = frame_texts(&all, (160, 40));
+    assert!(shown.contains("ship waits: no slot is free"), "{shown}");
+    assert!(shown.contains("asks: Push the branch"), "{shown}");
+    assert!(frame_texts(&asked, (160, 40)).contains("answer: _"));
+    let themes = [("dark", Theme::recording()), ("light", Theme::light())];
+    for ((name, theme), r) in themes
+        .into_iter()
+        .flat_map(|theme| [&r, &asked, &all].map(|r| (theme, r)))
+    {
         for size in [(80, 24), (160, 40)] {
             let buf = draw(&r.0, size, theme);
             let mut lowest = f64::MAX;

@@ -10,7 +10,7 @@ use crate::cli::Global;
 use crate::route_plan;
 
 #[cfg(unix)]
-fn journeys_dir() -> std::path::PathBuf {
+pub(crate) fn journeys_dir() -> std::path::PathBuf {
     busfactory_control::default_runtime_dir().with_file_name("journeys")
 }
 

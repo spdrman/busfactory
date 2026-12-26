@@ -22,6 +22,8 @@ mod headless;
 mod journey_cmd;
 mod keychain;
 mod launch;
+#[cfg(unix)]
+mod live_host;
 mod logfile;
 mod logging;
 mod mcp_cmd;

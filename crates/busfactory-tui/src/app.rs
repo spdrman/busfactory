@@ -116,6 +116,8 @@ pub struct Options {
     pub remote_kick: Option<tokio::sync::broadcast::Sender<String>>,
     /// The pool of attached sessions the `route` tool queues its attached steps in (#479).
     pub attach_pool: Option<std::sync::Arc<busfactory_core::attach_pool::Shared>>,
+    /// The Journeys of live CLIs this process owns (#800).
+    pub live: Option<std::sync::Arc<busfactory_core::live::Journeys>>,
 }
 
 /// Validates the driver definition `name` (at `path`, if it has a file) and says what it found.
@@ -721,6 +723,12 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let mut mem = tokio::time::interval(Duration::from_secs(busfactory_core::mem::SAMPLE_SECS));
 
     let size = session.term.size()?;
+    let mut live = opts
+        .live
+        .take()
+        .map(|journeys| crate::journeys::Host::new(journeys, size));
+    let mut live_clock = tokio::time::interval(Duration::from_millis(200));
+    live_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     app.step(Msg::Resize {
         cols: size.width,
         rows: size.height,
@@ -817,6 +825,20 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 std::future::pending().await
             }
         };
+        let live_on = live.is_some();
+        let next_live = async {
+            match live.as_mut() {
+                Some(l) => l.heard().await,
+                None => std::future::pending().await,
+            }
+        };
+        let live_tick = async {
+            if live_on {
+                live_clock.tick().await;
+            } else {
+                std::future::pending().await
+            }
+        };
         let on_depot = Context::read(&app.graph).keys() == Ctx::Depot;
         let next_depot = async {
             match depot.as_mut() {
@@ -852,6 +874,17 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 ui.depot.apply(u);
             }
             _ = depot_tick => {}
+            Some(event) = next_live => {
+                ui.tabs.apply(&event);
+                ui.tabs_rev += 1;
+            }
+            () = live_tick => {
+                if let Some(l) = live.as_mut() {
+                    let idle = ui.tabs.is_empty();
+                    l.look(&mut ui.tabs, ui.journals.as_deref(), ui.project.as_deref());
+                    ui.tabs_rev += u64::from(!idle || !ui.tabs.is_empty());
+                }
+            }
             Some(m) = rx.recv() => {
                 input.observe(&m);
                 step_written(&mut app, &mut writer, m)?;
@@ -886,6 +919,15 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 while batch.len() < 256 {
                     let Ok(e) = ev_rx.try_recv() else { break };
                     batch.push(e);
+                }
+                if let Some(l) = live.as_mut() {
+                    let leadless = ui.leadless.clone();
+                    let mut carry_on = |id| match &leadless {
+                        Some((tool, stop)) => tool.carry_on(id, stop).map(|_| ()),
+                        None => Err("this session has no route scheduler".to_owned()),
+                    };
+                    batch = l.take(batch, &mut ui.tabs, &mut carry_on, &mut input.note);
+                    ui.tabs_rev += 1;
                 }
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, routes.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 done = terminal_events(

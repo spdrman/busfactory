@@ -112,6 +112,8 @@ pub struct Ctx {
     pub attach_pool: Option<Arc<busfactory_core::attach_pool::Shared>>,
     /// The `route` tool, which `/route run` reaches directly when no lead runs (#530).
     pub route_tool: Option<Arc<RunRoute>>,
+    /// The Journeys of live CLIs this process owns (#800); `None` where there is no pty host.
+    pub journeys: Option<Arc<busfactory_core::live::Journeys>>,
     /// The outcome for the transfer from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
     pub outcome: Option<String>,
     /// The logbook, transfers, memory and learnings of the session (01 section 8).
@@ -155,6 +157,7 @@ impl Ctx {
             attached_stops: None,
             attach_pool: None,
             route_tool: None,
+            journeys: None,
             outcome: None,
             continuity: None,
             trace_guard: None,
@@ -772,6 +775,15 @@ impl Step for EnterLoop {
             if let Some(why) = busfactory_core::route::host::unhosted(wf) {
                 return Err(BusfactoryError::Usage(why));
             }
+            #[cfg(unix)]
+            if wf.stops.iter().any(|s| s.live) && !ctx.run.headless {
+                let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
+                rt.block_on(crate::live_host::claude()).map_err(|why| {
+                    BusfactoryError::Usage(format!(
+                        "route {name} has live stops and {why}; nothing was started. To run them as the headless child instead: busfactory route run --headless {name}"
+                    ))
+                })?;
+            }
             // A headless run has no attached session to hand the stop to, so nothing starts.
             if wf.uses_attached() {
                 return Err(BusfactoryError::Usage(format!(
@@ -993,6 +1005,23 @@ impl Step for EnterLoop {
                 limits.max_concurrent_shifts as usize,
             )));
         }
+        #[cfg(unix)]
+        {
+            let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
+            let _in = rt.enter();
+            let caps = busfactory_core::live::Caps {
+                journeys: cfg.limits.max_live_journeys as usize,
+                shifts: limits.max_concurrent_shifts as usize,
+                clis_per_account: cfg.limits.max_clis_per_account as usize,
+            };
+            match crate::live_host::start(&paths.state, caps, &ctx.redactor) {
+                Ok(journeys) => {
+                    let _ = orch.live.set(journeys.clone());
+                    ctx.journeys = Some(journeys);
+                }
+                Err(e) => eprintln!("busfactory: warning: live CLIs cannot run here: {e}"),
+            }
+        }
         // Routes run on the scheduler (#427). Approvals come only from the command line.
         let scheduled_launcher = Arc::new(std::sync::OnceLock::new());
         let timetable = RouteSchedule {
@@ -1004,6 +1033,7 @@ impl Step for EnterLoop {
                 resume: ctx.run.carry_on,
                 max_parallel: ctx.run.max_parallel,
                 headless: ctx.run.headless,
+                carry_on: false,
             })),
             by: std::env::var("USER")
                 .ok()
@@ -1017,6 +1047,7 @@ impl Step for EnterLoop {
                 policy: paths.config.join("extension-policy.toml"),
                 traces: paths.state.join("traces"),
                 redactor: ctx.redactor.clone(),
+                journeys: ctx.journeys.clone(),
             }),
         };
         let route = Arc::new(RunRoute::new(

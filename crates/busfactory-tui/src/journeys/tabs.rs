@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use busfactory_core::live::{
     needs_person, telemetry, Caps, Change, CliState, Journey, JourneyEvent, Registry, Screen,
 };
+use busfactory_core::route::sched::JourneyState;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -15,6 +16,7 @@ use crate::theme::Theme;
 pub enum Selected {
     Main,
     Journey(Uuid),
+    Overview,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -23,6 +25,9 @@ pub enum Action {
     Nothing,
     Type { cli: Uuid, bytes: Vec<u8> },
     Stop { journey: Uuid },
+    EndStop { cli: Uuid, again: bool },
+    Answer { cli: Uuid, text: String },
+    CarryOn { journey: Uuid },
 }
 
 pub struct Tabs {
@@ -36,6 +41,10 @@ pub struct Tabs {
     pub(super) closing: Option<(Uuid, bool)>,
     pub(super) stopping: BTreeSet<Uuid>,
     pub(super) screens: BTreeMap<Uuid, Screen>,
+    pub(super) waiting: Vec<(Uuid, String, String)>,
+    pub(super) answering: Option<(Uuid, String)>,
+    pub(super) over: Option<Uuid>,
+    pub(super) ending: Option<(Uuid, bool)>,
 }
 
 impl Default for Tabs {
@@ -55,6 +64,10 @@ impl Default for Tabs {
             closing: None,
             stopping: BTreeSet::new(),
             screens: BTreeMap::new(),
+            waiting: Vec::new(),
+            answering: None,
+            over: None,
+            ending: None,
         }
     }
 }
@@ -128,6 +141,24 @@ impl Tabs {
             });
             self.remove(id);
         }
+        let going = |cli: &Uuid| {
+            self.registry.journeys().values().any(|journey| {
+                journey
+                    .clis
+                    .get(cli)
+                    .is_some_and(|row| !matches!(row.state, CliState::Ended { .. }))
+            })
+        };
+        self.answering.take_if(|(cli, _)| !going(cli));
+        self.ending.take_if(|(cli, _)| !going(cli));
+        let known = |cli: &Uuid| {
+            let mut all = self.registry.journeys().values();
+            all.any(|journey| journey.clis.contains_key(cli))
+        };
+        self.screens.retain(|cli, _| known(cli));
+        if self.selected == Selected::Overview && self.order.len() < 2 {
+            self.selected = Selected::Main;
+        }
         if let Some(cli) = self.keyboard {
             let ended = self.registry.journeys().values().any(|journey| {
                 journey
@@ -177,6 +208,21 @@ impl Tabs {
         self.screens.insert(cli, screen);
     }
 
+    pub fn set_waiting(&mut self, waiting: Vec<(Uuid, String, String)>) {
+        self.waiting = waiting;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    pub fn shown_cli(&self) -> Option<Uuid> {
+        match self.selected {
+            Selected::Journey(id) => self.chosen_cli(id),
+            _ => None,
+        }
+    }
+
     pub fn journeys(&self) -> Vec<(Uuid, &Journey)> {
         self.order
             .iter()
@@ -198,6 +244,9 @@ impl Tabs {
                 title.push_str(" !");
             }
             titles.push(title);
+        }
+        if self.order.len() > 1 {
+            titles.push("all".to_owned());
         }
         titles
     }
@@ -221,6 +270,7 @@ impl Tabs {
     fn select(&mut self, index: usize) {
         self.selected = match index.checked_sub(1).and_then(|i| self.order.get(i)) {
             Some(id) => Selected::Journey(*id),
+            None if index > 0 => Selected::Overview,
             None => Selected::Main,
         };
     }
@@ -228,6 +278,7 @@ impl Tabs {
     pub(super) fn position(&self) -> usize {
         match self.selected {
             Selected::Main => 0,
+            Selected::Overview => self.order.len() + 1,
             Selected::Journey(id) => self
                 .order
                 .iter()
@@ -237,7 +288,7 @@ impl Tabs {
     }
 
     fn switch(&mut self, key: KeyEvent) -> Option<Action> {
-        let tabs = self.order.len() + 1;
+        let tabs = self.order.len() + 1 + usize::from(self.order.len() > 1);
         let ctrl = key.modifiers == KeyModifiers::CONTROL;
         let target = match key.code {
             KeyCode::Right if ctrl => (self.position() + 1) % tabs,
@@ -330,7 +381,84 @@ impl Tabs {
             .is_some_and(|row| matches!(row.state, CliState::Idle | CliState::Waiting { .. }));
         if may {
             self.keyboard = Some(cli);
+        } else {
+            self.open_answer(id);
         }
+    }
+
+    fn open_answer(&mut self, id: Uuid) {
+        let (Some((journey, true)), Some(cli)) = (self.journey(id), self.chosen_cli(id)) else {
+            return;
+        };
+        if journey.clis.get(&cli).is_some_and(|c| c.asks.is_some()) {
+            self.answering = Some((cli, String::new()));
+        }
+    }
+
+    fn write_answer(&mut self, key: KeyEvent) -> Action {
+        let Some((cli, text)) = &mut self.answering else {
+            return Action::Nothing;
+        };
+        match key.code {
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => text.push(c),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Esc => self.answering = None,
+            KeyCode::Enter if !text.trim().is_empty() => {
+                let (cli, text) = (*cli, std::mem::take(text));
+                self.answering = None;
+                return Action::Answer { cli, text };
+            }
+            _ => {}
+        }
+        Action::Nothing
+    }
+
+    fn end_stop(&mut self, id: Uuid, again: bool) -> Action {
+        let (Some((journey, true)), Some(cli)) = (self.journey(id), self.chosen_cli(id)) else {
+            return Action::Nothing;
+        };
+        let going = journey
+            .clis
+            .get(&cli)
+            .is_some_and(|c| !matches!(c.state, CliState::Ended { .. }));
+        if going {
+            self.ending = Some((cli, again));
+        }
+        Action::Nothing
+    }
+
+    fn overview_key(&mut self, key: KeyEvent) {
+        let rows: Vec<(Uuid, Uuid)> = self
+            .order
+            .iter()
+            .flat_map(|id| self.clis_of(*id).into_iter().map(|cli| (*id, cli)))
+            .collect();
+        let at = self.overview_row(&rows);
+        let to = match key.code {
+            KeyCode::Up => at.saturating_sub(1),
+            KeyCode::Down => (at + 1).min(rows.len().saturating_sub(1)),
+            KeyCode::Enter => {
+                if let Some((id, cli)) = rows.get(at) {
+                    self.chosen.insert(*id, *cli);
+                    self.selected = Selected::Journey(*id);
+                }
+                return;
+            }
+            KeyCode::Esc => {
+                self.selected = Selected::Main;
+                return;
+            }
+            _ => return,
+        };
+        self.over = rows.get(to).map(|(_, cli)| *cli);
+    }
+
+    pub(super) fn overview_row(&self, rows: &[(Uuid, Uuid)]) -> usize {
+        rows.iter()
+            .position(|(_, cli)| Some(*cli) == self.over)
+            .unwrap_or(0)
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Action {
@@ -352,17 +480,42 @@ impl Tabs {
         if self.closing.is_some() {
             return self.answer_dialog(key);
         }
+        if self.answering.is_some() {
+            return self.write_answer(key);
+        }
+        if let Some((cli, again)) = self.ending.take() {
+            let sure = if again { 'f' } else { 'x' };
+            return if key.code == KeyCode::Char(sure) {
+                Action::EndStop { cli, again }
+            } else {
+                Action::Nothing
+            };
+        }
         if let Some(action) = self.switch(key) {
             return action;
         }
-        let Selected::Journey(id) = self.selected else {
-            return Action::Pass;
+        let id = match self.selected {
+            Selected::Main => return Action::Pass,
+            Selected::Overview => {
+                self.overview_key(key);
+                return Action::Nothing;
+            }
+            Selected::Journey(id) => id,
         };
+        let interrupted = self
+            .journey(id)
+            .is_some_and(|(j, _)| j.state == JourneyState::Interrupted);
         match key.code {
             KeyCode::Up => self.move_choice(id, false),
             KeyCode::Down => self.move_choice(id, true),
             KeyCode::Enter => self.give_keyboard(id),
             KeyCode::Char('w') if key.modifiers.is_empty() => self.close(id),
+            KeyCode::Char('a') if key.modifiers.is_empty() => self.open_answer(id),
+            KeyCode::Char('f') if key.modifiers.is_empty() => return self.end_stop(id, true),
+            KeyCode::Char('x') if key.modifiers.is_empty() => return self.end_stop(id, false),
+            KeyCode::Char('y') if key.modifiers.is_empty() && interrupted => {
+                return Action::CarryOn { journey: id };
+            }
             KeyCode::Esc => self.selected = Selected::Main,
             _ => {}
         }
@@ -374,6 +527,10 @@ impl Tabs {
             let clean: String = text.chars().filter(|c| *c != '\x1b').collect();
             let bytes = [b"\x1b[200~".as_slice(), clean.as_bytes(), b"\x1b[201~"].concat();
             return Action::Type { cli, bytes };
+        }
+        if let Some((_, answer)) = &mut self.answering {
+            answer.extend(text.chars().filter(|c| !c.is_control()));
+            return Action::Nothing;
         }
         if self.selected == Selected::Main {
             Action::Pass

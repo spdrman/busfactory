@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use busfactory_core::route::host::{RoutePort, VendorStop};
+use busfactory_core::live::Journeys;
+use busfactory_core::route::host::{LiveSetup, RoutePort, VendorStop};
 use busfactory_core::route::{HostError, Runtime, StopOutcome};
 use busfactory_core::run::result::escape_markers;
 use busfactory_core::{expand, DriverDef, DriverName, Redactor, SelectHints, ShiftStatus};
@@ -40,6 +41,7 @@ pub struct Port {
     /// `<state>/traces`, where `busfactory runs` looks.
     pub traces: PathBuf,
     pub redactor: Redactor,
+    pub journeys: Option<Arc<Journeys>>,
 }
 
 /// The extension's engine, with the CLI's answer kept on the side. The trace itself stays
@@ -118,6 +120,15 @@ impl RoutePort for Port {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
+    }
+
+    async fn live(&self) -> Result<LiveSetup, String> {
+        #[cfg(unix)]
+        if let Some(journeys) = &self.journeys {
+            return crate::live_host::setup(journeys, &self.cwd).await;
+        }
+        let _ = &self.journeys;
+        Err("this program has no terminal host for live CLIs".to_owned())
     }
 
     fn account(&self, driver: &DriverName, parent: busfactory_core::ShiftId) -> (String, String) {

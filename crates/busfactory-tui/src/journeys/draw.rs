@@ -110,14 +110,18 @@ fn state_text(row: &CliTelemetry) -> String {
     }
 }
 
+fn known(usage: &Option<Usage>) -> Option<&Usage> {
+    usage.as_ref().filter(|u| {
+        u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens > 0
+    })
+}
+
 fn tokens(usage: &Option<Usage>) -> String {
-    usage
-        .as_ref()
-        .map_or("?".to_owned(), |u| count(u.input_tokens + u.output_tokens))
+    known(usage).map_or("?".to_owned(), |u| count(u.input_tokens + u.output_tokens))
 }
 
 fn split(usage: &Option<Usage>) -> String {
-    usage.as_ref().map_or("?".to_owned(), |u| {
+    known(usage).map_or("?".to_owned(), |u| {
         format!(
             "in {} out {} cache {}",
             count(u.input_tokens),
@@ -371,6 +375,64 @@ fn reasons(journey: &Journey, rows: &[CliTelemetry]) -> Vec<String> {
     why
 }
 
+fn waits(tabs: &Tabs, id: Uuid) -> impl Iterator<Item = String> + '_ {
+    tabs.waiting
+        .iter()
+        .filter(move |(journey, _, _)| *journey == id)
+        .map(|(_, stop, why)| format!("{stop} waits: {why}"))
+}
+
+fn overview(tabs: &Tabs, canvas: &mut Canvas, look: &Look, theme: &Theme, now_ms: u64) {
+    let height = canvas.area.height;
+    let bottom = if height >= 3 { height - 1 } else { height };
+    let journeys = tabs.journeys();
+    let rows: Vec<(Uuid, Uuid)> = journeys
+        .iter()
+        .flat_map(|(id, _)| tabs.clis_of(*id).into_iter().map(|cli| (*id, cli)))
+        .collect();
+    let chosen = rows.get(tabs.overview_row(&rows)).map(|(_, cli)| *cli);
+    let mut y = 1;
+    for (id, journey) in journeys {
+        if y >= bottom {
+            break;
+        }
+        canvas.fill(y, look.plain);
+        let mark = if needs_person(journey) { "! " } else { "" };
+        let head = format!("{mark}{}", journey.route);
+        let style = if mark.is_empty() {
+            look.plain.add_modifier(Modifier::BOLD)
+        } else {
+            look.warn
+        };
+        let x = canvas.put(y, 0, &head, style);
+        canvas.put(y, x + 2, journey_word(journey.state), look.plain);
+        y += 1;
+        y = table(
+            canvas,
+            y,
+            bottom,
+            &telemetry(id, journey, now_ms),
+            chosen,
+            theme,
+            look,
+        );
+        let asks = journey.clis.values().filter_map(|row| {
+            let question = row.asks.as_ref()?;
+            Some((format!("{} asks: {question}", row.stop), look.warn))
+        });
+        for (line, style) in asks.chain(waits(tabs, id).map(|why| (why, look.dim))) {
+            if y < bottom {
+                canvas.put(y, 2, &line, style);
+                y += 1;
+            }
+        }
+    }
+    if height >= 3 {
+        let hint = "Ctrl+Left/Right tabs  Up/Down CLI  Enter opens it  Esc main";
+        canvas.put(height - 1, 0, hint, look.dim);
+    }
+}
+
 fn table(
     canvas: &mut Canvas,
     mut y: u16,
@@ -563,6 +625,16 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         y += 1;
     }
     y = table(canvas, y, bottom, &rows, chosen, theme, look);
+    let failed = rows
+        .iter()
+        .find(|row| Some(row.cli) == chosen)
+        .and_then(|row| Some(format!("{} failed: {}", row.stop, row.failure.as_ref()?)));
+    for why in failed.into_iter().chain(waits(tabs, id)) {
+        if y < bottom {
+            canvas.put(y, 0, &why, look.dim);
+            y += 1;
+        }
+    }
 
     let asked: Vec<&CliTelemetry> = rows.iter().filter(|r| r.needs_person).collect();
     for row in asked {
@@ -588,6 +660,22 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
             canvas.put(y, 0, &format!("note: {note}"), look.dim);
             y += 1;
         }
+    }
+    let line = match (&tabs.answering, tabs.ending) {
+        (Some((_, text)), _) => Some(format!("answer: {text}_  Enter sends, Esc keeps it open")),
+        (None, Some((_, true))) => Some(
+            "press f again to fail this stop (the route may try it again), any other key keeps it"
+                .to_owned(),
+        ),
+        (None, Some((_, false))) => {
+            Some("press x again to stop this stop for good, any other key keeps it".to_owned())
+        }
+        (None, None) => None,
+    };
+    if let (Some(line), true) = (line, y < bottom) {
+        canvas.fill(y, look.raised);
+        canvas.put(y, 0, &line, look.raised);
+        y += 1;
     }
     if let Some(cli) = tabs.keyboard() {
         if y < bottom {
@@ -633,7 +721,15 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
     if height >= 3 {
         let hint = match (tabs.keyboard().is_some(), owned) {
             (true, _) => "Ctrl+] gives the keyboard back",
-            (false, true) => "Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  w close  Esc main",
+            (false, _) if journey.state == JourneyState::Interrupted => {
+                "y goes on with all of it  Ctrl+Left/Right tabs  w close  Esc main"
+            }
+            (false, true) if canvas.area.width < 96 => {
+                "Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main"
+            }
+            (false, true) => {
+                "Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main"
+            }
             (false, false) => {
                 "read-only: another busfactory owns it  Ctrl+Left/Right tabs  w close"
             }
@@ -654,12 +750,15 @@ pub fn render(tabs: &Tabs, area: Rect, buf: &mut Buffer, theme: &Theme, now_ms: 
         return;
     }
     let look = look(theme);
-    if let Selected::Journey(_) = tabs.selected() {
+    if tabs.selected() != Selected::Main {
         buf.set_style(area, look.plain);
     }
     let mut canvas = Canvas { buf, area };
     tab_bar(tabs, &mut canvas, &look, theme);
     if let Selected::Journey(id) = tabs.selected() {
         body(tabs, id, &mut canvas, &look, theme, now_ms);
+    }
+    if tabs.selected() == Selected::Overview {
+        overview(tabs, &mut canvas, &look, theme, now_ms);
     }
 }
