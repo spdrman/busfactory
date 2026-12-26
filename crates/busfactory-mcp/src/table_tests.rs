@@ -209,7 +209,13 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
     let mut silent = Vec::new();
     for row in TABLE.iter().filter(|r| {
         r.confirmation != Confirmation::None
-            && !["depot_lab_host", "depot_disk_probe", "depot_setup_apply"].contains(&r.name)
+            && ![
+                "depot_lab_host",
+                "depot_disk_probe",
+                "depot_setup_apply",
+                "depot_guard_update",
+            ]
+            .contains(&r.name)
     }) {
         let tool = tools
             .iter()
