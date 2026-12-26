@@ -11,6 +11,7 @@ mod cmd;
 mod confirm;
 mod depot;
 mod hosts;
+mod journey;
 mod limits;
 pub mod prompts;
 mod read;
@@ -47,6 +48,7 @@ use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
 pub use hosts::SshShell;
+pub use journey::{JourneyAsk, JourneyServer};
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,
@@ -877,7 +879,7 @@ impl ServerHandler for Server {
 
 /// Serves `server` on stdin and stdout until the client closes stdin. Nothing else writes to
 /// stdout.
-pub fn serve_stdio(server: Server) -> Result<(), String> {
+pub fn serve_stdio(server: impl ServerHandler) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

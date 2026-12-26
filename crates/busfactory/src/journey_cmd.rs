@@ -1,0 +1,151 @@
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::Path;
+use std::sync::Arc;
+
+use busfactory_core::live::{needs_approval, Approvals};
+use busfactory_core::{BusfactoryError, Redactor};
+use uuid::Uuid;
+
+use crate::cli::Global;
+use crate::route_plan;
+
+#[cfg(unix)]
+fn journeys_dir() -> std::path::PathBuf {
+    busfactory_control::default_runtime_dir().with_file_name("journeys")
+}
+
+fn keyboard() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+fn said_yes(approvals: &Approvals, project: &Path, plan: &serde_json::Value) -> bool {
+    print!(
+        "{}\nType yes to approve exactly this version of the route, anything else cancels: ",
+        approvals.review(project, plan)
+    );
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer).is_ok() && answer.trim() == "yes"
+}
+
+pub fn ensure_approved(g: &Global, name: &str, redactor: &Redactor) -> Result<(), BusfactoryError> {
+    let drivers = route_plan::drivers(g)?;
+    let Ok(Ok((_, _, plan))) = route_plan::plan_of(g, name, &drivers, redactor) else {
+        return Ok(());
+    };
+    if !needs_approval(&plan) {
+        return Ok(());
+    }
+    let project = g.project_dir()?;
+    let approvals = Approvals::in_state(&g.paths()?.state);
+    let Err(why) = approvals.check(&project, &plan) else {
+        return Ok(());
+    };
+    if !keyboard() || !said_yes(&approvals, &project, &plan) {
+        return Err(BusfactoryError::Usage(why.refusal(name)));
+    }
+    approvals.grant(&project, &plan)?;
+    Ok(())
+}
+
+pub fn approve(g: &Global, name: &str, redactor: &Redactor) -> Result<u8, BusfactoryError> {
+    if !keyboard() {
+        return Err(BusfactoryError::Usage(format!(
+            "route approve is answered at a keyboard: run busfactory route approve {name} in a terminal, it does not read an answer from a pipe"
+        )));
+    }
+    let drivers = route_plan::drivers(g)?;
+    let (_, _, plan) = match route_plan::plan_of(g, name, &drivers, redactor)? {
+        Ok(found) => found,
+        Err(code) => return Ok(code),
+    };
+    if !needs_approval(&plan) {
+        println!("route {name} has no live stops, so there is nothing to approve");
+        return Ok(0);
+    }
+    let project = g.project_dir()?;
+    let approvals = Approvals::in_state(&g.paths()?.state);
+    if !said_yes(&approvals, &project, &plan) {
+        println!("not approved");
+        return Ok(1);
+    }
+    approvals.grant(&project, &plan)?;
+    println!("approved route {name} in {}", project.display());
+    Ok(0)
+}
+
+#[cfg(unix)]
+pub fn ps() -> Result<u8, BusfactoryError> {
+    let going = busfactory_control::Operator::going(&journeys_dir());
+    if going.is_empty() {
+        println!("no journey is going in a terminal of this user");
+    }
+    for (journey, route) in going {
+        println!("{journey}  {route}");
+    }
+    Ok(0)
+}
+
+#[cfg(unix)]
+pub fn stop(journey: Uuid) -> Result<u8, BusfactoryError> {
+    busfactory_control::Operator::stop(&journeys_dir(), journey)
+        .map_err(|e| BusfactoryError::Usage(e.to_string()))?;
+    println!("asked journey {journey} to stop");
+    Ok(0)
+}
+
+#[cfg(not(unix))]
+pub fn ps() -> Result<u8, BusfactoryError> {
+    Err(BusfactoryError::Usage(
+        "route ps needs Unix sockets, which this platform does not have".into(),
+    ))
+}
+
+#[cfg(not(unix))]
+pub fn stop(_journey: Uuid) -> Result<u8, BusfactoryError> {
+    ps()
+}
+
+#[cfg(unix)]
+pub fn serve(g: &Global, link: &Path, redactor: &Redactor) -> Result<u8, BusfactoryError> {
+    use busfactory_control::JourneyClient;
+    use busfactory_depot_core::config::{self as depot_config, DepotConfig};
+    use busfactory_mcp::{Caps, JourneyServer, Server, SshShell};
+
+    let client = JourneyClient::new(link.to_owned());
+    let caps = client.caps().map_err(BusfactoryError::Usage)?;
+    let mut server = JourneyServer::new(Arc::new(client), &caps, redactor.clone());
+    if !caps.is_empty() {
+        let found = depot_config::discover(g.config.as_deref());
+        let fleet = DepotConfig::load(found.as_deref())
+            .ok()
+            .and_then(|config| crate::mcp_cmd::depot_fleet(config, g.config.as_deref(), None).ok());
+        if let Some(fleet) = fleet {
+            let paths = busfactory_core::persist::paths::Paths::from_env()
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            let shell: Arc<dyn busfactory_depot_core::probe::HostShell> =
+                Arc::new(SshShell::default());
+            let inner = Server::new(
+                Caps::default(),
+                g.project_dir()?,
+                &paths,
+                std::env::var_os("HOME").map(Into::into),
+                redactor.clone(),
+            )?
+            .with_depot(fleet)
+            .with_host_shell(shell);
+            server = server.with_depot(inner);
+        }
+    }
+    busfactory_mcp::serve_stdio(server)
+        .map_err(|e| BusfactoryError::Io(std::io::Error::other(e)))?;
+    Ok(0)
+}
+
+#[cfg(not(unix))]
+pub fn serve(_g: &Global, _link: &Path, _redactor: &Redactor) -> Result<u8, BusfactoryError> {
+    Err(BusfactoryError::Usage(
+        "the journey link of a live CLI needs Unix sockets, which this platform does not have"
+            .into(),
+    ))
+}

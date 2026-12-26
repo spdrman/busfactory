@@ -19,6 +19,7 @@ mod events;
 mod extensions_cmd;
 mod gcloud;
 mod headless;
+mod journey_cmd;
 mod keychain;
 mod launch;
 mod logfile;
@@ -246,30 +247,40 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             input,
             approve,
             max_parallel,
+            headless,
             script,
         })) => {
+            journey_cmd::ensure_approved(&cli.global, &name, redactor)?;
             // The same session as `busfactory run --route <name> <input>`.
             let args = RunArgs {
                 prompt: Some(input),
                 route: Some(name),
                 approve,
                 max_parallel,
+                headless,
                 script,
                 ..RunArgs::default()
             };
             headless::run(cli.global, args, redactor.clone())
         }
+        Some(Command::Route(RouteCmd::Approve { name })) => {
+            journey_cmd::approve(&cli.global, &name, redactor)
+        }
+        Some(Command::Route(RouteCmd::Ps)) => journey_cmd::ps(),
+        Some(Command::Route(RouteCmd::Stop { journey })) => journey_cmd::stop(journey),
         Some(Command::Route(RouteCmd::Resume {
             journey_id,
             approve,
             applied,
             not_applied,
             max_parallel,
+            headless,
             script,
         })) => {
             let root = cli.global.paths()?.state.join("route-runs");
             let (name, input) = busfactory_core::route::host::saved(&root, journey_id)
                 .map_err(BusfactoryError::Usage)?;
+            journey_cmd::ensure_approved(&cli.global, &name, redactor)?;
             let reconcile = applied
                 .into_iter()
                 .map(|s| (s, true))
@@ -282,6 +293,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 reconcile,
                 carry_on: Some(journey_id),
                 max_parallel,
+                headless,
                 script,
                 ..RunArgs::default()
             };

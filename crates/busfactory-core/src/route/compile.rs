@@ -507,6 +507,15 @@ pub fn compile(
                     "parent": parent.map(|p| wf.key(p)),
                     "isolation": s.isolation,
                 }),
+                Runtime::ClaudeCli if s.live => json!({
+                    "kind": "live_cli",
+                    "driver": s.driver.as_str(),
+                    "child": "an interactive claude in a pty, one CLI per attempt",
+                    "prompt_via": "bracketed paste, never an argument",
+                    "permission_mode": wf.live.as_ref().map(|l| l.permission_mode),
+                    "mcp_tools": wf.live.as_ref().map(|l| &l.mcp),
+                    "parent": parent.map(|p| wf.key(p)),
+                }),
                 Runtime::ClaudeCli => claude_invocation(wf, drivers, i, &prompt_sha),
                 Runtime::CodexCli | Runtime::GeminiCli => json!({
                     "kind": "cli_shift",
@@ -563,6 +572,9 @@ pub fn compile(
         }
         if let Some(a) = &s.attach_to {
             stop["attach_to"] = json!(a);
+        }
+        if s.live {
+            stop["live"] = json!(true);
         }
         stops.push(stop);
     }
@@ -710,6 +722,9 @@ pub fn compile(
         let widest = crate::attach_pool::widest(wf);
         let lanes = limits.max_parallel.unwrap_or(1).max(1) as usize;
         plan["attached_sessions"] = json!({ "needed": widest.min(lanes), "widest": widest });
+    }
+    if let Some(live) = &wf.live {
+        plan["live"] = json!({ "permission_mode": live.permission_mode, "mcp": live.mcp });
     }
     let hash = plan_hash(&plan);
     plan["plan_hash"] = json!(hash);

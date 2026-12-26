@@ -266,6 +266,7 @@ mod j479;
 mod j492;
 mod j551;
 mod j553;
+mod journey_800_3;
 
 #[test]
 fn one_client_controls_the_session_at_a_time() {

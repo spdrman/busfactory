@@ -1,3 +1,4 @@
+mod approval;
 mod ask;
 mod host;
 mod journal;
@@ -5,6 +6,7 @@ mod registry;
 mod resume;
 mod watch;
 
+pub use approval::{needs_approval, Approvals, Why};
 pub use ask::{Ask, Asked};
 pub use host::{
     delivered, frame, CliError, CliHost, CliLaunch, LiveCap, LiveCli, PermissionMode, Screen,
