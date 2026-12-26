@@ -38,10 +38,11 @@ pub struct RunRoute {
     pool: Option<Arc<crate::attach_pool::Shared>>,
     /// The journeys started without a lead (#530), oldest first, each with the token that cancels it.
     journeys: std::sync::Mutex<Vec<(LeadlessJourney, CancellationToken)>>,
-    called: std::sync::Mutex<Vec<(String, Result<Option<Ended>, String>)>>,
+    called: std::sync::Mutex<Vec<(String, Call)>>,
 }
 
 type Ended = (uuid::Uuid, String);
+type Call = Result<Option<Ended>, String>;
 
 impl RunRoute {
     /// `attached` lets a stop with `runtime = "attached"` reach the session's attached driver
@@ -66,7 +67,7 @@ impl RunRoute {
         }
     }
 
-    pub fn last_call(&self, route: &str) -> Option<Result<Option<Ended>, String>> {
+    pub fn last_call(&self, route: &str) -> Option<Call> {
         self.called
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

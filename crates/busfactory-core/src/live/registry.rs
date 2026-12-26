@@ -265,6 +265,9 @@ impl Registry {
                     row.heard_ms = at;
                     match event {
                         CliEvent::State { state } => {
+                            if matches!(state, CliState::Ended { .. }) {
+                                row.asks = None;
+                            }
                             row.state = state.clone();
                             row.since_ms = at;
                         }

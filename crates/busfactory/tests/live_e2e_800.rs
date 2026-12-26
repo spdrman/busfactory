@@ -313,6 +313,10 @@ fn issue_800_two_routes_two_tabs_one_overview_and_the_keys_go_to_the_right_cli()
         (sizes.len() >= first.len() + 2 && narrow == 2).then_some(())
     });
     t.resize(140, 44);
+    wait_for("both CLIs heard of the old size again", || {
+        let sizes = did(&home, "size");
+        (sizes.len() >= first.len() + 4).then_some(())
+    });
 
     t.keys("\u{1b}2");
     t.shows("Bash wants to run");

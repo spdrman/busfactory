@@ -1058,7 +1058,7 @@ mod frames {
 #[test]
 fn issue_800_text_of_a_route_cannot_hide_or_turn_what_the_tab_shows() {
     let mut r = Rig::new();
-    r.journey(1, "fix\u{202e}\u{2066}\u{e0041}\u{200b}\u{1b}[2Jit");
+    r.journey(1, "f\u{e0041}ix\u{202e}\u{2066}\u{200b}\u{1b}[2Jit");
     r.press(next_tab());
     let shown = frame_texts(&r, (160, 40));
     assert!(shown.contains("fix[2Jit"), "{shown}");
@@ -1118,4 +1118,23 @@ fn issue_800_an_interrupted_journey_is_discarded_only_after_a_second_d() {
     assert_eq!(r.press(ch('k')), Action::Nothing);
     assert_eq!(r.press(ch('d')), Action::Nothing);
     assert_eq!(r.press(ch('d')), Action::Discard { journey: id(1) });
+}
+
+#[test]
+fn issue_800_a_question_goes_with_the_cli_that_asked_it() {
+    let mut r = busy_rig();
+    let question = Some("Which colour?".to_owned());
+    r.tell(
+        1,
+        NOW,
+        Change::Asks {
+            cli: id(11),
+            question,
+        },
+    );
+    r.press(next_tab());
+    assert!(frame_texts(&r, (160, 40)).contains("Which colour?"));
+    let end = CliEnd::Stopped;
+    r.state(1, 11, NOW, CliState::Ended { end });
+    assert!(!frame_texts(&r, (160, 40)).contains("Which colour?"));
 }

@@ -430,6 +430,8 @@ fn issue_800_quitting_the_terminal_ui_sends_the_journey_that_was_still_going() {
     t.keys("\u{3}");
     std::thread::sleep(Duration::from_millis(300));
     t.keys("\u{3}");
+    t.shows("Quit busfactory?");
+    t.keys("\u{3}");
     t.ended();
 
     let (id, _) = journey_dir(&home);

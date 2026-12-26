@@ -803,6 +803,7 @@ async fn issue_800_a_stop_that_is_dropped_while_it_waits_leaves_no_place_taken()
         assert!(over.is_err(), "it waits for the checkout");
         if granted_first {
             complete(&r, cli_id(&r, 0), "ok").await;
+            until("the first is over", || first.is_finished()).await;
             let other = spawn(&r, 1, run("other", "/repo/other"));
             until("the place is given", || r.journeys.waiting().is_empty()).await;
             drop(waiting);
