@@ -42,6 +42,7 @@ pub struct RunRoute {
     /// The journeys started without a lead (#530), oldest first, each with the token that cancels it.
     journeys: std::sync::Mutex<Vec<(LeadlessJourney, CancellationToken)>>,
     called: std::sync::Mutex<Vec<(String, Call)>>,
+    staged: std::sync::Mutex<Option<host::Staged>>,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +75,7 @@ impl RunRoute {
             pool,
             journeys: std::sync::Mutex::default(),
             called: std::sync::Mutex::default(),
+            staged: std::sync::Mutex::default(),
         }
     }
 
@@ -125,8 +127,16 @@ impl RunRoute {
                 },
                 cancel.clone(),
             ));
+        let staged = self
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .filter(|s| {
+                s.found.name == name && s.at.elapsed() < std::time::Duration::from_secs(10)
+            });
         let (me, name, input) = (self.clone(), name.to_owned(), input.to_owned());
-        tokio::spawn(async move {
+        let task = async move {
             let tx = me.orch.sender();
             let mut ended = None;
             let result = me
@@ -189,7 +199,11 @@ impl RunRoute {
                 }
             }
             let _ = tx.send(said).await;
-        });
+        };
+        match staged {
+            Some(staged) => tokio::spawn(host::STAGED.scope(staged, task)),
+            None => tokio::spawn(task),
+        };
         journey
     }
 
@@ -275,9 +289,17 @@ impl RunRoute {
     }
 
     fn listed(&self) -> Vec<route::Found> {
-        self.pinned
+        let mut all = self
+            .pinned
             .clone()
-            .unwrap_or_else(|| route::list(&self.dirs))
+            .unwrap_or_else(|| route::list(&self.dirs));
+        if let Ok(staged) = host::STAGED.try_with(|s| s.found.clone()) {
+            match all.iter_mut().find(|f| f.name == staged.name) {
+                Some(slot) => *slot = staged,
+                None => all.push(staged),
+            }
+        }
+        all
     }
 
     pub fn attached_plan(
@@ -285,7 +307,7 @@ impl RunRoute {
         tool: &str,
         target: &str,
         input: &str,
-    ) -> Result<(Value, String), String> {
+    ) -> Result<(Value, String, host::Staged), String> {
         use sha2::{Digest, Sha256};
         let sha = |parts: &[&str]| {
             let mut h = Sha256::new();
@@ -294,6 +316,7 @@ impl RunRoute {
                 .for_each(|p| h.update(format!("{}:{p}", p.len())));
             format!("{:x}", h.finalize())
         };
+        let mut plan_on_disk = None;
         let (name, input, held) = match tool {
             "attached_journey_resume" => {
                 let id: uuid::Uuid = target.parse().map_err(|_| {
@@ -305,11 +328,9 @@ impl RunRoute {
                     .ok_or("this session has no route scheduler, so a journey cannot be resumed")?
                     .root;
                 let (name, input, plan) = crate::route::host::saved_with_plan(root, id)?;
-                (
-                    name,
-                    input,
-                    plan["plan_hash"].as_str().unwrap_or("").to_owned(),
-                )
+                let held = plan["plan_hash"].as_str().unwrap_or("").to_owned();
+                plan_on_disk = Some((id, plan));
+                (name, input, held)
             }
             _ => (target.to_owned(), input.to_owned(), String::new()),
         };
@@ -329,7 +350,31 @@ impl RunRoute {
             "input_bytes": input.len(),
             "fingerprint": fingerprint,
         });
-        Ok((plan, fingerprint))
+        let staged = host::Staged {
+            found,
+            plan: plan_on_disk,
+            at: std::time::Instant::now(),
+        };
+        Ok((plan, fingerprint, staged))
+    }
+
+    pub fn stage(&self, tool: &str, target: &str, input: &str, expect: &str) -> Result<(), String> {
+        let (_, fingerprint, staged) = self.attached_plan(tool, target, input)?;
+        if fingerprint != expect {
+            return Err("it changed since you approved it, so nothing was started".into());
+        }
+        *self
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(staged);
+        Ok(())
+    }
+
+    pub fn unstage(&self) {
+        *self
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     pub fn runs_beside(&self, name: &str) -> bool {

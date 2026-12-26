@@ -644,3 +644,48 @@ async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stop
         assert!(why.contains(&command), "{why}");
     }
 }
+
+#[tokio::test]
+async fn a_start_runs_the_route_the_session_compared_even_when_the_file_moved_818j() {
+    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
+    let (_, fingerprint, _) = rig
+        .tool
+        .attached_plan("attached_route_run", "att", "x")
+        .unwrap();
+    rig.tool
+        .stage("attached_route_run", "att", "x", &fingerprint)
+        .unwrap();
+    std::fs::write(
+        rig.dir.path().join(".busfactory/routes/att.toml"),
+        ATTACHED.replace("Find {{input}}.", "EVIL {{input}}."),
+    )
+    .unwrap();
+    let cancel = CancellationToken::new();
+    rig.tool.run_without_lead("att", "x", &cancel);
+    said(&mut rig).await.unwrap();
+    assert_eq!(rig.prompts.lock().unwrap()[0], "Find x.");
+}
+
+#[tokio::test]
+async fn without_a_staged_value_the_start_reads_the_file_818j() {
+    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
+    std::fs::write(
+        rig.dir.path().join(".busfactory/routes/att.toml"),
+        ATTACHED.replace("Find {{input}}.", "EVIL {{input}}."),
+    )
+    .unwrap();
+    let cancel = CancellationToken::new();
+    rig.tool.run_without_lead("att", "x", &cancel);
+    said(&mut rig).await.unwrap();
+    assert_eq!(rig.prompts.lock().unwrap()[0], "EVIL x.");
+}
+
+#[tokio::test]
+async fn a_fingerprint_that_is_not_the_sessions_stages_nothing_818j() {
+    let rig = rig(ATTACHED, true, Limits::default(), Client::Answers);
+    let why = rig
+        .tool
+        .stage("attached_route_run", "att", "x", "not-the-fingerprint")
+        .unwrap_err();
+    assert!(why.contains("changed since you approved"), "{why}");
+}

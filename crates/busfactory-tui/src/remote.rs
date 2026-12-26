@@ -1000,21 +1000,21 @@ fn attached<G: Graph>(
             ),
             Some((route, _)) => route
                 .attached_plan(tool, target, input)
-                .map(|(plan, fingerprint)| json!({ "plan": plan, "fingerprint": fingerprint })),
+                .map(|(plan, fingerprint, _)| json!({ "plan": plan, "fingerprint": fingerprint })),
         },
         Ask::AttachedRouteRun {
             name,
             input,
             expect,
         } => {
-            if let Some(refused) = expect.as_deref().and_then(|expect| {
-                let now = ui.leadless.as_ref().map(|(route, _)| route.attached_plan("attached_route_run", name, input));
-                match now {
-                    Some(Ok((_, fingerprint))) if fingerprint == expect => None,
-                    _ => Some("the route or its input changed since you approved it, so nothing was started".to_owned()),
+            if let Some(expect) = expect.as_deref() {
+                let staged = match ui.leadless.as_ref() {
+                    Some((route, _)) => route.stage("attached_route_run", name, input, expect),
+                    None => Err("this session has no route scheduler, so it cannot compare what it would start".to_owned()),
+                };
+                if let Err(why) = staged {
+                    return Ok(Err(why));
                 }
-            }) {
-                return Ok(Err(refused));
             }
             note_row(
                 app,
@@ -1126,9 +1126,8 @@ fn attached<G: Graph>(
                 ));
             };
             if let Some(expect) = expect {
-                let now = tool.attached_plan("attached_journey_resume", journey_id, "");
-                if !matches!(now, Ok((_, fingerprint)) if fingerprint == *expect) {
-                    return Ok(Err("the journey or its route changed since you approved it, so nothing was started".into()));
+                if let Err(why) = tool.stage("attached_journey_resume", journey_id, "", expect) {
+                    return Ok(Err(why));
                 }
             }
             let journal: uuid::Uuid =

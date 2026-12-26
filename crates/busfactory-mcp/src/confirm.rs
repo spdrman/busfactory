@@ -677,17 +677,27 @@ impl Server {
                         .ok_or_else(|| "driver_eval: name is text".to_owned()),
                     other => crate::run::run_tail(other, &crate::run::without_expect(args)),
                 };
-                let planned = tail.and_then(|mut argv| {
-                    argv.insert(0, "--plan".to_owned());
-                    let done = self.child_json(&argv, Duration::from_secs(30))?;
-                    match done.code {
-                        0 => done.json(),
-                        code => Err(format!(
-                            "busfactory could not work out what it would run, exit {code}: {}",
-                            done.stderr.trim()
-                        )),
+                let planned = match (tail, self.child_spec()) {
+                    (Ok(mut argv), Ok(spec)) => {
+                        argv.insert(0, "--plan".to_owned());
+                        let done = tokio::task::spawn_blocking(move || {
+                            spec.run(&argv, Duration::from_secs(30))
+                        })
+                        .await
+                        .map_err(|e| format!("the plan child could not be waited for: {e}"))
+                        .and_then(|done| done);
+                        match done {
+                            Ok(done) if done.code == 0 => done.json(),
+                            Ok(done) => Err(format!(
+                                "busfactory could not work out what it would run, exit {}: {}",
+                                done.code,
+                                done.stderr.trim()
+                            )),
+                            Err(why) => Err(why),
+                        }
                     }
-                });
+                    (Err(why), _) | (_, Err(why)) => Err(why),
+                };
                 Some(World {
                     resolved: Some(planned),
                     ..World::default()

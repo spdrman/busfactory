@@ -406,7 +406,7 @@ fn j531_a_start_with_a_fingerprint_that_is_not_the_sessions_is_refused_818i() {
         },
     );
     let why = answer.unwrap_err();
-    assert!(why.contains("changed since you approved"), "{why}");
+    assert!(why.contains("route scheduler"), "{why}");
     assert!(!seen.iter().any(|m| m.contains("Route")), "{seen:?}");
 }
 

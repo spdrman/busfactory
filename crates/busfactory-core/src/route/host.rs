@@ -188,6 +188,26 @@ pub fn saved(root: &std::path::Path, journey_id: Uuid) -> Result<(String, String
 }
 
 /// `saved` and the plan the journey was pinned to, read once.
+#[derive(Clone)]
+pub struct Staged {
+    pub found: crate::route::Found,
+    pub plan: Option<(Uuid, Value)>,
+    pub at: std::time::Instant,
+}
+
+tokio::task_local! {
+    pub static STAGED: Staged;
+}
+
+pub fn staged_plan(journey: Uuid) -> Option<Value> {
+    STAGED
+        .try_with(|s| s.plan.clone())
+        .ok()
+        .flatten()
+        .filter(|(id, _)| *id == journey)
+        .map(|(_, plan)| plan)
+}
+
 pub fn saved_with_plan(
     root: &std::path::Path,
     journey_id: Uuid,
@@ -389,7 +409,7 @@ pub async fn run(
     let (mut limit, mut before) = (more, 0.0);
     let mut journey = match grants.resume {
         Some(id) => {
-            let pinned = match schedule.port.pinned_plan(id) {
+            let pinned = match schedule.port.pinned_plan(id).or_else(|| staged_plan(id)) {
                 Some(pinned) => pinned,
                 None => {
                     let file = schedule.root.join(id.to_string()).join("plan.json");

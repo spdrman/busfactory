@@ -26,15 +26,34 @@ impl Finished {
     }
 }
 
+pub(crate) struct ChildSpec {
+    program: std::path::PathBuf,
+    project: std::path::PathBuf,
+    config: Option<std::path::PathBuf>,
+}
+
 impl Server {
+    pub(crate) fn child_spec(&self) -> Result<ChildSpec, String> {
+        Ok(ChildSpec {
+            program: self
+                .commands
+                .clone()
+                .ok_or("this server was started without a busfactory binary to run commands")?,
+            project: self.project.clone(),
+            config: self.paths.config_override.clone(),
+        })
+    }
+
     pub(crate) fn child_json(&self, args: &[String], wall: Duration) -> Result<Finished, String> {
-        let program = self
-            .commands
-            .as_ref()
-            .ok_or("this server was started without a busfactory binary to run commands")?;
-        let mut command = Command::new(program);
+        self.child_spec()?.run(args, wall)
+    }
+}
+
+impl ChildSpec {
+    pub(crate) fn run(&self, args: &[String], wall: Duration) -> Result<Finished, String> {
+        let mut command = Command::new(&self.program);
         command.arg("--cwd").arg(&self.project);
-        if let Some(config) = &self.paths.config_override {
+        if let Some(config) = &self.config {
             command.arg("--config").arg(config);
         }
         let mut child = command
