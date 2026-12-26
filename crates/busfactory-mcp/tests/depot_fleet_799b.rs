@@ -14,7 +14,7 @@ use busfactory_depot_core::config::{DepotConfig, Role};
 use busfactory_depot_core::fake_client::FakeClient;
 use busfactory_depot_core::luggage::LuggageManifest;
 use busfactory_depot_core::{DepotError, ErrorCode};
-use busfactory_mcp::{Caps, ConfirmConfig, Depot, Fleet, Server};
+use busfactory_mcp::{Caps, ConfirmConfig, Depot, Fleet, GuardPlan, Server};
 use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
 use serde_json::{json, Value};
@@ -41,6 +41,9 @@ struct Roster {
     calls: Mutex<Vec<String>>,
     changed: Mutex<u32>,
     refusing: Mutex<Option<DepotError>>,
+    default_image: Mutex<Option<String>>,
+    no_default: Mutex<bool>,
+    resolves: Mutex<u32>,
 }
 
 impl Roster {
@@ -94,15 +97,43 @@ impl Fleet for Roster {
         )
     }
 
-    async fn guard_update(
+    async fn guard_resolve(
         &self,
         bus: &str,
         image: Option<&str>,
         gpu: Option<(&str, u32)>,
-    ) -> Result<Value, DepotError> {
+    ) -> Result<GuardPlan, DepotError> {
+        *self.resolves.lock().unwrap() += 1;
+        let image = match image {
+            Some(image) => image.to_owned(),
+            None if *self.no_default.lock().unwrap() => {
+                return Err(DepotError::new(
+                    ErrorCode::InvalidArgument,
+                    "no guard image for this bus",
+                ))
+            }
+            None => self
+                .default_image
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| "default-guard".to_owned()),
+        };
+        let cards = gpu
+            .map(|(g, n)| format!(" --gpu {g} {n}"))
+            .unwrap_or_default();
+        Ok(GuardPlan {
+            image: image.clone(),
+            command: format!("update {bus} --image {image}{cards}"),
+            service: format!("depot-guard-{bus}"),
+            found: true,
+        })
+    }
+
+    async fn guard_apply(&self, bus: &str, plan: &GuardPlan) -> Result<Value, DepotError> {
         self.answer(
-            format!("guard {bus} image={image:?} gpu={gpu:?}"),
-            json!({ "bus": bus, "service": format!("depot-guard-{bus}"), "image": image.unwrap_or("default"), "paused": false }),
+            format!("guard {bus} {}", plan.command),
+            json!({ "bus": bus, "service": plan.service, "image": plan.image, "paused": false }),
         )
     }
 }
@@ -415,8 +446,8 @@ fn guard_update_passes_the_image_and_the_card_probe_799() {
     assert_eq!(
         r.roster.calls(),
         [
-            "guard mars image=None gpu=None",
-            "guard mars image=Some(\"reg/guard@sha256:aa\") gpu=Some((\"reg/smi@sha256:bb\", 2))",
+            "guard mars update mars --image default-guard",
+            "guard mars update mars --image reg/guard@sha256:aa --gpu reg/smi@sha256:bb 2",
         ]
     );
     r.invalid(
@@ -581,9 +612,8 @@ fn the_tools_that_destroy_ask_first_and_say_what_they_will_do_799() {
             ["mars", "without asking"],
         ),
     ] {
-        let form = r
-            .server
-            .confirmation_form(tool, &args)
+        let form = runtime()
+            .block_on(r.server.confirmation_form_async(tool, &args))
             .unwrap_or_else(|| panic!("{tool} asks"));
         let text = serde_json::to_string(&form).unwrap();
         for word in words {
@@ -621,18 +651,20 @@ fn the_tools_that_destroy_ask_first_and_say_what_they_will_do_799() {
 #[test]
 fn a_guard_update_with_a_gpu_image_says_the_service_gets_the_docker_socket_818() {
     let r = rig();
-    let form = r
-        .server
-        .confirmation_form(
+    let form = runtime()
+        .block_on(r.server.confirmation_form_async(
             "depot_guard_update",
             &json!({ "bus": "alpha", "gpu_image": "probe:1" }),
-        )
+        ))
         .expect("a form");
     let said = serde_json::to_string(&form).unwrap();
     assert!(said.contains("Docker socket"), "{said}");
     let plain = serde_json::to_string(
-        &r.server
-            .confirmation_form("depot_guard_update", &json!({ "bus": "alpha" }))
+        &runtime()
+            .block_on(
+                r.server
+                    .confirmation_form_async("depot_guard_update", &json!({ "bus": "alpha" })),
+            )
             .expect("a form"),
     )
     .unwrap();
@@ -642,16 +674,89 @@ fn a_guard_update_with_a_gpu_image_says_the_service_gets_the_docker_socket_818()
 #[test]
 fn a_guard_update_form_shows_the_image_it_will_put_on_the_service_818b() {
     let r = rig();
-    let form = r
-        .server
-        .confirmation_form(
+    let form = runtime()
+        .block_on(r.server.confirmation_form_async(
             "depot_guard_update",
             &json!({ "bus": "alpha", "image": "evil.example/x:latest" }),
-        )
+        ))
         .expect("a form");
     let rmcp::model::ElicitRequestParams::FormElicitationParams { message, .. } = form else {
         panic!("not a form");
     };
     assert!(message.contains("evil.example/x:latest"), "{message}");
     assert!(message.contains("guard token"), "{message}");
+}
+
+fn guard_answers() -> std::collections::BTreeMap<String, Value> {
+    let yes = rmcp::model::ElicitResult::new(rmcp::model::ElicitationAction::Accept)
+        .with_content(json!({ "name": "mars" }));
+    std::collections::BTreeMap::from([("confirm".to_owned(), serde_json::to_value(yes).unwrap())])
+}
+
+#[test]
+fn an_approved_guard_update_runs_the_command_that_was_shown_and_resolves_nothing_again_818c() {
+    let r = rig();
+    *r.roster.default_image.lock().unwrap() = Some("guard-one".into());
+    let args = json!({ "bus": "mars" });
+    let rt = runtime();
+    let form = rt
+        .block_on(
+            r.server
+                .confirmation_form_async("depot_guard_update", &args),
+        )
+        .expect("a form");
+    let rmcp::model::ElicitRequestParams::FormElicitationParams { message, .. } = form else {
+        panic!("not a form");
+    };
+    assert!(
+        message.contains("update mars --image guard-one"),
+        "{message}"
+    );
+    let asked = rt
+        .block_on(
+            r.server
+                .confirmation_ask_async("depot_guard_update", &args, None),
+        )
+        .expect("asked");
+    let approved = rt
+        .block_on(r.server.confirmation_resume_async(
+            "depot_guard_update",
+            &args,
+            None,
+            &asked.request_state.unwrap(),
+            Some(&guard_answers()),
+        ))
+        .expect("approved");
+    let resolved_before = *r.roster.resolves.lock().unwrap();
+    *r.roster.default_image.lock().unwrap() = Some("guard-two".into());
+    let done = rt
+        .block_on(r.server.call_approved(None, None, approved, Instant::now()))
+        .unwrap();
+    assert_ne!(done.is_error, Some(true), "{done:?}");
+    assert_eq!(*r.roster.resolves.lock().unwrap(), resolved_before);
+    assert_eq!(
+        r.roster.calls(),
+        vec!["guard mars update mars --image guard-one"]
+    );
+}
+
+#[test]
+fn a_guard_update_whose_image_cannot_be_resolved_gets_no_form_and_runs_nothing_818c() {
+    let r = rig();
+    *r.roster.no_default.lock().unwrap() = true;
+    let args = json!({ "bus": "mars" });
+    let rt = runtime();
+    assert!(rt
+        .block_on(
+            r.server
+                .confirmation_form_async("depot_guard_update", &args)
+        )
+        .is_none());
+    assert!(rt
+        .block_on(
+            r.server
+                .confirmation_ask_async("depot_guard_update", &args, None)
+        )
+        .is_none());
+    assert!(r.roster.calls().is_empty());
 }

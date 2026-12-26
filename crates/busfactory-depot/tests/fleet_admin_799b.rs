@@ -192,12 +192,30 @@ async fn a_guard_update_with_a_name_or_image_that_is_not_plain_runs_nothing_799(
         ("mars", "reg/guard x"),
         ("mars", "$(id)"),
     ] {
-        let e = op.guard_update(bus, Some(image), None).await.unwrap_err();
+        let e = op.guard_resolve(bus, Some(image), None).await.unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidArgument, "{bus} {image}: {e:?}");
     }
     let e = op
-        .guard_update("mars", Some("reg/guard@sha256:aa"), Some(("bad image", 1)))
+        .guard_resolve("mars", Some("reg/guard@sha256:aa"), Some(("bad image", 1)))
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidArgument);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approved_guard_command_is_the_one_that_runs_and_the_bus_is_not_looked_up_again_818c() {
+    let fleet = fleet(&[]);
+    let address = fleet.serve().await;
+    let op = admin(&fleet, address, "op", None);
+    let marker = fleet.dir.path().join("ran");
+    let plan = busfactory_mcp::GuardPlan {
+        image: "reg/guard@sha256:aa".into(),
+        command: format!("echo ran > {marker:?}"),
+        service: "depot-guard-mars".into(),
+        found: true,
+    };
+    let done = op.guard_apply("b1", &plan).await.unwrap();
+    assert_eq!(done["service"], "depot-guard-mars");
+    assert_eq!(done["image"], "reg/guard@sha256:aa");
+    assert!(marker.exists());
 }

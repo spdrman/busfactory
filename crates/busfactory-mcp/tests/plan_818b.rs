@@ -15,11 +15,12 @@ use busfactory_mcp::{Caps, ConfirmConfig, Depot, DepotAdmin, Server, Setup};
 use rmcp::model::{ElicitRequestParams, ElicitResult, ElicitationAction, InputResponses};
 use serde_json::{json, Map, Value};
 
-struct Shell;
+struct Shell(Arc<std::sync::atomic::AtomicUsize>);
 
 #[async_trait]
 impl HostShell for Shell {
     async fn run(&self, _host: &HostSpec, _command: &str) -> Result<String, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(json!({
             "Architecture": "x86_64", "NCPU": 4, "MemTotal": 8_000_000_000u64, "ServerVersion": "29.0.2",
             "Name": "n", "OperatingSystem": "Ubuntu", "SecurityOptions": [],
@@ -83,6 +84,14 @@ impl DepotAdmin for Admin {
 }
 
 fn rig(setup: Arc<Backend>, admin: Arc<Admin>) -> (Server, busfactory_testkit::Xdg) {
+    rig_counting(setup, admin, Arc::default())
+}
+
+fn rig_counting(
+    setup: Arc<Backend>,
+    admin: Arc<Admin>,
+    probes: Arc<std::sync::atomic::AtomicUsize>,
+) -> (Server, busfactory_testkit::Xdg) {
     let mut caps: Caps = common::caps();
     caps.allow("depot-setup").unwrap();
     caps.allow("depot-control").unwrap();
@@ -108,7 +117,7 @@ fn rig(setup: Arc<Backend>, admin: Arc<Admin>) -> (Server, busfactory_testkit::X
                 })
             }),
         })
-        .with_host_shell(Arc::new(Shell))
+        .with_host_shell(Arc::new(Shell(probes)))
         .with_setup(setup)
         .with_depot_admin(admin)
         .with_confirm(ConfirmConfig::default());
@@ -189,4 +198,39 @@ fn a_lab_host_with_no_approved_text_is_refused_when_nothing_can_be_read_818b() {
         .unwrap();
     assert_eq!(reply.is_error, Some(true), "{reply:?}");
     assert!(admin.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_approved_setup_apply_runs_on_the_hosts_that_were_probed_and_probes_nothing_again_818c() {
+    let setup = Arc::new(Backend::default());
+    let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (server, _home) = rig_counting(setup.clone(), Arc::default(), probes.clone());
+    let args = json!({ "hosts": [{ "name": "alpha", "ssh": "root@alpha.example" }] });
+    let rt = runtime();
+    let asked = rt
+        .block_on(server.confirmation_ask_async("depot_setup_apply", &args, None))
+        .expect("asked");
+    let yes = ElicitResult::new(ElicitationAction::Accept)
+        .with_content(json!({ "name": "depot_setup_apply" }));
+    let answers: InputResponses = std::collections::BTreeMap::from([(
+        "confirm".to_owned(),
+        serde_json::to_value(yes).unwrap(),
+    )]);
+    let approved = rt
+        .block_on(server.confirmation_resume_async(
+            "depot_setup_apply",
+            &args,
+            None,
+            &asked.request_state.unwrap(),
+            Some(&answers),
+        ))
+        .expect("approved");
+    let before = probes.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(before > 0);
+    let done = rt
+        .block_on(server.call_approved(None, None, approved, Instant::now()))
+        .unwrap();
+    assert_ne!(done.is_error, Some(true), "{done:?}");
+    assert_eq!(probes.load(std::sync::atomic::Ordering::SeqCst), before);
+    assert_eq!(setup.applied.lock().unwrap().len(), 1);
 }

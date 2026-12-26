@@ -573,3 +573,91 @@ fn j818_a_registry_that_changed_after_the_question_is_not_what_was_approved() {
         .unwrap_err();
     assert!(changed.contains("not valid"), "{changed}");
 }
+
+fn approve(s: &busfactory_mcp::Server, tool: &str, args: &Value) -> busfactory_mcp::Approved {
+    let client = Implementation::new("claude-code", "1");
+    let asked = s
+        .confirmation_ask(tool, args, Some(&client))
+        .expect("a question");
+    let yes = ElicitResult::new(ElicitationAction::Accept).with_content(json!({ "name": ID }));
+    let answers = std::collections::BTreeMap::from([(
+        "confirm".to_owned(),
+        serde_json::to_value(yes).unwrap(),
+    )]);
+    s.confirmation_resume(
+        tool,
+        args,
+        Some(&client),
+        &asked.request_state.unwrap(),
+        Some(&answers),
+    )
+    .expect("approved")
+}
+
+fn run_approved(
+    s: &busfactory_mcp::Server,
+    approved: busfactory_mcp::Approved,
+) -> rmcp::model::CallToolResult {
+    let client = Implementation::new("claude-code", "1");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(s.call_approved(Some(&client), None, approved, Instant::now()))
+        .unwrap()
+}
+
+#[test]
+fn an_approved_install_runs_the_version_that_was_shown_and_not_the_newest_818c() {
+    let (s, home) = server(true);
+    publish(&home, "0.1.0");
+    let args = json!({ "spec": ID });
+    let approved = approve(&s, "extension_install", &args);
+    publish(&home, "0.3.0");
+    let done = run_approved(&s, approved);
+    assert_ne!(done.is_error, Some(true), "{done:?}");
+    assert_eq!(state(&home)["extensions"][ID]["active"], "0.1.0");
+}
+
+#[test]
+fn an_approved_update_refuses_when_the_registry_moved_on_after_the_form_818c() {
+    let (s, home) = server(true);
+    installed(&home, &s, "0.1.0");
+    publish(&home, "0.2.0");
+    let args = json!({ "id": ID });
+    let approved = approve(&s, "extension_update", &args);
+    publish(&home, "0.3.0");
+    let done = run_approved(&s, approved);
+    assert_eq!(done.is_error, Some(true), "{done:?}");
+    assert_eq!(state(&home)["extensions"][ID]["active"], "0.1.0");
+}
+
+#[test]
+fn a_form_that_cannot_be_shown_cannot_be_approved_818c() {
+    let (s, _home) = server(true);
+    for (tool, args) in [
+        (
+            "extension_install",
+            json!({ "spec": "org.nobody.busfactory.none" }),
+        ),
+        (
+            "extension_update",
+            json!({ "id": "org.nobody.busfactory.none" }),
+        ),
+        (
+            "extension_rollback",
+            json!({ "id": "org.nobody.busfactory.none" }),
+        ),
+        (
+            "extension_remove",
+            json!({ "id": "org.nobody.busfactory.none" }),
+        ),
+        (
+            "extension_enable",
+            json!({ "id": "org.nobody.busfactory.none", "digest": "sha256-tree-v1:00" }),
+        ),
+    ] {
+        assert!(s.confirmation_form(tool, &args).is_none(), "{tool}");
+        assert!(s.confirmation_ask(tool, &args, None).is_none(), "{tool}");
+    }
+}

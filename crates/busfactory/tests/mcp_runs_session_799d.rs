@@ -611,3 +611,37 @@ fn driver_validate_without_a_path_skips_links_that_leave_the_project_and_says_so
     );
     client.finish();
 }
+
+#[test]
+fn a_drivers_or_skills_folder_that_is_itself_a_link_out_of_the_project_is_skipped_818c() {
+    let home = xdg_temp();
+    let project = home.path().join("proj");
+    fs::create_dir_all(project.join(".busfactory")).unwrap();
+    let outside = home.path().join("outside");
+    fs::create_dir_all(outside.join("drivers")).unwrap();
+    fs::create_dir_all(outside.join("skills/x")).unwrap();
+    fs::write(
+        outside.join("drivers/d.md"),
+        "---\nname: leaked-driver-818c\ndescription: x\n---\nbody\n",
+    )
+    .unwrap();
+    fs::write(
+        outside.join("skills/x/SKILL.md"),
+        "---\nname: leaked-skill-818c\ndescription: x\n---\nbody\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.join("drivers"), project.join(".busfactory/drivers"))
+        .unwrap();
+    std::os::unix::fs::symlink(outside.join("skills"), project.join(".busfactory/skills")).unwrap();
+    let mut client = McpClient::v2026_07_28(home.path(), &[]);
+    for tool in ["driver_validate", "skill_validate"] {
+        let reply = client.call(tool, json!({})).unwrap().to_string();
+        assert!(!reply.contains("leaked-"), "{tool}: {reply}");
+    }
+    let reply = client
+        .call("driver_validate", json!({}))
+        .unwrap()
+        .to_string();
+    assert!(reply.contains("skipped"), "{reply}");
+    client.finish();
+}

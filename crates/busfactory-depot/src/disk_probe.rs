@@ -326,6 +326,16 @@ mod tests {
     }
 
     #[test]
+    fn the_probe_image_is_named_by_the_digest_of_its_multi_arch_index_818c() {
+        let (tag, digest) = DEFAULT_PROBE_IMAGE.split_once('@').expect("a digest");
+        assert!(tag.starts_with("python:"), "{tag}");
+        assert!(
+            digest.starts_with("sha256:") && digest.len() == 71,
+            "{digest}"
+        );
+    }
+
+    #[test]
     fn the_probe_container_sees_one_volume_and_no_socket_and_no_network() {
         let args = probe_args("python:3.13-slim", "/volume2", 300, None);
         assert_eq!(args[0], "run");

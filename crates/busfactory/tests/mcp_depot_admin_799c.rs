@@ -1017,3 +1017,122 @@ fn nothing_but_json_rpc_comes_out_of_stdout_whatever_the_children_print_818b() {
     let (_, lines) = c.finish();
     assert_eq!(lines_that_are_not_json_rpc(&lines), Vec::<String>::new());
 }
+
+#[test]
+fn a_failover_form_names_the_backup_the_restore_dir_and_dry_run_and_runs_that_backup_818c() {
+    for protocol in Protocol::BOTH {
+        let home = xdg_temp();
+        let f = fleet(home.path());
+        let config = f.operator();
+        let chosen = f.the_backup();
+        let args = json!({
+            "target_host": "depot-b", "state_dir": "/srv/depot/state",
+            "restore_dir": "/srv/depot/restore", "new_url": "https://depot-b.example:8787",
+            "dry_run": true,
+        });
+        let newer = f.backups.join(backup::dir_name(NOW_MS + 60_000));
+        let (state, moves) = (f.state.clone(), newer.clone());
+        let mut c = asking_client(&f, &config, None, protocol);
+        let seen: String;
+        let reply = match protocol {
+            Protocol::V2026_07_28 => {
+                let (state_token, first) = asked(&mut c, "depot_failover", &args);
+                seen = first.to_string();
+                backup::take(&state, &state, &moves, "local", NOW_MS + 60_000).unwrap();
+                accepted(&mut c, "depot_failover", &args, &state_token)
+            }
+            Protocol::V2025_11_25 => {
+                let shown = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+                let keep = shown.clone();
+                c.answer_elicitation = Some(Box::new(move |request| {
+                    *keep.lock().unwrap() = request.to_string();
+                    backup::take(&state, &state, &moves, "local", NOW_MS + 60_000).unwrap();
+                    json!({ "action": "accept", "content": { "name": "depot_failover" } })
+                }));
+                let reply = c.call("depot_failover", args.clone()).unwrap();
+                seen = shown.lock().unwrap().clone();
+                reply
+            }
+        };
+        for part in [chosen.to_str().unwrap(), "/srv/depot/restore", "dry_run"] {
+            assert!(
+                seen.contains(part),
+                "{protocol:?}: {part} is not in the form: {seen}"
+            );
+        }
+        let said = reply.to_string();
+        assert!(
+            !said.contains(newer.file_name().unwrap().to_str().unwrap()),
+            "{protocol:?}: a backup made after the question was used: {said}"
+        );
+        c.finish();
+    }
+}
+
+#[test]
+fn the_form_of_a_probe_says_it_deletes_old_probe_directories_818c() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let volume = f.dir.join("vol");
+    std::fs::create_dir_all(&volume).unwrap();
+    let mut c = asking_client(&f, &config, None, Protocol::V2026_07_28);
+    let (_, first) = asked(&mut c, "depot_disk_probe", &json!({ "volumes": [volume] }));
+    let message = first["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains(".busfactory-probe-") && message.contains("older than"),
+        "{message}"
+    );
+    c.finish();
+}
+
+#[test]
+fn the_first_leg_never_starts_a_probe_without_a_question_while_the_volume_link_moves_818c() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let log = f.dir.join("docker.log");
+    let (path, _) = fake_docker(&f, &format!("echo \"$@\" >> {log:?}"));
+    let good = f.dir.join("vol-good");
+    std::fs::create_dir_all(&good).unwrap();
+    let link = f.dir.join("link");
+    std::os::unix::fs::symlink(&good, &link).unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flipper = {
+        let (stop, link, good, dir) = (stop.clone(), link.clone(), good.clone(), f.dir.clone());
+        std::thread::spawn(move || {
+            let mut n = 0u64;
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let tmp = dir.join(format!("flip-{}", n % 2));
+                let _ = std::fs::remove_file(&tmp);
+                let target = if n % 2 == 0 {
+                    good.clone()
+                } else {
+                    dir.join("missing")
+                };
+                std::os::unix::fs::symlink(&target, &tmp).unwrap();
+                let _ = std::fs::rename(&tmp, &link);
+                n += 1;
+            }
+        })
+    };
+    let mut c = asking_client(&f, &config, Some(&path), Protocol::V2026_07_28);
+    for _ in 0..300 {
+        let reply = c
+            .call("depot_disk_probe", json!({ "volumes": [link] }))
+            .unwrap();
+        assert!(
+            reply["resultType"] == "input_required" || reply["isError"] == true,
+            "a call ran without a question: {reply}"
+        );
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    flipper.join().unwrap();
+    assert!(
+        !log.exists() || std::fs::read_to_string(&log).unwrap().is_empty(),
+        "docker ran without a yes"
+    );
+    c.finish();
+}
