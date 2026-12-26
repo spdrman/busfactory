@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Worth knowing before you upgrade
+
+* The exit codes of `busfactory route run` and `route resume` changed for every route, not only live ones. They exit with the lead's code only when the journey completed, and otherwise with 6 when it was refused or never started, 7 when it was cancelled, 9 when it needs a person and 10 when it failed. A held or a failed route could end with 0 before, so a script or a CI step that took 0 for "it ran" goes red now and should look at the code. A missing approval still exits with 2.
+
 ### Added (live CLIs, #800)
 
 * A route can run its stops in live Claude Code CLIs, many journeys at once, with one tab each in the terminal UI ([docs/LIVE.md](docs/LIVE.md)). A stop asks for it with `live = true` on `runtime = "cli.claude"`, and an optional `[live]` table takes `permission_mode` (`default`, `accept_edits`, `plan` or `dont_ask`) and `mcp` (`depot_read`, `depot_submit`). A mode that skips the checks, extra arguments, other MCP servers and environment have no key. A route without live stops keeps its plan and its hash.
@@ -22,10 +26,6 @@ uses as the release notes, so every release needs its entry before it is merged 
 ### Added (OTLP export of live journeys, #800)
 
 * A journey of live CLIs can send its spans to an OpenTelemetry receiver (docs/OTEL.md). It is off. It turns on only with `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_EXPORTER_OTLP_HEADERS` for credentials) in the environment of the busfactory process, never from a project's files, and the address has to be https or on this machine. A journey goes out once, when it ends, as one trace with a span for every CLI: names, times, states, counts, tokens and cost, and never a prompt, an answer, a file, a path or a header. The export runs on its own thread behind a bounded queue with a 3 second timeout, a receiver that is down or slow costs one line in the log and nothing in the run, and quitting waits at most 5 seconds for what is queued. The failure label of a CLI loses paths and control characters before it is sent. `busfactory_otel` gains `Destination::from_env` and `Exporter`. Nothing is sent for the older route spans yet.
-
-### Changed (routes)
-
-* `busfactory route run` and `route resume` exit with the lead's code only when the journey completed: 6 when it was refused or never started, 7 when it was cancelled, 9 when it needs a person and 10 when it failed. This holds for every route, not only live ones, so a script that relied on 0 has to look at the code now.
 
 ### Fixed (live CLIs, #800)
 
