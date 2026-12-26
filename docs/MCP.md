@@ -135,7 +135,7 @@ A run is a child `busfactory run --route <name> --json` of the server process, s
 
 Once a scheduled run has planned, `execution_status` gains `route_scheduler: {journey_id, state, live, stops, running}`. Each stop is `{stop, driver, parent, status}` with `status` one of `queued`, `held`, `running`, `done`, `failed`, `skipped`, `cancelled`, `interrupted` or `needs_reconciliation`; a held stop also lists what it waits for in `held_for`. `running` names the stops going at once, and a stop the journal calls running while no process holds the run is shown as `interrupted`. `journey_id` is what `journey_resume` takes. The view is read from the run's journal without changing it, and the stops are not the model's words, so they are not wrapped as data.
 
-When the run is a Journey with live CLIs (#800) and the process that owns it still holds its lock, `execution_status` also has `clis`, one row per CLI: `stop`, `attempt`, `account`, `state`, `needs_person`, `started_ms`, `ended_ms`, `in_state_ms`, `stop_ms`, `usage`, `stalled` and `failure`. `usage` is `null` while nothing is known, and its `estimated_cost_usd` is `null` when only the tokens are, so an unknown number is never read as zero. The field is not there for any other run, and older clients that do not look for it see no change.
+When a stop of a live Journey needs a new approval, `execution_status` has `waits`, one `{stop, reason}` per stop, also after the run ended for it. When the run is a Journey with live CLIs (#800) and the process that owns it still holds its lock, it also has `clis`, one row per CLI: `stop`, `attempt`, `account`, `state`, `needs_person`, `started_ms`, `ended_ms`, `in_state_ms`, `stop_ms`, `usage`, `stalled` and `failure`. `usage` is `null` while nothing is known, and its `estimated_cost_usd` is `null` when only the tokens are, so an unknown number is never read as zero. The field is not there for any other run, and older clients that do not look for it see no change.
 
 *Approval.* `approve` is the MCP form of `--approve <stop>`, with one difference: a client can only give the yes that the route does not keep for a person. A stop that the route's own `[approvals]` holds (and any other hold that is not a transfer consent) is held for the keyboard, and `route_run` or `journey_resume` with that stop in `approve` is an `isError` that starts nothing; so is naming a stop the route does not have, or one that is not waiting. The answer to "did this cut-off stop happen" (`--applied`, `--not-applied`) is a person's too, and there is no MCP form of it.
 
@@ -476,7 +476,7 @@ permission prompt or an elicitation. Channels (`--dangerously-load-development-c
 | `next_stop` | the task of this CLI again, for instance after a compaction; after the result it says there is nothing more |
 | `stop_note` | one line of at most 200 characters for the tab |
 | `gate_request {question}` | asks the person; the answer is the result, or the next prompt when it takes more than 60 seconds |
-| `stop_result {completed, summary}` | finishes the stop, summary at most 64 KiB; the first call counts |
+| `stop_result` with `completed` and `summary` | finishes the stop, summary at most 24 KiB; the first call counts |
 | the depot tools that read | only with `mcp = ["depot_read"]` in the route's `[live]` table |
 | `depot_submit` | only with `mcp = ["depot_submit"]` |
 
