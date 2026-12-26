@@ -8,6 +8,7 @@
 //! the view `execution_status` returns. Each child keeps its own session directory, commit log and
 //! redacted transcript; the first one starts on the first `route_run`, never earlier.
 
+use busfactory_core::process::Run;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -65,6 +66,7 @@ pub struct ShiftConfig {
     pub cancel_grace: Duration,
     /// Where the scheduler keeps its journals (`<state>/route-runs`); `Server::with_runs` sets it.
     pub journals: PathBuf,
+    pub config: Option<PathBuf>,
 }
 
 impl ShiftConfig {
@@ -79,6 +81,7 @@ impl ShiftConfig {
             max_wait: MAX_WAIT,
             cancel_grace: Duration::from_secs(10),
             journals: PathBuf::new(),
+            config: None,
         }
     }
 }
@@ -385,11 +388,7 @@ fn signal(pid: u32, hard: bool) {
         }
         c
     };
-    let _ = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let _ = cmd.run_status();
 }
 
 /// How much more than `TAIL_BYTES` (and `LOG_BYTES`) of raw text is kept, so that what is shown is
@@ -722,9 +721,11 @@ impl Runs {
             .min(self.cfg.run_max_cost_usd);
 
         let mut cmd = Command::new(&self.cfg.program);
-        cmd.arg("--cwd")
-            .arg(project)
-            .args(["--json", "--permission-mode", "dont-ask"]);
+        cmd.arg("--cwd").arg(project);
+        if let Some(config) = &self.cfg.config {
+            cmd.arg("--config").arg(config);
+        }
+        cmd.args(["--json", "--permission-mode", "dont-ask"]);
         for pattern in allow_tools {
             cmd.arg("--allow").arg(pattern);
         }
@@ -732,13 +733,10 @@ impl Runs {
         // readable by every local user for as long as the child lives, and the input may hold a key.
         cmd.args(&s.tail);
         cmd.env_remove("BUSFACTORY_I_KNOW")
-            .env("BUSFACTORY_MAX_COST_USD", format!("{max_cost_usd}"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("BUSFACTORY_MAX_COST_USD", format!("{max_cost_usd}"));
         let since = SystemTime::now() - Duration::from_secs(2);
         let mut child = cmd
-            .spawn()
+            .run_spawn(Stdio::piped(), Stdio::piped(), Stdio::piped())
             .map_err(|e| format!("could not start a run: {e}"))?;
         let id = format!("execution-{}", ulid::Ulid::new());
         let entry = Arc::new(Entry {
@@ -821,6 +819,7 @@ impl Runs {
                     .or(v.exit_code)
                     .or(Some(if v.cancelled { 7 } else { 1 }));
                 v.status = match v.ended_as.take() {
+                    Some(s) if s == "completed" && v.exit_code == Some(6) => "refused".into(),
                     Some(s) => s,
                     None if v.cancelled => "cancelled".into(),
                     None => "failed".into(),
@@ -1050,6 +1049,44 @@ impl Runs {
 }
 
 /// The `approve` argument: stop keys, at most 32, none twice.
+pub(crate) fn run_tail(tool: &str, args: &Value) -> Result<Vec<String>, String> {
+    let text = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{tool}: {key} is text"))
+    };
+    let mut tail = match tool {
+        "route_run" => vec!["run".to_owned(), "--route".into(), text("name")?],
+        "journey_resume" => vec!["route".to_owned(), "resume".into(), text("journey_id")?],
+        _ => vec!["--driver".to_owned(), text("name")?, "run".into()],
+    };
+    for stop in args
+        .get("approve")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        tail.extend(["--approve".to_owned(), stop.to_owned()]);
+    }
+    if tool != "journey_resume" {
+        tail.extend(["--".to_owned(), "-".into()]);
+    }
+    if let Some(fingerprint) = args.get("expect").and_then(Value::as_str) {
+        tail.splice(0..0, ["--expect".to_owned(), fingerprint.to_owned()]);
+    }
+    Ok(tail)
+}
+
+pub(crate) fn without_expect(args: &Value) -> Value {
+    let mut rest = args.clone();
+    if let Some(map) = rest.as_object_mut() {
+        map.remove("expect");
+    }
+    rest
+}
+
 fn approvals(tool: &str, map: &serde_json::Map<String, Value>) -> Result<Vec<String>, ErrorData> {
     let Some(given) = map.get("approve") else {
         return Ok(Vec::new());
@@ -1081,6 +1118,8 @@ impl Server {
         now: Instant,
         run: &mut Called,
     ) -> Result<CallToolResult, ErrorData> {
+        let tail = run_tail("route_run", args).map_err(|e| ErrorData::invalid_params(e, None))?;
+        let args = &without_expect(args);
         let map = arguments("route_run", args, &["name", "scope", "input"], &["approve"])?;
         let (name, scope, input) = (
             text("route_run", map, "name")?,
@@ -1171,11 +1210,6 @@ impl Server {
                 )));
             }
         }
-        let mut tail = vec!["run".to_owned(), "--route".into(), name.into()];
-        for stop in approve {
-            tail.extend(["--approve".to_owned(), stop]);
-        }
-        tail.extend(["--".to_owned(), "-".into()]);
         // A scheduled route counts the most driver runs it can start (connections back and retries
         // included), and the most it runs at once.
         let (width, charge) = match &plan {
@@ -1223,6 +1257,9 @@ impl Server {
         now: Instant,
         run: &mut Called,
     ) -> Result<CallToolResult, ErrorData> {
+        let tail =
+            run_tail("journey_resume", args).map_err(|e| ErrorData::invalid_params(e, None))?;
+        let args = &without_expect(args);
         let map = arguments("journey_resume", args, &["journey_id"], &["approve"])?;
         let approve = approvals("journey_resume", map)?;
         let Some(runs) = &self.runs else {
@@ -1249,13 +1286,6 @@ impl Server {
         };
         if let Err(why) = winner.runner() {
             return Ok(self.fail(format!("nothing was started: {}", self.shorten(&why))));
-        }
-        let planned = winner.text.as_deref().and_then(|file| {
-            let parsed = route::Route::parse(name, file).ok()?;
-            self.plan_for(&parsed, file).ok()
-        });
-        if planned.is_none_or(|p| p["plan_hash"] != plan["plan_hash"]) {
-            return Ok(self.fail("that journey was planned from a different route or drivers than this project has now, so it is not resumed here"));
         }
         let stops = sched["stops"].as_array().cloned().unwrap_or_default();
         for stop in &approve {
@@ -1303,10 +1333,6 @@ impl Server {
                 .count()
         });
         let left = worst.saturating_sub(u64::try_from(started).unwrap_or(u64::MAX));
-        let mut tail = vec!["route".to_owned(), "resume".into(), id.to_string()];
-        for stop in approve {
-            tail.extend(["--approve".to_owned(), stop]);
-        }
         let start = Start {
             tail,
             input: String::new(),
@@ -1329,6 +1355,8 @@ impl Server {
         now: Instant,
         run: &mut Called,
     ) -> Result<CallToolResult, ErrorData> {
+        let tail = run_tail("driver_run", args).map_err(|e| ErrorData::invalid_params(e, None))?;
+        let args = &without_expect(args);
         let map = arguments("driver_run", args, &["name", "input"], &[])?;
         let (name, input) = (
             text("driver_run", map, "name")?,
@@ -1350,9 +1378,6 @@ impl Server {
         if !roster.iter().any(|a| a.as_str() == name) {
             return Ok(self.fail(format!("no driver named {name}")));
         }
-        let tail = ["--driver", name, "run", "--", "-"]
-            .map(str::to_owned)
-            .to_vec();
         let start = Start {
             tail,
             input: input.to_owned(),

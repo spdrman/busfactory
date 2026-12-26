@@ -1,5 +1,6 @@
 //! Resident memory, and the live numbers of 08 section 5 that `busfactory doctor --session` prints.
 
+use crate::process::Run;
 use busfactory_graph::Graph;
 use serde_json::{json, Value};
 
@@ -17,7 +18,7 @@ pub fn rss_mib() -> Option<u32> {
     }
     let out = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
-        .output()
+        .run_output()
         .ok()?;
     let kib: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
     u32::try_from(kib / 1024).ok()

@@ -10,11 +10,14 @@ mod doctor;
 mod driver;
 mod logbook;
 mod memory;
+mod replay;
 mod runs;
+mod saved;
 mod session;
 mod skill;
 mod timetable;
 mod transfer;
+mod validate;
 
 use std::io;
 
@@ -41,6 +44,9 @@ pub(crate) fn tools() -> Vec<Tool> {
         logbook::tools(),
         memory::tools(),
         runs::tools(),
+        replay::tools(),
+        saved::tools(),
+        validate::tools(),
         config::tools(),
         timetable::tools(),
         doctor::tools(),
@@ -58,6 +64,9 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         .or_else(|| logbook::call(server, name, args))
         .or_else(|| memory::call(server, name, args))
         .or_else(|| runs::call(server, name, args))
+        .or_else(|| replay::call(server, name, args))
+        .or_else(|| saved::call(server, name, args))
+        .or_else(|| validate::call(server, name, args))
         .or_else(|| config::call(server, name, args))
         .or_else(|| timetable::call(server, name, args))
         .or_else(|| doctor::call(server, name, args))
@@ -98,6 +107,15 @@ pub(super) fn tool(
             .idempotent(true)
             .open_world(false),
     )
+}
+
+/// `text` cut at the read cap on a character boundary, and whether it was cut.
+pub(super) fn cut_text(text: &str) -> (&str, bool) {
+    let mut end = text.len().min(crate::limits::READ_TEXT_MAX_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], end < text.len())
 }
 
 /// The argument `key` of `tool`, which the tool cannot do without.

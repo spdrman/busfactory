@@ -186,12 +186,21 @@ fn run_tools_need_the_flag_and_the_session_starts_lazily() {
 #[test]
 fn a_scripted_chain_goes_from_starting_to_completed_through_status() {
     let rig = rig();
+    let hold = rig.fake_dir().join("hold");
+    fs::write(&hold, "").unwrap();
     let started = rig.start("ok");
     assert_eq!(started["structuredContent"]["status"], "starting");
     let run = shift_id(&started);
 
-    let (done, seen) = rig.until(&run, |b| !b["exit_code"].is_null());
-    assert_eq!(seen, ["starting", "running", "completed"], "{seen:?}");
+    let (_, running) = rig.until(&run, |b| b["status"] == "running");
+    assert_eq!(running, ["starting", "running"], "{running:?}");
+    fs::remove_file(&hold).unwrap();
+    let (done, later) = rig.until(&run, |b| !b["exit_code"].is_null());
+    assert_eq!(
+        later.last().map(String::as_str),
+        Some("completed"),
+        "{later:?}"
+    );
     assert_eq!(done["exit_code"], 0);
     assert_eq!(done["session"], "SESSION1");
     let attempts: Vec<(i64, &str, &str)> = done["attempts"]

@@ -34,12 +34,14 @@ mod plain;
 mod providers;
 mod route_host;
 mod route_plan;
+mod run_plan;
 mod runs_cmd;
 mod session_cmd;
 #[cfg(unix)]
 mod sessions_cmd;
 mod signals;
 mod skill_cmd;
+mod start;
 mod startup;
 mod term;
 mod timetable_cmd;
@@ -128,6 +130,19 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
     }
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let freezes = matches!(
+        cli.command,
+        Some(Command::Run(_))
+            | Some(Command::Route(
+                RouteCmd::Run { .. } | RouteCmd::Resume { .. }
+            ))
+            | Some(Command::Driver(cli::DriverCmd::Eval { .. }))
+    );
+    if (cli.global.plan || cli.global.expect.is_some()) && !freezes {
+        return Err(BusfactoryError::Usage(
+            "--plan and --expect belong to run, route run, route resume and driver eval; this command does not take them, so nothing was done".into(),
+        ));
+    }
     match cli.command {
         None => bare(cli.global, cli.prompt, redactor),
         Some(Command::Run(args)) => headless::run(cli.global, args, redactor.clone()),
@@ -252,8 +267,6 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             headless,
             script,
         })) => {
-            journey_cmd::ensure_approved(&cli.global, &name, redactor)?;
-            // The same session as `busfactory run --route <name> <input>`.
             let args = RunArgs {
                 prompt: Some(input),
                 route: Some(name),
@@ -261,6 +274,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 max_parallel,
                 headless,
                 script,
+                ask_approval: true,
                 ..RunArgs::default()
             };
             headless::run(cli.global, args, redactor.clone())
@@ -279,21 +293,16 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             headless,
             script,
         })) => {
-            let root = cli.global.paths()?.state.join("route-runs");
-            let (name, input) = busfactory_core::route::host::saved(&root, journey_id)
-                .map_err(BusfactoryError::Usage)?;
-            journey_cmd::ensure_approved(&cli.global, &name, redactor)?;
             let reconcile = applied
                 .into_iter()
                 .map(|s| (s, true))
                 .chain(not_applied.into_iter().map(|s| (s, false)))
                 .collect();
             let args = RunArgs {
-                prompt: Some(input),
-                route: Some(name),
                 approve,
                 reconcile,
                 carry_on: Some(journey_id),
+                ask_approval: true,
                 max_parallel,
                 headless,
                 script,

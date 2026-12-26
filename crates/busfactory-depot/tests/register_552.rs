@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

@@ -3,6 +3,7 @@
 //! environment. Which commands may start is decided before this runs (`ToolExecutor`); this
 //! file only runs what it is given.
 
+use crate::process::Run;
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -135,17 +136,13 @@ struct Exec {
 /// turns true the whole process group is killed.
 fn exec(mut x: Exec, out: &Arc<Mutex<Tail>>, stop: &impl Fn() -> bool) -> std::io::Result<End> {
     let cmd = &mut x.cmd;
-    cmd.env_clear()
-        .envs(x.env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.env_clear().envs(x.env.iter().map(|(k, v)| (k, v)));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let mut child = cmd.spawn()?;
+    let mut child = cmd.run_spawn(Stdio::null(), Stdio::piped(), Stdio::piped())?;
     let pgid = child.id();
 
     let pipes: [Option<Box<dyn std::io::Read + Send>>; 2] = [
@@ -209,10 +206,7 @@ pub(crate) fn kill_group(pgid: u32) {
     let _ = Command::new("sh")
         .arg("-c")
         .arg(format!("kill -s KILL -- -{pgid}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+        .run_status();
 }
 
 /// Sets the flag when the call's future is dropped, which is how the executor ends a call on

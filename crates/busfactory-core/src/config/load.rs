@@ -34,9 +34,10 @@ impl fmt::Display for ConfigFileError {
 
 impl std::error::Error for ConfigFileError {}
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Loaded {
     pub config: Config,
+    pub texts: Vec<(PathBuf, String)>,
     /// `path:line: unknown key ...` and the like. Printed, never fatal.
     pub warnings: Vec<String>,
 }
@@ -143,17 +144,24 @@ pub fn parse_file(path: &Path, text: &str) -> Result<(Table, Vec<String>), Confi
     Ok((table, warnings))
 }
 
-fn read(path: &Path) -> Result<Option<(Table, Vec<String>, String)>, ConfigFileError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => {
-            return Err(ConfigFileError {
-                path: path.to_owned(),
-                line: None,
-                message: e.to_string(),
-            })
-        }
+pub fn read_text(path: &Path) -> Result<Option<String>, ConfigFileError> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(ConfigFileError {
+            path: path.to_owned(),
+            line: None,
+            message: e.to_string(),
+        }),
+    }
+}
+
+fn parsed(
+    path: &Path,
+    text: Option<String>,
+) -> Result<Option<(Table, Vec<String>, String)>, ConfigFileError> {
+    let Some(text) = text else {
+        return Ok(None);
     };
     let (table, warnings) = parse_file(path, &text)?;
     Ok(Some((table, warnings, text)))
@@ -220,16 +228,32 @@ fn merge(user: Table, project: Table) -> Table {
 /// Loads the user config and, when given, the project's `settings.toml`. A missing file is an
 /// empty one.
 pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileError> {
+    let user_text = read_text(user)?;
+    let project_text = match project {
+        Some(path) => read_text(path)?,
+        None => None,
+    };
+    load_texts(user, user_text, project, project_text)
+}
+
+/// `load` over text that was read already, so a caller that read the files once can parse what it
+/// holds and nothing is opened again.
+pub fn load_texts(
+    user: &Path,
+    user_text: Option<String>,
+    project: Option<&Path>,
+    project_text: Option<String>,
+) -> Result<Loaded, ConfigFileError> {
     let mut warnings = Vec::new();
     let mut texts = Vec::new();
     let mut table = Table::new();
-    if let Some((t, w, text)) = read(user)? {
+    if let Some((t, w, text)) = parsed(user, user_text)? {
         table = t;
         warnings.extend(w);
         texts.push((user.to_owned(), text));
     }
     if let Some(path) = project {
-        if let Some((t, w, text)) = read(path)? {
+        if let Some((t, w, text)) = parsed(path, project_text)? {
             for table in ["account", "provider", "timetable"] {
                 if t.contains_key(table) {
                     warnings.push(format!(
@@ -353,7 +377,11 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
             }
         }
     }
-    Ok(Loaded { config, warnings })
+    Ok(Loaded {
+        config,
+        texts,
+        warnings,
+    })
 }
 
 /// Writes `entries` into the `[control]` table of the user file. The rest of the file, comments

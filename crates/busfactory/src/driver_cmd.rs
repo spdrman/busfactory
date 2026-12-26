@@ -96,6 +96,14 @@ impl Env {
 }
 
 pub fn driver(cmd: &DriverCmd, g: &Global) -> Result<u8, BusfactoryError> {
+    if let DriverCmd::Eval {
+        name,
+        cases,
+        timeout,
+    } = cmd
+    {
+        return driver_track::eval(g, name, cases.as_deref(), *timeout);
+    }
     let env = Env::load(g)?;
     match cmd {
         DriverCmd::List { names } => list(&env, g, *names),
@@ -105,11 +113,7 @@ pub fn driver(cmd: &DriverCmd, g: &Global) -> Result<u8, BusfactoryError> {
         DriverCmd::Where => where_(&env, g),
         DriverCmd::Import { dir } => import(&env, g, dir),
         DriverCmd::Stats { name, last } => driver_track::stats(&env, g, name, *last),
-        DriverCmd::Eval {
-            name,
-            cases,
-            timeout,
-        } => driver_track::eval(&env, g, name, cases.as_deref(), *timeout),
+        DriverCmd::Eval { .. } => unreachable!("handled before the environment is loaded"),
     }
 }
 

@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use busfactory_depot_core::{DepotError, ErrorCode};
 
 use crate::audit::Posted;
@@ -28,7 +29,12 @@ pub async fn restart(client: &HttpClient, reason: &str) -> Result<u8, DepotError
     }
     match std::process::Command::new("docker")
         .args(["restart", CONTAINER])
-        .status()
+        .run_spawn(
+            std::process::Stdio::null(),
+            std::process::Stdio::inherit(),
+            std::process::Stdio::inherit(),
+        )
+        .and_then(|mut child| child.wait())
     {
         Ok(status) if status.success() => Ok(0),
         Ok(status) => Err(DepotError::new(

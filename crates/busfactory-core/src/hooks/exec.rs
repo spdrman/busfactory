@@ -3,6 +3,7 @@
 //! async side raises on a timeout or a cancel. The deadline itself is tokio's clock, so a test
 //! with a paused clock sees a 60 s timeout without waiting for it.
 
+use crate::process::Run;
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -83,17 +84,14 @@ fn blocking(job: &Job, stop: &AtomicBool) -> std::io::Result<Done> {
         .arg(&job.command)
         .current_dir(&job.cwd)
         .env_clear()
-        .envs(job.env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .envs(job.env.iter().map(|(k, v)| (k, v)));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
     let started = Instant::now();
-    let mut child = cmd.spawn()?;
+    let mut child = cmd.run_spawn(Stdio::piped(), Stdio::piped(), Stdio::piped())?;
     let pgid = child.id();
 
     // The hook may never read its stdin, so the write gets a thread of its own. A broken pipe

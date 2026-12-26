@@ -4,6 +4,7 @@
 //! are not ignored. `.git` and files that look like secrets never go in. A directory that is not in
 //! a repository is walked with the same exclusions.
 
+use busfactory_core::process::Run;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufWriter, Read, Write};
@@ -359,7 +360,7 @@ fn git(dir: &Path, args: &[&str]) -> io::Result<std::process::Output> {
     for name in GIT_REDIRECTS {
         command.env_remove(name);
     }
-    command.output()
+    command.run_output()
 }
 
 /// A directory with a `.git` above it that git cannot read is an error, not a plain directory:

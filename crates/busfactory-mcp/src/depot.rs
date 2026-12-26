@@ -649,9 +649,9 @@ impl Server {
     pub(crate) async fn depot_tool(
         &self,
         client: &str,
-        name: &str,
-        args: &Value,
+        ticket: &crate::confirm::Ticket,
     ) -> Result<CallToolResult, ErrorData> {
+        let (name, args) = (ticket.name(), ticket.args());
         let Some(depot) = &self.depot else {
             return Err(bad(format!("unknown tool {name}")));
         };
@@ -672,7 +672,10 @@ impl Server {
                     setup.verify().await
                 }
                 _ => {
-                    let reports = crate::hosts::probe_reports(shell, args, name).await?;
+                    let reports = match ticket.world() {
+                        Some(approved) => approved.reports.clone().unwrap_or_default(),
+                        None => crate::hosts::probe_reports(shell, args, name).await?,
+                    };
                     if name == crate::setup::PLAN {
                         setup.plan(&reports)
                     } else {

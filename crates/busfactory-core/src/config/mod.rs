@@ -1,10 +1,13 @@
 //! The config file (07 section 3): every table with its default, so an empty file is valid.
 //! Loading, merging and validating live in `load`.
 
+pub mod edit;
 mod load;
 mod timetable;
 
-pub use load::{find_line, load, parse_file, save_control, ConfigFileError, Loaded};
+pub use load::{
+    find_line, load, load_texts, parse_file, read_text, save_control, ConfigFileError, Loaded,
+};
 pub use timetable::{argv, crontab, env, launchd, systemd, Cron, Timetable};
 
 use std::collections::BTreeMap;
@@ -637,12 +640,12 @@ impl Config {
             bad("limits.max_turns", "must be at least 1".into());
         }
         for cap in &self.control.mcp_allow {
-            if !crate::mcp_caps::ALL.contains(&cap.as_str()) {
+            if cap != crate::mcp_caps::EVERYTHING && !crate::mcp_caps::ALL.contains(&cap.as_str()) {
                 bad(
                     "control.mcp_allow",
                     format!(
                         "{cap:.40} is not a capability. They are: {}",
-                        crate::mcp_caps::ALL.join(", ")
+                        crate::mcp_caps::choices()
                     ),
                 );
             }

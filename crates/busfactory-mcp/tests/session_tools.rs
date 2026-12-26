@@ -96,7 +96,14 @@ fn each_session_tool_is_listed_only_with_its_own_flag() {
         let (s, _home, fake) = server(&[flag], Redactor::new());
         let got = names(&s);
         let extra: Vec<&String> = got.iter().filter(|n| !base.contains(n)).collect();
-        assert_eq!(extra, [tool], "--allow {flag}");
+        let mut wanted = vec![tool];
+        if flag == "session-transcript" {
+            wanted.push("saved_session_export");
+        }
+        let mut extra: Vec<&str> = extra.into_iter().map(String::as_str).collect();
+        extra.sort_unstable();
+        wanted.sort_unstable();
+        assert_eq!(extra, wanted, "--allow {flag}");
         // Every other session tool is unknown, the same as a tool that never existed.
         for (_, off) in TOOLS.iter().filter(|(_, t)| *t != tool) {
             let e = s

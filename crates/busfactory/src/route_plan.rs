@@ -98,6 +98,17 @@ pub(crate) fn plan_of(
         Some(text) => text,
         None => read(&path)?,
     };
+    plan_from_text(g, &path, &text, target, drivers, redactor)
+}
+
+pub(crate) fn plan_from_text(
+    g: &Global,
+    path: &Path,
+    text: &str,
+    target: &str,
+    drivers: &IndexMap<DriverName, DriverDef>,
+    redactor: &Redactor,
+) -> Result<Result<(PathBuf, Route, Value), u8>, BusfactoryError> {
     // A bundled route's path is its bundle, so a name target keeps its own name.
     let stem = if path
         .extension()
@@ -108,14 +119,14 @@ pub(crate) fn plan_of(
         path.file_stem().and_then(|s| s.to_str()).unwrap_or("route")
     };
     let roster: Vec<DriverName> = drivers.keys().cloned().collect();
-    let checked = validate(&text, stem, &roster);
-    let wf = match Route::parse(stem, &text) {
+    let checked = validate(text, stem, &roster);
+    let wf = match Route::parse(stem, text) {
         Ok(wf) if checked.ok => wf,
-        _ => return Ok(Err(refuse(g, &path, &checked.errors))),
+        _ => return Ok(Err(refuse(g, path, &checked.errors))),
     };
-    match compile(&wf, &text, drivers, redactor) {
-        Ok(plan) => Ok(Ok((path, wf, plan))),
-        Err(problems) => Ok(Err(refuse(g, &path, &problems))),
+    match compile(&wf, text, drivers, redactor) {
+        Ok(plan) => Ok(Ok((path.to_path_buf(), wf, plan))),
+        Err(problems) => Ok(Err(refuse(g, path, &problems))),
     }
 }
 

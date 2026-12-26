@@ -48,6 +48,7 @@ pub struct Port {
     pub project_entries: usize,
     pub max_cost_usd: Option<f64>,
     pub run_cost: Option<Arc<RunCost>>,
+    pub pinned: Option<(Uuid, Value)>,
     pub notes: bool,
 }
 
@@ -121,6 +122,11 @@ impl RoutePort for Port {
 
     fn project_entries(&self) -> usize {
         self.project_entries
+    }
+
+    fn pinned_plan(&self, journey: Uuid) -> Option<Value> {
+        let (id, plan) = self.pinned.as_ref()?;
+        (*id == journey).then(|| plan.clone())
     }
 
     fn max_cost_usd(&self) -> Option<f64> {
@@ -415,6 +421,7 @@ mod tests {
             project_entries: 1,
             max_cost_usd: None,
             run_cost: None,
+            pinned: None,
             notes: false,
         };
         let stop = VendorStop {

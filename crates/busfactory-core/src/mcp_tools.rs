@@ -23,6 +23,16 @@ pub enum ToolId {
     MemoryRecall,
     RecordedRunsList,
     RecordedRunsInspect,
+    RecordedRunsReplay,
+    RecordedRunsCompare,
+    RecordedRunsRepro,
+    RecordedRunsRerun,
+    SavedSessionLog,
+    SavedSessionReplay,
+    SavedSessionResume,
+    SavedSessionExport,
+    DriverValidate,
+    SkillValidate,
     ConfigPath,
     ConfigShow,
     ConfigValidate,
@@ -39,6 +49,8 @@ pub enum ToolId {
     ExecutionStatus,
     ExecutionCancel,
     JourneyResume,
+    DriverEval,
+    ConfigEdit,
     SessionList,
     SessionStatus,
     SessionSend,
@@ -98,6 +110,13 @@ pub enum ToolId {
     ExtensionVerify,
     ExtensionUpdate,
     ExtensionRemove,
+    ExtensionList,
+    ExtensionEnable,
+    ExtensionDisable,
+    ExtensionPin,
+    ExtensionUnpin,
+    ExtensionRollback,
+    ExtensionPublish,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,6 +157,7 @@ pub struct Row {
     pub needs: Needs,
     pub confirmation: Confirmation,
     pub session_gate: bool,
+    pub person: bool,
     pub cost: Cost,
     pub loop_guard: LoopGuard,
 }
@@ -149,12 +169,13 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
         needs,
         confirmation: Confirmation::None,
         session_gate: false,
+        person: false,
         cost: Cost::None,
         loop_guard: LoopGuard::None,
     }
 }
 
-pub static TABLE: [Row; 96] = [
+pub static TABLE: [Row; 115] = [
     row(ToolId::RouteList, "route_list", Needs::Always),
     row(ToolId::RouteGet, "route_get", Needs::Always),
     row(ToolId::RouteExplain, "route_explain", Needs::Always),
@@ -192,6 +213,44 @@ pub static TABLE: [Row; 96] = [
         "recorded_runs_inspect",
         Needs::Always,
     ),
+    row(
+        ToolId::RecordedRunsReplay,
+        "recorded_runs_replay",
+        Needs::Always,
+    ),
+    row(
+        ToolId::RecordedRunsCompare,
+        "recorded_runs_compare",
+        Needs::Always,
+    ),
+    row(
+        ToolId::RecordedRunsRepro,
+        "recorded_runs_repro",
+        Needs::Always,
+    ),
+    row(
+        ToolId::RecordedRunsRerun,
+        "recorded_runs_rerun",
+        Needs::Always,
+    ),
+    row(ToolId::SavedSessionLog, "saved_session_log", Needs::Always),
+    row(
+        ToolId::SavedSessionReplay,
+        "saved_session_replay",
+        Needs::Always,
+    ),
+    row(
+        ToolId::SavedSessionResume,
+        "saved_session_resume",
+        Needs::Always,
+    ),
+    row(
+        ToolId::SavedSessionExport,
+        "saved_session_export",
+        Needs::Cap("session-transcript"),
+    ),
+    row(ToolId::DriverValidate, "driver_validate", Needs::Always),
+    row(ToolId::SkillValidate, "skill_validate", Needs::Always),
     row(ToolId::ConfigPath, "config_path", Needs::Always),
     row(ToolId::ConfigShow, "config_show", Needs::Always),
     row(ToolId::ConfigValidate, "config_validate", Needs::Always),
@@ -240,6 +299,15 @@ pub static TABLE: [Row; 96] = [
         cost: Cost::Capped,
         loop_guard: LoopGuard::Guarded,
         ..row(ToolId::JourneyResume, "journey_resume", Needs::Cap("run"))
+    },
+    Row {
+        confirmation: Confirmation::Retype,
+        loop_guard: LoopGuard::Guarded,
+        ..row(ToolId::DriverEval, "driver_eval", Needs::Cap("driver-eval"))
+    },
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(ToolId::ConfigEdit, "config_edit", Needs::Cap("config-edit"))
     },
     row(
         ToolId::SessionList,
@@ -379,11 +447,15 @@ pub static TABLE: [Row; 96] = [
         "depot_setup_plan",
         Needs::HostsCap("depot-setup"),
     ),
-    row(
-        ToolId::DepotSetupApply,
-        "depot_setup_apply",
-        Needs::HostsCap("depot-setup"),
-    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        person: true,
+        ..row(
+            ToolId::DepotSetupApply,
+            "depot_setup_apply",
+            Needs::HostsCap("depot-setup"),
+        )
+    },
     row(
         ToolId::DepotSetupVerify,
         "depot_setup_verify",
@@ -506,24 +578,67 @@ pub static TABLE: [Row; 96] = [
         "extension_search",
         Needs::Cap("tools"),
     ),
-    row(
-        ToolId::ExtensionInstall,
-        "extension_install",
-        Needs::Cap("tools"),
-    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionInstall,
+            "extension_install",
+            Needs::Cap("tools"),
+        )
+    },
     row(
         ToolId::ExtensionVerify,
         "extension_verify",
         Needs::Cap("tools"),
     ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionUpdate,
+            "extension_update",
+            Needs::Cap("tools"),
+        )
+    },
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionRemove,
+            "extension_remove",
+            Needs::Cap("tools"),
+        )
+    },
+    row(ToolId::ExtensionList, "extension_list", Needs::Cap("tools")),
+    Row {
+        confirmation: Confirmation::Retype,
+        person: true,
+        ..row(
+            ToolId::ExtensionEnable,
+            "extension_enable",
+            Needs::Cap("tools"),
+        )
+    },
     row(
-        ToolId::ExtensionUpdate,
-        "extension_update",
+        ToolId::ExtensionDisable,
+        "extension_disable",
         Needs::Cap("tools"),
     ),
+    row(ToolId::ExtensionPin, "extension_pin", Needs::Cap("tools")),
     row(
-        ToolId::ExtensionRemove,
-        "extension_remove",
+        ToolId::ExtensionUnpin,
+        "extension_unpin",
+        Needs::Cap("tools"),
+    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        ..row(
+            ToolId::ExtensionRollback,
+            "extension_rollback",
+            Needs::Cap("tools"),
+        )
+    },
+    row(
+        ToolId::ExtensionPublish,
+        "extension_publish",
         Needs::Cap("tools"),
     ),
 ];

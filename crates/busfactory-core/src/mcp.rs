@@ -8,6 +8,7 @@
 //! The server's process is read and written on plain threads, the way hooks and `bash` are, and
 //! the async side only waits on a oneshot per request.
 
+use crate::process::Run;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -84,17 +85,14 @@ impl Client {
         cmd.args(&cfg.args)
             .current_dir(project_dir)
             .env_clear()
-            .envs(vars)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .envs(vars);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
         let mut child = cmd
-            .spawn()
+            .run_spawn(Stdio::piped(), Stdio::piped(), Stdio::piped())
             .map_err(|e| format!("could not start {}: {e}", cfg.command))?;
         let pgid = child.id();
         let (Some(mut stdin), Some(stdout), Some(stderr)) =

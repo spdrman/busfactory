@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! #416 on a real Swarm: `cargo build` and `cargo test` of uncommitted source on the other bus,
 //! through the runner in the reference image. Only runs inside the depot lab (privileged dind), see
 //! `tools/depot-lab/runner-416.sh`.

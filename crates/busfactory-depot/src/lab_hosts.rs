@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use std::path::Path;
 use std::process::Command;
 
@@ -91,7 +92,7 @@ pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool)
         let output = Command::new(words[0])
             .args(&words[1..])
             .args(args)
-            .output()
+            .run_output()
             .map_err(|e| e.to_string())?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())

@@ -28,6 +28,9 @@ pub struct RunRoute {
     hooks: Arc<HookRunner>,
     /// Where route files are looked for, project first (`route::dirs`).
     dirs: Vec<PathBuf>,
+    /// The routes of a start that was compared with what a person approved: a headless run lists
+    /// them once and never looks at the directories again.
+    pinned: Option<Vec<route::Found>>,
     /// The session's attachment, when it was started with `--control-attach` (#353).
     attached: Option<tokio::sync::mpsc::Sender<crate::attach::Dispatch>>,
     /// The scheduled path (#427). With none, and for a chain with attached stops, the chain
@@ -65,6 +68,7 @@ impl RunRoute {
             orch,
             hooks,
             dirs,
+            pinned: None,
             attached,
             schedule,
             pool,
@@ -93,7 +97,7 @@ impl RunRoute {
         input: &str,
         session: &CancellationToken,
     ) -> ShiftId {
-        self.spawn_shift(name, input, session, None)
+        self.spawn_shift(name, input, session, None, None)
     }
 
     /// `own` is the grant of a resume, which only that run holds: a start of the same route
@@ -104,6 +108,7 @@ impl RunRoute {
         input: &str,
         session: &CancellationToken,
         own: Option<host::Grants>,
+        staged: Option<host::Staged>,
     ) -> ShiftId {
         let journey = ShiftId::default();
         let cancel = session.child_token();
@@ -122,7 +127,7 @@ impl RunRoute {
                 cancel.clone(),
             ));
         let (me, name, input) = (self.clone(), name.to_owned(), input.to_owned());
-        tokio::spawn(async move {
+        let task = async move {
             let tx = me.orch.sender();
             let mut ended = None;
             let result = me
@@ -185,7 +190,11 @@ impl RunRoute {
                 }
             }
             let _ = tx.send(said).await;
-        });
+        };
+        match staged {
+            Some(staged) => tokio::spawn(host::STAGED.scope(staged, task)),
+            None => tokio::spawn(task),
+        };
         journey
     }
 
@@ -228,13 +237,28 @@ impl RunRoute {
         journal: uuid::Uuid,
         reconcile: &[(String, bool)],
         session: &CancellationToken,
+        expect: Option<&str>,
     ) -> Result<ShiftId, String> {
+        let staged = expect
+            .map(|expect| {
+                let (_, fingerprint, staged) =
+                    self.attached_plan("attached_journey_resume", &journal.to_string(), "")?;
+                if fingerprint == expect {
+                    Ok(staged)
+                } else {
+                    Err("the journey or its route changed since you approved it, so nothing was started".to_owned())
+                }
+            })
+            .transpose()?;
         if let Some(root) = self.schedule.as_ref().map(|schedule| &schedule.root) {
             let dir = root.join(journal.to_string());
-            let plan = std::fs::read(dir.join("plan.json")).ok();
-            let plan: Value = plan
-                .and_then(|plan| serde_json::from_slice(&plan).ok())
-                .unwrap_or_default();
+            let plan: Value = match staged.as_ref().and_then(|s| s.plan.as_ref()) {
+                Some((_, plan)) => plan.clone(),
+                None => std::fs::read(dir.join("plan.json"))
+                    .ok()
+                    .and_then(|plan| serde_json::from_slice(&plan).ok())
+                    .unwrap_or_default(),
+            };
             if crate::live::needs_approval(&plan) {
                 if let Some(why) = host::went_headless(root, journal) {
                     return Err(why);
@@ -253,7 +277,24 @@ impl RunRoute {
                 ));
             }
         }
-        self.resume_saved(journal, reconcile, session, false)
+        self.resume_saved(journal, reconcile, session, false, staged)
+    }
+
+    pub fn attached_run(
+        self: &Arc<Self>,
+        name: &str,
+        input: &str,
+        expect: &str,
+        session: &CancellationToken,
+    ) -> Result<ShiftId, String> {
+        let (_, fingerprint, staged) = self.attached_plan("attached_route_run", name, input)?;
+        if fingerprint != expect {
+            return Err(
+                "the route or its input changed since you approved it, so nothing was started"
+                    .into(),
+            );
+        }
+        Ok(self.spawn_shift(name, input, session, None, Some(staged)))
     }
 
     pub fn carry_on(
@@ -265,7 +306,7 @@ impl RunRoute {
         if let Some(why) = root.and_then(|root| host::went_headless(root, journal)) {
             return Err(why);
         }
-        self.resume_saved(journal, &[], session, true)
+        self.resume_saved(journal, &[], session, true, None)
     }
 
     pub fn discard(&self, journal: uuid::Uuid) -> Result<(), String> {
@@ -283,8 +324,83 @@ impl RunRoute {
         file.discard().map_err(|e| why(&e))
     }
 
+    pub fn with_routes(mut self, routes: Vec<route::Found>) -> Self {
+        self.pinned = Some(routes);
+        self
+    }
+
+    fn listed(&self) -> Vec<route::Found> {
+        let mut all = self
+            .pinned
+            .clone()
+            .unwrap_or_else(|| route::list(&self.dirs));
+        if let Ok(staged) = host::STAGED.try_with(|s| s.found.clone()) {
+            match all.iter_mut().find(|f| f.name == staged.name) {
+                Some(slot) => *slot = staged,
+                None => all.push(staged),
+            }
+        }
+        all
+    }
+
+    pub fn attached_plan(
+        &self,
+        tool: &str,
+        target: &str,
+        input: &str,
+    ) -> Result<(Value, String, host::Staged), String> {
+        use sha2::{Digest, Sha256};
+        let sha = |parts: &[&str]| {
+            let mut h = Sha256::new();
+            parts
+                .iter()
+                .for_each(|p| h.update(format!("{}:{p}", p.len())));
+            format!("{:x}", h.finalize())
+        };
+        let mut plan_on_disk = None;
+        let (name, input, held) = match tool {
+            "attached_journey_resume" => {
+                let id: uuid::Uuid = target.parse().map_err(|_| {
+                    "journey_id is the journal id the status answer shows".to_owned()
+                })?;
+                let root = &self
+                    .schedule
+                    .as_ref()
+                    .ok_or("this session has no route scheduler, so a journey cannot be resumed")?
+                    .root;
+                let (name, input, plan) = crate::route::host::saved_with_plan(root, id)?;
+                let held = plan["plan_hash"].as_str().unwrap_or("").to_owned();
+                plan_on_disk = Some((id, plan));
+                (name, input, held)
+            }
+            _ => (target.to_owned(), input.to_owned(), String::new()),
+        };
+        let found = self
+            .listed()
+            .into_iter()
+            .find(|f| f.name == name)
+            .ok_or_else(|| format!("no route named {name} (route_list names them)"))?;
+        let text = found.text.clone().unwrap_or_default();
+        let fingerprint = sha(&[&name, &text, &input, &held]);
+        let plan = serde_json::json!({
+            "tool": tool,
+            "route": name,
+            "path": found.path.display().to_string(),
+            "scope": found.scope,
+            "route_sha256": sha(&[&text]),
+            "input_bytes": input.len(),
+            "fingerprint": fingerprint,
+        });
+        let staged = host::Staged {
+            found,
+            input,
+            plan: plan_on_disk,
+        };
+        Ok((plan, fingerprint, staged))
+    }
+
     pub fn runs_beside(&self, name: &str) -> bool {
-        route::list(&self.dirs)
+        self.listed()
             .iter()
             .find(|f| f.name == name)
             .and_then(|f| f.trusted().ok())
@@ -297,12 +413,16 @@ impl RunRoute {
         reconcile: &[(String, bool)],
         session: &CancellationToken,
         carry_on: bool,
+        staged: Option<host::Staged>,
     ) -> Result<ShiftId, String> {
         let schedule = self
             .schedule
             .as_ref()
             .ok_or("this session has no route scheduler, so a journey cannot be resumed")?;
-        let (name, input) = host::saved(&schedule.root, journal)?;
+        let (name, input) = match &staged {
+            Some(staged) => (staged.found.name.clone(), staged.input.clone()),
+            None => host::saved(&schedule.root, journal)?,
+        };
         let state = crate::route::durable::Run::open(&schedule.root, journal)
             .map_err(|e| format!("journey {journal}: {e}"))?
             .route_scheduler()
@@ -329,7 +449,7 @@ impl RunRoute {
             carry_on,
             ..host::Grants::default()
         };
-        Ok(self.spawn_shift(&name, &input, session, Some(own)))
+        Ok(self.spawn_shift(&name, &input, session, Some(own), staged))
     }
 }
 
@@ -608,7 +728,7 @@ impl Tool for RunRoute {
              ones before it said. You get every stop's report back and can decide what to do next. \
              Available:\n",
         );
-        for found in route::list(&self.dirs) {
+        for found in self.listed() {
             if let Ok(wf) = found.runnable() {
                 let drivers: Vec<&str> = wf.stops.iter().map(|s| s.driver.as_str()).collect();
                 description.push_str(&format!(
@@ -677,9 +797,7 @@ impl RunRoute {
         own: Option<host::Grants>,
     ) -> Result<ToolOutput, ToolError> {
         let i = RouteInput { name, input };
-        let found = route::list(&self.dirs)
-            .into_iter()
-            .find(|f| f.name == i.name);
+        let found = self.listed().into_iter().find(|f| f.name == i.name);
         // The route scheduler takes what the chain runner calls plan-only. An attached chain stays on the
         // chain runner unless there is a pool of sessions to spread it over; `/attach accept` is the
         // person's yes to what it is handed either way.
@@ -694,7 +812,7 @@ impl RunRoute {
                 }
             }
             _ => (
-                route::load(&self.dirs, &i.name).map_err(ToolError::Invalid)?,
+                route::runnable_in(self.listed(), &i.name).map_err(ToolError::Invalid)?,
                 None,
             ),
         };

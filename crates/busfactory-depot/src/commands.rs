@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -233,7 +234,7 @@ fn guard_update(
         };
         let listed: Vec<String> = std::process::Command::new("docker")
             .args(["service", "ls", "--format", "{{.Name}}"])
-            .output()
+            .run_output()
             .map(|out| String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect())
             .unwrap_or_default();
         let (guard_bus, arch) = crate::guard::target(bus, &buses, &listed);
@@ -245,8 +246,12 @@ fn guard_update(
         let service = listed.iter().find(|name| name.eq_ignore_ascii_case(&wanted)).cloned();
         let output = std::process::Command::new("sh")
             .args(["-c", &command])
-            .stderr(std::process::Stdio::inherit())
-            .output()
+            .run_spawn(
+                std::process::Stdio::null(),
+                std::process::Stdio::piped(),
+                std::process::Stdio::inherit(),
+            )
+            .and_then(|child| child.wait_with_output())
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("cannot run docker: {e}")))?;
         let said = String::from_utf8_lossy(&output.stdout);
         if !json {
@@ -1670,7 +1675,7 @@ async fn send(
                 std::process::Command::new("git")
                     .args(args)
                     .current_dir(root)
-                    .output()
+                    .run_output()
                     .ok()
                     .filter(|o| o.status.success())
                     .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())

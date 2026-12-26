@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::cli::Global;
 use crate::route_plan;
+use crate::start::Start;
 
 #[cfg(unix)]
 pub(crate) fn journeys_dir() -> std::path::PathBuf {
@@ -64,25 +65,38 @@ fn asked(
     }
 }
 
-fn approvals(g: &Global, project: &Path) -> Result<Approvals, BusfactoryError> {
-    let paths = g.paths()?;
-    let settings = project_dir(project).join("settings.toml");
-    let loaded = busfactory_core::config::load(&paths.config_file(), Some(&settings))?;
-    let mut approvals = Approvals::in_state(&paths.state);
-    approvals.entries = loaded.config.limits.max_project_entries;
+fn approvals(g: &Global, max_project_entries: usize) -> Result<Approvals, BusfactoryError> {
+    let mut approvals = Approvals::in_state(&g.paths()?.state);
+    approvals.entries = max_project_entries;
     Ok(approvals)
 }
 
-pub fn ensure_approved(g: &Global, name: &str, redactor: &Redactor) -> Result<(), BusfactoryError> {
-    let drivers = route_plan::drivers(g)?;
-    let Ok(Ok((_, _, plan))) = route_plan::plan_of(g, name, &drivers, redactor) else {
+pub fn ensure_approved(
+    start: &Start,
+    g: &Global,
+    name: &str,
+    redactor: &Redactor,
+) -> Result<(), BusfactoryError> {
+    let Some(found) = start.routes.iter().find(|f| f.name == name) else {
+        return Ok(());
+    };
+    let text = found.text.clone().unwrap_or_default();
+    let planned = route_plan::plan_from_text(
+        g,
+        &found.path,
+        &text,
+        name,
+        &start.drivers.drivers,
+        redactor,
+    );
+    let Ok(Ok((_, _, plan))) = planned else {
         return Ok(());
     };
     if !needs_approval(&plan) {
         return Ok(());
     }
     let project = g.project_dir()?;
-    let approvals = approvals(g, &project)?;
+    let approvals = approvals(g, start.loaded.config.limits.max_project_entries)?;
     let Err(why) = approvals.check(&project, &plan) else {
         return Ok(());
     };
@@ -108,7 +122,14 @@ pub fn approve(g: &Global, name: &str, redactor: &Redactor) -> Result<u8, Busfac
         return Ok(0);
     }
     let project = g.project_dir()?;
-    let approvals = approvals(g, &project)?;
+    let entries = busfactory_core::config::load(
+        &g.paths()?.config_file(),
+        Some(&project_dir(&project).join("settings.toml")),
+    )?
+    .config
+    .limits
+    .max_project_entries;
+    let approvals = approvals(g, entries)?;
     if !asked(&approvals, &project, &plan)? {
         println!("not approved");
         return Ok(1);

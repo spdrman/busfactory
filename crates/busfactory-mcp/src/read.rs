@@ -462,7 +462,7 @@ impl Server {
     }
 
     /// The driver definitions of this project and user, and the built-ins. A bad definition is
-    /// skipped, as in the CLI. The server never reads `drivers.extra_dirs`, which lives in config.
+    /// skipped, as in the CLI.
     pub(crate) fn discovered(&self) -> driver::discover::Discovered {
         driver::discover::discover(
             None,

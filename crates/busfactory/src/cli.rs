@@ -174,6 +174,14 @@ pub struct Global {
     /// Do not run any hooks
     #[arg(long, global = true)]
     pub no_hooks: bool,
+    /// For `run`, `route resume` and `driver eval`: print what would run (the drivers as resolved, their hooks and done_when, the route) with a fingerprint, and run nothing
+    #[arg(long, global = true)]
+    pub plan: bool,
+    /// For `run`, `route resume` and `driver eval`: refuse unless what resolves now has this fingerprint, and run exactly the definitions that were compared
+    #[arg(long, global = true, value_name = "FINGERPRINT")]
+    pub expect: Option<String>,
+    #[arg(long, global = true, hide = true)]
+    pub frozen: bool,
     /// UI theme
     #[arg(long, global = true, value_name = "NAME")]
     pub theme: Option<String>,
@@ -341,7 +349,8 @@ pub struct McpArgs {
     /// depot-control (needs --depot), depot-setup (needs --depot), or one command tool each (docs/MCP.md, Command tools):
     /// route-pack, route-install, route-diff, route-manifest, route-export,
     /// driver-new, driver-import, config-init, project-init, transfer-create, logbook-new,
-    /// logbook-update, memory-add, memory-index, skill-import, session-prune, extensions-test
+    /// logbook-update, memory-add, memory-index, skill-import, session-prune, extensions-test,
+    /// driver-eval, config-edit
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a
@@ -352,14 +361,7 @@ pub struct McpArgs {
     #[arg(
         long,
         value_name = "CAP",
-        value_parser = [
-            "write", "gates", "run", "session-list", "session-status", "session-send",
-            "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present", "attach-run", "depot-control", "depot-setup", "tools",
-            "route-pack", "route-install", "route-diff", "route-manifest", "route-export",
-            "driver-new", "driver-import", "config-init", "project-init", "transfer-create", "logbook-new",
-            "logbook-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
-        ],
+        value_parser = busfactory_core::mcp_caps::ALL,
         action = ArgAction::Append
     )]
     pub allow: Vec<String>,
@@ -468,6 +470,8 @@ pub struct RunArgs {
     /// `route resume`: the scheduled run to carry on
     #[arg(skip)]
     pub carry_on: Option<Uuid>,
+    #[arg(skip)]
+    pub ask_approval: bool,
     /// `route run|resume --headless`: run the live stops as the headless child
     #[arg(skip)]
     pub headless: bool,
@@ -1411,5 +1415,22 @@ mod tests {
         ] {
             assert_eq!(stray(args), None, "{args:?}");
         }
+    }
+
+    #[test]
+    fn mcp_allow_takes_exactly_the_capabilities_the_keyboard_can_switch_on() {
+        let command = Cli::command();
+        let mcp = command.find_subcommand("mcp").unwrap();
+        let allow = mcp.get_arguments().find(|a| a.get_id() == "allow").unwrap();
+        let taken: Vec<String> = allow
+            .get_possible_values()
+            .iter()
+            .map(|v| v.get_name().to_owned())
+            .collect();
+        let known: Vec<String> = busfactory_core::mcp_caps::ALL
+            .iter()
+            .map(|c| (*c).to_owned())
+            .collect();
+        assert_eq!(taken, known);
     }
 }

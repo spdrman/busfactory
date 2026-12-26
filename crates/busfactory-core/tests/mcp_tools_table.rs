@@ -24,7 +24,16 @@ const RETYPE_SESSION: [&str; 6] = [
     "session_cancel",
     "session_permission",
 ];
-const RETYPE_COMMAND: [&str; 16] = [
+const RETYPE_EXTENSION: [&str; 5] = [
+    "extension_install",
+    "extension_update",
+    "extension_enable",
+    "extension_rollback",
+    "extension_remove",
+];
+const RETYPE_COMMAND: [&str; 18] = [
+    "driver_eval",
+    "config_edit",
     "route_pack",
     "route_install",
     "route_manifest",
@@ -42,9 +51,11 @@ const RETYPE_COMMAND: [&str; 16] = [
     "session_prune",
     "extensions_test",
 ];
+const RETYPE_DEPOT: [&str; 1] = ["depot_setup_apply"];
 const EVERY_TIME: [&str; 2] = ["route_create", "route_update"];
 const COST_CAPPED: [&str; 3] = ["route_run", "journey_resume", "driver_run"];
-const LOOP_GUARDED: [&str; 8] = [
+const LOOP_GUARDED: [&str; 9] = [
+    "driver_eval",
     "route_run",
     "journey_resume",
     "attached_route_run",
@@ -82,11 +93,21 @@ fn needs_today(name: &str) -> Needs {
                     "extension_verify",
                     "extension_update",
                     "extension_remove",
+                    "extension_list",
+                    "extension_enable",
+                    "extension_disable",
+                    "extension_pin",
+                    "extension_unpin",
+                    "extension_rollback",
+                    "extension_publish",
                 ],
             )
         })
     {
         return Needs::Cap(c);
+    }
+    if name == "saved_session_export" {
+        return Needs::Cap("session-transcript");
     }
     if let Some(c) = cap("session-list", &["session_list"])
         .or_else(|| cap("session-status", &["session_status"]))
@@ -155,6 +176,8 @@ fn needs_today(name: &str) -> Needs {
         ("skill_import", "skill-import"),
         ("session_prune", "session-prune"),
         ("extensions_test", "extensions-test"),
+        ("driver_eval", "driver-eval"),
+        ("config_edit", "config-edit"),
     ];
     match command_caps.iter().find(|(t, _)| *t == name) {
         Some((_, c)) => Needs::Cap(c),
@@ -190,8 +213,11 @@ fn every_capability_a_row_needs_is_a_known_one() {
 fn today_s_gates_are_pinned_for_every_tool() {
     for row in TABLE {
         let n = row.name;
-        let retype =
-            RETYPE_ROUTE.contains(&n) || RETYPE_SESSION.contains(&n) || RETYPE_COMMAND.contains(&n);
+        let retype = RETYPE_ROUTE.contains(&n)
+            || RETYPE_SESSION.contains(&n)
+            || RETYPE_COMMAND.contains(&n)
+            || RETYPE_DEPOT.contains(&n)
+            || RETYPE_EXTENSION.contains(&n);
         let confirmation = match (EVERY_TIME.contains(&n), retype) {
             (true, _) => Confirmation::RetypeEveryTime,
             (false, true) => Confirmation::Retype,
@@ -221,6 +247,8 @@ fn today_s_gates_are_pinned_for_every_tool() {
         .iter()
         .chain(&RETYPE_SESSION)
         .chain(&RETYPE_COMMAND)
+        .chain(&RETYPE_DEPOT)
+        .chain(&RETYPE_EXTENSION)
         .chain(&COST_CAPPED)
         .chain(&LOOP_GUARDED)
     {

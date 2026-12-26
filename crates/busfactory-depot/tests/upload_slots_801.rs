@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 
 #[path = "common/runner_rig.rs"]

@@ -11,6 +11,7 @@
 //! gets `BUSFACTORY_I_KNOW`, a bundle install never gets `--allow gates`, and a task input goes on
 //! its stdin. The audit line of every call carries `via: "mcp"`.
 
+use busfactory_core::process::Run;
 use std::io::{Read, Write};
 use std::path::{Component, Path};
 use std::process::{Command, Stdio};
@@ -125,9 +126,19 @@ pub(crate) fn is_tool(tool: &str) -> bool {
     find(tool).is_some()
 }
 
+pub(crate) fn input_paths<'a>(tool: &str, args: &'a Value) -> Vec<&'a str> {
+    find(tool)
+        .into_iter()
+        .flat_map(|c| c.args)
+        .filter(|(_, kind, _)| matches!(kind, Kind::Path))
+        .filter_map(|(key, _, _)| args.get(*key).and_then(Value::as_str))
+        .collect()
+}
+
 /// Whether `tool` is one of these and changes something, so it asks first.
 pub(crate) fn changes(tool: &str) -> bool {
-    find(tool).is_some() && by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
+    (find(tool).is_some() || crate::more::is_tool(tool))
+        && by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
 }
 
 pub(crate) fn tools() -> impl Iterator<Item = Tool> {
@@ -178,13 +189,31 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
 }
 
 /// A path that stays inside the project: relative, no `..`, no leading dash, not empty.
-fn inside(path: &str) -> bool {
+pub(crate) fn inside(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('-')
         && !path.contains('\0')
         && Path::new(path)
             .components()
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+pub(crate) fn stays_in(project: &Path, path: &str) -> bool {
+    if !inside(path) {
+        return false;
+    }
+    let Ok(root) = project.canonicalize() else {
+        return false;
+    };
+    let mut probe = project.join(path);
+    loop {
+        if let Ok(real) = probe.canonicalize() {
+            return real.starts_with(&root);
+        }
+        if !probe.pop() {
+            return false;
+        }
+    }
 }
 
 impl Server {
@@ -246,7 +275,7 @@ impl Server {
         if texts.iter().any(|t| self.redactor.redact(t) != *t) {
             return Ok(self.fail("an argument looks like a credential, so nothing was started: a command line is readable by every local user"));
         }
-        if let Some(bad) = paths.iter().find(|p| !inside(p)) {
+        if let Some(bad) = paths.iter().find(|p| !stays_in(&self.project, p)) {
             return Ok(self.fail(format!(
                 "{}: a path has to be relative and inside the project, with no .. in it",
                 self.redactor.redact(bad)
@@ -269,24 +298,21 @@ impl Server {
         }
 
         let mut child = Command::new(program);
-        child
-            .arg("--cwd")
-            .arg(&self.project)
-            .args(spec.argv)
-            .args(&opts);
+        child.arg("--cwd").arg(&self.project);
+        if let Some(config) = &self.paths.config_override {
+            child.arg("--config").arg(config);
+        }
+        child.args(spec.argv).args(&opts);
         if !pos.is_empty() {
             child.arg("--").args(&pos);
         }
-        child
-            .env_remove("BUSFACTORY_I_KNOW")
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = match child.spawn() {
+        child.env_remove("BUSFACTORY_I_KNOW");
+        let input = if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
+        let mut child = match child.run_spawn(input, Stdio::piped(), Stdio::piped()) {
             Ok(c) => c,
             Err(e) => return Ok(self.fail(format!("could not start busfactory: {e}"))),
         };

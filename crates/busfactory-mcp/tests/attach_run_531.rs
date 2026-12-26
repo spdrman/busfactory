@@ -26,6 +26,7 @@ const TOOLS: [&str; 4] = [
 struct Fake {
     sent: Mutex<Vec<Value>>,
     stop: Mutex<Option<Value>>,
+    old: std::sync::atomic::AtomicBool,
 }
 
 impl SessionLink for Fake {
@@ -44,6 +45,13 @@ impl SessionLink for Fake {
         self.sent.lock().unwrap().push(request.clone());
         match request["op"].as_str() {
             Some("next_stop") => Ok(json!({"stop": self.stop.lock().unwrap().take()})),
+            Some("attached_plan") if self.old.load(std::sync::atomic::Ordering::SeqCst) => {
+                Err("unknown op: want status, transcript, send".into())
+            }
+            Some("attached_plan") => Ok(json!({
+                "plan": {"route": "ship", "path": "/p/ship.toml", "scope": "project", "route_sha256": "abc123", "fingerprint": "fp1"},
+                "fingerprint": "fp1",
+            })),
             Some("attached_route_run") => Ok(json!({"journey": "run-01A", "state": "running"})),
             Some("attached_journey_status") => {
                 Ok(json!({"journeys": [{"journey": "run-01A", "stops": [
@@ -346,8 +354,10 @@ fn j531_a_start_and_a_resume_count_as_session_changes_and_status_does_not() {
 fn j531_start_and_resume_ask_the_user_and_status_does_not() {
     let (s, _home, _fake) = server(&["attach-run"], Redactor::new());
     let s = s.with_confirm(ConfirmConfig::default());
-    let form = s
-        .confirmation_form("attached_route_run", &json!({"name": "ship"}))
+    let form = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(s.confirmation_form_async("attached_route_run", &json!({"name": "ship"})))
         .expect("a form for a start");
     let schema = serde_json::to_value(&form).unwrap()["requestedSchema"].clone();
     assert_eq!(schema["properties"]["name"]["minLength"], 4);
@@ -355,11 +365,13 @@ fn j531_start_and_resume_ask_the_user_and_status_does_not() {
         schema["properties"].get("max_cost_usd").is_none(),
         "an attached stop has no cost cap (docs/MCP.md)"
     );
-    assert!(s
-        .confirmation_form(
+    assert!(tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(s.confirmation_form_async(
             "attached_journey_resume",
             &json!({"journey_id": "01JCRUN0000000000000000001"})
-        )
+        ))
         .is_some());
     assert!(s
         .confirmation_form("attached_journey_cancel", &json!({"journey": "run-01A"}))
@@ -432,5 +444,90 @@ fn j531_resume_carries_the_reconcile_list_and_cancel_and_resume_say_cancel_is_fi
         about("attached_journey_resume").contains("went down"),
         "{}",
         about("attached_journey_resume")
+    );
+}
+
+#[test]
+fn j531_the_form_shows_what_the_session_read_and_the_start_carries_its_fingerprint_818i() {
+    let (s, _home, fake) = server(&["attach-run"], Redactor::new());
+    let s = s.with_confirm(ConfirmConfig::default());
+    let form = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(s.confirmation_form_async("attached_route_run", &json!({"name": "ship"})))
+        .expect("a form for a start");
+    let message = serde_json::to_value(&form).unwrap()["message"].to_string();
+    assert!(
+        message.contains("abc123") && message.contains("/p/ship.toml"),
+        "{message}"
+    );
+    assert!(message.contains("not frozen"), "{message}");
+    let plan = fake
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|r| r["op"] == "attached_plan")
+        .cloned()
+        .expect("the session was asked for its plan");
+    assert_eq!(plan["target"], "ship");
+}
+
+#[test]
+fn j531_a_client_cannot_send_expect_to_an_attached_tool_818i() {
+    let (s, _home, fake) = server(&["attach-run"], Redactor::new());
+    let reply = call(
+        &s,
+        "attached_route_run",
+        json!({"name": "ship", "expect": "fp1"}),
+    );
+    let refused = match reply {
+        Ok(r) => r.is_error == Some(true),
+        Err(_) => true,
+    };
+    assert!(refused);
+    assert!(fake
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|r| r["op"] != "attached_route_run"));
+}
+
+#[test]
+fn j531_an_older_session_that_cannot_plan_is_refused_in_one_sentence_818i() {
+    let (s, _home, fake) = server(&["attach-run"], Redactor::new());
+    fake.old.store(true, std::sync::atomic::Ordering::SeqCst);
+    let s = s.with_confirm(ConfirmConfig::default());
+    let form = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(s.confirmation_form_async("attached_route_run", &json!({"name": "ship"})));
+    assert!(form.is_none());
+}
+
+#[test]
+fn j531_the_plan_and_the_start_carry_the_same_redacted_input_818k() {
+    let redactor = Redactor::new();
+    redactor.register(&AccountName("work".into()), KEY);
+    let (s, _home, fake) = server(&["attach-run"], redactor);
+    let args = json!({"name": "ship", "input": format!("use {KEY}")});
+    let _ = call(&s, "attached_route_run", args.clone());
+    let s = s.with_confirm(ConfirmConfig::default());
+    let _ = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(s.confirmation_form_async("attached_route_run", &args));
+    let sent = fake.sent.lock().unwrap();
+    let input_of = |op: &str| {
+        sent.iter()
+            .find(|r| r["op"] == op)
+            .unwrap_or_else(|| panic!("no {op} was sent"))["input"]
+            .clone()
+    };
+    assert_eq!(input_of("attached_plan"), input_of("attached_route_run"));
+    assert!(
+        !sent.iter().any(|r| r.to_string().contains(KEY)),
+        "the key went down: {sent:?}"
     );
 }

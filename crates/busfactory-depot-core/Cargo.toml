@@ -12,6 +12,7 @@ publish.workspace = true
 # and the workspace tests ban a network stack under both of them.
 [dependencies]
 async-trait = "0.1"
+busfactory-core.workspace = true
 hmac = "0.12"
 ignore = "0.4"
 regex = "1"

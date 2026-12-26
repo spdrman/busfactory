@@ -159,10 +159,11 @@ pub struct System {
 impl Ground for System {
     async fn began(&self, pid: u32) -> Option<String> {
         let out = tokio::task::spawn_blocking(move || {
+            use crate::process::Run;
             std::process::Command::new("ps")
                 .args(["-o", "lstart=", "-p", &pid.to_string()])
                 .env("LC_ALL", "C")
-                .output()
+                .run_output()
         })
         .await
         .ok()?

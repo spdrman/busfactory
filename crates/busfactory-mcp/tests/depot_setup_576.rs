@@ -89,7 +89,11 @@ fn server(depot_setup: bool, backend: Arc<Backend>) -> (Server, busfactory_testk
             }),
         })
         .with_host_shell(Arc::new(Shell))
-        .with_setup(backend);
+        .with_setup(backend)
+        .with_confirm(busfactory_mcp::ConfirmConfig {
+            elicit: false,
+            ..busfactory_mcp::ConfirmConfig::default()
+        });
     (server, home)
 }
 

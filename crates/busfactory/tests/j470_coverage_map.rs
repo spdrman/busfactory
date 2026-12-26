@@ -103,6 +103,8 @@ fn listed_tools() -> BTreeSet<String> {
         "skill-import",
         "session-prune",
         "extensions-test",
+        "driver-eval",
+        "config-edit",
         "tools",
     ]
     .iter()

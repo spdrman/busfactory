@@ -31,6 +31,7 @@ use crate::prompt::Sent;
 use crate::ui::Ui;
 
 /// The most of a transcript one read returns: its last 32 KiB.
+const LEAD_RUNNING: &str = "a lead is running in this session, and a route started through it is read again by the lead, so attached_route_run starts a route only while no lead runs; nothing was started";
 const TRANSCRIPT_MAX: usize = 32 * 1024;
 /// Session log rows one read returns without a `limit`, newest last.
 const LOG_ROWS: usize = 100;
@@ -294,6 +295,7 @@ pub fn msgs(
         | Ask::StopAck { .. }
         | Ask::StopToolCall { .. }
         | Ask::AttachedRouteRun { .. }
+        | Ask::AttachedPlan { .. }
         | Ask::AttachedJourneyStatus { .. }
         | Ask::AttachedJourneyCancel { .. }
         | Ask::AttachedJourneyResume { .. }
@@ -637,6 +639,7 @@ pub fn handle<G: Graph>(
                 | Ask::StopAck { .. }
                 | Ask::StopToolCall { .. }
                 | Ask::AttachedRouteRun { .. }
+                | Ask::AttachedPlan { .. }
                 | Ask::AttachedJourneyStatus { .. }
                 | Ask::AttachedJourneyCancel { .. }
                 | Ask::AttachedJourneyResume { .. }
@@ -967,10 +970,18 @@ fn attached<G: Graph>(
     step: &mut StepFn<G>,
 ) -> Result<Result<Json, String>, BusfactoryError> {
     let now = Instant::now();
+    let lead_runs = cx.lead_shift.is_some_and(|lead| {
+        app.graph
+            .read_key(&shift_key(lead, "status"))
+            .and_then(as_str)
+            .and_then(busfactory_core::ShiftStatus::parse)
+            .is_some_and(busfactory_core::ShiftStatus::is_active)
+    });
     // The attached run tools (#531) are the accepted attachment's, on a session that allows it.
     if matches!(
         ask,
         Ask::AttachedRouteRun { .. }
+            | Ask::AttachedPlan { .. }
             | Ask::AttachedJourneyStatus { .. }
             | Ask::AttachedJourneyCancel { .. }
             | Ask::AttachedJourneyResume { .. }
@@ -980,12 +991,31 @@ fn attached<G: Graph>(
                 "this session was not started with --control-attach".to_owned()
             ));
         }
-        if let Err(why) = ui.attach.holds(client) {
-            return Ok(Err(why));
+        if !matches!(ask, Ask::AttachedPlan { .. }) {
+            if let Err(why) = ui.attach.holds(client) {
+                return Ok(Err(why));
+            }
         }
     }
     Ok(match ask {
-        Ask::AttachedRouteRun { name, input } => {
+        Ask::AttachedPlan {
+            tool,
+            target,
+            input,
+        } => match ui.leadless.as_ref() {
+            Some(_) if tool == "attached_route_run" && lead_runs => Err(LEAD_RUNNING.to_owned()),
+            None => Err(
+                "this session has no route scheduler, so it cannot say what it would start".into(),
+            ),
+            Some((route, _)) => route
+                .attached_plan(tool, target, input)
+                .map(|(plan, fingerprint, _)| json!({ "plan": plan, "fingerprint": fingerprint })),
+        },
+        Ask::AttachedRouteRun {
+            name,
+            input,
+            expect,
+        } => {
             note_row(
                 app,
                 step,
@@ -1011,6 +1041,24 @@ fn attached<G: Graph>(
                 // The same command the keyboard's `/route run` sends: with no lead running the
                 // route tool takes it (#530). Only a run this start added is its handle, so an
                 // older run of the same route is never named, and with a lead running there is none.
+                if let Some(expect) = expect.as_deref() {
+                    if lead_runs {
+                        return Ok(Err(LEAD_RUNNING.to_owned()));
+                    }
+                    let Some((tool, stop)) = ui.leadless.as_ref() else {
+                        return Ok(Err("this session has no route scheduler, so it cannot compare what it would start".to_owned()));
+                    };
+                    return Ok(tool
+                        .attached_run(name, input, expect, stop)
+                        .map(|journey| {
+                            json!({
+                                "state": "starting",
+                                "route": name,
+                                "journey": journey.to_string(),
+                                "note": "watch it with attached_journey_status and pull its stops with next_stop",
+                            })
+                        }));
+                }
                 let before = ui
                     .leadless
                     .as_ref()
@@ -1088,6 +1136,7 @@ fn attached<G: Graph>(
         Ask::AttachedJourneyResume {
             journey_id,
             reconcile,
+            expect,
         } => {
             let Some((tool, stop)) = ui.leadless.as_ref() else {
                 return Ok(Err(
@@ -1102,7 +1151,7 @@ fn attached<G: Graph>(
                             .into(),
                     )),
                 };
-            match tool.resume_without_lead(journal, reconcile, stop) {
+            match tool.resume_without_lead(journal, reconcile, stop, expect.as_deref()) {
                 Ok(journey) => {
                     note_row(
                         app,
@@ -1325,13 +1374,10 @@ pub fn keyboard<G: Graph>(
         let said = match commands::parse_mcp(args) {
             Ok(McpCmd::Status) => return Some(Ok(ui.mcp.status())),
             Ok(McpCmd::Save) => {
-                let caps = ui.mcp.allowed();
-                let named = caps.iter().cloned().collect::<Vec<_>>().join(", ");
-                save(
-                    ui.config_file.as_deref(),
-                    [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())],
-                )
-                .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
+                let caps = ui.mcp.saved();
+                let named = caps.join(", ");
+                save(ui.config_file.as_deref(), [("mcp_allow", caps.into())])
+                    .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
             }
             Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
                 let lock = cmd == McpCmd::Lock;

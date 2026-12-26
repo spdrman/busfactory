@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! 09 section 2, `[tools] sandbox`: `bash` inside `bwrap` (Linux) or `sandbox-exec` (macOS) sees
 //! the project and `$TMPDIR` and not the user's home. These need the program to be installed and
 //! allowed to make a namespace, which a plain container does not allow; the test says so and

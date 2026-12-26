@@ -24,9 +24,20 @@ use crate::startup::{self, not_ready, Ctx};
 use crate::term;
 
 /// Returns the process exit code.
-pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, BusfactoryError> {
+pub fn run(global: Global, mut args: RunArgs, redactor: Redactor) -> Result<u8, BusfactoryError> {
+    let start = crate::start::Start::load(&global, &mut args)?;
+    if let Some(code) = crate::run_plan::gate(&start, &global, &args)? {
+        return Ok(code);
+    }
+    if let Some(name) = args.route.as_ref().filter(|_| args.ask_approval) {
+        crate::journey_cmd::ensure_approved(&start, &global, name, &redactor)?;
+    }
+    if global.expect.is_some() {
+        crate::start::pause_after_compare();
+    }
     let json = global.json;
     let mut ctx = Ctx::new(global, args, redactor);
+    ctx.start = Some(start);
     let started = startup::start(startup::steps(), &mut ctx)?;
     let driven = drive(&mut ctx);
     let verdict = verdict(ctx.finished.as_ref(), ctx.interrupted).and_then(|()| {

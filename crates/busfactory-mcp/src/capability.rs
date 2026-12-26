@@ -65,6 +65,7 @@ struct Mirror {
     locked: bool,
     allowed: BTreeSet<String>,
     denied: BTreeSet<String>,
+    all: bool,
     /// What each client switched on for itself, and whether the session has accepted it.
     own: HashMap<String, BTreeSet<String>>,
     accepted: HashMap<String, bool>,
@@ -122,6 +123,11 @@ impl Shared {
     pub(crate) fn global(&self) -> Caps {
         let m = self.mirror();
         let mut caps = self.base.clone();
+        if m.all {
+            ALL.iter().for_each(|c| {
+                caps.set(c, true);
+            });
+        }
         m.allowed.iter().for_each(|c| {
             caps.set(c, true);
         });
@@ -157,6 +163,20 @@ impl Shared {
             self.hosts.load(Ordering::Relaxed),
             changeable,
         )
+    }
+
+    pub(crate) fn lists(&self, client: &str, tool: &str) -> bool {
+        let caps = self.merged(client);
+        crate::every_tool().iter().any(|t| t.name == tool)
+            && busfactory_core::mcp_tools::by_name(tool).is_some_and(|r| {
+                r.needs.listed(
+                    |cap| caps.on(cap),
+                    self.linked(),
+                    self.depot.load(Ordering::Relaxed),
+                    self.hosts.load(Ordering::Relaxed),
+                    self.accepted(client),
+                )
+            })
     }
 
     /// The tools `client` is listed.
@@ -215,6 +235,7 @@ impl Shared {
             let before = (
                 m.rev,
                 m.locked,
+                m.all,
                 m.allowed.clone(),
                 m.denied.clone(),
                 m.own.get(client).cloned(),
@@ -224,6 +245,7 @@ impl Shared {
                 Some(a) => {
                     m.rev = a["rev"].as_u64().unwrap_or(0);
                     m.locked = a["locked"].as_bool().unwrap_or(false);
+                    m.all = a["all"].as_bool().unwrap_or(false);
                     m.allowed = strings(&a["allowed"]);
                     m.denied = strings(&a["denied"]);
                     m.own.insert(client.to_owned(), strings(&a["own"]));
@@ -244,6 +266,7 @@ impl Shared {
             let after = (
                 m.rev,
                 m.locked,
+                m.all,
                 m.allowed.clone(),
                 m.denied.clone(),
                 m.own.get(client).cloned(),

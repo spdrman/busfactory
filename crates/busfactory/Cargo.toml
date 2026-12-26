@@ -53,6 +53,7 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 subtle = "2"
 rpassword = "7"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v7"] }
@@ -73,7 +74,6 @@ tempfile = "3"
 # The desktop's read side, for the TUI and desktop parity test (#313).
 busfactory-bridge = { path = "../busfactory-bridge" }
 busfactory-testkit.workspace = true
-serde = { version = "1", features = ["derive"] }
 zstd = "0.13"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net", "io-util", "test-util"] }
 regex = "1"

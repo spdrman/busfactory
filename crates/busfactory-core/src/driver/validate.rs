@@ -234,8 +234,24 @@ pub fn validate(def: &DriverDef, cx: &ValidateCx) -> Report {
 /// Validates a definition file, or every `*.md` in a directory (at most 1,000). Files that do not
 /// parse are errors here, where discovery would skip them with a warning; two files in one
 /// directory with one name are an error on the second.
+pub fn leaves_project(path: &Path, project: &Path) -> bool {
+    path.starts_with(project)
+        && match (fs::canonicalize(path), fs::canonicalize(project)) {
+            (Ok(real), Ok(root)) => !real.starts_with(&root),
+            _ => false,
+        }
+}
+
 pub fn validate_path(path: &Path, cx: &ValidateCx) -> Report {
     let mut r = Report::default();
+    if leaves_project(path, cx.project_dir) {
+        r.warnings.push(Finding {
+            path: Some(path.to_owned()),
+            field: "path".into(),
+            message: "skipped: a link that leaves the project".into(),
+        });
+        return r;
+    }
     let files = if path.is_dir() {
         let (files, more) = list_md(path);
         if more {
@@ -250,8 +266,27 @@ pub fn validate_path(path: &Path, cx: &ValidateCx) -> Report {
         vec![path.to_owned()]
     };
     let mut seen: BTreeMap<DriverName, PathBuf> = BTreeMap::new();
+    let scanned = path.is_dir().then(|| {
+        [path, cx.project_dir]
+            .iter()
+            .filter_map(|p| fs::canonicalize(p).ok())
+            .collect::<Vec<_>>()
+    });
     for file in files {
         let at = Some(file.clone());
+        let leaves = scanned.as_ref().is_some_and(|roots| {
+            fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink())
+                && fs::canonicalize(&file)
+                    .map_or(true, |real| !roots.iter().any(|r| real.starts_with(r)))
+        });
+        if leaves {
+            r.warnings.push(Finding {
+                path: at,
+                field: "path".into(),
+                message: "skipped: a link that leaves the project".into(),
+            });
+            continue;
+        }
         let finding = |field: &str, message: String| Finding {
             path: at.clone(),
             field: field.into(),
