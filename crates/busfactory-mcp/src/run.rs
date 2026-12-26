@@ -689,9 +689,11 @@ impl Runs {
             let view = e.view.lock().unwrap_or_else(|p| p.into_inner());
             spent += view.cost_usd.unwrap_or_else(|| {
                 let known = (self.known_usd(view.journal) - e.before_usd).max(view.usage.2);
-                let known = known.clamp(0.0, e.max_cost_usd);
-                lost += e.max_cost_usd - known;
-                killed += 1;
+                let known = known.max(0.0);
+                if known < e.max_cost_usd {
+                    lost += e.max_cost_usd - known;
+                    killed += 1;
+                }
                 known
             });
         }

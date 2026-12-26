@@ -211,6 +211,7 @@ fn issue_800_3_resizing_the_window_while_the_cli_prints_wide_text_never_freezes_
     start(&mut t, "alpha", "one");
     wait_for("the first beats", || (beat() > 20).then_some(()));
     t.keys("\u{1b}2");
+    t.shows("Up/Down CLI");
     for step in 0..40u16 {
         t.resize(140 - (step * 7) % 61, 45 - step % 9);
         std::thread::sleep(Duration::from_millis(150));

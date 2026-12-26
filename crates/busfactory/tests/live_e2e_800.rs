@@ -1126,10 +1126,11 @@ fn issue_800_the_tab_says_why_y_does_not_go_on() {
     t.keys("y");
     says(&mut t, "It can't go on. ");
     assert!(!t.text().contains("[ Not now ]"), "{}", t.text());
-    t.keys(SURE);
     says(&mut t, "never reported a cost");
     says(&mut t, "busfactory route run alpha --cwd '");
     says(&mut t, "-- 'one'");
+    t.keys(SURE);
+    t.shows("Enter does nothing here");
     assert_eq!(did(&home, "start").len(), 1);
 }
 
@@ -1705,7 +1706,7 @@ fn issue_800_the_limit_typed_in_the_mcp_form_ends_a_live_journey() {
         (None, &["--max-cost-usd", "0.6"][..], 0.6),
     ] {
         let home = home();
-        ready(&home, "alpha", &"pay\n".repeat(5));
+        ready(&home, "alpha", "pay\npay\nwait: never\n");
         let mut client = mcp(&home, flags, typed);
         let started = runs(&mut client, "alpha");
         let ended = over(&mut client, &started);
@@ -1783,7 +1784,7 @@ fn left_by_a_client(home: &Xdg, prompt: &str) -> (String, PathBuf) {
 
 #[test]
 fn issue_800_a_resume_keeps_the_limit_that_was_typed_and_does_not_raise_it() {
-    let says = "cost an estimated $0.84 and the limit is $0.50";
+    let limit = "cost an estimated $0.84 and the limit is $0.50";
     for raised in [None, Some("9")] {
         let home = home();
         let (id, dir) = left_by_a_client(&home, "pay\nwait: go\n");
@@ -1797,7 +1798,7 @@ fn issue_800_a_resume_keeps_the_limit_that_was_typed_and_does_not_raise_it() {
         let out = resumed.output().unwrap();
         assert_ne!(out.status.code(), Some(0), "{}", stderr(&out));
         let live = kept(&dir).to_string();
-        assert!(live.contains(says), "{raised:?}: {live}");
+        assert!(live.contains(limit), "{raised:?}: {live}");
     }
     let home = home();
     left_by_a_client(&home, "pay\nwait: go\n");
@@ -1806,14 +1807,39 @@ fn issue_800_a_resume_keeps_the_limit_that_was_typed_and_does_not_raise_it() {
     t.keys("\u{1b}2");
     t.shows("y goes on with all of it");
     t.keys("y");
-    says_narrow(&mut t, "Stops once the cost it knows of reaches ~$0.50.");
+    t.shows("Go on with");
+    t.resize(76, 40);
+    says(&mut t, "Stops once the cost it knows of reaches ~$0.50.");
     t.keys(SURE);
-    says_narrow(&mut t, says);
+    says(&mut t, limit);
 }
 
-fn says_narrow(t: &mut Terminal, text: &str) {
-    t.resize(76, 40);
-    says(t, text);
+#[test]
+fn issue_800_y_does_not_go_on_with_a_journey_that_went_on_headless() {
+    let home = home();
+    let (id, dir) = left_by_a_client(&home, "pay\nwait: go\n");
+    let refuses = |t: &mut Terminal| {
+        says(t, "went on headless, and the terminal UI does not count");
+        says(t, &format!("busfactory route resume {id} --headless"));
+    };
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("y goes on with all of it");
+    std::fs::write(dir.join("headless"), "").unwrap();
+    goes_on(&mut t);
+    refuses(&mut t);
+    drop(t);
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("y says why it can't go on");
+    t.keys("y");
+    refuses(&mut t);
+    let shown = t.text();
+    assert!(!shown.contains("Go on with"), "{shown}");
+    assert!(!shown.contains("Stops once"), "{shown}");
+    assert_eq!(did(&home, "start").len(), 1);
 }
 
 #[test]
@@ -1834,7 +1860,7 @@ fn issue_800_a_journey_with_a_typed_limit_does_not_go_on_when_its_cost_is_not_kn
 fn issue_800_the_variable_holds_a_live_journey_in_both_uis() {
     let text = "cost an estimated $0.84 and the limit is $0.50";
     let home = home();
-    ready(&home, "alpha", &"pay\n".repeat(5));
+    ready(&home, "alpha", "pay\npay\nwait: never\n");
     let limited = |args: &[&str]| {
         let mut started = program(&home, args);
         started.env("BUSFACTORY_MAX_COST_USD", "0.5");

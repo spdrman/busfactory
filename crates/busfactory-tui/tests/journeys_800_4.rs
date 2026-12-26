@@ -1521,7 +1521,7 @@ fn issue_800_y_says_why_and_offers_nothing_when_the_cost_is_not_known() {
     r.press(ch('y'));
     r.press(key(KeyCode::Right));
     r.0.set_costs(std::iter::once((id(1), refused())).collect());
-    assert!(words(&r, (76, 24)).contains("It can't go on, because"));
+    assert!(words(&r, (76, 24)).contains("It can't go on, y says why."));
     assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
     assert!(words(&r, (80, 24)).contains(says));
 }

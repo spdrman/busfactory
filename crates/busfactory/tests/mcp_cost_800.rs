@@ -232,10 +232,8 @@ fn issue_800_the_form_offers_no_more_than_the_limit_of_the_config() {
     assert_eq!(form["maximum"], 0.08, "{form}");
 }
 
-#[test]
-fn issue_800_a_headless_journey_keeps_its_limit_over_a_kill() {
-    let (home, posts) = home(3);
-    let mut going = command(home.path());
+fn killed_at_the_third_message(home: &Path, posts: &AtomicUsize) -> String {
+    let mut going = command(home);
     going.args(["route", "run", "chain", "x"]);
     going.env("BUSFACTORY_MAX_COST_USD", "0.12");
     let mut going = going.spawn().unwrap();
@@ -244,9 +242,30 @@ fn issue_800_a_headless_journey_keeps_its_limit_over_a_kill() {
     });
     going.kill().unwrap();
     going.wait().unwrap();
-    let runs = home.path().join(".local/state/busfactory/route-runs");
+    let runs = home.join(".local/state/busfactory/route-runs");
     let id = std::fs::read_dir(runs).unwrap().flatten().next().unwrap();
-    let id = id.file_name().into_string().unwrap();
+    id.file_name().into_string().unwrap()
+}
+
+#[test]
+fn issue_800_the_form_of_a_resume_says_that_earlier_spending_does_not_count() {
+    let (home, posts) = home(3);
+    let id = killed_at_the_third_message(home.path(), &posts);
+    let mut client = client(home.path(), &["--max-cost-usd", "1"], json!(0.5));
+    client
+        .call("journey_resume", json!({ "journey_id": id }))
+        .unwrap();
+    let form = &client.elicitations[0]["requestedSchema"]["properties"]["max_cost_usd"];
+    assert_eq!(
+        form["description"],
+        "Stops once the cost it knows of reaches this. Each working shift or CLI can go over by one message. What was spent before the resume doesn't count for it. 1 USD is the highest limit you can give."
+    );
+}
+
+#[test]
+fn issue_800_a_headless_journey_keeps_its_limit_over_a_kill() {
+    let (home, posts) = home(3);
+    let id = killed_at_the_third_message(home.path(), &posts);
     let out = command(home.path())
         .args(["route", "resume", &id, "--not-applied", "a"])
         .env("BUSFACTORY_MAX_COST_USD", "9")

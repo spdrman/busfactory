@@ -71,7 +71,7 @@ The first tab is the screen there always was. Every journey gets a tab of its ow
 | `a` | answer the question a CLI asked with `gate_request`, whichever row is chosen. When several ask, the chosen row comes first and then the oldest question, and the line I type in names the stop. When nobody asks the tab says so |
 | `f` | fail the stop of the chosen CLI. The route may try it again |
 | `x` | stop the stop of the chosen CLI for good. Other journeys go on |
-| `y` | go on with an interrupted journey. It asks first and says at what cost it stops (each working CLI can go over by one message, and stops that are not live do not count), which drivers have a limit of their own, and what was spent, with "at least" when a CLI never reported its cost. A journey with a limit and an unknown cost is not offered at all: the tab says why and what to run instead |
+| `y` | go on with an interrupted journey. It asks first and says at what cost it stops (each working CLI can go over by one message, and stops that are not live do not count), which drivers have a limit of their own, and what was spent, with "at least" when a CLI never reported its cost. A journey with a limit and an unknown cost, or one that went on with `--headless`, is not offered at all: the tab says why and what to run instead |
 | `d` | discard an interrupted journey for good |
 | `Ctrl+C` | ask about quitting. A second `Ctrl+C` stops every CLI and quits |
 | `w` | close the tab, and stop the journey if it is still going. The tab then goes when I leave it |
@@ -130,7 +130,7 @@ The exit code of `route run` and `route resume` is the lead's only when the jour
 | 9 | needs a person: an approval, a question or a decision after a crash |
 | 10 | failed |
 
-`--headless` runs the live stops as the headless child instead. A permission prompt is a denial there. It is never chosen for me, and a journey that began with it stays that way when it is resumed.
+`--headless` runs the live stops as the headless child instead. A permission prompt is a denial there. It is never chosen for me, and a journey that began or went on with it stays that way when it is resumed. The terminal UI doesn't count what headless stops cost, so `y` doesn't go on with such a journey. Its tab shows the `route resume` command, which does count it.
 
 ## What is kept
 
