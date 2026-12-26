@@ -518,3 +518,26 @@ fn a_call_inside_the_process_to_a_tool_that_asks_is_never_run_unasked_818e() {
         Err(Err(e)) => panic!("expected the refusal to say it cannot be asked: {e:?}"),
     }
 }
+
+#[test]
+fn the_list_of_every_tool_is_built_once_and_membership_agrees_with_the_listing_818f() {
+    assert!(std::ptr::eq(every_tool().as_ptr(), every_tool().as_ptr()));
+    let mut caps = Caps::default();
+    for cap in ["write", "run", "driver-new", "tools", "depot-control"] {
+        let _ = caps.allow(cap);
+    }
+    let (server, _home) = server_with(caps);
+    let listed: BTreeSet<String> = server
+        .tools_for("c")
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    for row in TABLE {
+        assert_eq!(
+            server.shared.lists("c", row.name),
+            listed.contains(row.name),
+            "{}",
+            row.name
+        );
+    }
+}

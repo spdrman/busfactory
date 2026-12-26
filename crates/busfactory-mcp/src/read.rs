@@ -474,6 +474,40 @@ impl Server {
         .unwrap_or_default()
     }
 
+    pub(crate) fn driver_file_the_run_uses(
+        &self,
+        name: &str,
+    ) -> Result<Option<(String, std::path::PathBuf)>, String> {
+        let loaded = busfactory_core::config::load(
+            &self.config.join("config.toml"),
+            Some(
+                &busfactory_core::persist::paths::project_dir(&self.project).join("settings.toml"),
+            ),
+        )
+        .map_err(|e| format!("the config does not load: {e}"))?;
+        let dirs = |listed: &[String]| -> Vec<std::path::PathBuf> {
+            listed.iter().map(|d| self.project.join(d)).collect()
+        };
+        let found = driver::discover::discover(
+            None,
+            &self.project,
+            Some(&self.config.join("drivers")),
+            &dirs(&loaded.config.drivers.extra_dirs),
+            &dirs(&loaded.config.drivers.trusted_dirs),
+        )
+        .map_err(|e| format!("driver discovery failed: {e}"))?;
+        let wanted = busfactory_core::ids::DriverName::new(name).map_err(|e| e.to_string())?;
+        let def = found
+            .drivers
+            .get(&wanted)
+            .ok_or_else(|| format!("no driver named {wanted}"))?;
+        Ok(def
+            .source
+            .path
+            .clone()
+            .map(|path| (format!("{:?} scope", def.source.scope), path)))
+    }
+
     /// The drivers the CLI's `driver list --json` shows.
     pub(crate) fn driver_rows(&self) -> Vec<Value> {
         let found = self.discovered();

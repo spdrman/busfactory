@@ -296,10 +296,23 @@ impl Server {
                 let named = crate::depot_fleet::bus_named(t, args);
                 if let Some(label) = named {
                     match world.and_then(|w| w.bus.as_ref()) {
-                        Some((id, host)) => message.push_str(&say(
-                            " That name is the node {} on the host {}, and that node is the one changed.",
-                            &[id, host],
-                        )),
+                        Some((id, host)) => {
+                            message.push_str(&say(
+                                " That name is the node {} on the host {}, and that node is the one changed.",
+                                &[id, host],
+                            ));
+                            if t == "depot_bus_check_out" {
+                                let names = if label.eq_ignore_ascii_case(host) {
+                                    host.clone()
+                                } else {
+                                    format!("{label}, {host}")
+                                };
+                                message.push_str(&say(
+                                    " The names it looks for in fleet.expected_buses: {}.",
+                                    &[&names],
+                                ));
+                            }
+                        }
                         None if t == "depot_cache_drop" => message.push_str(&say(
                             " {} is not in the fleet now, so what is forgotten is the name as given.",
                             &[label],
@@ -370,6 +383,7 @@ impl Server {
 
     fn inputs_note(&self, tool: &str, args: &Value, name: &str) -> Result<String, String> {
         let mut said = String::new();
+        let mut built_in = String::new();
         let mut note = |what: &str, path: std::path::PathBuf| -> Result<(), String> {
             let (real, sha) = crate::digest::of(&path)?;
             said.push_str(&say(
@@ -385,16 +399,20 @@ impl Server {
                     .join("evals")
                     .join(name),
             )?;
-            let driver = busfactory_core::persist::paths::project_dir(&self.project)
-                .join("drivers")
-                .join(format!("{name}.md"));
-            if driver.exists() {
-                note("the driver definition", driver)?;
+            match self.driver_file_the_run_uses(name)? {
+                Some((scope, file)) => {
+                    note(&format!("the driver {name}, as the run resolves it ({scope}), from"), file)?
+                }
+                None => built_in = say(
+                    " The driver {} is built in, so no file of the project or the user stands behind it.",
+                    &[name],
+                ),
             }
         }
         for given in crate::cmd::input_paths(tool, args) {
             note("the files in", self.project.join(given))?;
         }
+        said.push_str(&built_in);
         if said.is_empty() {
             let reads_a_file = [
                 "route_run",
@@ -832,7 +850,7 @@ impl Server {
         self.shared.sync(who);
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
         let started = Instant::now();
-        if !self.shared.tools_for(who).iter().any(|t| t.name == tool) {
+        if !self.shared.lists(who, tool) {
             if !gated(tool) {
                 return Gate::NoQuestionNeeded(Decision::unasked());
             }
@@ -923,7 +941,7 @@ impl Server {
                     Ok(()) => {
                         self.shared.sync(who);
                         let again = self.world(tool, &args).await;
-                        let still_on = self.shared.tools_for(who).iter().any(|t| t.name == tool);
+                        let still_on = self.shared.lists(who, tool);
                         match self.plan(tool, &args, again.as_ref()) {
                             Ok(_) if !still_on => {
                                 return Gate::Refused(self.unknown_tool(tool));
@@ -957,7 +975,7 @@ impl Server {
     ) -> Result<Decision, Result<CallToolResult, ErrorData>> {
         let who = self.who(client);
         self.shared.sync(who);
-        if !self.shared.tools_for(who).iter().any(|t| t.name == tool) {
+        if !self.shared.lists(who, tool) {
             if !gated(tool) {
                 return Ok(Decision::unasked());
             }

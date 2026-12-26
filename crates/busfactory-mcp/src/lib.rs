@@ -619,7 +619,7 @@ impl Server {
                 None,
             ));
         }
-        if !self.shared.tools_for(who).iter().any(|t| t.name == name) {
+        if !self.shared.lists(who, name) {
             return Err(self.unknown_tool(name));
         }
         let limited = self
@@ -984,7 +984,12 @@ pub fn serve_stdio(server: Server) -> Result<(), String> {
 }
 
 /// The tools a set of flags lists, in the epic's table order. A tool that is off is not listed.
-pub(crate) fn every_tool() -> Vec<Tool> {
+pub(crate) fn every_tool() -> &'static [Tool] {
+    static EVERY: std::sync::OnceLock<Vec<Tool>> = std::sync::OnceLock::new();
+    EVERY.get_or_init(build_every_tool)
+}
+
+fn build_every_tool() -> Vec<Tool> {
     let item = json!({
         "type": "object",
         "properties": {
@@ -1047,14 +1052,16 @@ pub(crate) fn listing(
     hosts: bool,
     changeable: bool,
 ) -> Vec<Tool> {
-    let mut tools = every_tool();
-    tools.retain(|t| {
-        by_name(&t.name).is_some_and(|r| {
-            r.needs
-                .listed(|cap| caps.on(cap), session, depot, hosts, changeable)
+    every_tool()
+        .iter()
+        .filter(|t| {
+            by_name(&t.name).is_some_and(|r| {
+                r.needs
+                    .listed(|cap| caps.on(cap), session, depot, hosts, changeable)
+            })
         })
-    });
-    tools
+        .cloned()
+        .collect()
 }
 
 /// The shared schema object of a tool.

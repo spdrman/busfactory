@@ -210,15 +210,16 @@ pub(crate) async fn answer(
                 .bus_standing(&bus, standing, &why(tool, m, "why")?, false)
                 .await?;
             let given = short(tool, m, "name", NAME_MAX)?;
-            if tool == "depot_bus_check_out" && !given.eq_ignore_ascii_case(&bus) {
-                let dropped = fleet.drop_expected(&given).await?;
-                let listed = dropped || done["dropped_from_expected"].as_bool().unwrap_or(false);
-                done["dropped_from_expected"] = json!(listed);
-                done["expected_buses_removed"] = json!(if dropped {
-                    vec![given.clone()]
-                } else {
-                    Vec::new()
-                });
+            if tool == "depot_bus_check_out" {
+                let mut removed = Vec::new();
+                if done["dropped_from_expected"].as_bool().unwrap_or(false) {
+                    removed.push(bus.clone());
+                }
+                if !given.eq_ignore_ascii_case(&bus) && fleet.drop_expected(&given).await? {
+                    removed.push(given.clone());
+                }
+                done["dropped_from_expected"] = json!(!removed.is_empty());
+                done["expected_buses_removed"] = json!(removed);
             }
             done
         }
@@ -324,7 +325,7 @@ pub(crate) fn confirm_message(tool: &str, args: &Value, target: &str) -> String 
     match tool {
         "depot_yard_maintain" if args["now"] == true => say("Confirm: take the bus {} out of placement now. Its label comes off at once and the passengers riding there are stopped.", &[target]),
         "depot_yard_maintain" => say("Confirm: drain the bus {}. It takes no new passengers, the ones riding finish, then its label comes off and it waits in the yard until it is checked in again.", &[target]),
-        "depot_bus_check_out" => say("Confirm: take the bus {} out of the fleet. Its label is dropped and its name leaves fleet.expected_buses in the depot config on this machine.", &[target]),
+        "depot_bus_check_out" => say("Confirm: take the bus {} out of the fleet. Its label is dropped, and each name it goes by that fleet.expected_buses lists in the depot config on this machine is taken out.", &[target]),
         "depot_guard_update" => {
             let image = field("image");
             let mut said = say(

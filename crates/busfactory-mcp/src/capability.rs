@@ -165,6 +165,20 @@ impl Shared {
         )
     }
 
+    pub(crate) fn lists(&self, client: &str, tool: &str) -> bool {
+        let caps = self.merged(client);
+        crate::every_tool().iter().any(|t| t.name == tool)
+            && busfactory_core::mcp_tools::by_name(tool).is_some_and(|r| {
+                r.needs.listed(
+                    |cap| caps.on(cap),
+                    self.linked(),
+                    self.depot.load(Ordering::Relaxed),
+                    self.hosts.load(Ordering::Relaxed),
+                    self.accepted(client),
+                )
+            })
+    }
+
     /// The tools `client` is listed.
     pub(crate) fn tools_for(&self, client: &str) -> Vec<Tool> {
         self.list(&self.merged(client), self.accepted(client))
