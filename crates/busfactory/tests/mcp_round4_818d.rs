@@ -637,6 +637,8 @@ fn a_bus_label_that_moves_to_another_node_after_the_question_changes_nothing_818
             let config = f.operator();
             std::thread::sleep(std::time::Duration::from_millis(600));
             let back = BACK.lock().unwrap().clone().unwrap();
+            let coordinator = f._coordinator.clone();
+            let runtime = f._runtime.handle().clone();
             let relabel = move || {
                 back.remove_bus("n1");
                 back.add_bus_info(busfactory_depot_core::bus::BusInfo {
@@ -665,7 +667,7 @@ fn a_bus_label_that_moves_to_another_node_after_the_question_changes_nothing_818
                     disk_cache_bytes: None,
                     load: None,
                 });
-                std::thread::sleep(std::time::Duration::from_secs(11));
+                runtime.block_on(coordinator.reconcile()).unwrap();
             };
             let mut c = client(&f, &config, None, p, "depot-control");
             let args = json!({ "name": "mars", "why": "818d" });
