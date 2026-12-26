@@ -54,7 +54,7 @@ impl ChildSpec {
         &self,
         args: &[String],
         wall: Duration,
-        mut caller: Option<tokio::sync::oneshot::Receiver<()>>,
+        mut stop: Option<Box<dyn FnMut() -> bool + Send>>,
     ) -> Result<Finished, String> {
         let mut command = Command::new(&self.program);
         command.arg("--cwd").arg(&self.project);
@@ -82,13 +82,7 @@ impl ChildSpec {
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
                 Ok(None)
-                    if started.elapsed() < wall
-                        && !caller.as_mut().is_some_and(|c| {
-                            matches!(
-                                c.try_recv(),
-                                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
-                            )
-                        }) =>
+                    if started.elapsed() < wall && !stop.as_mut().is_some_and(|stop| stop()) =>
                 {
                     thread::sleep(Duration::from_millis(20));
                 }
@@ -110,5 +104,49 @@ impl ChildSpec {
             stdout: out.join().unwrap_or_default(),
             stderr: err.join().unwrap_or_default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_stop_from_the_caller_ends_the_child_818k() {
+        let home = busfactory_testkit::xdg_temp();
+        let program = home.path().join("hang.sh");
+        let pid = home.path().join("pid");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho $$ > {}\nexec sleep 25\n", pid.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let spec = ChildSpec {
+            program,
+            project: home.path().to_path_buf(),
+            config: None,
+        };
+        let began = Instant::now();
+        let stop_after = Duration::from_millis(400);
+        let done = spec.run(
+            &[],
+            Duration::from_secs(20),
+            Some(Box::new(move || began.elapsed() > stop_after)),
+        );
+        assert!(done.is_err());
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let child: u32 = std::fs::read_to_string(&pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let alive = Command::new("kill")
+            .args(["-0", child.to_string().as_str()])
+            .run_status()
+            .unwrap()
+            .success();
+        assert!(!alive, "the plan child {child} still runs");
     }
 }

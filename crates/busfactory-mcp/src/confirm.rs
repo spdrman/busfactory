@@ -458,7 +458,8 @@ impl Server {
             let roster = self.roster()?;
             for stop in stops {
                 let driver = stop["driver"]["name"].as_str().unwrap_or("");
-                if stop["driver"]["missing"] == true || !roster.iter().any(|d| d.as_str() == driver)
+                if stop["driver"]["missing"] == true
+                    || (tool != "journey_resume" && !roster.iter().any(|d| d.as_str() == driver))
                 {
                     return Err(format!(
                         "the route uses the driver {driver}, which this server does not list, so nothing was started"
@@ -615,12 +616,17 @@ impl Server {
         tool: &str,
         args: &Value,
     ) -> Option<ElicitRequestParams> {
-        let world = self.world(tool, args).await;
+        let world = self.world(tool, args, None).await;
         let plan = self.plan(tool, args, world.as_ref()).ok()?;
         self.form_from(&plan, args)
     }
 
-    pub(crate) async fn world(&self, tool: &str, args: &Value) -> Option<World> {
+    pub(crate) async fn world(
+        &self,
+        tool: &str,
+        args: &Value,
+        cancelled: Option<Box<dyn Fn() -> bool + Send>>,
+    ) -> Option<World> {
         match tool {
             crate::setup::APPLY => {
                 let shell = self.host_shell.as_ref()?;
@@ -660,7 +666,7 @@ impl Server {
                 };
                 let asked = self.session.as_ref()?.call_quick(
                     t,
-                    json!({ "op": "attached_plan", "tool": t, "target": target, "input": input }),
+                    json!({ "op": "attached_plan", "tool": t, "target": target, "input": self.redactor.redact(input) }),
                 );
                 let planned = asked.map_err(|why| {
                     if why.contains("unknown op") {
@@ -687,8 +693,15 @@ impl Server {
                     (Ok(mut argv), Ok(spec)) => {
                         argv.insert(0, "--plan".to_owned());
                         let (alive, gone) = tokio::sync::oneshot::channel::<()>();
+                        let mut gone = gone;
+                        let stop: Box<dyn FnMut() -> bool + Send> = Box::new(move || {
+                            matches!(
+                                gone.try_recv(),
+                                Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+                            ) || cancelled.as_ref().is_some_and(|cancelled| cancelled())
+                        });
                         let done = tokio::task::spawn_blocking(move || {
-                            spec.run(&argv, Duration::from_secs(30), Some(gone))
+                            spec.run(&argv, Duration::from_secs(30), Some(stop))
                         })
                         .await
                         .map_err(|e| format!("the plan child could not be waited for: {e}"))
@@ -950,7 +963,7 @@ impl Server {
         args: &Value,
         client: Option<&Implementation>,
     ) -> Option<InputRequiredResult> {
-        let world = self.world(tool, args).await;
+        let world = self.world(tool, args, None).await;
         self.ask_with(tool, args, client, world.as_ref())
     }
 
@@ -962,7 +975,7 @@ impl Server {
         state: &str,
         answers: Option<&InputResponses>,
     ) -> Result<Approved, String> {
-        let world = self.world(tool, args).await;
+        let world = self.world(tool, args, None).await;
         self.resume_with(tool, args, client, state, answers, world.as_ref())
     }
 
@@ -1133,7 +1146,10 @@ impl Server {
             Outcome::Refused(text) => return refuse("confirm/refused", text),
             Outcome::Ask => {}
         }
-        let world = self.world(tool, &args).await;
+        let ct = context.ct.clone();
+        let world = self
+            .world(tool, &args, Some(Box::new(move || ct.is_cancelled())))
+            .await;
         let planned = self.plan(tool, &args, world.as_ref()).and_then(|plan| {
             self.form_from(&plan, &args)
                 .map(|form| (plan, form))
@@ -1181,7 +1197,7 @@ impl Server {
                     Err(why) => Err(why),
                     Ok(max_cost_usd) => {
                         self.shared.sync(who);
-                        let again = self.world(tool, &args).await;
+                        let again = self.world(tool, &args, None).await;
                         let still_on = self.shared.lists(who, tool);
                         match self.plan(tool, &args, again.as_ref()) {
                             Ok(_) if !still_on => {

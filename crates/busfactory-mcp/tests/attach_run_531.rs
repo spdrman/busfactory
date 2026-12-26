@@ -505,3 +505,29 @@ fn j531_an_older_session_that_cannot_plan_is_refused_in_one_sentence_818i() {
         .block_on(s.confirmation_form_async("attached_route_run", &json!({"name": "ship"})));
     assert!(form.is_none());
 }
+
+#[test]
+fn j531_the_plan_and_the_start_carry_the_same_redacted_input_818k() {
+    let redactor = Redactor::new();
+    redactor.register(&AccountName("work".into()), KEY);
+    let (s, _home, fake) = server(&["attach-run"], redactor);
+    let args = json!({"name": "ship", "input": format!("use {KEY}")});
+    let _ = call(&s, "attached_route_run", args.clone());
+    let s = s.with_confirm(ConfirmConfig::default());
+    let _ = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(s.confirmation_form_async("attached_route_run", &args));
+    let sent = fake.sent.lock().unwrap();
+    let input_of = |op: &str| {
+        sent.iter()
+            .find(|r| r["op"] == op)
+            .unwrap_or_else(|| panic!("no {op} was sent"))["input"]
+            .clone()
+    };
+    assert_eq!(input_of("attached_plan"), input_of("attached_route_run"));
+    assert!(
+        !sent.iter().any(|r| r.to_string().contains(KEY)),
+        "the key went down: {sent:?}"
+    );
+}

@@ -424,3 +424,69 @@ fn j531_a_session_without_a_route_scheduler_says_it_cannot_plan_818i() {
     .unwrap_err();
     assert!(why.contains("route scheduler"), "{why}");
 }
+
+const LIVE_LEAD: &str = "a lead is running";
+
+fn plan(r: &mut Rig, input: &str) -> Result<Json, String> {
+    call(
+        r,
+        Ask::AttachedPlan {
+            tool: "attached_route_run".into(),
+            target: "xl".into(),
+            input: input.into(),
+        },
+    )
+}
+
+fn go(r: &mut Rig, input: &str, fingerprint: &Json) -> (Result<Json, String>, Vec<String>) {
+    sent_by(
+        r,
+        Ask::AttachedRouteRun {
+            expect: Some(fingerprint.as_str().unwrap().into()),
+            name: "xl".into(),
+            input: input.into(),
+        },
+    )
+}
+
+#[tokio::test]
+async fn j531_a_live_lead_refuses_the_plan_and_the_start_and_a_finished_one_does_not_818k() {
+    let mut r = with_route("xl", ALL_ATTACHED);
+    let _dir = tool(&mut r, "xl", ALL_ATTACHED);
+    attach_and_accept(&mut r);
+    let fingerprint = plan(&mut r, "x").unwrap()["fingerprint"].clone();
+
+    busfactory_testkit::tui::start(
+        &mut r.app,
+        1,
+        "lead",
+        busfactory_core::Role::Lead,
+        "Sonnet 5.5",
+    );
+    r.settle();
+    let refused = plan(&mut r, "x").unwrap_err();
+    assert!(refused.contains(LIVE_LEAD), "{refused}");
+    let (started, mailed) = go(&mut r, "x", &fingerprint);
+    assert!(started.unwrap_err().contains(LIVE_LEAD));
+    assert!(!mailed.iter().any(|m| m.contains("Route")), "{mailed:?}");
+
+    finish(&mut r.app, 1, busfactory_core::ShiftStatus::Completed);
+    r.settle();
+    let fingerprint =
+        plan(&mut r, "x").expect("a lead that has ended is not running")["fingerprint"].clone();
+    let (started, _) = go(&mut r, "x", &fingerprint);
+    assert!(started.is_ok(), "{started:?}");
+}
+
+#[tokio::test]
+async fn j531_an_input_with_a_key_is_planned_and_started_as_the_same_text_818k() {
+    let mut r = with_route("xl", ALL_ATTACHED);
+    let _dir = tool(&mut r, "xl", ALL_ATTACHED);
+    attach_and_accept(&mut r);
+    let key = format!("use ghp_{}", "a".repeat(36));
+    let clean = busfactory_core::Redactor::new().redact(&key).into_owned();
+    assert_ne!(clean, key);
+    let fingerprint = plan(&mut r, &clean).unwrap()["fingerprint"].clone();
+    let (started, _) = go(&mut r, &clean, &fingerprint);
+    assert!(started.is_ok(), "{started:?}");
+}

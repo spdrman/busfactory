@@ -31,6 +31,7 @@ use crate::prompt::Sent;
 use crate::ui::Ui;
 
 /// The most of a transcript one read returns: its last 32 KiB.
+const LEAD_RUNNING: &str = "a lead is running in this session, and a route started through it is read again by the lead, so attached_route_run starts a route only while no lead runs; nothing was started";
 const TRANSCRIPT_MAX: usize = 32 * 1024;
 /// Session log rows one read returns without a `limit`, newest last.
 const LOG_ROWS: usize = 100;
@@ -959,8 +960,6 @@ fn short(text: &str, max: usize) -> String {
 
 /// What a client asks of the attachment (#322): attach, pull a stop, answer one, show a panel.
 /// The outer `Err` is the loop's (a failed stop), the inner is the sentence for the client.
-const LEAD_RUNNING: &str = "a lead is running in this session, and a route started through it is read again by the lead, so attached_route_run starts a route only while no lead runs; nothing was started";
-
 fn attached<G: Graph>(
     app: &mut App<G>,
     ui: &mut Ui,
@@ -971,6 +970,13 @@ fn attached<G: Graph>(
     step: &mut StepFn<G>,
 ) -> Result<Result<Json, String>, BusfactoryError> {
     let now = Instant::now();
+    let lead_runs = cx.lead_shift.is_some_and(|lead| {
+        app.graph
+            .read_key(&shift_key(lead, "status"))
+            .and_then(as_str)
+            .and_then(busfactory_core::ShiftStatus::parse)
+            .is_some_and(busfactory_core::ShiftStatus::is_active)
+    });
     // The attached run tools (#531) are the accepted attachment's, on a session that allows it.
     if matches!(
         ask,
@@ -997,9 +1003,7 @@ fn attached<G: Graph>(
             target,
             input,
         } => match ui.leadless.as_ref() {
-            Some(_) if tool == "attached_route_run" && cx.lead_shift.is_some() => {
-                Err(LEAD_RUNNING.to_owned())
-            }
+            Some(_) if tool == "attached_route_run" && lead_runs => Err(LEAD_RUNNING.to_owned()),
             None => Err(
                 "this session has no route scheduler, so it cannot say what it would start".into(),
             ),
@@ -1038,7 +1042,7 @@ fn attached<G: Graph>(
                 // route tool takes it (#530). Only a run this start added is its handle, so an
                 // older run of the same route is never named, and with a lead running there is none.
                 if let Some(expect) = expect.as_deref() {
-                    if cx.lead_shift.is_some() {
+                    if lead_runs {
                         return Ok(Err(LEAD_RUNNING.to_owned()));
                     }
                     let Some((tool, stop)) = ui.leadless.as_ref() else {
