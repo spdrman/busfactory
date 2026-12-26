@@ -259,7 +259,7 @@ fn binding(tool: &str, args: &Value, client: Option<&Implementation>, plan: &Pla
 
 fn not_frozen_sentence() -> String {
     format!(
-        " This form does not fix, and the run reads when it uses them: {}.",
+        " This is not frozen and is read when it is used: {}.",
         crate::NOT_FROZEN.join(", ")
     )
 }
