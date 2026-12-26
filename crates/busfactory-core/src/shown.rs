@@ -99,6 +99,17 @@ mod tests {
     }
 
     #[test]
+    fn issue_800_every_character_that_shows_nothing_is_hidden_and_counted() {
+        for c in "\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}\u{180f}\u{2800}\u{3164}\u{fe00}\u{fe0f}\u{ffa0}\u{fff0}\u{fff8}\u{13430}\u{1343f}\u{1bca0}\u{1bca3}\u{1d173}\u{1d17a}".chars() {
+            assert!(is_hidden(c), "{c:?}");
+            assert_eq!(quoted(&format!("a{c}b")), "\"ab\" (1 hidden)", "{c:?}");
+        }
+        for c in "aé漢😀ש|\u{301}".chars() {
+            assert!(!is_hidden(c), "{c:?}");
+        }
+    }
+
+    #[test]
     fn issue_800_every_line_of_a_text_stays_inside_its_border() {
         let text = format!(
             "{}\n  +--\nStop \"b\"\n{}",

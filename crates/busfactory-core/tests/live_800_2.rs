@@ -975,3 +975,31 @@ async fn issue_800_a_wall_clock_that_ends_while_a_stop_waits_frees_its_place() {
     complete(&r, cli_id(&r, 1), "ok").await;
     waited(next).await.unwrap();
 }
+
+#[tokio::test]
+async fn issue_800_the_limit_of_a_stop_counts_every_try_of_it() {
+    let one = || {
+        vec![
+            hook("SessionStart"),
+            Play::AwaitPrompt,
+            costs(0.9),
+            Play::Exit(CliEnd::Exited { code: 1 }),
+        ]
+    };
+    let (r, _dir) = rig(vec![one(), one(), one()], caps(4, 8, 8));
+    begin(&r, 1);
+    let mut outs = Vec::new();
+    for attempt in 1..=3 {
+        let mut again = run("s0", "/repo/0");
+        again.attempt = attempt;
+        again.max_cost_usd = Some(1.0);
+        outs.push(waited(spawn(&r, 1, again)).await.unwrap_err());
+    }
+    let all = r.journeys.snapshot()[&Uuid::from_u128(1)].cost_usd();
+    assert!(all < 1.9, "a stop with a limit of 1.00 spent {all:.2}");
+    assert_eq!(r.host.started().len(), 2, "{outs:?}");
+    let HostError::Stop(why) = &outs[2] else {
+        panic!("{outs:?}");
+    };
+    assert!(why.contains("this stop") && why.contains("$1.80"), "{why}");
+}
