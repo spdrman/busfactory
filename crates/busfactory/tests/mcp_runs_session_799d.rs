@@ -581,3 +581,33 @@ fn driver_validate_refuses_a_link_that_leaves_the_project_818() {
     }
     client.finish();
 }
+
+#[test]
+fn driver_validate_without_a_path_skips_links_that_leave_the_project_and_says_so_818b() {
+    let home = xdg_temp();
+    let project = home.path().join("proj");
+    fs::create_dir_all(project.join(".busfactory/drivers")).unwrap();
+    let outside = home.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("secret.md"),
+        "---\nname: leaked-name-818\ndescription: x\n---\nbody\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        outside.join("secret.md"),
+        project.join(".busfactory/drivers/l.md"),
+    )
+    .unwrap();
+    let mut client = McpClient::v2026_07_28(home.path(), &[]);
+    let reply = client
+        .call("driver_validate", json!({}))
+        .unwrap()
+        .to_string();
+    assert!(!reply.contains("leaked-name-818"), "{reply}");
+    assert!(
+        reply.contains("skipped"),
+        "the skipped link is not mentioned: {reply}"
+    );
+    client.finish();
+}

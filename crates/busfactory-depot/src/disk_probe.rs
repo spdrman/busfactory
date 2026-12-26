@@ -378,4 +378,35 @@ mod tests {
         let text = "proc /proc proc rw 0 0\n/dev/sda1 / ext4 rw 0 0\n/dev/md0 /volume1 btrfs rw 0 0\ntmpfs /run tmpfs rw 0 0\noverlay /var/lib/docker/overlay2/x/merged overlay rw 0 0\n/dev/md1 /volume2 ext4 rw 0 0\n";
         assert_eq!(discover_volumes(text), ["/", "/volume1", "/volume2"]);
     }
+
+    #[test]
+    fn a_probe_directory_left_by_a_killed_probe_is_swept_at_the_next_probe_818b() {
+        let volume = std::env::temp_dir().join(format!("bf-818b-{}", std::process::id()));
+        let stale = volume.join(".busfactory-probe-1-1");
+        let fresh = volume.join(".busfactory-probe-2-2");
+        let other = volume.join("keep");
+        for dir in [&stale, &fresh, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600);
+        std::fs::File::open(&stale)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let docker = |args: &[String]| -> Result<String, String> {
+            Ok(if args[0] == "run" {
+                fake_output(1.0)
+            } else {
+                String::new()
+            })
+        };
+        let volumes = [volume.to_string_lossy().into_owned()];
+        let _ = collect(&docker, "img", &volumes, 100, &[], true);
+        assert!(!stale.exists(), "a probe directory three hours old stayed");
+        assert!(
+            fresh.exists() && other.exists(),
+            "something that is not stale was removed"
+        );
+        std::fs::remove_dir_all(&volume).unwrap();
+    }
 }

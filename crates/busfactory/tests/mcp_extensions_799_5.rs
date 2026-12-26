@@ -99,3 +99,64 @@ fn j799_5_a_disable_over_mcp_is_what_the_cli_then_lists() {
     assert_eq!(listed["extensions"][ID]["disabled"], true);
     assert_eq!(listed["extensions"][ID]["pinned"], true);
 }
+
+fn publish_version(home: &Path, version: &str) {
+    let dir = package(&home.join(format!("src-{version}")));
+    let m = dir.join("busfactory-extension.toml");
+    let body = std::fs::read_to_string(&m).unwrap().replacen(
+        "version = \"0.1.0\"",
+        &format!("version = \"{version}\""),
+        1,
+    );
+    std::fs::write(&m, body).unwrap();
+    let out = busfactory(home, &["extensions", "publish", dir.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", common::stderr(&out));
+}
+
+#[test]
+fn j818b_a_version_published_between_the_question_and_the_yes_is_not_installed_on_either_protocol()
+{
+    for protocol in Protocol::BOTH {
+        let home = xdg_temp();
+        publish_version(home.path(), "0.1.0");
+        let mut cmd = common::mcp_client::mcp_command(home.path(), &["--allow", "tools"]);
+        cmd.env_remove("DEPOT_CONFIG");
+        let mut c = McpClient::spawn(cmd, protocol, home.path());
+        c.capabilities = json!({ "elicitation": { "form": {} } });
+        if protocol == Protocol::V2025_11_25 {
+            c.initialize_legacy().unwrap();
+        }
+        let args = json!({ "spec": ID });
+        let root = home.path().to_owned();
+        let reply = match protocol {
+            Protocol::V2026_07_28 => {
+                let first = c.call("extension_install", args.clone()).unwrap();
+                assert_eq!(first["resultType"], "input_required", "{first}");
+                publish_version(&root, "0.3.0");
+                c.request(
+                    "tools/call",
+                    json!({
+                        "name": "extension_install", "arguments": args,
+                        "requestState": first["requestState"],
+                        "inputResponses": { "confirm": { "action": "accept", "content": { "name": ID } } },
+                    }),
+                )
+                .unwrap()
+            }
+            Protocol::V2025_11_25 => {
+                c.answer_elicitation = Some(Box::new(move |_| {
+                    publish_version(&root, "0.3.0");
+                    json!({ "action": "accept", "content": { "name": ID } })
+                }));
+                c.call("extension_install", args).unwrap()
+            }
+        };
+        let list = cli(home.path(), &["list"]);
+        let shown = list.to_string();
+        assert!(
+            !shown.contains("0.3.0"),
+            "{protocol:?}: installed what was not shown: {shown}\n{reply}"
+        );
+        c.finish();
+    }
+}

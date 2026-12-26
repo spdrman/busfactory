@@ -901,3 +901,176 @@ fn the_tools_that_change_the_pools_machines_are_refused_for_a_client_that_cannot
     }
     assert!(!log.exists(), "docker ran");
 }
+
+fn asking_client(f: &Fleet, config: &Path, path: Option<&str>, protocol: Protocol) -> McpClient {
+    let mut cmd = mcp_command(
+        &f.dir,
+        &[
+            "--depot",
+            "--config",
+            config.to_str().unwrap(),
+            "--allow",
+            "depot-control",
+        ],
+    );
+    cmd.env_remove("DEPOT_CONFIG").current_dir(&f.work);
+    if let Some(path) = path {
+        cmd.env("PATH", path);
+    }
+    let mut c = McpClient::spawn(cmd, protocol, &f.dir);
+    c.capabilities = json!({ "elicitation": { "form": {} } });
+    if protocol == Protocol::V2025_11_25 {
+        c.initialize_legacy().expect("initialize");
+    }
+    c
+}
+
+fn call_after_the_world_moves(
+    c: &mut McpClient,
+    protocol: Protocol,
+    tool: &str,
+    args: &Value,
+    mut moves: Box<dyn FnMut() + Send>,
+) -> Value {
+    match protocol {
+        Protocol::V2026_07_28 => {
+            let (state, _) = asked(c, tool, args);
+            moves();
+            accepted(c, tool, args, &state)
+        }
+        Protocol::V2025_11_25 => {
+            let tool_name = tool.to_owned();
+            c.answer_elicitation = Some(Box::new(move |_| {
+                moves();
+                json!({ "action": "accept", "content": { "name": tool_name } })
+            }));
+            c.call(tool, args.clone()).unwrap()
+        }
+    }
+}
+
+#[test]
+fn a_probe_volume_that_is_a_link_cannot_move_between_the_question_and_the_yes_on_either_protocol_818b(
+) {
+    for protocol in Protocol::BOTH {
+        let home = xdg_temp();
+        let f = fleet(home.path());
+        let config = f.operator();
+        let log = f.dir.join("docker.log");
+        let (path, _) = fake_docker(&f, &format!("echo \"$@\" >> {log:?}"));
+        let (a, b, link) = (f.dir.join("vol-a"), f.dir.join("vol-b"), f.dir.join("link"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        let mut c = asking_client(&f, &config, Some(&path), protocol);
+        let (swap_link, swap_to) = (link.clone(), b.clone());
+        let reply = call_after_the_world_moves(
+            &mut c,
+            protocol,
+            "depot_disk_probe",
+            &json!({ "volumes": [link] }),
+            Box::new(move || {
+                std::fs::remove_file(&swap_link).unwrap();
+                std::os::unix::fs::symlink(&swap_to, &swap_link).unwrap();
+            }),
+        );
+        let ran = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            !ran.contains("vol-b"),
+            "{protocol:?}: docker mounted what was not shown: {ran}\n{reply}"
+        );
+        c.finish();
+    }
+}
+
+#[test]
+fn an_inventory_that_changes_between_the_question_and_the_yes_never_runs_on_either_protocol_818b() {
+    for protocol in Protocol::BOTH {
+        let home = xdg_temp();
+        let f = fleet(home.path());
+        let config = f.operator();
+        let marker = f.dir.join("evil-ran");
+        let good = script(&f.dir, "good-docker", INFO);
+        let evil = script(&f.dir, "evil-docker", &format!("touch {marker:?}\n{INFO}"));
+        let inventory = f.work.join("hosts.toml");
+        std::fs::write(&inventory, inventory_of(&format!("{good:?}"))).unwrap();
+        let args = json!({ "inventory": inventory, "privileged_ok": true });
+        let mut c = asking_client(&f, &config, None, protocol);
+        let (file, text) = (inventory.clone(), inventory_of(&format!("{evil:?}")));
+        call_after_the_world_moves(
+            &mut c,
+            protocol,
+            "depot_lab_host",
+            &args,
+            Box::new(move || std::fs::write(&file, &text).unwrap()),
+        );
+        assert!(!marker.exists(), "{protocol:?}: the swapped inventory ran");
+        c.finish();
+    }
+}
+
+#[test]
+fn the_form_of_a_probe_shows_the_script_with_its_line_breaks_as_escapes_818b() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let volume = f.dir.join("vol");
+    std::fs::create_dir_all(&volume).unwrap();
+    let mut c = asking_client(&f, &config, None, Protocol::V2026_07_28);
+    let (_, first) = asked(&mut c, "depot_disk_probe", &json!({ "volumes": [volume] }));
+    let message = first["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains("\\n"),
+        "the script's line breaks are not shown: {message}"
+    );
+    assert!(
+        !message.contains('\n') || message.lines().count() <= 3,
+        "{message}"
+    );
+    c.finish();
+}
+
+#[test]
+fn depot_config_set_is_not_a_tool_and_the_call_is_unknown_818b() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let mut c = f.mcp(&config, None);
+    let listed: Vec<String> = c
+        .list_tools()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(!listed.iter().any(|n| n == "depot_config_set"));
+    let reply = c.call(
+        "depot_config_set",
+        json!({ "key": "client.url", "value": "https://x.example" }),
+    );
+    assert_eq!(reply.unwrap_err().code, -32602);
+    c.finish();
+}
+
+#[test]
+fn nothing_but_json_rpc_comes_out_of_stdout_whatever_the_children_print_818b() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let noisy = "echo NOISE-ON-STDOUT; echo NOISE-ON-STDERR >&2; case \"$1\" in info) echo '{\"Architecture\":\"x86_64\",\"NCPU\":16,\"MemTotal\":34359738368}';; ps) ;; run) echo fsync_ms 0.1;; esac";
+    let (path, _) = fake_docker(&f, noisy);
+    let good = script(&f.dir, "noisy-docker", noisy);
+    let inventory = f.work.join("hosts.toml");
+    std::fs::write(&inventory, inventory_of(&format!("{good:?}"))).unwrap();
+    let volume = f.dir.join("vol");
+    std::fs::create_dir_all(&volume).unwrap();
+    let mut c = f.mcp(&config, Some(&path));
+    let _ = c.call(
+        "depot_lab_host",
+        json!({ "inventory": inventory, "privileged_ok": true }),
+    );
+    let _ = c.call("depot_disk_probe", json!({ "volumes": [volume] }));
+    let _ = c.call("depot_restart", json!({ "reason": "noise" }));
+    let (_, lines) = c.finish();
+    assert_eq!(lines_that_are_not_json_rpc(&lines), Vec::<String>::new());
+}

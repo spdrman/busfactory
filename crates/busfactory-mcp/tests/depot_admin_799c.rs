@@ -439,6 +439,7 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
         ("depot_config_set", "client.url"),
         ("depot_backup_restore", "/srv/depot/restored"),
         ("depot_failover", "depot-b"),
+        ("depot_failover", "https://depot-b.example:8787"),
         ("depot_lab_host", "docker info --format"),
         ("depot_disk_probe", "docker run"),
     ];

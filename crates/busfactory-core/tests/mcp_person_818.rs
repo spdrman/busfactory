@@ -66,3 +66,16 @@ fn a_row_that_needs_a_person_asks_to_be_retyped_818() {
         .filter(|r| r.person)
         .all(|r| PERSON.contains(&r.name)));
 }
+
+#[test]
+fn extension_enable_needs_a_person_and_config_set_is_not_a_tool_818b() {
+    let enable = by_name("extension_enable").expect("extension_enable has a row");
+    assert!(
+        enable.person,
+        "enabling an extension lets the host run its program"
+    );
+    assert!(
+        by_name("depot_config_set").is_none(),
+        "depot_config_set is out on purpose"
+    );
+}

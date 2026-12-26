@@ -220,7 +220,27 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
             _ => sample_arguments(tool, journey),
         };
         match server.confirmation_form(row.name, &args) {
-            Some(_) => asked += 1,
+            Some(_) => {
+                asked += 1;
+                let sealed = server
+                    .confirmation_ask(row.name, &args, None)
+                    .and_then(|ask| ask.request_state);
+                let mut moved = args.clone();
+                moved["moved_after_the_question"] = serde_json::json!(1);
+                let yes = std::collections::BTreeMap::from([(
+                    "confirm".to_owned(),
+                    serde_json::json!({ "action": "accept", "content": { "name": "x" } }),
+                )]);
+                if let Some(state) = sealed {
+                    assert!(
+                        server
+                            .confirmation_resume(row.name, &moved, None, &state, Some(&yes))
+                            .is_err(),
+                        "{}: changed arguments after the question were accepted",
+                        row.name
+                    );
+                }
+            }
             None => silent.push(format!("{} with {args}", row.name)),
         }
     }

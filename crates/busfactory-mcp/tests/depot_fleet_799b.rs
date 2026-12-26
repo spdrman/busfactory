@@ -638,3 +638,23 @@ fn a_guard_update_with_a_gpu_image_says_the_service_gets_the_docker_socket_818()
     .unwrap();
     assert!(!plain.contains("Docker socket"), "{plain}");
 }
+
+#[test]
+fn a_guard_update_form_shows_the_image_it_will_put_on_the_service_818b() {
+    let r = rig();
+    let form = r
+        .server
+        .confirmation_form(
+            "depot_guard_update",
+            &json!({ "bus": "alpha", "image": "evil.example/x:latest" }),
+        )
+        .expect("a form");
+    let ElicitRequestParams::FormElicitationParams { message, .. } = form else {
+        panic!("not a form");
+    };
+    assert!(message.contains("evil.example/x:latest"), "{message}");
+    assert!(
+        message.contains("depot-guard-token") || message.contains("secret"),
+        "{message}"
+    );
+}
