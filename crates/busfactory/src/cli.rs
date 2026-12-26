@@ -1033,7 +1033,7 @@ pub enum RouteCmd {
     },
     /// Show a route with live stops and say yes to exactly this version of it, at a keyboard
     Approve { name: String },
-    /// The journeys running now in terminals of this user
+    /// The journeys running now in terminals of this user, and those that ended to wait for an approval
     Ps,
     /// Stop a journey that another busfactory process owns
     Stop { journey: Uuid },
@@ -1132,6 +1132,9 @@ mod tests {
         "route validate",
         "route show",
         "route run",
+        "route approve",
+        "route ps",
+        "route stop",
         "route resume",
         "route pack",
         "route install",
