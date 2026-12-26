@@ -115,6 +115,8 @@ pub struct HttpClient {
     token: String,
 }
 
+const UPLOAD_TRIES: usize = 3;
+
 pub const COORDINATOR_URL_ENV: &str = "DEPOT_COORDINATOR_URL";
 
 pub fn coordinator_url(config: &DepotConfig, env: Option<&str>) -> (String, &'static str) {
@@ -356,7 +358,10 @@ impl HttpClient {
     }
 
     async fn send(request: RequestBuilder) -> Result<Response, DepotError> {
-        let response = request.send().await.map_err(unreachable)?;
+        Self::answer(request.send().await.map_err(unreachable)?).await
+    }
+
+    async fn answer(response: Response) -> Result<Response, DepotError> {
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -401,32 +406,75 @@ impl DepotClient for HttpClient {
                 format!("cannot read {}: {e}", archive.display()),
             )
         };
-        let file = tokio::fs::File::open(archive).await.map_err(io)?;
-        let size = file.metadata().await.map_err(io)?.len();
         let mut head = (json.len() as u64).to_be_bytes().to_vec();
         head.extend(json);
-        let length = head.len() as u64 + size;
-        let body =
-            reqwest::Body::wrap_stream(ReaderStream::new(std::io::Cursor::new(head).chain(file)));
-        let request = self
-            .call(Method::PUT, &["luggage", &digest])
-            .header(header::CONTENT_LENGTH, length)
-            .body(body);
-        Self::json(request).await
+        let probe = || async {
+            match Self::json(
+                self.call(Method::PUT, &["luggage", &digest])
+                    .body(Vec::new()),
+            )
+            .await
+            {
+                Err(e) if e.code == ErrorCode::LuggageInvalid => Ok(None),
+                other => other.map(Some),
+            }
+        };
+        if let Some(staged) = probe().await? {
+            return Ok(staged);
+        }
+        let mut broken = None;
+        for _ in 0..UPLOAD_TRIES {
+            let file = tokio::fs::File::open(archive).await.map_err(io)?;
+            let size = file.metadata().await.map_err(io)?.len();
+            let body = reqwest::Body::wrap_stream(ReaderStream::new(
+                std::io::Cursor::new(head.clone()).chain(file),
+            ));
+            let sent = self
+                .call(Method::PUT, &["luggage", &digest])
+                .header(header::CONTENT_LENGTH, head.len() as u64 + size)
+                .body(body)
+                .send()
+                .await;
+            let failed = match sent {
+                Ok(response) => {
+                    let body = Self::answer(response).await?.bytes().await;
+                    return serde_json::from_slice(&body.map_err(unreachable)?).map_err(|e| {
+                        DepotError::new(
+                            ErrorCode::Internal,
+                            format!("the coordinator's answer does not parse: {e}"),
+                        )
+                    });
+                }
+                Err(e) if e.is_connect() => return Err(unreachable(e)),
+                Err(e) => e,
+            };
+            match probe().await {
+                Ok(Some(staged)) => return Ok(staged),
+                Err(refused) if refused.code == ErrorCode::QuotaExceeded => return Err(refused),
+                Err(_) => return Err(unreachable(failed)),
+                Ok(None) => broken = Some(failed),
+            }
+        }
+        Err(broken.map_or_else(
+            || DepotError::new(ErrorCode::Internal, "no upload was tried"),
+            unreachable,
+        ))
     }
 
     async fn submit(&self, request: &PassengerRequest) -> Result<SubmitResponse, DepotError> {
         let body = serde_json::to_vec(request)
             .map_err(|e| DepotError::new(ErrorCode::Internal, format!("request: {e}")))?;
-        Self::json(self.call(Method::POST, &["passengers"]).body(body)).await.map_err(|e| {
-            if e.message.contains("unknown field `alternatives`") {
-                return DepotError::new(
-                    ErrorCode::InvalidArgument,
-                    "this fleet's coordinator is older than this client and cannot place --platform any as one passenger; update the coordinator, or pin --platform amd64 or arm64",
-                );
-            }
-            e
-        })
+        Self::json(self.call(Method::POST, &["passengers"]).body(body))
+            .await
+            .map_err(|e| {
+                if e.message.contains("unknown field `alternatives`") {
+                    return DepotError::new(
+                        ErrorCode::InvalidArgument,
+                        busfactory_depot_core::fallback::OLDER_COORDINATOR,
+                    );
+                }
+                e
+            })
     }
 
     async fn status(&self, passenger: TicketId) -> Result<PassengerStatus, DepotError> {

@@ -2780,6 +2780,22 @@ impl Coordinator {
         })
     }
 
+    pub fn restage(&self, digest: &str) -> Result<Option<StageResponse>, DepotError> {
+        let db = lock(&self.db);
+        if !luggage_known(&db, digest)? {
+            return Ok(None);
+        }
+        db.execute(
+            "UPDATE luggage SET created_ms = ?2 WHERE digest = ?1",
+            params![digest, int(self.clock.now_ms())],
+        )
+        .map_err(internal)?;
+        Ok(Some(StageResponse {
+            digest: digest.to_string(),
+            already_present: true,
+        }))
+    }
+
     pub fn has_luggage(&self, digest: &str) -> Result<bool, DepotError> {
         luggage_known(&*self.readers.get()?, digest)
     }
@@ -4566,11 +4582,14 @@ impl Coordinator {
                 )?);
             }
             holders.retain(|holder| avoid.as_deref() != Some(holder.as_str()));
-            let holder = holders
-                .iter()
-                .find(|h| slots.iter().any(|n| n.id == **h))
-                .or(holders.first())
-                .cloned();
+            holders.retain(|holder| {
+                slots.iter().find(|n| n.id == *holder).is_none_or(|n| {
+                    arches.contains(&n.platform.arch)
+                        && carries(n)
+                        && gpus <= n.gpus
+                        && want.fits(&n.total)
+                })
+            });
             let preferred = tally
                 .preferred(&self.config().fleet.arch_share)
                 .filter(|_| !passenger.request.alternatives.is_empty());
@@ -4592,7 +4611,7 @@ impl Coordinator {
                     .min_by_key(|(_, n)| {
                         (
                             avoid.as_deref() == Some(n.id.as_str()),
-                            holder.as_deref() != Some(n.id.as_str()),
+                            !holders.contains(&n.id),
                             preferred.is_some_and(|arch| n.platform.arch != arch),
                             Reverse(
                                 placement_score(
@@ -4614,13 +4633,14 @@ impl Coordinator {
             } else {
                 overcommitted
             };
-            let holder_waited_for = holder.as_ref().filter(|holder| {
-                let young = now.saturating_sub(passenger.created_at_ms)
-                    < self.config().cache.affinity_wait_seconds * 1000;
-                young
-                    && chosen.is_some_and(|i| slots[i].id != **holder)
-                    && slots.iter().any(|n| n.id == **holder)
-            });
+            let holder_waited_for = holders
+                .iter()
+                .find(|h| slots.iter().any(|n| n.id == **h))
+                .filter(|_| {
+                    let young = now.saturating_sub(passenger.created_at_ms)
+                        < self.config().cache.affinity_wait_seconds * 1000;
+                    young && chosen.is_some_and(|i| !holders.contains(&slots[i].id))
+                });
             let chosen = chosen.filter(|_| holder_waited_for.is_none());
             let Some(i) = chosen else {
                 for key in keys_of(&passenger) {
@@ -4712,6 +4732,14 @@ impl Coordinator {
                     }
                     if !short.is_empty() {
                         reason.push_str(&format!("; {}: {}", n.name, short.join(", ")));
+                    }
+                    if !passenger.request.alternatives.is_empty() && !want.fits(&n.total) {
+                        reason.push_str(&format!(
+                            "; {} can never hold it (it has {} cpu and {} in total)",
+                            n.name,
+                            format_cpu(n.total.nano_cpus),
+                            format_memory(n.total.memory_bytes)
+                        ));
                     }
                     if let Some(wait) = disk_wait(n) {
                         reason.push_str(&format!("; {wait}"));

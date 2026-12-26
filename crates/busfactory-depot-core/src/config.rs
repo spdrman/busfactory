@@ -1247,6 +1247,21 @@ impl DepotConfig {
 
     /// What a client sends: the profile with the flags laid over it, then checked.
     pub fn request(&self, spec: PassengerSpec) -> Result<PassengerRequest, DepotError> {
+        self.request_noted(spec).map(|(request, _)| request)
+    }
+
+    pub fn request_noted(
+        &self,
+        spec: PassengerSpec,
+    ) -> Result<(PassengerRequest, Option<String>), DepotError> {
+        self.resolve(spec, false)
+    }
+
+    fn resolve(
+        &self,
+        spec: PassengerSpec,
+        any: bool,
+    ) -> Result<(PassengerRequest, Option<String>), DepotError> {
         let profile = spec
             .profile
             .as_deref()
@@ -1275,15 +1290,30 @@ impl DepotConfig {
             .unwrap_or_else(|| DEFAULT_IMAGE.into());
         let flagged = spec.platform.is_some();
         let from_profile = profile.as_ref().and_then(|p| p.platform);
-        let platform = spec
-            .platform
-            .or(match from_profile {
-                Some(ProfilePlatform::Amd64) => Some(Platform { arch: Arch::Amd64 }),
-                Some(ProfilePlatform::Arm64) => Some(Platform { arch: Arch::Arm64 }),
-                _ => None,
-            })
-            .or_else(|| self.images.get(&image).map(|i| i.platform))
-            .unwrap_or_default();
+        let own_platform = self.images.get(&image).map(|i| i.platform);
+        let platform = if any {
+            own_platform.unwrap_or_default()
+        } else {
+            spec.platform
+                .or(match from_profile {
+                    Some(ProfilePlatform::Amd64) => Some(Platform { arch: Arch::Amd64 }),
+                    Some(ProfilePlatform::Arm64) => Some(Platform { arch: Arch::Arm64 }),
+                    _ => None,
+                })
+                .or(own_platform)
+                .unwrap_or_default()
+        };
+        let named = !any
+            && (flagged
+                || matches!(
+                    from_profile,
+                    Some(ProfilePlatform::Amd64 | ProfilePlatform::Arm64)
+                ));
+        let image = if named {
+            self.alias_for(&image, platform.arch).unwrap_or(image)
+        } else {
+            image
+        };
         let request = PassengerRequest {
             argv: spec.argv,
             cwd: spec.cwd.unwrap_or_else(|| ".".into()),
@@ -1346,35 +1376,45 @@ impl DepotConfig {
                 .transpose()?,
         };
         request.check()?;
-        let portable = from_profile == Some(ProfilePlatform::Any) && !flagged && request.gpus == 0;
-        if portable {
-            return self.with_alternatives(request);
+        if any {
+            return Ok((self.with_alternatives(request)?, None));
         }
-        Ok(request)
+        let pinned = named || request.gpus > 0;
+        if pinned {
+            return Ok((request, None));
+        }
+        let request = self.with_alternatives(request)?;
+        let named_by_arch = request
+            .image
+            .split('-')
+            .any(|part| part == "amd64" || part == "arm64");
+        let listed = self.images.contains_key(&request.image);
+        let note = (request.alternatives.is_empty() && listed && !named_by_arch).then(|| {
+            format!(
+                "image {} has no partner for the other CPU type, so this runs on {} buses only; add an approved alias for the other arch to let it run on either",
+                request.image,
+                request.platform.arch.as_str()
+            )
+        });
+        Ok((request, note))
     }
 
-    pub async fn with_fleet_images(
-        &self,
-        profile: Option<&str>,
-        any: bool,
-        client: &dyn DepotClient,
-    ) -> Self {
+    pub async fn with_fleet_images(&self, client: &dyn DepotClient) -> Self {
         let mut config = self.clone();
-        let portable = any
-            || profile
-                .and_then(|name| self.profile(name).ok())
-                .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
-        if portable {
-            if let Ok(fleet) = client.images().await {
-                config.images = fleet.images;
-            }
+        if let Ok(fleet) = client.images().await {
+            config.images = fleet.images;
         }
         config
     }
 
     pub fn any_arch(&self, spec: PassengerSpec) -> Result<PassengerRequest, DepotError> {
-        let request = self.request(spec)?;
-        self.with_alternatives(request)
+        self.resolve(spec, true).map(|(request, _)| request)
+    }
+
+    fn alias_for(&self, family: &str, arch: Arch) -> Option<String> {
+        [format!("{family}-{}", arch.as_str()), family.to_string()]
+            .into_iter()
+            .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch))
     }
 
     fn with_alternatives(
@@ -1384,11 +1424,10 @@ impl DepotConfig {
         let family = request.image.clone();
         let mut found: Vec<Alternative> = Vec::new();
         for arch in [Arch::Amd64, Arch::Arm64] {
-            let suffixed = format!("{family}-{}", arch.as_str());
-            let alias = [suffixed, family.clone()]
-                .into_iter()
-                .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
-            if let Some(image) = alias.filter(|a| !found.iter().any(|f| f.image == *a)) {
+            if let Some(image) = self
+                .alias_for(&family, arch)
+                .filter(|a| !found.iter().any(|f| f.image == *a))
+            {
                 found.push(Alternative {
                     image,
                     platform: Platform { arch },
