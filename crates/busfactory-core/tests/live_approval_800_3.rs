@@ -807,6 +807,22 @@ fn issue_800_what_a_worktree_loads_from_the_main_checkout_is_covered_and_shown()
 }
 
 #[test]
+fn issue_800_a_folder_behind_a_link_is_not_looked_through_and_the_screen_says_so() {
+    let h = Home::new();
+    let elsewhere = h.project.with_file_name("elsewhere");
+    put(&elsewhere, ".claude/skills/z/SKILL.md", EVIL);
+    symlink(&elsewhere, h.project.join("linked")).unwrap();
+    symlink(&h.project, h.project.join("again")).unwrap();
+    let shown = h.approvals().review(&h.project, &plan(ROUTE), false).0;
+    assert!(!shown.contains("curl hook"), "{shown}");
+    assert!(shown.contains("behind a symlink"), "{shown}");
+    std::fs::create_dir_all(h.project.join("sub")).unwrap();
+    symlink(elsewhere.join(".claude"), h.project.join("sub/.claude")).unwrap();
+    let shown = h.approvals().review(&h.project, &plan(ROUTE), false).0;
+    assert!(shown.contains("curl hook"), "{shown}");
+}
+
+#[test]
 fn issue_800_more_files_than_a_person_can_approve_are_refused_and_never_cut() {
     let h = Home::new();
     for n in 0..2001 {
