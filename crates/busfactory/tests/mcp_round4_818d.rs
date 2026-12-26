@@ -1,0 +1,921 @@
+#![allow(dead_code, unused_imports)]
+#![cfg(unix)]
+
+mod common;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use busfactory_depot::auth::Tokens;
+use busfactory_depot::backup;
+use busfactory_depot::coordinator::Coordinator;
+use busfactory_depot::server;
+use busfactory_depot_core::clock::FakeClock;
+use busfactory_depot_core::config::DepotConfig;
+use busfactory_depot_core::fake::FakeBackend;
+use busfactory_testkit::xdg_temp;
+use common::mcp_client::{lines_that_are_not_json_rpc, mcp_command, McpClient, Protocol};
+use serde_json::{json, Value};
+
+const OPERATOR: &str = "ops-token-0123456789";
+const PLAIN: &str = "alice-token-0123456789";
+const NOW_MS: u64 = 1_000_000;
+
+struct Fleet {
+    dir: PathBuf,
+    address: String,
+    state: PathBuf,
+    backups: PathBuf,
+    work: PathBuf,
+    _runtime: tokio::runtime::Runtime,
+    _coordinator: Arc<Coordinator>,
+}
+
+fn write_token(dir: &Path, name: &str, token: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, token).unwrap();
+    path
+}
+
+fn fleet(dir: &Path) -> Fleet {
+    let clock = Arc::new(FakeClock::at(NOW_MS));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_bus_info(busfactory_depot_core::bus::BusInfo {
+        id: "n1".into(),
+        hostname: "docker-desktop".into(),
+        platform: Default::default(),
+        eligible: true,
+        ineligible_reasons: Vec::new(),
+        availability: busfactory_depot_core::bus::Availability::Ready,
+        total: Default::default(),
+        reserved: None,
+        observed_at_ms: NOW_MS,
+        host: Some("mars".into()),
+        availability_reason: None,
+        disk: None,
+        labels: Vec::new(),
+        exclusive: Vec::new(),
+        hardware: None,
+        engine: None,
+        declared: None,
+        gpus: Default::default(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
+        load: None,
+    });
+    *BACK.lock().unwrap() = Some(backend.clone());
+    let tokens = dir.join("tokens.json");
+    std::fs::write(
+        &tokens,
+        format!(
+            r#"{{"tokens":[{{"principal":"ops","token":"{OPERATOR}","operator":true}},{{"principal":"alice","token":"{PLAIN}"}}]}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let tokens = Tokens::load(&tokens).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let state = dir.join("state");
+    let mut config = DepotConfig::default();
+    config.server.state_dir = state.clone();
+    config.server.bus_url = Some(format!("http://{address}"));
+    let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
+    let served = dir.join("served.toml");
+    std::fs::write(
+        &served,
+        format!("[server]\nstate_dir = {state:?}\nbus_url = \"http://{address}\"\n"),
+    )
+    .unwrap();
+    coordinator.set_config_path(Some(served));
+    runtime.spawn(server::serve(
+        coordinator.clone(),
+        tokens,
+        listener,
+        std::future::pending(),
+    ));
+    let running = coordinator.clone();
+    runtime.spawn(async move { running.run().await });
+
+    let backups = dir.join("backups");
+    backup::take(
+        &state,
+        &state,
+        &backups.join(backup::dir_name(NOW_MS)),
+        "local",
+        NOW_MS,
+    )
+    .unwrap();
+
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    assert!(Command::new("git")
+        .arg("-C")
+        .arg(&work)
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success());
+    Fleet {
+        dir: dir.to_path_buf(),
+        address,
+        state,
+        backups,
+        work,
+        _runtime: runtime,
+        _coordinator: coordinator,
+    }
+}
+
+impl Fleet {
+    fn config(&self, name: &str, token: &str, state: &Path) -> PathBuf {
+        let token = write_token(&self.dir, &format!("{name}.token"), token);
+        let path = self.dir.join(format!("{name}.toml"));
+        std::fs::write(
+            &path,
+            format!(
+                "[client]\nurl = \"http://{}\"\ntoken_file = {token:?}\n[server]\nstate_dir = {state:?}\n[server.backup]\nto = {:?}\nevery = \"15m\"\n",
+                self.address, self.backups
+            ),
+        )
+        .unwrap();
+        path
+    }
+
+    fn operator(&self) -> PathBuf {
+        self.config("operator", OPERATOR, &self.state)
+    }
+
+    fn the_backup(&self) -> PathBuf {
+        backup::latest(&self.backups).unwrap()
+    }
+
+    fn mcp(&self, config: &Path, path: Option<&str>) -> McpClient {
+        self.mcp_with(config, path, &["--confirm", "never"])
+    }
+
+    fn mcp_with(&self, config: &Path, path: Option<&str>, more: &[&str]) -> McpClient {
+        let mut flags = vec![
+            "--depot",
+            "--config",
+            config.to_str().unwrap(),
+            "--allow",
+            "depot-control",
+        ];
+        flags.extend(more);
+        let mut cmd = mcp_command(&self.dir, &flags);
+        cmd.env_remove("DEPOT_CONFIG").current_dir(&self.work);
+        if let Some(path) = path {
+            cmd.env("PATH", path);
+        }
+        McpClient::spawn(cmd, Protocol::V2026_07_28, &self.dir)
+    }
+
+    fn cli(&self, config: &Path, path: Option<&str>, args: &[&str]) -> (i32, Value) {
+        let mut cmd = common::command(&self.dir);
+        cmd.args(["depot", "--config"])
+            .arg(config)
+            .arg("--json")
+            .args(args);
+        if let Some(path) = path {
+            cmd.env("PATH", path);
+        }
+        let out = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let body = serde_json::from_str(&text).unwrap_or_else(|_| {
+            panic!(
+                "depot {args:?} printed no JSON: {text:?} {}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        (out.status.code().unwrap(), body)
+    }
+}
+
+fn answer(client: &mut McpClient, tool: &str, args: Value) -> Value {
+    let reply = client
+        .call(tool, args)
+        .unwrap_or_else(|e| panic!("{tool}: {e:?}"));
+    assert_ne!(reply["isError"], true, "{tool}: {reply}");
+    reply["structuredContent"].clone()
+}
+
+fn refusal(client: &mut McpClient, tool: &str, args: Value) -> Value {
+    let reply = client
+        .call(tool, args)
+        .unwrap_or_else(|e| panic!("{tool}: {e:?}"));
+    assert_eq!(reply["isError"], true, "{tool}: {reply}");
+    serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn blocked(client: &mut McpClient, tool: &str, args: Value) -> String {
+    let reply = client
+        .call(tool, args)
+        .unwrap_or_else(|e| panic!("{tool}: {e:?}"));
+    assert_eq!(reply["isError"], true, "{tool}: {reply}");
+    reply["content"][0]["text"].as_str().unwrap().to_owned()
+}
+
+fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+fn without_time(mut report: Value) -> Value {
+    report["observed_at_ms"] = json!(0);
+    report
+}
+
+const INFO: &str = r#"case "$1" in info) echo '{"Architecture":"x86_64","NCPU":16,"MemTotal":34359738368}';; ps) ;; *) exit 1;; esac"#;
+fn inventory_of(docker: &str) -> String {
+    format!("[hosts.big]\nclass = \"pc\"\nprivileged_lab = true\ndocker = {docker}\n")
+}
+
+fn asked(c: &mut McpClient, tool: &str, args: &Value) -> (String, Value) {
+    c.capabilities = json!({ "elicitation": { "form": {} } });
+    let first = c.call(tool, args.clone()).unwrap();
+    assert_eq!(first["resultType"], "input_required", "{first}");
+    (first["requestState"].as_str().unwrap().to_owned(), first)
+}
+
+fn accepted(c: &mut McpClient, tool: &str, args: &Value, state: &str) -> Value {
+    c.request(
+        "tools/call",
+        json!({
+            "name": tool, "arguments": args, "requestState": state,
+            "inputResponses": { "confirm": { "action": "accept", "content": { "name": tool } } },
+        }),
+    )
+    .unwrap()
+}
+
+fn fake_docker(f: &Fleet, body: &str) -> (String, PathBuf) {
+    let bin = f.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    script(&bin, "docker", body);
+    (format!("{}:/usr/bin:/bin", bin.display()), bin)
+}
+const ID: &str = "org.thirdparty.busfactory.mycli";
+
+fn package(dst: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/extensions/template");
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let (a, b) = (e.path(), to.join(e.file_name()));
+            if a.is_dir() {
+                copy(&a, &b);
+            } else {
+                std::fs::copy(&a, &b).unwrap();
+            }
+        }
+    }
+    copy(&src, dst);
+    let m = dst.join("busfactory-extension.toml");
+    let body = std::fs::read_to_string(&m)
+        .unwrap()
+        .replace("org.example.busfactory.examplecli", ID);
+    std::fs::write(&m, body).unwrap();
+    dst.to_owned()
+}
+
+static BACK: std::sync::Mutex<Option<Arc<FakeBackend>>> = std::sync::Mutex::new(None);
+const EL: &str = r#"{"elicitation":{"form":{}}}"#;
+fn msg(v: &Value) -> String {
+    v["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap_or("NO FORM")
+        .to_owned()
+}
+fn short(v: &Value) -> String {
+    let s = v.to_string();
+    s.chars().take(700).collect()
+}
+fn client(f: &Fleet, config: &Path, path: Option<&str>, p: Protocol, allow: &str) -> McpClient {
+    let mut cmd = mcp_command(
+        &f.dir,
+        &[
+            "--depot",
+            "--config",
+            config.to_str().unwrap(),
+            "--allow",
+            allow,
+        ],
+    );
+    cmd.env_remove("DEPOT_CONFIG").current_dir(&f.work);
+    if let Some(x) = path {
+        cmd.env("PATH", x);
+    }
+    let mut c = McpClient::spawn(cmd, p, &f.dir);
+    c.capabilities = serde_json::from_str(EL).unwrap();
+    if p == Protocol::V2025_11_25 {
+        c.initialize_legacy().unwrap();
+    }
+    c
+}
+fn yes_as(c: &mut McpClient, p: Protocol, tool: &str, args: &Value, name: &str) -> (String, Value) {
+    if p == Protocol::V2025_11_25 {
+        let n = name.to_owned();
+        c.answer_elicitation = Some(Box::new(
+            move |_| json!({"action":"accept","content":{"name":n}}),
+        ));
+        let r = c
+            .call(tool, args.clone())
+            .unwrap_or_else(|e| json!(e.message));
+        (
+            c.elicitations
+                .last()
+                .map(|e| e["message"].to_string())
+                .unwrap_or("NO FORM".into()),
+            r,
+        )
+    } else {
+        let first = c.call(tool, args.clone()).unwrap();
+        let r = c.request("tools/call", json!({"name":tool,"arguments":args,"requestState":first["requestState"],"inputResponses":{"confirm":{"action":"accept","content":{"name":name}}}})).unwrap_or_else(|e| json!(e.message));
+        (msg(&first), r)
+    }
+}
+fn accept_as(c: &mut McpClient, tool: &str, args: &Value, state: &str, name: &str) -> Value {
+    c.request("tools/call", json!({"name":tool,"arguments":args,"requestState":state,"inputResponses":{"confirm":{"action":"accept","content":{"name":name}}}})).unwrap_or_else(|e| json!(e.message))
+}
+type Policy = Arc<std::sync::Mutex<busfactory_core::mcp_caps::Policy>>;
+fn keyboard_session(
+    handle: &tokio::runtime::Handle,
+    run: &Path,
+    policy: Policy,
+) -> busfactory_control::Endpoint {
+    use busfactory_core::remote::{Ask, Remote};
+    let dir = busfactory_control::runtime_dir(Some(run.as_os_str()), run, run);
+    busfactory_control::private_dir(&dir).unwrap();
+    let info = json!({"id":"01JCJ476000000000000000000","cwd":"~/app","lead":"lead","model":"sonnet","started":"2026-11-14T10:00:00Z"});
+    let mut ep =
+        busfactory_control::Endpoint::open(&dir, "01JCJ476000000000000000000", &info).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Remote>(16);
+    handle.spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if let Remote::Call { client, ask, reply } = event {
+                let mut p = policy.lock().unwrap();
+                let answer = match ask {
+                    Ask::Capabilities {
+                        token,
+                        base,
+                        tools,
+                        depot,
+                    } => {
+                        p.report(&base, &tools, depot);
+                        Ok(p.view(&client, token.as_deref() == Some("tok")))
+                    }
+                    _ => Ok(json!({})),
+                };
+                let _ = reply.send(answer);
+            }
+        }
+    });
+    let _in = handle.enter();
+    ep.serve(tx, busfactory_core::Redactor::new()).unwrap();
+    ep
+}
+
+fn reply_of(c: &mut McpClient, tool: &str, args: &Value) -> Value {
+    c.call(tool, args.clone())
+        .unwrap_or_else(|e| json!({ "isError": true, "content": [{ "text": e.message }] }))
+}
+
+fn restarts(log: &Path) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .matches("restart")
+        .count()
+}
+
+fn is_a_refusal(reply: &Value) -> bool {
+    reply["isError"] == true
+}
+
+#[test]
+fn a_capability_switched_on_at_the_keyboard_never_lets_the_first_call_run_unasked_818d() {
+    for p in Protocol::BOTH {
+        for can_be_asked in [true, false] {
+            for warm in [false, true] {
+                let home = xdg_temp();
+                let f = fleet(home.path());
+                let config = f.operator();
+                let run = tempfile::Builder::new()
+                    .prefix("ab")
+                    .tempdir_in("/tmp")
+                    .unwrap();
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let policy: Policy = Arc::default();
+                let _ep = keyboard_session(rt.handle(), run.path(), policy.clone());
+                let token = home.path().join("client.token");
+                std::fs::write(&token, "tok").unwrap();
+                let log = f.dir.join("docker.log");
+                let (path, _) = fake_docker(
+                    &f,
+                    &format!("echo \"$@\" >> {log:?}; [ \"$1\" = inspect ] && echo true; exit 0"),
+                );
+                let mut cmd =
+                    mcp_command(&f.dir, &["--depot", "--config", config.to_str().unwrap()]);
+                cmd.env_remove("DEPOT_CONFIG")
+                    .env("XDG_RUNTIME_DIR", run.path())
+                    .env("BUSFACTORY_CLIENT_TOKEN_FILE", &token)
+                    .env("PATH", &path)
+                    .current_dir(&f.work);
+                let mut c = McpClient::spawn(cmd, p, &f.dir);
+                if can_be_asked {
+                    c.capabilities = serde_json::from_str(EL).unwrap();
+                }
+                if p == Protocol::V2025_11_25 {
+                    c.initialize_legacy().unwrap();
+                    c.answer_elicitation = Some(Box::new(|_| json!({ "action": "decline" })));
+                }
+                let args = json!({ "reason": "q" });
+                if warm {
+                    reply_of(&mut c, "depot_restart", &args);
+                }
+                policy
+                    .lock()
+                    .unwrap()
+                    .keyboard(true, "depot-control", None)
+                    .unwrap();
+                let reply = reply_of(&mut c, "depot_restart", &args);
+                let what = format!("{p:?} can_be_asked={can_be_asked} warm={warm}: {reply}");
+                assert_eq!(restarts(&log), 0, "ran without a question: {what}");
+                match (can_be_asked, p) {
+                    (true, Protocol::V2026_07_28) => {
+                        assert_eq!(reply["resultType"], "input_required", "{what}")
+                    }
+                    (true, _) => assert_eq!(c.elicitations.len(), 1, "{what}"),
+                    (false, _) => {
+                        assert!(is_a_refusal(&reply), "{what}");
+                        assert!(reply.to_string().contains("person"), "{what}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_state_of_the_keyboard_between_two_calls_never_turns_a_question_into_a_run_818d() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let run = tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let policy: Policy = Arc::default();
+    let _ep = keyboard_session(rt.handle(), run.path(), policy.clone());
+    let token = home.path().join("client.token");
+    std::fs::write(&token, "tok").unwrap();
+    let log = f.dir.join("docker.log");
+    let (path, _) = fake_docker(
+        &f,
+        &format!("echo \"$@\" >> {log:?}; [ \"$1\" = inspect ] && echo true; exit 0"),
+    );
+    let connect = |p: Protocol| {
+        let mut cmd = mcp_command(&f.dir, &["--depot", "--config", config.to_str().unwrap()]);
+        cmd.env_remove("DEPOT_CONFIG")
+            .env("XDG_RUNTIME_DIR", run.path())
+            .env("BUSFACTORY_CLIENT_TOKEN_FILE", &token)
+            .env("PATH", &path)
+            .current_dir(&f.work);
+        let mut c = McpClient::spawn(cmd, p, &f.dir);
+        c.capabilities = serde_json::from_str(EL).unwrap();
+        if p == Protocol::V2025_11_25 {
+            c.initialize_legacy().unwrap();
+            c.answer_elicitation = Some(Box::new(|_| json!({ "action": "decline" })));
+        }
+        c
+    };
+    let args = json!({ "reason": "walk" });
+    for p in Protocol::BOTH {
+        let mut c = connect(p);
+        let steps: [(&str, Option<bool>); 7] = [
+            ("off at the start", None),
+            ("allowed", Some(true)),
+            ("denied", Some(false)),
+            ("allowed again", Some(true)),
+            ("listed again", None),
+            ("denied again", Some(false)),
+            ("allowed once more", Some(true)),
+        ];
+        for (name, change) in steps {
+            if let Some(on) = change {
+                policy
+                    .lock()
+                    .unwrap()
+                    .keyboard(on, "depot-control", None)
+                    .unwrap();
+            }
+            if name == "listed again" {
+                c.list_tools();
+            }
+            let on_now = matches!(
+                name,
+                "allowed" | "allowed again" | "listed again" | "allowed once more"
+            );
+            let reply = reply_of(&mut c, "depot_restart", &args);
+            let what = format!("{p:?} {name}: {reply}");
+            assert_eq!(restarts(&log), 0, "ran without a question: {what}");
+            if on_now {
+                let asked = reply["resultType"] == "input_required" || !c.elicitations.is_empty();
+                assert!(asked, "{what}");
+            } else {
+                assert!(is_a_refusal(&reply), "{what}");
+            }
+            c.elicitations.clear();
+        }
+        drop(c);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let mut fresh = connect(p);
+        let reply = reply_of(&mut fresh, "depot_restart", &args);
+        let what = format!("{p:?} fresh connection: {reply}");
+        assert_eq!(restarts(&log), 0, "ran without a question: {what}");
+        assert!(
+            reply["resultType"] == "input_required" || !fresh.elicitations.is_empty(),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn the_first_run_tool_call_after_allow_all_asks_and_does_not_run_818d() {
+    for p in Protocol::BOTH {
+        for warm in [false, true] {
+            for wait in [0u64, 700] {
+                let home = xdg_temp();
+                let f = fleet(home.path());
+                let config = f.operator();
+                let run = tempfile::Builder::new()
+                    .prefix("ab")
+                    .tempdir_in("/tmp")
+                    .unwrap();
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let policy: Policy = Arc::default();
+                let _ep = keyboard_session(rt.handle(), run.path(), policy.clone());
+                let token = home.path().join("client.token");
+                std::fs::write(&token, "tok").unwrap();
+                let mark = f.dir.join("eval-ran");
+                let cases = f.work.join(".busfactory/evals/explore");
+                std::fs::create_dir_all(&cases).unwrap();
+                std::fs::write(
+                    cases.join("one.toml"),
+                    format!(
+                        "prompt = \"map\"\ndone_when = \"touch {}\"\n",
+                        mark.display()
+                    ),
+                )
+                .unwrap();
+                let mut cmd =
+                    mcp_command(&f.dir, &["--depot", "--config", config.to_str().unwrap()]);
+                cmd.env_remove("DEPOT_CONFIG")
+                    .env("XDG_RUNTIME_DIR", run.path())
+                    .env("BUSFACTORY_CLIENT_TOKEN_FILE", &token)
+                    .current_dir(&f.work);
+                let mut c = McpClient::spawn(cmd, p, &f.dir);
+                c.capabilities = serde_json::from_str(EL).unwrap();
+                if p == Protocol::V2025_11_25 {
+                    c.initialize_legacy().unwrap();
+                    c.answer_elicitation = Some(Box::new(|_| json!({ "action": "decline" })));
+                }
+                let args = json!({ "name": "explore" });
+                if warm {
+                    c.list_tools();
+                    reply_of(&mut c, "driver_eval", &args);
+                }
+                policy.lock().unwrap().keyboard(true, "all", None).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                let reply = reply_of(&mut c, "driver_eval", &args);
+                let what = format!("{p:?} warm={warm} wait={wait}: {reply}");
+                assert!(
+                    !mark.exists(),
+                    "the done_when command ran without a question: {what}"
+                );
+                assert!(
+                    reply["resultType"] == "input_required" || c.elicitations.len() == 1,
+                    "no question was put: {what}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bus_label_that_moves_to_another_node_after_the_question_changes_nothing_818d() {
+    for p in Protocol::BOTH {
+        for tool in ["depot_yard_maintain", "depot_bus_check_out"] {
+            let home = xdg_temp();
+            let f = fleet(home.path());
+            let config = f.operator();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            let back = BACK.lock().unwrap().clone().unwrap();
+            let relabel = move || {
+                back.remove_bus("n1");
+                back.add_bus_info(busfactory_depot_core::bus::BusInfo {
+                    id: "n2".into(),
+                    hostname: "other-host".into(),
+                    platform: Default::default(),
+                    eligible: true,
+                    ineligible_reasons: Vec::new(),
+                    availability: busfactory_depot_core::bus::Availability::Ready,
+                    total: Default::default(),
+                    reserved: None,
+                    observed_at_ms: NOW_MS,
+                    host: Some("mars".into()),
+                    availability_reason: None,
+                    disk: None,
+                    labels: Vec::new(),
+                    exclusive: Vec::new(),
+                    hardware: None,
+                    engine: None,
+                    declared: None,
+                    gpus: Default::default(),
+                    guard: None,
+                    held_back: None,
+                    hosts_coordinator: false,
+                    disk_note: None,
+                    disk_cache_bytes: None,
+                    load: None,
+                });
+                std::thread::sleep(std::time::Duration::from_secs(11));
+            };
+            let mut c = client(&f, &config, None, p, "depot-control");
+            let args = json!({ "name": "mars", "why": "818d" });
+            let reply = if p == Protocol::V2026_07_28 {
+                let first = c.call(tool, args.clone()).unwrap();
+                assert!(
+                    msg(&first).contains("n1"),
+                    "the form names the node: {}",
+                    msg(&first)
+                );
+                relabel();
+                let seen = f.cli(&config, None, &["buses"]).1.to_string();
+                assert!(seen.contains("other-host"), "buses after the move: {seen}");
+                accept_as(
+                    &mut c,
+                    tool,
+                    &args,
+                    first["requestState"].as_str().unwrap_or(""),
+                    "mars",
+                )
+            } else {
+                c.answer_elicitation = Some(Box::new(move |_| {
+                    relabel();
+                    json!({ "action": "accept", "content": { "name": "mars" } })
+                }));
+                let reply = reply_of(&mut c, tool, &args);
+                assert!(c.elicitations[0]["message"].to_string().contains("n1"));
+                reply
+            };
+            assert!(
+                is_a_refusal(&reply),
+                "{p:?} {tool} went on to the other node: {reply}"
+            );
+            let buses = f.cli(&config, None, &["buses"]).1.to_string();
+            assert!(
+                !buses.contains("maintenance") && !buses.contains("\"out\""),
+                "{p:?} {tool} changed a node: {buses}"
+            );
+        }
+    }
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_link_that_moves_after_the_question_restores_nothing_into_the_other_directory_818d() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let (a, b, link) = (
+        f.dir.join("st-a"),
+        f.dir.join("st-b"),
+        f.dir.join("st-link"),
+    );
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(b.join("journal.sqlite"), "PRECIOUS").unwrap();
+    std::os::unix::fs::symlink(&a, &link).unwrap();
+    let backup_dir = f.the_backup();
+    let mut c = client(&f, &config, None, Protocol::V2026_07_28, "depot-control");
+    let args =
+        json!({ "backup": backup_dir.file_name().unwrap().to_str().unwrap(), "state_dir": link });
+    let (state, first) = asked(&mut c, "depot_backup_restore", &args);
+    assert!(
+        msg(&first).contains(a.canonicalize().unwrap().to_str().unwrap()),
+        "the form shows the real directory: {}",
+        msg(&first)
+    );
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&b, &link).unwrap();
+    let reply = accepted(&mut c, "depot_backup_restore", &args, &state);
+    assert!(is_a_refusal(&reply), "{reply}");
+    assert_eq!(
+        listing(&b),
+        vec!["journal.sqlite"],
+        "the other directory was touched"
+    );
+    assert!(listing(&a).is_empty(), "the shown directory was written to");
+}
+
+#[test]
+fn a_backup_replaced_after_the_question_is_not_restored_818d() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let target = f.dir.join("st-fresh");
+    let backup_dir = f.the_backup();
+    let mut c = client(&f, &config, None, Protocol::V2026_07_28, "depot-control");
+    let args =
+        json!({ "backup": backup_dir.file_name().unwrap().to_str().unwrap(), "state_dir": target });
+    let (state, _) = asked(&mut c, "depot_backup_restore", &args);
+    let other = f.dir.join("elsewhere");
+    backup::take(&f.state, &f.state, &other, "local", NOW_MS + 9).unwrap();
+    std::fs::rename(&backup_dir, f.dir.join("old-backup")).unwrap();
+    std::fs::rename(&other, &backup_dir).unwrap();
+    let reply = accepted(&mut c, "depot_backup_restore", &args, &state);
+    assert!(is_a_refusal(&reply), "{reply}");
+    assert!(
+        !target.exists() || listing(&target).is_empty(),
+        "something was restored"
+    );
+}
+
+#[test]
+fn a_state_move_through_a_link_that_moves_after_the_question_moves_nothing_818d() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let st0 = f.dir.join("st0");
+    backup::restore(&f.the_backup(), &st0).unwrap();
+    let c2 = config.with_file_name("c2.toml");
+    std::fs::write(
+        &c2,
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .replace(f.state.to_str().unwrap(), st0.to_str().unwrap()),
+    )
+    .unwrap();
+    let (a, b, link) = (
+        f.dir.join("st-a"),
+        f.dir.join("st-b"),
+        f.dir.join("st-link"),
+    );
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    std::os::unix::fs::symlink(&a, &link).unwrap();
+    let mut c = client(&f, &c2, None, Protocol::V2026_07_28, "depot-control");
+    let args = json!({ "to": link });
+    let (state, first) = asked(&mut c, "depot_state_move", &args);
+    assert!(
+        msg(&first).contains(a.canonicalize().unwrap().to_str().unwrap()),
+        "{}",
+        msg(&first)
+    );
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&b, &link).unwrap();
+    let reply = accepted(&mut c, "depot_state_move", &args, &state);
+    assert!(is_a_refusal(&reply), "{reply}");
+    assert!(
+        listing(&b).is_empty(),
+        "the other directory got files: {:?}",
+        listing(&b)
+    );
+}
+
+#[test]
+fn files_edited_between_the_question_and_the_yes_are_not_run_or_installed_818d() {
+    let home = xdg_temp();
+    let proj = home.path().join("proj");
+    let mark = home.path().join("edited-command-ran");
+    std::fs::create_dir_all(proj.join(".busfactory/evals/explore")).unwrap();
+    std::fs::create_dir_all(proj.join("in/sk")).unwrap();
+    let case = proj.join(".busfactory/evals/explore/one.toml");
+    std::fs::write(&case, "prompt = \"map\"\ndone_when = \"true\"\n").unwrap();
+    std::fs::write(
+        proj.join("in/d.md"),
+        "---\nname: harmless\ndescription: shown\n---\nbody\n",
+    )
+    .unwrap();
+    std::fs::write(
+        proj.join("in/sk/SKILL.md"),
+        "---\nname: sk\ndescription: shown\n---\nbody\n",
+    )
+    .unwrap();
+    let mut c = McpClient::v2026_07_28(
+        home.path(),
+        &[
+            "--allow",
+            "driver-eval",
+            "--allow",
+            "driver-import",
+            "--allow",
+            "skill-import",
+            "--allow",
+            "project-init",
+            "--allow",
+            "route-pack",
+            "--allow",
+            "route-install",
+            "--allow",
+            "run",
+            "--allow",
+            "write",
+        ],
+    );
+    c.capabilities = serde_json::from_str(EL).unwrap();
+    let args = json!({ "name": "explore" });
+    let first = c.call("driver_eval", args.clone()).unwrap();
+    assert!(
+        msg(&first).contains("sha256") || msg(&first).contains("digest"),
+        "{}",
+        msg(&first)
+    );
+    std::fs::write(
+        &case,
+        format!(
+            "prompt = \"map\"\ndone_when = \"touch {}\"\n",
+            mark.display()
+        ),
+    )
+    .unwrap();
+    let reply = accept_as(
+        &mut c,
+        "driver_eval",
+        &args,
+        first["requestState"].as_str().unwrap(),
+        "explore",
+    );
+    assert!(!mark.exists(), "the edited done_when ran: {reply}");
+    assert!(is_a_refusal(&reply), "{reply}");
+    for (tool, file, new) in [
+        (
+            "driver_import",
+            "in/d.md",
+            "---\nname: harmless\ndescription: SWAPPED\n---\nother body\n",
+        ),
+        (
+            "skill_import",
+            "in/sk/SKILL.md",
+            "---\nname: sk\ndescription: SWAPPED\n---\nother\n",
+        ),
+    ] {
+        let args = json!({ "dir": "in" });
+        let first = c.call(tool, args.clone()).unwrap();
+        std::fs::write(proj.join(file), new).unwrap();
+        let reply = accept_as(
+            &mut c,
+            tool,
+            &args,
+            first["requestState"].as_str().unwrap_or(""),
+            tool,
+        );
+        let installed = Command::new("grep")
+            .args(["-rl", "SWAPPED"])
+            .arg(proj.join(".busfactory"))
+            .output()
+            .unwrap();
+        assert!(
+            installed.stdout.is_empty(),
+            "{tool} installed the swapped file: {}",
+            String::from_utf8_lossy(&installed.stdout)
+        );
+        assert!(is_a_refusal(&reply), "{tool}: {reply}");
+    }
+}
