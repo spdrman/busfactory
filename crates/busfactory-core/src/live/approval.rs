@@ -17,7 +17,7 @@ const FILE_MAX: u64 = 1024 * 1024;
 const LINES_SHOWN: usize = 40;
 const ACTS_SHOWN: usize = 10;
 const COST_LIMIT: &str = "A limit on the cost counts every try of a stop and what was spent before a restart. It is Claude Code's own estimate, checked after each message, so every CLI that is working can go over it by one message, and it never fires if Claude Code reports no cost.";
-const NOT_COVERED: &str = "It does not cover your own settings (~/.claude), managed settings, a CLAUDE.md above the top of this repository (or above this folder when there is no .git) or in an outer repository, a CLAUDE.md in a folder below this one, files that a CLAUDE.md imports, .claude/workflows, or scripts and programs that a hook, a gate or a skill starts from elsewhere.";
+const NOT_COVERED: &str = "It does not cover your own settings (~/.claude), managed settings, plugins installed outside this folder, a CLAUDE.md or a .claude folder above the top of this repository (or above this folder when there is no .git) or in an outer repository, folders beside this one or behind a symlink that a CLI goes into, what the main checkout of a git worktree has besides its skills, agents, commands and settings.local.json, files that a CLAUDE.md imports, .claude/workflows, or scripts and programs that a hook, a gate or a skill starts from elsewhere.";
 const DOMAIN: &[u8] = b"busfactory live approval v1\0";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -426,13 +426,21 @@ impl Approvals {
         let some =
             |n: usize, one: &str, more: &str| format!("{n} {}", if n == 1 { one } else { more });
         let looked_at = format!(
-            "{} (hooks, permissions, servers and every other key) and {} (the keys at the start, and commands marked with !)",
+            "{} (hooks, permissions, servers and every other key) and {} (the keys at the start, and commands marked with !){}",
             some(from_files.settings_files, "settings file", "settings files"),
             some(
                 from_files.text_files,
                 "skill, agent and command file",
                 "skill, agent and command files"
-            )
+            ),
+            if from_files.other_files == 0 {
+                String::new()
+            } else {
+                format!(
+                    ", and {} that your yes covers without looking for commands in it",
+                    some(from_files.other_files, "other file", "other files")
+                )
+            }
         );
         acting.extend(from_files.all);
         acting.sort_by_key(|act| act.kind);
@@ -440,6 +448,8 @@ impl Approvals {
             out.push_str(&format!(
                 "No gate in the route. No hook, command or permission rule in what was looked at: {looked_at}.\n"
             ));
+        } else {
+            out.push_str(&format!("Looked at: {looked_at}.\n"));
         }
 
         let list = |v: &Value| {

@@ -9,11 +9,12 @@ use crate::shown::{boxed, quoted};
 
 const TOP: [&str; 4] = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json"];
 const SETTINGS: [&str; 2] = [".claude/settings.json", ".claude/settings.local.json"];
+const FROM_MAIN: [&str; 3] = [".claude/skills", ".claude/agents", ".claude/commands"];
 const FOLDERS: [&str; 7] = [
     ".claude/hooks",
-    ".claude/skills",
-    ".claude/agents",
-    ".claude/commands",
+    FROM_MAIN[0],
+    FROM_MAIN[1],
+    FROM_MAIN[2],
     ".claude/rules",
     ".claude/output-styles",
     ".claude/plugins",
@@ -21,9 +22,11 @@ const FOLDERS: [&str; 7] = [
 const FILES_MAX: usize = 2000;
 const BYTES_MAX: u64 = 16 * 1024 * 1024;
 const DEPTH_MAX: usize = 12;
+const ENTRIES_MAX: usize = 500_000;
 
 pub struct ProjectFile {
     pub path: String,
+    pub name: String,
     pub sha256: String,
     pub bytes: Vec<u8>,
 }
@@ -31,18 +34,23 @@ pub struct ProjectFile {
 struct Reader {
     found: Vec<ProjectFile>,
     left: u64,
+    entries: usize,
 }
 
 impl Reader {
-    fn file(&mut self, path: &Path, shown: String) -> Result<(), String> {
+    fn file(&mut self, dir: &Path, at: &str, name: &str) -> Result<(), String> {
+        let (path, shown) = (dir.join(name), format!("{at}{name}"));
+        if self.found.iter().any(|file| file.path == shown) {
+            return Ok(());
+        }
         let unreadable = |e: std::io::Error| format!("{} cannot be read: {e}", quoted(&shown));
-        match std::fs::symlink_metadata(path) {
+        match std::fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => return Ok(()),
             Err(e) => return Err(unreadable(e)),
             Ok(_) => {}
         }
-        let meta = std::fs::metadata(path).map_err(unreadable)?;
+        let meta = std::fs::metadata(&path).map_err(unreadable)?;
         if !meta.is_file() {
             return Err(format!("{} is not a regular file", quoted(&shown)));
         }
@@ -51,7 +59,7 @@ impl Reader {
                 "the files the CLI loads from the project are more than {FILES_MAX} or bigger than {BYTES_MAX} bytes together"
             ));
         }
-        let bytes = std::fs::read(path).map_err(unreadable)?;
+        let bytes = std::fs::read(&path).map_err(unreadable)?;
         self.left = self.left.saturating_sub(bytes.len() as u64);
         self.found.push(ProjectFile {
             sha256: Sha256::digest(&bytes)
@@ -59,26 +67,133 @@ impl Reader {
                 .map(|b| format!("{b:02x}"))
                 .collect(),
             path: shown,
+            name: name.to_owned(),
             bytes,
         });
         Ok(())
     }
 
-    fn folder(&mut self, path: &Path, shown: &str, depth: usize) -> Result<(), String> {
+    fn folder(&mut self, dir: &Path, at: &str, name: &str, depth: usize) -> Result<(), String> {
+        let path = dir.join(name);
         if !path.is_dir() {
-            return self.file(path, shown.to_owned());
+            return self.file(dir, at, name);
         }
+        let shown = format!("{at}{name}");
         if depth > DEPTH_MAX {
-            return Err(format!("{} is nested too deep", quoted(shown)));
+            return Err(format!("{} is nested too deep", quoted(&shown)));
         }
-        let entries = std::fs::read_dir(path)
+        let entries = std::fs::read_dir(&path)
             .and_then(|all| all.collect::<Result<Vec<_>, _>>())
-            .map_err(|e| format!("{} cannot be read: {e}", quoted(shown)))?;
+            .map_err(|e| format!("{} cannot be read: {e}", quoted(&shown)))?;
         let mut names: Vec<_> = entries.into_iter().map(|e| e.file_name()).collect();
         names.sort();
-        for name in names {
-            let below = format!("{shown}/{}", name.to_string_lossy());
-            self.folder(&path.join(&name), &below, depth + 1)?;
+        for below in names {
+            let below = below
+                .to_str()
+                .ok_or_else(|| format!("{} has a file whose name is not UTF-8", quoted(&shown)))?;
+            self.folder(dir, at, &format!("{name}/{below}"), depth + 1)?;
+        }
+        Ok(())
+    }
+
+    fn level(&mut self, dir: &Path, at: &str) -> Result<(), String> {
+        for name in SETTINGS.iter().chain(&TOP).chain(&[".claude/CLAUDE.md"]) {
+            self.file(dir, at, name)?;
+        }
+        for name in FOLDERS {
+            if std::fs::symlink_metadata(dir.join(name)).is_ok() {
+                self.folder(dir, at, name, 0)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn below(&mut self, project: &Path) -> Result<(), String> {
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        let mut open = vec![PathBuf::new()];
+        while let Some(at) = open.pop() {
+            let dir = project.join(&at);
+            let shown = at.to_string_lossy();
+            let bad = |e: std::io::Error| format!("{} cannot be read: {e}", quoted(&shown));
+            let (mut folders, mut loads) = (Vec::new(), false);
+            match std::fs::read_dir(&dir) {
+                Err(e) if e.kind() == NotFound => {}
+                Err(e) if e.kind() == PermissionDenied => {
+                    let inside = std::fs::symlink_metadata(dir.join(".claude"));
+                    loads = inside.err().is_none_or(|e| e.kind() != PermissionDenied);
+                }
+                Err(e) => return Err(bad(e)),
+                Ok(entries) => {
+                    for entry in entries {
+                        let entry = entry.map_err(bad)?;
+                        self.entries = self.entries.checked_sub(1).ok_or_else(|| {
+                            format!(
+                                "there are more than {ENTRIES_MAX} files and folders in it, too many to look for what the CLI loads from the folders below"
+                            )
+                        })?;
+                        let name = entry.file_name();
+                        loads |= TOP
+                            .iter()
+                            .chain(&[".claude"])
+                            .any(|known| name.eq_ignore_ascii_case(known));
+                        let below = at.join(&name);
+                        if name != ".git"
+                            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                            && !FOLDERS.iter().any(|folder| below.ends_with(folder))
+                        {
+                            folders.push(below);
+                        }
+                    }
+                }
+            }
+            if loads && at != Path::new("") {
+                let at = at
+                    .to_str()
+                    .ok_or_else(|| format!("{} has a name that is not UTF-8", quoted(&shown)))?;
+                self.level(&dir, &format!("{at}/"))?;
+            }
+            folders.sort_by(|a, b| b.cmp(a));
+            open.append(&mut folders);
+        }
+        Ok(())
+    }
+
+    fn main_checkout(&mut self, root: &Path) -> Result<(), String> {
+        let link = root.join(".git");
+        if !link.is_file() {
+            return Ok(());
+        }
+        let text = std::fs::read_to_string(&link)
+            .map_err(|e| format!("{} cannot be read: {e}", quoted(&link.to_string_lossy())))?;
+        let Some(git) = text.trim_end().strip_prefix("gitdir: ") else {
+            return Ok(());
+        };
+        let git = root.join(git);
+        let shared = std::fs::read_to_string(git.join("commondir")).ok();
+        let common = match &shared {
+            Some(to) => git.join(to.trim_end()),
+            None => match git.parent().filter(|up| up.ends_with("worktrees")) {
+                Some(worktrees) => worktrees.join(".."),
+                None => return Ok(()),
+            },
+        };
+        let Some(main) = common
+            .canonicalize()
+            .ok()
+            .filter(|common| common.ends_with(".git"))
+            .and_then(|common| Some(common.parent()?.to_owned()))
+        else {
+            return Ok(());
+        };
+        let at = main
+            .to_str()
+            .map(|main| format!("{main}/"))
+            .ok_or("the path of the main checkout is not UTF-8")?;
+        self.file(&main, &at, SETTINGS[1])?;
+        for name in FROM_MAIN {
+            if !root.join(name).is_dir() && std::fs::symlink_metadata(main.join(name)).is_ok() {
+                self.folder(&main, &at, name, 0)?;
+            }
         }
         Ok(())
     }
@@ -87,25 +202,20 @@ impl Reader {
 pub fn project_files(project: &Path) -> Result<Vec<ProjectFile>, String> {
     let repo = project
         .ancestors()
-        .position(|dir| dir.join(".git").exists())
-        .unwrap_or(0);
+        .position(|dir| dir.join(".git").exists());
     let mut reader = Reader {
         found: Vec::new(),
         left: BYTES_MAX,
+        entries: ENTRIES_MAX,
     };
-    for (up, dir) in project.ancestors().enumerate().take(repo + 1) {
-        let shown = |name: &str| format!("{}{name}", "../".repeat(up));
-        for name in SETTINGS.iter().chain(&TOP) {
-            reader.file(&dir.join(name), shown(name))?;
-        }
-        reader.file(&dir.join(".claude/CLAUDE.md"), shown(".claude/CLAUDE.md"))?;
-        for name in FOLDERS {
-            let folder: PathBuf = dir.join(name);
-            if std::fs::symlink_metadata(&folder).is_ok() {
-                reader.folder(&folder, &shown(name), 0)?;
-            }
-        }
+    let levels = project.ancestors().take(repo.unwrap_or(0) + 1);
+    for (up, dir) in levels.enumerate() {
+        reader.level(dir, &"../".repeat(up))?;
     }
+    if let Some(root) = repo.and_then(|up| project.ancestors().nth(up)) {
+        reader.main_checkout(root)?;
+    }
+    reader.below(project)?;
     Ok(reader.found)
 }
 
@@ -130,6 +240,7 @@ pub struct Acts {
     pub all: Vec<Act>,
     pub settings_files: usize,
     pub text_files: usize,
+    pub other_files: usize,
 }
 
 fn plain(value: &Value) -> String {
@@ -142,50 +253,87 @@ fn plain(value: &Value) -> String {
     }
 }
 
+fn known(value: &Value, does: &[&str], quiet: &[&str]) -> Option<String> {
+    let all = value.as_object()?;
+    let mut found = does.iter().filter_map(|key| all.get(*key)?.as_str());
+    let does_this = found.next().filter(|_| found.next().is_none())?;
+    let fits = |(key, value): (&String, &Value)| match key.as_str() {
+        "args" => value.is_array(),
+        key => does.contains(&key) || quiet.contains(&key) && !value.is_object(),
+    };
+    let more = all.get("args").map(plain).unwrap_or_default();
+    all.iter()
+        .all(fits)
+        .then(|| format!("{does_this} {more}").trim_end().to_owned())
+}
+
 fn hooks(value: &Value) -> Vec<(ActKind, String)> {
     let Some(events) = value.as_object() else {
         return vec![(ActKind::Hook, format!("hooks: {}", plain(value)))];
     };
+    const DOES: [&str; 3] = ["command", "url", "prompt"];
+    const QUIET: [&str; 7] = [
+        "type",
+        "timeout",
+        "statusMessage",
+        "once",
+        "async",
+        "asyncRewake",
+        "if",
+    ];
     let mut out = Vec::new();
     for (event, groups) in events {
-        let before = out.len();
-        for group in groups.as_array().into_iter().flatten() {
-            for handler in group["hooks"].as_array().into_iter().flatten() {
-                let does = ["command", "url", "prompt"]
-                    .iter()
-                    .find_map(|key| handler[key].as_str())
-                    .map_or_else(|| handler.to_string(), str::to_owned);
-                let more = handler.get("args").map(plain).unwrap_or_default();
-                out.push((
-                    ActKind::Hook,
-                    format!("{event}: {does} {more}").trim_end().to_owned(),
-                ));
+        let mut say = |text: String| out.push((ActKind::Hook, format!("{event}: {text}")));
+        let Some(groups) = groups.as_array().filter(|groups| !groups.is_empty()) else {
+            say(plain(groups));
+            continue;
+        };
+        for group in groups {
+            let handlers = group["hooks"].as_array().filter(|all| !all.is_empty());
+            let usual = group.as_object().is_some_and(|keys| {
+                keys.iter()
+                    .all(|(key, value)| key == "hooks" || key == "matcher" && value.is_string())
+            });
+            match handlers.filter(|_| usual) {
+                Some(handlers) => {
+                    for handler in handlers {
+                        say(known(handler, &DOES, &QUIET).unwrap_or_else(|| plain(handler)));
+                    }
+                }
+                None => say(plain(group)),
             }
-        }
-        if out.len() == before {
-            out.push((ActKind::Hook, format!("{event}: {}", plain(groups))));
         }
     }
     out
 }
 
 fn servers(value: &Value) -> Vec<(ActKind, String)> {
-    let named: Vec<(&String, &Value)> = match value {
-        Value::Object(all) => all.iter().collect(),
-        Value::Array(all) => all.iter().filter_map(Value::as_object).flatten().collect(),
-        _ => Vec::new(),
-    };
-    if named.is_empty() {
-        return vec![(ActKind::Hook, format!("MCP server {}", plain(value)))];
-    }
-    let shown = named.into_iter().map(|(name, server)| {
-        let runs = ["command", "url"]
+    let named: Vec<(&str, &Value)> = match value {
+        Value::Object(all) if !all.is_empty() => all
             .iter()
-            .find_map(|key| server[key].as_str())
-            .map_or_else(|| server.to_string(), str::to_owned);
-        let more = server.get("args").map(plain).unwrap_or_default();
-        let text = format!("MCP server {name}: {runs} {more}");
-        (ActKind::Hook, text.trim_end().to_owned())
+            .map(|(name, server)| (name.as_str(), server))
+            .collect(),
+        Value::Array(all) if !all.is_empty() => all
+            .iter()
+            .flat_map(|one| match one.as_object().filter(|one| !one.is_empty()) {
+                Some(one) => one
+                    .iter()
+                    .map(|(name, server)| (name.as_str(), server))
+                    .collect(),
+                None => vec![("", one)],
+            })
+            .collect(),
+        other => vec![("", other)],
+    };
+    let shown = named.into_iter().map(|(name, server)| {
+        let runs = known(server, &["command", "url"], &["type"]);
+        let runs = runs.unwrap_or_else(|| plain(server));
+        let text = if name.is_empty() {
+            format!("MCP server {runs}")
+        } else {
+            format!("MCP server {name}: {runs}")
+        };
+        (ActKind::Hook, text)
     });
     shown.collect()
 }
@@ -210,6 +358,18 @@ fn permissions(value: &Value) -> Vec<(ActKind, String)> {
 }
 
 fn powers(key: &str, value: &Value) -> Vec<(ActKind, String)> {
+    match key {
+        "hooks" => hooks(value),
+        "mcpServers" => servers(value),
+        "permissions" => permissions(value),
+        "allowed-tools" | "tools" | "permissionMode" => {
+            vec![(ActKind::Rule, format!("{key}: {}", plain(value)))]
+        }
+        key => vec![(ActKind::Setting, format!("{key}: {}", plain(value)))],
+    }
+}
+
+fn frontmatter(text: &str) -> Vec<(ActKind, String)> {
     const SAY_NOTHING: [&str; 32] = [
         "agent",
         "argument-hint",
@@ -244,19 +404,6 @@ fn powers(key: &str, value: &Value) -> Vec<(ActKind, String)> {
         "whenToUse",
         "author",
     ];
-    match key {
-        "hooks" => hooks(value),
-        "mcpServers" => servers(value),
-        "permissions" => permissions(value),
-        "allowed-tools" | "tools" | "permissionMode" => {
-            vec![(ActKind::Rule, format!("{key}: {}", plain(value)))]
-        }
-        key if SAY_NOTHING.contains(&key) => Vec::new(),
-        key => vec![(ActKind::Setting, format!("{key}: {}", plain(value)))],
-    }
-}
-
-fn frontmatter(text: &str) -> Vec<(ActKind, String)> {
     let text = text.trim_start_matches('\u{feff}').trim_start();
     let mut lines = text.split_inclusive('\n');
     let Some(first) = lines.next().filter(|l| l.trim_end() == "---") else {
@@ -274,7 +421,10 @@ fn frontmatter(text: &str) -> Vec<(ActKind, String)> {
             return match found.as_slice() {
                 [Yaml::Hash(keys)] => match to_json(&found[0]) {
                     Value::Object(read) if read.len() == keys.len() => {
-                        read.iter().flat_map(|(k, v)| powers(k, v)).collect()
+                        let said = read
+                            .iter()
+                            .filter(|(key, _)| !SAY_NOTHING.contains(&key.as_str()));
+                        said.flat_map(|(key, value)| powers(key, value)).collect()
                     }
                     _ => unreadable(yaml),
                 },
@@ -289,53 +439,86 @@ fn frontmatter(text: &str) -> Vec<(ActKind, String)> {
 
 fn shell_in(text: &str) -> Vec<(ActKind, String)> {
     let mut out = Vec::new();
-    let mut fenced: Option<String> = None;
-    for line in text.lines() {
-        let start = line.trim_start();
-        if let Some(script) = &mut fenced {
-            if start.starts_with("```") {
-                out.extend(fenced.take().map(|s| (ActKind::Hook, format!("runs {s}"))));
-            } else {
-                script.push_str(line);
-                script.push('\n');
+    let mut fences = text;
+    while let Some(at) = fences.find("```!") {
+        fences = &fences[at + 4..];
+        let mut end = 0;
+        for (n, line) in fences.split_inclusive('\n').enumerate() {
+            if n > 0 && line.trim_start().starts_with("```") {
+                break;
             }
-        } else if start.starts_with("```!") {
-            fenced = Some(String::new());
-        } else {
-            let runs = line.split("!`").skip(1);
-            let commands = runs.filter_map(|rest| rest.split('`').next());
-            out.extend(commands.map(|c| (ActKind::Hook, format!("runs {c}"))));
+            end += line.len();
+        }
+        out.push((ActKind::Hook, format!("runs {}", fences[..end].trim())));
+        fences = fences.find("```").map_or("", |close| &fences[close..]);
+        if !fences.starts_with("```!") {
+            fences = fences.strip_prefix("```").unwrap_or_default();
         }
     }
-    out.extend(fenced.map(|s| (ActKind::Hook, format!("runs {s}"))));
+    for line in text.lines() {
+        let runs = line.split("!`").skip(1);
+        let commands = runs.filter_map(|rest| rest.split('`').next());
+        out.extend(commands.map(|c| (ActKind::Hook, format!("runs {c}"))));
+    }
     out
 }
 
 pub fn acts(files: &[ProjectFile], most: usize) -> Acts {
     let mut out = Acts::default();
     for file in files {
-        let name = file.path.trim_start_matches("../");
+        let name = file.name.as_str();
         let ends = |tail: &str| name.to_ascii_lowercase().ends_with(tail);
         let is_settings = SETTINGS.contains(&name);
         let in_folder = name.starts_with(".claude/") && !is_settings;
         let text = String::from_utf8_lossy(&file.bytes);
         let mut found = Vec::new();
-        if is_settings || in_folder && ends(".json") {
-            out.settings_files += 1;
+        if is_settings || name == ".mcp.json" || in_folder && ends(".json") {
+            const CONFIG: [&str; 7] = [
+                ".mcp.json",
+                ".lsp.json",
+                "plugin.json",
+                "marketplace.json",
+                "hooks.json",
+                "monitors.json",
+                "settings.json",
+            ];
+            const ABOUT: [&str; 9] = [
+                "name",
+                "displayName",
+                "version",
+                "description",
+                "author",
+                "homepage",
+                "repository",
+                "license",
+                "keywords",
+            ];
+            let last = name.rsplit('/').next().unwrap_or(name);
+            let is_config = is_settings || CONFIG.iter().any(|c| last.eq_ignore_ascii_case(c));
             match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(keys))
+                    if last.eq_ignore_ascii_case(".mcp.json")
+                        && !keys.contains_key("mcpServers")
+                        && !keys.is_empty() =>
+                {
+                    found.extend(servers(&Value::Object(keys)));
+                }
                 Ok(Value::Object(keys)) => {
                     for (key, value) in &keys {
                         let wanted = matches!(
                             key.as_str(),
                             "hooks" | "permissions" | "mcpServers" | "lspServers"
                         );
-                        if is_settings || wanted {
+                        if wanted || is_config && (is_settings || !ABOUT.contains(&key.as_str())) {
                             found.extend(powers(key, value));
                         }
                     }
                 }
-                Ok(_) if in_folder => {}
-                _ => {
+                Ok(other) if is_config => {
+                    found.push((ActKind::Hook, format!("{last}: {}", plain(&other))));
+                }
+                Ok(_) => {}
+                Err(_) => {
                     out.detail.push_str(&format!(
                         "{} is not JSON, as it is:\n{}",
                         quoted(&file.path),
@@ -344,10 +527,17 @@ pub fn acts(files: &[ProjectFile], most: usize) -> Acts {
                     found.push((ActKind::Hook, format!("unreadable: {text}")));
                 }
             }
+            if is_config || !found.is_empty() {
+                out.settings_files += 1;
+            } else {
+                out.other_files += 1;
+            }
         } else if in_folder && ends(".md") {
             out.text_files += 1;
             found = frontmatter(&text);
             found.extend(shell_in(&text));
+        } else {
+            out.other_files += 1;
         }
         for (kinds, what) in [
             (
@@ -380,4 +570,27 @@ pub fn acts(files: &[ProjectFile], most: usize) -> Acts {
         }));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_800_a_project_too_big_to_look_through_is_refused_and_never_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let looked = |entries: usize| {
+            let mut reader = Reader {
+                found: Vec::new(),
+                left: BYTES_MAX,
+                entries,
+            };
+            reader.below(dir.path())
+        };
+        assert_eq!(looked(3), Ok(()));
+        assert!(looked(2).unwrap_err().contains("too many"));
+    }
 }
