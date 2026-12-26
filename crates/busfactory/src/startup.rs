@@ -114,6 +114,8 @@ pub struct Ctx {
     pub route_tool: Option<Arc<RunRoute>>,
     /// The Journeys of live CLIs this process owns (#800); `None` where there is no pty host.
     pub journeys: Option<Arc<busfactory_core::live::Journeys>>,
+    #[cfg(unix)]
+    pub otlp: Option<Arc<crate::live_host::Otlp>>,
     /// The outcome for the transfer from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
     pub outcome: Option<String>,
     /// The logbook, transfers, memory and learnings of the session (01 section 8).
@@ -158,6 +160,8 @@ impl Ctx {
             attach_pool: None,
             route_tool: None,
             journeys: None,
+            #[cfg(unix)]
+            otlp: None,
             outcome: None,
             continuity: None,
             trace_guard: None,
@@ -653,6 +657,10 @@ impl Step for StartRuntime {
 
     fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
         ctx.signals = None;
+        #[cfg(unix)]
+        if let (Some(otlp), Some(journeys)) = (ctx.otlp.take(), &ctx.journeys) {
+            otlp.finish(journeys);
+        }
         if let Some(rt) = ctx.rt.take() {
             rt.shutdown_timeout(Duration::from_secs(1));
         }
@@ -1015,9 +1023,10 @@ impl Step for EnterLoop {
                 clis_per_account: cfg.limits.max_clis_per_account as usize,
             };
             match crate::live_host::start(&paths.state, caps, &ctx.redactor) {
-                Ok(journeys) => {
+                Ok((journeys, otlp)) => {
                     let _ = orch.live.set(journeys.clone());
                     ctx.journeys = Some(journeys);
+                    ctx.otlp = otlp;
                 }
                 Err(e) => eprintln!("busfactory: warning: live CLIs cannot run here: {e}"),
             }

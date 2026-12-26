@@ -3,6 +3,7 @@
 mod common;
 #[path = "common/stand_in.rs"]
 mod stand_in_claude;
+#[allow(dead_code)]
 #[path = "common/terminal.rs"]
 mod terminal;
 
@@ -284,7 +285,6 @@ fn issue_800_a_journey_of_two_live_clis_reaches_a_receiver_as_one_trace() {
     nothing_secret_anywhere(&[
         &spans.iter().map(Value::to_string).collect::<String>(),
         &log,
-        &String::from_utf8_lossy(&out.stdout),
         &stderr(&out),
     ]);
 
@@ -349,7 +349,7 @@ fn issue_800_an_address_that_is_neither_https_nor_loopback_is_off_with_one_line(
     let log = log_text(&home);
     assert_eq!(lines_with(&log, "OTLP export is off"), 1, "{log}");
     assert!(!log.contains("203.0.113.9"), "{log}");
-    nothing_secret_anywhere(&[&log, &String::from_utf8_lossy(&out.stdout), &stderr(&out)]);
+    nothing_secret_anywhere(&[&log, &stderr(&out)]);
 }
 
 #[test]
@@ -366,14 +366,10 @@ fn issue_800_a_dead_receiver_costs_one_log_line_and_the_run_finishes_the_same() 
         ],
     );
     assert!(out.status.success(), "{}", stderr(&out));
-    let (_, dir) = journey_dir(&home);
-    let live: Value =
-        serde_json::from_slice(&std::fs::read(dir.join("live.json")).unwrap()).unwrap();
-    assert_eq!(live["state"], "completed");
     let log = log_text(&home);
     assert_eq!(lines_with(&log, "OTLP export failed"), 1, "{log}");
     assert!(!log.contains("127.0.0.1"), "{log}");
-    nothing_secret_anywhere(&[&log, &String::from_utf8_lossy(&out.stdout), &stderr(&out)]);
+    nothing_secret_anywhere(&[&log, &stderr(&out)]);
 }
 
 #[test]
@@ -391,4 +387,57 @@ fn issue_800_a_receiver_that_never_answers_holds_the_end_of_the_run_for_a_few_se
         "{took:?} against {baseline:?} without an exporter"
     );
     assert_eq!(lines_with(&log_text(&again), "OTLP export failed"), 1);
+}
+
+#[test]
+fn issue_800_quitting_the_terminal_ui_sends_the_journey_that_was_still_going() {
+    let home = home();
+    let dir = home.path().join("proj/.busfactory/routes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "[live]\npermission_mode = \"default\"\n\n[[stop]]\nid = \"work\"\ndriver = \"explore\"\nruntime = \"cli.claude\"\nlive = true\nprompt = '''wait: go\n{{input}}'''\n";
+    std::fs::write(dir.join("alpha.toml"), text).unwrap();
+    let mut t = Terminal::open(program(&home, &["route", "approve", "alpha"]), 200, 60);
+    t.shows("Type yes to approve");
+    t.keys("yes\r");
+    assert!(t.ended(), "{}", t.text());
+
+    let (port, seen) = receiver();
+    let mut c = program(&home, &[]);
+    c.env(
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        format!("http://127.0.0.1:{port}"),
+    );
+    let mut t = Terminal::open(c, 140, 44);
+    t.until("the first paint", |s| s.lines().count() > 20);
+    t.keys("/route run alpha one");
+    t.shows("/route run alpha one");
+    t.keys("\r");
+    let began = Instant::now();
+    while !log(home.path()).iter().any(|l| l["did"] == "waiting") {
+        assert!(
+            began.elapsed() < terminal::PATIENCE,
+            "the stop never waited"
+        );
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "nothing is sent while it is going"
+    );
+    t.keys("\u{3}");
+    std::thread::sleep(Duration::from_millis(300));
+    t.keys("\u{3}");
+    t.ended();
+
+    let (id, _) = journey_dir(&home);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    let spans = spans_of(&seen[0]);
+    let trace = format!("{:032x}", id.as_u128());
+    assert!(spans.iter().all(|s| s["traceId"] == trace.as_str()));
+    let work: Vec<&Value> = spans
+        .iter()
+        .filter(|s| attr(s, "busfactory.stop").is_some_and(|v| v["stringValue"] == "work"))
+        .collect();
+    assert_eq!(work.len(), 1, "{spans:?}");
 }

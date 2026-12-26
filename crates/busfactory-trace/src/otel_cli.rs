@@ -13,6 +13,23 @@ const TOKEN_NAMES: [&str; 4] = [
     "cache_write_tokens",
 ];
 
+fn failure_label(failure: &str) -> String {
+    failure
+        .split_whitespace()
+        .map(|word| {
+            if word.contains(['/', '\\']) {
+                "<path>".to_owned()
+            } else {
+                word.chars().filter(|c| !c.is_control()).collect()
+            }
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
+        .chars()
+        .take(160)
+        .collect()
+}
+
 pub fn to_otlp(journey: Uuid, route: &str, rows: &[CliTelemetry], redactor: &Redactor) -> Value {
     let attr = |key: &str, value: Value| {
         let mut value = value;
@@ -87,7 +104,7 @@ pub fn to_otlp(journey: Uuid, route: &str, rows: &[CliTelemetry], redactor: &Red
             }
         }
         if let Some(failure) = &row.failure {
-            attrs.push(attr("busfactory.cli.failure", json!(failure)));
+            attrs.push(attr("busfactory.cli.failure", json!(failure_label(failure))));
         }
         for (name, value) in TOKEN_NAMES.iter().zip(
             row.usage

@@ -23,6 +23,7 @@ busfactory-depot-core.workspace = true
 busfactory-extension = { path = "../busfactory-extension", version = "0.4.2", registry = "busfactory" }
 busfactory-graph.workspace = true
 busfactory-mcp.workspace = true
+busfactory-otel = { path = "../busfactory-otel", version = "0.4.2", registry = "busfactory" }
 busfactory-provider.workspace = true
 busfactory-provider-anthropic.workspace = true
 busfactory-provider-gemini.workspace = true

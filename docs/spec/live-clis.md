@@ -191,7 +191,7 @@ Another process reaches the owner of a Journey through the Journey's operator so
 `JourneyEvent` is the one feed. The tab, the telemetry view, OTEL and MCP all read what `Registry` makes of it.
 
 * The owner writes its `Journey` as `<journey>/live.json`, 0600, by rename, at most once a second. Another process reads that, and takes the Journey for live only while its lock is held: the lock is `<journey>/live.lock`, which the writer takes when it starts. A question or note a CLI wrote is cut to 200 characters in the file. It holds no prompt, no screen text and no token. The file can be deleted at any time.
-* Hook events also go through the existing `Normalizer` into the trace under `<state>/traces/<journey>/`, metadata only, so `/runs` and the OTEL export work as they do for a headless Stop.
+* Hook events also go through the existing `Normalizer` into the trace under `<state>/traces/<journey>/`, metadata only, so `/runs` and the OTEL export work as they do for a headless Stop. The journey's spans leave the machine only when the person sets `OTEL_EXPORTER_OTLP_ENDPOINT` (docs/OTEL.md).
 * Cost is `cost.total_cost_usd` from the status line. Claude Code computes it itself, so it is kept and shown as an estimate. Tokens are the sum of the usage numbers in the CLI's own transcript, one per message id. What is missing is shown as unknown, never as zero. After a `/clear` both go on counting from what was there.
 * The view lists every CLI of every Journey: state, time in the state, time per Stop, tokens, cost, stalled, last failure. `execution_status` gets the same rows in an optional `clis` field.
 
