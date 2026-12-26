@@ -25,6 +25,14 @@ const TOOLS: [(&str, bool, bool, &str); 7] = [
     ("depot_cache_drop", false, true, "Remove a build cache key's volumes on every bus, by key or by pull request; refused while a passenger holds the key. With forget_bus, forget the copies that bus held without asking it (for a bus gone for good). Needs an operator token."),
 ];
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuardPlan {
+    pub image: String,
+    pub command: String,
+    pub service: String,
+    pub found: bool,
+}
+
 #[async_trait]
 pub trait Fleet: Send + Sync {
     async fn bus_standing(
@@ -43,21 +51,14 @@ pub trait Fleet: Send + Sync {
         lease: Option<&str>,
     ) -> Result<Value, DepotError>;
 
-    async fn guard_update(
+    async fn guard_resolve(
         &self,
         bus: &str,
         image: Option<&str>,
         gpu: Option<(&str, u32)>,
-    ) -> Result<Value, DepotError>;
+    ) -> Result<GuardPlan, DepotError>;
 
-    async fn guard_resolve(
-        &self,
-        _bus: &str,
-        image: Option<&str>,
-        _gpu: Option<(&str, u32)>,
-    ) -> Result<(String, String), DepotError> {
-        Ok((image.unwrap_or_default().to_owned(), String::new()))
-    }
+    async fn guard_apply(&self, bus: &str, plan: &GuardPlan) -> Result<Value, DepotError>;
 }
 
 pub(crate) fn is_ours(name: &str) -> bool {
@@ -178,6 +179,7 @@ pub(crate) async fn answer(
     fleet: Option<&Arc<dyn Fleet>>,
     tool: &str,
     args: &Value,
+    guard: Option<GuardPlan>,
 ) -> Result<Value, Refused> {
     Ok(match tool {
         "depot_yard_maintain" => {
@@ -228,9 +230,12 @@ pub(crate) async fn answer(
             let gpu = gpu_image
                 .as_deref()
                 .map(|image| (image, expect.unwrap_or(1) as u32));
-            attached(fleet)?
-                .guard_update(&bus, image.as_deref(), gpu)
-                .await?
+            let fleet = attached(fleet)?;
+            let plan = match guard {
+                Some(plan) => plan,
+                None => fleet.guard_resolve(&bus, image.as_deref(), gpu).await?,
+            };
+            fleet.guard_apply(&bus, &plan).await?
         }
         "depot_cache_status" => {
             let m = arguments(tool, args, &["key"], &[])?;

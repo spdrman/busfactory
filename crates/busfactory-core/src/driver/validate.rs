@@ -234,8 +234,24 @@ pub fn validate(def: &DriverDef, cx: &ValidateCx) -> Report {
 /// Validates a definition file, or every `*.md` in a directory (at most 1,000). Files that do not
 /// parse are errors here, where discovery would skip them with a warning; two files in one
 /// directory with one name are an error on the second.
+pub fn leaves_project(path: &Path, project: &Path) -> bool {
+    path.starts_with(project)
+        && match (fs::canonicalize(path), fs::canonicalize(project)) {
+            (Ok(real), Ok(root)) => !real.starts_with(&root),
+            _ => false,
+        }
+}
+
 pub fn validate_path(path: &Path, cx: &ValidateCx) -> Report {
     let mut r = Report::default();
+    if leaves_project(path, cx.project_dir) {
+        r.warnings.push(Finding {
+            path: Some(path.to_owned()),
+            field: "path".into(),
+            message: "skipped: a link that leaves the project".into(),
+        });
+        return r;
+    }
     let files = if path.is_dir() {
         let (files, more) = list_md(path);
         if more {

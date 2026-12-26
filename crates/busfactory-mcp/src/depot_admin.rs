@@ -19,6 +19,14 @@ pub trait DepotAdmin: Send + Sync {
     fn plan(&self, _tool: &str, _args: &Map<String, Value>) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
+
+    fn resolve(
+        &self,
+        _tool: &str,
+        args: &Map<String, Value>,
+    ) -> Result<Map<String, Value>, String> {
+        Ok(args.clone())
+    }
 }
 
 const TOOLS: [(&str, bool, bool, &str); 12] = [
@@ -148,8 +156,8 @@ pub(crate) fn announce(tool: &str, args: &Value) -> String {
         "depot_failover" => {
             let pointer = args.get("pointer_file").and_then(Value::as_str);
             let head = say(
-                "Confirm: move the coordinator to {} from the newest backup, over ssh, and start it there with state in {} (the old host, stopped first: {}, unit {}). Clients and buses will be told to use {}, so the operator token goes there from now on.",
-                &[&at("target_host"), &at("state_dir"), &maybe("old_host", "none named"), &maybe("unit", "depot-coordinator"), &at("new_url")],
+                "Confirm: move the coordinator to {} from the backup {}, copied to {} over ssh, and start it there with state in {} (the old host, stopped first: {}, unit {}). dry_run: {}. Clients and buses will be told to use {}, so the operator token goes there from now on.",
+                &[&at("target_host"), &at("backup"), &at("restore_dir"), &at("state_dir"), &maybe("old_host", "none named"), &maybe("unit", "depot-coordinator"), if args.get("dry_run") == Some(&json!(true)) { "yes, only the steps are listed" } else { "no, it runs" }, &at("new_url")],
             );
             match pointer {
                 Some(p) => format!("{head}{}", say(" The new address is also written to {}.", &[p])),
@@ -172,7 +180,7 @@ pub(crate) fn announce_with(tool: &str, args: &Value, lines: &[String]) -> Strin
         ),
         _ => format!(
             "{}{listed}",
-            say("Confirm: time the volumes by running these docker commands on this machine, one per volume (the probe directory below each volume is made first and removed afterwards):", &[])
+            say("Confirm: time the volumes by running these docker commands on this machine, one per volume (the probe directory below each volume is made first and removed afterwards, and any .busfactory-probe-* directory older than an hour directly below a volume is deleted first):", &[])
         ),
     }
 }
@@ -540,8 +548,9 @@ impl Server {
             }
             map.insert("inventory_toml".into(), json!(text));
         }
+        let mut map = admin.resolve(tool, &map)?;
         let lines = admin.plan(tool, &map)?;
-        let resolved = Value::Object(map);
+        let resolved = Value::Object(std::mem::take(&mut map));
         let message = match tool {
             "depot_lab_host" | "depot_disk_probe" => announce_with(tool, &resolved, &lines),
             _ => announce(tool, &resolved),

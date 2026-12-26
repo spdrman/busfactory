@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use busfactory_depot_core::config::{discover, DepotConfig};
 use busfactory_depot_core::outcome::exit;
@@ -59,7 +59,28 @@ pub fn status_report(config: &DepotConfig) -> Result<Value, DepotError> {
     }))
 }
 
-pub fn failover_steps(config: &DepotConfig, plan: &Failover) -> Result<Vec<Step>, DepotError> {
+pub fn newest_backup(config: &DepotConfig) -> Result<PathBuf, DepotError> {
+    let settings = config
+        .server
+        .backup
+        .as_ref()
+        .ok_or_else(|| DepotError::new(ErrorCode::InvalidConfig, "server.backup is not set"))?;
+    backup::latest(&settings.to).ok_or_else(|| {
+        DepotError::new(
+            ErrorCode::InvalidState,
+            format!("no backup in {}", settings.to.display()),
+        )
+    })
+}
+
+pub fn failover_steps(
+    config: &DepotConfig,
+    plan: &Failover,
+    chosen: Option<&Path>,
+) -> Result<Vec<Step>, DepotError> {
+    if let Some(chosen) = chosen {
+        return Ok(backup::failover_plan(plan, chosen));
+    }
     let settings = config
         .server
         .backup
@@ -182,7 +203,7 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
                 new_url,
                 pointer_file,
             };
-            let steps = match failover_steps(&config, &plan) {
+            let steps = match failover_steps(&config, &plan, None) {
                 Ok(steps) => steps,
                 Err(e) if e.code == ErrorCode::InvalidConfig => {
                     eprintln!("depot: {}", e.message);

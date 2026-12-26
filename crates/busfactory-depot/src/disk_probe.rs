@@ -11,7 +11,8 @@ use busfactory_depot_core::journal_disk::{
 use busfactory_depot_core::outcome::exit;
 use busfactory_depot_core::{DepotError, ErrorCode};
 
-pub const DEFAULT_PROBE_IMAGE: &str = "python:3.13-slim";
+pub const DEFAULT_PROBE_IMAGE: &str =
+    "python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f";
 
 const DISK_FILESYSTEMS: [&str; 10] = [
     "ext4", "ext3", "xfs", "btrfs", "zfs", "f2fs", "nfs", "nfs4", "cifs", "fuseblk",

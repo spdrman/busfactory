@@ -150,6 +150,19 @@ pub fn discover(cwd: &Path, user_dir: Option<&Path>, extra_dirs: &[PathBuf]) -> 
                 .map(|d| (Scope::Extra(d.clone()), d.clone())),
         );
     for (scope, dir) in scopes {
+        if matches!(scope, Scope::Project)
+            && dir
+                .ancestors()
+                .nth(2)
+                .is_some_and(|root| crate::driver::validate::leaves_project(&dir, root))
+        {
+            set.findings.warnings.push(Finding {
+                path: Some(dir.clone()),
+                field: "path".into(),
+                message: "skipped: a link that leaves the project".into(),
+            });
+            continue;
+        }
         let Ok(read) = fs::read_dir(&dir) else {
             continue;
         };

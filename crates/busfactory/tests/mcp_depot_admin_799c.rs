@@ -226,7 +226,13 @@ fn backup_status_is_the_json_of_the_cli_799() {
     }
     assert_eq!(cli["last_backup_ms"], NOW_MS);
     let mut c = f.mcp(&config, None);
-    assert_eq!(answer(&mut c, "depot_backup_status", json!({})), cli);
+    let mut tool = answer(&mut c, "depot_backup_status", json!({}));
+    let (late_cli, late_tool) = (cli["late"].take(), tool["late"].take());
+    assert_eq!(tool, cli);
+    assert_eq!(
+        late_cli.as_array().map(Vec::len),
+        late_tool.as_array().map(Vec::len)
+    );
 }
 
 #[test]

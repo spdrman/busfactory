@@ -116,7 +116,8 @@ pub(crate) use approval::Ticket;
 
 pub(crate) enum Gate {
     Stop(CallToolResponse),
-    Go(Option<Approved>),
+    NoQuestionNeeded,
+    Approved(Approved),
 }
 
 pub(crate) fn names_the_tool(tool: &str) -> bool {
@@ -256,29 +257,25 @@ impl Server {
                     world.cloned(),
                 )
             }
-            "depot_guard_update" => match world.and_then(|w| w.guard.clone()) {
-                Some((image, command)) => {
-                    let mut resolved = args.clone();
-                    resolved["image"] = json!(image);
-                    let message = format!(
-                        "{}{}",
-                        crate::depot_fleet::confirm_message(tool, &resolved, n),
-                        say(" The command it runs here: {}", &[&command])
-                    );
-                    (resolved, message, world.cloned())
-                }
-                None => (
-                    args.clone(),
-                    crate::depot_fleet::confirm_message(tool, args, n),
-                    None,
-                ),
-            },
+            "depot_guard_update" => {
+                let guard = world
+                    .and_then(|w| w.guard.clone())
+                    .ok_or("the guard image and command could not be worked out, so there is nothing to show")?;
+                let mut resolved = args.clone();
+                resolved["image"] = json!(guard.image);
+                let message = format!(
+                    "{}{}",
+                    crate::depot_fleet::confirm_message(tool, &resolved, n),
+                    say(" The command it runs here: {}", &[&guard.command])
+                );
+                (resolved, message, world.cloned())
+            }
             t if crate::depot_admin::is_ours(t) => {
                 let (resolved, message) = self.admin_plan(t, args)?;
                 (resolved, message, None)
             }
             t if t.starts_with("extension_") => {
-                let (resolved, message) = self.extension_plan(t, args);
+                let (resolved, message) = self.extension_plan(t, args)?;
                 (resolved, message, None)
             }
             _ => (args.clone(), generic_message(tool, args, n), None),
@@ -357,10 +354,9 @@ impl Server {
                         args.get("gpu_expect").and_then(Value::as_u64).unwrap_or(1) as u32,
                     )
                 });
-                let guard = fleet.guard_resolve(bus, image, gpu).await.ok()?;
                 Some(World {
                     reports: None,
-                    guard: Some(guard),
+                    guard: fleet.guard_resolve(bus, image, gpu).await.ok(),
                 })
             }
             _ => None,
@@ -540,7 +536,39 @@ impl Server {
     ) -> Option<InputRequiredResult> {
         let plan = self.plan(tool, args, world).ok()?;
         let form = self.form_from(&plan, args)?;
-        let bound = binding(tool, args, client, &plan);
+        Some(self.seal_plan(&plan, args, client, form))
+    }
+
+    pub async fn confirmation_ask_async(
+        &self,
+        tool: &str,
+        args: &Value,
+        client: Option<&Implementation>,
+    ) -> Option<InputRequiredResult> {
+        let world = self.world(tool, args).await;
+        self.ask_with(tool, args, client, world.as_ref())
+    }
+
+    pub async fn confirmation_resume_async(
+        &self,
+        tool: &str,
+        args: &Value,
+        client: Option<&Implementation>,
+        state: &str,
+        answers: Option<&InputResponses>,
+    ) -> Result<Approved, String> {
+        let world = self.world(tool, args).await;
+        self.resume_with(tool, args, client, state, answers, world.as_ref())
+    }
+
+    fn seal_plan(
+        &self,
+        plan: &Plan,
+        args: &Value,
+        client: Option<&Implementation>,
+        form: ElicitRequestParams,
+    ) -> InputRequiredResult {
+        let bound = binding(&plan.tool, args, client, plan);
         let state = self.confirm.codec.seal_with(
             ulid::Ulid::new().to_string().as_bytes(),
             &SealOptions::new()
@@ -551,7 +579,7 @@ impl Server {
             "confirm".to_owned(),
             InputRequest::Elicitation(ElicitRequest::new(form)),
         )]);
-        Some(InputRequiredResult::new(Some(asks), Some(state)))
+        InputRequiredResult::new(Some(asks), Some(state))
     }
 
     /// The `2026-07-28` retry: the state must open for this tool, these arguments, this client and
@@ -662,7 +690,7 @@ impl Server {
                 .iter()
                 .any(|t| t.name == tool)
         {
-            return Gate::Go(None);
+            return Gate::NoQuestionNeeded;
         }
         let declared = context.client_capabilities().and_then(|c| c.elicitation);
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
@@ -685,19 +713,23 @@ impl Server {
         };
         if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
             if !by_name(tool).is_some_and(|r| r.person) {
-                return Gate::Go(None);
+                return Gate::NoQuestionNeeded;
             }
             return refuse("confirm/refused", format!(
                 "{tool} has to be confirmed by a person and this client cannot be asked (it did not declare elicitation), so nothing was done. A person can start the server with --confirm never to run it without being asked"
             ));
         }
         let world = self.world(tool, &args).await;
-        let planned = self
-            .plan(tool, &args, world.as_ref())
-            .ok()
-            .and_then(|plan| self.form_from(&plan, &args).map(|form| (plan, form)));
-        let Some((plan, form)) = planned else {
-            return refuse("confirm/refused", "the call names no target the confirmation can ask about (the argument is missing, empty, of the wrong type or names nothing this server knows), or what it would do cannot be worked out, so nothing was written or started".to_owned());
+        let planned = self.plan(tool, &args, world.as_ref()).and_then(|plan| {
+            self.form_from(&plan, &args)
+                .map(|form| (plan, form))
+                .ok_or_else(|| "no form can be built".to_owned())
+        });
+        let (plan, form) = match planned {
+            Ok(planned) => planned,
+            Err(why) => {
+                return refuse("confirm/refused", format!("the call names no target the confirmation can ask about (the argument is missing, empty, of the wrong type or names nothing this server knows), or what it would do cannot be worked out ({}), so nothing was written or started", self.redactor.redact(&why)));
+            }
         };
         let stateless = context
             .protocol_version()
@@ -706,9 +738,7 @@ impl Server {
         let verdict = if stateless {
             match request.request_state.as_deref() {
                 None => {
-                    let Some(asked) = self.ask_with(tool, &args, client, world.as_ref()) else {
-                        return Gate::Go(None);
-                    };
+                    let asked = self.seal_plan(&plan, &args, client, form);
                     self.audit.record(
                         client,
                         addr,
@@ -753,7 +783,7 @@ impl Server {
             }
         };
         match verdict {
-            Ok(approved) => Gate::Go(Some(approved)),
+            Ok(approved) => Gate::Approved(approved),
             Err(why) => refuse("confirm/refused", why),
         }
     }

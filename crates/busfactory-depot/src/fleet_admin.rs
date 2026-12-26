@@ -1,4 +1,5 @@
 use busfactory_core::process::Run;
+use busfactory_mcp::GuardPlan;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -74,20 +75,13 @@ pub async fn bus_role(
     Ok(json!({ "bus": name, "role": role, "why": why }))
 }
 
-struct GuardTarget {
-    guard_bus: String,
-    image: String,
-    command: String,
-    listed: Vec<String>,
-}
-
 fn resolve_guard(
     bus: &str,
     flag: Option<&str>,
     gpu: Option<(&str, u32)>,
     config_file: Option<&Path>,
     buses: impl FnOnce() -> Result<Vec<BusInfo>, DepotError>,
-) -> Result<GuardTarget, DepotError> {
+) -> Result<GuardPlan, DepotError> {
     let invalid = |message: String| DepotError::new(ErrorCode::InvalidArgument, message);
     let setup = config_file
         .and_then(Path::parent)
@@ -125,11 +119,16 @@ fn resolve_guard(
     });
     let image = crate::guard::choose_image(flag, images, single, arch).map_err(invalid)?;
     let command = crate::guard::update_bus(&guard_bus, &image, gpu).map_err(invalid)?;
-    Ok(GuardTarget {
-        guard_bus,
+    let wanted = format!("depot-guard-{guard_bus}");
+    let found = listed
+        .iter()
+        .find(|name| name.eq_ignore_ascii_case(&wanted))
+        .cloned();
+    Ok(GuardPlan {
         image,
         command,
-        listed,
+        found: found.is_some(),
+        service: found.unwrap_or(wanted),
     })
 }
 
@@ -141,19 +140,19 @@ pub fn guard_update(
     buses: impl FnOnce() -> Result<Vec<BusInfo>, DepotError>,
     said: &mut String,
 ) -> Result<Value, DepotError> {
-    let GuardTarget {
-        guard_bus,
+    let plan = resolve_guard(bus, flag, gpu, config_file, buses)?;
+    apply_guard(bus, &plan, said)
+}
+
+pub fn apply_guard(bus: &str, plan: &GuardPlan, said: &mut String) -> Result<Value, DepotError> {
+    let GuardPlan {
         image,
         command,
-        listed,
-    } = resolve_guard(bus, flag, gpu, config_file, buses)?;
-    let wanted = format!("depot-guard-{guard_bus}");
-    let service = listed
-        .iter()
-        .find(|name| name.eq_ignore_ascii_case(&wanted))
-        .cloned();
+        service,
+        found,
+    } = plan;
     let output = std::process::Command::new("sh")
-        .args(["-c", &command])
+        .args(["-c", command])
         .run_output()
         .map_err(|e| DepotError::new(ErrorCode::Internal, format!("cannot run docker: {e}")))?;
     said.push_str(&String::from_utf8_lossy(&output.stdout));
@@ -168,11 +167,10 @@ pub fn guard_update(
             format!(": {text}")
         }
     };
-    match (status.success(), service) {
-        (true, Some(service)) => Ok(json!({ "bus": bus, "service": service, "image": image, "paused": paused })),
-        (true, None) => Ok(json!({ "bus": bus, "service": wanted, "image": image, "paused": paused })),
-        (false, Some(service)) => Err(DepotError::new(ErrorCode::Internal, format!("docker service update {service} exited with {status}; run this on the manager{docker_said}"))),
-        (false, None) => Err(DepotError::new(ErrorCode::Internal, format!("the swarm has no guard service for {bus} ({wanted} in any letter case); run this on the manager, and use join once if the guard does not exist yet{docker_said}"))),
+    match (status.success(), found) {
+        (true, _) => Ok(json!({ "bus": bus, "service": service, "image": image, "paused": paused })),
+        (false, true) => Err(DepotError::new(ErrorCode::Internal, format!("docker service update {service} exited with {status}; run this on the manager{docker_said}"))),
+        (false, false) => Err(DepotError::new(ErrorCode::Internal, format!("the swarm has no guard service for {bus} ({service} in any letter case); run this on the manager, and use join once if the guard does not exist yet{docker_said}"))),
     }
 }
 
@@ -211,7 +209,7 @@ impl busfactory_mcp::Fleet for FleetAdmin {
         bus: &str,
         image: Option<&str>,
         gpu: Option<(&str, u32)>,
-    ) -> Result<(String, String), DepotError> {
+    ) -> Result<GuardPlan, DepotError> {
         let (config, file) = (self.config.clone(), self.file.clone());
         let (bus, image) = (bus.to_owned(), image.map(str::to_owned));
         let gpu = gpu.map(|(image, cards)| (image.to_owned(), cards));
@@ -232,7 +230,6 @@ impl busfactory_mcp::Fleet for FleetAdmin {
                     })
                 },
             )
-            .map(|t| (t.image, t.command))
         })
         .await
         .map_err(|e| {
@@ -243,40 +240,15 @@ impl busfactory_mcp::Fleet for FleetAdmin {
         })?
     }
 
-    async fn guard_update(
-        &self,
-        bus: &str,
-        image: Option<&str>,
-        gpu: Option<(&str, u32)>,
-    ) -> Result<Value, DepotError> {
-        let (config, file) = (self.config.clone(), self.file.clone());
-        let (bus, image) = (bus.to_owned(), image.map(str::to_owned));
-        let gpu = gpu.map(|(image, cards)| (image.to_owned(), cards));
-        let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || {
-            guard_update(
-                &bus,
-                image.as_deref(),
-                gpu.as_ref().map(|(image, cards)| (image.as_str(), *cards)),
-                file.as_deref(),
-                || {
-                    runtime.block_on(async {
-                        Ok(HttpClient::connect_following(&config)
-                            .await?
-                            .buses()
-                            .await?
-                            .buses)
-                    })
-                },
-                &mut String::new(),
-            )
-        })
-        .await
-        .map_err(|e| {
-            DepotError::new(
-                ErrorCode::Internal,
-                format!("the guard update stopped: {e}"),
-            )
-        })?
+    async fn guard_apply(&self, bus: &str, plan: &GuardPlan) -> Result<Value, DepotError> {
+        let (bus, plan) = (bus.to_owned(), plan.clone());
+        tokio::task::spawn_blocking(move || apply_guard(&bus, &plan, &mut String::new()))
+            .await
+            .map_err(|e| {
+                DepotError::new(
+                    ErrorCode::Internal,
+                    format!("the guard update stopped: {e}"),
+                )
+            })?
     }
 }

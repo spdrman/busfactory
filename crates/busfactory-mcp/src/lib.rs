@@ -55,7 +55,7 @@ pub use confirm::{Approved, ConfirmConfig};
 use confirm::{Confirm, Gate};
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
 pub use depot_admin::DepotAdmin;
-pub use depot_fleet::Fleet;
+pub use depot_fleet::{Fleet, GuardPlan};
 pub use hosts::SshShell;
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
@@ -827,7 +827,8 @@ impl ServerHandler for Server {
             .await
         {
             Gate::Stop(stop) => return Ok(stop),
-            Gate::Go(approved) => approved,
+            Gate::NoQuestionNeeded => None,
+            Gate::Approved(approved) => Some(approved),
         };
         let before = self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst);
         self.shared

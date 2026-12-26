@@ -66,6 +66,16 @@ impl Admin {
 
 #[async_trait]
 impl DepotAdmin for Admin {
+    fn resolve(&self, tool: &str, args: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+        let mut resolved = args.clone();
+        if tool == "depot_failover" {
+            let config = self.load().map_err(|e| e.message)?;
+            let newest = crate::backup_cli::newest_backup(&config).map_err(|e| e.message)?;
+            resolved.insert("backup".into(), json!(newest.display().to_string()));
+        }
+        Ok(resolved)
+    }
+
     fn plan(&self, tool: &str, args: &Map<String, Value>) -> Result<Vec<String>, String> {
         match tool {
             "depot_lab_host" => {
@@ -136,7 +146,9 @@ impl DepotAdmin for Admin {
                     new_url: required(args, "new_url")?,
                     pointer_file: text(args, "pointer_file").map(str::to_owned),
                 };
-                let steps = crate::backup_cli::failover_steps(&self.load()?, &plan)?;
+                let chosen = text(args, "backup").map(std::path::PathBuf::from);
+                let steps =
+                    crate::backup_cli::failover_steps(&self.load()?, &plan, chosen.as_deref())?;
                 if args.get("dry_run") == Some(&json!(true)) {
                     return Ok(crate::backup_cli::steps_json(&steps));
                 }

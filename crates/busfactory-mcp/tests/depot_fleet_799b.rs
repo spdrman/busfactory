@@ -687,6 +687,13 @@ fn a_guard_update_form_shows_the_image_it_will_put_on_the_service_818b() {
     assert!(message.contains("guard token"), "{message}");
 }
 
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
 fn guard_answers() -> std::collections::BTreeMap<String, Value> {
     let yes = rmcp::model::ElicitResult::new(rmcp::model::ElicitationAction::Accept)
         .with_content(json!({ "name": "mars" }));

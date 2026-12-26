@@ -118,12 +118,13 @@ impl Server {
         Ok((store, policy, registry))
     }
 
-    pub(crate) fn extension_plan(&self, tool: &str, args: &Value) -> (Value, String) {
+    pub(crate) fn extension_plan(
+        &self,
+        tool: &str,
+        args: &Value,
+    ) -> Result<(Value, String), String> {
         let id = target(tool, args).unwrap_or_default();
-        let (detail, pinned) = match self.extension_detail(tool, args) {
-            Ok(found) => found,
-            Err(why) => (say("It cannot be shown: {}.", &[&why]), None),
-        };
+        let (detail, pinned) = self.extension_detail(tool, args)?;
         let mut resolved = args.clone();
         if let Some(spec) = pinned {
             let key = if tool == "extension_install" {
@@ -148,7 +149,7 @@ impl Server {
                 &[&id, &detail],
             ),
         };
-        (resolved, message)
+        Ok((resolved, message))
     }
 
     fn extension_detail(
