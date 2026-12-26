@@ -5,35 +5,20 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Added (live CLIs, #800)
+
+* A route can run its stops in live Claude Code CLIs, many journeys at once, with one tab each in the terminal UI ([docs/LIVE.md](docs/LIVE.md)). A stop asks for it with `live = true` on `runtime = "cli.claude"`, and an optional `[live]` table takes `permission_mode` (`default`, `accept_edits`, `plan` or `dont_ask`) and `mcp` (`depot_read`, `depot_submit`). A mode that skips the checks, extra arguments, other MCP servers and environment have no key. A route without live stops keeps its plan and its hash.
+* A route with live stops starts only after a person approved exactly that version of it at a keyboard, with `busfactory route approve <name>` or the question `route run` asks. The approval is bound to the project path and the plan hash. A changed prompt, driver, gate, mode, tool or path asks again. Without a terminal the start is refused and names the command, over MCP too.
+* A tab shows the stops, the CLIs with state, time, tokens and cost, the questions that wait and the screen of the chosen CLI as plain text. `Enter` gives a CLI the keyboard, `a` answers a question, `f` and `x` fail or stop one stop, `w` closes. With two or more journeys the last tab is an overview of all of them.
+* `limits.max_live_journeys` (default 4) and `limits.max_clis_per_account` (default 4) are new, and CLIs count in `limits.max_concurrent_shifts` too. The limits hold across busfactory processes of the same user, and two stops that may write never share a checkout.
+* Every CLI gets one MCP server of its own, `busfactory mcp --journey-link <file>`, that reaches only its own journey and goes away with the CLI.
+* After a restart or a crash nothing goes on by itself. One yes in the tab goes on with every CLI in its own old session, and a task or a result that arrived is never sent twice. The facts are in `clis-<attempt id>.jsonl` beside the scheduler's journal.
+* `busfactory route ps` lists the journeys going now, `busfactory route stop <journey>` stops one, and `busfactory route run|resume --headless` is the one way to run live stops as the headless child.
+* `live.json` next to a journey's journal holds what the tab shows (no prompt, no screen text, no token), `execution_status` has an optional `clis` field built from it, the hook events of a CLI go into the trace, and `busfactory_trace::otel_cli::to_otlp` maps the same rows to OTLP spans.
+
 ### Changed (depot)
 
 * A job runs on whichever bus is free, amd64 or arm64, unless it asks for a CPU type (#805). `run`, `submit`, the MCP `depot_submit` tool and the switchboard now make the portable passenger `--platform any` made, with no flag needed, so `--image rust` no longer means amd64 only. A job is tied to one arch when it passes `--platform amd64` or `arm64`, its profile names one, it asks for a GPU, or it names an arch alias such as `rust-arm64`. An image with no partner for the other arch runs on its own arch with one line on stderr (the `note` of the MCP result), never refused. Required labels, cache keys, parcels, disk and `--class` work as before. Against a coordinator older than this one the client falls back to the old single-arch request and says so; an explicit `--platform any` still stops with the error. A build whose output is arch-specific has to pass `--platform`, and a profile without `platform` is portable now, so one whose output is a binary for one arch needs `platform = "amd64"` or `"arm64"` before clients are upgraded. Naming a CPU type with a paired image picks the partner for that type, by flag or profile (`--image rust --platform arm64` runs `rust-arm64`), and an alias that names the other arch itself is still refused, a family with only `pw-amd64` and `pw-arm64` resolves too, and `--platform any` over a profile that names an arch still makes the portable job. A warm cache on a bus that can never hold the job no longer holds it back. A job with a warm cache on both arches takes the free warm bus instead of waiting for the first one, the toolchain warning checks both images of a pair, and the queue says when one arch can never hold a job. Operators will see arm64 buses take jobs that used to wait for amd64.
-
-### Added (live CLIs)
-
-* The pty host of live CLIs (#800.1): an interactive Claude Code in a terminal busfactory owns, with its hooks and status line wired to a socket of its own, a screen grid for a person to look at, one pasted prompt typed only when the CLI is idle, and a stop that ends the CLI and everything it started on Linux and macOS. Nothing calls it yet, so busfactory behaves as before. It adds two hidden modes of the `busfactory` binary (not commands) and the `vt100` crate.
-
-### Added (live CLIs)
-
-* The facts about a live CLI go to their own journal, `clis-<attempt id>.jsonl` beside the scheduler's, each one synced before the thing it announces, and `resume` turns them into what to do after a restart: nothing goes on without a yes and an approval that still fits, a leftover process with the recorded pid and start time is ended first, and a prompt or result is never sent twice (800.5).
-
-### Added (live CLIs, #800)
-
-* A route can run a stop in a live Claude Code CLI: `live = true` on a `runtime = "cli.claude"` stop and an optional `[live]` table with `permission_mode` (`default`, `accept_edits`, `plan` or `dont_ask`) and `mcp` (`depot_read`, `depot_submit`). A mode that skips the checks, extra arguments, other MCP servers and environment have no key, so such a file does not load. A route without live stops keeps its plan and its hash.
-* A route with live stops starts only after a person approved exactly that version of it at a keyboard: `busfactory route approve <name>` shows the stops, prompts, gate commands, mode and tools and asks for a `yes`, and `route run` asks the same on a terminal. The approval is bound to the project path and the plan hash and kept in `<state>/live/approvals.json` (0600). A changed prompt, driver, gate, mode, tool or project path asks again, and so does an approvals file that is unreadable, newer, edited, writable by others or a link. Without a terminal the start is refused and names the command, over MCP too. Routes without live stops are not touched.
-* `busfactory route ps` lists the journeys going in terminals of this user, and `busfactory route stop <journey>` asks the process that owns one to stop it.
-* `busfactory route run|resume --headless` is the one way to run live stops as the headless child, where a permission prompt is a denial and `[live] mcp` gives nothing.
-* `busfactory mcp --journey-link <file>` is the MCP server of one live CLI: `journey_status`, `next_stop`, `stop_note`, `gate_request`, `stop_result`, and the depot tools its route asked for. It stands alone: no `--allow`, no resources, no tool takes a journey. A CLI reaches only its own journey, through a socket and a token of its own and only from a process below it.
-
-### Added
-
-* Live CLI journeys run side by side (#800, 800.2). `limits.max_live_journeys` (default 4) and `limits.max_clis_per_account` (default 4) are new, and CLIs count in `limits.max_concurrent_shifts` too. A journey past the limit is refused with the limit's name, a CLI past one waits and starts when another ends, and the limits hold across busfactory processes of the same user through lock files under `<state>/live/slots/`. Two writing stops never share a checkout. Nothing starts a live CLI yet, so a running pool behaves as before.
-
-### Added (live CLIs)
-
-* The terminal UI gets one tab per Journey that runs live CLIs (#800, part 800.4). The first tab is the screen there was before. A tab shows the Stops, the CLIs with state, time, tokens and cost, the questions waiting for a person and the plain-text screen of the chosen CLI. Switching tabs changes what is drawn and nothing else. A tab whose Journey needs a person says so with a `!` in its title. Enter gives the keyboard to a CLI that is idle or waiting, and then every key but `Ctrl+]` goes to it. Closing the tab of a Journey that is still going asks first and Keep is the default, and a read-only tab of a Journey another process owns closes at once.
-* `live.json` next to a Journey's journal holds what the tab shows (no prompt, no screen text, no token), written at most once a second, and another process takes the Journey for live only while its owner holds `live.lock`. `execution_status` has an optional `clis` field built from it, and `busfactory_trace::otel_cli::to_otlp` maps the same rows to OTLP spans. Cost is shown as an estimate and a number that is not known is shown as unknown.
-* Nothing calls this yet, so nothing changes for an operator until the Journeys of 800.2 are wired in.
 
 ### Fixed (depot)
 

@@ -1,6 +1,6 @@
 # Live CLIs
 
-This is the design for #800: a Route whose Stops run in Claude Code CLIs that stay open, many Journeys at once, one tab each. The types named here are in `crates/busfactory-core/src/live/`, the scripted fake is `busfactory_testkit::live_cli`. Everything else on this page is still to be built, by the five parts in section 14.
+This is the design for #800: a Route whose Stops run in Claude Code CLIs that stay open, many Journeys at once, one tab each. The types named here are in `crates/busfactory-core/src/live/`, the scripted fake is `busfactory_testkit::live_cli`. How a person uses it is in [LIVE.md](../LIVE.md), and what runs the whole thing over a stand-in for `claude` is `crates/busfactory/tests/live_e2e_800.rs`.
 
 The issue says workflow, step and workflow run. Those are a Route, a Stop and a Journey ([LEXICON](../LEXICON.md)), and the commands stay `busfactory route ...`. A **live CLI** is an interactive `claude` process in a terminal that busfactory owns, working on one Stop Attempt.
 
@@ -91,7 +91,7 @@ The tools passed as allowed are busfactory's own for this CLI. Nothing else is p
 
 `LiveCli::stop` sends SIGTERM to the process group, waits up to the grace period (5 seconds, `Limits::grace`), then sends SIGKILL and ends what is left with the existing sweep or subreaper. Nothing is typed to stop a CLI. The transcript is written as the session goes, so a stopped session can be resumed.
 
-A Journey stops all its CLIs at the same time. When busfactory quits it asks first if a Journey is going, then stops the CLIs the same way and leaves the Journeys interrupted, not cancelled. When busfactory dies, the kernel closes the terminals and the CLIs get SIGHUP. On Linux the subreaper also ends the tree.
+A Journey stops all its CLIs at the same time. When the terminal UI quits it stops the CLIs the same way and leaves the Journeys interrupted, not cancelled. It does not ask first, because one yes goes on with them. Ctrl+C on `route run` cancels, as for every route. When busfactory dies, the kernel closes the terminals and the CLIs get SIGHUP. On Linux the subreaper also ends the tree.
 
 ## 7. Journeys and limits
 
@@ -170,7 +170,7 @@ prompt = "Fix {{input}} and run the tests."
 * The digest is SHA-256 over the canonical project path and the `plan_hash`. The plan covers the file, the prompts, the driver definitions, the gate commands and the `[live]` table. A new busfactory version can change the hash, and then it asks again.
 * The approval screen shows the stops, the prompts, the gate commands, the permission mode and the tools, and what changed since the last approval. A gate that runs a script of the repository is marked, because the digest covers the command and not the script.
 * Approvals are in `<state>/live/approvals.json`, 0600, never in the project.
-* It is given at a keyboard only: the question `route run` asks on a terminal, `busfactory route approve <name>`, or the dialog in the terminal UI. Without a terminal the start is refused with that command in the message. MCP has no tool for it, and `route_run` answers with the same message.
+* It is given at a keyboard only: the question `route run` asks on a terminal, or `busfactory route approve <name>`. The terminal UI has no dialog for it and names that command. Without a terminal the start is refused with that command in the message. MCP has no tool for it, and `route_run` answers with the same message.
 * A bundle's gate still needs `route install --allow gates` first.
 
 **Starting.** `busfactory route run|resume|list` as today, plus `route approve <name>`, `route ps` (the Journeys going now) and `route stop <journey>`. The MCP tools stay `route_list`, `route_run`, `execution_status`, `execution_cancel` and `journey_resume`. The run they start has no terminal, so a CLI in it that waits for a person says so in `execution_status`, and the person can end it or resume it in the terminal UI.
@@ -181,7 +181,7 @@ Another process reaches the owner of a Journey through the Journey's operator so
 
 * The first tab is the screen there is now. Each Journey of this process gets a tab when it starts, and so does each live Journey of this project that another process owns, marked read-only.
 * A tab shows the Stops and their states, the CLIs with state, time, tokens and cost, the questions waiting for a person, and the `Screen` of the chosen CLI without its colours.
-* Switching a tab changes what is drawn. No Journey, CLI or socket knows which tab is in front. Ctrl+Left and Ctrl+Right go to the previous and next tab and Alt+1 to Alt+9 to a tab by its number. On a Journey's tab Up and Down choose the CLI, Enter gives the keyboard, `w` closes and Esc goes back to the first tab.
+* Switching a tab changes what is drawn. No Journey, CLI or socket knows which tab is in front. Ctrl+Left and Ctrl+Right go to the previous and next tab and Alt+1 to Alt+9 to a tab by its number. On a Journey's tab Up and Down choose the CLI, Enter gives the keyboard, `a` answers a `gate_request`, `f` and `x` pressed twice fail or stop one Stop, `w` closes and Esc goes back to the first tab. With two or more Journeys the last tab is one overview of all their CLIs, with the reason each waiting Stop waits.
 * A tab whose Journey needs a person has a mark in its title, and the mark is a character, not only a colour.
 * **Keys to a CLI.** Enter on a CLI in `waiting` or `idle` gives it the keyboard. A line above it says so and names `Ctrl+]`, the only key busfactory keeps, to take the keyboard back. Until then every key, Ctrl+C and Esc included, goes to the CLI.
 * **Closing.** `Registry::may_close` says whether a tab can go. If the Journey is still going, a dialog offers to stop it and close, or to keep it. Keep is the default. A read-only tab closes at once and stops nothing.
@@ -203,7 +203,7 @@ The scheduler's journal stays as it is, version 2. CLI facts go to a second file
 
 A `CliRecord` names its CLI by a uuid (`cli`). It is written and synced **before** the thing it announces: `starting` before the spawn, `prompt_sending` before the first key, `result` before the answer to `stop_result`. `started`, `prompt_seen`, `session` and `ended` follow what they report. Prompts are kept as a hash.
 
-After a restart the Journey is `interrupted` and its tab says so. Nothing goes on by itself. One yes from a person (the tab, or `route resume <journey>` with `--approve` for the held Stops) goes on with all of it, and the approval of section 9 is checked again.
+After a restart the Journey is `interrupted` and its tab says so. Nothing goes on by itself. One yes from a person (`y` in the tab, or `route resume <journey>` with `--approve` for the held Stops) goes on with all of its live Stops, and the approval of section 9 is checked again. That yes covers nothing else: an approval the route itself asks for is still asked. A driver session attached over MCP cannot give it.
 
 No CLI process is adopted. Its terminal is gone with the old process and cannot be opened again. What is carried on is the session. If a process with the recorded pid **and** start time is still there, it is ended first, because two processes on one session would write into one transcript.
 
@@ -212,7 +212,7 @@ No CLI process is adopted. Its terminal is gone with the old process and cannot 
 | Last fact | `Next` | |
 |---|---|---|
 | `starting`, `started` | `StartFresh` | nothing was asked yet, so a new CLI with a new session |
-| `prompt_sending` | `LookForDelivery` | if the transcript has the delivery id, as the next row. If not, or it cannot be read, a person says whether to send it again |
+| `prompt_sending` | `LookForDelivery` | if the transcript has the delivery id, as the next row. If not, or it cannot be read, a person says in the tab `send` (a new CLI, the whole task) or `go on` (the old session) |
 | `prompt_seen` | `ResumeSession` | a new CLI with `--resume` and one fixed prompt: go on with the Stop and finish with `stop_result`. The task is not sent again |
 | `result` | `ReportResult` | no CLI. The recorded result goes to the scheduler, if it is not there already |
 | `ended` by itself, no result | `ReportEnd` | no CLI. The attempt failed |
@@ -227,7 +227,7 @@ It stays the way a `cli.claude` Stop runs without `live = true`. It is never cho
 
 ## 14. The parts
 
-Each part writes its red tests first, against the fake or a stand-in script, never the real CLI. A part puts its code in its own new files and adds only the calls it needs to shared ones.
+This is how the work was split. Each part writes its red tests first, against the fake or a stand-in script, never the real CLI. A part puts its code in its own new files and adds only the calls it needs to shared ones.
 
 | Part | Owns | Gives the others |
 |---|---|---|
