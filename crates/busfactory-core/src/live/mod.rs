@@ -3,6 +3,7 @@ mod ask;
 mod file;
 mod host;
 mod journal;
+mod project;
 mod registry;
 mod resume;
 mod run;
@@ -15,7 +16,7 @@ pub use ask::{Ask, Asked};
 pub use file::{read_left, read_live, LiveFile};
 pub use host::{
     delivered, frame, CliError, CliHost, CliLaunch, LiveCap, LiveCli, PermissionMode, Screen,
-    SessionStart, Typed, PROMPT_MAX,
+    SessionStart, Typed, PROMPT_MAX, SUMMARY_MAX,
 };
 pub use journal::{
     decode, encode, journal_path, recover, CliFact, CliJournal, CliRecord, Next, Recovered,

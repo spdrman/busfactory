@@ -29,7 +29,13 @@ pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, Busf
     let mut ctx = Ctx::new(global, args, redactor);
     let started = startup::start(startup::steps(), &mut ctx)?;
     let driven = drive(&mut ctx);
-    let verdict = verdict(ctx.finished.as_ref(), ctx.interrupted);
+    let verdict = verdict(ctx.finished.as_ref(), ctx.interrupted).and_then(|()| {
+        let name = ctx.run.route.as_deref();
+        let called = ctx.route_tool.as_ref().zip(name);
+        called.map_or(Ok(()), |(tool, name)| {
+            route_verdict(name, tool.last_call(name))
+        })
+    });
     let code = verdict
         .as_ref()
         .map_or_else(BusfactoryError::exit_code, |_| 0);
@@ -61,6 +67,35 @@ pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, Busf
     verdict?;
     stopped?;
     Ok(0)
+}
+
+fn route_verdict(
+    route: &str,
+    called: Option<Result<Option<(uuid::Uuid, String)>, String>>,
+) -> Result<(), BusfactoryError> {
+    let (id, state) = match called {
+        None => {
+            return Err(BusfactoryError::Denied(format!(
+                "route {route} was not started"
+            )))
+        }
+        Some(Err(why)) => return Err(BusfactoryError::Denied(why)),
+        Some(Ok(None)) => return Ok(()),
+        Some(Ok(Some(ended))) => ended,
+    };
+    match state.as_str() {
+        "completed" => Ok(()),
+        "cancelled" => Err(BusfactoryError::Interrupted),
+        "failed" => Err(ShiftError {
+            kind: ShiftErrorKind::Tool,
+            message: format!("journey {id} of route {route} failed"),
+            retryable: false,
+        }
+        .into()),
+        state => Err(BusfactoryError::NeedsPerson(format!(
+            "journey {id} of route {route} is {state}: look at it, then busfactory route resume {id}"
+        ))),
+    }
 }
 
 /// How a finished (or interrupted) lead shift maps to an error and so to an exit code
@@ -442,6 +477,22 @@ mod tests {
         assert_eq!(c(ShiftStatus::Partial, err(ShiftErrorKind::Budget)), 8);
         assert_eq!(c(ShiftStatus::Partial, None), 10);
         assert_eq!(c(ShiftStatus::Cancelled, None), 10);
+    }
+
+    #[test]
+    fn issue_800_a_route_that_did_not_complete_is_never_a_0() {
+        let id = uuid::Uuid::from_u128(1);
+        let ended = |state: &str| Some(Ok(Some((id, state.to_owned()))));
+        let code = |called| route_verdict("fix", called).map_or_else(|e| e.exit_code(), |()| 0);
+        assert_eq!(code(ended("completed")), 0);
+        assert_eq!(code(Some(Ok(None))), 0);
+        assert_eq!(code(ended("failed")), 10);
+        assert_eq!(code(ended("cancelled")), 7);
+        for waits in ["waiting_approval", "requires_reconciliation", "interrupted"] {
+            assert_eq!(code(ended(waits)), 9, "{waits}");
+        }
+        assert_eq!(code(Some(Err("it is running".to_owned()))), 6);
+        assert_eq!(code(None), 6);
     }
 
     #[test]

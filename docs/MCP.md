@@ -219,6 +219,7 @@ What a scheduler should do with the exit code of `busfactory run` (06 section 3)
 | 5 | the provider failed after its retries | try again later; the next tick is usually enough |
 | 7 | interrupted (SIGINT or SIGTERM) | nothing, or look at why it was stopped |
 | 8 | the token or cost budget was spent | raise `max_cost_usd` or shrink the prompt; do not retry in a loop |
+| 9 | the journey of a route needs a person | look at it, then `busfactory route resume <journey>` |
 | 3, 4 | config or driver definition invalid; no credential | fix it, a retry will fail the same way |
 | 6, 10 | a tool was denied, or the run failed or ended partial | alert someone; add an `--allow` or fix the prompt |
 | 1, 2 | unexpected error, usage error | alert someone |

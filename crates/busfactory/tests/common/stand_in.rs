@@ -8,7 +8,7 @@ use busfactory_core::live::transcript;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-const FLAGS: &str = "--session-id --resume --permission-mode --settings --mcp-config --strict-mcp-config --allowedTools --model";
+const FLAGS: &str = "--session-id --resume --permission-mode --settings --mcp-config --strict-mcp-config --allowedTools --model --tools --disallowedTools --append-system-prompt";
 
 pub fn install(home: &Path) {
     let bin = home.join("bin");
@@ -27,6 +27,16 @@ exec '{}' --exact stand_in --ignored --nocapture
 "##,
         test.display()
     );
+    let tools = [
+        "sh", "stty", "cat", "git", "ps", "kill", "sleep", "printf", "env", "uname", "head", "tr",
+        "sed", "grep", "ls", "rm", "mkdir", "date", "id", "dirname", "basename",
+    ];
+    for tool in tools {
+        let real = ["/usr/bin", "/bin"].map(|dir| Path::new(dir).join(tool));
+        if let Some(real) = real.into_iter().find(|p| p.exists()) {
+            std::os::unix::fs::symlink(real, bin.join(tool)).unwrap();
+        }
+    }
     let exe = bin.join("claude");
     std::fs::write(&exe, script).unwrap();
     std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();

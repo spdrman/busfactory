@@ -28,6 +28,7 @@ pub enum Action {
     EndStop { cli: Uuid, again: bool },
     Answer { cli: Uuid, text: String },
     CarryOn { journey: Uuid },
+    Discard { journey: Uuid },
 }
 
 pub struct Tabs {
@@ -45,6 +46,9 @@ pub struct Tabs {
     pub(super) answering: Option<(Uuid, String)>,
     pub(super) over: Option<Uuid>,
     pub(super) ending: Option<(Uuid, bool)>,
+    pub(super) discarding: Option<Uuid>,
+    pub(super) quitting: Option<(Selected, bool)>,
+    quit_agreed: bool,
 }
 
 impl Default for Tabs {
@@ -68,6 +72,9 @@ impl Default for Tabs {
             answering: None,
             over: None,
             ending: None,
+            discarding: None,
+            quitting: None,
+            quit_agreed: false,
         }
     }
 }
@@ -114,6 +121,7 @@ impl Tabs {
         if self.selected == Selected::Journey(id) {
             self.selected = Selected::Main;
             self.keyboard = None;
+            self.quitting = None;
         }
     }
 
@@ -324,13 +332,55 @@ impl Tabs {
         Action::Nothing
     }
 
+    pub fn quit_agreed(&self) -> bool {
+        self.quit_agreed
+    }
+
+    pub fn ask_to_quit(&mut self) -> bool {
+        let going = |id: &&Uuid| self.registry.may_close(**id).is_err();
+        let Some(id) = self.registry.journeys().keys().find(going).copied() else {
+            return false;
+        };
+        self.open_quit(id);
+        true
+    }
+
+    fn open_quit(&mut self, id: Uuid) {
+        if self.quitting.is_none() {
+            self.quitting = Some((self.selected, true));
+        }
+        self.keyboard = None;
+        self.selected = Selected::Journey(id);
+    }
+
+    fn answer_quit(&mut self, key: KeyEvent) -> Action {
+        let Some((from, stay)) = self.quitting else {
+            return Action::Nothing;
+        };
+        let ctrl_c = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c');
+        match key.code {
+            _ if ctrl_c => self.quit_agreed = true,
+            KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
+                self.quitting = Some((from, !stay));
+            }
+            KeyCode::Char('s') => self.quit_agreed = true,
+            KeyCode::Enter if !stay => self.quit_agreed = true,
+            KeyCode::Char('k') | KeyCode::Esc | KeyCode::Enter => {
+                self.quitting = None;
+                self.selected = from;
+            }
+            _ => {}
+        }
+        Action::Nothing
+    }
+
     fn confirm_stop(&mut self, journey: Uuid) -> Action {
         self.closing = None;
         self.stopping.insert(journey);
         Action::Stop { journey }
     }
 
-    fn close(&mut self, id: Uuid) {
+    pub(super) fn close(&mut self, id: Uuid) {
         match self.journey(id) {
             Some((_, false)) => {
                 self.dismissed.insert(id);
@@ -477,6 +527,19 @@ impl Tabs {
             }
             return encode(key).map_or(Action::Nothing, |bytes| Action::Type { cli, bytes });
         }
+        if self.quitting.is_some() {
+            return self.answer_quit(key);
+        }
+        if on_journey && key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
+            let shown = match self.selected {
+                Selected::Journey(id) => Some(id),
+                _ => self.order.first().copied(),
+            };
+            if let Some(id) = shown {
+                self.open_quit(id);
+            }
+            return Action::Nothing;
+        }
         if self.closing.is_some() {
             return self.answer_dialog(key);
         }
@@ -487,6 +550,13 @@ impl Tabs {
             let sure = if again { 'f' } else { 'x' };
             return if key.code == KeyCode::Char(sure) {
                 Action::EndStop { cli, again }
+            } else {
+                Action::Nothing
+            };
+        }
+        if let Some(journey) = self.discarding.take() {
+            return if key.code == KeyCode::Char('d') {
+                Action::Discard { journey }
             } else {
                 Action::Nothing
             };
@@ -516,6 +586,9 @@ impl Tabs {
             KeyCode::Char('y') if key.modifiers.is_empty() && interrupted => {
                 return Action::CarryOn { journey: id };
             }
+            KeyCode::Char('d') if key.modifiers.is_empty() && interrupted => {
+                self.discarding = Some(id);
+            }
             KeyCode::Esc => self.selected = Selected::Main,
             _ => {}
         }
@@ -532,7 +605,7 @@ impl Tabs {
             answer.extend(text.chars().filter(|c| !c.is_control()));
             return Action::Nothing;
         }
-        if self.selected == Selected::Main {
+        if self.selected == Selected::Main && self.quitting.is_none() {
             Action::Pass
         } else {
             Action::Nothing

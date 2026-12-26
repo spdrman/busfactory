@@ -90,7 +90,7 @@ impl Host {
         &mut self,
         events: Vec<Event>,
         tabs: &mut Tabs,
-        carry_on: &mut dyn FnMut(Uuid) -> Result<(), String>,
+        decide: &mut dyn FnMut(&Action) -> Result<(), String>,
         note: &mut String,
     ) -> Vec<Event> {
         let mut passed = Vec::new();
@@ -121,11 +121,15 @@ impl Host {
                         "that CLI asks nothing: give it the keyboard with Enter".clone_into(note);
                     }
                 }
-                Action::CarryOn { journey } => {
-                    if let Err(why) = carry_on(journey) {
+                Action::CarryOn { .. } => {
+                    if let Err(why) = decide(&action) {
                         *note = why;
                     }
                 }
+                Action::Discard { journey } => match decide(&action) {
+                    Ok(()) => tabs.close(journey),
+                    Err(why) => *note = why,
+                },
             }
         }
         passed

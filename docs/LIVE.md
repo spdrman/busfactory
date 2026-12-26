@@ -39,9 +39,13 @@ busfactory
 /route run tour README.md
 ```
 
-`route approve` shows the stops, the prompts, the gate commands, the permission mode and the tools, and starts nothing. It wants a `yes` typed at a keyboard. The yes is for exactly this version in this folder: a changed prompt, driver file, gate, mode or tool asks again. A route that came with a cloned repository is listed and never runs by itself.
+`route approve` starts nothing. At the top it shows the gate commands, then the hooks and permission rules Claude Code would load from the project, and after that what holds for each stop: tools, permission mode, model, cost limit and the prompts. Text from a file is always quoted inside a frame, with control and invisible characters taken out, and a long text is cut and says how long it is. `all` shows everything in full, and only `yes` approves.
 
-`permission_mode` is `default`, `accept_edits`, `plan` or `dont_ask`. There is no value that skips the checks. `mcp` can add `depot_read` and `depot_submit`.
+The yes is for exactly this version in this folder. A changed prompt, driver file, gate, mode or tool asks again, and so does a change in what Claude Code itself loads from the project: `.claude/settings.json`, `settings.local.json`, hooks, skills, agents, commands, rules, output styles and plugins, `.mcp.json` and every `CLAUDE.md` up to the top of the repository. If one changes while a journey runs, its next stop waits until I approve again. The yes does not cover my own settings in `~/.claude`, managed settings, a script that a hook or a gate starts from somewhere else, or the files the CLI reads while it works. A route that came with a cloned repository is listed and never runs by itself.
+
+A live stop keeps what its driver file says: tools, permission mode and instructions. The driver's `plan` or `dont_ask` wins over the route's mode. The stop's own `model` wins over the driver's, and the screen says where it came from. Tool rules a live CLI can't hold, and a model Claude Code doesn't take, are refused before the start.
+
+`permission_mode` is `default`, `accept_edits`, `plan` or `dont_ask`. There is no value that skips the checks. `mcp` can add `depot_read` and `depot_submit`. `max_cost_usd` ends the journey once Claude Code's own estimates add up to it. That is checked between messages, so one long message can go past it, and after a restart a resumed session may count twice, which stops earlier and never later.
 
 ## The tabs
 
@@ -55,12 +59,15 @@ The first tab is the screen there always was. Every journey gets a tab of its ow
 | `a` | answer a question the CLI asked with `gate_request` |
 | `f` twice | fail this stop. The route may try it again |
 | `x` twice | stop this stop for good. Other journeys go on |
+| `y` | go on with an interrupted journey |
+| `d` twice | discard an interrupted journey for good |
+| `Ctrl+C` | ask about quitting. A second `Ctrl+C` stops every CLI and quits |
 | `w` | close the tab. A journey that is still going asks first, and keeping it is the default |
 | `Esc` | back to the first tab |
 
 busfactory never answers a permission prompt for me. I do that in the CLI's own dialog, with the keyboard given to it.
 
-A stop is done when its CLI calls `stop_result`. A turn that ends without it gets one reminder, and after that the tab waits for me.
+A stop is done when its CLI calls `stop_result`. A turn that ends without it gets one reminder, and after that the tab waits for me. While a question of the CLI is open there is no reminder, and the question stays until I answer it. Once a result is recorded it counts, whatever happens to the CLI after that.
 
 ## Limits
 
@@ -75,13 +82,26 @@ Two stops that may write never share a checkout. The second one waits, whichever
 ## Stopping, and after a restart
 
 * `w` and then `s` in a tab stops one journey. `busfactory route ps` lists the journeys going now and `busfactory route stop <journey>` stops one from another terminal.
-* Quitting busfactory (`Ctrl+C` twice) ends every CLI and leaves the journeys interrupted. It doesn't ask first.
-* After a restart or a crash the tab comes back with a `!` and nothing goes on by itself. `y` in the tab goes on with all of it: each CLI is started again in its own old session, without sending the task a second time. A result that was already in is not asked for again. If the approval no longer fits, it says so and starts nothing.
+* Quitting busfactory while CLIs work asks once: stay, which is the default, or stop them all and keep the journeys for later. SIGTERM and a closed terminal window do the second without asking.
+* After a restart or a crash the tab comes back with a `!` and nothing goes on by itself. `y` in the tab goes on with all of it: each CLI is started again in its own old session, without sending the task a second time. A result that was already in is not asked for again. If the approval no longer fits, it says so and starts nothing: approve again, or discard the journey with `d` twice.
 * If busfactory can't tell whether a task arrived before the crash, it asks. The answers are `send` (a new CLI gets the whole task) and `go on` (the old session carries on).
 
 ## Without a terminal
 
-`busfactory route run tour README.md` runs the same journey from a plain shell. There is no tab there to answer a CLI in, so a stop that waits for a person waits... the terminal UI is the better place for a route that asks. As with every route, the exit code of `route run` is the lead's and not the journey's.
+`busfactory route run tour README.md` runs the same journey from a plain shell. There is no tab there to answer a CLI in, so a stop that waits for a person waits... the terminal UI is the better place for a route that asks.
+
+With `--json` the events on stdout hold the input I gave the route and what the lead said, so think about that before sending them to a shared log.
+
+The exit code of `route run` and `route resume` is the lead's only when the journey went all the way:
+
+| Code | The journey |
+|---|---|
+| 0 | completed, and the lead ended well |
+| 2 | was not started, since the route needs an approval first |
+| 6 | was refused, for instance because it is already running, or was never started |
+| 7 | was cancelled |
+| 9 | needs a person: an approval, a question or a decision after a crash |
+| 10 | failed |
 
 `--headless` runs the live stops as the headless child instead. A permission prompt is a denial there. It is never chosen for me.
 

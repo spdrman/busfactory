@@ -105,9 +105,15 @@ fn run(stop: &str, cwd: &str) -> StopRun {
         env: Vec::new(),
         model: None,
         permission_mode: PermissionMode::default(),
+        tools: None,
+        denied_tools: Vec::new(),
+        instructions: String::new(),
         caps: vec![LiveCap::DepotRead],
         account: "main".to_owned(),
         writes: false,
+        until: None,
+        max_cost_usd: None,
+        journey_max_cost_usd: None,
     }
 }
 
@@ -710,4 +716,230 @@ async fn a_gate_question_waits_for_the_person_and_a_slow_answer_is_typed_as_the_
     prompts_seen(&mut events, 2).await;
     r.journeys.stop(Uuid::from_u128(1)).await;
     assert_eq!(waited(task).await, Err(HostError::Cancelled));
+}
+
+#[tokio::test]
+async fn issue_800_an_open_question_is_not_reminded_and_stays_until_a_person_answers() {
+    use busfactory_core::live::LiveCli;
+    let script = vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        Play::AwaitPerson,
+        hook("Stop"),
+        Play::AwaitPrompt,
+        Play::AwaitPerson,
+        hook("Stop"),
+    ];
+    let (r, _dir) = rig(vec![script], caps(4, 8, 8));
+    begin(&r, 1);
+    let mut events = r.journeys.subscribe();
+    let task = spawn(&r, 1, run("s0", "/repo/0"));
+    started(&r, 1).await;
+    let cli = cli_id(&r, 0);
+    prompts_seen(&mut events, 1).await;
+    let question = "delete the table?".to_owned();
+    let slow = ask(&r, cli, Ask::Gate { question }).await.unwrap();
+    assert_eq!(slow["pending"], true);
+    r.host.started()[0].person_typed(b"x").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Ok(event) = events.try_recv() {
+        let typed = matches!(
+            event.change,
+            Change::Cli {
+                event: CliEvent::PromptSeen { .. },
+                ..
+            }
+        );
+        assert!(!typed, "something was typed while the question is open");
+    }
+    let shown = r.journeys.snapshot()[&Uuid::from_u128(1)].clis[&cli]
+        .asks
+        .clone();
+    assert_eq!(shown.as_deref(), Some("delete the table?"));
+    assert!(r.journeys.answer(cli, "no"));
+    prompts_seen(&mut events, 1).await;
+    complete(&r, cli, "kept it").await;
+    assert_eq!(waited(task).await.unwrap().summary, "kept it");
+}
+
+#[tokio::test]
+async fn issue_800_a_recorded_result_counts_whatever_the_cli_does_after_it() {
+    for after in [
+        Play::Exit(CliEnd::Exited { code: 0 }),
+        Play::Exit(CliEnd::Signalled { signal: 9 }),
+        Play::Hook(json!({ "hook_event_name": "StopFailure", "error": "rate_limit" })),
+        Play::Hook(json!({ "hook_event_name": "StopFailure", "error": "unknown" })),
+    ] {
+        let script = vec![
+            hook("SessionStart"),
+            Play::AwaitPrompt,
+            Play::AwaitPerson,
+            after.clone(),
+        ];
+        let (r, _dir) = rig(vec![script], caps(4, 8, 8));
+        begin(&r, 1);
+        let task = spawn(&r, 1, run("s0", "/repo/0"));
+        started(&r, 1).await;
+        complete(&r, cli_id(&r, 0), "all done").await;
+        let out = waited(task).await;
+        assert_eq!(out.unwrap().summary, "all done", "{after:?}");
+    }
+}
+
+#[tokio::test]
+async fn issue_800_a_stop_that_is_dropped_while_it_waits_leaves_no_place_taken() {
+    for granted_first in [false, true] {
+        let (r, _dir) = rig(scripts(3), caps(2, 8, 8));
+        begin(&r, 1);
+        begin(&r, 2);
+        let mut writer = run("w", "/repo/same");
+        writer.writes = true;
+        let first = spawn(&r, 1, writer.clone());
+        started(&r, 1).await;
+        let cancel = CancellationToken::new();
+        let journeys = r.journeys.clone();
+        let mut waiting = Box::pin(journeys.run_stop(Uuid::from_u128(2), writer.clone(), &cancel));
+        let over = tokio::time::timeout(Duration::from_millis(60), &mut waiting).await;
+        assert!(over.is_err(), "it waits for the checkout");
+        if granted_first {
+            complete(&r, cli_id(&r, 0), "ok").await;
+            let other = spawn(&r, 1, run("other", "/repo/other"));
+            until("the place is given", || r.journeys.waiting().is_empty()).await;
+            drop(waiting);
+            started(&r, 2).await;
+            complete(&r, cli_id(&r, 1), "ok").await;
+            waited(other).await.unwrap();
+        } else {
+            drop(waiting);
+            assert!(r.journeys.waiting().is_empty());
+            complete(&r, cli_id(&r, 0), "ok").await;
+        }
+        waited(first).await.unwrap();
+        assert!(clis(&r, 2).values().all(ended));
+        let before = r.host.started().len();
+        let third = spawn(&r, 2, writer);
+        started(&r, before + 1).await;
+        complete(&r, cli_id(&r, before), "ok").await;
+        waited(third).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn issue_800_what_looks_like_a_key_is_not_kept_with_the_result() {
+    use busfactory_core::live::{CliJournal, Keep};
+    let (r, dir) = rig(scripts(1), caps(4, 8, 8));
+    begin(&r, 1);
+    let kept = dir.path().join("journey");
+    std::fs::create_dir_all(&kept).unwrap();
+    let keep = Keep {
+        dir: kept.clone(),
+        journal: CliJournal::open(&kept, Uuid::from_u128(9)).unwrap(),
+        plans: Vec::new(),
+        spent_usd: 0.0,
+    };
+    r.journeys.keep(Uuid::from_u128(1), keep);
+    let task = spawn(&r, 1, run("s0", "/repo/0"));
+    started(&r, 1).await;
+    let key = format!("sk-ant-api03-{}-AAAAAAAA", "MADEUP".repeat(14));
+    complete(&r, cli_id(&r, 0), &format!("the key is {key}")).await;
+    waited(task).await.unwrap();
+    let mut results = 0;
+    for entry in std::fs::read_dir(&kept).unwrap().flatten() {
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        assert!(!text.contains("MADEUP"), "{}", entry.path().display());
+        results += usize::from(entry.file_name().to_string_lossy().starts_with("result-"));
+    }
+    assert_eq!(results, 1);
+}
+
+fn costs(usd: f64) -> Play {
+    Play::Usage(busfactory_core::live::Usage {
+        estimated_cost_usd: Some(usd),
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn issue_800_a_journey_ends_its_stops_and_starts_no_other_once_its_cost_is_reached() {
+    let first = vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        costs(1.0),
+        costs(1.5),
+        Play::AwaitPerson,
+    ];
+    let second = vec![hook("SessionStart"), Play::AwaitPrompt, costs(0.6)];
+    let (r, _dir) = rig(vec![first, second, open_script()], caps(4, 8, 8));
+    begin(&r, 1);
+    let capped = |stop: &str| {
+        let mut run = run(stop, "/repo/0");
+        run.journey_max_cost_usd = Some(2.0);
+        run
+    };
+    let open = spawn(&r, 1, capped("a"));
+    until("the first stop costs", || {
+        r.journeys.snapshot()[&Uuid::from_u128(1)].cost_usd() == 1.5
+    })
+    .await;
+    let over = waited(spawn(&r, 1, capped("b"))).await.unwrap_err();
+    let HostError::Stop(why) = &over else {
+        panic!("{over:?}");
+    };
+    assert!(
+        why.contains("$2.10") && why.contains("live.max_cost_usd"),
+        "{why}"
+    );
+    let never = waited(spawn(&r, 1, capped("c"))).await.unwrap_err();
+    assert!(matches!(never, HostError::Stop(_)), "{never:?}");
+    assert_eq!(r.host.started().len(), 2);
+    r.journeys.stop(Uuid::from_u128(1)).await;
+    assert!(waited(open).await.is_err());
+}
+
+#[tokio::test]
+async fn issue_800_the_limits_of_the_stop_go_into_the_launch() {
+    let (r, _dir) = rig(scripts(1), caps(4, 8, 8));
+    begin(&r, 1);
+    let mut limited = run("s0", "/repo/0");
+    limited.tools = Some(vec!["Read".to_owned()]);
+    limited.denied_tools = vec!["Bash(rm *)".to_owned()];
+    limited.instructions = "only look".to_owned();
+    let task = spawn(&r, 1, limited);
+    started(&r, 1).await;
+    let launch = r.host.started()[0].launch.clone();
+    assert_eq!(launch.tools, Some(vec!["Read".to_owned()]));
+    assert_eq!(launch.denied_tools, ["Bash(rm *)"]);
+    assert_eq!(launch.instructions, "only look");
+    complete(&r, cli_id(&r, 0), "ok").await;
+    waited(task).await.unwrap();
+}
+
+#[tokio::test]
+async fn issue_800_a_stop_waits_with_its_reason_until_it_is_ready_and_goes_on_by_itself() {
+    let (r, _dir) = rig(scripts(1), caps(4, 8, 8));
+    begin(&r, 1);
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let task = {
+        let (journeys, ready) = (r.journeys.clone(), ready.clone());
+        tokio::spawn(async move {
+            let fits = || {
+                let ok = ready.load(std::sync::atomic::Ordering::SeqCst);
+                ok.then_some(()).ok_or_else(|| "a file changed".to_owned())
+            };
+            let run = run("s0", "/repo/0");
+            let cancel = CancellationToken::new();
+            let id = Uuid::from_u128(1);
+            journeys.wait_until(id, &run, &cancel, &fits).await
+        })
+    };
+    until("the reason shows", || {
+        r.journeys
+            .waiting()
+            .iter()
+            .any(|(_, stop, why)| stop == "s0" && why.to_string() == "a file changed")
+    })
+    .await;
+    ready.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(task.await.unwrap(), Ok(()));
+    assert!(r.journeys.waiting().is_empty());
 }

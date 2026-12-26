@@ -126,6 +126,9 @@ async fn begin_with(
         env: vars,
         model: None,
         permission_mode: mode,
+        tools: None,
+        denied_tools: Vec::new(),
+        instructions: String::new(),
         mcp_config: b.tmp.path().join("mcp.json"),
         allowed_tools: vec![
             "mcp__busfactory__stop_result".to_owned(),

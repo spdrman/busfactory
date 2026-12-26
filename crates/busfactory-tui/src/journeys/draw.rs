@@ -15,7 +15,9 @@ const STOP_MAX: usize = 24;
 const STATE_WIDTH: usize = 26;
 
 fn clean(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).collect()
+    text.chars()
+        .filter(|c| !busfactory_core::shown::is_hidden(*c))
+        .collect()
 }
 
 fn fit(text: &str, width: usize) -> String {
@@ -525,30 +527,49 @@ fn table(
     y
 }
 
-fn dialog(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme) {
-    let Some((journey, _)) = tabs.journey(id) else {
-        return;
-    };
-    let going = journey
+fn going(journey: &Journey) -> usize {
+    journey
         .clis
         .values()
         .filter(|c| !matches!(c.state, CliState::Ended { .. }))
-        .count();
-    let keep = tabs.keep_chosen();
-    let (width, height) = (canvas.area.width, canvas.area.height);
-    let options = if keep {
-        "[ Keep ]    Stop and close"
-    } else {
-        "  Keep    [ Stop and close ]"
-    };
-    let lines = [
+        .count()
+}
+
+fn close_question(tabs: &Tabs, id: Uuid) -> Option<[String; 4]> {
+    let (journey, _) = tabs.journey(id)?;
+    Some([
         format!("Stop \"{}\" and close its tab?", clean(&journey.route)),
-        format!("{going} CLIs are still going. Stopping ends all of them."),
-        options.to_owned(),
+        format!(
+            "{} CLIs are still going. Stopping ends all of them.",
+            going(journey)
+        ),
+        if tabs.keep_chosen() {
+            "[ Keep ]    Stop and close".to_owned()
+        } else {
+            "  Keep    [ Stop and close ]".to_owned()
+        },
         "Left/Right choose, Enter confirms, Esc keeps".to_owned(),
-    ];
+    ])
+}
+
+fn quit_question(tabs: &Tabs, stay: bool) -> [String; 4] {
+    let clis: usize = tabs.registry.journeys().values().map(going).sum();
+    [
+        "Quit busfactory?".to_owned(),
+        format!("{clis} CLIs work. Quitting stops them; go on with them later."),
+        if stay {
+            "[ Stay ]    Stop and quit".to_owned()
+        } else {
+            "  Stay    [ Stop and quit ]".to_owned()
+        },
+        "Left/Right choose, Enter confirms, Esc stays, Ctrl+C quits".to_owned(),
+    ]
+}
+
+fn dialog(lines: &[String; 4], canvas: &mut Canvas, look: &Look, theme: &Theme) {
+    let (width, height) = (canvas.area.width, canvas.area.height);
     if height < 9 || width < 30 {
-        let one = format!("Stop {}? {options}", clean(&journey.route));
+        let one = format!("{} {}", lines[0], lines[2]);
         canvas.fill(height - 1, look.raised);
         canvas.put(height - 1, 0, &one, look.raised);
         return;
@@ -670,7 +691,9 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         (None, Some((_, false))) => {
             Some("press x again to stop this stop for good, any other key keeps it".to_owned())
         }
-        (None, None) => None,
+        (None, None) => tabs.discarding.map(|_| {
+            "press d again to discard this journey for good, any other key keeps it".to_owned()
+        }),
     };
     if let (Some(line), true) = (line, y < bottom) {
         canvas.fill(y, look.raised);
@@ -722,7 +745,7 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         let hint = match (tabs.keyboard().is_some(), owned) {
             (true, _) => "Ctrl+] gives the keyboard back",
             (false, _) if journey.state == JourneyState::Interrupted => {
-                "y goes on with all of it  Ctrl+Left/Right tabs  w close  Esc main"
+                "y goes on with all of it  d discards it  Ctrl+Left/Right tabs  w close  Esc main"
             }
             (false, true) if canvas.area.width < 96 => {
                 "Up/Down CLI  Enter keyboard  a answer  f fail  x stop  w close  Esc main"
@@ -736,8 +759,12 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         };
         canvas.put(height - 1, 0, hint, look.dim);
     }
-    if let Some(closing) = tabs.closing() {
-        dialog(tabs, closing, canvas, look, theme);
+    let question = match tabs.quitting {
+        Some((_, stay)) => Some(quit_question(tabs, stay)),
+        None => tabs.closing().and_then(|id| close_question(tabs, id)),
+    };
+    if let Some(lines) = question {
+        dialog(&lines, canvas, look, theme);
     }
 }
 

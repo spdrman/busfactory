@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,11 +7,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use super::project::{acts, project_files};
 use crate::persist::fs::{create_private_dir, write_atomic};
 use crate::route::compile::plan_hash;
+use crate::shown::{boxed, quoted};
 
 const VERSION: u64 = 1;
 const FILE_MAX: u64 = 1024 * 1024;
+const LINES_SHOWN: usize = 40;
 const DOMAIN: &[u8] = b"busfactory live approval v1\0";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -36,7 +40,7 @@ impl Why {
                 "route {route} has live stops, and the approvals cannot be trusted ({why}), so it asks again: {ask}"
             ),
             Why::Project(why) => format!(
-                "route {route} has live stops, and its project cannot be told apart ({why}): {ask}"
+                "route {route} has live stops, and its project cannot be used ({why}): {ask}"
             ),
         }
     }
@@ -56,6 +60,7 @@ struct Entry {
     project: String,
     route: String,
     plan_hash: String,
+    files: BTreeMap<String, String>,
     approved_at_unix: u64,
     facts: Value,
 }
@@ -71,12 +76,18 @@ pub fn needs_approval(plan: &Value) -> bool {
         .is_some_and(|stops| stops.iter().any(|s| s["live"] == true))
 }
 
-fn digest(project: &str, hash: &str) -> String {
+fn digest(project: &str, hash: &str, files: &BTreeMap<String, String>) -> String {
     let mut sha = Sha256::new();
     sha.update(DOMAIN);
     sha.update(project.as_bytes());
     sha.update([0]);
     sha.update(hash.as_bytes());
+    for (path, content) in files {
+        for part in [path, content] {
+            sha.update([0]);
+            sha.update(part.as_bytes());
+        }
+    }
     sha.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -120,7 +131,7 @@ fn differences(before: &Value, now: &Value) -> Vec<String> {
         match old.iter().find(|o| o["key"] == stop["key"]) {
             None => out.push(format!(
                 "stop {} is new",
-                stop["key"].as_str().unwrap_or("?")
+                quoted(stop["key"].as_str().unwrap_or("?"))
             )),
             Some(o) => {
                 for (field, what) in [
@@ -131,7 +142,7 @@ fn differences(before: &Value, now: &Value) -> Vec<String> {
                     if o[field] != stop[field] {
                         out.push(format!(
                             "the {what} of stop {} changed",
-                            stop["key"].as_str().unwrap_or("?")
+                            quoted(stop["key"].as_str().unwrap_or("?"))
                         ));
                     }
                 }
@@ -144,7 +155,7 @@ fn differences(before: &Value, now: &Value) -> Vec<String> {
     {
         out.push(format!(
             "stop {} is gone",
-            stop["key"].as_str().unwrap_or("?")
+            quoted(stop["key"].as_str().unwrap_or("?"))
         ));
     }
     if out.is_empty() {
@@ -156,7 +167,12 @@ fn differences(before: &Value, now: &Value) -> Vec<String> {
 fn project_key(project: &Path) -> Result<String, Why> {
     std::fs::canonicalize(project)
         .map(|p| p.to_string_lossy().into_owned())
-        .map_err(|e| Why::Project(format!("{}: {e}", project.display())))
+        .map_err(|e| Why::Project(format!("{}: {e}", quoted(&project.to_string_lossy()))))
+}
+
+fn loaded(project: &str) -> Result<BTreeMap<String, String>, Why> {
+    let files = project_files(Path::new(project)).map_err(Why::Project)?;
+    Ok(files.into_iter().map(|f| (f.path, f.sha256)).collect())
 }
 
 fn sealed(plan: &Value) -> Result<String, Why> {
@@ -217,7 +233,10 @@ impl Approvals {
         let stored: Stored = serde_json::from_value(versioned).map_err(|e| bad(e.to_string()))?;
         for e in &stored.approvals {
             let hash_ok = e.plan_hash.strip_prefix("sha256:").is_some_and(is_hex64);
-            if !is_hex64(&e.digest) || !hash_ok || e.digest != digest(&e.project, &e.plan_hash) {
+            if !is_hex64(&e.digest)
+                || !hash_ok
+                || e.digest != digest(&e.project, &e.plan_hash, &e.files)
+            {
                 return Err(bad("an entry does not match its own digest".into()));
             }
         }
@@ -226,8 +245,9 @@ impl Approvals {
 
     pub fn check(&self, project: &Path, plan: &Value) -> Result<(), Why> {
         let project = project_key(project)?;
+        let files = loaded(&project)?;
         let hash = sealed(plan)?;
-        let now = digest(&project, &hash);
+        let now = digest(&project, &hash, &files);
         let entries = self.load()?;
         if entries.iter().any(|e| e.digest == now) {
             return Ok(());
@@ -237,14 +257,36 @@ impl Approvals {
             .iter()
             .find(|e| e.project == project && e.route == route)
         {
-            Some(before) => Err(Why::Changed(differences(&before.facts, &facts(plan)))),
+            Some(before) => {
+                let mut what = Vec::new();
+                if before.plan_hash != hash {
+                    what = differences(&before.facts, &facts(plan));
+                }
+                for (path, content) in &files {
+                    match before.files.get(path) {
+                        None => what.push(format!("{} is new", quoted(path))),
+                        Some(old) if old != content => {
+                            what.push(format!("{} changed", quoted(path)));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                let gone = before.files.keys().filter(|p| !files.contains_key(*p));
+                what.extend(gone.map(|p| format!("{} is gone", quoted(p))));
+                Err(Why::Changed(what))
+            }
             None => Err(Why::First),
         }
     }
 
-    pub fn digests(&self, project: &Path, plan: &Value) -> Result<(Option<String>, String), Why> {
+    pub fn seen(project: &Path, plan: &Value) -> Result<String, Why> {
         let project = project_key(project)?;
-        let now = digest(&project, &sealed(plan)?);
+        Ok(digest(&project, &sealed(plan)?, &loaded(&project)?))
+    }
+
+    pub fn digests(&self, project: &Path, plan: &Value) -> Result<(Option<String>, String), Why> {
+        let now = Self::seen(project, plan)?;
+        let project = project_key(project)?;
         let route = plan["route"]["name"].as_str().unwrap_or_default();
         let stored = self
             .load()?
@@ -254,11 +296,19 @@ impl Approvals {
         Ok((stored, now))
     }
 
-    pub fn grant(&self, project: &Path, plan: &Value) -> io::Result<()> {
+    pub fn grant(&self, project: &Path, plan: &Value, seen: &str) -> io::Result<()> {
         let refused =
             |why: Why| io::Error::new(io::ErrorKind::InvalidInput, why.refusal("this route"));
         let project = project_key(project).map_err(refused)?;
+        let files = loaded(&project).map_err(refused)?;
         let hash = sealed(plan).map_err(refused)?;
+        let digest = digest(&project, &hash, &files);
+        if digest != seen {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a file changed while you were reading, so nothing was approved: look at it again",
+            ));
+        }
         let route = plan["route"]["name"]
             .as_str()
             .unwrap_or_default()
@@ -277,10 +327,11 @@ impl Approvals {
         };
         entries.retain(|e| !(e.project == project && e.route == route));
         entries.push(Entry {
-            digest: digest(&project, &hash),
+            digest,
             project,
             route,
             plan_hash: hash,
+            files,
             approved_at_unix: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
@@ -313,10 +364,15 @@ impl Approvals {
         std::fs::rename(&self.file, target)
     }
 
-    pub fn review(&self, project: &Path, plan: &Value) -> String {
+    pub fn review(&self, project: &Path, plan: &Value, all: bool) -> String {
+        let most = if all { usize::MAX } else { LINES_SHOWN };
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         let shown = project_key(project).unwrap_or_else(|_| project.display().to_string());
-        let route = plan["route"]["name"].as_str().unwrap_or_default();
-        let mut out = format!("Route {route}, in {shown}\n");
+        let mut out = format!(
+            "Route {}, in {}\n",
+            quoted(&text(&plan["route"]["name"])),
+            quoted(&shown)
+        );
         out.push_str(&match self.check(project, plan) {
             Ok(()) => "You approved exactly this version already.\n".to_owned(),
             Err(Why::First) => "This is the first approval of this route in this project.\n".to_owned(),
@@ -325,54 +381,122 @@ impl Approvals {
                 what.join("; ")
             ),
             Err(Why::Unreadable(why)) => format!(
-                "The earlier approvals cannot be trusted ({why}), so this asks as if it were the first.\n"
+                "The earlier approvals cannot be trusted ({}), so this asks as if it were the first.\n",
+                quoted(&why)
             ),
-            Err(Why::Project(why)) => format!("The project cannot be told apart: {why}.\n"),
+            Err(Why::Project(why)) => format!("The project cannot be used: {why}.\n"),
         });
-        out.push_str(&format!(
-            "Permission mode: {}\nBusfactory tools the CLIs get through MCP: {}\n",
-            plan["live"]["permission_mode"]
-                .as_str()
-                .unwrap_or("default"),
-            match plan["live"]["mcp"].as_array().filter(|a| !a.is_empty()) {
-                Some(tools) => tools
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                None => "none".to_owned(),
+        out.push_str(
+            "Everything between borders or quotes comes from files, not from busfactory.\n",
+        );
+
+        let stops: Vec<&Value> = plan["stops"].as_array().into_iter().flatten().collect();
+        out.push_str("\n== What runs or is allowed without asking you again ==\n");
+        let mut quiet = true;
+        for stop in &stops {
+            let Some(gate) = stop["gate"].as_str() else {
+                continue;
+            };
+            quiet = false;
+            out.push_str(&format!(
+                "GATE of stop {}, a shell command that runs as you:\n{}",
+                quoted(&text(&stop["key"])),
+                boxed(gate, usize::MAX)
+            ));
+            if runs_a_script(gate) {
+                out.push_str("  This gate runs a script of the repository: the approval covers the command, not what the script does today.\n");
             }
+        }
+        let files = project_files(Path::new(&shown));
+        let from_files = files.as_ref().map(|f| acts(f, most)).unwrap_or_default();
+        quiet &= from_files.is_empty();
+        out.push_str(&from_files);
+        if quiet {
+            out.push_str("Nothing: no gate, no hook and no permission rule in this project.\n");
+        }
+
+        let list = |v: &Value| {
+            let all: Vec<String> = v
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t.as_str().map(quoted))
+                .collect();
+            if all.is_empty() {
+                "none".to_owned()
+            } else {
+                all.join(", ")
+            }
+        };
+        let usd = |v: &Value| {
+            v.as_f64().map_or("no limit".to_owned(), |usd| {
+                format!("${usd:.2}, checked between messages")
+            })
+        };
+        out.push_str(&format!(
+            "\n== The stops ==\nBusfactory tools the CLIs get through MCP: {}\nMost this journey may cost: {}\n",
+            list(&plan["live"]["mcp"]),
+            usd(&plan["live"]["max_cost_usd"])
         ));
-        for stop in plan["stops"].as_array().into_iter().flatten() {
-            let key = stop["key"].as_str().unwrap_or_default();
+        for stop in &stops {
             let live = stop["live"] == true;
             out.push_str(&format!(
-                "\nStop {key} (driver {}, {})\n",
-                stop["driver"].as_str().unwrap_or_default(),
+                "\nStop {} (driver {}, {})\n",
+                quoted(&text(&stop["key"])),
+                quoted(&text(&stop["driver"])),
                 if live {
                     "a live Claude Code CLI"
                 } else {
                     "not live"
                 }
             ));
-            let sha = stop["prompt"]["sha256"].as_str().unwrap_or_default();
-            if let Some(prompt) = plan["prompts"][sha].as_str() {
-                out.push_str("  Prompt:\n");
-                for line in prompt.lines() {
-                    out.push_str(&format!("    {line}\n"));
-                }
-            }
-            if let Some(gate) = stop["gate"].as_str() {
+            if live {
+                let held = &stop["invocation"];
                 out.push_str(&format!(
-                    "  Gate, a shell command that runs as you: {gate}\n"
+                    "  Permission mode: {}\n  Tools it has: {}\n  Refused even so: {}\n  Model: {}, from {}\n  Most it may cost: {}\n",
+                    text(&held["permission_mode"]),
+                    list(&held["tools"]),
+                    list(&held["denied_tools"]),
+                    held["model"].as_str().map_or("not set".to_owned(), quoted),
+                    text(&held["model_from"]),
+                    usd(&held["max_cost_usd"])
                 ));
-                if runs_a_script(gate) {
-                    out.push_str(
-                        "  This gate runs a script of the repository: the approval covers the command, not what the script does today.\n",
-                    );
+                if held["not_held"].as_array().is_some_and(|n| !n.is_empty()) {
+                    out.push_str(&format!(
+                        "  The driver also sets, and a live CLI does NOT hold: {}\n",
+                        list(&held["not_held"])
+                    ));
+                }
+                out.push_str("  The driver's instructions:\n");
+                out.push_str(&boxed(&text(&held["instructions"]), most));
+            }
+            if let Some(prompt) = plan["prompts"][text(&stop["prompt"]["sha256"])].as_str() {
+                out.push_str("  Prompt:\n");
+                out.push_str(&boxed(prompt, most));
+            }
+        }
+
+        out.push_str("\n== What the CLI itself loads from this project ==\n");
+        match &files {
+            Err(why) => out.push_str(&format!("These files cannot be approved: {why}\n")),
+            Ok(files) => {
+                for file in files {
+                    out.push_str(&format!(
+                        "  {}, {} bytes, sha256 {}\n",
+                        quoted(&file.path),
+                        file.bytes.len(),
+                        &file.sha256[..12]
+                    ));
+                    if all {
+                        out.push_str(&boxed(&String::from_utf8_lossy(&file.bytes), most));
+                    }
+                }
+                if files.is_empty() {
+                    out.push_str("  nothing\n");
                 }
             }
         }
+        out.push_str("Your yes covers these files as they are now, and a change asks again. It does not cover your own settings (~/.claude), a CLAUDE.md in a folder below this one, files that a CLAUDE.md imports, or scripts and programs that a hook, a gate or a skill starts from elsewhere.\n");
         out
     }
 }

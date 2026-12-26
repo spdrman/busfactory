@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use busfactory_core::live::{Ask, Asked, LiveCap, PROMPT_MAX};
+use busfactory_core::live::{Ask, Asked, LiveCap, SUMMARY_MAX};
 use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader as AsyncReader};
@@ -130,6 +130,7 @@ struct Wire {
     bound: AtomicU32,
     answered: AtomicBool,
     gate_wait_ms: AtomicU64,
+    idle_ms: AtomicU64,
     asked: mpsc::Sender<Asked>,
 }
 
@@ -200,6 +201,7 @@ impl JourneyLink {
             bound: AtomicU32::new(0),
             answered: AtomicBool::new(false),
             gate_wait_ms: AtomicU64::new(GATE_WAIT.as_millis() as u64),
+            idle_ms: AtomicU64::new(IDLE.as_millis() as u64),
             asked,
         });
         let listener = UnixListener::from_std(listener)?;
@@ -245,6 +247,12 @@ impl JourneyLink {
 
     pub fn bind(&self, pid: u32) {
         self.wire.bound.store(pid, Ordering::SeqCst);
+    }
+
+    pub fn idle(&self, wait: Duration) {
+        self.wire
+            .idle_ms
+            .store(wait.as_millis() as u64, Ordering::SeqCst);
     }
 
     pub fn gate_wait(&self, wait: Duration) {
@@ -312,7 +320,8 @@ async fn connection(wire: Arc<Wire>, stream: UnixStream) {
     if say(&mut write, &json!({"ok": true})).await.is_err() {
         return;
     }
-    while let Some(text) = line(&mut read, IDLE).await {
+    let idle = || Duration::from_millis(wire.idle_ms.load(Ordering::SeqCst));
+    while let Some(text) = line(&mut read, idle()).await {
         let answer = answer(&wire, &text).await;
         if say(&mut write, &answer).await.is_err() {
             return;
@@ -334,9 +343,9 @@ fn too_big(ask: &Ask) -> Option<String> {
         Ask::Gate { question } if question.trim().is_empty() || question.len() > QUESTION_MAX => {
             Some(format!("a question is 1 to {QUESTION_MAX} bytes"))
         }
-        Ask::Result { summary, .. } if summary.len() > PROMPT_MAX => {
-            Some(format!("a result summary is at most {PROMPT_MAX} bytes"))
-        }
+        Ask::Result { summary, .. } if summary.len() > SUMMARY_MAX => Some(format!(
+            "a result summary is at most {SUMMARY_MAX} bytes: put the rest in a file and name it"
+        )),
         _ => None,
     }
 }
@@ -424,6 +433,28 @@ struct Open {
     next: u64,
 }
 
+enum Fail {
+    Lost(String),
+    Late(String),
+    Said(String),
+}
+
+impl Fail {
+    fn wire(e: io::Error) -> Self {
+        match e.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
+                Self::Late("the journey did not answer in time: call again".into())
+            }
+            _ => Self::Lost(e.to_string()),
+        }
+    }
+
+    fn text(self) -> String {
+        let (Self::Lost(why) | Self::Late(why) | Self::Said(why)) = self;
+        why
+    }
+}
+
 fn dial(socket: &Path, token_file: &Path, owner: u32) -> Result<Open, String> {
     let parent = socket.parent().ok_or("the socket has no directory")?;
     check_chain(parent).map_err(|e| e.to_string())?;
@@ -454,43 +485,45 @@ fn dial(socket: &Path, token_file: &Path, owner: u32) -> Result<Open, String> {
     };
     let hello = json!({"hello": 1, "token": token.trim()});
     writeln!(open.writer, "{hello}").map_err(|e| e.to_string())?;
-    let answer = read_reply(&mut open.reader)?;
+    let answer = read_reply(&mut open.reader).map_err(Fail::text)?;
     match answer["ok"] {
         Value::Bool(true) => Ok(open),
         _ => Err(answer["error"].as_str().unwrap_or("refused").to_owned()),
     }
 }
 
-fn read_reply(reader: &mut BufReader<StdStream>) -> Result<Value, String> {
+fn read_reply(reader: &mut BufReader<StdStream>) -> Result<Value, Fail> {
     let mut text = String::new();
     let n = reader
         .by_ref()
         .take(LINE_MAX as u64 + 1)
         .read_line(&mut text)
-        .map_err(|e| e.to_string())?;
+        .map_err(Fail::wire)?;
     if n == 0 {
-        return Err("the journey closed the connection".into());
+        return Err(Fail::Lost("the journey closed the connection".into()));
     }
     serde_json::from_str(&text)
-        .map_err(|_| "the journey sent something that is not JSON".to_owned())
+        .map_err(|_| Fail::Lost("the journey sent something that is not JSON".to_owned()))
 }
 
-fn exchange(open: &mut Open, mut request: Value, wait: Duration) -> Result<Value, String> {
+fn exchange(open: &mut Open, mut request: Value, wait: Duration) -> Result<Value, Fail> {
     let _ = open.writer.set_read_timeout(Some(wait));
     open.next += 1;
     let id = open.next;
     request["id"] = json!(id);
-    writeln!(open.writer, "{request}").map_err(|e| e.to_string())?;
+    writeln!(open.writer, "{request}").map_err(Fail::wire)?;
     let answer = read_reply(&mut open.reader)?;
     if answer["id"] != json!(id) && answer["ok"] == true {
-        return Err("the journey answered out of turn".into());
+        return Err(Fail::Lost("the journey answered out of turn".into()));
     }
     match answer["ok"] {
         Value::Bool(true) => Ok(answer["result"].clone()),
-        _ => Err(answer["error"]
-            .as_str()
-            .unwrap_or("the journey refused")
-            .to_owned()),
+        _ => Err(Fail::Said(
+            answer["error"]
+                .as_str()
+                .unwrap_or("the journey refused")
+                .to_owned(),
+        )),
     }
 }
 
@@ -537,17 +570,21 @@ impl busfactory_mcp::JourneyAsk for JourneyClient {
             CLIENT_WAIT
         };
         let mut guard = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_none() {
-            *guard = Some(self.connect()?);
+        let mut again = guard.is_some();
+        loop {
+            let mut open = match guard.take() {
+                Some(open) => open,
+                None => self.connect()?,
+            };
+            match exchange(&mut open, ask.clone(), wait) {
+                Err(Fail::Lost(_)) if again => again = false,
+                Err(why @ (Fail::Lost(_) | Fail::Late(_))) => return Err(why.text()),
+                said => {
+                    *guard = Some(open);
+                    return said.map_err(Fail::text);
+                }
+            }
         }
-        let open = guard.as_mut().ok_or("not connected")?;
-        let got = exchange(open, ask, wait);
-        if got.as_ref().is_err_and(|e| {
-            e.contains("closed") || e.contains("out of turn") || e.contains("os error")
-        }) {
-            *guard = None;
-        }
-        got
     }
 }
 
@@ -682,7 +719,7 @@ impl Operator {
         })?;
         exchange(&mut open, json!({"op": "stop"}), CLIENT_WAIT)
             .map(|_| ())
-            .map_err(io::Error::other)
+            .map_err(|e| io::Error::other(e.text()))
     }
 }
 

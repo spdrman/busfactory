@@ -38,7 +38,10 @@ pub struct RunRoute {
     pool: Option<Arc<crate::attach_pool::Shared>>,
     /// The journeys started without a lead (#530), oldest first, each with the token that cancels it.
     journeys: std::sync::Mutex<Vec<(LeadlessJourney, CancellationToken)>>,
+    called: std::sync::Mutex<Vec<(String, Result<Option<Ended>, String>)>>,
 }
+
+type Ended = (uuid::Uuid, String);
 
 impl RunRoute {
     /// `attached` lets a stop with `runtime = "attached"` reach the session's attached driver
@@ -59,7 +62,17 @@ impl RunRoute {
             schedule,
             pool,
             journeys: std::sync::Mutex::default(),
+            called: std::sync::Mutex::default(),
         }
+    }
+
+    pub fn last_call(&self, route: &str) -> Option<Result<Option<Ended>, String>> {
+        self.called
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .rfind(|(name, _)| name == route)
+            .map(|(_, how)| how.clone())
     }
 
     /// `/route run` with no lead running (#530). The route's stops all run on the attached
@@ -209,6 +222,21 @@ impl RunRoute {
         session: &CancellationToken,
     ) -> Result<ShiftId, String> {
         self.resume_saved(journal, &[], session, true)
+    }
+
+    pub fn discard(&self, journal: uuid::Uuid) -> Result<(), String> {
+        let schedule = self
+            .schedule
+            .as_ref()
+            .ok_or("this session has no route scheduler, so a journey cannot be discarded")?;
+        let why = |e: &dyn std::fmt::Display| format!("journey {journal}: {e}");
+        let mut file = crate::live::LiveFile::own(&schedule.root.join(journal.to_string()))
+            .map_err(|e| why(&e))?;
+        let by = schedule.by.clone();
+        crate::route::durable::Run::open(&schedule.root, journal)
+            .and_then(|mut run| run.apply(crate::route::durable::Input::Cancel { by }))
+            .map_err(|e| why(&e))?;
+        file.discard().map_err(|e| why(&e))
     }
 
     pub fn runs_beside(&self, name: &str) -> bool {
@@ -559,17 +587,29 @@ impl Tool for RunRoute {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: RouteInput = input(v)?;
-        self.start(
-            Some(cx.shift),
-            cx.shift,
-            &cx.tx,
-            &cx.cancel,
-            i.name,
-            i.input,
-            &mut None,
-            None,
-        )
-        .await
+        let (name, mut ended) = (i.name.clone(), None);
+        let out = self
+            .start(
+                Some(cx.shift),
+                cx.shift,
+                &cx.tx,
+                &cx.cancel,
+                i.name,
+                i.input,
+                &mut ended,
+                None,
+            )
+            .await;
+        let how = match (&ended, &out) {
+            (Some(_), _) | (None, Ok(_)) => Ok(ended),
+            (None, Err(ToolError::Invalid(why))) => Err(why.clone()),
+            (None, Err(e)) => Err(e.to_string()),
+        };
+        self.called
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((name, how));
+        out
     }
 }
 
@@ -585,7 +625,7 @@ impl RunRoute {
         cancel: &CancellationToken,
         name: String,
         input: String,
-        ended: &mut Option<(uuid::Uuid, String)>,
+        ended: &mut Option<Ended>,
         own: Option<host::Grants>,
     ) -> Result<ToolOutput, ToolError> {
         let i = RouteInput { name, input };

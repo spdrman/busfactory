@@ -113,6 +113,7 @@ pub struct Recovered {
     pub cwd: PathBuf,
     pub leftover: Option<(u32, String)>,
     pub next: Next,
+    seen: bool,
 }
 
 pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
@@ -127,7 +128,9 @@ pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
             replaces,
         } = &record.fact
         {
-            let old = replaces.and_then(|old| out.remove(&old));
+            let old = replaces
+                .and_then(|old| out.remove(&old))
+                .filter(|old| old.session == *session);
             out.insert(
                 record.cli,
                 Recovered {
@@ -137,9 +140,8 @@ pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
                     session: *session,
                     cwd: cwd.clone(),
                     leftover: None,
-                    next: old
-                        .filter(|old| old.session == *session)
-                        .map_or(Next::StartFresh, |old| old.next),
+                    seen: old.as_ref().is_some_and(|old| old.seen),
+                    next: old.map_or(Next::StartFresh, |old| old.next),
                 },
             );
             continue;
@@ -167,8 +169,12 @@ pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
                 }
             }
             CliFact::PromptSending { delivery, .. } if !settled => {
-                cli.next = Next::LookForDelivery {
-                    delivery: *delivery,
+                cli.next = if cli.seen {
+                    Next::ResumeSession
+                } else {
+                    Next::LookForDelivery {
+                        delivery: *delivery,
+                    }
                 }
             }
             CliFact::PromptSeen { delivery }
@@ -177,6 +183,7 @@ pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
                         delivery: *delivery,
                     } =>
             {
+                cli.seen = true;
                 cli.next = Next::ResumeSession
             }
             CliFact::Unknown if !settled => cli.next = Next::AskPerson,

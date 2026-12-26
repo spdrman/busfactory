@@ -73,9 +73,15 @@ impl RoutePort for Port {
                 env: Vec::new(),
                 model: None,
                 permission_mode: PermissionMode::default(),
+                tools: None,
+                denied_tools: Vec::new(),
+                instructions: String::new(),
                 caps: Vec::new(),
                 account: "main".to_owned(),
                 writes: false,
+                until: None,
+                max_cost_usd: None,
+                journey_max_cost_usd: None,
             },
         })
     }
@@ -176,7 +182,11 @@ async fn drive(
     let wf = Route::parse("t", ROUTE).unwrap();
     let plan = compile(&wf, ROUTE, &schedule.port.drivers(), &schedule.redactor).unwrap();
     Approvals::in_state(schedule.root.parent().unwrap())
-        .grant(&std::env::temp_dir(), &plan)
+        .grant(
+            &std::env::temp_dir(),
+            &plan,
+            &Approvals::seen(&std::env::temp_dir(), &plan).unwrap(),
+        )
         .unwrap();
     run(
         &wf,
@@ -252,4 +262,70 @@ async fn a_journey_past_the_limit_is_refused_before_its_first_stop() {
         .unwrap_err();
     assert!(why.contains("limits.max_live_journeys"), "{why}");
     assert!(host.started().is_empty());
+}
+
+#[tokio::test]
+async fn issue_800_a_resume_takes_only_what_belongs_to_the_try_that_was_going() {
+    use busfactory_core::live::{CliFact, CliJournal};
+    let (port, host, link, _state) = setup(4);
+    let root = tempfile::tempdir().unwrap();
+    let runs = root.path().join("route-runs");
+    let first = schedule(&runs, port.clone());
+    {
+        let mut going = Box::pin(drive(&first));
+        let over = tokio::time::timeout(Duration::from_millis(400), &mut going).await;
+        assert!(over.is_err() && host.started().len() == 1);
+    }
+    let dir = std::fs::read_dir(&runs)
+        .unwrap()
+        .flatten()
+        .find(|e| e.path().is_dir())
+        .unwrap()
+        .path();
+    let id = Uuid::parse_str(dir.file_name().unwrap().to_str().unwrap()).unwrap();
+    let journal = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with("clis-"))
+        .unwrap();
+    let attempt = journal
+        .trim_start_matches("clis-")
+        .trim_end_matches(".jsonl");
+    std::fs::write(dir.join("result-old.txt"), "an old answer").unwrap();
+    let mut journal = CliJournal::open(&dir, Uuid::parse_str(attempt).unwrap()).unwrap();
+    for fact in [
+        CliFact::Starting {
+            stop: "explore".to_owned(),
+            attempt: 7,
+            account: "main".to_owned(),
+            session: Uuid::from_u128(5),
+            cwd: PathBuf::from("/repo"),
+            replaces: None,
+        },
+        CliFact::Result {
+            completed: true,
+            summary_file: "result-old.txt".to_owned(),
+        },
+    ] {
+        journal.record(Uuid::from_u128(u128::MAX), fact).unwrap();
+    }
+    drop(journal);
+    let second = schedule(&runs, port.clone());
+    *second.grants.lock().unwrap() = Some(Grants {
+        route: "t".into(),
+        resume: Some(id),
+        carry_on: true,
+        ..Grants::default()
+    });
+    let mut going = Box::pin(drive(&second));
+    let over = tokio::time::timeout(Duration::from_millis(600), &mut going).await;
+    assert!(over.is_err(), "{over:?}");
+    let explore = &port.journeys.snapshot()[&id].stops["explore"];
+    assert_eq!(
+        *explore,
+        busfactory_core::route::sched::Status::Running,
+        "the old answer of another try was used"
+    );
+    assert_eq!(link.0.lock().unwrap().len(), 2);
 }

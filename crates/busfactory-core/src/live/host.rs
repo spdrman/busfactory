@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::watch::{CliEnd, CliEvent, CliState};
 
 pub const PROMPT_MAX: usize = 64 * 1024;
+pub const SUMMARY_MAX: usize = 24 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,6 +44,9 @@ pub struct CliLaunch {
     pub env: Vec<(OsString, OsString)>,
     pub model: Option<String>,
     pub permission_mode: PermissionMode,
+    pub tools: Option<Vec<String>>,
+    pub denied_tools: Vec<String>,
+    pub instructions: String,
     pub mcp_config: PathBuf,
     pub allowed_tools: Vec<String>,
     pub cols: u16,

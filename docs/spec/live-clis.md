@@ -59,7 +59,9 @@ The settings file names one command for these hooks: `SessionStart`, `SessionEnd
 
 **Finished** and **crashed** are about the Stop, not the process. A Stop is finished when `stop_result` was called and the turn ended after it. A CLI that ends before that has crashed, whatever its exit code, unless busfactory stopped it.
 
-A turn that ends without a `stop_result` is not taken for success, since the last message may well be a question. busfactory types one fixed reminder. If the next turn ends without a result too, the Stop keeps its place, the tab says it needs a person, and the person can type to the CLI or fail the Stop.
+A recorded result counts, whatever the CLI does after it: an exit, a failed turn or a crash no longer changes it. Only a person's own `fail` or `stop` does.
+
+A turn that ends without a `stop_result` is not taken for success, since the last message may well be a question. busfactory types one fixed reminder. If the next turn ends without a result too, the Stop keeps its place, the tab says it needs a person, and the person can type to the CLI or fail the Stop. While a `gate_request` is open nothing is typed, and the question stays until a person answers it.
 
 A failed turn ends the attempt. `server_error` and `rate_limit` are retryable, but only through the route's own `on_fail`. Every other error is not.
 
@@ -91,7 +93,7 @@ The tools passed as allowed are busfactory's own for this CLI. Nothing else is p
 
 `LiveCli::stop` sends SIGTERM to the process group, waits up to the grace period (5 seconds, `Limits::grace`), then sends SIGKILL and ends what is left with the existing sweep or subreaper. Nothing is typed to stop a CLI. The transcript is written as the session goes, so a stopped session can be resumed.
 
-A Journey stops all its CLIs at the same time. When the terminal UI quits it stops the CLIs the same way and leaves the Journeys interrupted, not cancelled. It does not ask first, because one yes goes on with them. Ctrl+C on `route run` cancels, as for every route. When busfactory dies, the kernel closes the terminals and the CLIs get SIGHUP. On Linux the subreaper also ends the tree.
+A Journey stops all its CLIs at the same time. When the terminal UI quits it stops the CLIs the same way and leaves the Journeys interrupted, not cancelled. It asks once while CLIs work (stay, or stop them and keep the Journeys for later). SIGTERM and SIGHUP do the second at once. Ctrl+C on `route run` cancels, as for every route. When busfactory dies, the kernel closes the terminals and the CLIs get SIGHUP. On Linux the subreaper also ends the tree.
 
 ## 7. Journeys and limits
 
@@ -103,6 +105,8 @@ A Journey stops all its CLIs at the same time. When the terminal UI quits it sto
 | `limits.max_concurrent_shifts` | 8 | the Stop waits. CLIs and the shifts of the session's own drivers count together |
 | `limits.max_clis_per_account` (new) | 4 | the Stop waits. The account is the CLI's config directory, since busfactory does not read its sign-in |
 | `max_parallel` of the route | 1 | as today, per Journey |
+| `max_cost_usd` in `[live]` | none | the going Stops end and no other starts. The sum is the status line's estimate, checked between messages. A driver's own `max_cost_usd` holds per Stop |
+| `max_wall_seconds` | as for every route | counts while a Stop waits too, and frees its place |
 | one writing Stop per checkout | always | the Stop waits, across Journeys |
 
 A waiting Stop shows the `Refusal` text as its reason. Waiting Stops start in the order they became ready, across Journeys, and one that cannot start does not hold back one that can.
@@ -121,7 +125,7 @@ Every CLI gets one MCP server, `busfactory mcp --journey-link <file>`, and no ot
 | `next_stop` | `next_stop` | the task of this CLI again, for instance after a compaction. After the result it says there is nothing more |
 | `stop_note` | `note` | one line for the tab |
 | `gate_request` | `gate` | asks the person a question. The answer comes as the tool's result, or, if it takes more than 60 seconds, as the next prompt |
-| `stop_result` | `result` | completed or not, and a summary of at most 64 KiB. The first one counts |
+| `stop_result` | `result` | completed or not, and a summary of at most 24 KiB, so it fits into the next prompt. The first one counts |
 | the depot tools that read | | with `depot_read` |
 | `depot_submit` | | with `depot_submit` |
 
@@ -131,6 +135,7 @@ Handing work to the next Stop is `stop_result`: the summary goes through the sch
 
 * Each CLI has its own Unix socket in a 0700 directory, and its own random 32 byte token in a 0600 file. The token is compared in constant time and dies with the CLI.
 * The peer has to be this user and a process below this CLI (`busfactory_supervisor::descends` with the kernel's peer pid). So a CLI that reads another one's token file still cannot use it. The hook socket makes the same check.
+* A connection that was closed while the CLI was quiet is opened again inside the call, once. A repeated `stop_result` is safe, since the first one counts.
 * Tokens never appear in an argument, an environment variable, a log or the journal.
 
 This keeps a confused or misled model inside its Journey. It is not a wall against a program that runs as you: a shell command you allow in a CLI can do what you can.
@@ -167,13 +172,15 @@ prompt = "Fix {{input}} and run the tests."
 
 **Approval of a route.** A cloned repository can bring any route file, so opening busfactory in it lists the routes and runs none. A route with live Stops starts only if a person approved exactly this one:
 
-* The digest is SHA-256 over the canonical project path and the `plan_hash`. The plan covers the file, the prompts, the driver definitions, the gate commands and the `[live]` table. A new busfactory version can change the hash, and then it asks again.
-* The approval screen shows the stops, the prompts, the gate commands, the permission mode and the tools, and what changed since the last approval. A gate that runs a script of the repository is marked, because the digest covers the command and not the script.
+* The digest is SHA-256 over the canonical project path, the `plan_hash` and the hash of every file Claude Code loads from the project: `.claude/settings.json`, `settings.local.json`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and what is under `.claude/` in `hooks`, `skills`, `agents`, `commands`, `rules`, `output-styles` and `plugins`, here and in each folder above up to the top of the repository. It is checked again before every live Stop, and a change makes the Stop wait until a person approved it.
+* It does not cover the person's own settings (`~/.claude`), managed settings, scripts a hook or gate starts from elsewhere, or files the CLI reads while it works. The screen says so. The plan covers the file, the prompts, the driver definitions, the gate commands and the `[live]` table. A new busfactory version can change the hash, and then it asks again.
+* The approval screen shows the gate commands first, then the hooks and permission rules of the project, then per Stop what really holds (tools, permission mode, model and where it came from, cost, instructions, prompt), and what changed since the last approval. Every text from a file goes through `busfactory_core::shown`: no control, ANSI, bidi, line separator or tag characters, quoted, in a frame, cut with its length named. The person types `all` to see it in full.
+* The tools, denied tools, instructions, permission mode and model of the driver go to the CLI as its own flags. What they cannot say, such as an allow rule with a pattern, is refused at compile time. A driver that says `plan` or `dont_ask` wins over the route's mode. A gate that runs a script of the repository is marked, because the digest covers the command and not the script.
 * Approvals are in `<state>/live/approvals.json`, 0600, never in the project.
 * It is given at a keyboard only: the question `route run` asks on a terminal, or `busfactory route approve <name>`. The terminal UI has no dialog for it and names that command. Without a terminal the start is refused with that command in the message. MCP has no tool for it, and `route_run` answers with the same message.
 * A bundle's gate still needs `route install --allow gates` first.
 
-**Starting.** `busfactory route run|resume|list` as today, plus `route approve <name>`, `route ps` (the Journeys going now) and `route stop <journey>`. The MCP tools stay `route_list`, `route_run`, `execution_status`, `execution_cancel` and `journey_resume`. The run they start has no terminal, so a CLI in it that waits for a person says so in `execution_status`, and the person can end it or resume it in the terminal UI.
+**Starting.** `busfactory route run|resume|list` as today, plus `route approve <name>`, `route ps` (the Journeys going now) and `route stop <journey>`. `route run` and `route resume` exit with the lead's code only when the Journey completed: 6 refused, 7 cancelled, 9 needs a person, 10 failed. The MCP tools stay `route_list`, `route_run`, `execution_status`, `execution_cancel` and `journey_resume`. The run they start has no terminal, so a CLI in it that waits for a person says so in `execution_status`, and the person can end it or resume it in the terminal UI.
 
 Another process reaches the owner of a Journey through the Journey's operator socket, with the same directory and token rules. It takes `stop` and nothing else.
 
@@ -203,7 +210,7 @@ The scheduler's journal stays as it is, version 2. CLI facts go to a second file
 
 A `CliRecord` names its CLI by a uuid (`cli`). It is written and synced **before** the thing it announces: `starting` before the spawn, `prompt_sending` before the first key, `result` before the answer to `stop_result`. `started`, `prompt_seen`, `session` and `ended` follow what they report. Prompts are kept as a hash.
 
-After a restart the Journey is `interrupted` and its tab says so. Nothing goes on by itself. One yes from a person (`y` in the tab, or `route resume <journey>` with `--approve` for the held Stops) goes on with all of its live Stops, and the approval of section 9 is checked again. That yes covers nothing else: an approval the route itself asks for is still asked. A driver session attached over MCP cannot give it.
+After a restart the Journey is `interrupted` and its tab says so. Nothing goes on by itself. One yes from a person (`y` in the tab, or `route resume <journey>` with `--approve` for the held Stops) goes on with all of its live Stops, and the approval of section 9 is checked again. `d` pressed twice discards the Journey instead: it is cancelled for good. That yes covers nothing else: an approval the route itself asks for is still asked. A driver session attached over MCP cannot give it.
 
 No CLI process is adopted. Its terminal is gone with the old process and cannot be opened again. What is carried on is the session. If a process with the recorded pid **and** start time is still there, it is ended first, because two processes on one session would write into one transcript.
 
@@ -213,7 +220,7 @@ No CLI process is adopted. Its terminal is gone with the old process and cannot 
 |---|---|---|
 | `starting`, `started` | `StartFresh` | nothing was asked yet, so a new CLI with a new session |
 | `prompt_sending` | `LookForDelivery` | if the transcript has the delivery id, as the next row. If not, or it cannot be read, a person says in the tab `send` (a new CLI, the whole task) or `go on` (the old session) |
-| `prompt_seen` | `ResumeSession` | a new CLI with `--resume` and one fixed prompt: go on with the Stop and finish with `stop_result`. The task is not sent again |
+| `prompt_seen`, also of the CLI this one replaces | `ResumeSession` | a new CLI with `--resume` and one fixed prompt: go on with the Stop and finish with `stop_result`. The task is not sent again |
 | `result` | `ReportResult` | no CLI. The recorded result goes to the scheduler, if it is not there already |
 | `ended` by itself, no result | `ReportEnd` | no CLI. The attempt failed |
 | `ended: stopped` or `lost` | as before it | it was a shutdown |

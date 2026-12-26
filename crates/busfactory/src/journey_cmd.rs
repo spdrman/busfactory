@@ -18,14 +18,36 @@ fn keyboard() -> bool {
     std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
-fn said_yes(approvals: &Approvals, project: &Path, plan: &serde_json::Value) -> bool {
-    print!(
-        "{}\nType yes to approve exactly this version of the route, anything else cancels: ",
-        approvals.review(project, plan)
-    );
-    let _ = std::io::stdout().flush();
-    let mut answer = String::new();
-    std::io::stdin().lock().read_line(&mut answer).is_ok() && answer.trim() == "yes"
+fn asked(
+    approvals: &Approvals,
+    project: &Path,
+    plan: &serde_json::Value,
+) -> Result<bool, BusfactoryError> {
+    let mut all = false;
+    loop {
+        let seen = Approvals::seen(project, plan)
+            .map_err(|why| BusfactoryError::Usage(why.refusal("this route")))?;
+        print!(
+            "{}\nType yes to approve exactly this version of the route{}, anything else cancels: ",
+            approvals.review(project, plan, all),
+            if all {
+                ""
+            } else {
+                ", all to see every text in full"
+            }
+        );
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        std::io::stdin().lock().read_line(&mut answer)?;
+        match answer.trim() {
+            "yes" => {
+                approvals.grant(project, plan, &seen)?;
+                return Ok(true);
+            }
+            "all" if !all => all = true,
+            _ => return Ok(false),
+        }
+    }
 }
 
 pub fn ensure_approved(g: &Global, name: &str, redactor: &Redactor) -> Result<(), BusfactoryError> {
@@ -41,10 +63,9 @@ pub fn ensure_approved(g: &Global, name: &str, redactor: &Redactor) -> Result<()
     let Err(why) = approvals.check(&project, &plan) else {
         return Ok(());
     };
-    if !keyboard() || !said_yes(&approvals, &project, &plan) {
+    if !keyboard() || !asked(&approvals, &project, &plan)? {
         return Err(BusfactoryError::Usage(why.refusal(name)));
     }
-    approvals.grant(&project, &plan)?;
     Ok(())
 }
 
@@ -65,11 +86,10 @@ pub fn approve(g: &Global, name: &str, redactor: &Redactor) -> Result<u8, Busfac
     }
     let project = g.project_dir()?;
     let approvals = Approvals::in_state(&g.paths()?.state);
-    if !said_yes(&approvals, &project, &plan) {
+    if !asked(&approvals, &project, &plan)? {
         println!("not approved");
         return Ok(1);
     }
-    approvals.grant(&project, &plan)?;
     println!("approved route {name} in {}", project.display());
     Ok(0)
 }

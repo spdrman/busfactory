@@ -54,6 +54,14 @@ impl LiveFile {
         self.write_now(journey, now_ms).map(|()| true)
     }
 
+    pub fn discard(&mut self) -> io::Result<()> {
+        let Some(mut left) = read(&self.dir) else {
+            return Ok(());
+        };
+        left.state = JourneyState::Cancelled;
+        self.write_now(&left, left.started_ms)
+    }
+
     pub fn write_now(&mut self, journey: &Journey, now_ms: u64) -> io::Result<()> {
         let mut shown = journey.clone();
         for row in shown.clis.values_mut() {

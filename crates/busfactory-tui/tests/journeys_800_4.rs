@@ -419,6 +419,9 @@ fn launch() -> CliLaunch {
         env: Vec::new(),
         model: None,
         permission_mode: PermissionMode::default(),
+        tools: None,
+        denied_tools: Vec::new(),
+        instructions: String::new(),
         mcp_config: PathBuf::from("/state/mcp.json"),
         cols: 80,
         rows: 24,
@@ -749,10 +752,17 @@ fn every_drawn_character_passes_aa_in_both_themes_at_both_widths() {
     assert!(shown.contains("ship waits: no slot is free"), "{shown}");
     assert!(shown.contains("asks: Push the branch"), "{shown}");
     assert!(frame_texts(&asked, (160, 40)).contains("answer: _"));
+    let mut quits = busy_rig();
+    assert!(quits.0.ask_to_quit());
+    let mut drops = busy_rig();
+    drops.press(next_tab());
+    let state = JourneyState::Interrupted;
+    drops.tell(1, NOW, Change::State { state });
+    drops.press(ch('d'));
     let themes = [("dark", Theme::recording()), ("light", Theme::light())];
     for ((name, theme), r) in themes
         .into_iter()
-        .flat_map(|theme| [&r, &asked, &all].map(|r| (theme, r)))
+        .flat_map(|theme| [&r, &asked, &all, &quits, &drops].map(|r| (theme, r)))
     {
         for size in [(80, 24), (160, 40)] {
             let buf = draw(&r.0, size, theme);
@@ -1043,4 +1053,69 @@ mod frames {
             "journeys_800_4_needs_a_person"
         );
     }
+}
+
+#[test]
+fn issue_800_text_of_a_route_cannot_hide_or_turn_what_the_tab_shows() {
+    let mut r = Rig::new();
+    r.journey(1, "fix\u{202e}\u{2066}\u{e0041}\u{200b}\u{1b}[2Jit");
+    r.press(next_tab());
+    let shown = frame_texts(&r, (160, 40));
+    assert!(shown.contains("fix[2Jit"), "{shown}");
+    let mut hidden = shown
+        .chars()
+        .filter(|c| busfactory_core::shown::is_hidden(*c));
+    assert!(hidden.all(|c| c == '\n'));
+}
+
+#[test]
+fn issue_800_quitting_while_clis_work_asks_once_and_staying_is_the_default() {
+    assert!(
+        !Rig::new().0.ask_to_quit(),
+        "nothing works, so nothing is asked"
+    );
+    let mut r = busy_rig();
+    assert!(r.0.ask_to_quit());
+    let shown = frame_texts(&r, (80, 24));
+    for needle in ["Quit busfactory?", "[ Stay ]", "Stop and quit", "later"] {
+        assert!(shown.contains(needle), "{needle}\n{shown}");
+    }
+    assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+    assert!(!r.0.quit_agreed());
+    assert_eq!(r.0.selected(), Selected::Main, "back where it was");
+    assert!(r.0.ask_to_quit());
+    r.press(key(KeyCode::Right));
+    assert!(frame_texts(&r, (80, 24)).contains("[ Stop and quit ]"));
+    r.press(key(KeyCode::Enter));
+    assert!(r.0.quit_agreed());
+}
+
+#[test]
+fn issue_800_ctrl_c_twice_on_the_tab_of_a_journey_quits() {
+    let mut r = busy_rig();
+    r.press(next_tab());
+    assert_eq!(r.press(ctrl('c')), Action::Nothing);
+    assert!(!r.0.quit_agreed());
+    assert!(frame_texts(&r, (80, 24)).contains("Quit busfactory?"));
+    r.press(ctrl('c'));
+    assert!(r.0.quit_agreed());
+}
+
+#[test]
+fn issue_800_an_interrupted_journey_is_discarded_only_after_a_second_d() {
+    let mut r = busy_rig();
+    r.press(next_tab());
+    assert_eq!(r.press(ch('d')), Action::Nothing);
+    assert_eq!(
+        r.press(ch('d')),
+        Action::Nothing,
+        "a going one is not discarded"
+    );
+    let state = JourneyState::Interrupted;
+    r.tell(1, NOW, Change::State { state });
+    r.press(ch('d'));
+    assert!(frame_texts(&r, (80, 24)).contains("press d again to discard"));
+    assert_eq!(r.press(ch('k')), Action::Nothing);
+    assert_eq!(r.press(ch('d')), Action::Nothing);
+    assert_eq!(r.press(ch('d')), Action::Discard { journey: id(1) });
 }

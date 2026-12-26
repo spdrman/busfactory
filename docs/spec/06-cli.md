@@ -100,6 +100,7 @@ Stdin after the prompt is a control channel when `--json` is set: lines like `{"
 | 6 | a tool was denied or blocked and the run could not proceed | `Denied` |
 | 7 | interrupted (SIGINT/SIGTERM, `Ctrl+c` twice) | `Interrupted` |
 | 8 | token or cost budget exceeded | `Budget` |
+| 9 | the journey of `route run` or `route resume` needs a person | `NeedsPerson` |
 | 10 | the lead run ended `Failed`, `Partial` or `Cancelled` | `Run` |
 | 11 | `doctor` found problems | |
 | 12 | `driver validate`, `route validate`, or `route plan`, `diff`, `manifest` or `export` found errors (the route gets no plan) | |

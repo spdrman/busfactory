@@ -31,7 +31,9 @@ use super::{
 };
 use crate::driver::DriverDef;
 use crate::ids::{DriverName, ShiftId};
-use crate::live::{self, Approvals, CliJournal, Ground, Journeys, Keep, Restart, StopRun};
+use crate::live::{
+    self, Approvals, CliJournal, Ground, Journey, Journeys, Keep, PermissionMode, Restart, StopRun,
+};
 use crate::persist::fs::write_private;
 use crate::run::ShiftStatus;
 use crate::Redactor;
@@ -219,6 +221,7 @@ pub async fn run(
         let why: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
         format!("route {}: {}", wf.name, why.join("; "))
     })?;
+    let approvals = Approvals::in_state(schedule.root.parent().unwrap_or(&schedule.root));
     let mut approval = (None, String::new());
     if live::needs_approval(&plan) {
         let project = schedule.port.project().ok_or_else(|| {
@@ -227,8 +230,6 @@ pub async fn run(
                 wf.name
             )
         })?;
-        let state = schedule.root.parent().unwrap_or(&schedule.root);
-        let approvals = Approvals::in_state(state);
         approvals
             .check(&project, &plan)
             .and_then(|()| approvals.digests(&project, &plan))
@@ -350,21 +351,26 @@ pub async fn run(
         .flat_map(|setup| {
             scheduled.iter().filter(|(_, i)| is_live(*i)).map(|(k, i)| {
                 let config = wf.live.clone().unwrap_or_default();
-                let model = plan["drivers"][wf.stops[*i].driver.as_str()]["model"]
-                    .as_str()
-                    .filter(|m| ["haiku", "sonnet", "opus"].contains(m))
-                    .map(str::to_owned);
-                let risk = |d: &Value| {
-                    d["stop"] == k.as_str() && d["request"]["risk_class"] != "read_only"
+                let held = &plan["stops"][*i]["invocation"];
+                let list = |key: &str| -> Vec<String> {
+                    let all = held[key].as_array().into_iter().flatten();
+                    all.filter_map(|t| t.as_str().map(str::to_owned)).collect()
                 };
+                let tools = list("tools");
                 let run = StopRun {
                     stop: k.clone(),
-                    model,
-                    permission_mode: config.permission_mode,
+                    model: held["model"].as_str().map(str::to_owned),
+                    permission_mode: serde_json::from_value(held["permission_mode"].clone())
+                        .unwrap_or(PermissionMode::Plan),
+                    writes: tools
+                        .iter()
+                        .any(|t| !["Read", "Glob", "Grep", "WebFetch"].contains(&t.as_str())),
+                    tools: Some(tools),
+                    denied_tools: list("denied_tools"),
+                    instructions: held["instructions"].as_str().unwrap_or_default().to_owned(),
                     caps: config.mcp,
-                    writes: plan["jev"]["decisions"]
-                        .as_array()
-                        .is_none_or(|all| all.iter().any(risk)),
+                    max_cost_usd: held["max_cost_usd"].as_f64(),
+                    journey_max_cost_usd: config.max_cost_usd,
                     ..setup.run.clone()
                 };
                 (k.clone(), run)
@@ -375,6 +381,10 @@ pub async fn run(
     if let Some(setup) = &setup {
         let project = schedule.port.project().unwrap_or_default();
         let id = journey.journey_id();
+        let spent_usd = std::fs::read(dir.join("live.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Journey>(&b).ok())
+            .map_or(0.0, |left| left.cost_usd());
         let begun = setup.journeys.begin(id, &wf.name, &project);
         if begun.is_err() && grants.resume.is_none() {
             let by = schedule.by.clone();
@@ -389,6 +399,7 @@ pub async fn run(
                 dir: dir.clone(),
                 journal: kept,
                 plans,
+                spent_usd,
             },
         );
     }
@@ -540,26 +551,26 @@ pub async fn run(
                     let stop = &wf.stops[*i];
                     let prompt = prompt_for(*i, &summaries, &note);
                     if let (Some(live), Some(setup)) = (live_of.get(key), &setup) {
+                        let wall = wf.limits.as_ref().and_then(|l| l.max_wall_seconds);
                         let run = StopRun {
                             attempt: tries.get(key).copied().unwrap_or(1),
                             prompt,
+                            until: wall.map(|s| {
+                                tokio::time::Instant::from_std(started)
+                                    + Duration::from_secs(u64::from(s))
+                            }),
                             ..live.clone()
                         };
-                        let left = wf
-                            .limits
-                            .as_ref()
-                            .and_then(|l| l.max_wall_seconds)
-                            .map(|s| {
-                                Duration::from_secs(u64::from(s)).saturating_sub(started.elapsed())
-                            });
+                        let (approvals, plan) = (&approvals, &plan);
                         let ran: Ran<'_> = Box::pin(async move {
-                            let stop = setup.journeys.run_stop(jid, run, cancel);
-                            let Some(left) = left else { return stop.await };
-                            tokio::time::timeout(left, stop).await.unwrap_or_else(|_| {
-                                Err(HostError::Failed(
-                                    "the journey's max_wall_seconds passed".to_owned(),
-                                ))
-                            })
+                            let fits = || {
+                                let project = schedule.port.project().unwrap_or_default();
+                                approvals
+                                    .check(&project, plan)
+                                    .map_err(|why| why.refusal(&wf.name))
+                            };
+                            setup.journeys.wait_until(jid, &run, cancel, &fits).await?;
+                            setup.journeys.run_stop(jid, run, cancel).await
                         });
                         return ran;
                     }

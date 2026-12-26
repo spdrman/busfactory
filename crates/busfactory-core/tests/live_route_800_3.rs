@@ -303,7 +303,11 @@ impl Setup {
     fn approve(&self, text: &str) {
         let plan = plan_of(text);
         busfactory_core::live::Approvals::in_state(&self.state)
-            .grant(&self.project, &plan)
+            .grant(
+                &self.project,
+                &plan,
+                &busfactory_core::live::Approvals::seen(&self.project, &plan).unwrap(),
+            )
             .unwrap();
     }
 

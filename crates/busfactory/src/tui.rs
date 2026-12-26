@@ -124,6 +124,7 @@ pub fn options(
         remote_kick: None,
         attach_pool: None,
         live: None,
+        ending: None,
         leadless: None,
         journals: Some(paths.state.join("route-runs")),
         project: Some(env.cwd.clone()),
@@ -449,6 +450,14 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
     opts.stops = ctx.attached_stops.take();
     opts.attach_pool = ctx.attach_pool.take();
     opts.live = ctx.journeys.clone();
+    if let Some(mut signals) = ctx.signals.take() {
+        let ending = tokio_util::sync::CancellationToken::new();
+        opts.ending = Some(ending.clone());
+        rt.spawn(async move {
+            while signals.recv().await != crate::signals::Signal::Stop {}
+            ending.cancel();
+        });
+    }
     // What the runs the orchestrator starts say arrives here, and the first prompt starts the
     // lead through the launcher like any other run.
     opts.msgs = ctx.rx.take();

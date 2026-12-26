@@ -32,6 +32,7 @@ pub mod remote;
 pub mod replay;
 pub mod route;
 pub mod run;
+pub mod shown;
 pub mod skill;
 pub mod state;
 pub mod text;

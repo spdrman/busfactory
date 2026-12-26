@@ -139,9 +139,15 @@ pub async fn setup(journeys: &Arc<Journeys>, cwd: &Path) -> Result<LiveSetup, St
             env,
             model: None,
             permission_mode: PermissionMode::Default,
+            tools: None,
+            denied_tools: Vec::new(),
+            instructions: String::new(),
             caps: Vec::new(),
             account: account.to_string_lossy().into_owned(),
             writes: true,
+            until: None,
+            max_cost_usd: None,
+            journey_max_cost_usd: None,
         },
     })
 }

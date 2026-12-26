@@ -47,7 +47,7 @@ pub mod native;
 pub mod sched;
 pub mod timeline;
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Route {
     pub name: String,
     pub description: String,
@@ -63,10 +63,11 @@ pub struct Route {
     pub live: Option<LiveConfig>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct LiveConfig {
     pub permission_mode: crate::live::PermissionMode,
     pub mcp: Vec<crate::live::LiveCap>,
+    pub max_cost_usd: Option<f64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -264,6 +265,7 @@ struct RawLive {
     permission_mode: crate::live::PermissionMode,
     #[serde(default)]
     mcp: Vec<crate::live::LiveCap>,
+    max_cost_usd: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -508,10 +510,18 @@ impl Route {
                 "[live] is for a route with a live stop (live = true on a cli.claude stop)".into(),
             ));
         }
+        if let Some(usd) = file.live.as_ref().and_then(|l| l.max_cost_usd) {
+            if !(usd.is_finite() && usd > 0.0) {
+                return Err(RouteError::Invalid(format!(
+                    "live.max_cost_usd = {usd}: want a number above 0"
+                )));
+            }
+        }
         let live = any_live.then(|| {
             let table = file.live.unwrap_or(RawLive {
                 permission_mode: crate::live::PermissionMode::default(),
                 mcp: Vec::new(),
+                max_cost_usd: None,
             });
             let mut mcp = table.mcp;
             mcp.sort();
@@ -519,6 +529,7 @@ impl Route {
             LiveConfig {
                 permission_mode: table.permission_mode,
                 mcp,
+                max_cost_usd: table.max_cost_usd,
             }
         });
         let wf = Self {

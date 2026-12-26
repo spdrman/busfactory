@@ -413,3 +413,51 @@ fn the_schedulers_journal_is_read_by_an_older_build_beside_the_cli_journal() {
     );
     Run::open(root.path(), journey).unwrap();
 }
+
+#[tokio::test]
+async fn issue_800_a_second_crash_at_any_point_of_going_on_never_asks_or_sends_the_task_again() {
+    let second = Uuid::from_u128(2);
+    let said_go_on = Uuid::from_u128(4);
+    let going_on = [
+        CliFact::Starting {
+            stop: "build".to_owned(),
+            attempt: 1,
+            account: "claude".to_owned(),
+            session: SESSION,
+            cwd: PathBuf::from("/repo"),
+            replaces: Some(CLI),
+        },
+        CliFact::Started {
+            pid: 43,
+            began: BEGAN.to_owned(),
+        },
+        CliFact::PromptSending {
+            delivery: said_go_on,
+            sha256: "01".to_owned(),
+        },
+        CliFact::PromptSeen {
+            delivery: said_go_on,
+        },
+    ];
+    for cut in 0..=going_on.len() {
+        let dir = tempfile::tempdir().unwrap();
+        let attempt = Uuid::from_u128(100);
+        written(dir.path(), attempt, 4);
+        let mut journal = CliJournal::open(dir.path(), attempt).unwrap();
+        for fact in going_on.iter().take(cut).cloned() {
+            journal.record(second, fact).unwrap();
+        }
+        let ground = FakeGround {
+            transcript: Some(false),
+            ..FakeGround::default()
+        };
+        let mut case = Case::new(dir.path(), &ground);
+        case.resend.insert(second);
+        let plans = case.run().await.unwrap();
+        assert_eq!(
+            only(plans),
+            Action::ResumeSession { session: SESSION },
+            "cut after {cut}"
+        );
+    }
+}

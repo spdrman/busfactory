@@ -336,14 +336,14 @@ fn issue_800_3_the_sizes_of_a_note_a_question_and_a_result_are_held() {
         json!({"id": 2, "ask": "note", "text": "x".repeat(300)}),
         json!({"id": 3, "ask": "gate", "question": "x".repeat(5000)}),
         json!({"id": 4, "ask": "gate", "question": ""}),
-        json!({"id": 5, "ask": "result", "completed": true, "summary": "x".repeat(64 * 1024 + 1)}),
+        json!({"id": 5, "ask": "result", "completed": true, "summary": "x".repeat(24 * 1024 + 1)}),
     ];
     for bad in too {
         let got = peer.send(bad.clone());
         assert!(refused(&got), "{}", bad["id"]);
     }
     let fine = peer.send(
-        json!({"id": 6, "ask": "result", "completed": true, "summary": "x".repeat(64 * 1024)}),
+        json!({"id": 6, "ask": "result", "completed": true, "summary": "x".repeat(24 * 1024)}),
     );
     assert_eq!(fine["ok"], true, "{}", fine["error"]);
     assert_eq!(j.asked.lock().unwrap().len(), 1);
@@ -502,4 +502,25 @@ fn issue_800_3_the_operator_socket_takes_stop_and_nothing_else() {
     drop(op);
     assert!(Operator::going(&j.dir).is_empty());
     assert!(Operator::stop(&j.dir, journey_id).is_err());
+}
+
+#[test]
+fn issue_800_a_call_after_the_link_went_quiet_connects_again_and_loses_nothing() {
+    let j = journey();
+    let (link, cli) = j.open(&[]);
+    link.idle(Duration::from_millis(200));
+    let mut peer = Peer::spawn(("BF_RELAY_LINK", link.link_file()));
+    link.bind(peer.pid());
+    assert_eq!(peer.send(json!({"ask": "status"}))["ok"], true);
+    std::thread::sleep(Duration::from_millis(700));
+    let late = peer.send(json!({"ask": "result", "completed": true, "summary": "done"}));
+    assert_eq!(late["ok"], true, "{late}");
+    let results: Vec<(Uuid, Ask)> = j.asked.lock().unwrap()[1..].to_vec();
+    let once = Ask::Result {
+        completed: true,
+        summary: "done".into(),
+    };
+    assert_eq!(results, [(cli, once)]);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(peer.send(json!({"ask": "status"}))["ok"], true);
 }

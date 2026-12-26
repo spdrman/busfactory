@@ -32,6 +32,8 @@ pub enum Refusal {
     Files { reason: String },
     #[error("another stop is writing in {path}: this one waits for it")]
     Checkout { path: String },
+    #[error("{reason}")]
+    Approval { reason: String },
     #[error("the journey is still going with {clis} CLIs: stop it first")]
     StillGoing { clis: usize },
 }
@@ -45,6 +47,9 @@ pub enum Change {
     },
     State {
         state: JourneyState,
+    },
+    Spent {
+        usd: f64,
     },
     Stop {
         stop: String,
@@ -114,9 +119,16 @@ pub struct Journey {
     pub state: JourneyState,
     pub stops: BTreeMap<String, Status>,
     pub clis: BTreeMap<Uuid, CliRow>,
+    #[serde(default)]
+    pub spent_usd: f64,
 }
 
 impl Journey {
+    pub fn cost_usd(&self) -> f64 {
+        let costs = |row: &CliRow| row.usage.as_ref()?.estimated_cost_usd;
+        self.spent_usd + self.clis.values().filter_map(costs).sum::<f64>()
+    }
+
     pub(super) fn live_clis(&self) -> usize {
         self.clis.values().filter(|c| c.live()).count()
     }
@@ -203,6 +215,7 @@ impl Registry {
                     state: JourneyState::Queued,
                     stops: BTreeMap::new(),
                     clis: BTreeMap::new(),
+                    spent_usd: 0.0,
                 });
                 return;
             }
@@ -219,6 +232,7 @@ impl Registry {
         };
         match &event.change {
             Change::State { state } => journey.state = *state,
+            Change::Spent { usd } => journey.spent_usd = *usd,
             Change::Stop { stop, status } => {
                 journey.stops.insert(stop.clone(), status.clone());
                 let newest = journey.clis.values_mut().rfind(|row| row.stop == *stop);

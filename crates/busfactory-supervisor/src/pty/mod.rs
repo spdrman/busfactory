@@ -128,6 +128,9 @@ impl CliHost for PtyHost {
         let offered = flags(&launch).await?;
         let mut needed = REQUIRED_FLAGS.to_vec();
         needed.extend(launch.model.as_ref().map(|_| "--model"));
+        needed.extend(launch.tools.as_ref().map(|_| "--tools"));
+        needed.extend((!launch.denied_tools.is_empty()).then_some("--disallowedTools"));
+        needed.extend((!launch.instructions.trim().is_empty()).then_some("--append-system-prompt"));
         if let Some(missing) = needed.iter().find(|f| !offered.contains(**f)) {
             return Err(refused(format!("the CLI has no {missing} flag")));
         }
@@ -190,6 +193,18 @@ impl PtyHost {
         if !launch.allowed_tools.is_empty() {
             argv.push("--allowedTools".into());
             argv.push(launch.allowed_tools.join(",").into());
+        }
+        if let Some(tools) = &launch.tools {
+            argv.push("--tools".into());
+            argv.push(tools.join(",").into());
+        }
+        if !launch.denied_tools.is_empty() {
+            argv.push("--disallowedTools".into());
+            argv.push(launch.denied_tools.join(",").into());
+        }
+        if !launch.instructions.trim().is_empty() {
+            argv.push("--append-system-prompt".into());
+            argv.push(launch.instructions.clone().into());
         }
         if let Some(model) = &launch.model {
             argv.push("--model".into());
