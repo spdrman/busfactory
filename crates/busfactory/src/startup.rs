@@ -1086,6 +1086,7 @@ impl Step for EnterLoop {
                 journeys: ctx.journeys.clone(),
                 max_cost_usd: ctx.max_cost_usd,
                 run_cost: ctx.run_cost.clone(),
+                notes: !ctx.interactive && !ctx.global.json,
                 project_entries: cfg.limits.max_project_entries,
                 pinned: ctx
                     .start

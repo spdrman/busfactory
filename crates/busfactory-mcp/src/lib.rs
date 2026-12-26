@@ -38,6 +38,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use busfactory_core::driver::discover::{discover, Discovered};
 use busfactory_core::mcp_tools::{by_name, LoopGuard, Needs, TABLE};
 use busfactory_core::persist::paths::Paths;
 use busfactory_core::{route, DriverName, Redactor};
@@ -236,6 +237,8 @@ impl Caps {
     }
 }
 
+pub const SESSION_PLANNED_TOOLS: [&str; 2] = ["attached_route_run", "attached_journey_resume"];
+
 pub const RESOLVING_TOOLS: [&str; 4] = ["driver_eval", "driver_run", "route_run", "journey_resume"];
 
 pub struct Server {
@@ -410,11 +413,14 @@ impl Server {
 
     /// The drivers a route may name: whatever discovery finds for this project and the user.
     /// `drivers.extra_dirs` from the config are not read here.
-    fn roster(&self) -> Result<Vec<DriverName>, String> {
+    fn drivers(&self) -> Result<Discovered, String> {
         let user = self.config.join("drivers");
-        busfactory_core::driver::discover::discover(None, &self.project, Some(&user), &[], &[])
-            .map(|found| found.drivers.into_keys().collect())
+        discover(None, &self.project, Some(&user), &[], &[])
             .map_err(|e| format!("driver discovery failed: {e}"))
+    }
+
+    fn roster(&self) -> Result<Vec<DriverName>, String> {
+        Ok(self.drivers()?.drivers.into_keys().collect())
     }
 
     /// What the process itself allows, which is what the keyboard changes.
@@ -631,7 +637,9 @@ impl Server {
         if !self.shared.lists(who, name) {
             return Err(self.unknown_tool(name));
         }
-        if RESOLVING_TOOLS.contains(&name) && args.get("expect").is_some() {
+        if (RESOLVING_TOOLS.contains(&name) || SESSION_PLANNED_TOOLS.contains(&name))
+            && args.get("expect").is_some()
+        {
             return Ok(Some(self.fail(format!(
                 "{name}: expect is set by the server after the question, never by a client, so nothing was started"
             ))));

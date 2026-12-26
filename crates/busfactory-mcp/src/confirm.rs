@@ -34,7 +34,11 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::ErrorData;
 use serde_json::{json, Value};
 
+use busfactory_core::driver::{DriverDef, Role};
 use busfactory_core::mcp_tools::{by_name, Confirmation, Cost};
+use busfactory_core::route;
+use busfactory_core::route::cost_words::{stops_once, CostOf};
+use busfactory_core::tools::effective_tools;
 
 use crate::plan::{quote, say, sorted, Plan, World};
 use crate::Server;
@@ -253,6 +257,24 @@ fn binding(tool: &str, args: &Value, client: Option<&Implementation>, plan: &Pla
     .into_bytes()
 }
 
+const NOT_FROZEN: &str = " This is not frozen and is read when it is used: the scripts a gate calls, skills, project rules, a driver's memory and the environment.";
+
+fn hooks_line(message: &mut String, planned: &Value) {
+    for (event, specs) in planned["hooks"].as_object().into_iter().flatten() {
+        for spec in specs.as_array().into_iter().flatten() {
+            let command = spec["command"]
+                .as_str()
+                .or_else(|| spec["prompt"].as_str())
+                .or_else(|| spec["url"].as_str())
+                .unwrap_or("");
+            message.push_str(&say(
+                " A hook of the config runs on {}: {}.",
+                &[event, command],
+            ));
+        }
+    }
+}
+
 fn generic_message(tool: &str, args: &Value, name: &str) -> String {
     match tool {
         "session_send" => say("Confirm: send a prompt to the live busfactory session {}.", &[name]),
@@ -371,6 +393,27 @@ impl Server {
                 let (resolved, message) = self.extension_plan(t, args)?;
                 (resolved, message, None)
             }
+            t if crate::SESSION_PLANNED_TOOLS.contains(&t) => {
+                let planned = world
+                    .and_then(|w| w.resolved.as_ref())
+                    .ok_or("what the session would start could not be worked out, so there is nothing to show")?
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                let mut resolved = args.clone();
+                resolved["expect"] = planned["fingerprint"].clone();
+                let mut message = generic_message(tool, args, n);
+                message.push_str(&say(
+                    " The session read the route {} from {} ({} scope), whose text has the digest {}. It compares that digest again when it starts and refuses if it moved.",
+                    &[
+                        planned["route"].as_str().unwrap_or(""),
+                        planned["path"].as_str().unwrap_or(""),
+                        planned["scope"].as_str().unwrap_or(""),
+                        planned["route_sha256"].as_str().unwrap_or(""),
+                    ],
+                ));
+                message.push_str(NOT_FROZEN);
+                (resolved, message, None)
+            }
             t if crate::RESOLVING_TOOLS.contains(&t) => {
                 let planned = world
                     .and_then(|w| w.resolved.as_ref())
@@ -484,10 +527,12 @@ impl Server {
                 }
             }
         }
+        hooks_line(&mut message, planned);
         message.push_str(&say(
-            " The config read is {}. It is resolved again when it starts and refused if anything above changed.",
+            " The config read is {}. It is loaded once, compared with what you approve here, and the run gets that same copy, so a change to anything above after this question refuses the run.",
             &[planned["config"].as_str().unwrap_or("")],
         ));
+        message.push_str(NOT_FROZEN);
         Ok(message)
     }
 
@@ -599,6 +644,30 @@ impl Server {
                     ..World::default()
                 })
             }
+            t if crate::SESSION_PLANNED_TOOLS.contains(&t) => {
+                let (target, input) = match t {
+                    "attached_route_run" => (
+                        args.get("name").and_then(Value::as_str)?,
+                        args.get("input").and_then(Value::as_str).unwrap_or(""),
+                    ),
+                    _ => (args.get("journey_id").and_then(Value::as_str)?, ""),
+                };
+                let asked = self.session.as_ref()?.call_quick(
+                    t,
+                    json!({ "op": "attached_plan", "tool": t, "target": target, "input": input }),
+                );
+                let planned = asked.map_err(|why| {
+                    if why.contains("unknown op") {
+                        "the live session is older than this server and cannot say what it would start, so nothing was started".to_owned()
+                    } else {
+                        why
+                    }
+                });
+                Some(World {
+                    resolved: Some(planned.map(|answer| answer["plan"].clone())),
+                    ..World::default()
+                })
+            }
             t if crate::RESOLVING_TOOLS.contains(&t) => {
                 let tail = match t {
                     "driver_eval" => args
@@ -692,7 +761,7 @@ impl Server {
             properties["max_cost_usd"] = json!({
                 "type": "number",
                 "title": "Cost cap (USD)",
-                "description": format!("The run stops once it cost this much, and can go over by one message. {cap} USD is the highest limit you can give."),
+                "description": format!("{} {cap} USD is the highest limit you can give.", self.cost_holds(tool, args)),
                 "minimum": 0,
                 "maximum": cap,
             });
@@ -778,6 +847,50 @@ impl Server {
             });
         }
         self.confirmed_cost(tool, content.and_then(|c| c.get("max_cost_usd")))
+    }
+
+    fn cost_holds(&self, tool: &str, args: &Value) -> String {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+        let runs = self.runs.as_ref();
+        let resumed = text("journey_id").parse().ok().zip(runs);
+        let plan = match tool {
+            "route_run" => {
+                let dirs = route::dirs(&self.project, Some(&self.config));
+                let found = route::list(&dirs)
+                    .into_iter()
+                    .find(|f| f.name == text("name"));
+                found.and_then(|found| {
+                    let parsed = route::Route::parse(&found.name, found.text.as_ref()?).ok()?;
+                    self.plan_for(&parsed, found.text.as_ref()?).ok()
+                })
+            }
+            _ => resumed.and_then(|(id, runs)| runs.plan_of(id)),
+        };
+        let starts_no_route = |def: &DriverDef| {
+            let tools = effective_tools(def, Role::Lead, 0, true, 0);
+            !tools.allow.iter().any(|allowed| allowed.tool == "route")
+        };
+        let alone = tool == "driver_run"
+            && self.drivers().is_ok_and(|all| {
+                let def = all
+                    .drivers
+                    .iter()
+                    .find(|(name, _)| name.as_str() == text("name"));
+                def.is_some_and(|(_, def)| starts_no_route(def))
+            });
+        let of = match &plan {
+            Some(plan) => CostOf::Run {
+                plan,
+                headless: resumed.is_some_and(|(id, runs)| runs.is_headless(id)),
+            },
+            None if alone => CostOf::OneDriver,
+            None => CostOf::Unknown,
+        };
+        let mut says = stops_once("this", &of);
+        if tool == "journey_resume" {
+            says.push_str(" What was spent before the resume doesn't count for it.");
+        }
+        self.redactor.redact(&says).into_owned()
     }
 
     fn confirmed_cost(&self, tool: &str, typed: Option<&Value>) -> Result<Option<f64>, String> {
@@ -1145,16 +1258,7 @@ fn eval_message(planned: &Value) -> String {
     if let Some(command) = planned["driver_done_when"].as_str() {
         message.push_str(&say(" The driver's own done_when runs: {}.", &[command]));
     }
-    for (event, specs) in planned["hooks"].as_object().into_iter().flatten() {
-        for spec in specs.as_array().into_iter().flatten() {
-            let command = spec["command"]
-                .as_str()
-                .or_else(|| spec["prompt"].as_str())
-                .or_else(|| spec["url"].as_str())
-                .unwrap_or("");
-            message.push_str(&say(" A hook runs on {}: {}.", &[event, command]));
-        }
-    }
+    hooks_line(&mut message, planned);
     message.push_str(&say(
         " The cases are read from {} and run these done_when commands:",
         &[&text("cases_dir")],
@@ -1169,8 +1273,9 @@ fn eval_message(planned: &Value) -> String {
         ));
     }
     message.push_str(&say(
-        " The config read is {}. It is resolved again when it runs and refused if anything above changed.",
+        " The config read is {}. It is loaded once, compared with what you approve here, and every case runs that same copy, so a change to anything above after this question refuses the run.",
         &[&text("config")],
     ));
+    message.push_str(NOT_FROZEN);
     message
 }

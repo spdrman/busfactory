@@ -325,7 +325,9 @@ impl Server {
                 })
             }
             "attached_route_run" => {
-                let m = arguments(name, args, &["name"], &["input"])?;
+                let expect = args.get("expect").cloned();
+                let bare = crate::run::without_expect(args);
+                let m = arguments(name, &bare, &["name"], &["input"])?;
                 let wf = text(name, m, "name")?;
                 if !busfactory_core::route::valid_name(wf) {
                     return Ok(self.fail("the name must match ^[a-z0-9][a-z0-9_-]{0,63}$"));
@@ -337,7 +339,7 @@ impl Server {
                         SESSION_TEXT_MAX / 1024
                     )));
                 }
-                json!({ "op": "attached_route_run", "name": wf, "input": self.redactor.redact(input) })
+                json!({ "op": "attached_route_run", "name": wf, "input": self.redactor.redact(input), "expect": expect })
             }
             "attached_journey_status" => {
                 let m = arguments(name, args, &[], &["journey"])?;
@@ -352,7 +354,9 @@ impl Server {
                 json!({ "op": "attached_journey_cancel", "journey": text(name, m, "journey")? })
             }
             "attached_journey_resume" => {
-                let m = arguments(name, args, &["journey_id"], &["reconcile"])?;
+                let expect = args.get("expect").cloned();
+                let bare = crate::run::without_expect(args);
+                let m = arguments(name, &bare, &["journey_id"], &["reconcile"])?;
                 let mut reconcile = Vec::new();
                 let given = match m.get("reconcile") {
                     None => &[][..],
@@ -383,7 +387,7 @@ impl Server {
                         None,
                     ));
                 }
-                json!({ "op": "attached_journey_resume", "journey_id": text(name, m, "journey_id")?, "reconcile": reconcile })
+                json!({ "op": "attached_journey_resume", "journey_id": text(name, m, "journey_id")?, "reconcile": reconcile, "expect": expect })
             }
             "route_show_in_session" => {
                 let m = arguments(name, args, &["name"], &["journey", "pin"])?;

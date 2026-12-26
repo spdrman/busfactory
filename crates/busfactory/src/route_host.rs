@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use busfactory_core::live::Journeys;
+use busfactory_core::route::cost_words::CLI_TRY;
 use busfactory_core::route::host::{LiveSetup, RoutePort, VendorStop};
 use busfactory_core::route::{HostError, Runtime, StopOutcome};
 use busfactory_core::run::result::escape_markers;
@@ -46,6 +47,7 @@ pub struct Port {
     pub max_cost_usd: Option<f64>,
     pub run_cost: Option<Arc<RunCost>>,
     pub pinned: Option<(Uuid, Value)>,
+    pub notes: bool,
 }
 
 /// The extension's engine, with the CLI's answer kept on the side. The trace itself stays
@@ -134,6 +136,12 @@ impl RoutePort for Port {
 
     fn run_cost(&self) -> Option<Arc<RunCost>> {
         self.run_cost.clone()
+    }
+
+    fn note(&self, text: &str) {
+        if self.notes {
+            eprintln!("busfactory: {text}");
+        }
     }
 
     fn drivers(&self) -> IndexMap<DriverName, DriverDef> {
@@ -249,7 +257,10 @@ impl RoutePort for Port {
                 .filter(|p| p.is_absolute())
                 .collect(),
             parent_env: std::env::vars_os().collect(),
-            ceiling: Limits::default(),
+            ceiling: Limits {
+                wall_time: CLI_TRY,
+                ..Limits::default()
+            },
             extra_programs: policy.extra_official_clis.clone(),
             os: std::env::consts::OS.to_owned(),
             typed,

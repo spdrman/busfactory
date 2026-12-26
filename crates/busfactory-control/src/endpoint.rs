@@ -347,9 +347,10 @@ pub(crate) fn op_keys(op: &str) -> Option<&'static [&'static str]> {
         ],
         "stop_ack" => &["token", "input_tokens", "output_tokens", "model"],
         "stop_tool_call" => &["token", "name"],
-        "attached_route_run" => &["name", "input"],
+        "attached_route_run" => &["name", "input", "expect"],
+        "attached_plan" => &["tool", "target", "input"],
         "attached_journey_status" | "attached_journey_cancel" => &["journey"],
-        "attached_journey_resume" => &["journey_id", "reconcile"],
+        "attached_journey_resume" => &["journey_id", "reconcile", "expect"],
         "capability" => &["client_token", "capability", "on"],
         "capabilities" => &["client_token", "base", "tools", "depot"],
         "tool" => &[
@@ -464,8 +465,18 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             Ask::AttachedRouteRun {
                 name: field("name")?,
                 input: v.get("input").and_then(Value::as_str).unwrap_or("").to_owned(),
+                expect: v.get("expect").and_then(Value::as_str).map(str::to_owned),
             },
             true,
+            false,
+        ),
+        "attached_plan" => (
+            Ask::AttachedPlan {
+                tool: field("tool")?,
+                target: field("target")?,
+                input: v.get("input").and_then(Value::as_str).unwrap_or("").to_owned(),
+            },
+            false,
             false,
         ),
         "attached_journey_status" => (
@@ -485,6 +496,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                             .filter_map(|r| Some((r.get("stop")?.as_str()?.to_owned(), r.get("applied")?.as_bool()?)))
                             .collect()
                     }),
+                expect: v.get("expect").and_then(Value::as_str).map(str::to_owned),
             },
             true,
             false,
@@ -558,7 +570,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_stop, stop_result, stop_ack, stop_tool_call, attached_route_run, attached_journey_status, attached_journey_cancel, attached_journey_resume, capability, capabilities, tool, depot_register or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_stop, stop_result, stop_ack, stop_tool_call, attached_route_run, attached_plan, attached_journey_status, attached_journey_cancel, attached_journey_resume, capability, capabilities, tool, depot_register or present".into(),
             )
         }
     })

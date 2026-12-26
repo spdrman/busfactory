@@ -1140,7 +1140,7 @@ fn issue_800_y_says_that_the_cost_can_go_over_its_limit() {
         (
             "max_cost_usd = 1.0\n",
             "pay\nwait: go\npay\npay\n",
-            format!("Stops once it cost ~$1.00, {over}. ~$0.84 spent so far."),
+            "Stops once the cost it knows of reaches ~$1.00. Each working shift or CLI can go over by one message. ~$0.84 spent so far.".to_owned(),
         ),
         (
             "",
@@ -1806,7 +1806,7 @@ fn issue_800_a_resume_keeps_the_limit_that_was_typed_and_does_not_raise_it() {
     t.keys("\u{1b}2");
     t.shows("y goes on with all of it");
     t.keys("y");
-    says_narrow(&mut t, "Stops once it cost ~$0.50,");
+    says_narrow(&mut t, "Stops once the cost it knows of reaches ~$0.50.");
     t.keys(SURE);
     says_narrow(&mut t, says);
 }
@@ -1842,10 +1842,47 @@ fn issue_800_the_variable_holds_a_live_journey_in_both_uis() {
     };
     let out = limited(&["route", "run", "alpha", "x"]).output().unwrap();
     assert_ne!(out.status.code(), Some(0), "{}", stderr(&out));
+    let holds = "busfactory: route alpha: Stops once the cost it knows of reaches ~$0.50. Each working shift or CLI can go over by one message.\n";
+    assert!(stderr(&out).contains(holds), "{}", stderr(&out));
     let live = kept(&journeys(&home)[0].1).to_string();
     assert!(live.contains(text), "{live}");
     let mut t = Terminal::open(limited(&[]), 140, 44);
     t.until("the first paint", |s| s.lines().count() > 20);
     start(&mut t, "alpha", "one");
     says(&mut t, text);
+}
+
+#[test]
+fn issue_800_a_resume_says_the_limit_and_what_was_spent_before() {
+    let home = home();
+    let (id, _) = left_by_a_client(&home, "pay\nwait: go\n");
+    let out = output(&home, &["route", "resume", &id, "--approve", "work"]);
+    let said = stderr(&out);
+    for says in [
+        "reaches ~$0.50. Each working shift or CLI can go over by one message. ~$0.42 was spent before this run.",
+        "the limit is $0.50, $0.42",
+        "was spent before this run and $0.42",
+    ] {
+        assert!(said.contains(says), "{says}: {said}");
+    }
+}
+
+#[test]
+fn issue_800_the_refusal_after_a_killed_run_says_what_is_held_for_it() {
+    let home = home();
+    ready(&home, "alpha", "pay\nwait: go\n");
+    let mut client = mcp(&home, &[], None);
+    let first = runs(&mut client, "alpha");
+    wait_for("it works", || did(&home, "waiting").pop());
+    let dir = journeys(&home).remove(0).1;
+    wait_for("the cost is kept", || {
+        kept(&dir).to_string().contains("0.42").then_some(())
+    });
+    let owner = std::fs::read_to_string(dir.join("pid")).unwrap();
+    let killed = Command::new("kill").args(["-KILL", owner.trim()]).status();
+    assert!(killed.unwrap().success());
+    over(&mut client, &first);
+    let next = runs(&mut client, "alpha").to_string();
+    let says = "the cost cap is spent ($0.42 spent, $0.58 held for a run that was killed, of $1.00, --max-cost-usd)";
+    assert!(next.contains(says), "{next}");
 }

@@ -83,6 +83,7 @@ fn attach_and_accept(r: &mut Rig) {
 fn asks() -> [Ask; 4] {
     [
         Ask::AttachedRouteRun {
+            expect: None,
             name: "all-attached".into(),
             input: "go".into(),
         },
@@ -91,6 +92,7 @@ fn asks() -> [Ask; 4] {
             journey: "run-01A".into(),
         },
         Ask::AttachedJourneyResume {
+            expect: None,
             journey_id: "01JCRUN0000000000000000001".into(),
             reconcile: vec![],
         },
@@ -138,6 +140,7 @@ fn j531_a_start_of_a_route_that_does_not_exist_is_refused_and_logged_with_the_cl
     let why = call(
         &mut r,
         Ask::AttachedRouteRun {
+            expect: None,
             name: "no-such-route".into(),
             input: String::new(),
         },
@@ -209,6 +212,7 @@ fn j531_a_start_of_an_existing_route_sends_the_route_command_the_keyboard_sends(
     let (answer, seen) = sent_by(
         &mut r,
         Ask::AttachedRouteRun {
+            expect: None,
             name: "xl".into(),
             input: "check it".into(),
         },
@@ -227,6 +231,7 @@ fn j531_a_start_from_a_client_that_is_not_attached_sends_nothing() {
     let (answer, seen) = sent_by(
         &mut r,
         Ask::AttachedRouteRun {
+            expect: None,
             name: "xl".into(),
             input: String::new(),
         },
@@ -261,6 +266,7 @@ fn j531_a_start_of_a_route_with_a_busfactory_stop_is_refused_and_sends_nothing()
     let (answer, seen) = sent_by(
         &mut r,
         Ask::AttachedRouteRun {
+            expect: None,
             name: "mixed".into(),
             input: "go".into(),
         },
@@ -285,6 +291,7 @@ async fn j531_a_start_names_only_the_run_it_added_never_an_older_one() {
     let (answer, _) = sent_by(
         &mut r,
         Ask::AttachedRouteRun {
+            expect: None,
             name: "xl".into(),
             input: "now".into(),
         },
@@ -367,6 +374,7 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
     let why = call(
         &mut r,
         Ask::AttachedJourneyResume {
+            expect: None,
             journey_id: "not-a-uuid".into(),
             reconcile: vec![],
         },
@@ -376,10 +384,43 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
     let why = call(
         &mut r,
         Ask::AttachedJourneyResume {
+            expect: None,
             journey_id: uuid::Uuid::nil().to_string(),
             reconcile: vec![("find".into(), true)],
         },
     )
     .unwrap_err();
     assert!(why.contains("no route scheduler"), "{why}");
+}
+
+#[test]
+fn j531_a_start_with_a_fingerprint_that_is_not_the_sessions_is_refused_818i() {
+    let mut r = with_route("xl", ALL_ATTACHED);
+    attach_and_accept(&mut r);
+    let (answer, seen) = sent_by(
+        &mut r,
+        Ask::AttachedRouteRun {
+            expect: Some("not-the-fingerprint".into()),
+            name: "xl".into(),
+            input: "go".into(),
+        },
+    );
+    let why = answer.unwrap_err();
+    assert!(why.contains("changed since you approved"), "{why}");
+    assert!(!seen.iter().any(|m| m.contains("Route")), "{seen:?}");
+}
+
+#[test]
+fn j531_a_session_without_a_route_scheduler_says_it_cannot_plan_818i() {
+    let mut r = rig(true);
+    let why = call(
+        &mut r,
+        Ask::AttachedPlan {
+            tool: "attached_route_run".into(),
+            target: "xl".into(),
+            input: String::new(),
+        },
+    )
+    .unwrap_err();
+    assert!(why.contains("route scheduler"), "{why}");
 }

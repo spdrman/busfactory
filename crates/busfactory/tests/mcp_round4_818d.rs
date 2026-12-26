@@ -883,7 +883,7 @@ fn files_edited_between_the_question_and_the_yes_are_not_run_or_installed_818d()
     let args = json!({ "name": "explore" });
     let first = c.call("driver_eval", args.clone()).unwrap();
     assert!(
-        msg(&first).contains("fingerprint") || msg(&first).contains("resolved again"),
+        msg(&first).contains("fingerprint") || msg(&first).contains("loaded once"),
         "{}",
         msg(&first)
     );
@@ -1106,11 +1106,7 @@ fn the_form_of_a_run_that_reads_a_file_says_a_later_edit_runs_as_edited_818e() {
     let first = c
         .call("driver_run", json!({ "name": "explore", "input": "x" }))
         .unwrap();
-    assert!(
-        msg(&first).contains("resolved again when it starts"),
-        "{}",
-        msg(&first)
-    );
+    assert!(msg(&first).contains("It is loaded once"), "{}", msg(&first));
 }
 
 #[test]

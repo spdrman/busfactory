@@ -294,6 +294,7 @@ pub fn msgs(
         | Ask::StopAck { .. }
         | Ask::StopToolCall { .. }
         | Ask::AttachedRouteRun { .. }
+        | Ask::AttachedPlan { .. }
         | Ask::AttachedJourneyStatus { .. }
         | Ask::AttachedJourneyCancel { .. }
         | Ask::AttachedJourneyResume { .. }
@@ -637,6 +638,7 @@ pub fn handle<G: Graph>(
                 | Ask::StopAck { .. }
                 | Ask::StopToolCall { .. }
                 | Ask::AttachedRouteRun { .. }
+                | Ask::AttachedPlan { .. }
                 | Ask::AttachedJourneyStatus { .. }
                 | Ask::AttachedJourneyCancel { .. }
                 | Ask::AttachedJourneyResume { .. }
@@ -971,6 +973,7 @@ fn attached<G: Graph>(
     if matches!(
         ask,
         Ask::AttachedRouteRun { .. }
+            | Ask::AttachedPlan { .. }
             | Ask::AttachedJourneyStatus { .. }
             | Ask::AttachedJourneyCancel { .. }
             | Ask::AttachedJourneyResume { .. }
@@ -980,12 +983,39 @@ fn attached<G: Graph>(
                 "this session was not started with --control-attach".to_owned()
             ));
         }
-        if let Err(why) = ui.attach.holds(client) {
-            return Ok(Err(why));
+        if !matches!(ask, Ask::AttachedPlan { .. }) {
+            if let Err(why) = ui.attach.holds(client) {
+                return Ok(Err(why));
+            }
         }
     }
     Ok(match ask {
-        Ask::AttachedRouteRun { name, input } => {
+        Ask::AttachedPlan {
+            tool,
+            target,
+            input,
+        } => match ui.leadless.as_ref() {
+            None => Err(
+                "this session has no route scheduler, so it cannot say what it would start".into(),
+            ),
+            Some((route, _)) => route
+                .attached_plan(tool, target, input)
+                .map(|(plan, fingerprint)| json!({ "plan": plan, "fingerprint": fingerprint })),
+        },
+        Ask::AttachedRouteRun {
+            name,
+            input,
+            expect,
+        } => {
+            if let Some(refused) = expect.as_deref().and_then(|expect| {
+                let now = ui.leadless.as_ref().map(|(route, _)| route.attached_plan("attached_route_run", name, input));
+                match now {
+                    Some(Ok((_, fingerprint))) if fingerprint == expect => None,
+                    _ => Some("the route or its input changed since you approved it, so nothing was started".to_owned()),
+                }
+            }) {
+                return Ok(Err(refused));
+            }
             note_row(
                 app,
                 step,
@@ -1088,12 +1118,19 @@ fn attached<G: Graph>(
         Ask::AttachedJourneyResume {
             journey_id,
             reconcile,
+            expect,
         } => {
             let Some((tool, stop)) = ui.leadless.as_ref() else {
                 return Ok(Err(
                     "this session has no route scheduler, so a journey cannot be resumed".into(),
                 ));
             };
+            if let Some(expect) = expect {
+                let now = tool.attached_plan("attached_journey_resume", journey_id, "");
+                if !matches!(now, Ok((_, fingerprint)) if fingerprint == *expect) {
+                    return Ok(Err("the journey or its route changed since you approved it, so nothing was started".into()));
+                }
+            }
             let journal: uuid::Uuid =
                 match journey_id.parse() {
                     Ok(j) => j,

@@ -280,6 +280,58 @@ impl RunRoute {
             .unwrap_or_else(|| route::list(&self.dirs))
     }
 
+    pub fn attached_plan(
+        &self,
+        tool: &str,
+        target: &str,
+        input: &str,
+    ) -> Result<(Value, String), String> {
+        use sha2::{Digest, Sha256};
+        let sha = |parts: &[&str]| {
+            let mut h = Sha256::new();
+            parts
+                .iter()
+                .for_each(|p| h.update(format!("{}:{p}", p.len())));
+            format!("{:x}", h.finalize())
+        };
+        let (name, input, held) = match tool {
+            "attached_journey_resume" => {
+                let id: uuid::Uuid = target.parse().map_err(|_| {
+                    "journey_id is the journal id the status answer shows".to_owned()
+                })?;
+                let root = &self
+                    .schedule
+                    .as_ref()
+                    .ok_or("this session has no route scheduler, so a journey cannot be resumed")?
+                    .root;
+                let (name, input, plan) = crate::route::host::saved_with_plan(root, id)?;
+                (
+                    name,
+                    input,
+                    plan["plan_hash"].as_str().unwrap_or("").to_owned(),
+                )
+            }
+            _ => (target.to_owned(), input.to_owned(), String::new()),
+        };
+        let found = self
+            .listed()
+            .into_iter()
+            .find(|f| f.name == name)
+            .ok_or_else(|| format!("no route named {name} (route_list names them)"))?;
+        let text = found.text.clone().unwrap_or_default();
+        let fingerprint = sha(&[&name, &text, &input, &held]);
+        let plan = serde_json::json!({
+            "tool": tool,
+            "route": name,
+            "path": found.path.display().to_string(),
+            "scope": found.scope,
+            "route_sha256": sha(&[&text]),
+            "input_bytes": input.len(),
+            "fingerprint": fingerprint,
+        });
+        Ok((plan, fingerprint))
+    }
+
     pub fn runs_beside(&self, name: &str) -> bool {
         self.listed()
             .iter()

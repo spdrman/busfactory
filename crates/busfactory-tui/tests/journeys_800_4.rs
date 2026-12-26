@@ -5,6 +5,7 @@ use busfactory_core::live::{
     Change, CliEnd, CliEvent, CliHost, CliLaunch, CliState, Journey, JourneyEvent, PermissionMode,
     Screen, SessionStart, Usage, Wait,
 };
+use busfactory_core::route::cost_words::{stops_once, CostOf};
 use busfactory_core::route::host::CostSoFar;
 use busfactory_core::route::sched::{JourneyState, Status};
 use busfactory_testkit::live_cli::{FakeCliHost, Play};
@@ -1421,6 +1422,13 @@ fn issue_800_a_question_goes_with_the_cli_that_asked_it() {
     assert!(!frame_texts(&r, (160, 40)).contains("Which colour?"));
 }
 
+fn once(usd: f64) -> String {
+    let stops = ["a-long-name-of-a-stop-1", "a-long-name-of-a-stop-2"];
+    let stops = stops.map(|key| serde_json::json!({ "key": key }));
+    let plan = serde_json::json!({ "stops": stops });
+    stops_once(&format!("~${usd:.2}"), &CostOf::LiveOnly(&plan))
+}
+
 fn left_rig(cost: Option<CostSoFar>) -> Rig {
     let mut r = busy_rig();
     r.press(next_tab());
@@ -1440,16 +1448,16 @@ fn issue_800_y_asks_with_the_cost_and_the_approval_and_letters_do_nothing() {
     let over = "each working CLI can go over by one message";
     let spent = || Some(std::iter::once(("build".to_owned(), 0.84)).collect());
     let own = |n: usize| (0..n).map(|i| (format!("s{i}"), 0.5)).collect();
-    let cost = |limit, stop_limits, spent| CostSoFar {
-        limit,
+    let cost = |limit: Option<f64>, stop_limits, spent| CostSoFar {
+        stops_once: limit.map(once),
         stop_limits,
         spent,
-        refused: None,
+        ..CostSoFar::default()
     };
     for (cost, says) in [
         (
             Some(cost(Some(1.0), own(0), spent())),
-            format!("Stops once it cost ~$1.00, {over}. ~$0.84 spent so far."),
+            format!("{} ~$0.84 spent so far.", once(1.0)),
         ),
         (
             Some(cost(None, own(0), spent())),
@@ -1465,7 +1473,7 @@ fn issue_800_y_asks_with_the_cost_and_the_approval_and_letters_do_nothing() {
         ),
         (
             Some(cost(Some(1.0), own(5), spent())),
-            format!("~$1.00, {over}. Limits of its drivers: s0 ~$0.50, s1 ~$0.50, s2 ~$0.50, 2 more. ~$0.84 spent so far."),
+            format!("{} Limits of its drivers: s0 ~$0.50, s1 ~$0.50, s2 ~$0.50, 2 more. ~$0.84 spent so far.", once(1.0)),
         ),
         (
             None,
@@ -1474,7 +1482,7 @@ fn issue_800_y_asks_with_the_cost_and_the_approval_and_letters_do_nothing() {
     ] {
         let mut r = left_rig(cost);
         assert_eq!(r.press(ch('y')), Action::Nothing);
-        for size in [(76, 24), (76, 16)] {
+        for size in [(80, 24), (76, 24), (76, 16)] {
             let shown = words(&r, size);
             assert!(shown.contains("Go on with \"fix\"?"), "{shown}");
             assert!(shown.contains(&says), "{says}: {shown}");
@@ -1496,7 +1504,7 @@ fn issue_800_y_asks_with_the_cost_and_the_approval_and_letters_do_nothing() {
 #[test]
 fn issue_800_y_says_why_and_offers_nothing_when_the_cost_is_not_known() {
     let refused = || CostSoFar {
-        limit: Some(1.0),
+        stops_once: Some(once(1.0)),
         refused: Some("a CLI of stop test worked and never reported a cost".to_owned()),
         ..CostSoFar::default()
     };
@@ -1521,10 +1529,10 @@ fn issue_800_y_says_why_and_offers_nothing_when_the_cost_is_not_known() {
 #[test]
 fn issue_800_y_goes_on_only_where_the_whole_cost_can_be_read() {
     let cost = CostSoFar {
-        limit: Some(1.0),
+        stops_once: Some(once(1.0)),
         stop_limits: (0..5).map(|i| (format!("s{i}"), 0.5)).collect(),
         spent: Some(std::iter::once(("build".to_owned(), 0.84)).collect()),
-        refused: None,
+        ..CostSoFar::default()
     };
     let bigger = "make the window bigger";
     for size in [(76, 8), (76, 9), (76, 10), (29, 30), (12, 30), (30, 14)] {
@@ -1941,7 +1949,7 @@ impl World {
                 let refused =
                     [None, Some("its cost is not known".to_owned())][self.roll(2)].clone();
                 let cost = CostSoFar {
-                    limit: Some(1.0),
+                    stops_once: Some(once(1.0)),
                     refused,
                     ..CostSoFar::default()
                 };

@@ -65,7 +65,18 @@ pub enum Ask {
     StopToolCall { token: String, name: String },
     /// The attached session starts a route whose stops all run on it (#531). The journey host is the
     /// session's (#530); this only carries the request.
-    AttachedRouteRun { name: String, input: String },
+    AttachedRouteRun {
+        name: String,
+        input: String,
+        expect: Option<String>,
+    },
+    /// What the session would start for an attached tool: its plan and the fingerprint of the files it
+    /// loaded, for the form. `target` is the route name or the journal id.
+    AttachedPlan {
+        tool: String,
+        target: String,
+        input: String,
+    },
     /// The attached session asks where its attached journeys stand: one journey, or all of them (#531).
     AttachedJourneyStatus { journey: Option<String> },
     /// The attached session cancels an attached journey (#531).
@@ -76,6 +87,7 @@ pub enum Ask {
     AttachedJourneyResume {
         journey_id: String,
         reconcile: Vec<(String, bool)>,
+        expect: Option<String>,
     },
     /// A client asks for a capability for itself, or gives one back (#476). The token is the one the
     /// keyboard handed it when it accepted it: without it the session does not know the client.
