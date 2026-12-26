@@ -176,6 +176,7 @@ impl StopHost for Models {
             summary: "done".into(),
             wrapped: "done".into(),
             error: None,
+            cost_usd: None,
         })
     }
 

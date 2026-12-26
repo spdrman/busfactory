@@ -19,8 +19,8 @@ pub use host::{
     SessionStart, Typed, PROMPT_MAX, SUMMARY_MAX,
 };
 pub use journal::{
-    decode, encode, journal_path, recover, spent, CliFact, CliJournal, CliRecord, Next, Recovered,
-    CLI_JOURNAL_VERSION,
+    decode, encode, journal_path, keep_cost, recover, spent, CliFact, CliJournal, CliRecord, Next,
+    Recovered, Spent, ASKED, CLI_JOURNAL_VERSION, KEPT_LIMIT, OTHER_COSTS,
 };
 pub use project::PROJECT_ENTRIES;
 pub use registry::{

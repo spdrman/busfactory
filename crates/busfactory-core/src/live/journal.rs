@@ -8,6 +8,9 @@ use super::watch::CliEnd;
 use crate::route::sched::Status;
 
 pub const CLI_JOURNAL_VERSION: u32 = 1;
+pub const KEPT_LIMIT: &str = "max_cost_usd";
+pub const OTHER_COSTS: &str = "shift_costs";
+pub const ASKED: &str = "asked";
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(tag = "fact", rename_all = "snake_case")]
@@ -201,60 +204,123 @@ pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
     out
 }
 
-pub fn spent(
-    dir: &std::path::Path,
-    attempt: Uuid,
-    began: &[(String, Status)],
-) -> Result<BTreeMap<String, f64>, String> {
-    if began.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let text = std::fs::read_to_string(journal_path(dir, attempt))
-        .map_err(|e| format!("the journal of its CLIs cannot be read: {e}"))?;
-    let records = decode(&text).map_err(|e| format!("the journal of its CLIs is damaged, {e}"))?;
-    struct Cli<'a> {
-        stop: &'a str,
-        asked: bool,
-        usd: Option<f64>,
-    }
-    let mut clis: BTreeMap<Uuid, Cli<'_>> = BTreeMap::new();
-    for record in &records {
-        if let CliFact::Starting { stop, .. } = &record.fact {
-            let cli = Cli {
-                stop,
-                asked: false,
-                usd: None,
-            };
-            clis.insert(record.cli, cli);
-        } else if let Some(cli) = clis.get_mut(&record.cli) {
-            match &record.fact {
-                CliFact::PromptSending { .. } => cli.asked = true,
-                CliFact::Cost { usd_micros } => cli.usd = Some(*usd_micros as f64 / 1e6),
-                _ => {}
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Spent {
+    pub live: BTreeMap<String, f64>,
+    pub live_unknown: Option<String>,
+    pub other_usd: f64,
+    pub other_unknown: Option<String>,
+}
+
+pub fn spent(dir: &std::path::Path, began: &[(String, Status)]) -> Spent {
+    let mut spent = Spent::default();
+    let mut headless: BTreeMap<&str, i64> = BTreeMap::new();
+    let kept = std::fs::read_to_string(dir.join(OTHER_COSTS));
+    match &kept {
+        Ok(text) => {
+            for line in text.lines() {
+                let usd = |text: &str| text.parse().ok().filter(|usd: &f64| *usd >= 0.0);
+                let (stop, cost) = match line.split_once(' ') {
+                    Some((stop, ASKED)) => {
+                        *headless.entry(stop).or_default() += 1;
+                        continue;
+                    }
+                    Some((stop, cost)) => (Some(stop), usd(cost)),
+                    None => (None, usd(line)),
+                };
+                match cost {
+                    Some(usd) => spent.other_usd += usd,
+                    None => spent.other_unknown = Some(format!("{OTHER_COSTS} is damaged")),
+                }
+                if let Some(stop) = stop {
+                    *headless.entry(stop).or_default() -= 1;
+                }
+            }
+            if let Some((stop, _)) = headless.iter().find(|(_, open)| **open > 0) {
+                spent.other_unknown = Some(format!("stop {stop} worked and never reported a cost"));
             }
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.join(KEPT_LIMIT).exists() => {}
+        Err(e) => spent.other_unknown = Some(format!("{OTHER_COSTS} cannot be read: {e}")),
     }
-    if let Some((stop, _)) = began.iter().find(|(stop, status)| {
-        *status == Status::Completed && !clis.values().any(|cli| cli.stop == stop)
-    }) {
-        return Err(format!(
-            "stop {stop} finished and the journal of its CLIs says nothing about it"
-        ));
+    let began: Vec<&(String, Status)> = began
+        .iter()
+        .filter(|(stop, _)| !headless.contains_key(stop.as_str()))
+        .collect();
+    let unreadable = |e: std::io::Error| format!("the journal of its CLIs cannot be read: {e}");
+    let mut clis: BTreeMap<Uuid, (String, bool, Option<f64>)> = BTreeMap::new();
+    let journals = || -> Result<Vec<CliRecord>, String> {
+        let mut all = Vec::new();
+        let mut found = false;
+        for entry in std::fs::read_dir(dir).map_err(unreadable)? {
+            let path = entry.map_err(unreadable)?.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if name.starts_with("clis-") && name.ends_with(".jsonl") {
+                found = true;
+                let text = std::fs::read_to_string(&path).map_err(unreadable)?;
+                all.extend(
+                    decode(&text)
+                        .map_err(|e| format!("the journal of its CLIs is damaged, {e}"))?,
+                );
+            }
+        }
+        if !found && !began.is_empty() {
+            return Err(unreadable(std::io::ErrorKind::NotFound.into()));
+        }
+        Ok(all)
+    };
+    let records = match journals() {
+        Ok(records) => records,
+        Err(why) => {
+            spent.live_unknown = Some(why);
+            return spent;
+        }
+    };
+    for record in records {
+        match record.fact {
+            CliFact::Starting { stop, .. } => {
+                clis.insert(record.cli, (stop, false, None));
+            }
+            CliFact::PromptSending { .. } => {
+                clis.entry(record.cli)
+                    .and_modify(|(_, asked, _)| *asked = true);
+            }
+            CliFact::Cost { usd_micros } => {
+                let usd = Some(usd_micros as f64 / 1e6);
+                clis.entry(record.cli)
+                    .and_modify(|(_, _, cost)| *cost = usd);
+            }
+            _ => {}
+        }
     }
-    let mut by_stop = BTreeMap::new();
-    for cli in clis.values() {
-        match cli.usd {
-            Some(usd) => *by_stop.entry(cli.stop.to_owned()).or_default() += usd,
-            None if cli.asked => {
-                return Err(format!(
-                    "a CLI of stop {} worked and never reported a cost",
-                    cli.stop
-                ))
+    let unheard = began.iter().find(|(stop, status)| {
+        *status == Status::Completed && !clis.values().any(|(of, _, _)| of == stop)
+    });
+    spent.live_unknown = unheard.map(|(stop, _)| {
+        format!("stop {stop} finished and the journal of its CLIs says nothing about it")
+    });
+    for (stop, asked, cost) in clis.into_values() {
+        match cost {
+            Some(usd) => *spent.live.entry(stop).or_default() += usd,
+            None if asked => {
+                spent.live_unknown = Some(format!(
+                    "a CLI of stop {stop} worked and never reported a cost"
+                ));
             }
             None => {}
         }
     }
-    Ok(by_stop)
+    spent
+}
+
+pub fn keep_cost(dir: &std::path::Path, line: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(dir.join(OTHER_COSTS))?;
+    file.write_all(format!("{line}\n").as_bytes())
 }
 
 pub struct CliJournal {

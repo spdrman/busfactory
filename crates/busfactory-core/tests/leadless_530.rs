@@ -642,8 +642,10 @@ async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stop
             .tool
             .resume_without_lead(id, &answer, &stop, None)
             .unwrap_err();
-        assert!(why.contains("only a person goes on with it"), "{why}");
-        let command = format!("busfactory route resume {id} --approve a");
+        assert!(why.contains("an attached client does not"), "{why}");
+        let command = format!(
+            "Stop a needs a person at a keyboard: busfactory route resume {id} --approve a"
+        );
         assert!(why.contains(&command), "{why}");
     }
     let runs = r.dir.path().join("runs");
@@ -655,7 +657,9 @@ async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stop
             .unwrap_err();
         [attached, r.tool.carry_on(id, &stop).unwrap_err()]
     };
-    let command = format!("a keyboard with busfactory route resume {id} --headless --approve a");
+    let command = format!(
+        "Stop a needs a person at a keyboard: busfactory route resume {id} --headless --approve a"
+    );
     for why in both() {
         assert!(why.contains("went on headless"), "{why}");
         assert!(why.contains(&command), "{why}");

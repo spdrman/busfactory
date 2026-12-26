@@ -33,7 +33,8 @@ use super::{
 use crate::driver::DriverDef;
 use crate::ids::{DriverName, ShiftId};
 use crate::live::{
-    self, Approvals, CliJournal, Ground, Journeys, Keep, PermissionMode, Restart, StopRun,
+    self, Approvals, CliJournal, Ground, Journeys, Keep, PermissionMode, Restart, StopRun, ASKED,
+    KEPT_LIMIT, OTHER_COSTS,
 };
 use crate::persist::fs::write_private;
 use crate::run::{RunCost, ShiftStatus};
@@ -44,6 +45,7 @@ use crate::Redactor;
 #[derive(Clone, Debug)]
 pub struct VendorStop {
     pub journey_id: Uuid,
+    pub dir: PathBuf,
     pub key: String,
     pub runtime: Runtime,
     pub prompt: String,
@@ -232,40 +234,16 @@ pub struct CostSoFar {
     pub known_usd: f64,
     pub stop_limits: Vec<(String, f64)>,
     pub spent: Option<BTreeMap<String, f64>>,
+    pub other_usd: f64,
+    pub other_unknown: bool,
+    pub run_limit: Option<f64>,
     pub refused: Option<String>,
-}
-
-const KEPT_LIMIT: &str = "max_cost_usd";
-const SHIFT_COSTS: &str = "shift_costs";
-
-fn kept_limit(dir: &Path, live: f64, more: Option<f64>) -> Result<(Option<f64>, f64), String> {
-    let numbers = |name: &str| -> Result<Option<Vec<f64>>, String> {
-        let text = match std::fs::read_to_string(dir.join(name)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            read => read.map_err(|e| format!("{name} cannot be read: {e}"))?,
-        };
-        let known = |line: &str| line.parse().ok().filter(|usd| *usd >= 0.0);
-        let all: Option<Vec<f64>> = text.lines().map(known).collect();
-        all.map(Some).ok_or_else(|| format!("{name} is damaged"))
-    };
-    let kept = match numbers(KEPT_LIMIT)?.as_deref() {
-        None => None,
-        Some([usd]) => Some(*usd),
-        Some(_) => return Err(format!("{KEPT_LIMIT} is damaged")),
-    };
-    if kept.or(more).is_none() {
-        return Ok((None, live));
-    }
-    let shifts = numbers(SHIFT_COSTS)?.unwrap_or_default();
-    let before = live + shifts.iter().sum::<f64>();
-    let limits = kept.into_iter().chain(more.map(|more| before + more));
-    Ok((limits.reduce(f64::min), before))
 }
 
 fn cost_so_far(
     dir: &Path,
     plan: &Value,
-    (attempt, sched): (Uuid, &RouteScheduler),
+    sched: &RouteScheduler,
     (id, route): (Uuid, &str),
     (project, input): (&str, &str),
     more: Option<f64>,
@@ -287,17 +265,35 @@ fn cost_so_far(
             Some(((*key).to_owned(), usd))
         })
         .collect();
-    let found = live::spent(dir, attempt, &began);
-    let live = found.as_ref().map_or(0.0, |by_stop| by_stop.values().sum());
-    let kept = kept_limit(dir, live, more);
+    let found = live::spent(dir, &began);
+    let known_usd = found.live.values().sum::<f64>() + found.other_usd;
+    let kept = match std::fs::read_to_string(dir.join(KEPT_LIMIT)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{KEPT_LIMIT} cannot be read: {e}")),
+        Ok(text) => match text.trim().parse::<f64>() {
+            Ok(usd) if usd >= 0.0 => Ok(Some(usd)),
+            _ => Err(format!("{KEPT_LIMIT} is damaged")),
+        },
+    };
+    let more = more.map(|more| known_usd + more);
+    let kept_usd = kept.as_ref().ok().copied().flatten();
+    let run_limit = kept_usd.into_iter().chain(more).reduce(f64::min);
     let own = plan["live"]["max_cost_usd"].as_f64();
-    let (run, known_usd) = kept.as_ref().map_or((None, live), |kept| *kept);
-    let limit = own.into_iter().chain(run).reduce(f64::min);
+    let limit = own.into_iter().chain(run_limit).reduce(f64::min);
     let limited = limit.is_some() || !stop_limits.is_empty();
-    let unknown = found.as_ref().err().filter(|_| limited);
-    let refused = unknown.or(kept.as_ref().err()).map(|why| {
+    let unknown = [
+        kept.as_ref().err(),
+        found.live_unknown.as_ref().filter(|_| limited),
+        found.other_unknown.as_ref().filter(|_| run_limit.is_some()),
+    ];
+    let refused = unknown.into_iter().flatten().next().map(|why| {
+        let discard = if lives.is_empty() {
+            "Start the route anew"
+        } else {
+            "Discard it with d in its tab, and start the route anew"
+        };
         format!(
-            "journey {id} of route {route} has a limit on its cost, and what it spent so far is not known ({why}), so it does not go on. Discard it with d in its tab, and start the route anew: busfactory route run {route} --cwd {} -- {}",
+            "journey {id} of route {route} has a limit on its cost, and what it spent so far is not known ({why}), so it does not go on. {discard}: busfactory route run {route} --cwd {} -- {}",
             for_a_shell(project),
             for_a_shell(input)
         )
@@ -306,7 +302,10 @@ fn cost_so_far(
         stops_once: limit.map(|usd| stops_once(&format!("~${usd:.2}"), &CostOf::LiveOnly(plan))),
         known_usd,
         stop_limits,
-        spent: found.ok(),
+        other_usd: found.other_usd,
+        other_unknown: found.other_unknown.is_some(),
+        spent: found.live_unknown.is_none().then_some(found.live),
+        run_limit,
         refused,
     }
 }
@@ -320,15 +319,32 @@ pub fn cost_of_left(root: &Path, id: Uuid) -> Option<CostSoFar> {
     let mut cost = cost_so_far(
         &dir,
         &plan,
-        (found.attempt_id, &found.route_scheduler),
+        &found.route_scheduler,
         (id, &route),
         (&project, &input),
         None,
     );
     if let Some(why) = went_headless(root, id) {
-        (cost.stops_once, cost.refused) = (None, Some(why));
+        (cost.stops_once, cost.refused) = (None, cost.refused.or(Some(why)));
     }
     Some(cost)
+}
+
+pub fn who_goes_on(root: &Path, id: Uuid) -> String {
+    let command = resume_command(root, id);
+    let held: Vec<&str> = command
+        .split(" --approve ")
+        .skip(1)
+        .filter_map(|rest| rest.split(' ').next())
+        .collect();
+    match held[..] {
+        [] => format!("Go on with it with {command}"),
+        [stop] => format!("Stop {stop} needs a person at a keyboard: {command}"),
+        _ => format!(
+            "Stops {} need a person at a keyboard: {command}",
+            held.join(", ")
+        ),
+    }
 }
 
 pub fn went_headless(root: &Path, id: Uuid) -> Option<String> {
@@ -345,8 +361,8 @@ pub fn went_headless(root: &Path, id: Uuid) -> Option<String> {
             format!("journey {id} went on headless and is {state}, so nothing is left to go on with")
         }
         _ => format!(
-            "journey {id} went on headless, and the terminal UI does not count what headless stops cost, so it does not go on here. Only a person goes on with it, at a keyboard with {}",
-            resume_command(root, id)
+            "journey {id} went on headless, and the terminal UI does not count what headless stops cost, so it does not go on here. {}",
+            who_goes_on(root, id)
         ),
     })
 }
@@ -428,9 +444,11 @@ pub async fn run(
     let says = |e: DurableError| format!("route {}: {e}", wf.name);
     let io = |e: std::io::Error| format!("route {}: {e}", wf.name);
     let mut plans = Vec::new();
-    let mut spent = BTreeMap::new();
     let more = schedule.port.max_cost_usd();
-    let (mut limit, mut before) = (more, 0.0);
+    let mut cost = CostSoFar {
+        run_limit: more,
+        ..CostSoFar::default()
+    };
     let mut journey = match grants.resume {
         Some(id) => {
             let pinned = match schedule.port.pinned_plan(id).or_else(|| staged_plan(id)) {
@@ -458,24 +476,18 @@ pub async fn run(
             let known =
                 live::journal_path(&schedule.root.join(id.to_string()), journey.attempt_id());
             let known = known.exists();
-            if setup.is_some() {
-                let project = schedule.port.project().unwrap_or_default();
-                let cost = cost_so_far(
-                    &schedule.root.join(id.to_string()),
-                    &plan,
-                    (journey.attempt_id(), journey.route_scheduler()),
-                    (id, &wf.name),
-                    (&project.to_string_lossy(), input),
-                    more,
-                );
-                if let Some(why) = cost.refused {
-                    return Err(why);
-                }
-                spent = cost.spent.unwrap_or_default();
+            let project = schedule.port.project().unwrap_or_default();
+            cost = cost_so_far(
+                &schedule.root.join(id.to_string()),
+                &plan,
+                journey.route_scheduler(),
+                (id, &wf.name),
+                (&project.to_string_lossy(), input),
+                more,
+            );
+            if let Some(why) = cost.refused {
+                return Err(why);
             }
-            let live = spent.values().sum();
-            (limit, before) = kept_limit(&schedule.root.join(id.to_string()), live, more)
-                .map_err(|why| format!("journey {id} does not go on: {why}"))?;
             let yes = grants.carry_on || !grants.approve.is_empty() || !grants.reconcile.is_empty();
             if let (Some(setup), true) = (&setup, yes) {
                 let restart = Restart {
@@ -534,14 +546,16 @@ pub async fn run(
     let dir = schedule.root.join(journey.journey_id().to_string());
     // Which process is on the journey, so whoever started it can tell it is this one (#312).
     write_private(dir.join("pid"), std::process::id().to_string()).map_err(io)?;
+    let (limit, before) = (cost.run_limit, cost.known_usd);
     if let Some(limit) = limit {
         write_private(dir.join(KEPT_LIMIT), format!("{limit}\n")).map_err(io)?;
     }
-    if let Some(run) = schedule.port.run_cost() {
-        let costs = dir.join(SHIFT_COSTS);
-        if !costs.exists() {
-            write_private(&costs, b"").map_err(io)?;
-        }
+    let costs = dir.join(OTHER_COSTS);
+    if !costs.exists() {
+        write_private(&costs, b"").map_err(io)?;
+    }
+    let run_cost = schedule.port.run_cost();
+    if let Some(run) = &run_cost {
         run.keep_in(costs);
         if let Some(limit) = limit {
             run.allow_only(limit, before);
@@ -623,6 +637,7 @@ pub async fn run(
     if let Some(setup) = &setup {
         let project = schedule.port.project().unwrap_or_default();
         let id = journey.journey_id();
+        let spent = cost.spent.clone().unwrap_or_default();
         let begun = setup.journeys.begin(id, &wf.name, &project, spent);
         if begun.is_err() && grants.resume.is_none() {
             let by = schedule.by.clone();
@@ -924,12 +939,22 @@ pub async fn run(
                         runtime.as_str()
                     )))
                 }
-                Runtime::Busfactory if stop.isolation == StopIsolation::GitWorktree => {
-                    stops
-                        .run_isolated(&stop.driver, stop.model.as_deref(), prompt)
-                        .await
+                Runtime::Busfactory => {
+                    if run_cost.is_none() {
+                        live::keep_cost(&dir, &format!("{key} {ASKED}")).map_err(io)?;
+                    }
+                    let model = stop.model.as_deref();
+                    let ran = if stop.isolation == StopIsolation::GitWorktree {
+                        stops.run_isolated(&stop.driver, model, prompt).await
+                    } else {
+                        stops.run(&stop.driver, model, prompt).await
+                    };
+                    let cost = ran.as_ref().ok().and_then(|out| out.cost_usd);
+                    if let (None, Some(usd)) = (&run_cost, cost) {
+                        live::keep_cost(&dir, &format!("{key} {usd}")).map_err(io)?;
+                    }
+                    ran
                 }
-                Runtime::Busfactory => stops.run(&stop.driver, stop.model.as_deref(), prompt).await,
                 runtime => {
                     let natives = compile::native_drivers(wf, &drivers, i)
                         .into_iter()
@@ -940,6 +965,7 @@ pub async fn run(
                         .collect();
                     let vendor = VendorStop {
                         journey_id: journey.journey_id(),
+                        dir: dir.clone(),
                         key: key.clone(),
                         runtime,
                         prompt,

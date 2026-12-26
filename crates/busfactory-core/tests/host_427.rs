@@ -44,6 +44,7 @@ impl World {
             wrapped: summary.clone(),
             summary,
             error: None,
+            cost_usd: None,
         }
     }
 

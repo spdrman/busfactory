@@ -1143,17 +1143,56 @@ async fn issue_800_a_cost_is_in_the_journal_before_anybody_hears_of_it() {
             continue;
         };
         heard = usage.estimated_cost_usd.unwrap();
-        let known = spent(dir.path(), attempt, &began("s0", Status::Running)).unwrap();
+        let known = spent(dir.path(), &began("s0", Status::Running)).live;
         assert!(known["s0"] >= heard, "{known:?} and {heard}");
     }
     task.abort();
-    let known = spent(dir.path(), attempt, &began("s0", Status::Running)).unwrap();
+    let known = spent(dir.path(), &began("s0", Status::Running)).live;
     assert_eq!(
         known["s0"], 0.7,
         "the message that was going has no cost yet"
     );
     let text = std::fs::read_to_string(busfactory_core::live::journal_path(dir.path(), attempt));
     assert_eq!(text.unwrap().matches("\"cost\"").count(), 2);
+}
+
+#[test]
+fn issue_800_what_a_journey_spent_outside_its_live_clis_is_read_from_its_own_file() {
+    let limit = |dir: &std::path::Path| std::fs::write(dir.join("max_cost_usd"), "1\n").unwrap();
+    for (kept, usd, says) in [
+        ("0.3\na asked\na 0.2\n", 0.5, None),
+        ("a asked\na 0\n", 0.0, None),
+        (
+            "0.3\na asked\n",
+            0.3,
+            Some("stop a worked and never reported"),
+        ),
+        (
+            "a asked\na asked\na 0.2\n",
+            0.2,
+            Some("stop a worked and never reported"),
+        ),
+        ("0.3\nmuch\n", 0.3, Some("damaged")),
+        ("a much\n", 0.0, Some("damaged")),
+        ("-1\n", 0.0, Some("damaged")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        limit(dir.path());
+        std::fs::write(dir.path().join("shift_costs"), kept).unwrap();
+        let ran = began("a", Status::Completed);
+        let known = busfactory_core::live::spent(dir.path(), &ran);
+        assert!((known.other_usd - usd).abs() < 1e-9, "{kept}: {known:?}");
+        let why = known.other_unknown.clone().unwrap_or_default();
+        assert_eq!(why.is_empty(), says.is_none(), "{kept}: {known:?}");
+        assert!(why.contains(says.unwrap_or_default()), "{kept}: {why}");
+        let headless = kept.contains("a ");
+        assert_eq!(known.live_unknown.is_none(), headless, "{kept}: {known:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let unknown = || busfactory_core::live::spent(dir.path(), &[]).other_unknown;
+    assert_eq!(unknown(), None);
+    limit(dir.path());
+    assert!(unknown().unwrap().contains("cannot be read"));
 }
 
 #[tokio::test]
@@ -1175,9 +1214,8 @@ async fn issue_800_a_cost_that_comes_while_the_cli_is_stopped_is_in_the_journal_
     .await;
     r.journeys.stop(Uuid::from_u128(1)).await;
     assert!(waited(task).await.is_err());
-    let attempt = Uuid::from_u128(9);
     let stops = began("s0", Status::Running);
-    let known = busfactory_core::live::spent(dir.path(), attempt, &stops).unwrap();
+    let known = busfactory_core::live::spent(dir.path(), &stops).live;
     assert_eq!(known["s0"], 0.9);
 }
 
@@ -1229,13 +1267,17 @@ fn issue_800_a_cost_that_is_not_known_is_never_taken_for_zero() {
     };
     let cost = |usd_micros| CliFact::Cost { usd_micros };
     let running = began("a", Status::Running);
+    let read = |dir: &std::path::Path, stops: &[(String, Status)]| {
+        let found = spent(dir, stops);
+        found.live_unknown.map_or(Ok(found.live), Err)
+    };
     let of = |facts: &[(u128, CliFact)], stops: &[(String, Status)]| {
         let dir = tempfile::tempdir().unwrap();
         let mut journal = CliJournal::open(dir.path(), attempt).unwrap();
         for (cli, fact) in facts {
             journal.record(Uuid::from_u128(*cli), fact.clone()).unwrap();
         }
-        spent(dir.path(), attempt, stops)
+        read(dir.path(), stops)
     };
     let known = |usd: f64| Ok(BTreeMap::from([("a".to_owned(), usd)]));
     let one = [
@@ -1255,11 +1297,11 @@ fn issue_800_a_cost_that_is_not_known_is_never_taken_for_zero() {
     let why = of(&[], &began("a", Status::Completed)).unwrap_err();
     assert!(why.contains("says nothing about it"), "{why}");
     let empty = tempfile::tempdir().unwrap();
-    assert_eq!(spent(empty.path(), attempt, &[]), Ok(BTreeMap::new()));
-    assert!(spent(empty.path(), attempt, &running).is_err());
+    assert_eq!(read(empty.path(), &[]), Ok(BTreeMap::new()));
+    assert!(read(empty.path(), &running).is_err());
     let path = busfactory_core::live::journal_path(empty.path(), attempt);
     std::fs::write(path, "{\n").unwrap();
-    assert!(spent(empty.path(), attempt, &running).is_err());
+    assert!(read(empty.path(), &running).is_err());
 }
 
 #[tokio::test]

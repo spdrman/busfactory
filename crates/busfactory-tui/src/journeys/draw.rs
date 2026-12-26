@@ -597,11 +597,16 @@ fn costs(cost: Option<&CostSoFar>, journey: &Journey) -> String {
             format!("No cost limit for all of it. Limits of its drivers: {stops}, {OVER}.")
         }
     };
-    let spent = cost.and_then(|cost| cost.spent.as_ref());
-    let spent = match spent.map(|by_stop| by_stop.values().sum::<f64>()) {
-        Some(usd) => format!("~${usd:.2} spent so far."),
-        None if journey.costs().is_empty() => "What it spent so far is not known.".to_owned(),
-        None => format!("At least ~${:.2} spent so far.", journey.cost_usd()),
+    let other = cost.map_or(0.0, |cost| cost.other_usd);
+    let known = cost.filter(|cost| !cost.other_unknown);
+    let known = known.and_then(|cost| cost.spent.as_ref());
+    let least = other + journey.cost_usd();
+    let spent = match known.map(|by_stop| by_stop.values().sum::<f64>()) {
+        Some(usd) => format!("~${:.2} spent so far.", usd + other),
+        None if journey.costs().is_empty() && other == 0.0 => {
+            "What it spent so far is not known.".to_owned()
+        }
+        None => format!("At least ~${least:.2} spent so far."),
     };
     format!("{limit} {spent}")
 }
