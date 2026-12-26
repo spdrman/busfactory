@@ -871,3 +871,51 @@ fn j800_4_status_carries_the_clis_of_a_journey_whose_owner_holds_its_lock() {
     assert!(why.contains("route approve"), "{gone}");
     r.cancel(&run);
 }
+
+fn starts_after_a_killed_resume(tune: impl FnOnce(&mut ShiftConfig), spends: f64) -> Value {
+    let r = rig(tune);
+    let mut journal = r.journal(FAN_OUT);
+    fan_out_running(&mut journal);
+    let id = journal.journey_id().to_string();
+    drop(journal);
+    let dir = r.home.paths.state.join("route-runs").join(&id);
+    let project = r.home.path().join("proj");
+    for (name, text) in [
+        ("input.txt", "x"),
+        ("project.txt", project.to_str().unwrap()),
+        ("max_cost_usd", "5\n"),
+        ("shift_costs", "0.3\n"),
+    ] {
+        fs::write(dir.join(name), text).unwrap();
+    }
+    let run = handle(&r.call("journey_resume", json!({ "journey_id": id })));
+    r.argv();
+    fs::write(dir.join("shift_costs"), format!("0.3\n{spends}\n")).unwrap();
+    let child = fs::read_to_string(r.fake_dir.join("childpid")).unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", child.trim()])
+        .status();
+    assert!(killed.unwrap().success());
+    r.status_until(&run, |b| {
+        !b["exit_code"].is_null() || b["status"] == "failed"
+    });
+    r.run_flow("chain", json!({}))
+}
+
+#[test]
+fn issue_800_a_killed_resume_counts_what_it_spent_itself_and_not_what_was_spent_before() {
+    let next = starts_after_a_killed_resume(|c| c.max_cost_usd = 1.0, 0.25);
+    let says = "($0.25 spent, $0.75 held for a run that was killed, of $1.00, --max-cost-usd)";
+    assert!(next.to_string().contains(says), "{next}");
+}
+
+#[test]
+fn issue_800_a_killed_run_that_went_over_its_limit_counts_all_it_spent() {
+    let limits = |c: &mut ShiftConfig| (c.max_cost_usd, c.run_max_cost_usd) = (1.0, 0.6);
+    let next = starts_after_a_killed_resume(limits, 0.9);
+    let left = next["structuredContent"]["max_cost_usd"].as_f64();
+    assert!(left.is_some_and(|usd| (usd - 0.1).abs() < 1e-9), "{next}");
+    let next = starts_after_a_killed_resume(limits, 1.2);
+    let says = "the cost cap is spent ($1.20 of $1.00, --max-cost-usd)";
+    assert!(next.to_string().contains(says), "{next}");
+}

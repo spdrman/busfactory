@@ -240,7 +240,7 @@ Never done twice: a prompt that was seen, a result, a Stop with side effects tha
 
 ## 13. The headless child
 
-It stays the way a `cli.claude` Stop runs without `live = true`. It is never chosen quietly. If the pty host cannot start (Windows, a CLI without the flags), the Journey is refused before its first Stop, and the message names `busfactory route run --headless <name>`. That flag is a person's, it is kept with the Journey for a resume, and it runs every live Stop as the headless child, where a permission prompt is a denial and `[live] mcp` gives nothing.
+It stays the way a `cli.claude` Stop runs without `live = true`. It is never chosen quietly. If the pty host cannot start (Windows, a CLI without the flags), the Journey is refused before its first Stop, and the message names `busfactory route run --headless <name>`. That flag is a person's, it is kept with the Journey for a resume, and it runs every live Stop as the headless child, where a permission prompt is a denial and `[live] mcp` gives nothing. The terminal UI does not count what headless Stops cost, so `y` refuses such a Journey and names the `route resume` command.
 
 ## 14. The parts
 

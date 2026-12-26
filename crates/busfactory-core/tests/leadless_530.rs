@@ -643,6 +643,25 @@ async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stop
         let command = format!("busfactory route resume {id} --approve a");
         assert!(why.contains(&command), "{why}");
     }
+    let runs = r.dir.path().join("runs");
+    std::fs::write(runs.join(id.to_string()).join("headless"), "").unwrap();
+    let both = || {
+        let attached = r.tool.resume_without_lead(id, &[], &stop).unwrap_err();
+        [attached, r.tool.carry_on(id, &stop).unwrap_err()]
+    };
+    let command = format!("a keyboard with busfactory route resume {id} --headless --approve a");
+    for why in both() {
+        assert!(why.contains("went on headless"), "{why}");
+        assert!(why.contains(&command), "{why}");
+        assert!(!why.contains("with y"), "{why}");
+    }
+    let by = "me".to_owned();
+    let mut run = durable::Run::open(&runs, id).unwrap();
+    run.apply(durable::Input::Cancel { by }).unwrap();
+    drop(run);
+    for why in both() {
+        assert!(why.contains("is cancelled, so nothing is left"), "{why}");
+    }
 }
 
 #[tokio::test]

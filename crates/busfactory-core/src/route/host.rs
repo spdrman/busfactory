@@ -317,14 +317,38 @@ pub fn cost_of_left(root: &Path, id: Uuid) -> Option<CostSoFar> {
     let plan: Value = serde_json::from_slice(&std::fs::read(dir.join("plan.json")).ok()?).ok()?;
     let project = std::fs::read_to_string(dir.join("project.txt")).ok()?;
     let found = peek(root, id).ok()?;
-    Some(cost_so_far(
+    let mut cost = cost_so_far(
         &dir,
         &plan,
         (found.attempt_id, &found.route_scheduler),
         (id, &route),
         (&project, &input),
         None,
-    ))
+    );
+    if let Some(why) = went_headless(root, id) {
+        (cost.stops_once, cost.refused) = (None, Some(why));
+    }
+    Some(cost)
+}
+
+pub fn went_headless(root: &Path, id: Uuid) -> Option<String> {
+    if !root.join(id.to_string()).join("headless").exists() {
+        return None;
+    }
+    let state = peek(root, id)
+        .ok()
+        .map(|found| found.route_scheduler.state());
+    Some(match state {
+        Some(state @ (JourneyState::Completed | JourneyState::Failed | JourneyState::Cancelled)) => {
+            let state = json!(state);
+            let state = state.as_str().unwrap_or_default();
+            format!("journey {id} went on headless and is {state}, so nothing is left to go on with")
+        }
+        _ => format!(
+            "journey {id} went on headless, and the terminal UI does not count what headless stops cost, so it does not go on here. Only a person goes on with it, at a keyboard with {}",
+            resume_command(root, id)
+        ),
+    })
 }
 
 /// How a scheduled journey ended, or where it stopped.

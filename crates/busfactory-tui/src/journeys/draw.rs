@@ -657,7 +657,7 @@ fn sure_question(tabs: &Tabs, sure: Sure, keep: bool) -> Option<[String; 4]> {
         ),
         Sure::GoOn(id) => {
             let says = match tabs.cannot_go_on(id) {
-                Some(_) => "It can't go on, because what it spent so far is not known.".to_owned(),
+                Some(_) => "It can't go on, y says why.".to_owned(),
                 None => format!(
                     "{} Runs only what was approved.",
                     costs(tabs.costs.get(&id), tabs.journey(id)?.0)

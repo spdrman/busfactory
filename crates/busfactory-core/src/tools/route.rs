@@ -251,6 +251,9 @@ impl RunRoute {
             let plan = std::fs::read(root.join(journal.to_string()).join("plan.json")).ok();
             let plan = plan.and_then(|plan| serde_json::from_slice(&plan).ok());
             if plan.is_some_and(|plan| crate::live::needs_approval(&plan)) {
+                if let Some(why) = host::went_headless(root, journal) {
+                    return Err(why);
+                }
                 return Err(format!(
                     "journey {journal} has live stops: only a person goes on with it, with y in its tab or at a keyboard with {}",
                     crate::route::durable::resume_command(root, journal)
@@ -265,6 +268,10 @@ impl RunRoute {
         journal: uuid::Uuid,
         session: &CancellationToken,
     ) -> Result<ShiftId, String> {
+        let root = self.schedule.as_ref().map(|schedule| &schedule.root);
+        if let Some(why) = root.and_then(|root| host::went_headless(root, journal)) {
+            return Err(why);
+        }
         self.resume_saved(journal, &[], session, true)
     }
 
