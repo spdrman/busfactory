@@ -405,6 +405,11 @@ fn is_a_refusal(reply: &Value) -> bool {
     reply["isError"] == true
 }
 
+fn is_a_change_refusal(reply: &Value) -> bool {
+    let said = reply.to_string();
+    is_a_refusal(reply) && said.contains("changed") && !said.contains("typed in the confirmation")
+}
+
 #[test]
 fn a_capability_switched_on_at_the_keyboard_never_lets_the_first_call_run_unasked_818d() {
     for p in Protocol::BOTH {
@@ -898,7 +903,7 @@ fn files_edited_between_the_question_and_the_yes_are_not_run_or_installed_818d()
         "explore",
     );
     assert!(!mark.exists(), "the edited done_when ran: {reply}");
-    assert!(is_a_refusal(&reply), "{reply}");
+    assert!(is_a_change_refusal(&reply), "{reply}");
     for (tool, file, new) in [
         (
             "driver_import",
@@ -931,7 +936,7 @@ fn files_edited_between_the_question_and_the_yes_are_not_run_or_installed_818d()
             "{tool} installed the swapped file: {}",
             String::from_utf8_lossy(&installed.stdout)
         );
-        assert!(is_a_refusal(&reply), "{tool}: {reply}");
+        assert!(is_a_change_refusal(&reply), "{tool}: {reply}");
     }
 }
 
@@ -961,7 +966,7 @@ fn the_driver_definition_behind_an_eval_is_part_of_the_plan_818e() {
         first["requestState"].as_str().unwrap(),
         "mine",
     );
-    assert!(is_a_refusal(&reply), "{reply}");
+    assert!(is_a_change_refusal(&reply), "{reply}");
 }
 
 #[test]
@@ -988,7 +993,7 @@ fn bytes_that_move_from_one_file_to_the_next_are_not_the_plan_that_was_shown_818
         first["requestState"].as_str().unwrap(),
         "driver_import",
     );
-    assert!(is_a_refusal(&reply), "{reply}");
+    assert!(is_a_change_refusal(&reply), "{reply}");
     assert!(!proj.join(".busfactory/drivers/planted.md").exists());
 }
 
@@ -1102,7 +1107,7 @@ fn the_form_of_a_run_that_reads_a_file_says_a_later_edit_runs_as_edited_818e() {
         .call("driver_run", json!({ "name": "explore", "input": "x" }))
         .unwrap();
     assert!(
-        msg(&first).contains("a later edit runs as edited"),
+        msg(&first).contains("resolved again when it starts"),
         "{}",
         msg(&first)
     );
@@ -1259,7 +1264,7 @@ fn a_driver_eval_digests_the_file_the_run_resolves_wherever_it_lives_818f() {
                 form.contains(file.file_name().unwrap().to_str().unwrap()),
                 "the form does not name the file: {what}"
             );
-            assert!(is_a_refusal(&reply), "the edited driver ran: {what}");
+            assert!(is_a_change_refusal(&reply), "the edited driver ran: {what}");
         }
     }
 }
@@ -1398,12 +1403,7 @@ fn trust_granted_after_the_question_is_not_the_plan_that_was_shown_818g() {
                 "the stripped done_when was shown: {what}"
             );
             if late_trust {
-                assert!(is_a_refusal(&reply), "{what}");
-                assert!(
-                    reply.to_string().contains("changed since you approved")
-                        || reply.to_string().contains("changed after the question"),
-                    "{what}"
-                );
+                assert!(is_a_change_refusal(&reply), "{what}");
             } else {
                 assert!(!is_a_refusal(&reply), "{what}");
             }
@@ -1447,7 +1447,11 @@ fn the_config_named_by_the_environment_or_the_flag_is_the_one_the_eval_reads_818
                     form.contains("extra/explore.md") && !form.contains("is built in"),
                     "{what}"
                 );
-                assert_eq!(is_a_refusal(&reply), edit, "{what}");
+                if edit {
+                    assert!(is_a_change_refusal(&reply), "{what}");
+                } else {
+                    assert!(!is_a_refusal(&reply), "{what}");
+                }
             }
         }
     }
@@ -1478,7 +1482,7 @@ fn a_driver_only_in_extra_dirs_is_shown_with_its_file_and_a_missing_one_is_refus
         );
         let what = format!("{p:?}: {form} / {reply}");
         assert!(form.contains("extra/mine.md"), "{what}");
-        assert!(is_a_refusal(&reply), "{what}");
+        assert!(is_a_change_refusal(&reply), "{what}");
         std::fs::write(&file, def_with("mine", "")).unwrap();
         let (_, control) = eval_between(home.path(), p, &[], &[], "mine", Box::new(|| {}));
         assert!(!is_a_refusal(&control), "{p:?} unedited: {control}");
@@ -1495,5 +1499,161 @@ fn a_driver_only_in_extra_dirs_is_shown_with_its_file_and_a_missing_one_is_refus
         assert!(is_a_refusal(&refused), "{p:?}: {refused}");
         assert!(c.elicitations.is_empty(), "{p:?}: it asked first");
         assert_ne!(refused["resultType"], "input_required", "{p:?}: {refused}");
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Attack {
+    Control,
+    EditFile,
+    LateTrust,
+    Precedence,
+    Config,
+}
+
+fn resolve_row(tool: &str) -> Option<(Value, &'static str, Vec<&'static str>)> {
+    match tool {
+        "driver_eval" => Some((
+            json!({ "name": "explore" }),
+            "explore",
+            vec!["--allow", "driver-eval"],
+        )),
+        "driver_run" => Some((
+            json!({ "name": "explore", "input": "go" }),
+            "explore",
+            vec!["--allow", "run"],
+        )),
+        "route_run" => Some((
+            json!({ "name": "ship", "scope": "project", "input": "go" }),
+            "ship",
+            vec!["--allow", "run"],
+        )),
+        "journey_resume" => None,
+        other => panic!("{other} starts a child that resolves drivers and is not in the table"),
+    }
+}
+
+fn ask_change(
+    home: &Path,
+    p: Protocol,
+    flags: &[&str],
+    tool: &str,
+    args: &Value,
+    typed: &str,
+    mut change: Box<dyn FnMut()>,
+) -> (String, Value) {
+    let mut cmd = mcp_command(home, flags);
+    cmd.env_remove("BUSFACTORY_CONFIG");
+    let mut c = McpClient::spawn(cmd, p, home);
+    c.capabilities = serde_json::from_str(EL).unwrap();
+    if p == Protocol::V2025_11_25 {
+        c.initialize_legacy().unwrap();
+        let typed = typed.to_owned();
+        c.answer_elicitation = Some(Box::new(move |_| {
+            change();
+            json!({ "action": "accept", "content": { "name": typed, "max_cost_usd": 1 } })
+        }));
+        let reply = reply_of(&mut c, tool, args);
+        let form = c
+            .elicitations
+            .last()
+            .map(|e| e["message"].to_string())
+            .unwrap_or_default();
+        (form, reply)
+    } else {
+        let first = c.call(tool, args.clone()).unwrap();
+        change();
+        let state = first["requestState"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let reply = c.request("tools/call", json!({"name":tool,"arguments":args,"requestState":state,"inputResponses":{"confirm":{"action":"accept","content":{"name":typed,"max_cost_usd":1}}}})).unwrap_or_else(|e| json!(e.message));
+        (msg(&first), reply)
+    }
+}
+
+#[test]
+fn nothing_that_resolves_drivers_at_its_start_runs_what_changed_after_its_question_818h() {
+    for tool in busfactory_mcp::RESOLVING_TOOLS {
+        let Some((args, typed, flags)) = resolve_row(tool) else {
+            continue;
+        };
+        for p in Protocol::BOTH {
+            for attack in [
+                Attack::Control,
+                Attack::EditFile,
+                Attack::LateTrust,
+                Attack::Precedence,
+                Attack::Config,
+            ] {
+                let home = xdg_temp();
+                let proj = home.path().join("proj");
+                let marker = home.path().join("ran");
+                eval_cases(&proj, "explore");
+                put(
+                    &proj.join(".busfactory/routes/ship.toml"),
+                    "description = \"d\"\n\n[[stop]]\ndriver = \"explore\"\nprompt = \"go\"\n",
+                );
+                let driver = proj.join("extra/explore.md");
+                put(
+                    &driver,
+                    &def_with(
+                        "explore",
+                        &format!("done_when: touch {}\n", marker.display()),
+                    ),
+                );
+                let config = home.path().join(".config/busfactory/config.toml");
+                let trusted = "[drivers]\nextra_dirs = [\"extra\"]\ntrusted_dirs = [\"extra\"]\n";
+                put(
+                    &config,
+                    if matches!(attack, Attack::LateTrust) {
+                        "[drivers]\nextra_dirs = [\"extra\"]\n"
+                    } else {
+                        trusted
+                    },
+                );
+                let (d, cfg, pr, mk) =
+                    (driver.clone(), config.clone(), proj.clone(), marker.clone());
+                let change: Box<dyn FnMut()> = Box::new(move || {
+                    match attack {
+                    Attack::Control => {}
+                    Attack::EditFile => put(&d, &def_with("explore", &format!("description: edited\ndone_when: touch {}\n", mk.display()))),
+                    Attack::LateTrust => put(&cfg, trusted),
+                    Attack::Precedence => put(&pr.join(".busfactory/drivers/explore.md"), &def_with("explore", "")),
+                    Attack::Config => put(&cfg, "[drivers]\nextra_dirs = [\"extra\", \"unused\"]\ntrusted_dirs = [\"extra\"]\n"),
+                }
+                });
+                let (form, reply) = ask_change(home.path(), p, &flags, tool, &args, typed, change);
+                let what = format!("{tool} {p:?} {attack:?}: {form} / {reply}");
+                match attack {
+                    Attack::Control => {
+                        assert!(!is_a_refusal(&reply), "{what}");
+                        assert!(
+                            form.contains("touch"),
+                            "the form hides the done_when that will run: {what}"
+                        );
+                        if tool == "route_run" {
+                            assert!(
+                                reply.to_string().contains("execution-"),
+                                "no run was started: {what}"
+                            );
+                        } else {
+                            for _ in 0..300 {
+                                if marker.exists() {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                            }
+                            assert!(marker.exists(), "the unedited call did not run: {what}");
+                        }
+                    }
+                    _ => {
+                        assert!(is_a_change_refusal(&reply), "{what}");
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        assert!(!marker.exists(), "{what}");
+                    }
+                }
+            }
+        }
     }
 }
