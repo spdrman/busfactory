@@ -85,7 +85,7 @@ pub(crate) struct World {
     pub(crate) reports: Option<Vec<HostReport>>,
     pub(crate) guard: Option<crate::depot_fleet::GuardPlan>,
     pub(crate) bus: Option<(String, String)>,
-    pub(crate) eval: Option<Result<Value, String>>,
+    pub(crate) resolved: Option<Result<Value, String>>,
 }
 
 #[derive(Clone)]

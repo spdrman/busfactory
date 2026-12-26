@@ -366,15 +366,20 @@ impl Server {
                 let (resolved, message) = self.extension_plan(t, args)?;
                 (resolved, message, None)
             }
-            "driver_eval" => {
+            t if crate::RESOLVING_TOOLS.contains(&t) => {
                 let planned = world
-                    .and_then(|w| w.eval.as_ref())
-                    .ok_or("the eval could not be worked out, so there is nothing to show")?
+                    .and_then(|w| w.resolved.as_ref())
+                    .ok_or("what would run could not be worked out, so there is nothing to show")?
                     .as_ref()
                     .map_err(Clone::clone)?;
                 let mut resolved = args.clone();
                 resolved["expect"] = planned["fingerprint"].clone();
-                (resolved, eval_message(planned), None)
+                let message = if t == "driver_eval" {
+                    eval_message(planned)
+                } else {
+                    self.run_message(t, args, n, planned)?
+                };
+                (resolved, message, None)
             }
             _ => {
                 let mut message = generic_message(tool, args, n);
@@ -389,6 +394,96 @@ impl Server {
             message,
             world,
         })
+    }
+
+    fn run_message(
+        &self,
+        tool: &str,
+        args: &Value,
+        name: &str,
+        planned: &Value,
+    ) -> Result<String, String> {
+        let mut message = generic_message(tool, args, name);
+        if let Some(stops) = planned["route"]["stops"].as_array() {
+            let roster = self.roster()?;
+            for stop in stops {
+                let driver = stop["driver"]["name"].as_str().unwrap_or("");
+                if stop["driver"]["missing"] == true || !roster.iter().any(|d| d.as_str() == driver)
+                {
+                    return Err(format!(
+                        "the route uses the driver {driver}, which this server does not list, so nothing was started"
+                    ));
+                }
+            }
+        }
+        let driver_line = |message: &mut String, who: &str, driver: &Value| {
+            if driver["built_in"] == true {
+                message.push_str(&say(
+                    " {} is the built-in driver {}.",
+                    &[who, driver["name"].as_str().unwrap_or("")],
+                ));
+            } else {
+                message.push_str(&say(
+                    " {} is the driver {}, defined in {} ({} scope).",
+                    &[
+                        who,
+                        driver["name"].as_str().unwrap_or(""),
+                        driver["path"].as_str().unwrap_or(""),
+                        driver["scope"].as_str().unwrap_or(""),
+                    ],
+                ));
+            }
+            message.push_str(&say(
+                " Its model is {}.",
+                &[driver["model"].as_str().unwrap_or("")],
+            ));
+            if let Some(cap) = driver["max_cost_usd"].as_f64() {
+                message.push_str(&say(" It stops at {} dollars.", &[&cap.to_string()]));
+            }
+            if let Some(command) = driver["done_when"].as_str() {
+                message.push_str(&say(" Its done_when runs {}.", &[command]));
+            }
+            for (event, specs) in driver["hooks"].as_object().into_iter().flatten() {
+                for spec in specs.as_array().into_iter().flatten() {
+                    let command = spec["command"]
+                        .as_str()
+                        .or_else(|| spec["prompt"].as_str())
+                        .or_else(|| spec["url"].as_str())
+                        .unwrap_or("");
+                    message.push_str(&say(" A hook of it runs on {}: {}.", &[event, command]));
+                }
+            }
+        };
+        if tool != "journey_resume" {
+            let lead = planned["lead"]["name"].as_str().unwrap_or("");
+            if !self.roster()?.iter().any(|d| d.as_str() == lead) {
+                return Err(format!(
+                    "no driver named {lead} that this server lists, so nothing was started"
+                ));
+            }
+            driver_line(&mut message, "The lead", &planned["lead"]);
+        }
+        if planned["route"].is_object() {
+            message.push_str(&say(
+                " The route is read from {} ({}).",
+                &[
+                    planned["route"]["path"].as_str().unwrap_or(""),
+                    planned["route"]["scope"].as_str().unwrap_or(""),
+                ],
+            ));
+            for stop in planned["route"]["stops"].as_array().into_iter().flatten() {
+                let label = format!("Stop {}", stop["stop"].as_str().unwrap_or(""));
+                driver_line(&mut message, &label, &stop["driver"]);
+                if let Some(gate) = stop["gate"].as_str() {
+                    message.push_str(&say(" Its gate runs {}.", &[gate]));
+                }
+            }
+        }
+        message.push_str(&say(
+            " The config read is {}. It is resolved again when it starts and refused if anything above changed.",
+            &[planned["config"].as_str().unwrap_or("")],
+        ));
+        Ok(message)
     }
 
     fn inputs_note(&self, tool: &str, args: &Value) -> Result<String, String> {
@@ -499,20 +594,28 @@ impl Server {
                     ..World::default()
                 })
             }
-            "driver_eval" => {
-                let name = args.get("name")?.as_str()?;
-                let argv = ["driver", "eval", name, "--plan"].map(str::to_owned);
-                let planned = self
-                    .child_json(&argv, Duration::from_secs(30))
-                    .and_then(|done| match done.code {
+            t if crate::RESOLVING_TOOLS.contains(&t) => {
+                let tail = match t {
+                    "driver_eval" => args
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(|name| vec!["driver".to_owned(), "eval".into(), name.to_owned()])
+                        .ok_or_else(|| "driver_eval: name is text".to_owned()),
+                    other => crate::run::run_tail(other, &crate::run::without_expect(args)),
+                };
+                let planned = tail.and_then(|mut argv| {
+                    argv.insert(0, "--plan".to_owned());
+                    let done = self.child_json(&argv, Duration::from_secs(30))?;
+                    match done.code {
                         0 => done.json(),
                         code => Err(format!(
-                            "busfactory could not work out the eval, exit {code}: {}",
+                            "busfactory could not work out what it would run, exit {code}: {}",
                             done.stderr.trim()
                         )),
-                    });
+                    }
+                });
                 Some(World {
-                    eval: Some(planned),
+                    resolved: Some(planned),
                     ..World::default()
                 })
             }

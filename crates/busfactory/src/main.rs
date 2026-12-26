@@ -31,6 +31,7 @@ mod plain;
 mod providers;
 mod route_host;
 mod route_plan;
+mod run_plan;
 mod runs_cmd;
 mod session_cmd;
 #[cfg(unix)]

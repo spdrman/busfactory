@@ -234,6 +234,8 @@ impl Caps {
     }
 }
 
+pub const RESOLVING_TOOLS: [&str; 4] = ["driver_eval", "driver_run", "route_run", "journey_resume"];
+
 pub struct Server {
     shared: Arc<capability::Shared>,
     project: PathBuf,
@@ -622,6 +624,11 @@ impl Server {
         }
         if !self.shared.lists(who, name) {
             return Err(self.unknown_tool(name));
+        }
+        if RESOLVING_TOOLS.contains(&name) && args.get("expect").is_some() {
+            return Ok(Some(self.fail(format!(
+                "{name}: expect is set by the server after the question, never by a client, so nothing was started"
+            ))));
         }
         let limited = self
             .limiter

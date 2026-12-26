@@ -34,7 +34,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 CAPS[0]
             ),
             object(
-                json!({ "name": { "type": "string" }, "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 300 }, "expect": { "type": "string", "description": "the fingerprint the question showed; the server sets it, and the run is refused when what resolves now differs" } }),
+                json!({ "name": { "type": "string" }, "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 300 } }),
                 &["name"],
             ),
         )
@@ -67,7 +67,8 @@ impl Server {
         if name == "config_edit" {
             return self.config_edit(args, now);
         }
-        let map = arguments(name, args, &["name"], &["timeout_secs", "expect"])?;
+        let given = crate::run::without_expect(args);
+        let map = arguments(name, &given, &["name"], &["timeout_secs"])?;
         let wrong = |key: &str, want: &str| {
             ErrorData::invalid_params(format!("{name}: {key} must be {want}"), None)
         };
@@ -94,7 +95,7 @@ impl Server {
         let mut argv = ["driver", "eval", given, "--timeout", &timeout.to_string()]
             .map(str::to_owned)
             .to_vec();
-        if let Some(expect) = map.get("expect").and_then(Value::as_str) {
+        if let Some(expect) = args.get("expect").and_then(Value::as_str) {
             argv.extend(["--expect".to_owned(), expect.to_owned()]);
         }
         let done = match self.child_json(&argv, Duration::from_secs(EVAL_WALL_SECS)) {

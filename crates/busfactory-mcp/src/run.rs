@@ -966,6 +966,44 @@ impl Runs {
 }
 
 /// The `approve` argument: stop keys, at most 32, none twice.
+pub(crate) fn run_tail(tool: &str, args: &Value) -> Result<Vec<String>, String> {
+    let text = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{tool}: {key} is text"))
+    };
+    let mut tail = match tool {
+        "route_run" => vec!["run".to_owned(), "--route".into(), text("name")?],
+        "journey_resume" => vec!["route".to_owned(), "resume".into(), text("journey_id")?],
+        _ => vec!["--driver".to_owned(), text("name")?, "run".into()],
+    };
+    for stop in args
+        .get("approve")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        tail.extend(["--approve".to_owned(), stop.to_owned()]);
+    }
+    if tool != "journey_resume" {
+        tail.extend(["--".to_owned(), "-".into()]);
+    }
+    if let Some(fingerprint) = args.get("expect").and_then(Value::as_str) {
+        tail.splice(0..0, ["--expect".to_owned(), fingerprint.to_owned()]);
+    }
+    Ok(tail)
+}
+
+pub(crate) fn without_expect(args: &Value) -> Value {
+    let mut rest = args.clone();
+    if let Some(map) = rest.as_object_mut() {
+        map.remove("expect");
+    }
+    rest
+}
+
 fn approvals(tool: &str, map: &serde_json::Map<String, Value>) -> Result<Vec<String>, ErrorData> {
     let Some(given) = map.get("approve") else {
         return Ok(Vec::new());
@@ -997,6 +1035,8 @@ impl Server {
         now: Instant,
         run: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
+        let tail = run_tail("route_run", args).map_err(|e| ErrorData::invalid_params(e, None))?;
+        let args = &without_expect(args);
         let map = arguments("route_run", args, &["name", "scope", "input"], &["approve"])?;
         let (name, scope, input) = (
             text("route_run", map, "name")?,
@@ -1087,11 +1127,6 @@ impl Server {
                 )));
             }
         }
-        let mut tail = vec!["run".to_owned(), "--route".into(), name.into()];
-        for stop in approve {
-            tail.extend(["--approve".to_owned(), stop]);
-        }
-        tail.extend(["--".to_owned(), "-".into()]);
         // A scheduled route counts the most driver runs it can start (connections back and retries
         // included), and the most it runs at once.
         let (width, charge) = match &plan {
@@ -1147,6 +1182,9 @@ impl Server {
         now: Instant,
         run: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
+        let tail =
+            run_tail("journey_resume", args).map_err(|e| ErrorData::invalid_params(e, None))?;
+        let args = &without_expect(args);
         let map = arguments("journey_resume", args, &["journey_id"], &["approve"])?;
         let approve = approvals("journey_resume", map)?;
         let Some(runs) = &self.runs else {
@@ -1226,10 +1264,6 @@ impl Server {
                 .count()
         });
         let left = worst.saturating_sub(u64::try_from(started).unwrap_or(u64::MAX));
-        let mut tail = vec!["route".to_owned(), "resume".into(), id.to_string()];
-        for stop in approve {
-            tail.extend(["--approve".to_owned(), stop]);
-        }
         let start = Start {
             tail,
             input: String::new(),
@@ -1252,6 +1286,8 @@ impl Server {
         now: Instant,
         run: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
+        let tail = run_tail("driver_run", args).map_err(|e| ErrorData::invalid_params(e, None))?;
+        let args = &without_expect(args);
         let map = arguments("driver_run", args, &["name", "input"], &[])?;
         let (name, input) = (
             text("driver_run", map, "name")?,
@@ -1273,9 +1309,6 @@ impl Server {
         if !roster.iter().any(|a| a.as_str() == name) {
             return Ok(self.fail(format!("no driver named {name}")));
         }
-        let tail = ["--driver", name, "run", "--", "-"]
-            .map(str::to_owned)
-            .to_vec();
         let start = Start {
             tail,
             input: input.to_owned(),

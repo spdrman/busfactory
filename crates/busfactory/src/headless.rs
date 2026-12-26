@@ -24,7 +24,10 @@ use crate::startup::{self, not_ready, Ctx};
 use crate::term;
 
 /// Returns the process exit code.
-pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, BusfactoryError> {
+pub fn run(mut global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, BusfactoryError> {
+    if let Some(code) = crate::run_plan::gate(&mut global, &args)? {
+        return Ok(code);
+    }
     let json = global.json;
     let mut ctx = Ctx::new(global, args, redactor);
     let started = startup::start(startup::steps(), &mut ctx)?;

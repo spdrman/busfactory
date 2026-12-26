@@ -174,6 +174,12 @@ pub struct Global {
     /// Do not run any hooks
     #[arg(long, global = true)]
     pub no_hooks: bool,
+    /// For `run`, `route resume` and `driver eval`: print what would run (the drivers as resolved, their hooks and done_when, the route) with a fingerprint, and run nothing
+    #[arg(long, global = true)]
+    pub plan: bool,
+    /// For `run`, `route resume` and `driver eval`: refuse unless what resolves now has this fingerprint, and run exactly the definitions that were compared
+    #[arg(long, global = true, value_name = "FINGERPRINT")]
+    pub expect: Option<String>,
     /// UI theme
     #[arg(long, global = true, value_name = "NAME")]
     pub theme: Option<String>,
@@ -497,12 +503,6 @@ pub enum DriverCmd {
         /// Seconds one run may take
         #[arg(long, value_name = "SECS", default_value_t = 600)]
         timeout: u64,
-        /// Print what would run (the driver as resolved, its hooks and done_when, the cases) with a fingerprint, and run nothing
-        #[arg(long)]
-        plan: bool,
-        /// Refuse unless what resolves now has this fingerprint, and run exactly the definition that was compared
-        #[arg(long, value_name = "FINGERPRINT")]
-        expect: Option<String>,
     },
 }
 

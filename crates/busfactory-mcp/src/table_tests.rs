@@ -254,6 +254,7 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
                     );
                 }
             }
+            None if crate::RESOLVING_TOOLS.contains(&row.name) => {}
             None => silent.push(format!("{} with {args}", row.name)),
         }
     }
