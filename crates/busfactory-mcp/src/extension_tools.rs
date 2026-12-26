@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::plan::say;
 use busfactory_core::attach::clean;
 use busfactory_extension::package::Package;
 use busfactory_extension::policy::Policy;
@@ -90,18 +91,19 @@ fn permissions(pkg: &Package, policy: &Policy) -> String {
         .iter()
         .map(|p| {
             let on = OFFICIAL_CLIS.contains(&p.as_str()) || policy.extra_official_clis.contains(p);
-            let verdict = if on {
-                "on the host's allowlist"
+            if on {
+                say("program {} (on the host's allowlist)", &[p])
             } else {
-                "not on the host's allowlist, so it will not run"
-            };
-            format!("program {} ({verdict})", clean(p, 64, false))
+                say(
+                    "program {} (not on the host's allowlist, so it will not run)",
+                    &[p],
+                )
+            }
         })
         .collect();
-    format!(
-        "It lets the host run: {}; argv: {}.",
-        programs.join(", "),
-        clean(&pkg.manifest.execution.argv.join(" "), 300, false)
+    say(
+        "It lets the host run: {!}; argv: {}.",
+        &[&programs.join(", "), &pkg.manifest.execution.argv.join(" ")],
     )
 }
 
@@ -116,38 +118,47 @@ impl Server {
         Ok((store, policy, registry))
     }
 
-    pub(crate) fn extension_evidence(&self, tool: &str, args: &Value) -> Option<String> {
-        self.extension_detail(tool, args).ok()
+    pub(crate) fn extension_plan(&self, tool: &str, args: &Value) -> (Value, String) {
+        let id = target(tool, args).unwrap_or_default();
+        let (detail, pinned) = match self.extension_detail(tool, args) {
+            Ok(found) => found,
+            Err(why) => (say("It cannot be shown: {}.", &[&why]), None),
+        };
+        let mut resolved = args.clone();
+        if let Some(spec) = pinned {
+            let key = if tool == "extension_install" {
+                "spec"
+            } else {
+                "id"
+            };
+            resolved[key] = json!(spec);
+        }
+        let message = match tool {
+            "extension_install" => say("Confirm: install the extension {}. {!}", &[&id, &detail]),
+            "extension_update" => say("Confirm: update the extension {}. {!}", &[&id, &detail]),
+            "extension_enable" => say(
+                "Confirm: enable the extension {}, so the host may run its program. {!}",
+                &[&id, &detail],
+            ),
+            "extension_rollback" => {
+                say("Confirm: roll back the extension {}. {!}", &[&id, &detail])
+            }
+            _ => say(
+                "Confirm: remove the extension {}, with its files. {!}",
+                &[&id, &detail],
+            ),
+        };
+        (resolved, message)
     }
 
-    pub(crate) fn extension_confirmation(
+    fn extension_detail(
         &self,
         tool: &str,
         args: &Value,
-        evidence: Option<&str>,
-    ) -> String {
-        let id = target(tool, args).unwrap_or_default();
-        let id = clean(&id, 200, false);
-        let what = match tool {
-            "extension_install" => "install",
-            "extension_update" => "update",
-            "extension_enable" => "enable, so the host may run its program,",
-            "extension_rollback" => "roll back",
-            _ => "remove, with its files,",
-        };
-        let detail = match evidence {
-            Some(shown) => shown.to_owned(),
-            None => self
-                .extension_detail(tool, args)
-                .unwrap_or_else(|why| format!("It cannot be shown: {}.", clean(&why, 300, false))),
-        };
-        format!("Confirm: {what} the extension {id}. {detail}")
-    }
-
-    fn extension_detail(&self, tool: &str, args: &Value) -> Result<String, String> {
+    ) -> Result<(String, Option<String>), String> {
         let (store, policy, registry_dir) = self.extension_home()?;
         let id = target(tool, args).ok_or("no extension named")?;
-        let source = clean(&registry_dir.display().to_string(), 200, false);
+        let source = registry_dir.display().to_string();
         let installed = || -> Result<(String, String), String> {
             let rec = store
                 .state()
@@ -165,7 +176,11 @@ impl Server {
                 let registry =
                     Registry::open(&registry_dir).map_err(|e| format!("registry: {e}"))?;
                 let version = match args
-                    .get("spec")
+                    .get(if tool == "extension_install" {
+                        "spec"
+                    } else {
+                        "id"
+                    })
                     .and_then(Value::as_str)
                     .and_then(|s| s.split_once('@'))
                 {
@@ -178,23 +193,33 @@ impl Server {
                     .find(&id, version.as_ref())
                     .ok_or_else(|| format!("{id} is not in the registry"))?;
                 let pkg = registry.fetch(entry, &policy).map_err(|e| e.to_string())?;
-                Ok(format!(
-                    "Source: registry {source}, version {}, digest {}. {}",
-                    clean(&entry.version, 40, false),
-                    pkg.hash,
-                    permissions(&pkg, &policy)
-                ))
+                let detail = say(
+                    "Source: registry {}, version {}, digest {}. {!}",
+                    &[
+                        &source,
+                        &entry.version,
+                        &pkg.hash,
+                        &permissions(&pkg, &policy),
+                    ],
+                );
+                Ok((detail, Some(format!("{id}@{}", entry.version))))
             }
             "extension_enable" => {
                 let revoked = store.state().map_err(|e| e.to_string())?.revoked;
                 let pkg = store
                     .verify(&id, &revoked, &policy)
                     .map_err(|e: StoreError| e.to_string())?;
-                Ok(format!(
-                    "Source: registry {source}, installed version {}, digest {}. {}",
-                    clean(&pkg.manifest.version, 40, false),
-                    pkg.hash,
-                    permissions(&pkg, &policy)
+                Ok((
+                    say(
+                        "Source: registry {}, installed version {}, digest {}. {!}",
+                        &[
+                            &source,
+                            &pkg.manifest.version,
+                            &pkg.hash,
+                            &permissions(&pkg, &policy),
+                        ],
+                    ),
+                    None,
                 ))
             }
             "extension_rollback" => {
@@ -207,13 +232,22 @@ impl Server {
                     .ok_or_else(|| format!("{id} is not installed"))?;
                 let previous = rec.previous.ok_or("there is no earlier version")?;
                 let digest = rec.versions.get(&previous).cloned().unwrap_or_default();
-                Ok(format!("Source: the copy kept from registry {source}, version {}, digest {digest}. It is re-hashed and checked first.", clean(&previous, 40, false)))
+                Ok((
+                    say(
+                        "Source: the copy kept from registry {}, version {}, digest {}. It is re-hashed and checked first.",
+                        &[&source, &previous, &digest],
+                    ),
+                    None,
+                ))
             }
             _ => {
                 let (version, digest) = installed()?;
-                Ok(format!(
-                    "Source: registry {source}, installed version {}, digest {digest}.",
-                    clean(&version, 40, false)
+                Ok((
+                    say(
+                        "Source: registry {}, installed version {}, digest {}.",
+                        &[&source, &version, &digest],
+                    ),
+                    None,
                 ))
             }
         }

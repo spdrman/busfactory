@@ -140,9 +140,6 @@ impl Rig {
             "depot_audit" => json!({"since": "2h"}),
             "depot_tune" => json!({"seat_reservations": true, "days": 14}),
             "depot_state_move" => json!({"to": "/srv/depot/fast"}),
-            "depot_config_set" => {
-                json!({"key": "client.url", "value": "https://depot.example:8787"})
-            }
             "depot_backup_drill" => json!({"backup": backup}),
             "depot_backup_restore" => {
                 json!({"backup": backup, "state_dir": "/srv/depot/restored"})
@@ -161,13 +158,12 @@ impl Rig {
     }
 }
 
-const CONTROL: [&str; 12] = [
+const CONTROL: [&str; 11] = [
     "depot_reload",
     "depot_restart",
     "depot_audit",
     "depot_tune",
     "depot_state_move",
-    "depot_config_set",
     "depot_backup_status",
     "depot_backup_drill",
     "depot_backup_restore",
@@ -176,10 +172,9 @@ const CONTROL: [&str; 12] = [
     "depot_disk_probe",
 ];
 const WITH_FLEET_ONLY: [&str; 1] = ["depot_report"];
-const RETYPED: [&str; 7] = [
+const RETYPED: [&str; 6] = [
     "depot_restart",
     "depot_state_move",
-    "depot_config_set",
     "depot_backup_restore",
     "depot_failover",
     "depot_lab_host",
@@ -248,7 +243,7 @@ fn every_tool_names_a_capability_the_keyboard_can_switch_on_799() {
 #[test]
 fn a_call_goes_to_the_admin_with_the_checked_arguments_and_gives_its_answer_as_data_799() {
     let r = rig(&["depot-control"], true);
-    for name in every().filter(|n| *n != "depot_config_set") {
+    for name in every() {
         let args = r.good(name);
         let result = r
             .raw(name, args)
@@ -287,7 +282,7 @@ fn a_refusal_of_the_admin_is_an_error_result_with_its_code_and_nothing_secret_79
         ErrorCode::PermissionDenied,
         format!("only an operator token reloads the coordinator's config ({SECRET})"),
     )));
-    for name in every().filter(|n| *n != "depot_config_set") {
+    for name in every() {
         let result = r.raw(name, r.good(name)).unwrap();
         assert_eq!(code(&result), "permission_denied", "{name}");
         let text = &result.content[0].as_text().unwrap().text;
@@ -318,7 +313,6 @@ fn arguments_the_schema_forbids_never_reach_the_admin_799() {
         ("depot_tune", json!({"seat_reservations": "yes"})),
         ("depot_state_move", json!({"to": "relative/dir"})),
         ("depot_state_move", json!({})),
-        ("depot_config_set", json!({"key": "client.url", "extra": 1})),
         ("depot_backup_status", json!({"extra": 1})),
         ("depot_backup_restore", json!({"backup": "backup-1"})),
         ("depot_failover", {
@@ -436,7 +430,6 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
     let sentences = [
         ("depot_restart", "rolling the guard images"),
         ("depot_state_move", "/srv/depot/fast"),
-        ("depot_config_set", "client.url"),
         ("depot_backup_restore", "/srv/depot/restored"),
         ("depot_failover", "depot-b"),
         ("depot_failover", "https://depot-b.example:8787"),
@@ -460,25 +453,6 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn a_config_value_is_never_echoed_into_the_confirmation_or_the_audit_799() {
-    let r = rig(&["depot-control"], true);
-    let args = json!({"key": "client.token_file", "value": "/home/me/.secret-token-file"});
-    let form = r
-        .server
-        .confirmation_form("depot_config_set", &args)
-        .unwrap();
-    let ElicitRequestParams::FormElicitationParams { message, .. } = form else {
-        panic!("not a form");
-    };
-    assert!(message.contains("client.token_file"), "{message}");
-    let result = r.raw("depot_config_set", args).unwrap();
-    assert_eq!(result.is_error, Some(true));
-    let text = &result.content[0].as_text().unwrap().text;
-    assert!(!text.contains(".secret-token-file"), "{text}");
-    assert!(r.calls().is_empty());
 }
 
 #[test]

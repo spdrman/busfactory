@@ -374,7 +374,7 @@ fn depot_control_adds_cancel_and_retry_and_the_instructions_say_what_is_on() {
         (&[][..], 13, "depot_cancel and depot_retry are off"),
         (
             &["--allow", "depot-control"][..],
-            33,
+            32,
             "depot_cancel and depot_retry are on",
         ),
     ] {

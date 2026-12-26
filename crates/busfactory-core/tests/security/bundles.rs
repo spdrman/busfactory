@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! #271: a `.busfactory` bundle is input from someone else. Every hostile shape here is refused whole by
 //! the in-memory reader and by `install`, with no file written, and a journey over random and mutated
 //! tar bytes never panics and never writes unless the bundle is a valid one.

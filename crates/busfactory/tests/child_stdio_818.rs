@@ -30,7 +30,7 @@ fn every_crate_the_mcp_server_reaches_forbids_a_bare_spawn_and_the_core_has_the_
     }
     let helper = std::fs::read_to_string(root.join("busfactory-core/src/process.rs"))
         .expect("busfactory-core/src/process.rs is the one place a child is started");
-    for needle in ["Stdio::null()", "pub fn"] {
+    for needle in ["Stdio::null()", "fn run_spawn"] {
         assert!(helper.contains(needle), "{needle}");
     }
 }

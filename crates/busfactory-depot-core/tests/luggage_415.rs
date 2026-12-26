@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! #415: a luggage is the worktree the client is in, as it is on disk now, and nothing else.
 
 #![cfg(unix)]

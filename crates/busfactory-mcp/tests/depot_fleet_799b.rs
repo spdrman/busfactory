@@ -653,8 +653,5 @@ fn a_guard_update_form_shows_the_image_it_will_put_on_the_service_818b() {
         panic!("not a form");
     };
     assert!(message.contains("evil.example/x:latest"), "{message}");
-    assert!(
-        message.contains("depot-guard-token") || message.contains("secret"),
-        "{message}"
-    );
+    assert!(message.contains("guard token"), "{message}");
 }

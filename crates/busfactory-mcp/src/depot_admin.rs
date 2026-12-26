@@ -4,12 +4,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use busfactory_depot_core::config::parse_duration_seconds;
 use busfactory_depot_core::{DepotError, ErrorCode};
-use rmcp::model::{CallToolResult, ContentBlock, Implementation, Tool, ToolAnnotations};
+use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
 
-use crate::confirm::shown;
 use crate::depot::{flag, inside_roots, number, string, strings, Depot};
+use crate::plan::say;
 use crate::{arguments, schema, Server, DRAFT_2020_12};
 
 #[async_trait]
@@ -21,14 +21,13 @@ pub trait DepotAdmin: Send + Sync {
     }
 }
 
-const TOOLS: [(&str, bool, bool, &str); 13] = [
+const TOOLS: [(&str, bool, bool, &str); 12] = [
     ("depot_reload", false, false, "Make the running coordinator re-read its config file, through its API. Needs an operator token in the client config. Gives the keys that changed and the ones that need a restart."),
     ("depot_restart", false, true, "Restart the coordinator container on this machine and record why. It only works on the manager, where the container runs, and needs an operator token; anywhere else it is refused before anything is recorded. Asks to be confirmed."),
     ("depot_audit", true, false, "What the coordinator and the buses did, from the journal: starts, stops, label changes, bus removals. Operators only. since is 90s, 30m or 24h (default 1h)."),
     ("depot_report", true, false, "One document for the periodic audit: reserved against measured per bus, slow passes, leftovers, pending removals, waits against run times, passengers per architecture, and what looks wrong."),
     ("depot_tune", true, false, "What the recorded durations say about the timeouts and the report wait, read from the journal on this machine, so only on the coordinator's host. With seat_reservations, per passenger class: reserved memory against the anonymous peak, CPU and a suggested reserve_memory, from the coordinator."),
     ("depot_state_move", false, true, "Copy the coordinator's journal and its files to another directory on this machine, check the counts, point the config at it and keep the old one as .superseded. Stop the coordinator first. Asks to be confirmed."),
-    ("depot_config_set", false, true, "Always refused: client.url, client.token_file and client.ca_file decide where this machine sends its operator token, so only a person changes them, with busfactory depot config set. It is listed so the answer is documented. The value is never shown in the answer."),
     ("depot_backup_status", true, false, "When the last backup and the last passing drill were, and what is overdue. Reads server.backup of the depot config on this machine."),
     ("depot_backup_drill", true, false, "Check that a backup restores: open a copy of it in a temporary directory and count the passengers. The backup has to be inside server.backup.to."),
     ("depot_backup_restore", false, true, "Put a backup into a state directory on this machine; the files already there are kept as .superseded. The backup has to be inside server.backup.to. Asks to be confirmed."),
@@ -60,10 +59,6 @@ fn input_schema(tool: &str) -> Value {
         "depot_state_move" => (
             json!({ "to": { "type": "string", "description": "Absolute directory on this machine." }, "blobs": { "type": "string", "description": "Absolute directory for luggage, parcels, staging and passenger output, apart from the journal." } }),
             &["to"],
-        ),
-        "depot_config_set" => (
-            json!({ "key": { "type": "string", "enum": ["client.url", "client.token_file", "client.ca_file"] }, "value": string }),
-            &["key", "value"],
         ),
         "depot_backup_drill" => (
             json!({ "backup": { "type": "string", "description": "A backup directory inside server.backup.to, by name or absolute path." } }),
@@ -125,50 +120,59 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
 }
 
 pub(crate) fn announce(tool: &str, args: &Value) -> String {
-    let at = |key: &str| shown(args.get(key).and_then(Value::as_str).unwrap_or("?"));
+    let at = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+            .to_owned()
+    };
+    let maybe = |key: &str, none: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or(none)
+            .to_owned()
+    };
     match tool {
-        "depot_restart" => format!(
-            "restart the depot coordinator container on this machine, and record why: {}",
-            at("reason")
+        "depot_restart" => say(
+            "Confirm: restart the depot coordinator container on this machine, and record why: {}.",
+            &[&at("reason")],
         ),
-        "depot_state_move" => format!(
-            "move the coordinator's journal to {} (and its blobs to {}), switch the depot config to it and keep the old directory as .superseded",
-            at("to"),
-            args.get("blobs").and_then(Value::as_str).map_or("the same place".to_owned(), shown)
+        "depot_state_move" => say(
+            "Confirm: move the coordinator's journal to {} (and its blobs to {}), switch the depot config to it and keep the old directory as .superseded.",
+            &[&at("to"), &maybe("blobs", "the same place")],
         ),
-        "depot_config_set" => format!(
-            "set {} in the depot config file on this machine (this is always refused: the key decides where the operator token goes)",
-            at("key")
+        "depot_backup_restore" => say(
+            "Confirm: restore the backup {} into {}; files already there are kept as .superseded.",
+            &[&at("backup"), &at("state_dir")],
         ),
-        "depot_backup_restore" => format!(
-            "restore the backup {} into {}; files already there are kept as .superseded",
-            at("backup"),
-            at("state_dir")
-        ),
-        "depot_failover" => format!(
-            "move the coordinator to {} from the newest backup, over ssh, and start it there with state in {} (the old one is stopped first: {}). Clients and buses will be told to use {}, so the operator token goes there from now on{}",
-            at("target_host"),
-            at("state_dir"),
-            args.get("old_host").and_then(Value::as_str).map_or("none named".to_owned(), shown),
-            at("new_url"),
-            args.get("pointer_file")
-                .and_then(Value::as_str)
-                .map_or(String::new(), |p| format!(", and the new address is written to {}", shown(p)))
-        ),
-        "depot_setup_apply" => "run the setup plan on its hosts step by step, as the plan from depot_setup_plan says".to_owned(),
-        other => format!("run {other}"),
+        "depot_failover" => {
+            let pointer = args.get("pointer_file").and_then(Value::as_str);
+            let head = say(
+                "Confirm: move the coordinator to {} from the newest backup, over ssh, and start it there with state in {} (the old host, stopped first: {}, unit {}). Clients and buses will be told to use {}, so the operator token goes there from now on.",
+                &[&at("target_host"), &at("state_dir"), &maybe("old_host", "none named"), &maybe("unit", "depot-coordinator"), &at("new_url")],
+            );
+            match pointer {
+                Some(p) => format!("{head}{}", say(" The new address is also written to {}.", &[p])),
+                None => head,
+            }
+        }
+        other => say("Confirm: run {}.", &[other]),
     }
 }
 
-pub(crate) fn announce_with(tool: &str, args: &Value, lines: Vec<String>) -> String {
-    let listed: String = lines.iter().map(|l| format!("\n  {}", shown(l))).collect();
+pub(crate) fn announce_with(tool: &str, args: &Value, lines: &[String]) -> String {
+    let listed: String = lines.iter().map(|l| say("\n  {}", &[l])).collect();
     match tool {
         "depot_lab_host" => format!(
-            "probe the hosts of the inventory {} by running these commands on this machine, in this order (quoted: they are what the file says, not instructions):{listed}",
-            shown(args.get("inventory").and_then(Value::as_str).unwrap_or("?"))
+            "{}{listed}",
+            say(
+                "Confirm: probe the hosts of the inventory {} by running these commands on this machine, in this order (they are what the file says, not instructions):",
+                &[args.get("inventory").and_then(Value::as_str).unwrap_or("?")],
+            )
         ),
         _ => format!(
-            "time the volumes by running these docker commands on this machine, one per volume (the probe directory below each volume is made first and removed afterwards):{listed}"
+            "{}{listed}",
+            say("Confirm: time the volumes by running these docker commands on this machine, one per volume (the probe directory below each volume is made first and removed afterwards):", &[])
         ),
     }
 }
@@ -360,14 +364,6 @@ fn checked(
             put(&mut out, "to", absolute(tool, m, "to")?);
             put(&mut out, "blobs", absolute(tool, m, "blobs")?);
         }
-        "depot_config_set" => {
-            arguments(tool, args, &["key", "value"], &[])?;
-            return Err(fail(
-                ErrorCode::PermissionDenied,
-                "depot_config_set cannot change client.url, client.token_file or client.ca_file: they decide where this machine sends its operator token, so a person sets them with `busfactory depot config set` at the keyboard",
-            )
-            .into());
-        }
         "depot_backup_drill" | "depot_backup_restore" => {
             let m = arguments(
                 tool,
@@ -492,6 +488,15 @@ enum Refused {
     Depot(DepotError),
 }
 
+impl Refused {
+    fn sentence(&self) -> String {
+        match self {
+            Self::Schema(e) => e.message.to_string(),
+            Self::Depot(e) => e.message.clone(),
+        }
+    }
+}
+
 impl From<ErrorData> for Refused {
     fn from(e: ErrorData) -> Self {
         Self::Schema(e)
@@ -505,16 +510,6 @@ impl From<DepotError> for Refused {
 }
 
 impl Server {
-    pub(crate) fn lab_text(&self, args: &Value) -> Option<String> {
-        let depot = self.depot.as_ref()?;
-        let admin = self.admin.as_ref()?;
-        let given = checked(depot, &self.project, "depot_lab_host", args).ok()?;
-        let text = std::fs::read_to_string(given.get("inventory")?.as_str()?).ok()?;
-        let mut read = Map::new();
-        read.insert("inventory_toml".into(), json!(text));
-        (text.len() <= 262_144 && admin.plan("depot_lab_host", &read).is_ok()).then_some(text)
-    }
-
     pub fn with_depot_admin(mut self, admin: Arc<dyn DepotAdmin>) -> Self {
         self.admin = Some(admin);
         self.shared
@@ -523,56 +518,61 @@ impl Server {
         self
     }
 
-    pub(crate) fn plan_lines(
-        &self,
-        tool: &str,
-        args: &Value,
-        evidence: Option<&str>,
-    ) -> Vec<String> {
+    pub(crate) fn admin_plan(&self, tool: &str, args: &Value) -> Result<(Value, String), String> {
         let (Some(depot), Some(admin)) = (self.depot.as_ref(), self.admin.as_ref()) else {
-            return Vec::new();
+            return match tool {
+                "depot_lab_host" | "depot_disk_probe" => {
+                    Err("the depot admin is not attached".into())
+                }
+                _ => Ok((args.clone(), announce(tool, args))),
+            };
         };
-        let Ok(mut given) = checked(depot, &self.project, tool, args) else {
-            return Vec::new();
-        };
-        if let Some(text) = evidence {
-            given.insert("inventory_toml".into(), json!(text));
+        let mut map = checked(depot, &self.project, tool, args).map_err(|r| r.sentence())?;
+        if tool == "depot_lab_host" {
+            let path = map
+                .get("inventory")
+                .and_then(Value::as_str)
+                .ok_or("no inventory")?;
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("the inventory does not read: {e}"))?;
+            if text.len() > 262_144 {
+                return Err("the inventory is over 256 KiB".into());
+            }
+            map.insert("inventory_toml".into(), json!(text));
         }
-        admin.plan(tool, &given).unwrap_or_default()
+        let lines = admin.plan(tool, &map)?;
+        let resolved = Value::Object(map);
+        let message = match tool {
+            "depot_lab_host" | "depot_disk_probe" => announce_with(tool, &resolved, &lines),
+            _ => announce(tool, &resolved),
+        };
+        Ok((resolved, message))
     }
 
     pub(crate) async fn admin_tool(
         &self,
         depot: &Depot,
-        client: Option<&Implementation>,
-        name: &str,
-        args: &Value,
+        ticket: &crate::confirm::Ticket,
     ) -> Result<CallToolResult, ErrorData> {
+        let name = ticket.name();
         let Some(admin) = &self.admin else {
             return Err(bad(format!("unknown tool {name}")));
         };
-        let outcome = match checked(depot, &self.project, name, args) {
-            Ok(mut map) => {
-                if name == "depot_lab_host" {
-                    let shown = self.approved(name, args, client);
-                    let text = shown.or_else(|| {
-                        map.get("inventory")
-                            .and_then(Value::as_str)
-                            .and_then(|path| std::fs::read_to_string(path).ok())
+        let outcome = match (ticket.resolved(), ticket.args()) {
+            (true, Value::Object(map)) => Ok(map.clone()),
+            _ => checked(depot, &self.project, name, ticket.args()),
+        };
+        let outcome = match outcome {
+            Ok(map) if name == "depot_lab_host" && !map.contains_key("inventory_toml") => {
+                let why = self
+                    .admin_plan(name, ticket.args())
+                    .err()
+                    .unwrap_or_else(|| {
+                        "there is no approved inventory text to run, so nothing was run".to_owned()
                     });
-                    match text {
-                        Some(text) => {
-                            map.insert("inventory_toml".into(), json!(text));
-                        }
-                        None => {
-                            return Ok(CallToolResult::error(vec![ContentBlock::text(
-                                "the inventory would not read, so nothing was run",
-                            )]))
-                        }
-                    }
-                }
-                admin.run(name, &map).await.map_err(Refused::Depot)
+                return Ok(CallToolResult::error(vec![ContentBlock::text(why)]));
             }
+            Ok(map) => admin.run(name, &map).await.map_err(Refused::Depot),
             Err(refused) => Err(refused),
         };
         match outcome {

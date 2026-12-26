@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! A server over a throwaway home, called directly (no transport).
 
 #![allow(dead_code)]

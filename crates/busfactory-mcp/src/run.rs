@@ -8,6 +8,7 @@
 //! the view `execution_status` returns. Each child keeps its own session directory, commit log and
 //! redacted transcript; the first one starts on the first `route_run`, never earlier.
 
+use busfactory_core::process::Run;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -371,11 +372,7 @@ fn signal(pid: u32, hard: bool) {
         }
         c
     };
-    let _ = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let _ = cmd.run_status();
 }
 
 /// How much more than `TAIL_BYTES` (and `LOG_BYTES`) of raw text is kept, so that what is shown is
@@ -690,13 +687,10 @@ impl Runs {
         // readable by every local user for as long as the child lives, and the input may hold a key.
         cmd.args(&s.tail);
         cmd.env_remove("BUSFACTORY_I_KNOW")
-            .env("BUSFACTORY_MAX_COST_USD", format!("{left}"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("BUSFACTORY_MAX_COST_USD", format!("{left}"));
         let since = SystemTime::now() - Duration::from_secs(2);
         let mut child = cmd
-            .spawn()
+            .run_spawn(Stdio::piped(), Stdio::piped(), Stdio::piped())
             .map_err(|e| format!("could not start a run: {e}"))?;
         let id = format!("execution-{}", ulid::Ulid::new());
         let entry = Arc::new(Entry {

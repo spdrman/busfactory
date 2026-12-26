@@ -250,8 +250,27 @@ pub fn validate_path(path: &Path, cx: &ValidateCx) -> Report {
         vec![path.to_owned()]
     };
     let mut seen: BTreeMap<DriverName, PathBuf> = BTreeMap::new();
+    let scanned = path.is_dir().then(|| {
+        [path, cx.project_dir]
+            .iter()
+            .filter_map(|p| fs::canonicalize(p).ok())
+            .collect::<Vec<_>>()
+    });
     for file in files {
         let at = Some(file.clone());
+        let leaves = scanned.as_ref().is_some_and(|roots| {
+            fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink())
+                && fs::canonicalize(&file)
+                    .map_or(true, |real| !roots.iter().any(|r| real.starts_with(r)))
+        });
+        if leaves {
+            r.warnings.push(Finding {
+                path: at,
+                field: "path".into(),
+                message: "skipped: a link that leaves the project".into(),
+            });
+            continue;
+        }
         let finding = |field: &str, message: String| Finding {
             path: at.clone(),
             field: field.into(),

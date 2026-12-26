@@ -89,10 +89,12 @@ fn rig(setup: Arc<Backend>, admin: Arc<Admin>) -> (Server, busfactory_testkit::X
     let (server, home) = common::server(caps, Redactor::new());
     let fleet = Arc::new(FakeClient::default());
     let staging = fleet.clone();
+    let mut config = DepotConfig::default();
+    config.client.workspace_roots = vec![home.path().join("proj")];
     let server = server
         .with_depot(Depot {
             client: fleet,
-            config: DepotConfig::default(),
+            config,
             stage: Box::new(move |_root| {
                 let fleet = staging.clone();
                 Box::pin(async move {

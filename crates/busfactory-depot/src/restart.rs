@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use busfactory_depot_core::{DepotError, ErrorCode};
 
 use crate::audit::Posted;
@@ -41,7 +42,7 @@ pub async fn reload(client: &HttpClient) -> Result<ConfigChanges, DepotError> {
 pub async fn restart(client: &HttpClient, reason: &str) -> Result<serde_json::Value, DepotError> {
     let here = std::process::Command::new("docker")
         .args(["inspect", "--format", "{{.State.Running}}", CONTAINER])
-        .output();
+        .run_output();
     match here {
         Ok(out) if out.status.success() => {}
         Ok(_) => {
@@ -60,7 +61,7 @@ pub async fn restart(client: &HttpClient, reason: &str) -> Result<serde_json::Va
     let warning = record_intent(client, reason).await;
     match std::process::Command::new("docker")
         .args(["restart", CONTAINER])
-        .output()
+        .run_output()
     {
         Ok(out) if out.status.success() => {
             Ok(serde_json::json!({ "restarted": CONTAINER, "reason": reason, "warning": warning }))

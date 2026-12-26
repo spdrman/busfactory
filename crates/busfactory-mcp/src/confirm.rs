@@ -24,6 +24,7 @@ use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use busfactory_depot_core::probe::HostReport;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
     ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema, Implementation,
@@ -34,32 +35,92 @@ use serde_json::{json, Value};
 
 use busfactory_core::mcp_tools::{by_name, Confirmation, Cost};
 
+use crate::plan::{say, sorted, Plan, World};
 use crate::Server;
+
+mod approval {
+    use super::*;
+
+    pub struct Approved {
+        plan: Plan,
+    }
+
+    impl std::fmt::Debug for Approved {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("Approved")
+                .field("tool", &self.plan.tool)
+                .finish()
+        }
+    }
+
+    impl Approved {
+        pub(super) fn new(plan: Plan) -> Self {
+            Self { plan }
+        }
+
+        pub fn tool(&self) -> &str {
+            &self.plan.tool
+        }
+
+        pub(crate) fn plan(&self) -> &Plan {
+            &self.plan
+        }
+    }
+
+    pub(crate) struct Ticket {
+        name: String,
+        args: Value,
+        world: Option<World>,
+        resolved: bool,
+    }
+
+    impl Ticket {
+        pub(super) fn open(name: &str, args: Value) -> Self {
+            Self {
+                name: name.to_owned(),
+                args,
+                world: None,
+                resolved: false,
+            }
+        }
+
+        pub(super) fn planned(plan: Plan) -> Self {
+            Self {
+                name: plan.tool,
+                args: plan.args,
+                world: plan.world,
+                resolved: true,
+            }
+        }
+
+        pub(crate) fn name(&self) -> &str {
+            &self.name
+        }
+
+        pub(crate) fn args(&self) -> &Value {
+            &self.args
+        }
+
+        pub(crate) fn world(&self) -> Option<&World> {
+            self.world.as_ref()
+        }
+
+        pub(crate) fn resolved(&self) -> bool {
+            self.resolved
+        }
+    }
+}
+
+pub use approval::Approved;
+pub(crate) use approval::Ticket;
+
+pub(crate) enum Gate {
+    Stop(CallToolResponse),
+    Go(Option<Approved>),
+}
 
 pub(crate) fn names_the_tool(tool: &str) -> bool {
     crate::depot_admin::is_ours(tool) || tool == crate::setup::APPLY
-}
-
-fn is_bidi(c: char) -> bool {
-    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{061c}' | '\u{feff}')
-}
-
-pub(crate) fn shown(text: &str) -> String {
-    let mut quoted = String::from('"');
-    for c in text.chars().filter(|c| !c.is_control() && !is_bidi(*c)) {
-        if c == '"' || c == '\\' {
-            quoted.push('\\');
-        }
-        quoted.push(c);
-    }
-    quoted.push('"');
-    quoted
-}
-
-fn plain(text: &str) -> String {
-    text.chars()
-        .filter(|c| *c == '\n' || (!c.is_control() && !is_bidi(*c)))
-        .collect()
 }
 
 fn gated(tool: &str) -> bool {
@@ -111,15 +172,10 @@ impl Default for ConfirmConfig {
 pub(crate) struct Confirm {
     config: ConfirmConfig,
     codec: RequestStateCodec,
-    /// Nonces already redeemed, with when. A state is single use; entries older than the ttl are
-    /// dropped because the state they belong to has expired by then anyway.
     used: Mutex<HashMap<String, Instant>>,
-    approved: Mutex<HashMap<Vec<u8>, (Instant, String)>>,
 }
 
 impl Confirm {
-    /// A fresh key every time: states from another process, or from before a `with_confirm`,
-    /// do not open.
     pub(crate) fn new(config: ConfirmConfig) -> Self {
         let key = rand::random::<[u8; RequestStateCodec::MIN_KEY_LENGTH]>();
         let codec =
@@ -128,75 +184,195 @@ impl Confirm {
             config,
             codec,
             used: Mutex::new(HashMap::new()),
-            approved: Mutex::new(HashMap::new()),
         }
     }
 }
 
-/// The bytes a state is bound to: tool, arguments (keys sorted, so their order on the wire does
-/// not matter) and who is calling. They are mixed into the tag and not stored in it.
-fn binding(
-    tool: &str,
-    args: &Value,
-    client: Option<&Implementation>,
-    evidence: Option<&str>,
-) -> Vec<u8> {
-    fn sorted(v: &Value) -> Value {
-        match v {
-            Value::Object(m) => {
-                let sorted: BTreeMap<&String, Value> =
-                    m.iter().map(|(k, v)| (k, sorted(v))).collect();
-                json!(sorted)
-            }
-            Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
-            other => other.clone(),
-        }
-    }
+fn binding(tool: &str, args: &Value, client: Option<&Implementation>, plan: &Plan) -> Vec<u8> {
     let who = client.map_or(String::new(), |c| format!("{}\u{1}{}", c.name, c.version));
     format!(
         "busfactory-mcp-confirm\u{0}{tool}\u{0}{}\u{0}{who}\u{0}{}",
         sorted(args),
-        evidence.unwrap_or_default()
+        plan.fingerprint()
     )
     .into_bytes()
 }
 
+fn generic_message(tool: &str, args: &Value, name: &str) -> String {
+    match tool {
+        "session_send" => say("Confirm: send a prompt to the live busfactory session {}.", &[name]),
+        "session_command" => say("Confirm: run a command in the live busfactory session {}.", &[name]),
+        "session_cancel" => say("Confirm: cancel a run in the live busfactory session {}.", &[name]),
+        "session_permission" => say("Confirm: answer a permission prompt of the live busfactory session {}.", &[name]),
+        "attached_journey_resume" => say("Confirm: carry on an attached journey in the live busfactory session {}.", &[name]),
+        "attached_journey_cancel" => say("Confirm: cancel an attached journey in the live busfactory session {}.", &[name]),
+        "attached_route_run" => say("Confirm: start the route {} on your attached session.", &[name]),
+        "route_run" => say("Confirm: start a journey of the route {}.", &[name]),
+        "journey_resume" => say("Confirm: carry on a journey of the route {}.", &[name]),
+        "driver_run" => say("Confirm: start a shift of the driver {}.", &[name]),
+        "driver_eval" => say("Confirm: run every eval case of the driver {}: each case starts a run of it, which costs what it costs, and then runs the case's done_when command.", &[name]),
+        "config_edit" => say(
+            "Confirm: set {} in the user config to {}.",
+            &[args["key"].as_str().unwrap_or("?"), &args["value"].to_string()],
+        ),
+        t if crate::cmd::changes(t) => say("Confirm: run {} on this project ({}).", &[t, name]),
+        "route_update" => say("Confirm: overwrite the route {}.", &[name]),
+        _ => say("Confirm: create the route {}.", &[name]),
+    }
+}
+
 impl Server {
-    /// Replaces how this server confirms (`--confirm`, the run cap, the ttl).
     pub fn with_confirm(mut self, config: ConfirmConfig) -> Self {
         self.confirm = Confirm::new(config);
         self
     }
 
-    /// The form to put in front of the user for this call, or `None` when it can't be put: confirmation
-    /// is off, the tool asks nothing, or the target to retype is missing. `confirm` refuses the call in
-    /// the last case, so a `None` for a tool that asks is never a go-ahead.
-    ///
-    /// `name` is a string of exactly the route's length. rmcp's form schema has no `pattern`
-    /// keyword, so the exact text is enforced here on the answer; the length bounds only stop a
-    /// form that cannot match.
-    pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
-        let evidence = self.evidence(tool, args);
-        self.form_for(tool, args, evidence.as_deref())
-    }
-
-    fn form_for(
+    pub(crate) fn plan(
         &self,
         tool: &str,
         args: &Value,
-        evidence: Option<&str>,
+        world: Option<&World>,
+    ) -> Result<Plan, String> {
+        if !gated(tool) {
+            return Err(format!("{tool} asks nothing"));
+        }
+        let name = self
+            .confirmation_target(tool, args)
+            .ok_or("the call names no target the confirmation can ask about")?;
+        let n = name.as_str();
+        let (resolved, message, world) = match tool {
+            t if crate::depot_fleet::is_ours(t) && t != "depot_guard_update" => (
+                args.clone(),
+                crate::depot_fleet::confirm_message(t, args, n),
+                None,
+            ),
+            crate::setup::APPLY => {
+                let reports = world
+                    .and_then(|w| w.reports.as_deref())
+                    .ok_or("the hosts have to be probed before the steps are known")?;
+                (
+                    args.clone(),
+                    self.setup_message(args, reports)?,
+                    world.cloned(),
+                )
+            }
+            "depot_guard_update" => match world.and_then(|w| w.guard.clone()) {
+                Some((image, command)) => {
+                    let mut resolved = args.clone();
+                    resolved["image"] = json!(image);
+                    let message = format!(
+                        "{}{}",
+                        crate::depot_fleet::confirm_message(tool, &resolved, n),
+                        say(" The command it runs here: {}", &[&command])
+                    );
+                    (resolved, message, world.cloned())
+                }
+                None => (
+                    args.clone(),
+                    crate::depot_fleet::confirm_message(tool, args, n),
+                    None,
+                ),
+            },
+            t if crate::depot_admin::is_ours(t) => {
+                let (resolved, message) = self.admin_plan(t, args)?;
+                (resolved, message, None)
+            }
+            t if t.starts_with("extension_") => {
+                let (resolved, message) = self.extension_plan(t, args);
+                (resolved, message, None)
+            }
+            _ => (args.clone(), generic_message(tool, args, n), None),
+        };
+        Ok(Plan {
+            tool: tool.to_owned(),
+            args: resolved,
+            given: args.clone(),
+            message,
+            world,
+        })
+    }
+
+    fn setup_message(&self, args: &Value, reports: &[HostReport]) -> Result<String, String> {
+        let setup = self.setup.as_ref().ok_or("no setup backend")?;
+        let mut lines = vec!["Confirm: run the setup on these hosts, step by step.".to_owned()];
+        for host in args["hosts"].as_array().into_iter().flatten() {
+            let field =
+                |key: &str, none: &'static str| host[key].as_str().unwrap_or(none).to_owned();
+            lines.push(say(
+                "  host {} over ssh {} at address {}",
+                &[
+                    &field("name", "?"),
+                    &field("ssh", "(this machine)"),
+                    &field("address", "(none)"),
+                ],
+            ));
+        }
+        let plan = setup.plan(reports);
+        let steps = plan["steps"].as_array().cloned().unwrap_or_default();
+        if steps.is_empty() {
+            lines.push(say("  no steps: {}", &[&plan.to_string()]));
+        }
+        for step in steps {
+            let field = |key: &str| step[key].as_str().unwrap_or("").to_owned();
+            lines.push(say(
+                "  step {} on {}: {}",
+                &[&field("id"), &field("host"), &field("summary")],
+            ));
+        }
+        Ok(lines.join("\n"))
+    }
+
+    pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
+        let plan = self.plan(tool, args, None).ok()?;
+        self.form_from(&plan, args)
+    }
+
+    pub async fn confirmation_form_async(
+        &self,
+        tool: &str,
+        args: &Value,
     ) -> Option<ElicitRequestParams> {
+        let world = self.world(tool, args).await;
+        let plan = self.plan(tool, args, world.as_ref()).ok()?;
+        self.form_from(&plan, args)
+    }
+
+    pub(crate) async fn world(&self, tool: &str, args: &Value) -> Option<World> {
+        match tool {
+            crate::setup::APPLY => {
+                let shell = self.host_shell.as_ref()?;
+                let reports = crate::hosts::probe_reports(shell, args, tool).await.ok()?;
+                Some(World {
+                    reports: Some(reports),
+                    guard: None,
+                })
+            }
+            "depot_guard_update" => {
+                let fleet = self.fleet.as_ref()?;
+                let bus = args.get("bus")?.as_str()?;
+                let image = args.get("image").and_then(Value::as_str);
+                let gpu = args.get("gpu_image").and_then(Value::as_str).map(|g| {
+                    (
+                        g,
+                        args.get("gpu_expect").and_then(Value::as_u64).unwrap_or(1) as u32,
+                    )
+                });
+                let guard = fleet.guard_resolve(bus, image, gpu).await.ok()?;
+                Some(World {
+                    reports: None,
+                    guard: Some(guard),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn form_from(&self, plan: &Plan, args: &Value) -> Option<ElicitRequestParams> {
+        let tool = plan.tool.as_str();
         if !self.confirm.config.elicit || !gated(tool) {
             return None;
         }
-        if tool == "depot_lab_host" && evidence.is_none() {
-            return None;
-        }
-        if tool == "depot_disk_probe" && self.plan_lines(tool, args, None).is_empty() {
-            return None;
-        }
         let name = self.confirmation_target(tool, args)?;
-        let name = name.as_str();
         let len = name.chars().count();
         let session = session_gated(tool);
         let (title, description) = match session {
@@ -248,66 +424,16 @@ impl Server {
         }
         let schema = json!({ "type": "object", "properties": properties, "required": required });
         let schema = ElicitationSchema::from_json_schema(schema.as_object()?.clone()).ok()?;
-        let name = shown(name);
-        let name = name.as_str();
-        let message = match tool {
-            "session_send" => {
-                format!("Confirm: send a prompt to the live busfactory session {name}.")
-            }
-            "session_command" => {
-                format!("Confirm: run a command in the live busfactory session {name}.")
-            }
-            "session_cancel" => {
-                format!("Confirm: cancel a run in the live busfactory session {name}.")
-            }
-            "session_permission" => format!(
-                "Confirm: answer a permission prompt of the live busfactory session {name}."
-            ),
-            "attached_journey_resume" => format!(
-                "Confirm: carry on an attached journey in the live busfactory session {name}."
-            ),
-            "attached_journey_cancel" => format!(
-                "Confirm: cancel an attached journey in the live busfactory session {name}."
-            ),
-            "attached_route_run" => {
-                format!("Confirm: start the route {name} on your attached session.")
-            }
-            "route_run" => format!("Confirm: start a journey of the route {name}."),
-            "journey_resume" => format!("Confirm: carry on a journey of the route {name}."),
-            "driver_run" => format!("Confirm: start a shift of the driver {name}."),
-            t if crate::depot_fleet::is_ours(t) => {
-                crate::depot_fleet::confirm_message(t, args, name)
-            }
-            "depot_lab_host" | "depot_disk_probe" => format!(
-                "Confirm: {}",
-                crate::depot_admin::announce_with(tool, args, self.plan_lines(tool, args, evidence))
-            ),
-            t if names_the_tool(t) => {
-                format!("Confirm: {}.", crate::depot_admin::announce(t, args))
-            }
-            "driver_eval" => format!(
-                "Confirm: run every eval case of the driver {name}: each case starts a run of it, which costs what it costs, and then runs the case's done_when command."
-            ),
-            "config_edit" => format!(
-                "Confirm: set {} in the user config to {}.",
-                args["key"].as_str().unwrap_or("?"),
-                args["value"]
-            ),
-            t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
-            t if t.starts_with("extension_") => self.extension_confirmation(t, args, evidence),
-            "route_update" => format!("Confirm: overwrite the route {name}."),
-            _ => format!("Confirm: create the route {name}."),
-        };
         Some(ElicitRequestParams::FormElicitationParams {
             meta: None,
-            message: self.redactor.redact(&plain(&message)).into_owned(),
+            message: self.redactor.redact(&plan.message).into_owned(),
             requested_schema: schema,
         })
     }
 
     /// What the form asks the user to retype: the route's name, or the last eight characters
     /// (the random part) of the live session's id.
-    fn confirmation_target(&self, tool: &str, args: &Value) -> Option<String> {
+    pub(crate) fn confirmation_target(&self, tool: &str, args: &Value) -> Option<String> {
         if crate::depot_fleet::is_ours(tool) {
             return crate::depot_fleet::target(tool, args);
         }
@@ -402,9 +528,19 @@ impl Server {
         args: &Value,
         client: Option<&Implementation>,
     ) -> Option<InputRequiredResult> {
-        let evidence = self.evidence(tool, args);
-        let form = self.form_for(tool, args, evidence.as_deref())?;
-        let bound = binding(tool, args, client, evidence.as_deref());
+        self.ask_with(tool, args, client, None)
+    }
+
+    fn ask_with(
+        &self,
+        tool: &str,
+        args: &Value,
+        client: Option<&Implementation>,
+        world: Option<&World>,
+    ) -> Option<InputRequiredResult> {
+        let plan = self.plan(tool, args, world).ok()?;
+        let form = self.form_from(&plan, args)?;
+        let bound = binding(tool, args, client, &plan);
         let state = self.confirm.codec.seal_with(
             ulid::Ulid::new().to_string().as_bytes(),
             &SealOptions::new()
@@ -418,9 +554,9 @@ impl Server {
         Some(InputRequiredResult::new(Some(asks), Some(state)))
     }
 
-    /// The `2026-07-28` retry: the state must open for this tool, these arguments and this
-    /// client, must not have been used, and the answer must pass `confirmation_check`. A state
-    /// is spent the moment it opens, whatever the answer was.
+    /// The `2026-07-28` retry: the state must open for this tool, these arguments, this client and
+    /// the plan as it is now, must not have been used, and the answer must pass
+    /// `confirmation_check`. A state is spent the moment it opens, whatever the answer was.
     pub fn confirmation_resume(
         &self,
         tool: &str,
@@ -428,12 +564,26 @@ impl Server {
         client: Option<&Implementation>,
         state: &str,
         answers: Option<&InputResponses>,
-    ) -> Result<(), String> {
-        let evidence = self.evidence(tool, args);
+    ) -> Result<Approved, String> {
+        self.resume_with(tool, args, client, state, answers, None)
+    }
+
+    fn resume_with(
+        &self,
+        tool: &str,
+        args: &Value,
+        client: Option<&Implementation>,
+        state: &str,
+        answers: Option<&InputResponses>,
+        world: Option<&World>,
+    ) -> Result<Approved, String> {
+        let plan = self
+            .plan(tool, args, world)
+            .map_err(|_| REFUSED.to_owned())?;
         let nonce = self
             .confirm
             .codec
-            .open_with(state, &binding(tool, args, client, evidence.as_deref()))
+            .open_with(state, &binding(tool, args, client, &plan))
             .map_err(|_| REFUSED.to_owned())?;
         {
             let mut used = self.confirm.used.lock().unwrap_or_else(|e| e.into_inner());
@@ -453,22 +603,56 @@ impl Server {
             "the answer to the confirmation is not an elicitation result".to_owned()
         })?;
         self.confirmation_check(tool, args, &answer)?;
-        self.approve(tool, args, client, evidence);
-        Ok(())
+        self.note_answer(tool, args, client, None);
+        Ok(Approved::new(plan))
     }
 
-    /// The stop `call_tool` runs before `call`: `None` lets the call go on, `Some(response)` is
-    /// the whole answer (`input_required`, or an `isError` result that says why).
+    fn note_answer(
+        &self,
+        tool: &str,
+        args: &Value,
+        client: Option<&Implementation>,
+        addr: Option<SocketAddr>,
+    ) {
+        self.audit.record(
+            client,
+            addr,
+            "confirm/answered",
+            Some(tool),
+            None,
+            None,
+            args,
+            true,
+            Duration::ZERO,
+        );
+    }
+
+    pub(crate) fn ticket(&self, name: &str, args: &Value, approved: Option<Approved>) -> Ticket {
+        if let Some(approved) = approved {
+            return Ticket::planned(approved.plan().clone());
+        }
+        if gated(name) && !name.starts_with("extension_") {
+            if let Ok(plan) = self.plan(name, args, None) {
+                return Ticket::planned(plan);
+            }
+        }
+        Ticket::open(name, args.clone())
+    }
+
+    /// The stop `call_tool` runs before the call: `Go(None)` lets it go on unasked, `Go(Some(_))`
+    /// carries what the person was shown and said yes to, and `Stop` is the whole answer
+    /// (`input_required`, or an `isError` result that says why).
     ///
     /// A client that did not declare `elicitation` is never asked, and a client that did is refused
     /// when the form can't name the target. A call to a tool that is off is let through (the `-32602` for that comes from `call`).
+    /// Whoever answers, the server cannot tell a person from a client that answers for itself.
     pub(crate) async fn confirm(
         &self,
         request: &CallToolRequestParams,
         context: &RequestContext<RoleServer>,
         client: Option<&Implementation>,
         addr: Option<SocketAddr>,
-    ) -> Option<CallToolResponse> {
+    ) -> Gate {
         let tool = request.name.as_ref();
         if !self.confirm.config.elicit
             || !gated(tool)
@@ -478,50 +662,42 @@ impl Server {
                 .iter()
                 .any(|t| t.name == tool)
         {
-            return None;
+            return Gate::Go(None);
         }
         let declared = context.client_capabilities().and_then(|c| c.elicitation);
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
         let started = Instant::now();
+        let refuse = |action: &str, text: String| {
+            self.audit.record(
+                client,
+                addr,
+                action,
+                Some(tool),
+                None,
+                None,
+                &args,
+                false,
+                started.elapsed(),
+            );
+            Gate::Stop(CallToolResponse::from(CallToolResult::error(vec![
+                ContentBlock::text(text),
+            ])))
+        };
         if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
             if !by_name(tool).is_some_and(|r| r.person) {
-                return None;
+                return Gate::Go(None);
             }
-            self.audit.record(
-                client,
-                addr,
-                "confirm/refused",
-                Some(tool),
-                None,
-                None,
-                &args,
-                false,
-                started.elapsed(),
-            );
-            return Some(CallToolResponse::from(CallToolResult::error(vec![
-                ContentBlock::text(format!(
-                    "{tool} has to be confirmed by a person and this client cannot be asked (it did not declare elicitation), so nothing was done. A person can start the server with --confirm never to run it without being asked"
-                )),
-            ])));
+            return refuse("confirm/refused", format!(
+                "{tool} has to be confirmed by a person and this client cannot be asked (it did not declare elicitation), so nothing was done. A person can start the server with --confirm never to run it without being asked"
+            ));
         }
-        let evidence = self.evidence(tool, &args);
-        let Some(form) = self.form_for(tool, &args, evidence.as_deref()) else {
-            self.audit.record(
-                client,
-                addr,
-                "confirm/refused",
-                Some(tool),
-                None,
-                None,
-                &args,
-                false,
-                started.elapsed(),
-            );
-            return Some(CallToolResponse::from(CallToolResult::error(vec![
-                ContentBlock::text(
-                    "the call names no target the confirmation can ask about (the argument is missing, empty, of the wrong type or names nothing this server knows), so nothing was written or started",
-                ),
-            ])));
+        let world = self.world(tool, &args).await;
+        let planned = self
+            .plan(tool, &args, world.as_ref())
+            .ok()
+            .and_then(|plan| self.form_from(&plan, &args).map(|form| (plan, form)));
+        let Some((plan, form)) = planned else {
+            return refuse("confirm/refused", "the call names no target the confirmation can ask about (the argument is missing, empty, of the wrong type or names nothing this server knows), or what it would do cannot be worked out, so nothing was written or started".to_owned());
         };
         let stateless = context
             .protocol_version()
@@ -530,7 +706,9 @@ impl Server {
         let verdict = if stateless {
             match request.request_state.as_deref() {
                 None => {
-                    let asked = self.confirmation_ask(tool, &args, client)?;
+                    let Some(asked) = self.ask_with(tool, &args, client, world.as_ref()) else {
+                        return Gate::Go(None);
+                    };
                     self.audit.record(
                         client,
                         addr,
@@ -542,21 +720,32 @@ impl Server {
                         true,
                         started.elapsed(),
                     );
-                    return Some(CallToolResponse::InputRequired(asked));
+                    return Gate::Stop(CallToolResponse::InputRequired(asked));
                 }
-                Some(state) => self.confirmation_resume(
+                Some(state) => self.resume_with(
                     tool,
                     &args,
                     client,
                     state,
                     request.input_responses.as_ref(),
+                    world.as_ref(),
                 ),
             }
         } else {
             match context.peer.create_elicitation_with_timeout(form, Some(ASK_TIMEOUT)).await {
-                Ok(answer) => self.confirmation_check(tool, &args, &answer).map(|()| {
-                    self.approve(tool, &args, client, evidence.clone());
-                }),
+                Ok(answer) => match self.confirmation_check(tool, &args, &answer) {
+                    Err(why) => Err(why),
+                    Ok(()) => {
+                        let again = self.world(tool, &args).await;
+                        match self.plan(tool, &args, again.as_ref()) {
+                            Ok(now) if now.fingerprint() == plan.fingerprint() => {
+                                self.note_answer(tool, &args, client, addr);
+                                Ok(Approved::new(now))
+                            }
+                            _ => Err("what the call would do changed after the question was put, so nothing was written or started. Call the tool again to be asked again".to_owned()),
+                        }
+                    }
+                },
                 Err(e) => Err(format!(
                     "the client did not answer the confirmation ({}), so nothing was written or started",
                     self.redactor.redact(&e.to_string())
@@ -564,65 +753,8 @@ impl Server {
             }
         };
         match verdict {
-            Ok(()) => None,
-            Err(why) => {
-                self.audit.record(
-                    client,
-                    addr,
-                    "confirm/refused",
-                    Some(tool),
-                    None,
-                    None,
-                    &args,
-                    false,
-                    started.elapsed(),
-                );
-                Some(CallToolResponse::from(CallToolResult::error(vec![
-                    ContentBlock::text(why),
-                ])))
-            }
+            Ok(approved) => Gate::Go(Some(approved)),
+            Err(why) => refuse("confirm/refused", why),
         }
-    }
-}
-
-impl Server {
-    fn evidence(&self, tool: &str, args: &Value) -> Option<String> {
-        match tool {
-            "depot_lab_host" => self.lab_text(args),
-            t if t.starts_with("extension_") => self.extension_evidence(t, args),
-            _ => None,
-        }
-    }
-
-    fn approve(
-        &self,
-        tool: &str,
-        args: &Value,
-        client: Option<&Implementation>,
-        evidence: Option<String>,
-    ) {
-        let Some(evidence) = evidence else { return };
-        let mut approved = self
-            .confirm
-            .approved
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        approved.retain(|_, (at, _)| now.duration_since(*at) < self.confirm.config.ttl);
-        approved.insert(binding(tool, args, client, None), (now, evidence));
-    }
-
-    pub(crate) fn approved(
-        &self,
-        tool: &str,
-        args: &Value,
-        client: Option<&Implementation>,
-    ) -> Option<String> {
-        self.confirm
-            .approved
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&binding(tool, args, client, None))
-            .map(|(_, evidence)| evidence)
     }
 }

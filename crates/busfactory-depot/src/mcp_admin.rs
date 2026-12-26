@@ -116,11 +116,6 @@ impl DepotAdmin for Admin {
                 })
                 .await
             }
-            "depot_config_set" => {
-                let (key, value) = (required(args, "key")?, required(args, "value")?);
-                let written = crate::cli::set_client_setting(self.config.as_deref(), &key, &value)?;
-                Ok(json!({"key": key, "path": written}))
-            }
             "depot_backup_status" => crate::backup_cli::status_report(&self.load()?),
             "depot_backup_drill" => {
                 let backup = path(args, "backup").unwrap_or_default();

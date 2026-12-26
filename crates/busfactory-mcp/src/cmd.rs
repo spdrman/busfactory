@@ -11,6 +11,7 @@
 //! gets `BUSFACTORY_I_KNOW`, a bundle install never gets `--allow gates`, and a task input goes on
 //! its stdin. The audit line of every call carries `via: "mcp"`.
 
+use busfactory_core::process::Run;
 use std::io::{Read, Write};
 use std::path::{Component, Path};
 use std::process::{Command, Stdio};
@@ -296,16 +297,13 @@ impl Server {
         if !pos.is_empty() {
             child.arg("--").args(&pos);
         }
-        child
-            .env_remove("BUSFACTORY_I_KNOW")
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = match child.spawn() {
+        child.env_remove("BUSFACTORY_I_KNOW");
+        let input = if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
+        let mut child = match child.run_spawn(input, Stdio::piped(), Stdio::piped()) {
             Ok(c) => c,
             Err(e) => return Ok(self.fail(format!("could not start busfactory: {e}"))),
         };

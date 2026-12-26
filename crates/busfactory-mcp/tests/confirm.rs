@@ -245,7 +245,7 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
                 .unwrap(),
         )
     };
-    let refused = |r: Result<(), String>, what: &str| {
+    let refused = |r: Result<busfactory_mcp::Approved, String>, what: &str| {
         let e = r.expect_err(what);
         assert!(e.contains("Nothing was written or started"), "{what}: {e}");
     };

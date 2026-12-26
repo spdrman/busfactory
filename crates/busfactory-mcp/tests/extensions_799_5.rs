@@ -540,7 +540,7 @@ fn j818_the_form_says_whether_the_program_is_on_the_allowlist_and_which_way() {
     Registry::publish(&registry_dir(&home), &dir).unwrap();
     let on = said(&format!("{ID}@0.2.0"));
     assert!(
-        on.contains("program claude (on the host's allowlist)"),
+        on.contains("program \\\"claude\\\" (on the host's allowlist)"),
         "{on}"
     );
     assert!(!on.contains("so it will not run"), "{on}");

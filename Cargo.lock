@@ -631,6 +631,7 @@ name = "busfactory-depot-core"
 version = "0.4.2"
 dependencies = [
  "async-trait",
+ "busfactory-core",
  "hmac 0.12.1",
  "ignore",
  "regex",

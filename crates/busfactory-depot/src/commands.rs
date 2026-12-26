@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1619,7 +1620,7 @@ async fn send(
                 std::process::Command::new("git")
                     .args(args)
                     .current_dir(root)
-                    .output()
+                    .run_output()
                     .ok()
                     .filter(|o| o.status.success())
                     .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())

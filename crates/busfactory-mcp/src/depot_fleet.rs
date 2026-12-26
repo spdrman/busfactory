@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::confirm::shown;
+use crate::plan::say;
 use async_trait::async_trait;
 use busfactory_depot_core::api::CacheDrop;
 use busfactory_depot_core::config::{parse_duration_seconds, Role};
@@ -49,6 +49,15 @@ pub trait Fleet: Send + Sync {
         image: Option<&str>,
         gpu: Option<(&str, u32)>,
     ) -> Result<Value, DepotError>;
+
+    async fn guard_resolve(
+        &self,
+        _bus: &str,
+        image: Option<&str>,
+        _gpu: Option<(&str, u32)>,
+    ) -> Result<(String, String), DepotError> {
+        Ok((image.unwrap_or_default().to_owned(), String::new()))
+    }
 }
 
 pub(crate) fn is_ours(name: &str) -> bool {
@@ -272,15 +281,25 @@ pub(crate) fn target(tool: &str, args: &Value) -> Option<String> {
 }
 
 pub(crate) fn confirm_message(tool: &str, args: &Value, target: &str) -> String {
+    let field = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
     match tool {
-        "depot_yard_maintain" if args["now"] == true => format!("Confirm: take the bus {target} out of placement now. Its label comes off at once and the passengers riding there are stopped."),
-        "depot_yard_maintain" => format!("Confirm: drain the bus {target}. It takes no new passengers, the ones riding finish, then its label comes off and it waits in the yard until it is checked in again."),
-        "depot_bus_check_out" => format!("Confirm: take the bus {target} out of the fleet. Its label is dropped and its name leaves fleet.expected_buses in the depot config on this machine."),
-        "depot_guard_update" if args.get("gpu_image").is_some() => format!("Confirm: update the guard service of the bus {target} in place to a new image, running docker on this machine, and run the card probe from {}: the guard service then gets the Docker socket and runs as root, which is control of the whole swarm.", shown(args["gpu_image"].as_str().unwrap_or("?"))),
-        "depot_guard_update" => format!("Confirm: update the guard service of the bus {target} in place to a new image, running docker on this machine."),
-        _ => match args.get("forget_bus").and_then(Value::as_str).map(shown) {
-            Some(bus) => format!("Confirm: forget the cache copies the bus {bus} held for {target} without asking the bus. Do this only for a bus that is gone for good."),
-            None => format!("Confirm: remove the build cache {target} on every bus. It is refused while a passenger holds it."),
+        "depot_yard_maintain" if args["now"] == true => say("Confirm: take the bus {} out of placement now. Its label comes off at once and the passengers riding there are stopped.", &[target]),
+        "depot_yard_maintain" => say("Confirm: drain the bus {}. It takes no new passengers, the ones riding finish, then its label comes off and it waits in the yard until it is checked in again.", &[target]),
+        "depot_bus_check_out" => say("Confirm: take the bus {} out of the fleet. Its label is dropped and its name leaves fleet.expected_buses in the depot config on this machine.", &[target]),
+        "depot_guard_update" => {
+            let image = field("image");
+            let mut said = say(
+                "Confirm: update the guard service of the bus {} in place to the image {}, running docker on this machine. The service carries the depot guard token.",
+                &[target, image.as_deref().filter(|i| !i.is_empty()).unwrap_or("the guard image setup.toml names for the bus")],
+            );
+            if let Some(gpu) = field("gpu_image") {
+                said.push_str(&say(" It also runs the card probe from {}: the guard service then gets the Docker socket and runs as root, which is control of the whole swarm.", &[&gpu]));
+            }
+            said
+        }
+        _ => match field("forget_bus") {
+            Some(bus) => say("Confirm: forget the cache copies the bus {} held for {} without asking the bus. Do this only for a bus that is gone for good.", &[&bus, target]),
+            None => say("Confirm: remove the build cache {} on every bus. It is refused while a passenger holds it.", &[target]),
         },
     }
 }

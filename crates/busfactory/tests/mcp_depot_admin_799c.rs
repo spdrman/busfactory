@@ -351,33 +351,6 @@ fn state_move_is_the_json_of_the_cli_799() {
 }
 
 #[test]
-fn config_set_stays_a_command_for_the_keyboard_and_a_refusal_for_the_tool_799() {
-    let home = xdg_temp();
-    let f = fleet(home.path());
-    let config = f.operator();
-    let (code, cli) = f.cli(
-        &config,
-        None,
-        &["config", "set", "client.url", "https://one.example:1"],
-    );
-    assert_eq!(code, 0, "{cli}");
-    let before = std::fs::read_to_string(&config).unwrap();
-    let mut c = f.mcp(&config, None);
-    for key in [
-        "client.url",
-        "client.token_file",
-        "client.ca_file",
-        "server.state_dir",
-    ] {
-        let reply = c.call("depot_config_set", json!({"key": key, "value": "/x"}));
-        let shown = format!("{reply:?}");
-        assert!(!shown.contains("/x\""), "the value is not echoed: {shown}");
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), before, "{key}");
-    }
-    c.finish();
-}
-
-#[test]
 fn lab_host_is_the_json_of_the_cli_799() {
     let home = xdg_temp();
     let f = fleet(home.path());
@@ -567,10 +540,6 @@ fn a_client_that_cannot_be_asked_is_refused_for_the_tools_that_need_a_person_and
             json!({"target_host": "new.example", "state_dir": restored, "restore_dir": restored, "new_url": "https://new.example:1", "dry_run": true}),
         ),
         ("depot_state_move", json!({"to": moved})),
-        (
-            "depot_config_set",
-            json!({"key": "client.url", "value": "https://two.example:1"}),
-        ),
         ("depot_cache_drop", json!({"key": "k"})),
         ("depot_lab_host", json!({"inventory": inventory})),
     ];
@@ -818,32 +787,6 @@ fn disk_probe_shows_the_exact_docker_command_before_it_runs_818() {
         assert!(message.contains(part), "{part}: {message}");
     }
     assert!(!log.exists(), "docker ran before the answer");
-}
-
-#[test]
-fn config_set_cannot_change_where_the_token_goes_818() {
-    let home = xdg_temp();
-    let f = fleet(home.path());
-    let config = f.operator();
-    let before = std::fs::read(&config).unwrap();
-    let mut c = f.mcp(&config, None);
-    for (key, value) in [
-        ("client.url", "https://two.example:1"),
-        ("client.token_file", "/etc/other-token"),
-        ("client.ca_file", "/etc/other-ca.pem"),
-    ] {
-        let reply = c
-            .call("depot_config_set", json!({"key": key, "value": value}))
-            .unwrap();
-        assert_eq!(reply["isError"], true, "{key}: {reply}");
-        let text = reply["content"][0]["text"].as_str().unwrap();
-        assert!(
-            text.contains("busfactory depot config set"),
-            "{key}: {text}"
-        );
-        assert!(!text.contains(value), "{key}: {text}");
-    }
-    assert_eq!(std::fs::read(&config).unwrap(), before);
 }
 
 #[test]

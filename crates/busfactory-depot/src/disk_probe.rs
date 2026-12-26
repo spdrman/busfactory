@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,7 +62,31 @@ pub fn probe_args(
     args
 }
 
+fn sweep_stale_probe_directories(volume: &str) {
+    let Ok(entries) = std::fs::read_dir(volume) else {
+        return;
+    };
+    let limit = std::time::Duration::from_secs(3600);
+    for entry in entries.flatten() {
+        let named = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".busfactory-probe-");
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_dir())
+            .and_then(|m| m.modified().ok())
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age > limit);
+        if named && old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn probe_directory(volume: &str) -> Result<(PathBuf, String, String), String> {
+    sweep_stale_probe_directories(volume);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -78,7 +103,7 @@ pub fn plan(volumes: &[String], rounds: usize) -> Vec<String> {
     let id = |flag: &str| {
         Command::new("id")
             .arg(flag)
-            .output()
+            .run_output()
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
@@ -200,7 +225,7 @@ pub fn probe(
         let output = Command::new(&words[0])
             .args(&words[1..])
             .args(args)
-            .output()
+            .run_output()
             .map_err(|e| e.to_string())?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())

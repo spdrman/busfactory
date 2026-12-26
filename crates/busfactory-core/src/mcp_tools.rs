@@ -130,7 +130,6 @@ pub enum ToolId {
     DepotReport,
     DepotTune,
     DepotStateMove,
-    DepotConfigSet,
     DepotBackupStatus,
     DepotBackupDrill,
     DepotBackupRestore,
@@ -195,7 +194,7 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
     }
 }
 
-pub static TABLE: [Row; 135] = [
+pub static TABLE: [Row; 134] = [
     row(ToolId::RouteList, "route_list", Needs::Always),
     row(ToolId::RouteGet, "route_get", Needs::Always),
     row(ToolId::RouteExplain, "route_explain", Needs::Always),
@@ -677,6 +676,7 @@ pub static TABLE: [Row; 135] = [
     row(ToolId::ExtensionList, "extension_list", Needs::Cap("tools")),
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::ExtensionEnable,
             "extension_enable",
@@ -738,15 +738,6 @@ pub static TABLE: [Row; 135] = [
         ..row(
             ToolId::DepotStateMove,
             "depot_state_move",
-            Needs::HostsCap("depot-control"),
-        )
-    },
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotConfigSet,
-            "depot_config_set",
             Needs::HostsCap("depot-control"),
         )
     },

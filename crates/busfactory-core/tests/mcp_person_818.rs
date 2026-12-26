@@ -5,7 +5,6 @@ const PERSON: [&str; 12] = [
     "depot_backup_restore",
     "depot_failover",
     "depot_state_move",
-    "depot_config_set",
     "depot_cache_drop",
     "depot_lab_host",
     "depot_guard_update",
@@ -13,6 +12,7 @@ const PERSON: [&str; 12] = [
     "depot_bus_check_out",
     "depot_disk_probe",
     "depot_setup_apply",
+    "extension_enable",
 ];
 
 const RUNS_UNASKED: [&str; 11] = [

@@ -1,3 +1,4 @@
+use busfactory_core::process::Run;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -37,10 +38,7 @@ impl Server {
             .arg("--json")
             .args(args)
             .env_remove("BUSFACTORY_I_KNOW")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .run_spawn(Stdio::null(), Stdio::piped(), Stdio::piped())
             .map_err(|e| format!("could not start busfactory: {e}"))?;
         let drain = |mut stream: Box<dyn Read + Send>| {
             thread::spawn(move || {

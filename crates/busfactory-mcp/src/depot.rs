@@ -662,10 +662,9 @@ impl Server {
     pub(crate) async fn depot_tool(
         &self,
         client: &str,
-        implementation: Option<&rmcp::model::Implementation>,
-        name: &str,
-        args: &Value,
+        ticket: &crate::confirm::Ticket,
     ) -> Result<CallToolResult, ErrorData> {
+        let (name, args) = (ticket.name(), ticket.args());
         let Some(depot) = &self.depot else {
             return Err(bad(format!("unknown tool {name}")));
         };
@@ -686,7 +685,10 @@ impl Server {
                     setup.verify().await
                 }
                 _ => {
-                    let reports = crate::hosts::probe_reports(shell, args, name).await?;
+                    let reports = match ticket.world() {
+                        Some(approved) => approved.reports.clone().unwrap_or_default(),
+                        None => crate::hosts::probe_reports(shell, args, name).await?,
+                    };
                     if name == crate::setup::PLAN {
                         setup.plan(&reports)
                     } else {
@@ -700,7 +702,7 @@ impl Server {
             ));
         }
         if crate::depot_admin::is_ours(name) {
-            return self.admin_tool(depot, implementation, name, args).await;
+            return self.admin_tool(depot, ticket).await;
         }
         let answered = if crate::depot_fleet::is_ours(name) {
             crate::depot_fleet::answer(depot, self.fleet.as_ref(), name, args).await

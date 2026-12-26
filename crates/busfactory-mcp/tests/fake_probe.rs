@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! #232: `common::fake_busfactory` makes sure the script it just wrote can be started, and that
 //! readiness check must leave nothing behind: no `argv.txt`, `env.txt` or `session/` (tests assert
 //! that no run was started), and no process that keeps writing after the helper has returned.

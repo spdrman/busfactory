@@ -241,13 +241,22 @@ impl Server {
                     }))
                 }
                 "extension_update" => {
+                    let (id, approved) = given
+                        .split_once('@')
+                        .map_or((given, None), |(id, version)| (id, Some(version)));
                     let reg = registry()?;
-                    let rec = store.update(&reg, &policy, given, &[]).map_err(store_err)?;
-                    let pkg = store
-                        .verify(given, &reg.revoked, &policy)
-                        .map_err(store_err)?;
+                    if let Some(approved) = approved {
+                        let newest = reg.find(id, None).map(|e| e.version.clone());
+                        if newest.as_deref() != Some(approved) {
+                            return Err(format!(
+                                "the registry's newest version of {id} is not the {approved} that was approved, so nothing was updated"
+                            ));
+                        }
+                    }
+                    let rec = store.update(&reg, &policy, id, &[]).map_err(store_err)?;
+                    let pkg = store.verify(id, &reg.revoked, &policy).map_err(store_err)?;
                     Ok(
-                        json!({ "id": given, "version": rec.active, "hash": pkg.hash, "verified": true, "enabled": !rec.disabled }),
+                        json!({ "id": id, "version": rec.active, "hash": pkg.hash, "verified": true, "enabled": !rec.disabled }),
                     )
                 }
                 "extension_verify" => {
