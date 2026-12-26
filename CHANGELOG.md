@@ -15,10 +15,13 @@ uses as the release notes, so every release needs its entry before it is merged 
 * After a restart or a crash nothing goes on by itself. One yes in the tab goes on with every CLI in its own old session, and a task or a result that arrived is never sent twice. The facts are in `clis-<attempt id>.jsonl` beside the scheduler's journal.
 * `busfactory route ps` lists the journeys going now, `busfactory route stop <journey>` stops one, and `busfactory route run|resume --headless` is the one way to run live stops as the headless child.
 * `live.json` next to a journey's journal holds what the tab shows (no prompt, no screen text, no token), `execution_status` has an optional `clis` field built from it, the hook events of a CLI go into the trace, and `busfactory_trace::otel_cli::to_otlp` maps the same rows to OTLP spans.
-
 * The approval screen shows the gates and the hooks and permission rules of the project first, quotes every text from a file in a frame without control or invisible characters, and says what really holds for each stop. The approval covers what Claude Code loads from the project (`.claude/`, `.mcp.json`, `CLAUDE.md`) and asks again after a change.
 * A live stop keeps its driver's tools, permission mode, model and instructions. `[live] max_cost_usd` ends a journey by Claude Code's own cost estimate, checked between messages.
 * Quitting while CLIs work asks once, SIGTERM and SIGHUP end the terminal UI and its CLIs, and `d` twice in a tab discards an interrupted journey.
+
+### Added (OTLP export of live journeys, #800)
+
+* A journey of live CLIs can send its spans to an OpenTelemetry receiver (docs/OTEL.md). It is off. It turns on only with `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_EXPORTER_OTLP_HEADERS` for credentials) in the environment of the busfactory process, never from a project's files, and the address has to be https or on this machine. A journey goes out once, when it ends, as one trace with a span for every CLI: names, times, states, counts, tokens and cost, and never a prompt, an answer, a file, a path or a header. The export runs on its own thread behind a bounded queue with a 3 second timeout, a receiver that is down or slow costs one line in the log and nothing in the run, and quitting waits at most 5 seconds for what is queued. The failure label of a CLI loses paths and control characters before it is sent. `busfactory_otel` gains `Destination::from_env` and `Exporter`. Nothing is sent for the older route spans yet.
 
 ### Changed (routes)
 

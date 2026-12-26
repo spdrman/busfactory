@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,16 +7,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use busfactory_control::{JourneyLink, Operator};
 use busfactory_core::live::{
-    Asked, Caps, Change, CliEnd, CliState, JourneyEvent, Journeys, Link, LiveCap, LiveFile,
-    PermissionMode, Slots, StopRun, System,
+    telemetry, Asked, Caps, Change, CliEnd, CliState, Journey, JourneyEvent, Journeys, Link,
+    LiveCap, LiveFile, PermissionMode, Slots, StopRun, System,
 };
 use busfactory_core::route::host::LiveSetup;
 use busfactory_core::route::sched::{JourneyState, Status};
 use busfactory_core::Redactor;
+use busfactory_otel::{Destination, Exporter};
 use busfactory_supervisor::cli::{bounded_env, discover};
 use busfactory_supervisor::pty::{HookLine, PtyHost};
 use busfactory_supervisor::{claude, Ending, Normalizer};
-use busfactory_trace::{AttemptRef, Batch, PayloadPolicy, StoreLimits, TraceStore};
+use busfactory_trace::{otel_cli, AttemptRef, Batch, PayloadPolicy, StoreLimits, TraceStore};
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
@@ -56,7 +57,60 @@ impl Link for Links {
     }
 }
 
-pub fn start(state: &Path, caps: Caps, redactor: &Redactor) -> io::Result<Arc<Journeys>> {
+const OTLP_QUEUE: usize = 16;
+const OTLP_FLUSH: Duration = Duration::from_secs(5);
+
+pub struct Otlp {
+    exporter: Exporter,
+    sent: Mutex<BTreeSet<Uuid>>,
+}
+
+impl Otlp {
+    fn from_env() -> Option<Arc<Self>> {
+        let destination = match Destination::from_env(|name| std::env::var(name).ok()) {
+            Ok(found) => found?,
+            Err(why) => {
+                tracing::warn!("OTLP export is off: {why}");
+                return None;
+            }
+        };
+        Some(Arc::new(Self {
+            exporter: Exporter::start(destination, OTLP_QUEUE, |line| tracing::warn!("{line}")),
+            sent: Mutex::default(),
+        }))
+    }
+
+    fn sent(&self) -> std::sync::MutexGuard<'_, BTreeSet<Uuid>> {
+        self.sent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn journey(&self, id: Uuid, journey: &Journey, redactor: &Redactor) {
+        let rows = telemetry(id, journey, now_ms());
+        if rows.is_empty() || !self.sent().insert(id) {
+            return;
+        }
+        self.exporter
+            .send(otel_cli::to_otlp(id, &journey.route, &rows, redactor));
+    }
+
+    pub fn finish(&self, journeys: &Journeys) {
+        for (id, journey) in journeys.snapshot() {
+            self.journey(id, &journey, &journeys.redactor);
+        }
+        if !self.exporter.flush(OTLP_FLUSH) {
+            tracing::warn!(
+                "OTLP export: not everything was sent within {} seconds",
+                OTLP_FLUSH.as_secs()
+            );
+        }
+    }
+}
+
+pub fn start(
+    state: &Path,
+    caps: Caps,
+    redactor: &Redactor,
+) -> io::Result<(Arc<Journeys>, Option<Arc<Otlp>>)> {
     let dir = crate::journey_cmd::journeys_dir();
     let (lines, heard) = mpsc::channel(256);
     let mut host = PtyHost::new(std::env::current_exe()?, dir.with_file_name("ptys"));
@@ -68,8 +122,15 @@ pub fn start(state: &Path, caps: Caps, redactor: &Redactor) -> io::Result<Arc<Jo
     let mut journeys = Journeys::new(Arc::new(host), Arc::new(links), Slots::new(state)?, caps);
     journeys.redactor = redactor.clone();
     let journeys = Arc::new(journeys);
-    tokio::spawn(keep_records(journeys.clone(), heard, dir, state.to_owned()));
-    Ok(journeys)
+    let otlp = Otlp::from_env();
+    tokio::spawn(keep_records(
+        journeys.clone(),
+        otlp.clone(),
+        heard,
+        dir,
+        state.to_owned(),
+    ));
+    Ok((journeys, otlp))
 }
 
 fn var(name: &str) -> Option<OsString> {
@@ -267,6 +328,7 @@ fn now_ms() -> u64 {
 
 async fn keep_records(
     journeys: Arc<Journeys>,
+    otlp: Option<Arc<Otlp>>,
     mut lines: mpsc::Receiver<HookLine>,
     sockets: PathBuf,
     state: PathBuf,
@@ -289,6 +351,9 @@ async fn keep_records(
                     hear_line(&mut owned, &line);
                 }
                 if let Change::Started { route, .. } = &event.change {
+                    if let Some(otlp) = &otlp {
+                        otlp.sent().remove(&id);
+                    }
                     let said = |what: &str, e: &dyn std::fmt::Display| {
                         tracing::warn!("journey {id}: {what}: {e}");
                     };
@@ -328,6 +393,9 @@ async fn keep_records(
                     }
                 }
                 if over {
+                    if let Some(otlp) = &otlp {
+                        otlp.journey(id, journey, &journeys.redactor);
+                    }
                     let left: Vec<Uuid> = mine.clis.keys().copied().collect();
                     for cli in left {
                         mine.finish(cli, &Status::Cancelled);

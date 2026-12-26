@@ -106,7 +106,7 @@ Crates in that set that run code at build time:
 
 ## OTLP export (A3.2)
 
-`busfactory-otel` is the one crate outside the provider crates that opens a socket, and only when the user configures a destination (no `OTEL_*` variable switches it on; reqwest's usual proxy variables still apply to a configured destination). It uses `reqwest` 0.12 with the `blocking` feature and the same rustls setup as the provider crates, on its own thread with a hard timeout. The span mapping itself is pure and lives in `busfactory-trace`, which still has no network code.
+`busfactory-otel` is the one crate outside the provider crates that opens a socket, and only when the user configures a destination (for live journeys, `OTEL_EXPORTER_OTLP_ENDPOINT` in the environment of the process and nothing in a project, https or loopback only, docs/OTEL.md; reqwest's usual proxy variables still apply to a configured destination). It uses `reqwest` 0.12 with the `blocking` feature and the same rustls setup as the provider crates, on its own thread with a hard timeout. The span mapping itself is pure and lives in `busfactory-trace`, which still has no network code.
 
 ## The terminal grid of live CLIs (#800.1)
 

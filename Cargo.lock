@@ -472,6 +472,7 @@ dependencies = [
  "busfactory-extension",
  "busfactory-graph",
  "busfactory-mcp",
+ "busfactory-otel",
  "busfactory-provider",
  "busfactory-provider-anthropic",
  "busfactory-provider-gemini",

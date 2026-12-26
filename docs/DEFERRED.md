@@ -216,7 +216,8 @@ Cut from the reduced scope, still wanted:
 - Langfuse interop. The OTLP body follows the generic OTLP/HTTP shape, but I have not run it against Langfuse, so that row is unverified. Langfuse-specific attribute mapping (`langfuse.*`) is not done.
 - Wiring the completeness diagnostics into the trace inspector.
 - Scheduler decisions and provider sessions as their own spans (route decisions are events on the attempt span for now).
-- A bounded queue between the run and the exporter. Each export is one thread (the caller writes the `thread::spawn`), so a slow collector under many exports would pile threads up; a bounded queue with drop-on-full belongs with the config wiring.
+- The route spans of `to_otlp` are still not sent by anything. The live journeys of #800 are (docs/OTEL.md), through `busfactory_otel::Exporter`, a bounded queue with drop-on-full that the route spans can use too.
+- The destination comes from the standard environment variables only. A key in the user's own config file, never a project's, is not built.
 - Model and version labels on the resource (spec 7.2). Only the provider extension is exported today.
 
 ## H1.5 per-driver track record (#392)
