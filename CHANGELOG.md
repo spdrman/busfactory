@@ -5,6 +5,13 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Changed (start)
+
+* A run, a `route run`, a `route resume` and a `driver eval` load their config, settings, trust, route text, every driver they can find (with its real scope and path), eval cases and scripts and a journey's saved input once. The fingerprint that `--plan` prints and `--expect` compares is made from that loaded value and the run is built from it, so nothing on the start path opens those files again. Drivers no longer go on the command line, so a long driver no longer stops an eval, and a saved journey keeps its plan hash (#818).
+* `journey_resume` resumes a journey started on the command line or by `route_run` again when nothing changed, and a refused resume is reported as refused, not completed. `driver_eval` binds every driver it can find and runs every case from the loaded value (#818).
+* Eval scripts have to be regular files of at most 1 MiB. `--plan` and `--expect` are refused by every command except `run`, `route run`, `route resume` and `driver eval`. The forms of the run tools show the `[hooks]` of the config and say in one sentence what a run uses that is not frozen (#818).
+* The attached tools ask the live session for its plan and fingerprint, the start request carries the fingerprint and the session compares it with what it holds. A session that does not know the question is refused (#818).
+
 ### Added (mcp)
 
 * `/mcp allow all` switches on every capability the keyboard may grant, `/mcp deny all` switches every one off, and `mcp_allow = ["all"]` in `[control]` does the same from the start of a session (`/mcp save` writes it when `all` is on). `all` also covers a capability a later version adds, and the text shown when you switch it on says so, so check what a new release adds before you keep it in your config. A `/mcp deny <cap>` while `all` is on turns it into the list of the others. `all` is the whole session's and stays the keyboard's: `/mcp allow all <client>` is refused and a client cannot switch it on for itself (#799).
