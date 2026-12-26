@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use busfactory_core::live::{
@@ -70,6 +71,7 @@ pub struct Tabs {
     pub(super) over: Option<Uuid>,
     pub(super) quitting: Option<(Selected, bool)>,
     quit_agreed: bool,
+    pub(super) too_small: Cell<bool>,
 }
 
 impl Default for Tabs {
@@ -100,6 +102,7 @@ impl Default for Tabs {
             over: None,
             quitting: None,
             quit_agreed: false,
+            too_small: Cell::new(false),
         }
     }
 }
@@ -394,6 +397,7 @@ impl Tabs {
                 self.sure = None;
                 self.typing = false;
             }
+            KeyCode::Enter if !keep && self.too_small.get() => {}
             KeyCode::Enter => {
                 self.sure = None;
                 if !keep {

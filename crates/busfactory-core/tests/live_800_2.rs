@@ -114,6 +114,7 @@ fn run(stop: &str, cwd: &str) -> StopRun {
         until: None,
         max_cost_usd: None,
         journey_max_cost_usd: None,
+        run_max_cost_usd: None,
     }
 }
 

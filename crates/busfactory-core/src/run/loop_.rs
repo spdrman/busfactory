@@ -1100,7 +1100,9 @@ async fn drive(
             .max_tokens_total
             .unwrap_or(cfg.budgets.max_tokens_total),
         max_cost_usd: cfg.def.max_cost_usd.unwrap_or(cfg.budgets.max_cost_usd),
+        run: cfg.budgets.run.clone(),
     };
+    let mut counted = conv.usage.cost_usd;
     let specs = deps.tools.specs(eff);
     // The directory the `memory_*` tools are rooted at, found the way the shift's first message
     // finds `MEMORY.md`.
@@ -1124,6 +1126,18 @@ async fn drive(
     loop {
         if cancel.is_cancelled() {
             return End::of(ShiftStatus::Cancelled);
+        }
+        let opens_the_run = cfg.parent.is_none() && *turns == 0;
+        let run = budgets.run.as_ref().filter(|_| !opens_the_run);
+        if let Some(message) = run.and_then(|run| run.over()) {
+            return End {
+                status: ShiftStatus::Partial,
+                error: Some(ShiftError {
+                    kind: ShiftErrorKind::Budget,
+                    message,
+                    retryable: false,
+                }),
+            };
         }
         if let Some(call) = t.boundary(mail, &mut queued, conv, mode, pre_tokens).await {
             forced = vec![call];
@@ -1215,6 +1229,10 @@ async fn drive(
                 }
                 _ => turn.cost_usd,
             };
+        }
+        if let Some(run) = &budgets.run {
+            run.add_shift(conv.usage.cost_usd - counted);
+            counted = conv.usage.cost_usd;
         }
         t.send(Msg::UsageUpdate {
             shift: cfg.shift,
@@ -1394,7 +1412,7 @@ async fn drive(
                 conv.usage.cost_usd, budgets.max_cost_usd
             ))
         } else {
-            None
+            budgets.run.as_ref().and_then(|run| run.over())
         };
         if let Some(message) = over {
             // Every tool use needs a result, or the conversation could not be resumed.

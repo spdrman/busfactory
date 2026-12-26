@@ -260,14 +260,12 @@ impl Server {
         own.map(str::to_owned)
     }
 
-    /// Whether the user's answer lets the call go on. `Err` is the sentence for the `isError`
-    /// result and names the user's choice.
     pub fn confirmation_check(
         &self,
         tool: &str,
         args: &Value,
         answer: &ElicitResult,
-    ) -> Result<(), String> {
+    ) -> Result<Option<f64>, String> {
         match answer.action {
             ElicitationAction::Accept => {}
             ElicitationAction::Decline => {
@@ -286,22 +284,18 @@ impl Server {
                 false => "the name typed in the confirmation is not the route's name, so nothing was written or started".into(),
             });
         }
-        if let Some(cap) = self
-            .confirm
-            .config
-            .run_cap_usd
-            .filter(|_| cost_capped(tool))
-        {
-            let cost = content
-                .and_then(|c| c.get("max_cost_usd"))
-                .and_then(Value::as_f64);
-            if !cost.is_some_and(|c| c > 0.0 && c <= cap) {
-                return Err(format!(
-                    "the confirmed cost cap is missing or not between 0 and {cap} USD, so nothing was started"
-                ));
-            }
-        }
-        Ok(())
+        self.confirmed_cost(tool, content.and_then(|c| c.get("max_cost_usd")))
+    }
+
+    fn confirmed_cost(&self, tool: &str, typed: Option<&Value>) -> Result<Option<f64>, String> {
+        let cap = self.confirm.config.run_cap_usd;
+        let Some(cap) = cap.filter(|_| cost_capped(tool)) else {
+            return Ok(None);
+        };
+        let typed = typed.and_then(Value::as_f64);
+        typed.filter(|usd| *usd > 0.0 && *usd <= cap).map(Some).ok_or_else(|| {
+            format!("the confirmed cost cap is missing or not between 0 and {cap} USD, so nothing was started")
+        })
     }
 
     /// The `2026-07-28` first leg: the form and a sealed `requestState`.
@@ -336,7 +330,7 @@ impl Server {
         client: Option<&Implementation>,
         state: &str,
         answers: Option<&InputResponses>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<f64>, String> {
         let nonce = self
             .confirm
             .codec
@@ -362,18 +356,13 @@ impl Server {
         self.confirmation_check(tool, args, &answer)
     }
 
-    /// The stop `call_tool` runs before `call`: `None` lets the call go on, `Some(response)` is
-    /// the whole answer (`input_required`, or an `isError` result that says why).
-    ///
-    /// A client that did not declare `elicitation` is never asked, and a client that did is refused
-    /// when the form can't name the target. A call to a tool that is off is let through (the `-32602` for that comes from `call`).
     pub(crate) async fn confirm(
         &self,
         request: &CallToolRequestParams,
         context: &RequestContext<RoleServer>,
         client: Option<&Implementation>,
         addr: Option<SocketAddr>,
-    ) -> Option<CallToolResponse> {
+    ) -> Result<Option<f64>, CallToolResponse> {
         let tool = request.name.as_ref();
         if !self.confirm.config.elicit
             || !gated(tool)
@@ -383,11 +372,11 @@ impl Server {
                 .iter()
                 .any(|t| t.name == tool)
         {
-            return None;
+            return Ok(None);
         }
         let declared = context.client_capabilities().and_then(|c| c.elicitation);
         if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
-            return None;
+            return Ok(None);
         }
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
         let started = Instant::now();
@@ -403,7 +392,7 @@ impl Server {
                 false,
                 started.elapsed(),
             );
-            return Some(CallToolResponse::from(CallToolResult::error(vec![
+            return Err(CallToolResponse::from(CallToolResult::error(vec![
                 ContentBlock::text(
                     "the call names no target the confirmation can ask about (the argument is missing, empty, of the wrong type or names nothing this server knows), so nothing was written or started",
                 ),
@@ -416,7 +405,9 @@ impl Server {
         let verdict = if stateless {
             match request.request_state.as_deref() {
                 None => {
-                    let asked = self.confirmation_ask(tool, &args, client)?;
+                    let Some(asked) = self.confirmation_ask(tool, &args, client) else {
+                        return Ok(None);
+                    };
                     self.audit.record(
                         client,
                         addr,
@@ -428,7 +419,7 @@ impl Server {
                         true,
                         started.elapsed(),
                     );
-                    return Some(CallToolResponse::InputRequired(asked));
+                    return Err(CallToolResponse::InputRequired(asked));
                 }
                 Some(state) => self.confirmation_resume(
                     tool,
@@ -447,24 +438,19 @@ impl Server {
                 )),
             }
         };
-        match verdict {
-            Ok(()) => None,
-            Err(why) => {
-                self.audit.record(
-                    client,
-                    addr,
-                    "confirm/refused",
-                    Some(tool),
-                    None,
-                    None,
-                    &args,
-                    false,
-                    started.elapsed(),
-                );
-                Some(CallToolResponse::from(CallToolResult::error(vec![
-                    ContentBlock::text(why),
-                ])))
-            }
-        }
+        verdict.map_err(|why| {
+            self.audit.record(
+                client,
+                addr,
+                "confirm/refused",
+                Some(tool),
+                None,
+                None,
+                &args,
+                false,
+                started.elapsed(),
+            );
+            CallToolResponse::from(CallToolResult::error(vec![ContentBlock::text(why)]))
+        })
     }
 }

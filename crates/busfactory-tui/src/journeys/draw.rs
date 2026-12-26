@@ -6,6 +6,7 @@ use busfactory_core::route::sched::{JourneyState, Status};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
 use uuid::Uuid;
 
 use super::tabs::{Selected, Sure, Tabs};
@@ -709,6 +710,12 @@ fn quit_question(tabs: &Tabs, stay: bool) -> [String; 4] {
     ]
 }
 
+fn hides_the_cost(lines: &[String; 4], area: Rect) -> bool {
+    let room = usize::from(area.height.saturating_sub(8));
+    let about = wrapped(&lines[1], area.width.min(76).saturating_sub(2));
+    area.height < 9 || area.width < 30 || about.len() > room
+}
+
 fn dialog(lines: &[String; 4], canvas: &mut Canvas, look: &Look, theme: &Theme) {
     let (width, height) = (canvas.area.width, canvas.area.height);
     if height < 9 || width < 30 {
@@ -765,12 +772,27 @@ fn held_lines(tabs: &Tabs, journey: &Journey, width: u16, look: &Look) -> Vec<(S
     if let Some(answer) = &tabs.answering {
         let stop = name(answer.cli);
         let mut hint = "  Enter sends, Esc keeps it open";
+        let stop = fit(stop, usize::from(width / 3));
         if let Some(why) = tabs.why_unsent(answer) {
             hint = "";
             let why = format!("Nothing is sent to {stop}: {why}. Enter or Esc closes the line.");
             lines.push((why, look.warn));
         }
-        let line = format!("answer to {stop}: {}_{hint}", answer.text);
+        let wide = |text: &str| Span::raw(text).width();
+        let mut line = format!("answer to {stop}: ");
+        let room = usize::from(width).saturating_sub(wide(&line) + 1);
+        let typed = clean(&answer.text);
+        if wide(&typed) > room {
+            let mut starts = typed.char_indices().map(|(at, _)| &typed[at..]);
+            line.push('…');
+            line.push_str(starts.find(|end| wide(end) < room).unwrap_or_default());
+        } else {
+            line.push_str(&typed);
+        }
+        line.push('_');
+        if wide(&line) + wide(hint) <= usize::from(width) {
+            line.push_str(hint);
+        }
         lines.push((line, look.raised));
     }
     if let Some(cli) = tabs.keyboard() {
@@ -960,7 +982,20 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
             .sure
             .and_then(|(sure, keep)| sure_question(tabs, sure, keep)),
     };
-    if let Some(lines) = question {
+    let goes_on = tabs.quitting.is_none() && matches!(tabs.sure, Some((Sure::GoOn(_), _)));
+    let hidden = |lines: &[String; 4]| goes_on && hides_the_cost(lines, canvas.area);
+    let too_small = question.as_ref().is_some_and(hidden);
+    tabs.too_small.set(too_small);
+    if too_small {
+        const BIGGER: &str = "make the window bigger to see what it costs. Esc leaves it as it is";
+        canvas.fill(height - 1, look.raised);
+        canvas.put(
+            height - 1,
+            0,
+            &fit(BIGGER, usize::from(canvas.area.width)),
+            look.raised,
+        );
+    } else if let Some(lines) = question {
         dialog(&lines, canvas, look, theme);
     }
 }

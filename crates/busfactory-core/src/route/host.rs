@@ -35,7 +35,7 @@ use crate::live::{
     self, Approvals, CliJournal, Ground, Journeys, Keep, PermissionMode, Restart, StopRun,
 };
 use crate::persist::fs::write_private;
-use crate::run::ShiftStatus;
+use crate::run::{RunCost, ShiftStatus};
 use crate::shown::for_a_shell;
 use crate::Redactor;
 
@@ -70,6 +70,14 @@ pub trait RoutePort: Send + Sync {
 
     fn project_entries(&self) -> usize {
         live::PROJECT_ENTRIES
+    }
+
+    fn max_cost_usd(&self) -> Option<f64> {
+        None
+    }
+
+    fn run_cost(&self) -> Option<Arc<RunCost>> {
+        None
     }
 
     async fn live(&self) -> Result<LiveSetup, String> {
@@ -190,12 +198,40 @@ pub struct CostSoFar {
     pub refused: Option<String>,
 }
 
+const KEPT_LIMIT: &str = "max_cost_usd";
+const SHIFT_COSTS: &str = "shift_costs";
+
+fn kept_limit(dir: &Path, live: f64, more: Option<f64>) -> Result<(Option<f64>, f64), String> {
+    let numbers = |name: &str| -> Result<Option<Vec<f64>>, String> {
+        let text = match std::fs::read_to_string(dir.join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            read => read.map_err(|e| format!("{name} cannot be read: {e}"))?,
+        };
+        let known = |line: &str| line.parse().ok().filter(|usd| *usd >= 0.0);
+        let all: Option<Vec<f64>> = text.lines().map(known).collect();
+        all.map(Some).ok_or_else(|| format!("{name} is damaged"))
+    };
+    let kept = match numbers(KEPT_LIMIT)?.as_deref() {
+        None => None,
+        Some([usd]) => Some(*usd),
+        Some(_) => return Err(format!("{KEPT_LIMIT} is damaged")),
+    };
+    if kept.or(more).is_none() {
+        return Ok((None, live));
+    }
+    let shifts = numbers(SHIFT_COSTS)?.unwrap_or_default();
+    let before = live + shifts.iter().sum::<f64>();
+    let limits = kept.into_iter().chain(more.map(|more| before + more));
+    Ok((limits.reduce(f64::min), before))
+}
+
 fn cost_so_far(
     dir: &Path,
     plan: &Value,
     (attempt, sched): (Uuid, &RouteScheduler),
     (id, route): (Uuid, &str),
     (project, input): (&str, &str),
+    more: Option<f64>,
 ) -> CostSoFar {
     let stops = plan["stops"].as_array().into_iter().flatten();
     let lives: Vec<(&str, &Value)> = stops
@@ -207,7 +243,6 @@ fn cost_so_far(
         .filter(|(key, _)| sched.attempts(key) > 0)
         .filter_map(|(key, _)| Some(((*key).to_owned(), sched.status(key)?.clone())))
         .collect();
-    let limit = plan["live"]["max_cost_usd"].as_f64();
     let stop_limits: Vec<(String, f64)> = lives
         .iter()
         .filter_map(|(key, stop)| {
@@ -216,8 +251,14 @@ fn cost_so_far(
         })
         .collect();
     let found = live::spent(dir, attempt, &began);
+    let live = found.as_ref().map_or(0.0, |by_stop| by_stop.values().sum());
+    let kept = kept_limit(dir, live, more);
+    let own = plan["live"]["max_cost_usd"].as_f64();
+    let run = kept.as_ref().map_or(None, |(limit, _)| *limit);
+    let limit = own.into_iter().chain(run).reduce(f64::min);
     let limited = limit.is_some() || !stop_limits.is_empty();
-    let refused = found.as_ref().err().filter(|_| limited).map(|why| {
+    let unknown = found.as_ref().err().filter(|_| limited);
+    let refused = unknown.or(kept.as_ref().err()).map(|why| {
         format!(
             "journey {id} of route {route} has a limit on its cost, and what it spent so far is not known ({why}), so it does not go on. Discard it with d in its tab, and start the route anew: busfactory route run {route} --cwd {} -- {}",
             for_a_shell(project),
@@ -244,6 +285,7 @@ pub fn cost_of_left(root: &Path, id: Uuid) -> Option<CostSoFar> {
         (found.attempt_id, &found.route_scheduler),
         (id, &route),
         (&project, &input),
+        None,
     ))
 }
 
@@ -325,6 +367,8 @@ pub async fn run(
     let io = |e: std::io::Error| format!("route {}: {e}", wf.name);
     let mut plans = Vec::new();
     let mut spent = BTreeMap::new();
+    let more = schedule.port.max_cost_usd();
+    let (mut limit, mut before) = (more, 0.0);
     let mut journey = match grants.resume {
         Some(id) => {
             let pinned = schedule.root.join(id.to_string()).join("plan.json");
@@ -348,12 +392,16 @@ pub async fn run(
                     (journey.attempt_id(), journey.route_scheduler()),
                     (id, &wf.name),
                     (&project.to_string_lossy(), input),
+                    more,
                 );
                 if let Some(why) = cost.refused {
                     return Err(why);
                 }
                 spent = cost.spent.unwrap_or_default();
             }
+            let live = spent.values().sum();
+            (limit, before) = kept_limit(&schedule.root.join(id.to_string()), live, more)
+                .map_err(|why| format!("journey {id} does not go on: {why}"))?;
             let yes = grants.carry_on || !grants.approve.is_empty() || !grants.reconcile.is_empty();
             if let (Some(setup), true) = (&setup, yes) {
                 let restart = Restart {
@@ -412,6 +460,19 @@ pub async fn run(
     let dir = schedule.root.join(journey.journey_id().to_string());
     // Which process is on the journey, so whoever started it can tell it is this one (#312).
     write_private(dir.join("pid"), std::process::id().to_string()).map_err(io)?;
+    if let Some(limit) = limit {
+        write_private(dir.join(KEPT_LIMIT), format!("{limit}\n")).map_err(io)?;
+    }
+    if let Some(run) = schedule.port.run_cost() {
+        let costs = dir.join(SHIFT_COSTS);
+        if !costs.exists() {
+            write_private(&costs, b"").map_err(io)?;
+        }
+        run.keep_in(costs);
+        if let Some(limit) = limit {
+            run.allow_only(limit - before);
+        }
+    }
     if grants.resume.is_none() {
         // Redacted like everything else that is kept; a resumed journey reads this copy.
         let kept = schedule.redactor.redact(input);
@@ -468,6 +529,7 @@ pub async fn run(
                     caps: config.mcp,
                     max_cost_usd: held["max_cost_usd"].as_f64(),
                     journey_max_cost_usd: config.max_cost_usd,
+                    run_max_cost_usd: limit,
                     ..setup.run.clone()
                 };
                 (k.clone(), run)

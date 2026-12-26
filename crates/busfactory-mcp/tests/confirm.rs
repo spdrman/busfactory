@@ -193,6 +193,8 @@ fn only_accept_with_the_exact_name_goes_on() {
         json!({ "name": "ship" }),
         json!({ "name": "ship", "max_cost_usd": 5.01 }),
         json!({ "name": "ship", "max_cost_usd": 0 }),
+        json!({ "name": "ship", "max_cost_usd": -1 }),
+        json!({ "name": "ship", "max_cost_usd": "2" }),
     ] {
         assert!(
             server
@@ -245,7 +247,7 @@ fn an_edited_expired_or_foreign_request_state_is_refused_and_writes_nothing() {
                 .unwrap(),
         )
     };
-    let refused = |r: Result<(), String>, what: &str| {
+    let refused = |r: Result<Option<f64>, String>, what: &str| {
         let e = r.expect_err(what);
         assert!(e.contains("Nothing was written or started"), "{what}: {e}");
     };

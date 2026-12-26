@@ -15,8 +15,9 @@ use busfactory_core::persist::paths::Paths;
 use busfactory_core::Redactor;
 use busfactory_testkit::{xdg_temp, Xdg};
 use busfactory_trace::{otel, otel_cli, TraceStore};
+use common::mcp_client::{McpClient, Protocol};
 use common::{command, stderr};
-use serde_json::Value;
+use serde_json::{json, Value};
 use stand_in_claude::{install, log, only_path};
 use terminal::{Terminal, PATIENCE};
 use uuid::Uuid;
@@ -1657,4 +1658,194 @@ fn issue_800_try_it_again_starts_nothing_on_an_interrupted_journey() {
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(did(&home, "start").len(), 1, "{}", t.text());
     t.shows("alpha (ro) !");
+}
+
+fn mcp(home: &Xdg, flags: &[&str], typed: Option<Value>) -> McpClient {
+    let mut args = vec!["mcp", "--allow", "run"];
+    args.extend(flags);
+    if !flags.contains(&"--max-cost-usd") {
+        args.extend(["--max-cost-usd", "1"]);
+    }
+    let server = program(home, &args);
+    let mut client = McpClient::spawn(server, Protocol::V2025_11_25, home.path());
+    if let Some(content) = typed {
+        client.capabilities = json!({ "elicitation": { "form": {} } });
+        client.answer_elicitation = Some(Box::new(
+            move |_| json!({ "action": "accept", "content": content }),
+        ));
+    }
+    client.initialize_legacy().unwrap();
+    client
+}
+
+fn runs(client: &mut McpClient, name: &str) -> Value {
+    let args = json!({ "name": name, "scope": "project", "input": "x" });
+    client.call("route_run", args).unwrap()
+}
+
+fn about(ended: &Value, usd: f64) -> bool {
+    let cost = ended["usage"]["cost_usd"].as_f64().unwrap();
+    (cost - usd).abs() < 0.01
+}
+
+fn over(client: &mut McpClient, started: &Value) -> Value {
+    let about = json!({ "execution": started["structuredContent"]["execution"] });
+    wait_for("the run is over", || {
+        let status = client.call("execution_status", about.clone()).unwrap();
+        let status = status["structuredContent"].clone();
+        (!status["exit_code"].is_null()).then_some(status)
+    })
+}
+
+#[test]
+fn issue_800_the_limit_typed_in_the_mcp_form_ends_a_live_journey() {
+    let typed = json!({ "name": "alpha", "max_cost_usd": 0.5 });
+    for (typed, flags, limit) in [
+        (Some(typed), &[][..], 0.5),
+        (None, &["--max-cost-usd", "0.6"][..], 0.6),
+    ] {
+        let home = home();
+        ready(&home, "alpha", &"pay\n".repeat(5));
+        let mut client = mcp(&home, flags, typed);
+        let started = runs(&mut client, "alpha");
+        let ended = over(&mut client, &started);
+        assert_ne!(ended["exit_code"], 0, "{ended}");
+        assert!(about(&ended, 0.84), "{ended}");
+        let live = kept(&journeys(&home)[0].1).to_string();
+        let says = format!("cost an estimated $0.84 and the limit is ${limit:.2} (");
+        assert!(live.contains(&says), "{says}: {live}");
+        assert_eq!(
+            started["structuredContent"]["max_cost_usd"], limit,
+            "{started}"
+        );
+    }
+}
+
+#[test]
+fn issue_800_two_journeys_at_once_share_what_the_server_may_spend() {
+    let home = home();
+    for name in ["alpha", "beta"] {
+        ready(&home, name, "wait: go\n");
+    }
+    let flags = ["--max-concurrent-executions", "4"];
+    let mut client = mcp(&home, &flags, Some(Value::Null));
+    client.answer_elicitation = Some(Box::new(|form| {
+        let about = form["message"].as_str().unwrap();
+        let name = if about.contains("beta") {
+            "beta"
+        } else {
+            "alpha"
+        };
+        json!({ "action": "accept", "content": { "name": name, "max_cost_usd": 0.6 } })
+    }));
+    let first = runs(&mut client, "alpha");
+    let second = runs(&mut client, "beta");
+    assert_eq!(first["structuredContent"]["max_cost_usd"], 0.6, "{first}");
+    assert_eq!(second["structuredContent"]["max_cost_usd"], 0.4, "{second}");
+    let third = runs(&mut client, "alpha");
+    assert!(third["isError"] == true, "{third}");
+    assert!(
+        third
+            .to_string()
+            .contains("kept for the runs that are going"),
+        "{third}"
+    );
+    wait_for("both work", || {
+        (did(&home, "waiting").len() == 2).then_some(())
+    });
+    std::fs::write(home.path().join("go"), "").unwrap();
+    let first = over(&mut client, &first);
+    assert!(about(&first, 0.42), "{first}");
+    let second = over(&mut client, &second);
+    assert!(about(&second, 0.42), "{second}");
+    assert_ne!(second["exit_code"], 0, "0.42 is over its 0.40: {second}");
+    let next = runs(&mut client, "alpha");
+    let left = next["structuredContent"]["max_cost_usd"].as_f64().unwrap();
+    assert!((left - 0.16).abs() < 0.01, "{next}");
+}
+
+fn left_by_a_client(home: &Xdg, prompt: &str) -> (String, PathBuf) {
+    ready(home, "alpha", prompt);
+    let typed = json!({ "name": "alpha", "max_cost_usd": 0.5 });
+    let mut client = mcp(home, &[], Some(typed));
+    runs(&mut client, "alpha");
+    wait_for("it works", || did(home, "waiting").pop());
+    let (id, dir) = journeys(home).remove(0);
+    let owner = std::fs::read_to_string(dir.join("pid")).unwrap();
+    for pid in [client.pid().to_string(), owner] {
+        let killed = Command::new("kill").args(["-KILL", pid.trim()]).status();
+        assert!(killed.unwrap().success());
+    }
+    wait_for("nobody owns it", || read_live(&dir).is_none().then_some(()));
+    std::fs::write(home.path().join("go"), "").unwrap();
+    (id.to_string(), dir)
+}
+
+#[test]
+fn issue_800_a_resume_keeps_the_limit_that_was_typed_and_does_not_raise_it() {
+    let says = "cost an estimated $0.84 and the limit is $0.50";
+    for raised in [None, Some("9")] {
+        let home = home();
+        let (id, dir) = left_by_a_client(&home, "pay\nwait: go\n");
+        let mut resumed = program(
+            &home,
+            &["--json", "route", "resume", &id, "--approve", "work"],
+        );
+        if let Some(usd) = raised {
+            resumed.env("BUSFACTORY_MAX_COST_USD", usd);
+        }
+        let out = resumed.output().unwrap();
+        assert_ne!(out.status.code(), Some(0), "{}", stderr(&out));
+        let live = kept(&dir).to_string();
+        assert!(live.contains(says), "{raised:?}: {live}");
+    }
+    let home = home();
+    left_by_a_client(&home, "pay\nwait: go\n");
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("y goes on with all of it");
+    t.keys("y");
+    says_narrow(&mut t, "Stops once it cost ~$0.50,");
+    t.keys(SURE);
+    says_narrow(&mut t, says);
+}
+
+fn says_narrow(t: &mut Terminal, text: &str) {
+    t.resize(76, 40);
+    says(t, text);
+}
+
+#[test]
+fn issue_800_a_journey_with_a_typed_limit_does_not_go_on_when_its_cost_is_not_known() {
+    let home = home();
+    let (id, _) = left_by_a_client(&home, "wait: go\n");
+    let out = output(&home, &["route", "resume", &id, "--approve", "work"]);
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("limit on its cost"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(did(&home, "start").len(), 1);
+}
+
+#[test]
+fn issue_800_the_variable_holds_a_live_journey_in_both_uis() {
+    let text = "cost an estimated $0.84 and the limit is $0.50";
+    let home = home();
+    ready(&home, "alpha", &"pay\n".repeat(5));
+    let limited = |args: &[&str]| {
+        let mut started = program(&home, args);
+        started.env("BUSFACTORY_MAX_COST_USD", "0.5");
+        started
+    };
+    let out = limited(&["route", "run", "alpha", "x"]).output().unwrap();
+    assert_ne!(out.status.code(), Some(0), "{}", stderr(&out));
+    let live = kept(&journeys(&home)[0].1).to_string();
+    assert!(live.contains(text), "{live}");
+    let mut t = Terminal::open(limited(&[]), 140, 44);
+    t.until("the first paint", |s| s.lines().count() > 20);
+    start(&mut t, "alpha", "one");
+    says(&mut t, text);
 }

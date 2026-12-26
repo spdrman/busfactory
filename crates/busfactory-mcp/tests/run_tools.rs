@@ -406,6 +406,72 @@ fn the_process_cost_cap_ends_the_run_with_exit_eight() {
 }
 
 #[test]
+fn issue_800_starting_ten_at_once_does_not_go_past_the_cost_cap() {
+    let handed = |answer: &Value| answer["structuredContent"]["max_cost_usd"].as_f64();
+    let rig = rig_with(|c| {
+        c.max_cost_usd = 1.0;
+        c.max_executions = 100;
+        c.max_concurrent_executions = 10;
+    });
+    let began = Instant::now();
+    let runs: Vec<Value> = (0..10)
+        .map(|n| {
+            let about = json!({ "name": "general", "input": "slow" });
+            rig.call("driver_run", about, began + Duration::from_secs(13 * n))
+        })
+        .collect();
+    let all: f64 = runs.iter().filter_map(handed).sum();
+    assert_eq!(runs.iter().filter_map(handed).count(), 10, "{runs:?}");
+    assert!((all - 1.0).abs() < 1e-9, "{all}");
+    for run in &runs {
+        let id = json!({ "execution": shift_id(run) });
+        rig.call("execution_cancel", id, Instant::now());
+    }
+    for run in &runs {
+        rig.until(&shift_id(run), |b| !b["exit_code"].is_null());
+    }
+    let next = rig.call(
+        "driver_run",
+        json!({ "name": "general", "input": "slow" }),
+        began + Duration::from_secs(240),
+    );
+    let share = handed(&next).unwrap_or_default();
+    assert!(
+        (share - 0.1).abs() < 1e-9,
+        "what was kept is free again: {next}"
+    );
+}
+
+#[test]
+fn issue_800_a_run_that_was_killed_counts_for_all_it_could_have_cost() {
+    let rig = rig_with(|c| {
+        c.max_cost_usd = 1.0;
+        c.cancel_grace = Duration::from_millis(200);
+    });
+    let run = shift_id(&rig.start("stop"));
+    rig.until(&run, |b| b["status"] == "running");
+    rig.call(
+        "execution_cancel",
+        json!({ "execution": run }),
+        Instant::now(),
+    );
+    let (done, _) = rig.until(&run, |b| !b["exit_code"].is_null());
+    assert_eq!(done["usage"]["cost_usd"], 0.0, "{done}");
+    let next = rig.start("ok");
+    assert!(
+        is_error(&next) && message(&next).contains("the cost cap is spent ($1.00 of $1.00"),
+        "{next}"
+    );
+}
+
+#[test]
+fn issue_800_a_run_gets_no_more_than_the_limit_of_the_config() {
+    let rig = rig_with(|c| c.run_max_cost_usd = 0.25);
+    let run = rig.start("ok");
+    assert_eq!(run["structuredContent"]["max_cost_usd"], 0.25, "{run}");
+}
+
+#[test]
 fn cancel_is_idempotent_and_ends_a_running_chain() {
     let rig = rig();
     let run = shift_id(&rig.start("slow"));

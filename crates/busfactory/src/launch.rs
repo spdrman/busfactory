@@ -585,7 +585,7 @@ impl Launcher for ChildLauncher {
                 cwd,
                 runs_dir: self.runs_dir.clone(),
                 limits: self.limits,
-                budgets: self.budgets,
+                budgets: self.budgets.clone(),
                 date: events::date(SystemTime::now()),
                 data_home: self.data_home.clone(),
                 context: Vec::new(),

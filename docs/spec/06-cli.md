@@ -78,8 +78,10 @@ Event schema (one JSON object per line, `type` discriminated, same names as `Msg
 {"type":"InstructorSpoke","checkpoint":"before_plan","advice":"plan skips auth","tokens_read":122000}
 {"type":"PermissionNeeded","id":"01JC…","run":"01JC…","tool":"bash","input":{"command":"cargo test"}}
 {"type":"ShiftFinished","run":"01JC…","status":"completed","turns":7,"usage":{"input_tokens":41200,"output_tokens":3100,"cost_usd":0.19},"summary":"…"}
-{"type":"SessionEnd","session":"01JC…","exit_code":0,"transfer":"thoughts/shared/transfers/general/2026-11-07_23-52_review.yaml"}
+{"type":"SessionEnd","session":"01JC…","exit_code":0,"transfer":"thoughts/shared/transfers/general/2026-11-07_23-52_review.yaml","cost_usd":0.19}
 ```
+
+`cost_usd` of `SessionEnd` is what the whole run cost: the lead, the drivers it started and the live CLIs.
 
 Without `--json`, `run` prints the lead's text to stdout as it streams and the final summary, with tool calls as one-line notices on stderr.
 

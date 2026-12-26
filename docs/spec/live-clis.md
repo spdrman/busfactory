@@ -107,6 +107,7 @@ A Journey stops all its CLIs at the same time. When the terminal UI quits it sto
 | `limits.max_project_entries` (new) | 500,000 | the approval and the start are refused, and the message names the limit |
 | `max_parallel` of the route | 1 | as today, per Journey |
 | `max_cost_usd` in `[live]` | none | the going Stops end and no other starts. The sum is the status line's estimate, checked before a CLI starts and after each message, so every working CLI can go over by one message. A driver's own `max_cost_usd` holds per Stop, over all its tries and what it cost before a restart (section 12). Without a reported cost neither can fire |
+| the limit of the run: the MCP form, what is left of `--max-cost-usd`, `BUSFACTORY_MAX_COST_USD` | none in the terminal, always one over MCP | the same as `[live] max_cost_usd`, and it counts the headless Stops and the lead of `route run` too. It is in the file `max_cost_usd` of the journey, with the cost of its headless shifts in `shift_costs`. A resume takes the smaller of the kept limit and what was spent plus its own limit, and is refused when the cost of a live Stop is not known |
 | `max_wall_seconds` | as for every route | counts while a Stop waits too, and frees its place |
 | one writing Stop per checkout | always | the Stop waits, across Journeys |
 

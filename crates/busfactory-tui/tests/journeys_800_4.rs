@@ -1518,6 +1518,67 @@ fn issue_800_y_says_why_and_offers_nothing_when_the_cost_is_not_known() {
     assert!(words(&r, (80, 24)).contains(says));
 }
 
+#[test]
+fn issue_800_y_goes_on_only_where_the_whole_cost_can_be_read() {
+    let cost = CostSoFar {
+        limit: Some(1.0),
+        stop_limits: (0..5).map(|i| (format!("s{i}"), 0.5)).collect(),
+        spent: Some(std::iter::once(("build".to_owned(), 0.84)).collect()),
+        refused: None,
+    };
+    let bigger = "make the window bigger";
+    for size in [(76, 8), (76, 9), (76, 10), (29, 30), (12, 30), (30, 14)] {
+        let mut r = left_rig(Some(cost.clone()));
+        r.press(ch('y'));
+        r.press(key(KeyCode::Right));
+        let shown = words(&r, size);
+        assert!(
+            shown.contains(&bigger[..size.0.min(11).into()]),
+            "{size:?}: {shown}"
+        );
+        assert!(!shown.contains("[ Go on ]"), "{size:?}: {shown}");
+        assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing, "{size:?}");
+        let shown = words(&r, (76, 24));
+        assert!(shown.contains("~$0.84 spent so far."), "{shown}");
+        assert!(shown.contains("[ Go on ]"), "{size:?}: {shown}");
+        let goes = Action::CarryOn { journey: id(1) };
+        assert_eq!(r.press(key(KeyCode::Enter)), goes, "{size:?}");
+        let mut r = left_rig(Some(cost.clone()));
+        r.press(ch('y'));
+        r.press(key(KeyCode::Right));
+        words(&r, size);
+        r.press(key(KeyCode::Esc));
+        assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+        r.press(ch('d'));
+        words(&r, size);
+        r.press(key(KeyCode::Right));
+        let discards = Action::Discard { journey: id(1) };
+        assert_eq!(r.press(key(KeyCode::Enter)), discards, "{size:?}");
+    }
+}
+
+#[test]
+fn issue_800_a_long_answer_shows_its_end() {
+    for (sentence, ends) in [
+        (
+            "keep the parser as it is and ".repeat(6) + "drop the old table",
+            "drop the old table_",
+        ),
+        ("表を残す".repeat(30) + "END", "END_"),
+    ] {
+        let mut r = tour_rig(true);
+        r.press(ch('a'));
+        assert_eq!(r.types(&sentence), []);
+        for size in [(80, 24), (60, 16), (40, 12)] {
+            let shown = frame_texts(&r, size);
+            assert!(shown.contains(ends), "{size:?}: {shown}");
+            assert!(shown.contains("answer to ask: …"), "{size:?}: {shown}");
+        }
+        let sent = r.press(key(KeyCode::Enter));
+        assert!(format!("{sent:?}").contains(&sentence), "{sent:?}");
+    }
+}
+
 fn crowd(count: u128) -> Rig {
     let mut r = Rig::new();
     r.journey(1, "tour");

@@ -12,7 +12,7 @@ use busfactory_core::live::{
 };
 use busfactory_core::route::host::LiveSetup;
 use busfactory_core::route::sched::{JourneyState, Status};
-use busfactory_core::Redactor;
+use busfactory_core::{Redactor, RunCost};
 use busfactory_otel::{Destination, Exporter};
 use busfactory_supervisor::cli::{bounded_env, discover};
 use busfactory_supervisor::pty::{HookLine, PtyHost};
@@ -110,7 +110,7 @@ pub fn start(
     state: &Path,
     caps: Caps,
     redactor: &Redactor,
-    unattended: bool,
+    run_cost: Option<Arc<RunCost>>,
 ) -> io::Result<(Arc<Journeys>, Option<Arc<Otlp>>)> {
     let dir = crate::journey_cmd::journeys_dir();
     let (lines, heard) = mpsc::channel(256);
@@ -122,7 +122,8 @@ pub fn start(
     };
     let mut journeys = Journeys::new(Arc::new(host), Arc::new(links), Slots::new(state)?, caps);
     journeys.redactor = redactor.clone();
-    journeys.unattended = unattended;
+    journeys.unattended = run_cost.is_some();
+    journeys.run_cost = run_cost;
     let journeys = Arc::new(journeys);
     let otlp = Otlp::from_env();
     tokio::spawn(keep_records(
@@ -211,6 +212,7 @@ pub async fn setup(journeys: &Arc<Journeys>, cwd: &Path) -> Result<LiveSetup, St
             until: None,
             max_cost_usd: None,
             journey_max_cost_usd: None,
+            run_max_cost_usd: None,
         },
     })
 }

@@ -177,6 +177,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             args.max_cost_usd
                 .unwrap_or(loaded.config.limits.max_cost_usd),
         );
+        runs.run_max_cost_usd = loaded.config.limits.max_cost_usd;
         runs.max_executions = args.max_executions.unwrap_or(runs.max_executions);
         runs.max_concurrent_executions = args
             .max_concurrent_executions
@@ -187,7 +188,9 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     };
     let confirm = ConfirmConfig {
         elicit: args.confirm == ConfirmMode::Elicit,
-        run_cap_usd: runs.as_ref().map(|r| r.max_cost_usd),
+        run_cap_usd: runs
+            .as_ref()
+            .map(|r| r.max_cost_usd.min(r.run_max_cost_usd)),
         ..ConfirmConfig::default()
     };
     let mut server = Server::new(

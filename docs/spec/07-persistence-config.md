@@ -207,7 +207,7 @@ driver = "explore"
 prompt = "summarise what changed overnight"
 cron = "30 7 * * 1-5"   # minute hour day-of-month month day-of-week; numbers, *, a-b, a,b, */n
 project = "/home/me/proj"
-max_cost_usd = 2.5      # optional, becomes BUSFACTORY_MAX_COST_USD for the run
+max_cost_usd = 2.5      # optional, becomes BUSFACTORY_MAX_COST_USD: the limit of the whole run, live CLIs included
 
 [persist]
 snapshot_every_commits = 64

@@ -29,9 +29,9 @@ use busfactory_core::{
     AutoTransfer, Bash, Budgets, BusfactoryError, Compactor, CreateTransfer, CredentialStore,
     DriverName, Effects, Fork, Gate, HookEvent, HookInput, HookRunner, Limits, LogbookUpdate,
     MemoryAppend, MemoryRead, MemoryWrite, ModelCompactor, ModelDefaults, ModelId, Msg,
-    Orchestrator, PermissionMode, Recall, Redactor, ResumeShift, Roster, RunRoute, Sandbox,
-    SelectHints, SendMessage, SessionId, ShiftConfig, ShiftDeps, ShiftHandle, ShiftResult, Start,
-    ToolExecutor, ToolLimits, ToolPattern, ToolRegistry, Triggers, WebFetch, MSG_CAPACITY,
+    Orchestrator, PermissionMode, Recall, Redactor, ResumeShift, Roster, RunCost, RunRoute,
+    Sandbox, SelectHints, SendMessage, SessionId, ShiftConfig, ShiftDeps, ShiftHandle, ShiftResult,
+    Start, ToolExecutor, ToolLimits, ToolPattern, ToolRegistry, Triggers, WebFetch, MSG_CAPACITY,
 };
 use busfactory_graph::mini::MiniGraph;
 use busfactory_provider::fake::{FakeProvider, Script};
@@ -115,6 +115,8 @@ pub struct Ctx {
     pub route_tool: Option<Arc<RunRoute>>,
     /// The Journeys of live CLIs this process owns (#800); `None` where there is no pty host.
     pub journeys: Option<Arc<busfactory_core::live::Journeys>>,
+    pub max_cost_usd: Option<f64>,
+    pub run_cost: Option<Arc<RunCost>>,
     #[cfg(unix)]
     pub otlp: Option<Arc<crate::live_host::Otlp>>,
     /// The outcome for the transfer from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
@@ -161,6 +163,8 @@ impl Ctx {
             attach_pool: None,
             route_tool: None,
             journeys: None,
+            max_cost_usd: None,
+            run_cost: None,
             #[cfg(unix)]
             otlp: None,
             outcome: None,
@@ -333,7 +337,8 @@ impl Step for LoadConfig {
         let project = project_dir(&ctx.cwd).join("settings.toml");
         let mut loaded = config::load(&paths.config_file(), Some(&project))?;
         warn_once(&loaded.warnings);
-        crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
+        ctx.max_cost_usd = crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
+        ctx.run_cost = (!ctx.interactive).then(|| Arc::new(RunCost::new(ctx.max_cost_usd)));
         // `[control]` switches on what the `--control-*` flags do (#516); a flag stays on over `false`.
         let control = &loaded.config.control;
         ctx.global.control_present |= control.present;
@@ -1029,7 +1034,7 @@ impl Step for EnterLoop {
                 shifts: limits.max_concurrent_shifts as usize,
                 clis_per_account: cfg.limits.max_clis_per_account as usize,
             };
-            match crate::live_host::start(&paths.state, caps, &ctx.redactor, !ctx.interactive) {
+            match crate::live_host::start(&paths.state, caps, &ctx.redactor, ctx.run_cost.clone()) {
                 Ok((journeys, otlp)) => {
                     let _ = orch.live.set(journeys.clone());
                     ctx.journeys = Some(journeys);
@@ -1064,6 +1069,8 @@ impl Step for EnterLoop {
                 traces: paths.state.join("traces"),
                 redactor: ctx.redactor.clone(),
                 journeys: ctx.journeys.clone(),
+                max_cost_usd: ctx.max_cost_usd,
+                run_cost: ctx.run_cost.clone(),
                 project_entries: cfg.limits.max_project_entries,
             }),
         };
@@ -1145,7 +1152,10 @@ impl Step for EnterLoop {
             cwd: ctx.cwd.clone(),
             runs_dir: session.dir.join("runs"),
             limits: tool_limits,
-            budgets: Budgets::from(&cfg.limits),
+            budgets: Budgets {
+                run: ctx.run_cost.clone(),
+                ..Budgets::from(&cfg.limits)
+            },
             data_home: Some(paths.data.clone()),
             max_spawn_depth: limits.max_spawn_depth,
             chosen: Default::default(),
@@ -1275,7 +1285,10 @@ impl Step for EnterLoop {
                 limits: tool_limits,
                 date: events::date(SystemTime::now()),
                 data_home: Some(paths.data.clone()),
-                budgets: Budgets::from(&cfg.limits),
+                budgets: Budgets {
+                    run: ctx.run_cost.clone(),
+                    ..Budgets::from(&cfg.limits)
+                },
                 context: Vec::new(),
                 background: false,
                 max_spawn_depth: limits.max_spawn_depth,

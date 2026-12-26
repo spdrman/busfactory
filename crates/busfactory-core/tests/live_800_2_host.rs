@@ -83,6 +83,7 @@ impl RoutePort for Port {
                 until: None,
                 max_cost_usd: None,
                 journey_max_cost_usd: None,
+                run_max_cost_usd: None,
             },
         })
     }

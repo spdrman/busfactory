@@ -436,9 +436,25 @@ impl Server {
         args: Option<JsonObject>,
         now: Instant,
     ) -> Result<CallToolResult, ErrorData> {
+        self.call_held_to(client, addr, name, args, now, None)
+    }
+
+    fn call_held_to(
+        &self,
+        client: Option<&Implementation>,
+        addr: Option<SocketAddr>,
+        name: &str,
+        args: Option<JsonObject>,
+        now: Instant,
+        max_cost_usd: Option<f64>,
+    ) -> Result<CallToolResult, ErrorData> {
         let started = Instant::now();
         let args = args.map_or(Value::Null, Value::Object);
-        let (mut run, mut session) = (None, None);
+        let mut session = None;
+        let mut run = run::Called {
+            id: None,
+            max_cost_usd,
+        };
         let who = self.who(client);
         // The session holds the truth: what the keyboard changed since the last call is learned here.
         self.shared.sync(who);
@@ -448,7 +464,7 @@ impl Server {
             Err(e) => Err(e),
         };
         let ok = result.as_ref().is_ok_and(|r| r.is_error != Some(true));
-        let run = run.or_else(|| {
+        let run = run.id.or_else(|| {
             let given = args.get("execution")?.as_str()?;
             (given.starts_with("execution-") && given.len() <= 40).then(|| given.to_owned())
         });
@@ -597,7 +613,7 @@ impl Server {
         args: &Value,
         client: &str,
         now: Instant,
-        run: &mut Option<String>,
+        run: &mut run::Called,
         session: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
         // A stop from busfactory is in flight on this server's client: anything that would start more
@@ -647,7 +663,7 @@ impl Server {
             "route_run" => self.route_run(args, now, run),
             "driver_run" => self.driver_run(args, now, run),
             "journey_resume" => self.journey_resume(args, now, run),
-            "execution_status" | "execution_cancel" => self.run_tool(name, args, run),
+            "execution_status" | "execution_cancel" => self.run_tool(name, args, &mut run.id),
             n if cmd::is_tool(n) => self.command_tool(n, args, now),
             n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
@@ -762,25 +778,25 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let client = context.client_info();
         let addr = peer(&context);
-        if let Some(stop) = self
+        let agreed = self
             .confirm(&request, &context, client.as_ref(), addr)
-            .await
-        {
-            return Ok(stop);
-        }
+            .await;
+        let max_cost_usd = match agreed {
+            Ok(typed) => typed,
+            Err(stop) => return Ok(stop),
+        };
         let before = self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst);
         self.shared
             .remember(&context.peer, self.who(client.as_ref()));
-        let answered = self
-            .call_async(
-                client.as_ref(),
-                addr,
-                &request.name,
-                request.arguments,
-                Instant::now(),
-            )
-            .await
-            .map(CallToolResponse::from);
+        let (client, name, args) = (client.as_ref(), &request.name, request.arguments);
+        let answered = match max_cost_usd {
+            Some(_) => self.call_held_to(client, addr, name, args, Instant::now(), max_cost_usd),
+            None => {
+                self.call_async(client, addr, name, args, Instant::now())
+                    .await
+            }
+        };
+        let answered = answered.map(CallToolResponse::from);
         if self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst) != before {
             self.shared.notify().await;
         }

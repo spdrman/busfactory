@@ -27,7 +27,7 @@ use crate::persist::fs::write_atomic;
 use crate::redact::Redactor;
 use crate::route::sched::{JourneyState, Status};
 use crate::route::{HostError, StopOutcome};
-use crate::run::ShiftStatus;
+use crate::run::{RunCost, ShiftStatus};
 use crate::shown::is_hidden;
 
 pub trait Link: Send + Sync {
@@ -64,6 +64,7 @@ pub struct StopRun {
     pub until: Option<Instant>,
     pub max_cost_usd: Option<f64>,
     pub journey_max_cost_usd: Option<f64>,
+    pub run_max_cost_usd: Option<f64>,
 }
 
 struct Waiter {
@@ -118,6 +119,7 @@ pub struct Journeys {
     pub other_shifts: AtomicUsize,
     pub redactor: Redactor,
     pub unattended: bool,
+    pub run_cost: Option<Arc<RunCost>>,
     quitting: AtomicBool,
     caps: Caps,
     host: Arc<dyn CliHost>,
@@ -138,6 +140,7 @@ impl Journeys {
             other_shifts: AtomicUsize::new(0),
             redactor: Redactor::new(),
             unattended: false,
+            run_cost: None,
             quitting: AtomicBool::new(false),
             caps,
             host,
@@ -211,6 +214,12 @@ impl Journeys {
                 "live.max_cost_usd",
             ),
             (
+                "this journey",
+                all,
+                run.run_max_cost_usd,
+                "the limit it was started with",
+            ),
+            (
                 "this stop",
                 own,
                 run.max_cost_usd,
@@ -224,6 +233,7 @@ impl Journeys {
                 "{what} cost an estimated ${spent:.2} and the limit is ${max:.2} ({from})"
             ))
         })
+        .or_else(|| self.run_cost.as_ref()?.over())
     }
 
     pub async fn wait_until(
@@ -374,7 +384,16 @@ impl Journeys {
             None => Ok(()),
         };
         let event = event.clone();
-        self.emit(&mut self.lock(), journey, Change::Cli { cli, event });
+        let mut inner = self.lock();
+        let spent = |inner: &Inner| {
+            let journey = inner.registry.journeys().get(&journey);
+            journey.map_or(0.0, Journey::cost_usd)
+        };
+        let before = spent(&inner);
+        self.emit(&mut inner, journey, Change::Cli { cli, event });
+        if let Some(run) = &self.run_cost {
+            run.add(spent(&inner) - before);
+        }
         written
     }
 

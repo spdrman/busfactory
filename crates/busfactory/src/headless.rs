@@ -59,6 +59,7 @@ pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, Busf
             "session": id,
             "exit_code": code,
             "transfer": transfer,
+            "cost_usd": ctx.run_cost.as_ref().map(|run| run.spent()),
         });
         ctx.redactor.redact_json(&mut line);
         let _ = writeln!(std::io::stdout().lock(), "{line}");
