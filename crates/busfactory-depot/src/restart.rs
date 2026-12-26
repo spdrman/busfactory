@@ -60,14 +60,18 @@ pub async fn restart(client: &HttpClient, reason: &str) -> Result<serde_json::Va
     let warning = record_intent(client, reason).await;
     match std::process::Command::new("docker")
         .args(["restart", CONTAINER])
-        .status()
+        .output()
     {
-        Ok(status) if status.success() => {
+        Ok(out) if out.status.success() => {
             Ok(serde_json::json!({ "restarted": CONTAINER, "reason": reason, "warning": warning }))
         }
-        Ok(status) => Err(DepotError::new(
+        Ok(out) => Err(DepotError::new(
             ErrorCode::Internal,
-            format!("docker restart {CONTAINER} exited with {status}"),
+            format!(
+                "docker restart {CONTAINER} exited with {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
         )),
         Err(e) => Err(DepotError::new(
             ErrorCode::Internal,

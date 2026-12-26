@@ -30,8 +30,18 @@ pub fn civil_date(unix_seconds: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-fn probe_host(entry: &HostEntry, ask: &Ask<'_>) -> Result<HostProbe, String> {
+fn docker_of(entry: &HostEntry) -> Result<&str, String> {
     let docker = entry.docker.as_deref().unwrap_or("docker");
+    if docker.split_whitespace().next().is_none() {
+        return Err(
+            "the docker command of this host is empty: name one, or leave it out for docker".into(),
+        );
+    }
+    Ok(docker)
+}
+
+fn probe_host(entry: &HostEntry, ask: &Ask<'_>) -> Result<HostProbe, String> {
+    let docker = docker_of(entry)?;
     let words = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<String>>();
     let info = parse_docker_info(&ask(docker, &words(&["info", "--format", "{{json .}}"]))?)?;
     let running = ask(docker, &words(&["ps", "-q"]))?;
@@ -78,10 +88,8 @@ fn today() -> String {
     civil_date(seconds)
 }
 
-pub fn plan(inventory: &Path) -> Result<String, String> {
-    let text = std::fs::read_to_string(inventory)
-        .map_err(|e| format!("cannot read {}: {e}", inventory.display()))?;
-    let inventory = Inventory::from_toml(&text).map_err(|e| format!("the host inventory: {e}"))?;
+pub fn plan(text: &str) -> Result<Vec<String>, String> {
+    let inventory = Inventory::from_toml(text).map_err(|e| format!("the host inventory: {e}"))?;
     if inventory.hosts.len() > 20 {
         return Err("the inventory names more than 20 hosts".into());
     }
@@ -99,12 +107,12 @@ pub fn plan(inventory: &Path) -> Result<String, String> {
             lines.push(format!("{name}: not probed, it is excluded"));
             continue;
         }
-        let docker = entry.docker.as_deref().unwrap_or("docker");
+        let docker = docker_of(entry).map_err(|e| format!("{name}: {e}"))?;
         lines.push(format!(
             "{name}: {docker} info --format '{{{{json .}}}}'; {docker} ps -q; {docker} inspect <the ids ps printed>"
         ));
     }
-    Ok(lines.join("\n"))
+    Ok(lines)
 }
 
 pub fn pick(
@@ -117,7 +125,14 @@ pub fn pick(
             vec![format!("cannot read {}: {e}", inventory.display())],
         )
     })?;
-    let inventory = Inventory::from_toml(&text)
+    pick_text(&text, one_off_privileged_ok)
+}
+
+pub fn pick_text(
+    text: &str,
+    one_off_privileged_ok: bool,
+) -> Result<(busfactory_depot_core::lab_host::Choice, Inventory), (u8, Vec<String>)> {
+    let inventory = Inventory::from_toml(text)
         .map_err(|e| (exit::VALIDATION, vec![format!("the host inventory: {e}")]))?;
     let ask = |docker: &str, args: &[String]| -> Result<String, String> {
         let words: Vec<&str> = docker.split_whitespace().collect();

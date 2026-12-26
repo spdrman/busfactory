@@ -116,7 +116,16 @@ impl Server {
         Ok((store, policy, registry))
     }
 
-    pub(crate) fn extension_confirmation(&self, tool: &str, args: &Value) -> String {
+    pub(crate) fn extension_evidence(&self, tool: &str, args: &Value) -> Option<String> {
+        self.extension_detail(tool, args).ok()
+    }
+
+    pub(crate) fn extension_confirmation(
+        &self,
+        tool: &str,
+        args: &Value,
+        evidence: Option<&str>,
+    ) -> String {
         let id = target(tool, args).unwrap_or_default();
         let id = clean(&id, 200, false);
         let what = match tool {
@@ -126,9 +135,12 @@ impl Server {
             "extension_rollback" => "roll back",
             _ => "remove, with its files,",
         };
-        let detail = self
-            .extension_detail(tool, args)
-            .unwrap_or_else(|why| format!("It cannot be shown: {}.", clean(&why, 300, false)));
+        let detail = match evidence {
+            Some(shown) => shown.to_owned(),
+            None => self
+                .extension_detail(tool, args)
+                .unwrap_or_else(|why| format!("It cannot be shown: {}.", clean(&why, 300, false))),
+        };
         format!("Confirm: {what} the extension {id}. {detail}")
     }
 

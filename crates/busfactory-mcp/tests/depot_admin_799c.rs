@@ -25,10 +25,15 @@ struct Fake {
 
 #[async_trait]
 impl DepotAdmin for Fake {
-    fn plan(&self, tool: &str, _args: &Map<String, Value>) -> Result<String, String> {
+    fn plan(&self, tool: &str, _args: &Map<String, Value>) -> Result<Vec<String>, String> {
         match tool {
-            "depot_lab_host" => Ok("big: /usr/bin/docker info --format '{{json .}}'".into()),
-            _ => Ok(String::new()),
+            "depot_lab_host" => Ok(vec![
+                "big: /usr/bin/docker info --format '{{json .}}'".into()
+            ]),
+            "depot_disk_probe" => Ok(vec![
+                "docker run --network none -v /v/.p:/probe python3".into()
+            ]),
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -150,7 +155,7 @@ impl Rig {
                 "dry_run": true,
             }),
             "depot_lab_host" => json!({"inventory": inventory, "privileged_ok": true}),
-            "depot_disk_probe" => json!({"volumes": ["/volume1"], "rounds": 50}),
+            "depot_disk_probe" => json!({"volumes": [self.project], "rounds": 50}),
             _ => json!({}),
         }
     }
@@ -171,13 +176,14 @@ const CONTROL: [&str; 12] = [
     "depot_disk_probe",
 ];
 const WITH_FLEET_ONLY: [&str; 1] = ["depot_report"];
-const RETYPED: [&str; 6] = [
+const RETYPED: [&str; 7] = [
     "depot_restart",
     "depot_state_move",
     "depot_config_set",
     "depot_backup_restore",
     "depot_failover",
     "depot_lab_host",
+    "depot_disk_probe",
 ];
 
 fn every() -> impl Iterator<Item = &'static str> {
@@ -242,7 +248,7 @@ fn every_tool_names_a_capability_the_keyboard_can_switch_on_799() {
 #[test]
 fn a_call_goes_to_the_admin_with_the_checked_arguments_and_gives_its_answer_as_data_799() {
     let r = rig(&["depot-control"], true);
-    for name in every() {
+    for name in every().filter(|n| *n != "depot_config_set") {
         let args = r.good(name);
         let result = r
             .raw(name, args)
@@ -260,7 +266,7 @@ fn a_call_goes_to_the_admin_with_the_checked_arguments_and_gives_its_answer_as_d
         );
     }
     let calls = r.calls();
-    assert_eq!(calls.len(), 13);
+    assert_eq!(calls.len(), 12);
     let drill = calls
         .iter()
         .find(|(n, _)| n == "depot_backup_drill")
@@ -281,7 +287,7 @@ fn a_refusal_of_the_admin_is_an_error_result_with_its_code_and_nothing_secret_79
         ErrorCode::PermissionDenied,
         format!("only an operator token reloads the coordinator's config ({SECRET})"),
     )));
-    for name in every() {
+    for name in every().filter(|n| *n != "depot_config_set") {
         let result = r.raw(name, r.good(name)).unwrap();
         assert_eq!(code(&result), "permission_denied", "{name}");
         let text = &result.content[0].as_text().unwrap().text;
@@ -312,11 +318,7 @@ fn arguments_the_schema_forbids_never_reach_the_admin_799() {
         ("depot_tune", json!({"seat_reservations": "yes"})),
         ("depot_state_move", json!({"to": "relative/dir"})),
         ("depot_state_move", json!({})),
-        (
-            "depot_config_set",
-            json!({"key": "server.state_dir", "value": "x"}),
-        ),
-        ("depot_config_set", json!({"key": "client.url"})),
+        ("depot_config_set", json!({"key": "client.url", "extra": 1})),
         ("depot_backup_status", json!({"extra": 1})),
         ("depot_backup_restore", json!({"backup": "backup-1"})),
         ("depot_failover", {
@@ -369,7 +371,7 @@ fn a_path_outside_what_the_tool_may_touch_is_refused_and_nothing_runs_799() {
         ),
         (
             "depot_disk_probe",
-            json!({"iscsi_config": outside.join("hosts.toml")}),
+            json!({"volumes": [r.project], "iscsi_config": outside.join("hosts.toml")}),
         ),
         ("depot_failover", {
             let mut a = r.good("depot_failover");
@@ -438,6 +440,7 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
         ("depot_backup_restore", "/srv/depot/restored"),
         ("depot_failover", "depot-b"),
         ("depot_lab_host", "docker info --format"),
+        ("depot_disk_probe", "docker run"),
     ];
     for (name, mention) in sentences {
         let form = r
@@ -471,8 +474,10 @@ fn a_config_value_is_never_echoed_into_the_confirmation_or_the_audit_799() {
     };
     assert!(message.contains("client.token_file"), "{message}");
     let result = r.raw("depot_config_set", args).unwrap();
-    assert_ne!(result.is_error, Some(true));
-    assert_eq!(r.calls().len(), 1);
+    assert_eq!(result.is_error, Some(true));
+    let text = &result.content[0].as_text().unwrap().text;
+    assert!(!text.contains(".secret-token-file"), "{text}");
+    assert!(r.calls().is_empty());
 }
 
 #[test]

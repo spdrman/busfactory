@@ -51,7 +51,7 @@ const RETYPE_COMMAND: [&str; 18] = [
     "session_prune",
     "extensions_test",
 ];
-const RETYPE_DEPOT: [&str; 10] = [
+const RETYPE_DEPOT: [&str; 12] = [
     "depot_yard_maintain",
     "depot_bus_check_out",
     "depot_guard_update",
@@ -62,6 +62,8 @@ const RETYPE_DEPOT: [&str; 10] = [
     "depot_backup_restore",
     "depot_failover",
     "depot_lab_host",
+    "depot_disk_probe",
+    "depot_setup_apply",
 ];
 const DEPOT_ADMIN: [&str; 12] = [
     "depot_reload",

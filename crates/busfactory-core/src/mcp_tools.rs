@@ -467,11 +467,15 @@ pub static TABLE: [Row; 135] = [
         "depot_setup_plan",
         Needs::HostsCap("depot-setup"),
     ),
-    row(
-        ToolId::DepotSetupApply,
-        "depot_setup_apply",
-        Needs::HostsCap("depot-setup"),
-    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        person: true,
+        ..row(
+            ToolId::DepotSetupApply,
+            "depot_setup_apply",
+            Needs::HostsCap("depot-setup"),
+        )
+    },
     row(
         ToolId::DepotSetupVerify,
         "depot_setup_verify",
@@ -479,6 +483,7 @@ pub static TABLE: [Row; 135] = [
     ),
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotYardMaintain,
             "depot_yard_maintain",
@@ -492,6 +497,7 @@ pub static TABLE: [Row; 135] = [
     ),
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotBusCheckOut,
             "depot_bus_check_out",
@@ -505,6 +511,7 @@ pub static TABLE: [Row; 135] = [
     ),
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotGuardUpdate,
             "depot_guard_update",
@@ -514,6 +521,7 @@ pub static TABLE: [Row; 135] = [
     row(ToolId::DepotCacheStatus, "depot_cache_status", Needs::Depot),
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotCacheDrop,
             "depot_cache_drop",
@@ -706,6 +714,7 @@ pub static TABLE: [Row; 135] = [
     ),
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotRestart,
             "depot_restart",
@@ -725,6 +734,7 @@ pub static TABLE: [Row; 135] = [
     ),
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotStateMove,
             "depot_state_move",
@@ -733,6 +743,7 @@ pub static TABLE: [Row; 135] = [
     },
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotConfigSet,
             "depot_config_set",
@@ -751,6 +762,7 @@ pub static TABLE: [Row; 135] = [
     ),
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotBackupRestore,
             "depot_backup_restore",
@@ -759,6 +771,7 @@ pub static TABLE: [Row; 135] = [
     },
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotFailover,
             "depot_failover",
@@ -767,17 +780,22 @@ pub static TABLE: [Row; 135] = [
     },
     Row {
         confirmation: Confirmation::Retype,
+        person: true,
         ..row(
             ToolId::DepotLabHost,
             "depot_lab_host",
             Needs::HostsCap("depot-control"),
         )
     },
-    row(
-        ToolId::DepotDiskProbe,
-        "depot_disk_probe",
-        Needs::HostsCap("depot-control"),
-    ),
+    Row {
+        confirmation: Confirmation::Retype,
+        person: true,
+        ..row(
+            ToolId::DepotDiskProbe,
+            "depot_disk_probe",
+            Needs::HostsCap("depot-control"),
+        )
+    },
 ];
 
 pub fn by_name(name: &str) -> Option<&'static Row> {

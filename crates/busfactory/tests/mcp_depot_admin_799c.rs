@@ -344,7 +344,7 @@ fn state_move_is_the_json_of_the_cli_799() {
 }
 
 #[test]
-fn config_set_is_the_json_of_the_cli_and_a_key_outside_client_changes_nothing_799() {
+fn config_set_stays_a_command_for_the_keyboard_and_a_refusal_for_the_tool_799() {
     let home = xdg_temp();
     let f = fleet(home.path());
     let config = f.operator();
@@ -353,25 +353,21 @@ fn config_set_is_the_json_of_the_cli_and_a_key_outside_client_changes_nothing_79
         None,
         &["config", "set", "client.url", "https://one.example:1"],
     );
-    assert_eq!(code, 0);
-    let mut c = f.mcp(&config, None);
-    let tool = answer(
-        &mut c,
-        "depot_config_set",
-        json!({"key": "client.url", "value": "https://one.example:1"}),
-    );
-    assert_eq!(tool, cli);
+    assert_eq!(code, 0, "{cli}");
     let before = std::fs::read_to_string(&config).unwrap();
-    let e = c.call(
-        "depot_config_set",
-        json!({"key": "server.state_dir", "value": "/x"}),
-    );
-    assert!(e.is_err(), "{e:?}");
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
-    assert!(
-        !format!("{tool}").contains("one.example"),
-        "the value is not echoed: {tool}"
-    );
+    let mut c = f.mcp(&config, None);
+    for key in [
+        "client.url",
+        "client.token_file",
+        "client.ca_file",
+        "server.state_dir",
+    ] {
+        let reply = c.call("depot_config_set", json!({"key": key, "value": "/x"}));
+        let shown = format!("{reply:?}");
+        assert!(!shown.contains("/x\""), "the value is not echoed: {shown}");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), before, "{key}");
+    }
+    c.finish();
 }
 
 #[test]

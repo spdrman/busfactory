@@ -5,7 +5,6 @@ use rmcp::ErrorData;
 use serde_json::{json, Value};
 
 use super::{tool, Answer};
-use crate::cmd::inside;
 use crate::limits::CHILD_READ_SECS;
 use crate::read::failed;
 use crate::{arguments, schema, Server, DRAFT_2020_12};
@@ -57,7 +56,7 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
                 ));
             }
         };
-        if let Some(bad) = path.filter(|p| !inside(p)) {
+        if let Some(bad) = path.filter(|p| !crate::cmd::stays_in(&server.project, p)) {
             return Ok(failed(
                 server,
                 &format!(

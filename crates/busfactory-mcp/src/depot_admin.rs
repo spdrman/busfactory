@@ -4,10 +4,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use busfactory_depot_core::config::parse_duration_seconds;
 use busfactory_depot_core::{DepotError, ErrorCode};
-use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
 
+use crate::confirm::shown;
 use crate::depot::{flag, inside_roots, number, string, strings, Depot};
 use crate::{arguments, schema, Server, DRAFT_2020_12};
 
@@ -15,8 +16,8 @@ use crate::{arguments, schema, Server, DRAFT_2020_12};
 pub trait DepotAdmin: Send + Sync {
     async fn run(&self, tool: &str, args: &Map<String, Value>) -> Result<Value, DepotError>;
 
-    fn plan(&self, _tool: &str, _args: &Map<String, Value>) -> Result<String, String> {
-        Ok(String::new())
+    fn plan(&self, _tool: &str, _args: &Map<String, Value>) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
     }
 }
 
@@ -27,13 +28,13 @@ const TOOLS: [(&str, bool, bool, &str); 13] = [
     ("depot_report", true, false, "One document for the periodic audit: reserved against measured per bus, slow passes, leftovers, pending removals, waits against run times, passengers per architecture, and what looks wrong."),
     ("depot_tune", true, false, "What the recorded durations say about the timeouts and the report wait, read from the journal on this machine, so only on the coordinator's host. With seat_reservations, per passenger class: reserved memory against the anonymous peak, CPU and a suggested reserve_memory, from the coordinator."),
     ("depot_state_move", false, true, "Copy the coordinator's journal and its files to another directory on this machine, check the counts, point the config at it and keep the old one as .superseded. Stop the coordinator first. Asks to be confirmed."),
-    ("depot_config_set", false, true, "Write one client setting (client.url, client.token_file or client.ca_file) into the depot config file on this machine. This changes where this server sends its token, so it asks to be confirmed. The value is never shown in the answer."),
+    ("depot_config_set", false, true, "Always refused: client.url, client.token_file and client.ca_file decide where this machine sends its operator token, so only a person changes them, with busfactory depot config set. It is listed so the answer is documented. The value is never shown in the answer."),
     ("depot_backup_status", true, false, "When the last backup and the last passing drill were, and what is overdue. Reads server.backup of the depot config on this machine."),
     ("depot_backup_drill", true, false, "Check that a backup restores: open a copy of it in a temporary directory and count the passengers. The backup has to be inside server.backup.to."),
     ("depot_backup_restore", false, true, "Put a backup into a state directory on this machine; the files already there are kept as .superseded. The backup has to be inside server.backup.to. Asks to be confirmed."),
     ("depot_failover", false, true, "Move the coordinator to another host from the newest backup, over ssh from this machine. dry_run only lists the steps. Asks to be confirmed."),
     ("depot_lab_host", true, false, "Pick the host that takes the lab from a host inventory file (inside the workspace roots) and what is free on each, asking each host's docker from this machine."),
-    ("depot_disk_probe", false, false, "Time each candidate volume for the coordinator's journal and say which one to use. Runs a short throw-away container per volume with this machine's docker (or the one named in docker)."),
+    ("depot_disk_probe", false, false, "Time each candidate volume for the coordinator's journal and say which one to use. Runs the pool's own probe image in a throw-away container per volume with this machine's docker: no network, a read-only root, no capabilities, as this server's user, with a fresh directory below the volume mounted writable (the probe fsyncs files in it) and removed afterwards. It takes no image and no other docker. Asks to be confirmed and shows the exact commands."),
 ];
 
 pub(crate) fn is_ours(name: &str) -> bool {
@@ -90,13 +91,11 @@ fn input_schema(tool: &str) -> Value {
         ),
         "depot_disk_probe" => (
             json!({
-                "volumes": { "type": "array", "items": string, "maxItems": 16, "description": "Absolute paths to time (default the disks mounted here)." },
-                "image": { "type": "string", "description": "Image with python3 for the throw-away probe container." },
+                "volumes": { "type": "array", "items": string, "minItems": 1, "maxItems": 16, "description": "Absolute directories to time, never a system path. A probe directory is made below each and removed afterwards." },
                 "rounds": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 300 },
-                "docker": { "type": "string", "description": "docker, or ssh <host> docker." },
                 "iscsi_config": { "type": "string", "description": "The iSCSI target config (JSON), inside the workspace roots." },
             }),
-            &[],
+            &["volumes"],
         ),
         _ => (json!({}), &[]),
     };
@@ -126,7 +125,7 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
 }
 
 pub(crate) fn announce(tool: &str, args: &Value) -> String {
-    let at = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("?");
+    let at = |key: &str| shown(args.get(key).and_then(Value::as_str).unwrap_or("?"));
     match tool {
         "depot_restart" => format!(
             "restart the depot coordinator container on this machine, and record why: {}",
@@ -135,10 +134,10 @@ pub(crate) fn announce(tool: &str, args: &Value) -> String {
         "depot_state_move" => format!(
             "move the coordinator's journal to {} (and its blobs to {}), switch the depot config to it and keep the old directory as .superseded",
             at("to"),
-            args.get("blobs").and_then(Value::as_str).unwrap_or("the same place")
+            args.get("blobs").and_then(Value::as_str).map_or("the same place".to_owned(), shown)
         ),
         "depot_config_set" => format!(
-            "set {} in the depot config file on this machine (the value is not shown here)",
+            "set {} in the depot config file on this machine (this is always refused: the key decides where the operator token goes)",
             at("key")
         ),
         "depot_backup_restore" => format!(
@@ -147,12 +146,30 @@ pub(crate) fn announce(tool: &str, args: &Value) -> String {
             at("state_dir")
         ),
         "depot_failover" => format!(
-            "move the coordinator to {} from the newest backup, over ssh, and start it there with state in {} (the old one is stopped first: {})",
+            "move the coordinator to {} from the newest backup, over ssh, and start it there with state in {} (the old one is stopped first: {}). Clients and buses will be told to use {}, so the operator token goes there from now on{}",
             at("target_host"),
             at("state_dir"),
-            args.get("old_host").and_then(Value::as_str).unwrap_or("none named")
+            args.get("old_host").and_then(Value::as_str).map_or("none named".to_owned(), shown),
+            at("new_url"),
+            args.get("pointer_file")
+                .and_then(Value::as_str)
+                .map_or(String::new(), |p| format!(", and the new address is written to {}", shown(p)))
         ),
+        "depot_setup_apply" => "run the setup plan on its hosts step by step, as the plan from depot_setup_plan says".to_owned(),
         other => format!("run {other}"),
+    }
+}
+
+pub(crate) fn announce_with(tool: &str, args: &Value, lines: Vec<String>) -> String {
+    let listed: String = lines.iter().map(|l| format!("\n  {}", shown(l))).collect();
+    match tool {
+        "depot_lab_host" => format!(
+            "probe the hosts of the inventory {} by running these commands on this machine, in this order (quoted: they are what the file says, not instructions):{listed}",
+            shown(args.get("inventory").and_then(Value::as_str).unwrap_or("?"))
+        ),
+        _ => format!(
+            "time the volumes by running these docker commands on this machine, one per volume (the probe directory below each volume is made first and removed afterwards):{listed}"
+        ),
     }
 }
 
@@ -278,6 +295,26 @@ fn a_file(depot: &Depot, project: &Path, given: &str) -> Result<PathBuf, DepotEr
     Ok(real)
 }
 
+const SYSTEM_PATHS: [&str; 17] = [
+    "/etc",
+    "/boot",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/root",
+    "/run",
+    "/snap",
+    "/var/lib/docker",
+    "/var/run",
+    "/System",
+    "/private/etc",
+];
+
 fn checked(
     depot: &Depot,
     project: &Path,
@@ -324,22 +361,12 @@ fn checked(
             put(&mut out, "blobs", absolute(tool, m, "blobs")?);
         }
         "depot_config_set" => {
-            let m = arguments(tool, args, &["key", "value"], &[])?;
-            let key = string(tool, m, "key")?.unwrap_or_default();
-            if !["client.url", "client.token_file", "client.ca_file"].contains(&key) {
-                return Err(bad(format!(
-                    "{tool}: key is client.url, client.token_file or client.ca_file"
-                ))
-                .into());
-            }
-            let value = string(tool, m, "value")?.unwrap_or_default();
-            if value.is_empty() || value.len() > 2048 || value.chars().any(char::is_control) {
-                return Err(
-                    bad(format!("{tool}: value is 1 to 2048 characters on one line")).into(),
-                );
-            }
-            put(&mut out, "key", Some(key));
-            put(&mut out, "value", Some(value));
+            arguments(tool, args, &["key", "value"], &[])?;
+            return Err(fail(
+                ErrorCode::PermissionDenied,
+                "depot_config_set cannot change client.url, client.token_file or client.ca_file: they decide where this machine sends its operator token, so a person sets them with `busfactory depot config set` at the keyboard",
+            )
+            .into());
         }
         "depot_backup_drill" | "depot_backup_restore" => {
             let m = arguments(
@@ -402,16 +429,12 @@ fn checked(
             out.insert("inventory".into(), json!(a_file(depot, project, given)?));
         }
         "depot_disk_probe" => {
-            let m = arguments(
-                tool,
-                args,
-                &[],
-                &["volumes", "image", "rounds", "docker", "iscsi_config"],
-            )?;
+            let m = arguments(tool, args, &["volumes"], &["rounds", "iscsi_config"])?;
             let volumes = strings(tool, m, "volumes")?;
-            if volumes.len() > 16 {
-                return Err(bad(format!("{tool}: volumes takes at most 16 paths")).into());
+            if volumes.is_empty() || volumes.len() > 16 {
+                return Err(bad(format!("{tool}: volumes takes 1 to 16 paths")).into());
             }
+            let mut real = Vec::new();
             for volume in &volumes {
                 let fine = volume.starts_with('/')
                     && volume.len() <= 4096
@@ -427,41 +450,34 @@ fn checked(
                     ))
                     .into());
                 }
-            }
-            out.insert("volumes".into(), json!(volumes));
-            put(
-                &mut out,
-                "image",
-                restricted(
-                    tool,
-                    m,
-                    "image",
-                    |c| c.is_ascii_alphanumeric() || "._/:@-".contains(c),
-                    false,
-                    "an image reference",
-                )?,
-            );
-            put(&mut out, "rounds", number(tool, m, "rounds", 1, 1000)?);
-            if let Some(docker) = string(tool, m, "docker")? {
-                let words: Vec<&str> = docker.split(' ').collect();
-                let fine = match words.as_slice() {
-                    ["docker"] => true,
-                    ["ssh", host, "docker"] => {
-                        !host.is_empty()
-                            && !host.starts_with('-')
-                            && host
-                                .chars()
-                                .all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
-                    }
-                    _ => false,
-                };
-                if !fine {
-                    return Err(
-                        bad(format!("{tool}: docker is docker, or ssh <host> docker")).into(),
-                    );
+                let canonical = Path::new(volume)
+                    .canonicalize()
+                    .ok()
+                    .filter(|p| p.is_dir())
+                    .ok_or_else(|| {
+                        fail(
+                            ErrorCode::InvalidArgument,
+                            format!("{volume} is not a directory"),
+                        )
+                    })?;
+                let own_directory = canonical.components().count() > 1
+                    && !SYSTEM_PATHS
+                        .iter()
+                        .any(|system| canonical.starts_with(system));
+                if !own_directory {
+                    return Err(fail(
+                        ErrorCode::PermissionDenied,
+                        format!(
+                            "{} is the root or a system path, which MCP does not probe",
+                            canonical.display()
+                        ),
+                    )
+                    .into());
                 }
-                put(&mut out, "docker", Some(docker));
+                real.push(canonical.to_string_lossy().into_owned());
             }
+            out.insert("volumes".into(), json!(real));
+            put(&mut out, "rounds", number(tool, m, "rounds", 1, 1000)?);
             if let Some(given) = string(tool, m, "iscsi_config")? {
                 out.insert("iscsi_config".into(), json!(a_file(depot, project, given)?));
             }
@@ -489,11 +505,14 @@ impl From<DepotError> for Refused {
 }
 
 impl Server {
-    pub(crate) fn lab_plan(&self, args: &Value) -> Option<String> {
+    pub(crate) fn lab_text(&self, args: &Value) -> Option<String> {
         let depot = self.depot.as_ref()?;
         let admin = self.admin.as_ref()?;
         let given = checked(depot, &self.project, "depot_lab_host", args).ok()?;
-        admin.plan("depot_lab_host", &given).ok()
+        let text = std::fs::read_to_string(given.get("inventory")?.as_str()?).ok()?;
+        let mut read = Map::new();
+        read.insert("inventory_toml".into(), json!(text));
+        (text.len() <= 262_144 && admin.plan("depot_lab_host", &read).is_ok()).then_some(text)
     }
 
     pub fn with_depot_admin(mut self, admin: Arc<dyn DepotAdmin>) -> Self {
@@ -504,9 +523,28 @@ impl Server {
         self
     }
 
+    pub(crate) fn plan_lines(
+        &self,
+        tool: &str,
+        args: &Value,
+        evidence: Option<&str>,
+    ) -> Vec<String> {
+        let (Some(depot), Some(admin)) = (self.depot.as_ref(), self.admin.as_ref()) else {
+            return Vec::new();
+        };
+        let Ok(mut given) = checked(depot, &self.project, tool, args) else {
+            return Vec::new();
+        };
+        if let Some(text) = evidence {
+            given.insert("inventory_toml".into(), json!(text));
+        }
+        admin.plan(tool, &given).unwrap_or_default()
+    }
+
     pub(crate) async fn admin_tool(
         &self,
         depot: &Depot,
+        client: Option<&Implementation>,
         name: &str,
         args: &Value,
     ) -> Result<CallToolResult, ErrorData> {
@@ -514,7 +552,27 @@ impl Server {
             return Err(bad(format!("unknown tool {name}")));
         };
         let outcome = match checked(depot, &self.project, name, args) {
-            Ok(map) => admin.run(name, &map).await.map_err(Refused::Depot),
+            Ok(mut map) => {
+                if name == "depot_lab_host" {
+                    let shown = self.approved(name, args, client);
+                    let text = shown.or_else(|| {
+                        map.get("inventory")
+                            .and_then(Value::as_str)
+                            .and_then(|path| std::fs::read_to_string(path).ok())
+                    });
+                    match text {
+                        Some(text) => {
+                            map.insert("inventory_toml".into(), json!(text));
+                        }
+                        None => {
+                            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                                "the inventory would not read, so nothing was run",
+                            )]))
+                        }
+                    }
+                }
+                admin.run(name, &map).await.map_err(Refused::Depot)
+            }
             Err(refused) => Err(refused),
         };
         match outcome {

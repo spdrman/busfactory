@@ -36,6 +36,32 @@ use busfactory_core::mcp_tools::{by_name, Confirmation, Cost};
 
 use crate::Server;
 
+pub(crate) fn names_the_tool(tool: &str) -> bool {
+    crate::depot_admin::is_ours(tool) || tool == crate::setup::APPLY
+}
+
+fn is_bidi(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{061c}' | '\u{feff}')
+}
+
+pub(crate) fn shown(text: &str) -> String {
+    let mut quoted = String::from('"');
+    for c in text.chars().filter(|c| !c.is_control() && !is_bidi(*c)) {
+        if c == '"' || c == '\\' {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    quoted
+}
+
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c == '\n' || (!c.is_control() && !is_bidi(*c)))
+        .collect()
+}
+
 fn gated(tool: &str) -> bool {
     by_name(tool).is_some_and(|r| r.confirmation != Confirmation::None)
 }
@@ -88,6 +114,7 @@ pub(crate) struct Confirm {
     /// Nonces already redeemed, with when. A state is single use; entries older than the ttl are
     /// dropped because the state they belong to has expired by then anyway.
     used: Mutex<HashMap<String, Instant>>,
+    approved: Mutex<HashMap<Vec<u8>, (Instant, String)>>,
 }
 
 impl Confirm {
@@ -101,13 +128,19 @@ impl Confirm {
             config,
             codec,
             used: Mutex::new(HashMap::new()),
+            approved: Mutex::new(HashMap::new()),
         }
     }
 }
 
 /// The bytes a state is bound to: tool, arguments (keys sorted, so their order on the wire does
 /// not matter) and who is calling. They are mixed into the tag and not stored in it.
-fn binding(tool: &str, args: &Value, client: Option<&Implementation>) -> Vec<u8> {
+fn binding(
+    tool: &str,
+    args: &Value,
+    client: Option<&Implementation>,
+    evidence: Option<&str>,
+) -> Vec<u8> {
     fn sorted(v: &Value) -> Value {
         match v {
             Value::Object(m) => {
@@ -121,8 +154,9 @@ fn binding(tool: &str, args: &Value, client: Option<&Implementation>) -> Vec<u8>
     }
     let who = client.map_or(String::new(), |c| format!("{}\u{1}{}", c.name, c.version));
     format!(
-        "busfactory-mcp-confirm\u{0}{tool}\u{0}{}\u{0}{who}",
-        sorted(args)
+        "busfactory-mcp-confirm\u{0}{tool}\u{0}{}\u{0}{who}\u{0}{}",
+        sorted(args),
+        evidence.unwrap_or_default()
     )
     .into_bytes()
 }
@@ -142,7 +176,23 @@ impl Server {
     /// keyword, so the exact text is enforced here on the answer; the length bounds only stop a
     /// form that cannot match.
     pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
+        let evidence = self.evidence(tool, args);
+        self.form_for(tool, args, evidence.as_deref())
+    }
+
+    fn form_for(
+        &self,
+        tool: &str,
+        args: &Value,
+        evidence: Option<&str>,
+    ) -> Option<ElicitRequestParams> {
         if !self.confirm.config.elicit || !gated(tool) {
+            return None;
+        }
+        if tool == "depot_lab_host" && evidence.is_none() {
+            return None;
+        }
+        if tool == "depot_disk_probe" && self.plan_lines(tool, args, None).is_empty() {
             return None;
         }
         let name = self.confirmation_target(tool, args)?;
@@ -154,13 +204,13 @@ impl Server {
                 "Session",
                 "Type the session id shown above again to confirm.",
             ),
-            false if crate::depot_admin::is_ours(tool) => (
-                "Tool name",
-                "Type the tool name shown above again to confirm.",
-            ),
             false if crate::depot_fleet::is_ours(tool) || crate::cmd::changes(tool) => {
                 ("Name", "Type the name shown above again to confirm.")
             }
+            false if names_the_tool(tool) => (
+                "Tool name",
+                "Type the tool name shown above again to confirm.",
+            ),
             false if tool == "driver_run" => (
                 "Driver name",
                 "Type the name of the driver again to confirm.",
@@ -198,6 +248,8 @@ impl Server {
         }
         let schema = json!({ "type": "object", "properties": properties, "required": required });
         let schema = ElicitationSchema::from_json_schema(schema.as_object()?.clone()).ok()?;
+        let name = shown(name);
+        let name = name.as_str();
         let message = match tool {
             "session_send" => {
                 format!("Confirm: send a prompt to the live busfactory session {name}.")
@@ -226,11 +278,11 @@ impl Server {
             t if crate::depot_fleet::is_ours(t) => {
                 crate::depot_fleet::confirm_message(t, args, name)
             }
-            "depot_lab_host" => format!(
-                "Confirm: probe the hosts of the inventory by running these commands on this machine, from the workspace's inventory file:\n{}",
-                self.lab_plan(args).unwrap_or_default()
+            "depot_lab_host" | "depot_disk_probe" => format!(
+                "Confirm: {}",
+                crate::depot_admin::announce_with(tool, args, self.plan_lines(tool, args, evidence))
             ),
-            t if crate::depot_admin::is_ours(t) => {
+            t if names_the_tool(t) => {
                 format!("Confirm: {}.", crate::depot_admin::announce(t, args))
             }
             "driver_eval" => format!(
@@ -242,13 +294,13 @@ impl Server {
                 args["value"]
             ),
             t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
-            t if t.starts_with("extension_") => self.extension_confirmation(t, args),
+            t if t.starts_with("extension_") => self.extension_confirmation(t, args, evidence),
             "route_update" => format!("Confirm: overwrite the route {name}."),
             _ => format!("Confirm: create the route {name}."),
         };
         Some(ElicitRequestParams::FormElicitationParams {
             meta: None,
-            message: self.redactor.redact(&message).into_owned(),
+            message: self.redactor.redact(&plain(&message)).into_owned(),
             requested_schema: schema,
         })
     }
@@ -282,10 +334,7 @@ impl Server {
         if let Some(id) = crate::extension_tools::target(tool, args) {
             return Some(id);
         }
-        if crate::depot_admin::is_ours(tool) {
-            if tool == "depot_lab_host" {
-                self.lab_plan(args)?;
-            }
+        if names_the_tool(tool) {
             return Some(tool.to_owned());
         }
         // A command tool without a name of its own (init, config init) retypes the tool's name.
@@ -320,8 +369,8 @@ impl Server {
         if typed.is_none() || typed != want.as_deref() {
             return Err(match session_gated(tool) {
                 true => "the id typed in the confirmation is not the session's, so nothing was sent".into(),
-                false if crate::depot_admin::is_ours(tool) => "the tool name typed in the confirmation is not the tool's, so nothing was done".into(),
                 false if crate::depot_fleet::is_ours(tool) => "the name typed in the confirmation is not the one asked for, so nothing was changed".into(),
+                false if names_the_tool(tool) => "the tool name typed in the confirmation is not the tool's, so nothing was done".into(),
                 false if crate::cmd::changes(tool) => "the name typed in the confirmation is not the one asked for, so nothing was started".into(),
                 false if tool == "driver_run" => "the name typed in the confirmation is not the driver's name, so nothing was started".into(),
                 false if tool.starts_with("extension_") => "the id typed in the confirmation is not the extension's, so nothing was changed".into(),
@@ -353,8 +402,9 @@ impl Server {
         args: &Value,
         client: Option<&Implementation>,
     ) -> Option<InputRequiredResult> {
-        let form = self.confirmation_form(tool, args)?;
-        let bound = binding(tool, args, client);
+        let evidence = self.evidence(tool, args);
+        let form = self.form_for(tool, args, evidence.as_deref())?;
+        let bound = binding(tool, args, client, evidence.as_deref());
         let state = self.confirm.codec.seal_with(
             ulid::Ulid::new().to_string().as_bytes(),
             &SealOptions::new()
@@ -379,10 +429,11 @@ impl Server {
         state: &str,
         answers: Option<&InputResponses>,
     ) -> Result<(), String> {
+        let evidence = self.evidence(tool, args);
         let nonce = self
             .confirm
             .codec
-            .open_with(state, &binding(tool, args, client))
+            .open_with(state, &binding(tool, args, client, evidence.as_deref()))
             .map_err(|_| REFUSED.to_owned())?;
         {
             let mut used = self.confirm.used.lock().unwrap_or_else(|e| e.into_inner());
@@ -401,7 +452,9 @@ impl Server {
         let answer: ElicitResult = serde_json::from_value(answer.clone()).map_err(|_| {
             "the answer to the confirmation is not an elicitation result".to_owned()
         })?;
-        self.confirmation_check(tool, args, &answer)
+        self.confirmation_check(tool, args, &answer)?;
+        self.approve(tool, args, client, evidence);
+        Ok(())
     }
 
     /// The stop `call_tool` runs before `call`: `None` lets the call go on, `Some(response)` is
@@ -431,16 +484,7 @@ impl Server {
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
         let started = Instant::now();
         if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
-            if !matches!(
-                tool,
-                "depot_restart"
-                    | "depot_backup_restore"
-                    | "depot_failover"
-                    | "depot_state_move"
-                    | "depot_config_set"
-                    | "depot_cache_drop"
-                    | "depot_lab_host"
-            ) {
+            if !by_name(tool).is_some_and(|r| r.person) {
                 return None;
             }
             self.audit.record(
@@ -460,7 +504,8 @@ impl Server {
                 )),
             ])));
         }
-        let Some(form) = self.confirmation_form(tool, &args) else {
+        let evidence = self.evidence(tool, &args);
+        let Some(form) = self.form_for(tool, &args, evidence.as_deref()) else {
             self.audit.record(
                 client,
                 addr,
@@ -509,7 +554,9 @@ impl Server {
             }
         } else {
             match context.peer.create_elicitation_with_timeout(form, Some(ASK_TIMEOUT)).await {
-                Ok(answer) => self.confirmation_check(tool, &args, &answer),
+                Ok(answer) => self.confirmation_check(tool, &args, &answer).map(|()| {
+                    self.approve(tool, &args, client, evidence.clone());
+                }),
                 Err(e) => Err(format!(
                     "the client did not answer the confirmation ({}), so nothing was written or started",
                     self.redactor.redact(&e.to_string())
@@ -535,5 +582,47 @@ impl Server {
                 ])))
             }
         }
+    }
+}
+
+impl Server {
+    fn evidence(&self, tool: &str, args: &Value) -> Option<String> {
+        match tool {
+            "depot_lab_host" => self.lab_text(args),
+            t if t.starts_with("extension_") => self.extension_evidence(t, args),
+            _ => None,
+        }
+    }
+
+    fn approve(
+        &self,
+        tool: &str,
+        args: &Value,
+        client: Option<&Implementation>,
+        evidence: Option<String>,
+    ) {
+        let Some(evidence) = evidence else { return };
+        let mut approved = self
+            .confirm
+            .approved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        approved.retain(|_, (at, _)| now.duration_since(*at) < self.confirm.config.ttl);
+        approved.insert(binding(tool, args, client, None), (now, evidence));
+    }
+
+    pub(crate) fn approved(
+        &self,
+        tool: &str,
+        args: &Value,
+        client: Option<&Implementation>,
+    ) -> Option<String> {
+        self.confirm
+            .approved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&binding(tool, args, client, None))
+            .map(|(_, evidence)| evidence)
     }
 }

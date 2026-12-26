@@ -525,10 +525,17 @@ fn j818_the_form_says_whether_the_program_is_on_the_allowlist_and_which_way() {
 
     let dir = package(&home, "0.2.0");
     let manifest = dir.join("busfactory-extension.toml");
-    let body = std::fs::read_to_string(&manifest).unwrap().replace(
-        "executable_candidates = [\"examplecli\"]",
-        "executable_candidates = [\"claude\"]",
-    );
+    let body = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace(
+            "executable_candidates = [\"examplecli\"]",
+            "executable_candidates = [\"claude\"]",
+        )
+        .replace("argv = [\"run\", \"--json\"]", "argv = [\"status\"]")
+        .replace(
+            "[[execution.optional]]\nflag = \"--usage\"\ncapability = \"usage_report\"\n",
+            "",
+        );
     std::fs::write(&manifest, body).unwrap();
     Registry::publish(&registry_dir(&home), &dir).unwrap();
     let on = said(&format!("{ID}@0.2.0"));

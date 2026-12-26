@@ -498,7 +498,7 @@ impl Server {
                 Ok(self.fail(why.as_deref().unwrap_or(NO_DEPOT)))
             } else {
                 match self.admit(name, &args, now, who) {
-                    Ok(None) => self.depot_tool(who, name, &args).await,
+                    Ok(None) => self.depot_tool(who, client, name, &args).await,
                     Ok(Some(refused)) => Ok(refused),
                     Err(e) => Err(e),
                 }

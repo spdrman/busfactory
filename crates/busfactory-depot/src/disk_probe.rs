@@ -1,3 +1,4 @@
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -16,8 +17,13 @@ const DISK_FILESYSTEMS: [&str; 10] = [
 ];
 const NOT_VOLUMES: [&str; 4] = ["/var/lib/docker", "/boot", "/etc", "/snap"];
 
-pub fn probe_args(image: &str, volume: &str, rounds: usize) -> Vec<String> {
-    [
+pub fn probe_args(
+    image: &str,
+    mount: &str,
+    rounds: usize,
+    confined_as: Option<(&str, &str)>,
+) -> Vec<String> {
+    let mut args: Vec<String> = [
         "run",
         "--rm",
         "--network",
@@ -31,19 +37,62 @@ pub fn probe_args(image: &str, volume: &str, rounds: usize) -> Vec<String> {
         "--pids-limit",
         "64",
         "--read-only",
-        "-v",
     ]
     .iter()
     .map(|a| a.to_string())
-    .chain([
-        format!("{volume}:{PROBE_MOUNT}"),
+    .collect();
+    if let Some((uid, gid)) = confined_as {
+        args.extend(
+            ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+                .iter()
+                .map(|a| a.to_string()),
+        );
+        args.extend(["--user".to_string(), format!("{uid}:{gid}")]);
+    }
+    args.extend([
+        "-v".to_string(),
+        format!("{mount}:{PROBE_MOUNT}"),
         image.to_string(),
         "python3".to_string(),
         "-c".to_string(),
         PROBE_SCRIPT.to_string(),
         rounds.to_string(),
-    ])
-    .collect()
+    ]);
+    args
+}
+
+fn probe_directory(volume: &str) -> Result<(PathBuf, String, String), String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = Path::new(volume).join(format!(".busfactory-probe-{}-{nanos}", std::process::id()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| format!("cannot make a probe directory below {volume}: {e}"))?;
+    let owner = std::fs::metadata(&dir).map_err(|e| e.to_string())?;
+    Ok((dir, owner.uid().to_string(), owner.gid().to_string()))
+}
+
+pub fn plan(volumes: &[String], rounds: usize) -> Vec<String> {
+    let id = |flag: &str| {
+        Command::new("id")
+            .arg(flag)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_else(|| "<this server's id>".into())
+    };
+    let (uid, gid) = (id("-u"), id("-g"));
+    volumes
+        .iter()
+        .map(|volume| {
+            let mount = format!("{volume}/.busfactory-probe-<made when it runs>");
+            let args = probe_args(DEFAULT_PROBE_IMAGE, &mount, rounds, Some((&uid, &gid)));
+            format!("docker {}", args.join(" "))
+        })
+        .collect()
 }
 
 pub fn collect(
@@ -52,6 +101,7 @@ pub fn collect(
     volumes: &[String],
     rounds: usize,
     iscsi_paths: &[String],
+    confine: bool,
 ) -> (Vec<VolumeProbe>, Vec<String>) {
     let running = docker(&["ps".to_string(), "-q".to_string()]).unwrap_or_default();
     let ids: Vec<String> = running.split_whitespace().map(String::from).collect();
@@ -67,8 +117,17 @@ pub fn collect(
     let mut probes = Vec::new();
     let mut failures = Vec::new();
     for volume in volumes {
-        let reading =
-            docker(&probe_args(image, volume, rounds)).map(|out| parse_probe_output(&out));
+        let reading = if confine {
+            probe_directory(volume).and_then(|(dir, uid, gid)| {
+                let mount = dir.to_string_lossy().into_owned();
+                let out = docker(&probe_args(image, &mount, rounds, Some((&uid, &gid))));
+                let _ = std::fs::remove_dir_all(&dir);
+                out
+            })
+        } else {
+            docker(&probe_args(image, volume, rounds, None))
+        }
+        .map(|out| parse_probe_output(&out));
         match reading {
             Err(e) => failures.push(format!("{volume}: {}", e.trim())),
             Ok(reading) => {
@@ -118,6 +177,7 @@ pub fn probe(
     rounds: usize,
     docker: Option<String>,
     iscsi_config: Option<PathBuf>,
+    confine: bool,
 ) -> Result<Probed, DepotError> {
     let mut volumes = volumes;
     if volumes.is_empty() {
@@ -153,7 +213,7 @@ pub fn probe(
         .map(|text| iscsi_backing_paths(&text))
         .unwrap_or_default();
     let image = image.unwrap_or_else(|| DEFAULT_PROBE_IMAGE.to_string());
-    let (probes, failures) = collect(&ask, &image, &volumes, rounds, &iscsi);
+    let (probes, failures) = collect(&ask, &image, &volumes, rounds, &iscsi, confine);
     let ranked = rank(&probes);
     let chosen = recommended(config, &ranked);
     let body = serde_json::json!({
@@ -205,7 +265,7 @@ pub fn run(
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
-    match probe(&config, volumes, image, rounds, docker, iscsi_config) {
+    match probe(&config, volumes, image, rounds, docker, iscsi_config, false) {
         Ok(probed) => {
             if json {
                 println!("{}", probed.body);
@@ -242,7 +302,7 @@ mod tests {
 
     #[test]
     fn the_probe_container_sees_one_volume_and_no_socket_and_no_network() {
-        let args = probe_args("python:3.13-slim", "/volume2", 300);
+        let args = probe_args("python:3.13-slim", "/volume2", 300, None);
         assert_eq!(args[0], "run");
         assert!(args.contains(&"--rm".to_string()));
         let mounts: Vec<&String> = args
@@ -280,7 +340,7 @@ mod tests {
             "/volume2".to_string(),
             "/gone".to_string(),
         ];
-        let (probes, failures) = collect(&docker, "img", &volumes, 100, &[]);
+        let (probes, failures) = collect(&docker, "img", &volumes, 100, &[], false);
         assert_eq!(probes.len(), 2);
         assert_eq!(probes[0].path, "/volume1");
         assert_eq!(probes[0].shared_with, ["retnd"]);

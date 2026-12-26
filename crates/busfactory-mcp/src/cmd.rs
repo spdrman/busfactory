@@ -188,6 +188,24 @@ pub(crate) fn inside(path: &str) -> bool {
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
+pub(crate) fn stays_in(project: &Path, path: &str) -> bool {
+    if !inside(path) {
+        return false;
+    }
+    let Ok(root) = project.canonicalize() else {
+        return false;
+    };
+    let mut probe = project.join(path);
+    loop {
+        if let Ok(real) = probe.canonicalize() {
+            return real.starts_with(&root);
+        }
+        if !probe.pop() {
+            return false;
+        }
+    }
+}
+
 impl Server {
     /// One call of a command tool. The tool is on (`admit` checked) and `name` is in the table.
     pub(crate) fn command_tool(
@@ -247,7 +265,7 @@ impl Server {
         if texts.iter().any(|t| self.redactor.redact(t) != *t) {
             return Ok(self.fail("an argument looks like a credential, so nothing was started: a command line is readable by every local user"));
         }
-        if let Some(bad) = paths.iter().find(|p| !inside(p)) {
+        if let Some(bad) = paths.iter().find(|p| !stays_in(&self.project, p)) {
             return Ok(self.fail(format!(
                 "{}: a path has to be relative and inside the project, with no .. in it",
                 self.redactor.redact(bad)

@@ -662,6 +662,7 @@ impl Server {
     pub(crate) async fn depot_tool(
         &self,
         client: &str,
+        implementation: Option<&rmcp::model::Implementation>,
         name: &str,
         args: &Value,
     ) -> Result<CallToolResult, ErrorData> {
@@ -699,7 +700,7 @@ impl Server {
             ));
         }
         if crate::depot_admin::is_ours(name) {
-            return self.admin_tool(depot, name, args).await;
+            return self.admin_tool(depot, implementation, name, args).await;
         }
         let answered = if crate::depot_fleet::is_ours(name) {
             crate::depot_fleet::answer(depot, self.fleet.as_ref(), name, args).await

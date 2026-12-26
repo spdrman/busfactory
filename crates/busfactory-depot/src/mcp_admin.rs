@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use async_trait::async_trait;
 use busfactory_depot_core::client::DepotClient;
@@ -21,6 +21,18 @@ fn text<'a>(args: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
 
 fn path(args: &Map<String, Value>, key: &str) -> Option<PathBuf> {
     text(args, key).map(PathBuf::from)
+}
+
+fn volumes(args: &Map<String, Value>) -> Vec<String> {
+    args.get("volumes")
+        .and_then(Value::as_array)
+        .map(|v| {
+            v.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn required(args: &Map<String, Value>, key: &str) -> Result<String, DepotError> {
@@ -54,12 +66,16 @@ impl Admin {
 
 #[async_trait]
 impl DepotAdmin for Admin {
-    fn plan(&self, tool: &str, args: &Map<String, Value>) -> Result<String, String> {
+    fn plan(&self, tool: &str, args: &Map<String, Value>) -> Result<Vec<String>, String> {
         match tool {
             "depot_lab_host" => {
-                crate::lab_hosts::plan(&path(args, "inventory").unwrap_or_default())
+                crate::lab_hosts::plan(text(args, "inventory_toml").unwrap_or_default())
             }
-            _ => Ok(String::new()),
+            "depot_disk_probe" => Ok(crate::disk_probe::plan(
+                &volumes(args),
+                args.get("rounds").and_then(Value::as_u64).unwrap_or(300) as usize,
+            )),
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -132,10 +148,10 @@ impl DepotAdmin for Admin {
                 blocking(move || crate::backup_cli::failover_done(&steps)).await
             }
             "depot_lab_host" => {
-                let inventory = path(args, "inventory").unwrap_or_default();
+                let inventory = text(args, "inventory_toml").unwrap_or_default().to_owned();
                 let ok = args.get("privileged_ok") == Some(&json!(true));
                 blocking(move || {
-                    crate::lab_hosts::pick(Path::new(&inventory), ok)
+                    crate::lab_hosts::pick_text(&inventory, ok)
                         .map(|(choice, _)| crate::lab_hosts::choice_json(&choice))
                         .map_err(|(_, lines)| {
                             DepotError::new(ErrorCode::Unschedulable, lines.join("; "))
@@ -145,24 +161,11 @@ impl DepotAdmin for Admin {
             }
             "depot_disk_probe" => {
                 let config = self.load()?;
-                let volumes = args
-                    .get("volumes")
-                    .and_then(Value::as_array)
-                    .map(|v| {
-                        v.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let image = text(args, "image").map(str::to_owned);
+                let volumes = volumes(args);
                 let rounds = args.get("rounds").and_then(Value::as_u64).unwrap_or(300) as usize;
-                let (docker, iscsi) = (
-                    text(args, "docker").map(str::to_owned),
-                    path(args, "iscsi_config"),
-                );
+                let iscsi = path(args, "iscsi_config");
                 let probed = blocking(move || {
-                    crate::disk_probe::probe(&config, volumes, image, rounds, docker, iscsi)
+                    crate::disk_probe::probe(&config, volumes, None, rounds, None, iscsi, true)
                 })
                 .await?;
                 if probed.any {

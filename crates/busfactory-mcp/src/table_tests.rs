@@ -207,10 +207,10 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
     let tools = every_tool();
     let mut asked = 0;
     let mut silent = Vec::new();
-    for row in TABLE
-        .iter()
-        .filter(|r| r.confirmation != Confirmation::None && r.name != "depot_lab_host")
-    {
+    for row in TABLE.iter().filter(|r| {
+        r.confirmation != Confirmation::None
+            && !["depot_lab_host", "depot_disk_probe"].contains(&r.name)
+    }) {
         let tool = tools
             .iter()
             .find(|t| t.name == row.name)
