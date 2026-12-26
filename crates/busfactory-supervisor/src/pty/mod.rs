@@ -1,3 +1,4 @@
+mod buffer;
 mod helper;
 mod hook;
 mod live;
@@ -31,6 +32,7 @@ use meter::Meter;
 
 #[cfg(target_os = "linux")]
 pub(crate) use helper::parse;
+pub use buffer::ScreenBuffer;
 pub use helper::{run as run_helper, MARKER as HELPER_MARKER};
 pub use hook::{run as run_hook, MARKER as HOOK_MARKER};
 
