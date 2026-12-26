@@ -461,3 +461,60 @@ fn a_tool_that_asks_and_is_off_is_refused_inside_the_process_too_818e() {
         assert_eq!(refused.code.0, -32602, "{}", row.name);
     }
 }
+
+fn server_with(caps: Caps) -> (crate::Server, busfactory_testkit::Xdg) {
+    let home = busfactory_testkit::xdg_temp();
+    let project = home.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let server = crate::Server::new(
+        caps,
+        project,
+        &home.paths,
+        Some(home.path().join("home")),
+        busfactory_core::Redactor::new(),
+    )
+    .unwrap();
+    (server, home)
+}
+
+fn audited(home: &busfactory_testkit::Xdg, action: &str, tool: &str) -> usize {
+    let dir = home.paths.state.join("logs/mcp");
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .flat_map(|f| {
+            std::fs::read_to_string(f.path())
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|l| l.contains(&format!("\"{action}\"")) && l.contains(tool))
+        .count()
+}
+
+#[test]
+fn a_tool_that_asks_and_is_off_never_comes_out_unasked_and_is_audited_818e() {
+    let (server, home) = server_with(Caps::default());
+    let args = serde_json::json!({ "id": "x", "digest": "y" });
+    let gate = server.gate_in_process(None, None, "extension_enable", &args.as_object().cloned());
+    assert!(
+        matches!(gate, Err(Err(_))),
+        "an off tool that asks came out unasked"
+    );
+    assert_eq!(audited(&home, "confirm/refused", "extension_enable"), 1);
+}
+
+#[test]
+fn a_call_inside_the_process_to_a_tool_that_asks_is_never_run_unasked_818e() {
+    let mut caps = Caps::default();
+    caps.allow("tools").unwrap();
+    let (server, _home) = server_with(caps);
+    let args = serde_json::json!({ "id": "x", "digest": "y" });
+    let gate = server.gate_in_process(None, None, "extension_enable", &args.as_object().cloned());
+    match gate {
+        Err(Ok(result)) => assert_eq!(result.is_error, Some(true)),
+        Ok(_) => panic!("a tool that has to be confirmed came out unasked"),
+        Err(Err(e)) => panic!("expected the refusal to say it cannot be asked: {e:?}"),
+    }
+}

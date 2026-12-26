@@ -1094,3 +1094,75 @@ fn the_form_of_a_run_that_reads_a_file_says_a_later_edit_runs_as_edited_818e() {
         msg(&first)
     );
 }
+
+#[test]
+fn a_tool_switched_off_while_its_form_is_open_does_not_run_on_the_yes_818e() {
+    for p in Protocol::BOTH {
+        let home = xdg_temp();
+        let f = fleet(home.path());
+        let config = f.operator();
+        let run = tempfile::Builder::new()
+            .prefix("ab")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let policy: Policy = Arc::default();
+        let _ep = keyboard_session(rt.handle(), run.path(), policy.clone());
+        let token = home.path().join("client.token");
+        std::fs::write(&token, "tok").unwrap();
+        let log = f.dir.join("docker.log");
+        let (path, _) = fake_docker(
+            &f,
+            &format!("echo \"$@\" >> {log:?}; [ \"$1\" = inspect ] && echo true; exit 0"),
+        );
+        let mut cmd = mcp_command(&f.dir, &["--depot", "--config", config.to_str().unwrap()]);
+        cmd.env_remove("DEPOT_CONFIG")
+            .env("XDG_RUNTIME_DIR", run.path())
+            .env("BUSFACTORY_CLIENT_TOKEN_FILE", &token)
+            .env("PATH", &path)
+            .current_dir(&f.work);
+        let mut c = McpClient::spawn(cmd, p, &f.dir);
+        c.capabilities = serde_json::from_str(EL).unwrap();
+        policy
+            .lock()
+            .unwrap()
+            .keyboard(true, "depot-control", None)
+            .unwrap();
+        let args = json!({ "reason": "switched off meanwhile" });
+        let reply = if p == Protocol::V2025_11_25 {
+            c.initialize_legacy().unwrap();
+            let keyboard = policy.clone();
+            c.answer_elicitation = Some(Box::new(move |_| {
+                keyboard
+                    .lock()
+                    .unwrap()
+                    .keyboard(false, "depot-control", None)
+                    .unwrap();
+                json!({ "action": "accept", "content": { "name": "depot_restart" } })
+            }));
+            reply_of(&mut c, "depot_restart", &args)
+        } else {
+            let (state, _) = asked(&mut c, "depot_restart", &args);
+            policy
+                .lock()
+                .unwrap()
+                .keyboard(false, "depot-control", None)
+                .unwrap();
+            c.request(
+                "tools/call",
+                json!({
+                    "name": "depot_restart", "arguments": args, "requestState": state,
+                    "inputResponses": { "confirm": { "action": "accept", "content": { "name": "depot_restart" } } },
+                }),
+            )
+            .unwrap_or_else(|e| json!({ "isError": true, "content": [{ "text": format!("{e:?}") }] }))
+        };
+        let what = format!("{p:?}: {reply}");
+        assert_eq!(restarts(&log), 0, "ran after it was switched off: {what}");
+        assert!(is_a_refusal(&reply), "{what}");
+    }
+}
