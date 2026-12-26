@@ -65,17 +65,26 @@ The first tab is the screen there always was. Every journey gets a tab of its ow
 |---|---|
 | `Ctrl+Left`, `Ctrl+Right`, `Alt+1` to `Alt+9` | go to another tab. The journeys never notice |
 | `Up`, `Down` | choose a CLI |
-| `Enter` | give the keyboard to a CLI that is idle or waiting, for a permission prompt or the folder trust question. Every key goes to it until `Ctrl+]` |
+| `Ctrl+]` | give the keyboard to the chosen CLI when it is idle or waiting, for a permission prompt or the folder trust question. Every key goes to it until I press `Ctrl+]` again |
 | `a` | answer the question a CLI asked with `gate_request`, whichever row is chosen. When several ask, the chosen row comes first and then the oldest question, and the line I type in names the stop. When nobody asks the tab says so |
 | `f` | fail the stop of the chosen CLI. The route may try it again |
 | `x` | stop the stop of the chosen CLI for good. Other journeys go on |
-| `y` | go on with an interrupted journey. When it can't, the tab says why and what to run instead |
+| `y` | go on with an interrupted journey. It asks first and says what it may cost, and when it can't go on, the tab says why and what to run instead |
 | `d` | discard an interrupted journey for good |
 | `Ctrl+C` | ask about quitting. A second `Ctrl+C` stops every CLI and quits |
-| `w` | close the tab, and stop the journey if it is still going |
-| `Esc` | back to the first tab |
+| `w` | close the tab, and stop the journey if it is still going. The tab then goes when I leave it |
+| `Esc` | back to the first tab. After typed text it first makes the keys work again |
 
-`f`, `x`, `d` and `w` open a question with two buttons, and so does quitting. `Keep` is chosen, so ending something takes `Right` and then `Enter`. Letters do nothing there. If I type a sentence into a tab while nobody asks me anything, its letters are either ignored or open one of those questions, the rest of the sentence goes nowhere, and the `Enter` at its end keeps everything as it is. None of it reaches the prompt of the first tab.
+One rule holds for all of it: what a key does changes only through a key I pressed, never because something happened in a journey.
+
+* `f`, `x`, `d`, `w` and `y` open a question with two buttons, and so does quitting. `Keep` (`Not now`, `Stay`) is chosen, so doing it takes `Right` and then `Enter`. Letters do nothing there.
+* A tab never goes away or loses the front by itself. When the journey of another terminal ends, or one I stopped with `w`, its tab says `(ended)` and goes when I leave it. My own finished journeys stay until I close them with `w`. The row I chose stays chosen, and `all` stays open when nothing is left in it.
+* The line for an answer belongs to one question. When its CLI ends, or asks something else, the line stays with my text, says that nothing is sent, and `Enter` or `Esc` closes it. The next question needs a new `a`.
+* With the keyboard given to a CLI, my keys go to that CLI and to nothing else. When it ends they go nowhere until `Ctrl+]`. It is like typing in my own terminal, so a permission prompt that comes up while I type gets the keys too.
+* A tab takes no text. The first letter that has no meaning in it, and every letter in one of the questions, counts as the start of a text: the tab says so and ignores all that follows, `Enter` included, until `Esc`, `Up`, `Down`, `Ctrl+]` or another tab. So a question that comes in while I type a sentence gets no part of it. A sentence that starts with `a` while a CLI is asking is an answer, and `Enter` sends it.
+* `Enter` in a tab does nothing, so a second line can't end up in a CLI. Pasted text goes into the line for an answer or to the CLI that has the keyboard, and is dropped everywhere else in a tab.
+
+What I type in a tab never reaches the prompt of the first tab. It gets there once I am back in the first tab: with a key that goes there, or by closing or discarding the journey I was looking at.
 
 busfactory never answers a permission prompt for me. I do that in the CLI's own dialog, with the keyboard given to it.
 
@@ -88,15 +97,15 @@ A stop is done when its CLI calls `stop_result`. A turn that ends without it get
 | `limits.max_live_journeys` | 4 | the start is refused |
 | `limits.max_clis_per_account` | 4 | the stop waits, and the tab says why |
 | `limits.max_concurrent_shifts` | 8 | the stop waits. CLIs and drivers count together |
-| `limits.max_project_entries` | 500000 | the approval and the start are refused. It is how many files and folders busfactory looks through for what Claude Code loads |
+| `limits.max_project_entries` | 500000 | the approval and the start are refused. It is how many files and folders busfactory looks through for what Claude Code loads. Only my own `config.toml` counts, the `settings.toml` of a project can't change it |
 
 Two stops that may write never share a checkout. The second one waits, whichever journey it is in. The `explore` driver only reads, so its stops run side by side.
 
 ## Stopping, and after a restart
 
-* `w`, `Right` and `Enter` in a tab stop one journey. `busfactory route ps` lists the journeys going now, and those that ended to wait for an approval, with the reason (`--json` for scripts), and `busfactory route stop <journey>` stops one from another terminal.
+* `w`, `Right` and `Enter` in a tab stop one journey, and its tab goes when I leave it. `busfactory route ps` lists the journeys going now, and those that ended to wait for an approval, with the reason (`--json` for scripts), and `busfactory route stop <journey>` stops one from another terminal.
 * Quitting busfactory while CLIs work asks once: stay, which is the default, or stop them all and keep the journeys for later. SIGTERM and a closed terminal window do the second without asking.
-* After a restart or a crash the tab comes back with a `!` and nothing goes on by itself. `y` in the tab goes on with all of it: each CLI is started again in its own old session, without sending the task a second time. A result that was already in is not asked for again. If the approval no longer fits, it says so and starts nothing: approve again, or discard the journey with `d`.
+* After a restart or a crash the tab comes back with a `!` and nothing goes on by itself. `y`, `Right` and `Enter` in the tab go on with all of it: each CLI is started again in its own old session, without sending the task a second time. A result that was already in is not asked for again. If the approval no longer fits, it says so and starts nothing: approve again, or discard the journey with `d`.
 * `route run`, `route resume` and `route ps` print the whole command that goes on, with one `--approve` for every stop that waits for me, so I can paste it as it is. The `route approve` command has the folder of the project with it, so it works from anywhere. After a changed file `route approve` comes first. The one thing it can't decide for me is a stop outside a live CLI that may already have done something: there it prints two commands, `--applied` and `--not-applied`.
 * If busfactory can't tell whether a task arrived before the crash, it asks. The answers are `send` (a new CLI gets the whole task) and `go on` (the old session carries on).
 
