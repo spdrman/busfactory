@@ -61,10 +61,17 @@ impl Terminal {
         std::thread::spawn(move || {
             let (began, mut cast) = (Instant::now(), cast);
             let mut buf = [0u8; 65536];
+            let mut rest = Vec::new();
             while let Ok(n @ 1..) = from.read(&mut buf) {
                 seen.lock().unwrap().process(&buf[..n]);
                 if let Some(cast) = &mut cast {
-                    let text = String::from_utf8_lossy(&buf[..n]);
+                    rest.extend_from_slice(&buf[..n]);
+                    let whole = match std::str::from_utf8(&rest) {
+                        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                        _ => rest.len(),
+                    };
+                    let cut: Vec<u8> = rest.drain(..whole).collect();
+                    let text = String::from_utf8_lossy(&cut);
                     let at = began.elapsed().as_secs_f64();
                     writeln!(cast, "{}", serde_json::json!([at, "o", text])).unwrap();
                 }

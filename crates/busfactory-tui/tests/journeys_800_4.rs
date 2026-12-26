@@ -733,6 +733,7 @@ fn every_drawn_character_passes_aa_in_both_themes_at_both_widths() {
     );
     let mut asked = needs_a_person_rig();
     asked.press(next_tab());
+    asked.press(key(KeyCode::Down));
     asked.press(ch('a'));
     asked
         .0
