@@ -16,6 +16,7 @@
 //! credentials rule, `tests/credentials.rs`).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
 use rustix::process::{kill_process, Pid, Signal};
@@ -122,7 +123,8 @@ fn signal(pids: impl IntoIterator<Item = u32>, sig: Signal) {
 /// One run's tracker. Dropping it stops the sampler.
 pub struct Tracker {
     seen: Arc<Mutex<HashMap<u32, String>>>,
-    sampler: tokio::task::JoinHandle<()>,
+    stopped: Arc<AtomicBool>,
+    sampler: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl Tracker {
@@ -135,10 +137,11 @@ impl Tracker {
             .map(|p| (p.pid, p.start))
             .collect();
         let seen = Arc::new(Mutex::new(seen));
+        let stopped = Arc::new(AtomicBool::new(false));
         let sampler = tokio::spawn({
-            let seen = seen.clone();
+            let (seen, stopped) = (seen.clone(), stopped.clone());
             async move {
-                loop {
+                while !stopped.load(Ordering::Relaxed) {
                     if let Ok(procs) = tokio::task::spawn_blocking(table).await {
                         let mut seen = seen.lock().unwrap();
                         let now = ours(&procs, &seen);
@@ -153,7 +156,11 @@ impl Tracker {
                 }
             }
         });
-        Self { seen, sampler }
+        Self {
+            seen,
+            stopped,
+            sampler: Mutex::new(Some(sampler)),
+        }
     }
 
     /// Ends everything of the run that is still running, whatever session or group it is in. It
@@ -189,9 +196,21 @@ pub(crate) fn sweep(seen: &HashMap<u32, String>, first: Signal) -> usize {
     n
 }
 
+impl Tracker {
+    pub async fn finish(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        let sampler = self.sampler.lock().unwrap().take();
+        if let Some(sampler) = sampler {
+            let _ = sampler.await;
+        }
+    }
+}
+
 impl Drop for Tracker {
     fn drop(&mut self) {
-        self.sampler.abort();
+        if let Some(sampler) = self.sampler.lock().unwrap().take() {
+            sampler.abort();
+        }
     }
 }
 

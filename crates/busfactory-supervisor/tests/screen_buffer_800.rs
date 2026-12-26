@@ -15,7 +15,9 @@ impl Rng {
 
 fn piece(rng: &mut Rng) -> Vec<u8> {
     match rng.below(12) {
-        0..=2 => (0..rng.below(40)).map(|_| b'a' + rng.below(26) as u8).collect(),
+        0..=2 => (0..rng.below(40))
+            .map(|_| b'a' + rng.below(26) as u8)
+            .collect(),
         3 => "漢字🙂".repeat(1 + rng.below(20) as usize).into_bytes(),
         4 => "e\u{301}\u{200d}\u{feff}".into(),
         5 => vec![[b'\r', b'\n', 8, 9, 0x0b, 0x0c][rng.below(6) as usize]],
@@ -26,7 +28,11 @@ fn piece(rng: &mut Rng) -> Vec<u8> {
             ["h", "l"][rng.below(2) as usize]
         )
         .into_bytes(),
-        8 => format!("\x1b{}", ["7", "8", "M", "c", "=", ">", "g"][rng.below(7) as usize]).into_bytes(),
+        8 => format!(
+            "\x1b{}",
+            ["7", "8", "M", "c", "=", ">", "g"][rng.below(7) as usize]
+        )
+        .into_bytes(),
         _ => {
             let finals = b"ABCDEFGHJKLMPSTXZ@dfmsu";
             let first = [0, 1, 2, 5, 30, 200, 1000, 1000][rng.below(8) as usize];

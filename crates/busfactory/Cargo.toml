@@ -80,4 +80,4 @@ ulid = "1"
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "pty", "termios"] }
-vt100 = "0.15"
+vt100 = "0.18"

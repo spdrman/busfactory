@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::{Read, Write};
+use std::num::NonZeroU16;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,10 @@ pub struct Terminal {
     pub child: Child,
     master: File,
     screen: Arc<Mutex<vt100::Parser>>,
+}
+
+fn cells(n: u16) -> NonZeroU16 {
+    NonZeroU16::new(n).unwrap()
 }
 
 fn size(cols: u16, rows: u16) -> Winsize {
@@ -50,7 +55,7 @@ impl Terminal {
             .unwrap();
         drop(command);
         let master = File::from(master);
-        let screen = Arc::new(Mutex::new(vt100::Parser::new(rows, cols, 0)));
+        let screen = Arc::new(Mutex::new(vt100::Parser::new(cells(rows), cells(cols), 0)));
         let (mut from, seen) = (master.try_clone().unwrap(), screen.clone());
         let cast = std::env::var_os("LIVE_CAST").map(|p| {
             let mut cast = File::create(Path::new(&p)).unwrap();
@@ -96,7 +101,10 @@ impl Terminal {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.screen.lock().unwrap().set_size(rows, cols);
+        self.screen
+            .lock()
+            .unwrap()
+            .set_size(cells(rows), cells(cols));
         tcsetwinsize(&self.master, size(cols, rows)).unwrap();
         let pid = rustix::process::Pid::from_child(&self.child);
         rustix::process::kill_process(pid, rustix::process::Signal::WINCH).unwrap();

@@ -764,13 +764,22 @@ async fn issue_800_12_stop_returns_only_after_the_folder_of_the_cli_is_gone() {
     let _share = FDS.read().await;
     let run = begin(&b, 140, &[("STANDIN_MODE", "many")]).await;
     until("the files", || run.out.join("many").exists()).await;
-    let folder = Path::new(text(&run, "argv").lines().skip_while(|l| *l != "--settings").nth(1).unwrap())
-        .parent()
-        .unwrap()
-        .to_owned();
+    let folder = Path::new(
+        text(&run, "argv")
+            .lines()
+            .skip_while(|l| *l != "--settings")
+            .nth(1)
+            .unwrap(),
+    )
+    .parent()
+    .unwrap()
+    .to_owned();
     assert!(folder.join("f20000").exists());
     run.cli.stop(Duration::from_millis(300)).await;
-    assert!(!folder.exists(), "stop returned while the folder was still being removed");
+    assert!(
+        !folder.exists(),
+        "stop returned while the folder was still being removed"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

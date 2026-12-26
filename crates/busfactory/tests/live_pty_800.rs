@@ -1,4 +1,5 @@
 #![cfg(unix)]
+#![allow(dead_code)]
 
 mod common;
 #[path = "common/stand_in.rs"]
@@ -211,9 +212,14 @@ fn issue_800_3_resizing_the_window_while_the_cli_prints_wide_text_never_freezes_
     for step in 0..40u16 {
         t.resize(140 - (step * 7) % 61, 45 - step % 9);
         std::thread::sleep(Duration::from_millis(150));
-        assert!(t.child.try_wait().unwrap().is_none(), "busfactory ended after {step} resizes");
+        assert!(
+            t.child.try_wait().unwrap().is_none(),
+            "busfactory ended after {step} resizes"
+        );
     }
     let mark = beat();
-    wait_for("the CLI goes on after the resizes", || (beat() > mark + 50).then_some(()));
+    wait_for("the CLI goes on after the resizes", || {
+        (beat() > mark + 50).then_some(())
+    });
     assert!(t.child.try_wait().unwrap().is_none());
 }
