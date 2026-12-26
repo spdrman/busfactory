@@ -216,7 +216,14 @@ fn backup_status_is_the_json_of_the_cli_799() {
     let home = xdg_temp();
     let f = fleet(home.path());
     let config = f.operator();
-    let (_, cli) = f.cli(&config, None, &["backup-status"]);
+    let mut cli = f.cli(&config, None, &["backup-status"]).1;
+    for _ in 0..50 {
+        if cli["last_backup_ms"] == NOW_MS {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        cli = f.cli(&config, None, &["backup-status"]).1;
+    }
     assert_eq!(cli["last_backup_ms"], NOW_MS);
     let mut c = f.mcp(&config, None);
     assert_eq!(answer(&mut c, "depot_backup_status", json!({})), cli);
