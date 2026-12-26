@@ -80,6 +80,12 @@ impl Admin {
 impl DepotAdmin for Admin {
     fn resolve(&self, tool: &str, args: &Map<String, Value>) -> Result<Map<String, Value>, String> {
         let mut resolved = args.clone();
+        if tool == "depot_state_move" {
+            let config = self.load().map_err(|e| e.message)?;
+            let source = std::fs::canonicalize(&config.server.state_dir)
+                .unwrap_or(config.server.state_dir.clone());
+            resolved.insert("source".into(), json!(source.display().to_string()));
+        }
         if tool == "depot_failover" {
             let config = self.load().map_err(|e| e.message)?;
             let newest = crate::backup_cli::newest_backup(&config).map_err(|e| e.message)?;
@@ -135,6 +141,17 @@ impl DepotAdmin for Admin {
                 ))
             }
             "depot_state_move" => {
+                let config_now = self.load()?;
+                let source_now = std::fs::canonicalize(&config_now.server.state_dir)
+                    .unwrap_or(config_now.server.state_dir.clone());
+                if text(args, "source").is_some_and(|shown| {
+                    std::path::Path::new(shown) != source_now.as_path()
+                }) {
+                    return Err(DepotError::new(
+                        ErrorCode::InvalidArgument,
+                        "the state directory changed since you approved: the config now names another one than the one that was shown, so nothing was moved",
+                    ));
+                }
                 let (config, to, blobs) =
                     (self.config.clone(), path(args, "to"), path(args, "blobs"));
                 let to =

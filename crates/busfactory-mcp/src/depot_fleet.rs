@@ -51,6 +51,10 @@ pub trait Fleet: Send + Sync {
         lease: Option<&str>,
     ) -> Result<Value, DepotError>;
 
+    async fn drop_expected(&self, _name: &str) -> Result<bool, DepotError> {
+        Ok(false)
+    }
+
     async fn guard_resolve(
         &self,
         bus: &str,
@@ -201,9 +205,22 @@ pub(crate) async fn answer(
             } else {
                 "out"
             };
-            attached(fleet)?
+            let fleet = attached(fleet)?;
+            let mut done = fleet
                 .bus_standing(&bus, standing, &why(tool, m, "why")?, false)
-                .await?
+                .await?;
+            let given = short(tool, m, "name", NAME_MAX)?;
+            if tool == "depot_bus_check_out" && !given.eq_ignore_ascii_case(&bus) {
+                let dropped = fleet.drop_expected(&given).await?;
+                let listed = dropped || done["dropped_from_expected"].as_bool().unwrap_or(false);
+                done["dropped_from_expected"] = json!(listed);
+                done["expected_buses_removed"] = json!(if dropped {
+                    vec![given.clone()]
+                } else {
+                    Vec::new()
+                });
+            }
+            done
         }
         "depot_bus_role" => {
             let m = arguments(tool, args, &["name", "role"], &["why", "for"])?;

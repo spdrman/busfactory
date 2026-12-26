@@ -193,6 +193,13 @@ impl busfactory_mcp::Fleet for FleetAdmin {
         bus_standing(&client, self.file.as_deref(), name, standing, why, now).await
     }
 
+    async fn drop_expected(&self, name: &str) -> Result<bool, DepotError> {
+        match self.file.as_deref() {
+            Some(file) => crate::buses::remove_from_config(file, name),
+            None => Ok(false),
+        }
+    }
+
     async fn bus_role(
         &self,
         name: &str,

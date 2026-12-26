@@ -440,3 +440,24 @@ fn the_after_the_yes_table_of_the_docs_names_exactly_the_tools_that_ask_818d() {
     named.sort();
     assert_eq!(named, asking);
 }
+
+#[test]
+fn a_tool_that_asks_and_is_off_is_refused_inside_the_process_too_818e() {
+    let home = busfactory_testkit::xdg_temp();
+    let project = home.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let server = crate::Server::new(
+        Caps::default(),
+        project,
+        &home.paths,
+        Some(home.path().join("home")),
+        busfactory_core::Redactor::new(),
+    )
+    .unwrap();
+    for row in TABLE.iter().filter(|r| r.person) {
+        let refused = server
+            .call(None, row.name, None, std::time::Instant::now())
+            .expect_err(row.name);
+        assert_eq!(refused.code.0, -32602, "{}", row.name);
+    }
+}

@@ -294,17 +294,23 @@ impl Server {
             t if crate::depot_fleet::is_ours(t) && t != "depot_guard_update" => {
                 let mut message = crate::depot_fleet::confirm_message(t, args, n);
                 let named = crate::depot_fleet::bus_named(t, args);
-                if named.is_some() {
-                    let (id, host) = world.and_then(|w| w.bus.as_ref()).ok_or_else(|| {
-                        format!(
-                            "{} is not a bus of the fleet, so there is nothing to show",
-                            quote(named.unwrap_or_default())
-                        )
-                    })?;
-                    message.push_str(&say(
-                        " That name is the node {} on the host {}, and that node is the one changed.",
-                        &[id, host],
-                    ));
+                if let Some(label) = named {
+                    match world.and_then(|w| w.bus.as_ref()) {
+                        Some((id, host)) => message.push_str(&say(
+                            " That name is the node {} on the host {}, and that node is the one changed.",
+                            &[id, host],
+                        )),
+                        None if t == "depot_cache_drop" => message.push_str(&say(
+                            " {} is not in the fleet now, so what is forgotten is the name as given.",
+                            &[label],
+                        )),
+                        None => {
+                            return Err(format!(
+                                "{} is not a bus of the fleet, so there is nothing to show",
+                                quote(label)
+                            ))
+                        }
+                    }
                 }
                 (args.clone(), message, named.and(world.cloned()))
             }
@@ -379,9 +385,32 @@ impl Server {
                     .join("evals")
                     .join(name),
             )?;
+            let driver = busfactory_core::persist::paths::project_dir(&self.project)
+                .join("drivers")
+                .join(format!("{name}.md"));
+            if driver.exists() {
+                note("the driver definition", driver)?;
+            }
         }
         for given in crate::cmd::input_paths(tool, args) {
             note("the files in", self.project.join(given))?;
+        }
+        if said.is_empty() {
+            let reads_a_file = [
+                "route_run",
+                "driver_run",
+                "journey_resume",
+                "attached_route_run",
+                "attached_journey_resume",
+            ]
+            .contains(&tool);
+            if reads_a_file {
+                said.push_str(" The file is read when it starts, so a later edit runs as edited.");
+            } else if crate::cmd::changes(tool) {
+                said.push_str(
+                    " What it names is read when it runs, so a later edit is used as edited.",
+                );
+            }
         }
         Ok(said)
     }
@@ -446,7 +475,7 @@ impl Server {
                 let buses = self.depot.as_ref()?.client.buses().await.ok()?.buses;
                 let by_hostname = buses
                     .iter()
-                    .find(|b| b.hostname.eq_ignore_ascii_case(label));
+                    .find(|b| b.hostname.eq_ignore_ascii_case(label) || b.id == label);
                 let mut by_label = buses.iter().filter(|b| {
                     b.host
                         .as_deref()
@@ -929,7 +958,21 @@ impl Server {
         let who = self.who(client);
         self.shared.sync(who);
         if !self.shared.tools_for(who).iter().any(|t| t.name == tool) {
-            return Ok(Decision::unasked());
+            if !gated(tool) {
+                return Ok(Decision::unasked());
+            }
+            self.audit.record(
+                client,
+                addr,
+                "confirm/refused",
+                Some(tool),
+                None,
+                None,
+                &args.clone().map_or(Value::Null, Value::Object),
+                false,
+                Duration::ZERO,
+            );
+            return Err(Err(self.unknown_tool(tool)));
         }
         match outcome(tool, self.confirm.config.elicit, false) {
             Outcome::NoQuestionNeeded => Ok(Decision::unasked()),

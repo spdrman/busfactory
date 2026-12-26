@@ -148,8 +148,8 @@ pub(crate) fn announce(tool: &str, args: &Value) -> String {
             &[&at("reason")],
         ),
         "depot_state_move" => say(
-            "Confirm: move the coordinator's journal to {} (and its blobs to {}), switch the depot config to it and keep the old directory as .superseded. Both are real paths, with every link followed as it is now.",
-            &[&at("to"), &maybe("blobs", "the same place")],
+            "Confirm: move the coordinator's journal from {} to {} (and its blobs to {}), switch the depot config to it and keep the old directory as .superseded. Both are real paths, with every link followed as it is now.",
+            &[&at("source"), &at("to"), &maybe("blobs", "the same place")],
         ),
         "depot_backup_restore" => format!(
             "{}{}",
