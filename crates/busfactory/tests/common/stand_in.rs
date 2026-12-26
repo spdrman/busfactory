@@ -267,6 +267,27 @@ impl StandIn {
         }
     }
 
+    fn pay(&mut self) {
+        self.messages += 1;
+        self.write_down(json!({
+            "type": "assistant",
+            "message": {
+                "id": format!("msg_{}_{}", self.session.simple(), self.messages),
+                "usage": {
+                    "input_tokens": 1200,
+                    "output_tokens": 340,
+                    "cache_read_input_tokens": 5000,
+                    "cache_creation_input_tokens": 60,
+                },
+            },
+        }));
+        self.post(json!({
+            "session_id": self.session,
+            "model": { "id": "stand-in" },
+            "cost": { "total_cost_usd": 0.42 * self.messages as f64 },
+        }));
+    }
+
     fn turn(&mut self, prompt: &str) {
         self.note(json!({ "did": "prompt", "prompt": prompt }));
         self.write_down(
@@ -298,30 +319,14 @@ impl StandIn {
                         std::thread::sleep(Duration::from_millis(30));
                     }
                 }
+                "pay" => self.pay(),
                 "crash" => std::process::exit(7),
                 "nothing" => result = false,
                 "linger" => stop = false,
                 _ => {}
             }
         }
-        self.messages += 1;
-        self.write_down(json!({
-            "type": "assistant",
-            "message": {
-                "id": format!("msg_{}_{}", self.session.simple(), self.messages),
-                "usage": {
-                    "input_tokens": 1200,
-                    "output_tokens": 340,
-                    "cache_read_input_tokens": 5000,
-                    "cache_creation_input_tokens": 60,
-                },
-            },
-        }));
-        self.post(json!({
-            "session_id": self.session,
-            "model": { "id": "stand-in" },
-            "cost": { "total_cost_usd": 0.42 * self.messages as f64 },
-        }));
+        self.pay();
         if result {
             for _ in 0..2 {
                 let said = self.mcp.call(

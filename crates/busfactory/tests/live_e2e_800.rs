@@ -970,23 +970,305 @@ fn issue_800_a_note_keeps_no_hidden_characters() {
     assert!(!live.contains(['\u{202e}', '\u{3164}']), "{live}");
 }
 
-#[test]
-fn issue_800_the_limit_on_the_cost_holds_over_a_kill() {
-    let home = home();
-    let text = two("first", "wait: go\n").replacen("[live]\n", "[live]\nmax_cost_usd = 0.8\n", 1);
-    route(&home, "alpha", &text);
-    approve(&home, "alpha");
-    let mut going = shell(&home, &["--json", "route", "run", "alpha", "x"]);
-    wait_for("b works", || did(&home, "waiting").pop());
+fn killed_at_work(home: &Xdg, limit: &str, second: &str) -> (String, PathBuf) {
+    let text = two("first", second).replacen("[live]\n", &format!("[live]\n{limit}"), 1);
+    route(home, "alpha", &text);
+    approve(home, "alpha");
+    let mut going = shell(home, &["--json", "route", "run", "alpha", "x"]);
+    wait_for("b works", || did(home, "waiting").pop());
     going.kill().unwrap();
     going.wait().unwrap();
-    let id = journeys(&home)[0].0.to_string();
     std::fs::write(home.path().join("go"), "").unwrap();
-    let resumed = shell(&home, &["--json", "route", "resume", &id, "--approve", "b"]);
-    let (code, said) = ends(&home, resumed);
-    assert_eq!(code, Some(10), "{said}");
-    let live = kept(&journeys(&home)[0].1).to_string();
-    assert!(live.contains("cost an estimated $0.84"), "{live}");
+    let (id, dir) = journeys(home).remove(0);
+    (id.to_string(), dir)
+}
+
+#[test]
+fn issue_800_the_limit_on_the_cost_holds_over_a_kill_with_and_without_live_json() {
+    for live_json in ["whole", "missing", "broken"] {
+        let home = home();
+        let (id, dir) = killed_at_work(&home, "max_cost_usd = 1.2\n", "pay\nwait: go\n");
+        match live_json {
+            "missing" => std::fs::remove_file(dir.join("live.json")).unwrap(),
+            "broken" => std::fs::write(dir.join("live.json"), "{").unwrap(),
+            _ => {}
+        }
+        let resumed = shell(&home, &["--json", "route", "resume", &id, "--approve", "b"]);
+        let (code, said) = ends(&home, resumed);
+        assert_eq!(code, Some(10), "{live_json}: {said}");
+        let live = kept(&dir).to_string();
+        assert!(
+            live.contains("cost an estimated $1.26"),
+            "{live_json}: {live}"
+        );
+    }
+}
+
+#[test]
+fn issue_800_a_journey_with_a_limit_does_not_go_on_when_its_cost_is_not_known() {
+    for (what, limit, second, says) in [
+        (
+            "no number",
+            "max_cost_usd = 9\n",
+            "wait: go\n",
+            "stop b worked and never reported a cost",
+        ),
+        (
+            "no journal",
+            "max_cost_usd = 9\n",
+            "pay\nwait: go\n",
+            "cannot be read",
+        ),
+        ("no limit", "", "wait: go\n", ""),
+    ] {
+        let home = home();
+        let (id, dir) = killed_at_work(&home, limit, second);
+        if what == "no journal" {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                if entry.file_name().to_string_lossy().starts_with("clis-") {
+                    std::fs::remove_file(entry.path()).unwrap();
+                }
+            }
+        }
+        let resumed = shell(&home, &["--json", "route", "resume", &id, "--approve", "b"]);
+        let (code, said) = ends(&home, resumed);
+        if limit.is_empty() {
+            assert_eq!(code, Some(0), "{what}: {said}");
+            continue;
+        }
+        assert_eq!(code, Some(6), "{what}: {said}");
+        assert!(
+            said.contains("limit on its cost") && said.contains(says),
+            "{what}: {said}"
+        );
+        assert!(
+            said.contains("busfactory route run alpha"),
+            "{what}: {said}"
+        );
+        assert_eq!(did(&home, "start").len(), 2, "{what}: a CLI started");
+    }
+}
+
+fn fan(limits: &str, more: &str, count: usize) -> String {
+    let one = one_stop("wait: go\n");
+    let stop = &one[one.find("[[stop]]").unwrap()..];
+    let first = stop
+        .replace("\"work\"", "\"r\"")
+        .replace("wait: go\n", "root");
+    let mut text = format!("[limits]\n{limits}\n[live]\n\n{more}\n{first}");
+    for n in 0..count {
+        text += &stop.replace("\"work\"", &format!("\"b{n}\""));
+        text += &format!("\n[[connection]]\nfrom = \"r\"\nto = \"b{n}\"\n\n");
+    }
+    text
+}
+
+fn one_cli_at_a_time(home: &Xdg) {
+    let dir = home.path().join(".config/busfactory");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("config.toml"),
+        "[limits]\nmax_clis_per_account = 1\n",
+    )
+    .unwrap();
+}
+
+fn pasted(home: &Xdg, from: &Path, text: &str) -> (Option<i32>, String) {
+    let at = text
+        .find("busfactory route resume")
+        .unwrap_or_else(|| panic!("no command in {text}"));
+    let line = text[at..].lines().next().unwrap();
+    let tool = home.path().join("bin/busfactory");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_busfactory"), &tool).unwrap();
+    let like = program(home, &[]);
+    let mut sh = Command::new("/bin/sh");
+    for (key, value) in like.get_envs() {
+        match value {
+            Some(value) => sh.env(key, value),
+            None => sh.env_remove(key),
+        };
+    }
+    let file = |n: &str| std::fs::File::create(home.path().join(n)).unwrap();
+    let child = sh
+        .args(["-c", line])
+        .current_dir(from)
+        .stdin(Stdio::null())
+        .stdout(file("out"))
+        .stderr(file("err"))
+        .spawn()
+        .unwrap();
+    let ended = ends(home, child);
+    std::fs::remove_file(tool).unwrap();
+    ended
+}
+
+fn held_late(home: &Xdg, count: usize) -> (String, String) {
+    one_cli_at_a_time(home);
+    route(home, "alpha", &fan("max_parallel = 4", "", count + 1));
+    approve(home, "alpha");
+    let going = shell(home, &["route", "run", "alpha", "x"]);
+    wait_for("one of them works", || did(home, "waiting").pop());
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::write(home.path().join("proj/CLAUDE.md"), "learned").unwrap();
+    std::fs::write(home.path().join("go"), "").unwrap();
+    let (code, said) = ends(home, going);
+    assert_eq!(code, Some(9), "{said}");
+    assert_eq!(did(home, "start").len(), 2, "{said}");
+    (journeys(home)[0].0.to_string(), said)
+}
+
+fn goes_all_the_way(home: &Xdg, from: &Path, text: &str, count: usize) {
+    assert_eq!(text.matches(" --approve ").count(), count, "{text}");
+    let (code, said) = pasted(home, from, text);
+    assert_eq!(code, Some(0), "pasted from: {text}\nsaid: {said}");
+    assert_eq!(did(home, "start").len(), count + 2, "{said}");
+}
+
+#[test]
+fn issue_800_the_command_route_run_prints_goes_on_with_every_held_stop() {
+    for count in 1..=3 {
+        let home = home();
+        let (_, said) = held_late(&home, count);
+        approve(&home, "alpha");
+        goes_all_the_way(&home, &home.path().join("proj"), &said, count);
+    }
+}
+
+#[test]
+fn issue_800_the_command_route_resume_prints_goes_on_with_every_held_stop() {
+    for count in 1..=3 {
+        let home = home();
+        let (id, _) = held_late(&home, count);
+        approve(&home, "alpha");
+        let (code, said) = ends(&home, shell(&home, &["route", "resume", &id]));
+        assert_eq!(code, Some(9), "{said}");
+        goes_all_the_way(&home, &home.path().join("proj"), &said, count);
+    }
+}
+
+#[test]
+fn issue_800_the_command_route_ps_prints_goes_on_with_every_held_stop_from_any_folder() {
+    for count in 1..=3 {
+        let home = home();
+        held_late(&home, count);
+        approve(&home, "alpha");
+        let mut ps = program(&home, &["route", "ps"]);
+        let listed = ps.current_dir(home.path()).output().unwrap();
+        let listed = String::from_utf8(listed.stdout).unwrap();
+        goes_all_the_way(&home, home.path(), &listed, count);
+    }
+}
+
+#[test]
+fn issue_800_the_command_of_a_journey_that_waits_for_an_approval_names_every_held_stop() {
+    for count in 1..=3 {
+        for from_ps in [false, true] {
+            let home = home();
+            std::fs::write(home.path().join("go"), "").unwrap();
+            let held = "[approvals]\nrequired_for = [\"repo_read\"]\n";
+            route(&home, "alpha", &fan("max_parallel = 4", held, count));
+            approve(&home, "alpha");
+            let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
+            assert_eq!(code, Some(9), "{said}");
+            let proj = home.path().join("proj");
+            let (code, said) = pasted(&home, &proj, &said);
+            assert_eq!(code, Some(9), "{said}");
+            assert_eq!(did(&home, "start").len(), 1, "{said}");
+            let printed = if from_ps {
+                String::from_utf8(output(&home, &["route", "ps"]).stdout).unwrap()
+            } else {
+                said
+            };
+            assert_eq!(printed.matches(" --approve ").count(), count, "{printed}");
+            let (code, said) = pasted(&home, &proj, &printed);
+            assert_eq!(code, Some(0), "pasted from: {printed}\nsaid: {said}");
+            assert_eq!(did(&home, "start").len(), count + 1, "{said}");
+        }
+    }
+}
+
+#[test]
+fn issue_800_the_printed_command_goes_on_with_a_stop_that_may_write() {
+    let home = home();
+    let text = one_stop("wait: go\n").replace("\"explore\"", "\"general\"");
+    route(&home, "alpha", &text);
+    approve(&home, "alpha");
+    let mut going = shell(&home, &["route", "run", "alpha", "x"]);
+    wait_for("it works", || did(&home, "waiting").pop());
+    going.kill().unwrap();
+    going.wait().unwrap();
+    std::fs::write(home.path().join("go"), "").unwrap();
+    let id = journeys(&home)[0].0.to_string();
+    let (code, said) = ends(&home, shell(&home, &["route", "resume", &id]));
+    assert_eq!(code, Some(9), "{said}");
+    assert_eq!(did(&home, "start").len(), 1, "{said}");
+    let (code, said) = pasted(&home, &home.path().join("proj"), &said);
+    assert_eq!(code, Some(0), "{said}");
+    let prompts = did(&home, "prompt");
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(prompts[1]["prompt"].as_str().unwrap().contains(RESUMED));
+}
+
+#[test]
+fn issue_800_a_stop_that_may_write_and_never_started_goes_on_with_the_printed_command() {
+    let home = home();
+    one_cli_at_a_time(&home);
+    ready(&home, "block", "wait: free\n");
+    let text = one_stop("look").replace("\"explore\"", "\"general\"");
+    route(&home, "alpha", &text);
+    approve(&home, "alpha");
+    let mut blocker = program(&home, &["route", "run", "block", "x"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("the other journey works", || did(&home, "waiting").pop());
+    let going = shell(&home, &["route", "run", "alpha", "x"]);
+    wait_for("alpha is there", || {
+        let mut all = journeys(&home).into_iter();
+        all.find(|(_, dir)| dir.join("live.json").exists() && kept(dir)["route"] == "alpha")
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    std::fs::write(home.path().join("proj/CLAUDE.md"), "learned").unwrap();
+    std::fs::write(home.path().join("free"), "").unwrap();
+    let (code, said) = ends(&home, going);
+    assert_eq!(code, Some(9), "{said}");
+    blocker.wait().unwrap();
+    assert_eq!(did(&home, "start").len(), 1, "{said}");
+    approve(&home, "alpha");
+    let (code, said) = pasted(&home, &home.path().join("proj"), &said);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(did(&home, "start").len(), 2, "{said}");
+}
+
+#[test]
+fn issue_800_a_changed_driver_file_does_not_hold_a_journey_that_is_going() {
+    let home = home();
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    std::fs::create_dir_all(&drivers).unwrap();
+    let driver = |says: &str| {
+        let text = format!("---\nname: own\ndescription: d\ntools: read\n---\n{says}\n");
+        std::fs::write(drivers.join("own.md"), text).unwrap();
+    };
+    driver("the approved words");
+    let text = two("wait: go", "second").replace("\"explore\"", "\"own\"");
+    route(&home, "alpha", &text);
+    approve(&home, "alpha");
+    let going = shell(&home, &["route", "run", "alpha", "x"]);
+    wait_for("a works", || did(&home, "waiting").pop());
+    driver("other words");
+    route(&home, "alpha", &text.replace("second", "changed"));
+    std::fs::write(home.path().join("go"), "").unwrap();
+    let (code, said) = ends(&home, going);
+    assert_eq!(code, Some(0), "{said}");
+    let starts = did(&home, "start");
+    assert_eq!(starts.len(), 2);
+    assert!(after(&starts[1], "--append-system-prompt").contains("the approved words"));
+    let prompts = did(&home, "prompt");
+    assert!(prompts[1]["prompt"].as_str().unwrap().contains("second"));
+    let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
+    assert_eq!(code, Some(2), "{said}");
 }
 
 #[test]
