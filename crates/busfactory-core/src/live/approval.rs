@@ -453,10 +453,9 @@ impl Approvals {
             if live {
                 let held = &stop["invocation"];
                 out.push_str(&format!(
-                    "  Permission mode: {}\n  Tools it has: {}\n  Refused even so: {}\n  Model: {}, from {}\n  Most it may cost: {}\n",
+                    "  Permission mode: {}\n  Tools it has: {}\n  Model: {}, from {}\n  Most it may cost: {}\n",
                     text(&held["permission_mode"]),
                     list(&held["tools"]),
-                    list(&held["denied_tools"]),
                     held["model"].as_str().map_or("not set".to_owned(), quoted),
                     text(&held["model_from"]),
                     usd(&held["max_cost_usd"])
@@ -466,6 +465,16 @@ impl Approvals {
                         "  The driver also sets, and a live CLI does NOT hold: {}\n",
                         list(&held["not_held"])
                     ));
+                }
+                let denied: Vec<&str> = held["denied_tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                if !denied.is_empty() {
+                    out.push_str("  Refused even so:\n");
+                    out.push_str(&boxed(&denied.join("\n"), most));
                 }
                 out.push_str("  The driver's instructions:\n");
                 out.push_str(&boxed(&text(&held["instructions"]), most));

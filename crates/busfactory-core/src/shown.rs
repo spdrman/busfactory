@@ -1,4 +1,5 @@
 const WIDTH: usize = 72;
+const QUOTED: usize = 120;
 
 pub fn is_hidden(c: char) -> bool {
     c.is_control()
@@ -19,7 +20,8 @@ pub fn is_hidden(c: char) -> bool {
 
 pub fn quoted(text: &str) -> String {
     let mut out = String::from('"');
-    for c in text.chars() {
+    let long = text.chars().count();
+    for c in text.chars().take(QUOTED) {
         match c {
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
@@ -29,6 +31,9 @@ pub fn quoted(text: &str) -> String {
         }
     }
     out.push('"');
+    if long > QUOTED {
+        out.push_str(&format!(" (SHORTENED, {long} characters)"));
+    }
     out
 }
 
@@ -88,6 +93,8 @@ mod tests {
         let shown = boxed(evil, 10);
         assert!(shown.contains("5 HIDDEN CHARACTERS"), "{shown}");
         assert!(shown.contains("  | a[2Jbcde\n  | f\n  +--\n"), "{shown}");
+        let long = quoted(&" ".repeat(400));
+        assert!(long.ends_with("\" (SHORTENED, 400 characters)"), "{long}");
         assert_eq!(quoted("say \"hi\" \\"), "\"say \\\"hi\\\" \\\\\"");
     }
 

@@ -944,3 +944,34 @@ async fn issue_800_a_stop_waits_with_its_reason_until_it_is_ready_and_goes_on_by
     assert_eq!(task.await.unwrap(), Ok(()));
     assert!(r.journeys.waiting().is_empty());
 }
+
+#[tokio::test]
+async fn issue_800_a_wall_clock_that_ends_while_a_stop_waits_frees_its_place() {
+    let (r, _dir) = rig(scripts(2), caps(2, 8, 8));
+    begin(&r, 1);
+    begin(&r, 2);
+    let mut writer = run("w", "/repo/same");
+    writer.writes = true;
+    let first = spawn(&r, 1, writer.clone());
+    started(&r, 1).await;
+    let mut short = writer.clone();
+    short.until = Some(tokio::time::Instant::now() + Duration::from_millis(80));
+    let over = waited(spawn(&r, 2, short.clone())).await.unwrap_err();
+    let HostError::Failed(why) = &over else {
+        panic!("{over:?}");
+    };
+    assert!(why.contains("max_wall_seconds"), "{why}");
+    assert!(r.journeys.waiting().is_empty());
+    let id = Uuid::from_u128(2);
+    let cancel = CancellationToken::new();
+    let never = || Err("a file changed".to_owned());
+    let held = r.journeys.wait_until(id, &short, &cancel, &never).await;
+    assert!(matches!(held, Err(HostError::Failed(_))), "{held:?}");
+    assert!(r.journeys.waiting().is_empty());
+    complete(&r, cli_id(&r, 0), "ok").await;
+    waited(first).await.unwrap();
+    let next = spawn(&r, 2, writer);
+    started(&r, 2).await;
+    complete(&r, cli_id(&r, 1), "ok").await;
+    waited(next).await.unwrap();
+}
