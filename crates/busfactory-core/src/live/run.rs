@@ -43,7 +43,6 @@ pub struct Keep {
     pub dir: PathBuf,
     pub journal: CliJournal,
     pub plans: Vec<Plan>,
-    pub spent: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -240,9 +239,14 @@ impl Journeys {
                 self.0.hold(self.1, self.2, None);
             }
         }
+        let began = Instant::now();
         let Err(mut why) = ready() else {
             return Ok(());
         };
+        let pause = self
+            .poll
+            .max(Duration::from_secs(1))
+            .max(began.elapsed() * 10);
         self.hold(journey, &run.stop, Some(why.clone()));
         if self.unattended {
             return Err(HostError::Stop(why));
@@ -255,7 +259,7 @@ impl Journeys {
         };
         loop {
             tokio::select! {
-                () = sleep(self.poll.max(Duration::from_secs(1))) => {}
+                () = sleep(pause) => {}
                 () = passed(run.until) => return Err(out_of_time()),
                 () = cancel.cancelled() => break,
                 () = stopped.cancelled() => break,
@@ -284,7 +288,13 @@ impl Journeys {
         self.emit(&mut self.lock(), journey, Change::Held { stop, reason });
     }
 
-    pub fn begin(&self, journey: Uuid, route: &str, project: &Path) -> Result<(), Refusal> {
+    pub fn begin(
+        &self,
+        journey: Uuid,
+        route: &str,
+        project: &Path,
+        spent: BTreeMap<String, f64>,
+    ) -> Result<(), Refusal> {
         let mut inner = self.lock();
         if inner.journeys.contains_key(&journey) {
             return Ok(());
@@ -306,6 +316,7 @@ impl Journeys {
             project: project.to_owned(),
         };
         self.emit(&mut inner, journey, started);
+        self.emit(&mut inner, journey, Change::Spent { by_stop: spent });
         let state = JourneyState::Running;
         self.emit(&mut inner, journey, Change::State { state });
         let cancel = CancellationToken::new();
@@ -322,8 +333,6 @@ impl Journeys {
 
     pub fn keep(&self, journey: Uuid, keep: Keep) {
         let mut inner = self.lock();
-        let by_stop = keep.spent;
-        self.emit(&mut inner, journey, Change::Spent { by_stop });
         if let Some(entry) = inner.journeys.get_mut(&journey) {
             entry.kept = Some(Kept {
                 dir: keep.dir,
@@ -344,6 +353,29 @@ impl Journeys {
                 .unwrap_or_else(PoisonError::into_inner)
                 .record(cli, fact)
         })
+    }
+
+    fn hear(&self, journey: Uuid, cli: Uuid, event: &CliEvent) -> io::Result<()> {
+        let cost = match event {
+            CliEvent::Usage { usage } => usage.estimated_cost_usd,
+            _ => None,
+        };
+        let known = cost.is_none() || {
+            let inner = self.lock();
+            let row = inner.registry.journeys().get(&journey);
+            let usage = row.and_then(|j| j.clis.get(&cli)?.usage.as_ref());
+            usage.and_then(|usage| usage.estimated_cost_usd) == cost
+        };
+        let written = match cost.filter(|_| !known) {
+            Some(usd) => {
+                let usd_micros = (usd * 1e6).round() as u64;
+                self.record(journey, cli, CliFact::Cost { usd_micros })
+            }
+            None => Ok(()),
+        };
+        let event = event.clone();
+        self.emit(&mut self.lock(), journey, Change::Cli { cli, event });
+        written
     }
 
     pub fn clis(&self) -> usize {
@@ -958,10 +990,8 @@ impl Journeys {
                     let Some(event) = event else {
                         break Err(HostError::Failed("the CLI crashed: its event channel closed".to_owned()));
                     };
-                    {
-                        let mut inner = self.lock();
-                        let change = Change::Cli { cli, event: event.clone() };
-                        self.emit(&mut inner, journey, change);
+                    if let Err(e) = self.hear(journey, cli, &event) {
+                        break Err(unwritten(e));
                     }
                     match event {
                         CliEvent::State { state: now } => {
@@ -1137,8 +1167,7 @@ impl Journeys {
 
         let end = live.stop(self.grace).await;
         while let Ok(event) = events.try_recv() {
-            let mut inner = self.lock();
-            self.emit(&mut inner, journey, Change::Cli { cli, event });
+            let _ = self.hear(journey, cli, &event);
         }
         let _ = self.record(journey, cli, CliFact::Ended { end: end.clone() });
         self.ended(journey, cli, end);

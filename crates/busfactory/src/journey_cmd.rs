@@ -108,7 +108,8 @@ pub fn approve(g: &Global, name: &str, redactor: &Redactor) -> Result<u8, Busfac
 #[cfg(unix)]
 pub fn ps(g: &Global) -> Result<u8, BusfactoryError> {
     use busfactory_core::live::{read_left, read_live, Journey};
-    use busfactory_core::route::sched::JourneyState;
+    use busfactory_core::route::durable::{peek, resume_command};
+    use busfactory_core::route::sched::{JourneyState, Status};
 
     let root = g.paths()?.state.join("route-runs");
     let mut rows: Vec<(Uuid, String, Option<Journey>)> =
@@ -124,7 +125,19 @@ pub fn ps(g: &Global) -> Result<u8, BusfactoryError> {
         let Some(id) = id.filter(|id| rows.iter().all(|(going, ..)| going != id)) else {
             continue;
         };
-        if let Some(left) = read_left(&entry.path()).filter(|left| !left.held.is_empty()) {
+        let Some(mut left) = read_left(&entry.path()) else {
+            continue;
+        };
+        if let Ok(found) = peek(&root, id) {
+            let sched = found.route_scheduler;
+            for (stop, status) in sched.stops() {
+                if *status == Status::WaitingApproval {
+                    let why = format!("your approval of {}", sched.pending(stop).join(", "));
+                    left.held.entry(stop.to_owned()).or_insert(why);
+                }
+            }
+        }
+        if !left.held.is_empty() {
             rows.push((id, left.route.clone(), Some(left)));
         }
     }
@@ -158,7 +171,7 @@ pub fn ps(g: &Global) -> Result<u8, BusfactoryError> {
             println!("  stop {stop} waits: {reason}");
         }
         if left {
-            println!("  then: busfactory route resume {id}");
+            println!("  then: {}", resume_command(&root, id));
         }
     }
     Ok(0)

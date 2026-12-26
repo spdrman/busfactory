@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::watch::CliEnd;
+use crate::route::sched::Status;
 
 pub const CLI_JOURNAL_VERSION: u32 = 1;
 
@@ -36,6 +37,9 @@ pub enum CliFact {
     Result {
         completed: bool,
         summary_file: String,
+    },
+    Cost {
+        usd_micros: u64,
     },
     Ended {
         end: CliEnd,
@@ -190,10 +194,67 @@ pub fn recover(records: &[CliRecord]) -> BTreeMap<Uuid, Recovered> {
             CliFact::Starting { .. }
             | CliFact::PromptSending { .. }
             | CliFact::PromptSeen { .. }
+            | CliFact::Cost { .. }
             | CliFact::Unknown => {}
         }
     }
     out
+}
+
+pub fn spent(
+    dir: &std::path::Path,
+    attempt: Uuid,
+    began: &[(String, Status)],
+) -> Result<BTreeMap<String, f64>, String> {
+    if began.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let text = std::fs::read_to_string(journal_path(dir, attempt))
+        .map_err(|e| format!("the journal of its CLIs cannot be read: {e}"))?;
+    let records = decode(&text).map_err(|e| format!("the journal of its CLIs is damaged, {e}"))?;
+    struct Cli<'a> {
+        stop: &'a str,
+        asked: bool,
+        usd: Option<f64>,
+    }
+    let mut clis: BTreeMap<Uuid, Cli<'_>> = BTreeMap::new();
+    for record in &records {
+        if let CliFact::Starting { stop, .. } = &record.fact {
+            let cli = Cli {
+                stop,
+                asked: false,
+                usd: None,
+            };
+            clis.insert(record.cli, cli);
+        } else if let Some(cli) = clis.get_mut(&record.cli) {
+            match &record.fact {
+                CliFact::PromptSending { .. } => cli.asked = true,
+                CliFact::Cost { usd_micros } => cli.usd = Some(*usd_micros as f64 / 1e6),
+                _ => {}
+            }
+        }
+    }
+    if let Some((stop, _)) = began.iter().find(|(stop, status)| {
+        *status == Status::Completed && !clis.values().any(|cli| cli.stop == stop)
+    }) {
+        return Err(format!(
+            "stop {stop} finished and the journal of its CLIs says nothing about it"
+        ));
+    }
+    let mut by_stop = BTreeMap::new();
+    for cli in clis.values() {
+        match cli.usd {
+            Some(usd) => *by_stop.entry(cli.stop.to_owned()).or_default() += usd,
+            None if cli.asked => {
+                return Err(format!(
+                    "a CLI of stop {} worked and never reported a cost",
+                    cli.stop
+                ))
+            }
+            None => {}
+        }
+    }
+    Ok(by_stop)
 }
 
 pub struct CliJournal {

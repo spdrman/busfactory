@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::driver_handoff::{self, Context, Decision, DriverTransfer, Party};
-use super::durable::{DurableError, Input, Run};
+use super::durable::{resume_command, DurableError, Input, Run};
 use super::sched::{Action, EventKind, JourneyState, Outcome, Status};
 use super::{
     compile, render, tail, Attempt, Ending, GateCall, GateVerdict, HostError, Report, Route,
@@ -32,7 +32,7 @@ use super::{
 use crate::driver::DriverDef;
 use crate::ids::{DriverName, ShiftId};
 use crate::live::{
-    self, Approvals, CliJournal, Ground, Journey, Journeys, Keep, PermissionMode, Restart, StopRun,
+    self, Approvals, CliJournal, Ground, Journeys, Keep, PermissionMode, Restart, StopRun,
 };
 use crate::persist::fs::write_private;
 use crate::run::ShiftStatus;
@@ -237,7 +237,9 @@ pub async fn run(
             .map(|found| approval = found)
             .map_err(|why| why.refusal(&wf.name))?;
     }
-    let is_live = |i: usize| wf.stops[i].live && !grants.headless;
+    let marked = |id: Uuid| schedule.root.join(id.to_string()).join("headless").exists();
+    let headless = grants.headless || grants.resume.is_some_and(marked);
+    let is_live = |i: usize| wf.stops[i].live && !headless;
     let setup = if (0..wf.stops.len()).any(is_live) {
         Some(schedule.port.live().await.map_err(|why| {
             format!(
@@ -251,6 +253,7 @@ pub async fn run(
     let says = |e: DurableError| format!("route {}: {e}", wf.name);
     let io = |e: std::io::Error| format!("route {}: {e}", wf.name);
     let mut plans = Vec::new();
+    let mut spent = BTreeMap::new();
     let mut journey = match grants.resume {
         Some(id) => {
             let pinned = schedule.root.join(id.to_string()).join("plan.json");
@@ -263,6 +266,34 @@ pub async fn run(
                 ));
             }
             let mut journey = Run::open(&schedule.root, id).map_err(says)?;
+            let known =
+                live::journal_path(&schedule.root.join(id.to_string()), journey.attempt_id());
+            let known = known.exists();
+            if setup.is_some() {
+                let sched = journey.route_scheduler();
+                let began: Vec<(String, Status)> = sched
+                    .stops()
+                    .filter(|(key, _)| {
+                        wf.index(key).is_some_and(is_live) && sched.attempts(key) > 0
+                    })
+                    .map(|(key, status)| (key.to_owned(), status.clone()))
+                    .collect();
+                let dir = schedule.root.join(id.to_string());
+                let limited = plan["live"]["max_cost_usd"].is_number()
+                    || (0..wf.stops.len())
+                        .filter(|i| is_live(*i))
+                        .any(|i| plan["stops"][i]["invocation"]["max_cost_usd"].is_number());
+                spent = match live::spent(&dir, journey.attempt_id(), &began) {
+                    Ok(by_stop) => by_stop,
+                    Err(why) if limited => {
+                        return Err(format!(
+                            "journey {id} of route {} has a limit on its cost, and what it spent so far is not known ({why}), so it does not go on. Start the route anew with busfactory route run {}, and discard this journey with d in its tab",
+                            wf.name, wf.name
+                        ))
+                    }
+                    Err(_) => BTreeMap::new(),
+                };
+            }
             let yes = grants.carry_on || !grants.approve.is_empty() || !grants.reconcile.is_empty();
             if let (Some(setup), true) = (&setup, yes) {
                 let restart = Restart {
@@ -290,14 +321,16 @@ pub async fn run(
                 });
             }
             journey.apply(Input::Resume).map_err(says)?;
-            if grants.carry_on {
-                let asked: Vec<String> = plans
-                    .iter()
-                    .filter(|p| {
-                        journey.route_scheduler().status(&p.stop)
-                            == Some(&Status::RequiresReconciliation)
+            if known && setup.is_some() {
+                let sched = journey.route_scheduler();
+                let asked: Vec<String> = sched
+                    .stops()
+                    .filter(|(key, status)| {
+                        **status == Status::RequiresReconciliation
+                            && wf.index(key).is_some_and(is_live)
+                            && (grants.carry_on || grants.approve.iter().any(|a| a == key))
                     })
-                    .map(|p| p.stop.clone())
+                    .map(|(key, _)| key.to_owned())
                     .collect();
                 for stop in asked {
                     journey
@@ -323,6 +356,9 @@ pub async fn run(
         // Redacted like everything else that is kept; a resumed journey reads this copy.
         let kept = schedule.redactor.redact(input);
         write_private(dir.join("input.txt"), kept.as_bytes()).map_err(io)?;
+    }
+    if headless && wf.stops.iter().any(|s| s.live) {
+        write_private(dir.join("headless"), b"").map_err(io)?;
     }
     if let Some(project) = schedule.port.project().and_then(|p| p.canonicalize().ok()) {
         write_private(
@@ -382,12 +418,7 @@ pub async fn run(
     if let Some(setup) = &setup {
         let project = schedule.port.project().unwrap_or_default();
         let id = journey.journey_id();
-        let spent = std::fs::read(dir.join("live.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Journey>(&b).ok())
-            .map(|left| left.costs())
-            .unwrap_or_default();
-        let begun = setup.journeys.begin(id, &wf.name, &project);
+        let begun = setup.journeys.begin(id, &wf.name, &project, spent);
         if begun.is_err() && grants.resume.is_none() {
             let by = schedule.by.clone();
             journey.apply(Input::Cancel { by }).map_err(says)?;
@@ -401,7 +432,6 @@ pub async fn run(
                 dir: dir.clone(),
                 journal: kept,
                 plans,
-                spent,
             },
         );
     }
@@ -476,7 +506,7 @@ pub async fn run(
     let mut stopped: Option<(usize, String)> = None;
     let started = Instant::now();
     let mut cancelled = false;
-    let mut held_back: Option<(usize, String)> = None;
+    let mut held_back: Option<(usize, Vec<String>, String)> = None;
     let fits = || {
         let project = schedule.port.project().unwrap_or_default();
         approvals
@@ -499,10 +529,7 @@ pub async fn run(
             if let Some((stop, why)) = next.and_then(|stop| Some((stop, fits().err()?))) {
                 let id = journey.journey_id();
                 setup.journeys.hold(id, &stop, Some(why.clone()));
-                held_back = Some((
-                    wf.index(&stop).map_or(1, |i| i + 1),
-                    format!("stop {stop} did not start: {why}. Then go on: busfactory route resume {id}"),
-                ));
+                held_back = Some((wf.index(&stop).map_or(1, |i| i + 1), vec![stop], why));
                 break;
             }
         }
@@ -730,11 +757,10 @@ pub async fn run(
                 Err(HostError::Stop(why))
                     if unattended.is_some_and(|s| s.journeys.holds(journey.journey_id(), &key)) =>
                 {
-                    let id = journey.journey_id();
-                    held_back = Some((
-                        i + 1,
-                        format!("stop {key} did not start: {why}. Then go on: busfactory route resume {id} --approve {key}"),
-                    ));
+                    let (_, keys, last) =
+                        held_back.get_or_insert_with(|| (i + 1, Vec::new(), String::new()));
+                    keys.push(key);
+                    *last = why;
                     continue;
                 }
                 Err(HostError::Stop(reason)) if live_of.contains_key(&key) => {
@@ -838,60 +864,83 @@ pub async fn run(
     live_end.finish(state);
     let ending = match state {
         JourneyState::Interrupted if held.is_some() => {
-            let (stop, reason) = held.clone().unwrap_or_default();
+            let (stop, keys, why) = held.unwrap_or_default();
+            let stops = if keys.len() == 1 { "stop" } else { "stops" };
+            let reason = format!(
+                "{stops} {} did not start: {why}. Then go on: {}",
+                keys.join(", "),
+                resume_command(&schedule.root, journey.journey_id())
+            );
             Ending::Stopped { stop, reason }
         }
         JourneyState::Completed => Ending::Completed,
         JourneyState::Cancelled if stopped.is_none() => Ending::Cancelled,
         _ => {
-            let held = scheduled.iter().find(|(k, _)| {
-                matches!(
-                    sched.status(k),
-                    Some(Status::WaitingApproval | Status::RequiresReconciliation)
-                )
-            });
-            let (stop, reason) = match held {
-                Some((key, i)) if sched.status(key) == Some(&Status::WaitingApproval) => {
-                    let holds = sched.pending(key);
-                    let mut why = format!(
-                        "stop {key} is waiting for your approval of {}",
-                        holds.join(", ")
-                    );
-                    for (from, _) in holds
-                        .iter()
-                        .filter_map(|h| h.strip_prefix(driver_handoff::HOLD_PREFIX)?.split_once("->"))
-                    {
-                        if let Some(j) = wf.index(from) {
-                            let text = summaries.get(from).map_or("", String::as_str);
-                            let transfer = DriverTransfer {
-                                context: Context {
-                                    journey_id: journey.journey_id().to_string(),
-                                    plan_hash: sched.plan_hash().to_owned(),
-                                    from: party(j),
-                                    to: party(*i),
-                                },
-                                items: vec![driver_handoff::item(from, "stop_output", text.as_bytes())],
-                            };
-                            let preview = driver_handoff::preview(&transfer);
-                            why.push_str(&format!(
-                                ". {}",
-                                preview["text"].as_str().unwrap_or_default()
-                            ));
+            let command = resume_command(&schedule.root, journey.journey_id());
+            let (mut first, mut reasons, mut asks) = (None, Vec::new(), None);
+            for (key, i) in &scheduled {
+                match sched.status(key) {
+                    Some(Status::WaitingApproval) => {
+                        let holds = sched.pending(key);
+                        let mut why = format!(
+                            "stop {key} is waiting for your approval of {}",
+                            holds.join(", ")
+                        );
+                        for (from, _) in holds.iter().filter_map(|h| {
+                            h.strip_prefix(driver_handoff::HOLD_PREFIX)?
+                                .split_once("->")
+                        }) {
+                            if let Some(j) = wf.index(from) {
+                                let text = summaries.get(from).map_or("", String::as_str);
+                                let transfer = DriverTransfer {
+                                    context: Context {
+                                        journey_id: journey.journey_id().to_string(),
+                                        plan_hash: sched.plan_hash().to_owned(),
+                                        from: party(j),
+                                        to: party(*i),
+                                    },
+                                    items: vec![driver_handoff::item(
+                                        from,
+                                        "stop_output",
+                                        text.as_bytes(),
+                                    )],
+                                };
+                                let preview = driver_handoff::preview(&transfer);
+                                why.push_str(&format!(
+                                    ". {}",
+                                    preview["text"].as_str().unwrap_or_default()
+                                ));
+                            }
                         }
+                        reasons.push(why);
                     }
-                    why.push_str(&format!(
-                        ". To approve it: busfactory route resume {} --approve {key}",
-                        journey.journey_id()
-                    ));
-                    (i + 1, why)
+                    Some(Status::RequiresReconciliation)
+                        if live_of.contains_key(key)
+                            && live::journal_path(&dir, journey.attempt_id()).exists() =>
+                    {
+                        reasons.push(format!(
+                            "stop {key} was going when busfactory ended, and going on may do part of it again"
+                        ));
+                    }
+                    Some(Status::RequiresReconciliation) => {
+                        asks.get_or_insert(key);
+                    }
+                    _ => continue,
                 }
-                Some((key, i)) => (
-                    i + 1,
+                first.get_or_insert(i + 1);
+            }
+            let how = match asks {
+                Some(key) => {
+                    reasons.push(format!("stop {key} may or may not have happened"));
                     format!(
-                        "stop {key} may or may not have happened. Check, then: busfactory route resume {} --applied {key} (or --not-applied {key})",
-                        journey.journey_id()
-                    ),
-                ),
+                        "Check, then: {command} --applied {key} or: {command} --not-applied {key}"
+                    )
+                }
+                None if reasons.len() == 1 => format!("To approve it: {command}"),
+                None => format!("To approve them: {command}"),
+            };
+            let (stop, reason) = match first {
+                Some(stop) => (stop, format!("{}. {how}", reasons.join(". "))),
                 None => stopped.unwrap_or_else(|| {
                     let last = sched
                         .events()
@@ -909,10 +958,20 @@ pub async fn run(
             Ending::Stopped { stop, reason }
         }
     };
+    let waits = matches!(
+        state,
+        JourneyState::Interrupted
+            | JourneyState::WaitingApproval
+            | JourneyState::RequiresReconciliation
+    );
+    let held = match &ending {
+        Ending::Stopped { reason, .. } if waits => Some(reason.clone()),
+        _ => None,
+    };
     Ok(Scheduled {
         journey_id: journey.journey_id(),
         state,
-        held: held.map(|(_, why)| why),
+        held,
         report: Report { attempts, ending },
     })
 }

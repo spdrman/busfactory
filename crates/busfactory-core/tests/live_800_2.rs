@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use busfactory_core::live::{
     Ask, Asked, Caps, Change, CliEnd, CliEvent, CliState, JourneyEvent, Journeys, Link, LiveCap,
-    PermissionMode, Refusal, Slots, StopRun,
+    LiveCli, PermissionMode, Refusal, Slots, StopRun,
 };
-use busfactory_core::route::sched::JourneyState;
+use busfactory_core::route::sched::{JourneyState, Status};
 use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::ShiftStatus;
 use busfactory_testkit::live_cli::{FakeCliHost, Play};
@@ -135,7 +135,12 @@ fn spawn(r: &Rig, journey: u128, run: StopRun) -> Ran {
 
 fn begin(r: &Rig, journey: u128) {
     r.journeys
-        .begin(Uuid::from_u128(journey), "fix", Path::new("/repo"))
+        .begin(
+            Uuid::from_u128(journey),
+            "fix",
+            Path::new("/repo"),
+            BTreeMap::new(),
+        )
         .unwrap();
 }
 
@@ -284,7 +289,12 @@ async fn the_fifth_journey_is_refused_with_the_limits_name_until_one_ends() {
     }
     let refused = r
         .journeys
-        .begin(Uuid::from_u128(5), "fix", Path::new("/repo"))
+        .begin(
+            Uuid::from_u128(5),
+            "fix",
+            Path::new("/repo"),
+            BTreeMap::new(),
+        )
         .unwrap_err();
     assert_eq!(refused, Refusal::Journeys { live: 4, max: 4 });
     assert!(refused.to_string().contains("limits.max_live_journeys"));
@@ -376,7 +386,12 @@ async fn two_processes_together_do_not_pass_a_limit() {
     begin(&a, 1);
     let refused = b
         .journeys
-        .begin(Uuid::from_u128(2), "fix", Path::new("/repo"))
+        .begin(
+            Uuid::from_u128(2),
+            "fix",
+            Path::new("/repo"),
+            BTreeMap::new(),
+        )
         .unwrap_err();
     assert!(
         matches!(refused, Refusal::Journeys { max: 1, .. }),
@@ -842,7 +857,6 @@ async fn issue_800_what_looks_like_a_key_is_not_kept_with_the_result() {
         dir: kept.clone(),
         journal: CliJournal::open(&kept, Uuid::from_u128(9)).unwrap(),
         plans: Vec::new(),
-        spent: BTreeMap::new(),
     };
     r.journeys.keep(Uuid::from_u128(1), keep);
     let task = spawn(&r, 1, run("s0", "/repo/0"));
@@ -1012,16 +1026,20 @@ async fn issue_800_the_limit_of_a_stop_counts_every_try_of_it() {
 
 #[tokio::test]
 async fn issue_800_what_a_stop_cost_before_a_restart_counts_for_its_limit_and_for_no_other() {
-    use busfactory_core::live::{CliJournal, Keep};
-    let (r, dir) = rig(scripts(1), caps(4, 8, 8));
-    begin(&r, 1);
-    let keep = Keep {
-        dir: dir.path().to_owned(),
-        journal: CliJournal::open(dir.path(), Uuid::from_u128(9)).unwrap(),
-        plans: Vec::new(),
-        spent: BTreeMap::from([("s0".to_owned(), 1.2)]),
-    };
-    r.journeys.keep(Uuid::from_u128(1), keep);
+    let (r, _dir) = rig(scripts(1), caps(4, 8, 8));
+    let mut events = r.journeys.subscribe();
+    let before = BTreeMap::from([("s0".to_owned(), 1.2)]);
+    let id = Uuid::from_u128(1);
+    r.journeys
+        .begin(id, "fix", Path::new("/repo"), before.clone())
+        .unwrap();
+    let mut changes = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        changes.push(event.change);
+    }
+    let at = |wanted: &dyn Fn(&Change) -> bool| changes.iter().position(wanted).unwrap();
+    let spent = at(&|c| matches!(c, Change::Spent { by_stop } if *by_stop == before));
+    assert!(spent < at(&|c| matches!(c, Change::State { .. })));
     let mut same = run("s0", "/repo/0");
     same.max_cost_usd = Some(1.0);
     let over = waited(spawn(&r, 1, same)).await.unwrap_err();
@@ -1076,4 +1094,191 @@ async fn issue_800_a_file_that_changed_while_a_stop_queued_holds_it_before_its_c
     complete(&r, cli, "ok").await;
     second.await.unwrap().unwrap();
     assert!(r.journeys.waiting().is_empty());
+}
+
+fn kept_in(r: &Rig, dir: &Path) {
+    use busfactory_core::live::{CliJournal, Keep};
+    let keep = Keep {
+        dir: dir.to_owned(),
+        journal: CliJournal::open(dir, Uuid::from_u128(9)).unwrap(),
+        plans: Vec::new(),
+    };
+    r.journeys.keep(Uuid::from_u128(1), keep);
+}
+
+fn began(stop: &str, status: Status) -> Vec<(String, Status)> {
+    vec![(stop.to_owned(), status)]
+}
+
+#[tokio::test]
+async fn issue_800_a_cost_is_in_the_journal_before_anybody_hears_of_it() {
+    use busfactory_core::live::spent;
+    let script = vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        costs(0.5),
+        costs(0.5),
+        costs(0.7),
+        Play::AwaitPerson,
+    ];
+    let (r, dir) = rig(vec![script], caps(4, 8, 8));
+    begin(&r, 1);
+    kept_in(&r, dir.path());
+    let mut events = r.journeys.subscribe();
+    let task = spawn(&r, 1, run("s0", "/repo/0"));
+    let attempt = Uuid::from_u128(9);
+    let mut heard = 0.0;
+    while heard < 0.7 {
+        let event = events.recv().await.unwrap();
+        let Change::Cli {
+            event: CliEvent::Usage { usage },
+            ..
+        } = event.change
+        else {
+            continue;
+        };
+        heard = usage.estimated_cost_usd.unwrap();
+        let known = spent(dir.path(), attempt, &began("s0", Status::Running)).unwrap();
+        assert!(known["s0"] >= heard, "{known:?} and {heard}");
+    }
+    task.abort();
+    let known = spent(dir.path(), attempt, &began("s0", Status::Running)).unwrap();
+    assert_eq!(
+        known["s0"], 0.7,
+        "the message that was going has no cost yet"
+    );
+    let text = std::fs::read_to_string(busfactory_core::live::journal_path(dir.path(), attempt));
+    assert_eq!(text.unwrap().matches("\"cost\"").count(), 2);
+}
+
+#[tokio::test]
+async fn issue_800_a_stop_that_queued_while_the_cost_was_reached_never_starts() {
+    let first = vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        Play::AwaitPerson,
+        costs(1.0),
+        Play::AwaitPerson,
+    ];
+    let (r, _dir) = rig(vec![first, open_script()], caps(4, 8, 1));
+    begin(&r, 1);
+    let capped = |stop: &str| {
+        let mut run = run(stop, "/repo/0");
+        run.journey_max_cost_usd = Some(1.0);
+        run
+    };
+    let open = spawn(&r, 1, capped("a"));
+    started(&r, 1).await;
+    let queued = spawn(&r, 1, capped("b"));
+    until("b waits for a place", || !r.journeys.waiting().is_empty()).await;
+    r.host.started()[0].person_typed(b"x").await.unwrap();
+    assert!(matches!(waited(open).await, Err(HostError::Stop(_))));
+    let never = waited(queued).await.unwrap_err();
+    assert!(
+        matches!(&never, HostError::Stop(why) if why.contains("this journey cost")),
+        "{never:?}"
+    );
+    assert_eq!(r.host.started().len(), 1);
+}
+
+#[test]
+fn issue_800_a_cost_that_is_not_known_is_never_taken_for_zero() {
+    use busfactory_core::live::{spent, CliFact, CliJournal};
+    let attempt = Uuid::from_u128(9);
+    let starting = CliFact::Starting {
+        stop: "a".to_owned(),
+        attempt: 1,
+        account: "main".to_owned(),
+        session: Uuid::from_u128(3),
+        cwd: PathBuf::from("/repo"),
+        replaces: None,
+    };
+    let sending = CliFact::PromptSending {
+        delivery: Uuid::from_u128(4),
+        sha256: "00".to_owned(),
+    };
+    let cost = |usd_micros| CliFact::Cost { usd_micros };
+    let running = began("a", Status::Running);
+    let of = |facts: &[(u128, CliFact)], stops: &[(String, Status)]| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut journal = CliJournal::open(dir.path(), attempt).unwrap();
+        for (cli, fact) in facts {
+            journal.record(Uuid::from_u128(*cli), fact.clone()).unwrap();
+        }
+        spent(dir.path(), attempt, stops)
+    };
+    let known = |usd: f64| Ok(BTreeMap::from([("a".to_owned(), usd)]));
+    let one = [
+        (1, starting.clone()),
+        (1, sending.clone()),
+        (1, cost(400_000)),
+    ];
+    assert_eq!(of(&one, &running), known(0.4));
+    let mut two = one.to_vec();
+    two.extend([(1, cost(900_000)), (2, starting.clone())]);
+    assert_eq!(of(&two, &running), known(0.9), "the last number of a CLI");
+    two.extend([(2, sending.clone()), (2, cost(200_000))]);
+    assert_eq!(of(&two, &running), known(1.1), "every CLI of a stop");
+    assert_eq!(of(&[(1, starting.clone())], &running), Ok(BTreeMap::new()));
+    let why = of(&[(1, starting), (1, sending)], &running).unwrap_err();
+    assert!(why.contains("never reported a cost"), "{why}");
+    let why = of(&[], &began("a", Status::Completed)).unwrap_err();
+    assert!(why.contains("says nothing about it"), "{why}");
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(spent(empty.path(), attempt, &[]), Ok(BTreeMap::new()));
+    assert!(spent(empty.path(), attempt, &running).is_err());
+    let path = busfactory_core::live::journal_path(empty.path(), attempt);
+    std::fs::write(path, "{\n").unwrap();
+    assert!(spent(empty.path(), attempt, &running).is_err());
+}
+
+#[tokio::test]
+async fn issue_800_send_gives_the_task_to_a_new_cli_and_go_on_continues_the_old_session() {
+    use busfactory_core::live::{Action, CliJournal, Keep, Plan, SessionStart};
+    for (answer, resumes) in [("send", false), ("go on", true)] {
+        let (r, dir) = rig(scripts(1), caps(4, 8, 8));
+        begin(&r, 1);
+        let old = Uuid::from_u128(77);
+        let plan = Plan {
+            cli: Uuid::from_u128(76),
+            stop: "s0".to_owned(),
+            attempt: 1,
+            account: "main".to_owned(),
+            session: old,
+            cwd: PathBuf::from("/repo/0"),
+            action: Action::AskDelivery {
+                delivery: Uuid::from_u128(78),
+            },
+        };
+        let keep = Keep {
+            dir: dir.path().to_owned(),
+            journal: CliJournal::open(dir.path(), Uuid::from_u128(9)).unwrap(),
+            plans: vec![plan],
+        };
+        r.journeys.keep(Uuid::from_u128(1), keep);
+        let task = spawn(&r, 1, run("s0", "/repo/0"));
+        let asks = || {
+            let all = clis_that_ask(&r);
+            all.into_iter().next()
+        };
+        until("it asks", || asks().is_some()).await;
+        assert!(
+            r.host.started().is_empty(),
+            "nothing starts before the answer"
+        );
+        assert!(r.journeys.answer(asks().unwrap(), answer));
+        started(&r, 1).await;
+        let session = r.host.started()[0].launch.session;
+        assert_eq!(session == SessionStart::Resume(old), resumes, "{answer}");
+        complete(&r, cli_id(&r, 0), "ok").await;
+        waited(task).await.unwrap();
+    }
+}
+
+fn clis_that_ask(r: &Rig) -> Vec<Uuid> {
+    let journeys = r.journeys.snapshot();
+    let clis = journeys.values().flat_map(|j| &j.clis);
+    clis.filter(|(_, row)| row.asks.is_some())
+        .map(|(id, _)| *id)
+        .collect()
 }

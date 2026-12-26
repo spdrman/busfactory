@@ -19,7 +19,7 @@ pub use host::{
     SessionStart, Typed, PROMPT_MAX, SUMMARY_MAX,
 };
 pub use journal::{
-    decode, encode, journal_path, recover, CliFact, CliJournal, CliRecord, Next, Recovered,
+    decode, encode, journal_path, recover, spent, CliFact, CliJournal, CliRecord, Next, Recovered,
     CLI_JOURNAL_VERSION,
 };
 pub use registry::{

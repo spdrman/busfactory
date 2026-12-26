@@ -41,6 +41,7 @@ impl Link for Link800 {
 struct Port {
     journeys: Arc<Journeys>,
     vendor_calls: Mutex<u32>,
+    vendor_hangs: bool,
 }
 
 #[async_trait::async_trait]
@@ -88,6 +89,9 @@ impl RoutePort for Port {
 
     async fn vendor(&self, _: VendorStop, _: &CancellationToken) -> Result<StopOutcome, HostError> {
         *self.vendor_calls.lock().unwrap() += 1;
+        if self.vendor_hangs {
+            return std::future::pending().await;
+        }
         Err(HostError::Failed(
             "a live stop went to the headless child".into(),
         ))
@@ -159,6 +163,7 @@ fn setup(max_journeys: usize) -> (Arc<Port>, Arc<FakeCliHost>, Arc<Link800>, tem
     let port = Arc::new(Port {
         journeys: Arc::new(journeys),
         vendor_calls: Mutex::new(0),
+        vendor_hangs: false,
     });
     (port, host, link, state)
 }
@@ -179,8 +184,15 @@ fn schedule(root: &std::path::Path, port: Arc<Port>) -> RouteSchedule {
 async fn drive(
     schedule: &RouteSchedule,
 ) -> Result<busfactory_core::route::host::Scheduled, String> {
-    let wf = Route::parse("t", ROUTE).unwrap();
-    let plan = compile(&wf, ROUTE, &schedule.port.drivers(), &schedule.redactor).unwrap();
+    drive_text(schedule, ROUTE).await
+}
+
+async fn drive_text(
+    schedule: &RouteSchedule,
+    text: &str,
+) -> Result<busfactory_core::route::host::Scheduled, String> {
+    let wf = Route::parse("t", text).unwrap();
+    let plan = compile(&wf, text, &schedule.port.drivers(), &schedule.redactor).unwrap();
     Approvals::in_state(schedule.root.parent().unwrap())
         .grant(
             &std::env::temp_dir(),
@@ -190,7 +202,7 @@ async fn drive(
         .unwrap();
     run(
         &wf,
-        ROUTE,
+        text,
         "the task",
         schedule,
         &NoStops,
@@ -328,4 +340,107 @@ async fn issue_800_a_resume_takes_only_what_belongs_to_the_try_that_was_going() 
         "the old answer of another try was used"
     );
     assert_eq!(link.0.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn issue_800_a_headless_journey_stays_headless_when_it_is_resumed() {
+    use busfactory_core::route::durable::resume_command;
+    let (port, host, _link, _state) = setup(4);
+    let port = Arc::new(Port {
+        journeys: port.journeys.clone(),
+        vendor_calls: Mutex::new(0),
+        vendor_hangs: true,
+    });
+    let root = tempfile::tempdir().unwrap();
+    let runs = root.path().join("route-runs");
+    let with = |grants: Grants| {
+        let schedule = schedule(&runs, port.clone());
+        *schedule.grants.lock().unwrap() = Some(Grants {
+            route: "t".into(),
+            ..grants
+        });
+        schedule
+    };
+    let first = with(Grants {
+        headless: true,
+        ..Grants::default()
+    });
+    let wait = Duration::from_millis(400);
+    assert!(tokio::time::timeout(wait, drive(&first)).await.is_err());
+    let id = only_journey(&runs);
+    let command = resume_command(&runs, id);
+    let wanted = format!("busfactory route resume {id} --headless --approve explore");
+    assert!(command.starts_with(&wanted), "{command}");
+    let again = with(Grants {
+        resume: Some(id),
+        approve: vec!["explore".into()],
+        ..Grants::default()
+    });
+    assert!(tokio::time::timeout(wait, drive(&again)).await.is_err());
+    assert_eq!(*port.vendor_calls.lock().unwrap(), 2);
+    assert!(host.started().is_empty(), "a live CLI took a headless stop");
+}
+
+fn only_journey(runs: &std::path::Path) -> Uuid {
+    let mut left = std::fs::read_dir(runs).unwrap().flatten();
+    left.find_map(|e| Uuid::parse_str(e.file_name().to_str()?).ok())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn issue_800_the_yes_after_a_restart_does_not_answer_what_the_route_itself_asks() {
+    let text = "[live]\n[approvals]\nrequired_for = [\"repo_read\"]\n[[stop]]\ndriver = \"explore\"\nruntime = \"cli.claude\"\nlive = true\nprompt = \"x\"\n";
+    let (port, host, _link, _state) = setup(4);
+    let root = tempfile::tempdir().unwrap();
+    let runs = root.path().join("route-runs");
+    let first = schedule(&runs, port.clone());
+    first.grants.lock().unwrap().as_mut().unwrap().approve = vec!["explore".into()];
+    let wait = Duration::from_millis(400);
+    let over = tokio::time::timeout(wait, drive_text(&first, text)).await;
+    assert!(over.is_err() && host.started().len() == 1);
+    let id = only_journey(&runs);
+    let second = schedule(&runs, port.clone());
+    *second.grants.lock().unwrap() = Some(Grants {
+        route: "t".into(),
+        resume: Some(id),
+        carry_on: true,
+        ..Grants::default()
+    });
+    let done = tokio::time::timeout(Duration::from_secs(5), drive_text(&second, text));
+    let done = done.await.unwrap().unwrap();
+    assert_eq!(done.state, JourneyState::WaitingApproval);
+    let why = done.held.unwrap();
+    assert!(why.contains("approval:repo_read"), "{why}");
+    let command = format!("busfactory route resume {id} --approve explore");
+    assert!(why.contains(&command), "{why}");
+    assert_eq!(host.started().len(), 1);
+}
+
+#[tokio::test]
+async fn issue_800_a_stop_that_may_have_happened_gets_two_whole_commands() {
+    let text = "[live]\n[[stop]]\ndriver = \"general\"\nruntime = \"cli.claude\"\nlive = true\nprompt = \"x\"\n";
+    let (port, _host, _link, _state) = setup(4);
+    let port = Arc::new(Port {
+        journeys: port.journeys.clone(),
+        vendor_calls: Mutex::new(0),
+        vendor_hangs: true,
+    });
+    let root = tempfile::tempdir().unwrap();
+    let runs = root.path().join("route-runs");
+    let first = schedule(&runs, port.clone());
+    first.grants.lock().unwrap().as_mut().unwrap().headless = true;
+    let wait = Duration::from_millis(400);
+    assert!(tokio::time::timeout(wait, drive_text(&first, text))
+        .await
+        .is_err());
+    let id = only_journey(&runs);
+    let second = schedule(&runs, port.clone());
+    second.grants.lock().unwrap().as_mut().unwrap().resume = Some(id);
+    let done = tokio::time::timeout(Duration::from_secs(5), drive_text(&second, text));
+    let done = done.await.unwrap().unwrap();
+    assert_eq!(done.state, JourneyState::RequiresReconciliation);
+    let why = done.held.unwrap();
+    assert_eq!(why.matches("busfactory route resume").count(), 2, "{why}");
+    assert!(why.contains(" --applied general"), "{why}");
+    assert!(why.contains(" --not-applied general"), "{why}");
 }

@@ -1315,3 +1315,20 @@ fn issue_800_a_cancelled_run_exits_with_7() {
         assert_eq!(code, Some(7), "{said}");
     }
 }
+
+#[test]
+fn issue_800_a_route_of_a_cloned_repository_is_listed_and_starts_only_after_a_yes() {
+    let home = home();
+    route(&home, "alpha", &one_stop("look"));
+    let listed = output(&home, &["route", "list"]);
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("alpha"));
+    let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
+    assert_eq!(code, Some(2), "{said}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "x");
+    t.shows("busfactory route approve alpha");
+    drop(t);
+    approve(&home, "alpha");
+    assert!(journeys(&home).is_empty(), "an approval starts nothing");
+    assert!(did(&home, "start").is_empty());
+}

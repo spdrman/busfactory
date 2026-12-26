@@ -1106,7 +1106,7 @@ impl Server {
             });
             if held {
                 return Ok(self.fail(format!(
-                    "stop {stop} is held for the keyboard: a person approves it with busfactory route run --approve {stop}, not a client; no run was started"
+                    "stop {stop} is held for the keyboard: a person approves it with busfactory route run {name} --approve {stop} and the input, not a client; no run was started"
                 )));
             }
         }
@@ -1227,8 +1227,9 @@ impl Server {
                 .any(|h| !h.starts_with(route::driver_handoff::HOLD_PREFIX))
             {
                 return Ok(self.fail(format!(
-                    "stop {stop} is held for the keyboard ({}): a person approves it with busfactory route resume --approve {stop}, not a client; nothing was started",
-                    held.join(", ")
+                    "stop {stop} is held for the keyboard ({}): a person approves it with {}, not a client; nothing was started",
+                    held.join(", "),
+                    durable::resume_command(&runs.cfg.journals, id)
                 )));
             }
         }

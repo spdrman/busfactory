@@ -220,6 +220,15 @@ impl RunRoute {
         reconcile: &[(String, bool)],
         session: &CancellationToken,
     ) -> Result<ShiftId, String> {
+        let root = self.schedule.as_ref().map(|schedule| &schedule.root);
+        let plan = root
+            .and_then(|root| std::fs::read(root.join(journal.to_string()).join("plan.json")).ok());
+        let plan = plan.and_then(|plan| serde_json::from_slice(&plan).ok());
+        if plan.is_some_and(|plan| crate::live::needs_approval(&plan)) {
+            return Err(format!(
+                "journey {journal} has live stops: only a person goes on with it, with y in its tab or at a keyboard with busfactory route resume {journal}"
+            ));
+        }
         self.resume_saved(journal, reconcile, session, false)
     }
 

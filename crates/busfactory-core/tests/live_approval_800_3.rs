@@ -739,6 +739,11 @@ fn issue_800_what_the_cli_loads_from_the_folders_below_is_covered_and_shown() {
         ("sub/CLAUDE.md", "words\n"),
         ("sub/CLAUDE.local.md", "words\n"),
         ("sub/AGENTS.md", "words\n"),
+        ("sub/.mcp.json", "{}"),
+        (".claude/rules/r.md", "a rule\n"),
+        (".claude/output-styles/o.md", "a style\n"),
+        (".claude/plugins/p/x.txt", "a plugin\n"),
+        ("AGENTS.md", "words\n"),
     ] {
         let h = Home::new();
         std::fs::create_dir_all(h.project.join(".git/x/.claude/skills")).unwrap();
@@ -811,6 +816,13 @@ fn issue_800_more_files_than_a_person_can_approve_are_refused_and_never_cut() {
         panic!("it was cut");
     };
     assert!(why.contains("2000"), "{why}");
+    let h = Home::new();
+    let big = std::fs::File::create(h.project.join("CLAUDE.md")).unwrap();
+    big.set_len(16 * 1024 * 1024 + 1).unwrap();
+    let Err(Why::Project(why)) = h.approvals().check(&h.project, &plan(ROUTE)) else {
+        panic!("it was cut");
+    };
+    assert!(why.contains("16777216 bytes"), "{why}");
 }
 
 #[test]
