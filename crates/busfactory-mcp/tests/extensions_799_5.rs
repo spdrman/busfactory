@@ -44,6 +44,15 @@ fn server(on: bool) -> (busfactory_mcp::Server, busfactory_testkit::Xdg) {
     common::server(caps, Redactor::new())
 }
 
+fn server_quiet(on: bool) -> (busfactory_mcp::Server, busfactory_testkit::Xdg) {
+    let (s, home) = server(on);
+    let s = s.with_confirm(busfactory_mcp::ConfirmConfig {
+        elicit: false,
+        ..busfactory_mcp::ConfirmConfig::default()
+    });
+    (s, home)
+}
+
 fn call(
     s: &busfactory_mcp::Server,
     name: &str,
@@ -259,7 +268,7 @@ fn j799_5_search_returns_the_registry_entries_the_cli_lists() {
 
 #[test]
 fn j799_5_enable_needs_the_digest_the_package_has_and_refusals_change_nothing() {
-    let (s, home) = server(true);
+    let (s, home) = server_quiet(true);
     let hash = installed(&home, &s, "0.1.0");
     let before = state(&home);
 
@@ -293,7 +302,7 @@ fn j799_5_enable_needs_the_digest_the_package_has_and_refusals_change_nothing() 
 
 #[test]
 fn j799_5_a_revoked_extension_is_not_enabled() {
-    let (s, home) = server(true);
+    let (s, home) = server_quiet(true);
     let hash = installed(&home, &s, "0.1.0");
     std::fs::write(
         home.paths.config.join("extension-policy.toml"),
@@ -312,7 +321,7 @@ fn j799_5_a_revoked_extension_is_not_enabled() {
 
 #[test]
 fn j799_5_disable_pin_and_unpin_flip_one_flag_and_an_unknown_id_changes_nothing() {
-    let (s, home) = server(true);
+    let (s, home) = server_quiet(true);
     let hash = installed(&home, &s, "0.1.0");
     ok(&s, "extension_enable", json!({"id": ID, "digest": hash}));
     let flag = |k: &str| state(&home)["extensions"][ID][k].clone();
@@ -409,7 +418,7 @@ fn j799_5_no_extension_tool_takes_a_secret_or_a_way_around_the_digest() {
     let (s, home) = server(true);
     let hash = installed(&home, &s, "0.1.0");
     for t in ALL_EXTENSION_TOOLS {
-        let (s, _fresh) = server(true);
+        let (s, _fresh) = server_quiet(true);
         for extra in [
             "token", "key", "password", "secret", "accept", "force", "approved",
         ] {
@@ -443,7 +452,7 @@ fn j799_5_no_extension_tool_takes_a_secret_or_a_way_around_the_digest() {
 
 #[test]
 fn j799_5_the_installed_extension_checks_still_run_before_enable() {
-    let (s, home) = server(true);
+    let (s, home) = server_quiet(true);
     let hash = installed(&home, &s, "0.1.0");
     let files = home.paths.data.join("extensions");
     let tampered = walk(&files)

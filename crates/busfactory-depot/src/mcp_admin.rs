@@ -49,6 +49,18 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| DepotError::new(ErrorCode::Internal, e.to_string()))?
 }
 
+fn changed_since_approved(args: &Map<String, Value>) -> bool {
+    match (text(args, "backup"), text(args, "backup_sha256")) {
+        (Some(dir), Some(shown)) => {
+            crate::backup::manifest_digest(std::path::Path::new(dir))
+                .ok()
+                .as_deref()
+                != Some(shown)
+        }
+        _ => false,
+    }
+}
+
 impl Admin {
     fn load(&self) -> Result<DepotConfig, DepotError> {
         DepotConfig::load(discover(self.config.as_deref()).as_deref()).and_then(
@@ -115,6 +127,12 @@ impl DepotAdmin for Admin {
                 let config = self.load()?;
                 let windows = blocking(move || crate::tuning::windows(&config)).await?;
                 Ok(crate::tuning::windows_json(&windows))
+            }
+            "depot_backup_restore" | "depot_failover" if changed_since_approved(args) => {
+                Err(DepotError::new(
+                    ErrorCode::InvalidArgument,
+                    "the backup changed since you approved: its manifest is not the one that was shown, so nothing was restored or moved",
+                ))
             }
             "depot_state_move" => {
                 let (config, to, blobs) =
@@ -189,5 +207,81 @@ impl DepotAdmin for Admin {
                 format!("unknown tool {other}"),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn admin_with_two_backups() -> (tempfile::TempDir, Admin, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (
+            dir.path().join("backups/backup-00000000000000001000"),
+            dir.path().join("backups/backup-00000000000000002000"),
+        );
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        let config = dir.path().join("depot.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "[server]\nstate_dir = {:?}\n[server.backup]\nto = {:?}\nevery = \"15m\"\n",
+                dir.path().join("state"),
+                dir.path().join("backups")
+            ),
+        )
+        .unwrap();
+        let admin = Admin {
+            config: Some(config),
+            coordinator: None,
+        };
+        (dir, admin, old, new)
+    }
+
+    fn dry_failover(backup: &Path) -> Map<String, Value> {
+        json!({
+            "target_host": "depot-b", "state_dir": "/srv/state", "restore_dir": "/srv/restore",
+            "new_url": "https://depot-b.example:8787", "dry_run": true, "backup": backup,
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    #[test]
+    fn a_failover_runs_the_backup_it_was_given_and_not_the_newest_818d() {
+        let (_dir, admin, old, new) = admin_with_two_backups();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let steps = runtime
+            .block_on(admin.run("depot_failover", &dry_failover(&old)))
+            .unwrap()
+            .to_string();
+        assert!(steps.contains(old.to_str().unwrap()), "{steps}");
+        assert!(!steps.contains(new.to_str().unwrap()), "{steps}");
+    }
+
+    #[test]
+    fn a_backup_whose_manifest_changed_since_it_was_approved_is_refused_818d() {
+        let (_dir, admin, old, _new) = admin_with_two_backups();
+        std::fs::write(old.join("manifest.json"), "{\"changed\":true}").unwrap();
+        let mut args = dry_failover(&old);
+        args.insert("backup_sha256".into(), json!("0".repeat(64)));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let refused = runtime
+            .block_on(admin.run("depot_failover", &args))
+            .unwrap_err();
+        assert!(
+            refused.message.contains("changed since you approved"),
+            "{}",
+            refused.message
+        );
     }
 }

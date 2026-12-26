@@ -705,14 +705,7 @@ impl Server {
             return self.admin_tool(depot, ticket).await;
         }
         let answered = if crate::depot_fleet::is_ours(name) {
-            crate::depot_fleet::answer(
-                depot,
-                self.fleet.as_ref(),
-                name,
-                args,
-                ticket.world().and_then(|w| w.guard.clone()),
-            )
-            .await
+            crate::depot_fleet::answer(depot, self.fleet.as_ref(), name, args, ticket.world()).await
         } else {
             answer(depot, &self.project, client, name, args).await
         };

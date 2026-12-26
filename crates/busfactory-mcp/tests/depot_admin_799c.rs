@@ -55,6 +55,14 @@ struct Rig {
 }
 
 fn rig(allow: &[&str], attach_admin: bool) -> Rig {
+    build(allow, attach_admin, true)
+}
+
+fn rig_quiet(allow: &[&str], attach_admin: bool) -> Rig {
+    build(allow, attach_admin, false)
+}
+
+fn build(allow: &[&str], attach_admin: bool, elicit: bool) -> Rig {
     let mut caps = common::caps();
     for cap in allow {
         caps.allow(cap).unwrap();
@@ -71,6 +79,7 @@ fn rig(allow: &[&str], attach_admin: bool) -> Rig {
             std::fs::create_dir_all(home.path().join("backups/backup-1")).unwrap();
             home.path().join("backups").canonicalize().unwrap()
         });
+    std::fs::write(backup.join("backup-1/manifest.json"), "{}").unwrap();
     let mut config = DepotConfig::default();
     config.server.backup = Some(Backup {
         to: backup.clone(),
@@ -92,6 +101,10 @@ fn rig(allow: &[&str], attach_admin: bool) -> Rig {
     } else {
         server
     };
+    let server = server.with_confirm(busfactory_mcp::ConfirmConfig {
+        elicit,
+        ..busfactory_mcp::ConfirmConfig::default()
+    });
     Rig {
         server,
         admin,
@@ -194,7 +207,7 @@ fn code(result: &CallToolResult) -> String {
 
 #[test]
 fn every_tool_exists_with_a_schema_that_forbids_other_arguments_799() {
-    let r = rig(&["depot-control"], true);
+    let r = rig_quiet(&["depot-control"], true);
     let tools = r.server.tools();
     for name in every() {
         let tool = tools
@@ -209,7 +222,7 @@ fn every_tool_exists_with_a_schema_that_forbids_other_arguments_799() {
 
 #[test]
 fn without_depot_control_only_the_report_is_listed_and_the_rest_are_unknown_799() {
-    let r = rig(&[], true);
+    let r = rig_quiet(&[], true);
     let listed = r.listed();
     assert!(listed.iter().any(|n| n == "depot_report"));
     for name in CONTROL {
@@ -222,7 +235,7 @@ fn without_depot_control_only_the_report_is_listed_and_the_rest_are_unknown_799(
 
 #[test]
 fn without_the_admin_attached_none_is_listed_799() {
-    let r = rig(&["depot-control"], false);
+    let r = rig_quiet(&["depot-control"], false);
     let listed = r.listed();
     for name in every() {
         assert!(!listed.iter().any(|n| n == name), "{name} is listed");
@@ -242,7 +255,7 @@ fn every_tool_names_a_capability_the_keyboard_can_switch_on_799() {
 
 #[test]
 fn a_call_goes_to_the_admin_with_the_checked_arguments_and_gives_its_answer_as_data_799() {
-    let r = rig(&["depot-control"], true);
+    let r = rig_quiet(&["depot-control"], true);
     for name in every() {
         let args = r.good(name);
         let result = r
@@ -277,7 +290,7 @@ fn a_call_goes_to_the_admin_with_the_checked_arguments_and_gives_its_answer_as_d
 
 #[test]
 fn a_refusal_of_the_admin_is_an_error_result_with_its_code_and_nothing_secret_799() {
-    let r = rig(&["depot-control"], true);
+    let r = rig_quiet(&["depot-control"], true);
     r.answer(Err(DepotError::new(
         ErrorCode::PermissionDenied,
         format!("only an operator token reloads the coordinator's config ({SECRET})"),
@@ -293,7 +306,7 @@ fn a_refusal_of_the_admin_is_an_error_result_with_its_code_and_nothing_secret_79
 
 #[test]
 fn an_answer_with_a_secret_in_it_is_redacted_799() {
-    let r = rig(&["depot-control"], true);
+    let r = rig_quiet(&["depot-control"], true);
     r.answer(Ok(json!({"note": SECRET})));
     let result = r.raw("depot_report", json!({})).unwrap();
     let wire = format!("{:?}", result);
@@ -302,7 +315,7 @@ fn an_answer_with_a_secret_in_it_is_redacted_799() {
 
 #[test]
 fn arguments_the_schema_forbids_never_reach_the_admin_799() {
-    let r = rig(&["depot-control"], true);
+    let r = rig_quiet(&["depot-control"], true);
     let bad = [
         ("depot_reload", json!({"now": true})),
         ("depot_restart", json!({})),
@@ -348,7 +361,7 @@ fn arguments_the_schema_forbids_never_reach_the_admin_799() {
 
 #[test]
 fn a_path_outside_what_the_tool_may_touch_is_refused_and_nothing_runs_799() {
-    let r = rig(&["depot-control"], true);
+    let r = rig_quiet(&["depot-control"], true);
     let outside = r.backup.parent().unwrap().join("elsewhere");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("hosts.toml"), "[hosts]\n").unwrap();
@@ -384,7 +397,7 @@ fn a_path_outside_what_the_tool_may_touch_is_refused_and_nothing_runs_799() {
 
 #[test]
 fn a_backup_tool_without_server_backup_in_the_config_says_so_799() {
-    let r = rig(&["depot-control"], true);
+    let r = rig_quiet(&["depot-control"], true);
     let (server, _home) = common::server(
         {
             let mut caps = common::caps();
@@ -437,9 +450,11 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
         ("depot_disk_probe", "docker run"),
     ];
     for (name, mention) in sentences {
-        let form = r
-            .server
-            .confirmation_form(name, &r.good(name))
+        let form = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(r.server.confirmation_form_async(name, &r.good(name)))
             .unwrap_or_else(|| panic!("{name} asks nothing"));
         let ElicitRequestParams::FormElicitationParams { message, .. } = form else {
             panic!("{name}: not a form");
@@ -457,7 +472,7 @@ fn the_destructive_tools_ask_to_be_retyped_and_say_what_they_will_do_799() {
 
 #[test]
 fn the_bus_probe_is_left_out_and_the_docs_say_why_799() {
-    let r = rig(&["depot-control"], true);
+    let r = rig_quiet(&["depot-control"], true);
     assert!(!r.listed().iter().any(|n| n == "depot_probe"));
     let e = r
         .raw("depot_probe", json!({"bus": "b1", "once": true}))

@@ -146,12 +146,46 @@ struct Rig {
 }
 
 fn rig_with(allow: &[&str], redactor: Redactor, attach: bool) -> Rig {
+    build(allow, redactor, attach, true)
+}
+
+fn rig_with_quiet(allow: &[&str], redactor: Redactor, attach: bool) -> Rig {
+    build(allow, redactor, attach, false)
+}
+
+fn build(allow: &[&str], redactor: Redactor, attach: bool, elicit: bool) -> Rig {
     let mut caps = common::caps();
     for cap in allow {
         caps.allow(cap).unwrap();
     }
     let (server, home) = common::server(caps, redactor);
     let fleet = Arc::new(FakeClient::default());
+    fleet.set_buses(vec![busfactory_depot_core::bus::BusInfo {
+        id: "n1".into(),
+        hostname: "mars".into(),
+        platform: Default::default(),
+        eligible: true,
+        ineligible_reasons: Vec::new(),
+        availability: busfactory_depot_core::bus::Availability::Ready,
+        total: Default::default(),
+        reserved: None,
+        observed_at_ms: 0,
+        host: Some("mars".into()),
+        availability_reason: None,
+        disk: None,
+        labels: Vec::new(),
+        exclusive: Vec::new(),
+        hardware: None,
+        engine: None,
+        declared: None,
+        gpus: Default::default(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        disk_note: None,
+        disk_cache_bytes: None,
+        load: None,
+    }]);
     let staging = fleet.clone();
     let roster = Arc::new(Roster::default());
     let mut server = server.with_depot(Depot {
@@ -170,6 +204,10 @@ fn rig_with(allow: &[&str], redactor: Redactor, attach: bool) -> Rig {
     if attach {
         server = server.with_fleet(roster.clone());
     }
+    let server = server.with_confirm(ConfirmConfig {
+        elicit,
+        ..ConfirmConfig::default()
+    });
     Rig {
         server,
         fleet,
@@ -180,6 +218,10 @@ fn rig_with(allow: &[&str], redactor: Redactor, attach: bool) -> Rig {
 
 fn rig() -> Rig {
     rig_with(&["depot-control"], Redactor::new(), true)
+}
+
+fn rig_quiet() -> Rig {
+    rig_with_quiet(&["depot-control"], Redactor::new(), true)
 }
 
 impl Rig {
@@ -260,12 +302,12 @@ fn status() -> CacheStatus {
 
 #[test]
 fn the_seven_tools_are_listed_with_depot_control_and_only_the_read_is_without_it_799() {
-    let on = rig();
+    let on = rig_quiet();
     let names = on.listed();
     for tool in CHANGING.iter().chain(&READING) {
         assert!(names.iter().any(|n| n == tool), "{tool} in {names:?}");
     }
-    let off = rig_with(&[], Redactor::new(), true);
+    let off = rig_with_quiet(&[], Redactor::new(), true);
     let names = off.listed();
     for tool in CHANGING {
         assert!(!names.iter().any(|n| n == tool), "{tool} must be hidden");
@@ -308,7 +350,7 @@ fn every_tool_names_a_capability_in_all_that_the_keyboard_can_switch_on_799() {
 
 #[test]
 fn the_tools_that_change_things_say_so_in_their_annotations_and_take_no_other_arguments_799() {
-    let r = rig();
+    let r = rig_quiet();
     let tools = r.server.tools();
     for name in CHANGING {
         let t = tools.iter().find(|t| t.name == name).unwrap();
@@ -341,7 +383,7 @@ fn the_tools_that_change_things_say_so_in_their_annotations_and_take_no_other_ar
 
 #[test]
 fn yard_maintain_drains_by_default_and_stops_the_riders_only_with_now_799() {
-    let r = rig();
+    let r = rig_quiet();
     let drained = r.ok(
         "depot_yard_maintain",
         json!({ "name": "MARS", "why": "disk swap" }),
@@ -376,7 +418,7 @@ fn yard_maintain_drains_by_default_and_stops_the_riders_only_with_now_799() {
 
 #[test]
 fn check_in_and_check_out_pass_the_bus_and_the_reason_on_799() {
-    let r = rig();
+    let r = rig_quiet();
     let back = r.ok(
         "depot_bus_check_in",
         json!({ "name": "HIGARA", "why": "repaired" }),
@@ -401,7 +443,7 @@ fn check_in_and_check_out_pass_the_bus_and_the_reason_on_799() {
 
 #[test]
 fn role_takes_control_or_bus_and_an_optional_lease_799() {
-    let r = rig();
+    let r = rig_quiet();
     let held = r.ok(
         "depot_bus_role",
         json!({ "name": "HIGARA", "role": "control", "why": "registry", "for": "2h" }),
@@ -435,7 +477,7 @@ fn role_takes_control_or_bus_and_an_optional_lease_799() {
 
 #[test]
 fn guard_update_passes_the_image_and_the_card_probe_799() {
-    let r = rig();
+    let r = rig_quiet();
     let plain = r.ok("depot_guard_update", json!({ "bus": "mars" }));
     assert_eq!(plain["service"], "depot-guard-mars");
     let cards = r.ok(
@@ -459,7 +501,7 @@ fn guard_update_passes_the_image_and_the_card_probe_799() {
 
 #[test]
 fn cache_status_is_the_cli_json_for_one_key_and_a_missing_key_is_not_found_799() {
-    let r = rig_with(&[], Redactor::new(), true);
+    let r = rig_with_quiet(&[], Redactor::new(), true);
     r.fleet.set_cache(status());
     let one = r.ok("depot_cache_status", json!({ "key": "pr-42" }));
     let cli = status().only("pr-42").unwrap();
@@ -477,7 +519,7 @@ fn cache_status_is_the_cli_json_for_one_key_and_a_missing_key_is_not_found_799()
 
 #[test]
 fn cache_drop_sends_what_the_cli_sends_and_returns_its_json_799() {
-    let r = rig();
+    let r = rig_quiet();
     r.fleet.set_cache(status());
     let done = r.ok(
         "depot_cache_drop",
@@ -510,7 +552,7 @@ fn cache_drop_sends_what_the_cli_sends_and_returns_its_json_799() {
 
 #[test]
 fn a_refusal_for_a_missing_operator_token_changes_nothing_799() {
-    let r = rig();
+    let r = rig_quiet();
     r.fleet.set_cache(status());
     r.roster.refuse(
         ErrorCode::PermissionDenied,
@@ -542,7 +584,7 @@ fn a_refusal_for_a_missing_operator_token_changes_nothing_799() {
 
 #[test]
 fn a_fleet_that_is_not_attached_refuses_clearly_and_changes_nothing_799() {
-    let r = rig_with(&["depot-control"], Redactor::new(), false);
+    let r = rig_with_quiet(&["depot-control"], Redactor::new(), false);
     for (tool, args) in [
         ("depot_yard_maintain", json!({ "name": "MARS" })),
         ("depot_bus_role", json!({ "name": "MARS", "role": "bus" })),
@@ -558,7 +600,7 @@ fn a_fleet_that_is_not_attached_refuses_clearly_and_changes_nothing_799() {
 fn nothing_secret_reaches_a_result_an_error_or_the_audit_799() {
     let redactor = Redactor::new();
     redactor.register(&AccountName("operator".into()), SECRET);
-    let mut r = rig_with(&["depot-control"], redactor, true);
+    let mut r = rig_with_quiet(&["depot-control"], redactor, true);
     r.home.forbid(SECRET);
     r.roster.refuse(
         ErrorCode::PermissionDenied,
@@ -734,6 +776,7 @@ fn an_approved_guard_update_runs_the_command_that_was_shown_and_resolves_nothing
             Some(&guard_answers()),
         ))
         .expect("approved");
+    assert_eq!(approved.args()["image"], "guard-one");
     let resolved_before = *r.roster.resolves.lock().unwrap();
     *r.roster.default_image.lock().unwrap() = Some("guard-two".into());
     let done = rt

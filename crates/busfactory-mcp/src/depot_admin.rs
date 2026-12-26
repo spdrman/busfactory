@@ -8,6 +8,8 @@ use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
 
+use sha2::Digest;
+
 use crate::depot::{flag, inside_roots, number, string, strings, Depot};
 use crate::plan::say;
 use crate::{arguments, schema, Server, DRAFT_2020_12};
@@ -146,12 +148,16 @@ pub(crate) fn announce(tool: &str, args: &Value) -> String {
             &[&at("reason")],
         ),
         "depot_state_move" => say(
-            "Confirm: move the coordinator's journal to {} (and its blobs to {}), switch the depot config to it and keep the old directory as .superseded.",
+            "Confirm: move the coordinator's journal to {} (and its blobs to {}), switch the depot config to it and keep the old directory as .superseded. Both are real paths, with every link followed as it is now.",
             &[&at("to"), &maybe("blobs", "the same place")],
         ),
-        "depot_backup_restore" => say(
-            "Confirm: restore the backup {} into {}; files already there are kept as .superseded.",
-            &[&at("backup"), &at("state_dir")],
+        "depot_backup_restore" => format!(
+            "{}{}",
+            say(
+                "Confirm: restore the backup {} into {}; files already there are kept as .superseded. The state directory is a real path, with every link followed as it is now.",
+                &[&at("backup"), &at("state_dir")],
+            ),
+            about_backup(args)
         ),
         "depot_failover" => {
             let pointer = args.get("pointer_file").and_then(Value::as_str);
@@ -159,6 +165,7 @@ pub(crate) fn announce(tool: &str, args: &Value) -> String {
                 "Confirm: move the coordinator to {} from the backup {}, copied to {} over ssh, and start it there with state in {} (the old host, stopped first: {}, unit {}). dry_run: {}. Clients and buses will be told to use {}, so the operator token goes there from now on.",
                 &[&at("target_host"), &at("backup"), &at("restore_dir"), &at("state_dir"), &maybe("old_host", "none named"), &maybe("unit", "depot-coordinator"), if args.get("dry_run") == Some(&json!(true)) { "yes, only the steps are listed" } else { "no, it runs" }, &at("new_url")],
             );
+            let head = format!("{head}{}", about_backup(args));
             match pointer {
                 Some(p) => format!("{head}{}", say(" The new address is also written to {}.", &[p])),
                 None => head,
@@ -166,6 +173,39 @@ pub(crate) fn announce(tool: &str, args: &Value) -> String {
         }
         other => say("Confirm: run {}.", &[other]),
     }
+}
+
+fn about_backup(args: &Value) -> String {
+    let named = args.get("backup").and_then(Value::as_str).unwrap_or("?");
+    let taken = Path::new(named)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("backup-"))
+        .and_then(|n| n.parse::<u64>().ok())
+        .map_or_else(|| "at a time it does not say".to_owned(), utc);
+    say(
+        " The backup was taken {}, its manifest has the digest {}: whatever the coordinator recorded after that moment is lost.",
+        &[&taken, args.get("backup_sha256").and_then(Value::as_str).unwrap_or("?")],
+    )
+}
+
+fn utc(ms: u64) -> String {
+    let (days, rest) = (ms / 86_400_000, ms % 86_400_000 / 1000);
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "at {year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 pub(crate) fn announce_with(tool: &str, args: &Value, lines: &[String]) -> String {
@@ -244,6 +284,30 @@ fn absolute(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Option<St
             "{tool}: {key} must be an absolute path without .. parts"
         ))
     })
+}
+
+fn real_path(tool: &str, key: &str, given: Option<String>) -> Result<Option<String>, ErrorData> {
+    let Some(given) = given else {
+        return Ok(None);
+    };
+    let mut probe = PathBuf::from(&given);
+    let mut tail = Vec::new();
+    loop {
+        if probe.symlink_metadata().is_ok() {
+            let mut real = probe.canonicalize().map_err(|_| {
+                bad(format!(
+                    "{tool}: {key} runs through a link that leads nowhere, so there is no real path to show"
+                ))
+            })?;
+            real.extend(tail.iter().rev());
+            return Ok(Some(real.to_string_lossy().into_owned()));
+        }
+        let Some(name) = probe.file_name().map(|n| n.to_owned()) else {
+            return Ok(Some(given));
+        };
+        tail.push(name);
+        probe.pop();
+    }
 }
 
 fn put(out: &mut Map<String, Value>, key: &str, value: Option<impl Into<Value>>) {
@@ -369,8 +433,16 @@ fn checked(
         }
         "depot_state_move" => {
             let m = arguments(tool, args, &["to"], &["blobs"])?;
-            put(&mut out, "to", absolute(tool, m, "to")?);
-            put(&mut out, "blobs", absolute(tool, m, "blobs")?);
+            put(
+                &mut out,
+                "to",
+                real_path(tool, "to", absolute(tool, m, "to")?)?,
+            );
+            put(
+                &mut out,
+                "blobs",
+                real_path(tool, "blobs", absolute(tool, m, "blobs")?)?,
+            );
         }
         "depot_backup_drill" | "depot_backup_restore" => {
             let m = arguments(
@@ -385,7 +457,11 @@ fn checked(
             )?;
             let given = string(tool, m, "backup")?.unwrap_or_default();
             if tool == "depot_backup_restore" {
-                put(&mut out, "state_dir", absolute(tool, m, "state_dir")?);
+                put(
+                    &mut out,
+                    "state_dir",
+                    real_path(tool, "state_dir", absolute(tool, m, "state_dir")?)?,
+                );
             }
             out.insert("backup".into(), json!(the_backup(depot, given)?));
         }
@@ -549,6 +625,14 @@ impl Server {
             map.insert("inventory_toml".into(), json!(text));
         }
         let mut map = admin.resolve(tool, &map)?;
+        if let Some(dir) = map.get("backup").and_then(Value::as_str).map(str::to_owned) {
+            let manifest = std::fs::read(Path::new(&dir).join("manifest.json"))
+                .map_err(|e| format!("the backup {dir} has no readable manifest: {e}"))?;
+            map.insert(
+                "backup_sha256".into(),
+                json!(format!("{:x}", sha2::Sha256::digest(&manifest))),
+            );
+        }
         let lines = admin.plan(tool, &map)?;
         let resolved = Value::Object(std::mem::take(&mut map));
         let message = match tool {

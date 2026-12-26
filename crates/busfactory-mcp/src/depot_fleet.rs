@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::plan::say;
+use crate::plan::{say, World};
 use async_trait::async_trait;
 use busfactory_depot_core::api::CacheDrop;
 use busfactory_depot_core::config::{parse_duration_seconds, Role};
@@ -179,12 +179,15 @@ pub(crate) async fn answer(
     fleet: Option<&Arc<dyn Fleet>>,
     tool: &str,
     args: &Value,
-    guard: Option<GuardPlan>,
+    world: Option<&World>,
 ) -> Result<Value, Refused> {
+    let approved_bus = world
+        .and_then(|w| w.bus.as_ref())
+        .map(|(_, host)| host.clone());
     Ok(match tool {
         "depot_yard_maintain" => {
             let m = arguments(tool, args, &["name"], &["why", "now"])?;
-            let bus = short(tool, m, "name", NAME_MAX)?;
+            let bus = approved_bus.map_or_else(|| short(tool, m, "name", NAME_MAX), Ok)?;
             let (why, now) = (why(tool, m, "why")?, flag(tool, m, "now")?);
             attached(fleet)?
                 .bus_standing(&bus, "maintenance", &why, now)
@@ -192,7 +195,7 @@ pub(crate) async fn answer(
         }
         "depot_bus_check_in" | "depot_bus_check_out" => {
             let m = arguments(tool, args, &["name"], &["why"])?;
-            let bus = short(tool, m, "name", NAME_MAX)?;
+            let bus = approved_bus.map_or_else(|| short(tool, m, "name", NAME_MAX), Ok)?;
             let standing = if tool == "depot_bus_check_in" {
                 "in"
             } else {
@@ -231,7 +234,7 @@ pub(crate) async fn answer(
                 .as_deref()
                 .map(|image| (image, expect.unwrap_or(1) as u32));
             let fleet = attached(fleet)?;
-            let plan = match guard {
+            let plan = match world.and_then(|w| w.guard.clone()) {
                 Some(plan) => plan,
                 None => fleet.guard_resolve(&bus, image.as_deref(), gpu).await?,
             };
@@ -254,7 +257,10 @@ pub(crate) async fn answer(
                 pr: number(tool, m, "pr", 1, u64::MAX)?,
                 repo: optional(tool, m, "repo", NAME_MAX)?,
                 reason: Some(why(tool, m, "reason")?),
-                forget_bus: optional(tool, m, "forget_bus", NAME_MAX)?,
+                forget_bus: match approved_bus {
+                    Some(host) => Some(host),
+                    None => optional(tool, m, "forget_bus", NAME_MAX)?,
+                },
             };
             if drop.key.is_none() && drop.pr.is_none() && drop.forget_bus.is_none() {
                 return Err(bad(format!("{tool} needs key, pr or forget_bus")).into());
@@ -283,6 +289,17 @@ pub(crate) fn target(tool: &str, args: &Value) -> Option<String> {
             .or_else(|| text("forget_bus")),
         _ => None,
     }
+}
+
+pub(crate) fn bus_named<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
+    let key = match tool {
+        "depot_yard_maintain" | "depot_bus_check_out" => "name",
+        "depot_cache_drop" => "forget_bus",
+        _ => return None,
+    };
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
 }
 
 pub(crate) fn confirm_message(tool: &str, args: &Value, target: &str) -> String {

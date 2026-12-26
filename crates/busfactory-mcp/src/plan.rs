@@ -84,6 +84,7 @@ pub(crate) fn sorted(v: &Value) -> Value {
 pub(crate) struct World {
     pub(crate) reports: Option<Vec<HostReport>>,
     pub(crate) guard: Option<crate::depot_fleet::GuardPlan>,
+    pub(crate) bus: Option<(String, String)>,
 }
 
 #[derive(Clone)]

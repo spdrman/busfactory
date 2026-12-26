@@ -215,6 +215,12 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
                 "depot_disk_probe",
                 "depot_setup_apply",
                 "depot_guard_update",
+                "depot_yard_maintain",
+                "depot_bus_check_out",
+                "driver_eval",
+                "route_install",
+                "driver_import",
+                "skill_import",
             ]
             .contains(&r.name)
     }) {
@@ -303,7 +309,10 @@ fn probe_server(home: &busfactory_testkit::Xdg) -> crate::Server {
 #[test]
 fn every_tool_reads_exactly_the_arguments_its_own_schema_names() {
     let home = busfactory_testkit::xdg_temp();
-    let server = probe_server(&home);
+    let server = probe_server(&home).with_confirm(crate::ConfirmConfig {
+        elicit: false,
+        ..crate::ConfirmConfig::default()
+    });
     let mut at = std::time::Instant::now();
     let (mut matched, mut mismatched, mut unread) = (0, Vec::new(), Vec::new());
     for tool in server.tools() {
@@ -365,4 +374,69 @@ fn every_tool_reads_exactly_the_arguments_its_own_schema_names() {
         Vec::<String>::new(),
         "tools whose reader did not answer the probe"
     );
+}
+
+#[test]
+fn no_tool_that_needs_a_person_is_ever_run_unasked_by_the_gate_818d() {
+    use crate::confirm::{outcome, Outcome};
+    for row in TABLE.iter().filter(|r| r.person) {
+        assert_ne!(
+            row.confirmation,
+            Confirmation::None,
+            "{} needs a person but asks nothing",
+            row.name
+        );
+        for declared in [true, false] {
+            match outcome(row.name, true, declared) {
+                Outcome::NoQuestionNeeded => {
+                    panic!(
+                        "{} needs a person and the gate lets it through (declared {declared})",
+                        row.name
+                    )
+                }
+                Outcome::Refused(_) => assert!(!declared, "{}", row.name),
+                Outcome::Ask => assert!(declared, "{}", row.name),
+            }
+        }
+    }
+    for row in TABLE
+        .iter()
+        .filter(|r| r.confirmation != Confirmation::None)
+    {
+        assert!(
+            matches!(outcome(row.name, true, true), Outcome::Ask),
+            "{}",
+            row.name
+        );
+        assert!(
+            matches!(outcome(row.name, false, true), Outcome::NoQuestionNeeded),
+            "{}",
+            row.name
+        );
+    }
+}
+
+#[test]
+fn the_after_the_yes_table_of_the_docs_names_exactly_the_tools_that_ask_818d() {
+    let docs = include_str!("../../../docs/MCP.md");
+    let start = docs
+        .find("<!-- after-the-yes:start -->")
+        .expect("the table starts");
+    let end = docs
+        .find("<!-- after-the-yes:end -->")
+        .expect("the table ends");
+    let table = &docs[start..end];
+    let mut named: Vec<String> = Vec::new();
+    for line in table.lines().filter(|l| l.starts_with("| `")) {
+        let first = line.split('|').nth(1).unwrap_or_default();
+        named.extend(first.split('`').skip(1).step_by(2).map(str::to_owned));
+    }
+    let mut asking: Vec<String> = TABLE
+        .iter()
+        .filter(|r| r.confirmation != Confirmation::None)
+        .map(|r| r.name.to_owned())
+        .collect();
+    asking.sort();
+    named.sort();
+    assert_eq!(named, asking);
 }

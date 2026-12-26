@@ -31,11 +31,12 @@ use rmcp::model::{
     InputRequest, InputRequiredResult, InputResponses, RequestStateCodec, SealOptions,
 };
 use rmcp::service::{RequestContext, RoleServer};
+use rmcp::ErrorData;
 use serde_json::{json, Value};
 
 use busfactory_core::mcp_tools::{by_name, Confirmation, Cost};
 
-use crate::plan::{say, sorted, Plan, World};
+use crate::plan::{quote, say, sorted, Plan, World};
 use crate::Server;
 
 mod approval {
@@ -62,8 +63,34 @@ mod approval {
             &self.plan.tool
         }
 
+        pub fn args(&self) -> &Value {
+            &self.plan.args
+        }
+
         pub(crate) fn plan(&self) -> &Plan {
             &self.plan
+        }
+    }
+
+    pub(crate) struct Decision {
+        approved: Option<Approved>,
+    }
+
+    impl Decision {
+        pub(super) fn unasked() -> Self {
+            Self { approved: None }
+        }
+
+        pub(crate) fn into_approval(self) -> Option<Approved> {
+            self.approved
+        }
+    }
+
+    impl From<Approved> for Decision {
+        fn from(approved: Approved) -> Self {
+            Self {
+                approved: Some(approved),
+            }
         }
     }
 
@@ -112,12 +139,34 @@ mod approval {
 }
 
 pub use approval::Approved;
-pub(crate) use approval::Ticket;
+pub(crate) use approval::{Decision, Ticket};
 
 pub(crate) enum Gate {
     Stop(CallToolResponse),
+    Refused(ErrorData),
+    NoQuestionNeeded(Decision),
+    Approved(Decision),
+}
+
+pub(crate) enum Outcome {
     NoQuestionNeeded,
-    Approved(Approved),
+    Refused(String),
+    Ask,
+}
+
+pub(crate) fn outcome(tool: &str, elicit: bool, declared: bool) -> Outcome {
+    if !elicit || !gated(tool) {
+        return Outcome::NoQuestionNeeded;
+    }
+    if declared {
+        return Outcome::Ask;
+    }
+    if by_name(tool).is_some_and(|r| r.person) {
+        return Outcome::Refused(format!(
+            "{tool} has to be confirmed by a person and this client cannot be asked (it did not declare elicitation), so nothing was done. A person can start the server with --confirm never to run it without being asked"
+        ));
+    }
+    Outcome::NoQuestionNeeded
 }
 
 pub(crate) fn names_the_tool(tool: &str) -> bool {
@@ -144,7 +193,7 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// One message for every way a `requestState` can fail (the codec's own advice: the detail is for
 /// logs, not for the caller that may be forging it).
-const REFUSED: &str = "the confirmation is not valid: it was edited, expired, already used or belongs to another call. \
+const REFUSED: &str = "the confirmation is not valid: it was edited, expired, already used, belongs to another call, or what the call would do changed since you approved. \
 Nothing was written or started. Call the tool again to be asked again.";
 
 /// How `Server` confirms, set once at start. The three move together: `busfactory mcp --confirm`
@@ -242,11 +291,23 @@ impl Server {
             .ok_or("the call names no target the confirmation can ask about")?;
         let n = name.as_str();
         let (resolved, message, world) = match tool {
-            t if crate::depot_fleet::is_ours(t) && t != "depot_guard_update" => (
-                args.clone(),
-                crate::depot_fleet::confirm_message(t, args, n),
-                None,
-            ),
+            t if crate::depot_fleet::is_ours(t) && t != "depot_guard_update" => {
+                let mut message = crate::depot_fleet::confirm_message(t, args, n);
+                let named = crate::depot_fleet::bus_named(t, args);
+                if named.is_some() {
+                    let (id, host) = world.and_then(|w| w.bus.as_ref()).ok_or_else(|| {
+                        format!(
+                            "{} is not a bus of the fleet, so there is nothing to show",
+                            quote(named.unwrap_or_default())
+                        )
+                    })?;
+                    message.push_str(&say(
+                        " That name is the node {} on the host {}, and that node is the one changed.",
+                        &[id, host],
+                    ));
+                }
+                (args.clone(), message, named.and(world.cloned()))
+            }
             crate::setup::APPLY => {
                 let reports = world
                     .and_then(|w| w.reports.as_deref())
@@ -268,6 +329,14 @@ impl Server {
                     crate::depot_fleet::confirm_message(tool, &resolved, n),
                     say(" The command it runs here: {}", &[&guard.command])
                 );
+                let message = format!(
+                    "{message} {}",
+                    if guard.image.contains("@sha256:") {
+                        "The image is pinned by its digest."
+                    } else {
+                        "The image is named by a tag, not a digest: the tag can point at another image by the time it is pulled."
+                    }
+                );
                 (resolved, message, world.cloned())
             }
             t if crate::depot_admin::is_ours(t) => {
@@ -278,7 +347,11 @@ impl Server {
                 let (resolved, message) = self.extension_plan(t, args)?;
                 (resolved, message, None)
             }
-            _ => (args.clone(), generic_message(tool, args, n), None),
+            _ => {
+                let mut message = generic_message(tool, args, n);
+                message.push_str(&self.inputs_note(tool, args, n)?);
+                (args.clone(), message, None)
+            }
         };
         Ok(Plan {
             tool: tool.to_owned(),
@@ -287,6 +360,30 @@ impl Server {
             message,
             world,
         })
+    }
+
+    fn inputs_note(&self, tool: &str, args: &Value, name: &str) -> Result<String, String> {
+        let mut said = String::new();
+        let mut note = |what: &str, path: std::path::PathBuf| -> Result<(), String> {
+            let (real, sha) = crate::digest::of(&path)?;
+            said.push_str(&say(
+                " It reads {} {} with the digest {}.",
+                &[what, &real.to_string_lossy(), &sha],
+            ));
+            Ok(())
+        };
+        if tool == "driver_eval" {
+            note(
+                "the cases, and runs the done_when commands in them, from",
+                busfactory_core::persist::paths::project_dir(&self.project)
+                    .join("evals")
+                    .join(name),
+            )?;
+        }
+        for given in crate::cmd::input_paths(tool, args) {
+            note("the files in", self.project.join(given))?;
+        }
+        Ok(said)
     }
 
     fn setup_message(&self, args: &Value, reports: &[HostReport]) -> Result<String, String> {
@@ -341,7 +438,27 @@ impl Server {
                 let reports = crate::hosts::probe_reports(shell, args, tool).await.ok()?;
                 Some(World {
                     reports: Some(reports),
-                    guard: None,
+                    ..World::default()
+                })
+            }
+            t if crate::depot_fleet::bus_named(t, args).is_some() => {
+                let label = crate::depot_fleet::bus_named(t, args)?;
+                let buses = self.depot.as_ref()?.client.buses().await.ok()?.buses;
+                let by_hostname = buses
+                    .iter()
+                    .find(|b| b.hostname.eq_ignore_ascii_case(label));
+                let mut by_label = buses.iter().filter(|b| {
+                    b.host
+                        .as_deref()
+                        .is_some_and(|h| h.eq_ignore_ascii_case(label))
+                });
+                let found = by_hostname.or_else(|| match (by_label.next(), by_label.next()) {
+                    (Some(only), None) => Some(only),
+                    _ => None,
+                });
+                Some(World {
+                    bus: found.map(|b| (b.id.clone(), b.hostname.clone())),
+                    ..World::default()
                 })
             }
             "depot_guard_update" => {
@@ -355,8 +472,8 @@ impl Server {
                     )
                 });
                 Some(World {
-                    reports: None,
                     guard: fleet.guard_resolve(bus, image, gpu).await.ok(),
+                    ..World::default()
                 })
             }
             _ => None,
@@ -429,7 +546,7 @@ impl Server {
 
     /// What the form asks the user to retype: the route's name, or the last eight characters
     /// (the random part) of the live session's id.
-    pub(crate) fn confirmation_target(&self, tool: &str, args: &Value) -> Option<String> {
+    pub fn confirmation_target(&self, tool: &str, args: &Value) -> Option<String> {
         if crate::depot_fleet::is_ours(tool) {
             return crate::depot_fleet::target(tool, args);
         }
@@ -682,19 +799,31 @@ impl Server {
         addr: Option<SocketAddr>,
     ) -> Gate {
         let tool = request.name.as_ref();
-        if !self.confirm.config.elicit
-            || !gated(tool)
-            || !self
-                .shared
-                .tools_for(self.who(client))
-                .iter()
-                .any(|t| t.name == tool)
-        {
-            return Gate::NoQuestionNeeded;
-        }
-        let declared = context.client_capabilities().and_then(|c| c.elicitation);
+        let who = self.who(client);
+        self.shared.sync(who);
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
         let started = Instant::now();
+        if !self.shared.tools_for(who).iter().any(|t| t.name == tool) {
+            if !gated(tool) {
+                return Gate::NoQuestionNeeded(Decision::unasked());
+            }
+            self.audit.record(
+                client,
+                addr,
+                "confirm/refused",
+                Some(tool),
+                None,
+                None,
+                &args,
+                false,
+                started.elapsed(),
+            );
+            return Gate::Refused(self.unknown_tool(tool));
+        }
+        let declared = context
+            .client_capabilities()
+            .and_then(|c| c.elicitation)
+            .is_some_and(|e| e.form.is_some() || e.url.is_none());
         let refuse = |action: &str, text: String| {
             self.audit.record(
                 client,
@@ -711,13 +840,10 @@ impl Server {
                 ContentBlock::text(text),
             ])))
         };
-        if !declared.is_some_and(|e| e.form.is_some() || e.url.is_none()) {
-            if !by_name(tool).is_some_and(|r| r.person) {
-                return Gate::NoQuestionNeeded;
-            }
-            return refuse("confirm/refused", format!(
-                "{tool} has to be confirmed by a person and this client cannot be asked (it did not declare elicitation), so nothing was done. A person can start the server with --confirm never to run it without being asked"
-            ));
+        match outcome(tool, self.confirm.config.elicit, declared) {
+            Outcome::NoQuestionNeeded => return Gate::NoQuestionNeeded(Decision::unasked()),
+            Outcome::Refused(text) => return refuse("confirm/refused", text),
+            Outcome::Ask => {}
         }
         let world = self.world(tool, &args).await;
         let planned = self.plan(tool, &args, world.as_ref()).and_then(|plan| {
@@ -766,8 +892,13 @@ impl Server {
                 Ok(answer) => match self.confirmation_check(tool, &args, &answer) {
                     Err(why) => Err(why),
                     Ok(()) => {
+                        self.shared.sync(who);
                         let again = self.world(tool, &args).await;
+                        let still_on = self.shared.tools_for(who).iter().any(|t| t.name == tool);
                         match self.plan(tool, &args, again.as_ref()) {
+                            Ok(_) if !still_on => {
+                                return Gate::Refused(self.unknown_tool(tool));
+                            }
                             Ok(now) if now.fingerprint() == plan.fingerprint() => {
                                 self.note_answer(tool, &args, client, addr);
                                 Ok(Approved::new(now))
@@ -783,8 +914,42 @@ impl Server {
             }
         };
         match verdict {
-            Ok(approved) => Gate::Approved(approved),
+            Ok(approved) => Gate::Approved(Decision::from(approved)),
             Err(why) => refuse("confirm/refused", why),
+        }
+    }
+
+    pub(crate) fn gate_in_process(
+        &self,
+        client: Option<&Implementation>,
+        addr: Option<SocketAddr>,
+        tool: &str,
+        args: &Option<rmcp::model::JsonObject>,
+    ) -> Result<Decision, Result<CallToolResult, ErrorData>> {
+        let who = self.who(client);
+        self.shared.sync(who);
+        if !self.shared.tools_for(who).iter().any(|t| t.name == tool) {
+            return Ok(Decision::unasked());
+        }
+        match outcome(tool, self.confirm.config.elicit, false) {
+            Outcome::NoQuestionNeeded => Ok(Decision::unasked()),
+            Outcome::Ask => Err(Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "{tool} has to be confirmed and a call made inside this process cannot be asked, so nothing was done"
+            ))]))),
+            Outcome::Refused(text) => {
+                self.audit.record(
+                    client,
+                    addr,
+                    "confirm/refused",
+                    Some(tool),
+                    None,
+                    None,
+                    &args.clone().map_or(Value::Null, Value::Object),
+                    false,
+                    Duration::ZERO,
+                );
+                Err(Ok(CallToolResult::error(vec![ContentBlock::text(text)])))
+            }
         }
     }
 }

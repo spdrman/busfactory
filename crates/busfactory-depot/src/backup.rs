@@ -43,6 +43,10 @@ fn sha256_file(path: &Path) -> Result<String, DepotError> {
         .collect())
 }
 
+pub fn manifest_digest(backup: &Path) -> Result<String, DepotError> {
+    sha256_file(&backup.join(MANIFEST))
+}
+
 fn copy_in(
     state_dir: &Path,
     target: &Path,

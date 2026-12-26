@@ -7,31 +7,41 @@ use serde_json::{json, Value};
 use super::{tool, Answer};
 use crate::limits::CHILD_READ_SECS;
 use crate::read::failed;
-use crate::{arguments, schema, Server, DRAFT_2020_12};
+use crate::{arguments, Server};
 
 pub(super) fn tools() -> Vec<Tool> {
-    let open = |t: Tool| {
-        t.with_raw_output_schema(schema(
-            json!({ "$schema": DRAFT_2020_12, "type": "object" }),
-        ))
-    };
+    let finding = json!({
+        "type": "object",
+        "properties": {
+            "path": { "type": ["string", "null"] },
+            "field": { "type": "string" },
+            "message": { "type": "string" },
+        },
+        "required": ["path", "field", "message"],
+        "additionalProperties": false,
+    });
+    let report = json!({
+        "ok": { "type": "boolean" },
+        "errors": { "type": "array", "items": finding },
+        "warnings": { "type": "array", "items": finding },
+    });
     vec![
-        open(tool(
+        tool(
             "driver_validate",
             "Checks driver definitions against the accounts, the models, the tools, the hooks and the skills they name, and answers the report busfactory --json driver validate prints: ok, errors and warnings. Findings are an answer, not a failure of the call. path is a file or directory of the project; without it every scope is checked.",
             json!({ "path": { "type": "string" } }),
             &[],
-            json!({}),
-            &[],
-        )),
-        open(tool(
+            report.clone(),
+            &["ok", "errors", "warnings"],
+        ),
+        tool(
             "skill_validate",
             "Checks the skills, and the skills the drivers name, and answers the report busfactory --json skill validate prints: ok, errors and warnings.",
             json!({}),
             &[],
-            json!({}),
-            &[],
-        )),
+            report,
+            &["ok", "errors", "warnings"],
+        ),
     ]
 }
 

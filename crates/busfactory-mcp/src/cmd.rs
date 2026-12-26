@@ -126,6 +126,15 @@ pub(crate) fn is_tool(tool: &str) -> bool {
     find(tool).is_some()
 }
 
+pub(crate) fn input_paths<'a>(tool: &str, args: &'a Value) -> Vec<&'a str> {
+    find(tool)
+        .into_iter()
+        .flat_map(|c| c.args)
+        .filter(|(_, kind, _)| matches!(kind, Kind::Path))
+        .filter_map(|(key, _, _)| args.get(*key).and_then(Value::as_str))
+        .collect()
+}
+
 /// Whether `tool` is one of these and changes something, so it asks first.
 pub(crate) fn changes(tool: &str) -> bool {
     (find(tool).is_some() || crate::more::is_tool(tool))

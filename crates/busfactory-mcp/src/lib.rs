@@ -15,6 +15,7 @@ mod confirm;
 mod depot;
 mod depot_admin;
 mod depot_fleet;
+mod digest;
 mod extension_tools;
 mod hosts;
 mod limits;
@@ -52,7 +53,7 @@ use serde_json::{json, Map, Value};
 
 use audit::AuditLog;
 pub use confirm::{Approved, ConfirmConfig};
-use confirm::{Confirm, Gate};
+use confirm::{Confirm, Decision, Gate};
 pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
 pub use depot_admin::DepotAdmin;
 pub use depot_fleet::{Fleet, GuardPlan};
@@ -448,7 +449,11 @@ impl Server {
         args: Option<JsonObject>,
         now: Instant,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call_from_with(client, addr, name, args, now, None)
+        let decision = match self.gate_in_process(client, addr, name, &args) {
+            Ok(decision) => decision,
+            Err(refused) => return refused,
+        };
+        self.call_from_with(client, addr, name, args, now, decision)
     }
 
     fn call_from_with(
@@ -458,17 +463,16 @@ impl Server {
         name: &str,
         args: Option<JsonObject>,
         now: Instant,
-        approved: Option<Approved>,
+        decision: Decision,
     ) -> Result<CallToolResult, ErrorData> {
         let started = Instant::now();
+        let approved = decision.into_approval();
         let args = match &approved {
             Some(a) => a.plan().given.clone(),
             None => args.map_or(Value::Null, Value::Object),
         };
         let (mut run, mut session) = (None, None);
         let who = self.who(client);
-        // The session holds the truth: what the keyboard changed since the last call is learned here.
-        self.shared.sync(who);
         let ticket = self.ticket(name, &args, approved);
         let result = match self.admit(name, &args, now, who) {
             Ok(None) => self.dispatch(&ticket, who, now, &mut run, &mut session),
@@ -505,7 +509,11 @@ impl Server {
         args: Option<JsonObject>,
         now: Instant,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call_async_with(client, addr, name, args, now, None)
+        let decision = match self.gate_in_process(client, addr, name, &args) {
+            Ok(decision) => decision,
+            Err(refused) => return refused,
+        };
+        self.call_async_with(client, addr, name, args, now, decision)
             .await
     }
 
@@ -518,7 +526,7 @@ impl Server {
         now: Instant,
     ) -> Result<CallToolResult, ErrorData> {
         let name = approved.tool().to_owned();
-        self.call_async_with(client, addr, &name, None, now, Some(approved))
+        self.call_async_with(client, addr, &name, None, now, Decision::from(approved))
             .await
     }
 
@@ -529,17 +537,16 @@ impl Server {
         name: &str,
         args: Option<JsonObject>,
         now: Instant,
-        approved: Option<Approved>,
+        decision: Decision,
     ) -> Result<CallToolResult, ErrorData> {
         if name.starts_with("depot_") {
-            // The same gate and audit line as `call_from`, around calls that have to be awaited.
             let started = Instant::now();
+            let approved = decision.into_approval();
             let args = match &approved {
                 Some(a) => a.plan().given.clone(),
                 None => args.map_or(Value::Null, Value::Object),
             };
             let who = self.who(client);
-            self.shared.sync(who);
             let ticket = self.ticket(name, &args, approved);
             let result = if let (None, why) = (&self.depot, &self.depot_off) {
                 Ok(self.fail(why.as_deref().unwrap_or(NO_DEPOT)))
@@ -580,15 +587,15 @@ impl Server {
                 .await;
         }
         let (Some(runs), true, Some(id)) = (&self.runs, self.shared.merged(who).run, id) else {
-            return self.call_from_with(client, addr, name, args, now, approved);
+            return self.call_from_with(client, addr, name, args, now, decision);
         };
         if name == "execution_status" {
             if let Some(ms) = wait_ms.filter(|ms| *ms > 0) {
                 runs.wait_changed(&id, Duration::from_millis(ms)).await;
             }
-            return self.call_from_with(client, addr, name, args, now, approved);
+            return self.call_from_with(client, addr, name, args, now, decision);
         }
-        let answered = self.call_from_with(client, addr, name, args, now, approved);
+        let answered = self.call_from_with(client, addr, name, args, now, decision);
         if name == "execution_cancel" && answered.as_ref().is_ok_and(|r| r.is_error != Some(true)) {
             runs.wait_ended(&id).await;
             if let Some(body) = runs.body(&id, &self.redactor) {
@@ -613,26 +620,7 @@ impl Server {
             ));
         }
         if !self.shared.tools_for(who).iter().any(|t| t.name == name) {
-            // The name is the client's text, so it goes through the redactor like everything else.
-            // A tool that exists but is off says which command turns it on.
-            let hint = if matches!(name, "capability_allow" | "capability_deny") {
-                ": it needs a live busfactory session that has accepted this client (the user accepts it at the keyboard with /attach accept <code>)".to_owned()
-            } else {
-                self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
-                    format!(
-                        ": it is off. Enable it with /mcp allow {cap} at the keyboard{}",
-                        if busfactory_core::mcp_caps::client_can(cap) {
-                            " or capability_allow"
-                        } else {
-                            ""
-                        }
-                    )
-                })
-            };
-            return Err(ErrorData::invalid_params(
-                format!("unknown tool {}{hint}", self.redactor.redact(name)),
-                None,
-            ));
+            return Err(self.unknown_tool(name));
         }
         let limited = self
             .limiter
@@ -647,6 +635,33 @@ impl Server {
             )])));
         }
         Ok(None)
+    }
+
+    async fn tell_if_moved(&self, before: u64) {
+        if self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst) != before {
+            self.shared.notify().await;
+        }
+    }
+
+    pub(crate) fn unknown_tool(&self, name: &str) -> ErrorData {
+        let hint = if matches!(name, "capability_allow" | "capability_deny") {
+            ": it needs a live busfactory session that has accepted this client (the user accepts it at the keyboard with /attach accept <code>)".to_owned()
+        } else {
+            self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
+                format!(
+                    ": it is off. Enable it with /mcp allow {cap} at the keyboard{}",
+                    if busfactory_core::mcp_caps::client_can(cap) {
+                        " or capability_allow"
+                    } else {
+                        ""
+                    }
+                )
+            })
+        };
+        ErrorData::invalid_params(
+            format!("unknown tool {}{hint}", self.redactor.redact(name)),
+            None,
+        )
     }
 
     fn dispatch(
@@ -822,17 +837,23 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let client = context.client_info();
         let addr = peer(&context);
-        let approved = match self
-            .confirm(&request, &context, client.as_ref(), addr)
-            .await
-        {
-            Gate::Stop(stop) => return Ok(stop),
-            Gate::NoQuestionNeeded => None,
-            Gate::Approved(approved) => Some(approved),
-        };
         let before = self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst);
         self.shared
             .remember(&context.peer, self.who(client.as_ref()));
+        let decision = match self
+            .confirm(&request, &context, client.as_ref(), addr)
+            .await
+        {
+            Gate::Stop(stop) => {
+                self.tell_if_moved(before).await;
+                return Ok(stop);
+            }
+            Gate::Refused(refused) => {
+                self.tell_if_moved(before).await;
+                return Err(refused);
+            }
+            Gate::NoQuestionNeeded(decision) | Gate::Approved(decision) => decision,
+        };
         let answered = self
             .call_async_with(
                 client.as_ref(),
@@ -840,13 +861,11 @@ impl ServerHandler for Server {
                 &request.name,
                 request.arguments,
                 Instant::now(),
-                approved,
+                decision,
             )
             .await
             .map(CallToolResponse::from);
-        if self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst) != before {
-            self.shared.notify().await;
-        }
+        self.tell_if_moved(before).await;
         answered
     }
 

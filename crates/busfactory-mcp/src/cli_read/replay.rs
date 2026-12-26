@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::{cut_text, tool, Answer};
 use crate::limits::READ_ROWS_MAX;
 use crate::read::failed;
-use crate::{arguments, schema, Server, DRAFT_2020_12};
+use crate::{arguments, Server};
 
 const NAMES: [&str; 4] = [
     "recorded_runs_replay",
@@ -19,11 +19,6 @@ const NAMES: [&str; 4] = [
 ];
 
 pub(super) fn tools() -> Vec<Tool> {
-    let open = |t: Tool| {
-        t.with_raw_output_schema(schema(
-            json!({ "$schema": DRAFT_2020_12, "type": "object" }),
-        ))
-    };
     let run = json!({ "type": "string", "maxLength": 200 });
     vec![
         tool(
@@ -34,22 +29,22 @@ pub(super) fn tools() -> Vec<Tool> {
             json!({ "run": { "type": "string" }, "text": { "type": "string" }, "events": { "type": "array", "items": { "type": "object" } }, "truncated": { "type": "boolean" } }),
             &["run", "truncated"],
         ),
-        open(tool(
+        tool(
             "recorded_runs_compare",
             "Two recorded runs side by side: tests, latency, tokens and cost, tools, routing, outputs, git state and environment mismatches, as busfactory --json runs compare prints. result_a and result_b are the evaluation results themselves (objects), never file paths.",
             json!({ "a": run, "b": run, "result_a": { "type": "object" }, "result_b": { "type": "object" } }),
             &["a", "b"],
-            json!({}),
-            &[],
-        )),
-        open(tool(
+            json!({ "a": { "type": "object" }, "b": { "type": "object" }, "deltas": { "type": "array" }, "environment": { "type": "array" }, "comparable": {} }),
+            &["a", "b", "deltas", "environment", "comparable"],
+        ),
+        tool(
             "recorded_runs_repro",
             "What a replay and what a rerun of one recorded run would need, and what its trace does not carry, as busfactory --json runs repro prints.",
             json!({ "run": run }),
             &["run"],
-            json!({}),
-            &[],
-        )),
+            json!({ "run": { "type": "string" }, "replay": {}, "rerun": {} }),
+            &["run", "replay", "rerun"],
+        ),
         tool(
             "recorded_runs_rerun",
             "Says what busfactory runs rerun says: a rerun is not available yet, and its outcome could differ from the recording. Starts nothing.",
