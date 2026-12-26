@@ -1,0 +1,633 @@
+#![cfg(unix)]
+
+mod common;
+#[path = "common/stand_in.rs"]
+mod stand_in_claude;
+#[path = "common/terminal.rs"]
+mod terminal;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+use busfactory_core::live::{read_live, telemetry, Journey};
+use busfactory_core::persist::paths::Paths;
+use busfactory_core::Redactor;
+use busfactory_testkit::{xdg_temp, Xdg};
+use busfactory_trace::{otel, otel_cli, TraceStore};
+use common::{command, stderr};
+use serde_json::Value;
+use stand_in_claude::{install, log};
+use terminal::{Terminal, PATIENCE};
+use uuid::Uuid;
+
+const RIGHT: &str = "\u{1b}[1;5C";
+const RESUMED: &str = "busfactory restarted. Go on with this stop";
+
+#[test]
+#[ignore = "this is the stand-in for the claude program, the tests start it"]
+fn stand_in() {
+    if std::env::var_os("STAND_IN_ARGS").is_some() {
+        stand_in_claude::run();
+        std::process::exit(0);
+    }
+}
+
+fn home() -> Xdg {
+    let home = xdg_temp();
+    install(home.path());
+    std::fs::create_dir_all(home.path().join("proj")).unwrap();
+    home
+}
+
+fn paths(home: &Xdg) -> Paths {
+    let home = home.path().display().to_string();
+    Paths::resolve(|k| (k == "HOME").then(|| home.clone())).unwrap()
+}
+
+fn program(home: &Xdg, args: &[&str]) -> Command {
+    let mut c = command(home.path());
+    let bin = home.path().join("bin");
+    c.args(args)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    c
+}
+
+fn output(home: &Xdg, args: &[&str]) -> Output {
+    program(home, args).output().unwrap()
+}
+
+fn route(home: &Xdg, name: &str, text: &str) {
+    let dir = home.path().join("proj/.busfactory/routes");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
+}
+
+fn one_stop(prompt: &str) -> String {
+    format!(
+        "[live]\npermission_mode = \"default\"\n\n[[stop]]\nid = \"work\"\ndriver = \"explore\"\nruntime = \"cli.claude\"\nlive = true\nprompt = '''{prompt}'''\n"
+    )
+}
+
+fn approve(home: &Xdg, name: &str) {
+    let mut t = Terminal::open(program(home, &["route", "approve", name]), 200, 60);
+    t.shows("Type yes to approve");
+    t.keys("yes\r");
+    assert!(t.ended(), "{}", t.text());
+}
+
+fn ready(home: &Xdg, name: &str, prompt: &str) {
+    route(home, name, &one_stop(prompt));
+    approve(home, name);
+}
+
+fn tui(home: &Xdg) -> Terminal {
+    let mut t = Terminal::open(program(home, &[]), 140, 44);
+    t.until("the first paint", |s| s.lines().count() > 20);
+    t
+}
+
+fn start(t: &mut Terminal, name: &str, input: &str) {
+    t.keys(&format!("/route run {name} {input}"));
+    t.shows(&format!("/route run {name} {input}"));
+    t.keys("\r");
+}
+
+fn journeys(home: &Xdg) -> Vec<(Uuid, PathBuf)> {
+    let runs = paths(home).state.join("route-runs");
+    let mut found: Vec<(Uuid, PathBuf)> = std::fs::read_dir(runs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((Uuid::parse_str(e.file_name().to_str()?).ok()?, e.path())))
+        .collect();
+    found.sort();
+    found
+}
+
+fn did(home: &Xdg, what: &str) -> Vec<Value> {
+    log(home.path())
+        .into_iter()
+        .filter(|l| l["did"] == what)
+        .collect()
+}
+
+fn wait_for<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    let began = Instant::now();
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(began.elapsed() < PATIENCE, "never: {what}");
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn after<'a>(start: &'a Value, flag: &str) -> &'a str {
+    let args = start["args"].as_array().unwrap();
+    let at = args.iter().position(|a| a == flag).unwrap();
+    args[at + 1].as_str().unwrap()
+}
+
+fn link_is_gone(start: &Value) {
+    let config = Path::new(after(start, "--mcp-config"));
+    let stem = config.file_stem().unwrap().to_str().unwrap();
+    let left = || -> Vec<String> {
+        std::fs::read_dir(config.parent().unwrap())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(stem))
+            .collect()
+    };
+    wait_for("the socket and token files are gone", || {
+        left().is_empty().then_some(())
+    });
+}
+
+fn process_is_gone(start: &Value) {
+    let pid = start["pid"].as_u64().unwrap().to_string();
+    wait_for("the CLI process is gone", || {
+        let shown = Command::new("ps")
+            .args(["-p", &pid, "-o", "stat="])
+            .output();
+        let shown = String::from_utf8(shown.unwrap().stdout).unwrap();
+        (shown.trim().is_empty() || shown.trim().starts_with('Z')).then_some(())
+    });
+}
+
+fn everything_kept(dir: &Path) -> String {
+    let mut all = String::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            all += &everything_kept(&e.path());
+        } else if let Ok(bytes) = std::fs::read(e.path()) {
+            all += &String::from_utf8_lossy(&bytes);
+        }
+    }
+    all
+}
+
+#[test]
+fn issue_800_a_route_runs_through_live_clis_from_the_first_stop_to_the_trace() {
+    let home = home();
+    route(
+        &home,
+        "two",
+        r#"
+[live]
+permission_mode = "accept_edits"
+mcp = ["depot_read"]
+
+[[stop]]
+id = "look"
+driver = "general"
+runtime = "cli.claude"
+live = true
+prompt = "look at {{input}}"
+
+[[stop]]
+id = "fix"
+driver = "general"
+runtime = "cli.claude"
+live = true
+prompt = "fix after ({{prev.summary}})"
+"#,
+    );
+    approve(&home, "two");
+    let out = output(&home, &["--json", "route", "run", "two", "the parser"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let starts = did(&home, "start");
+    assert_eq!(starts.len(), 2, "one CLI for each stop");
+    for start in &starts {
+        assert_eq!(after(start, "--permission-mode"), "acceptEdits");
+        let args = start["args"].to_string();
+        assert!(
+            !args.contains("dangerously") && !args.contains("bypass"),
+            "{args}"
+        );
+        let mut allowed: Vec<&str> = after(start, "--allowedTools").split(',').collect();
+        let mut offered: Vec<&str> = start["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap())
+            .collect();
+        allowed.sort_unstable();
+        offered.sort_unstable();
+        assert_eq!(allowed, offered, "what is allowed is what the link offers");
+        assert!(offered.contains(&"mcp__busfactory__stop_result"));
+        assert!(!offered.iter().any(|t| t.contains("submit")), "{offered:?}");
+        link_is_gone(start);
+        process_is_gone(start);
+    }
+    let prompts = did(&home, "prompt");
+    assert!(prompts[1]["prompt"]
+        .as_str()
+        .unwrap()
+        .contains("fix after (did: look at the parser)"));
+    let results = did(&home, "result");
+    assert!(results[0]["said"].as_str().unwrap().contains("recorded"));
+    let again = results[1]["said"].as_str().unwrap();
+    assert!(again.contains("the first stop_result counts"), "{again}");
+
+    let (id, dir) = journeys(&home).remove(0);
+    let journey: Journey =
+        serde_json::from_slice(&std::fs::read(dir.join("live.json")).unwrap()).unwrap();
+    assert!(read_live(&dir).is_none(), "nobody owns it any more");
+    let rows = telemetry(id, &journey, u64::MAX);
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        let usage = row.usage.as_ref().unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (1200, 340));
+        assert_eq!(usage.estimated_cost_usd, Some(0.42));
+    }
+    let body = otel_cli::to_otlp(id, "two", &rows, &Redactor::new()).to_string();
+    assert!(body.contains("1200") && body.contains("fix"), "{body}");
+
+    let traces = paths(&home).state.join("traces").join(id.to_string());
+    let (events, _) = TraceStore::read(&traces).unwrap();
+    let (spans, _) = otel::to_otlp(&events, &Default::default(), &Redactor::new());
+    let spans = spans.to_string();
+    for start in &starts {
+        assert!(!events.is_empty());
+        let session = start["session"].as_str().unwrap();
+        assert!(
+            serde_json::to_string(&events).unwrap().contains(session),
+            "the trace names the session {session}"
+        );
+    }
+    assert!(spans.contains("traceId"), "{spans}");
+    let kept = everything_kept(&dir) + &everything_kept(&traces);
+    assert!(!kept.contains("paste here"), "no typed prompt is kept");
+}
+
+#[test]
+fn issue_800_two_routes_two_tabs_one_overview_and_the_keys_go_to_the_right_cli() {
+    let home = home();
+    ready(&home, "alpha", "permit: Bash\nabout {{input}}");
+    ready(&home, "beta", "ask: Which colour?\nabout {{input}}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    t.shows("alpha !");
+    start(&mut t, "beta", "two");
+    t.shows("beta !");
+
+    t.keys(RIGHT);
+    t.shows("Bash wants to run");
+    t.shows("waiting: permission (Bash)");
+    t.keys(RIGHT);
+    t.shows("Which colour?");
+    t.keys(RIGHT);
+    let all = t.until("both routes in one overview", |s| {
+        s.contains("Enter opens it")
+            && s.contains("permission (Bash)")
+            && s.contains("work asks: Which colour?")
+    });
+    assert!(all.contains("alpha") && all.contains("beta"), "{all}");
+
+    let first = did(&home, "size");
+    t.resize(100, 34);
+    wait_for("both CLIs heard of the new size", || {
+        let sizes = did(&home, "size");
+        let narrow = sizes.iter().filter(|s| s["cols"] == 100).count();
+        (sizes.len() >= first.len() + 2 && narrow == 2).then_some(())
+    });
+    t.resize(140, 44);
+
+    t.keys("\u{1b}2");
+    t.shows("Bash wants to run");
+    assert!(did(&home, "permission").is_empty(), "nothing answered it");
+    t.keys("\r");
+    t.shows("every key goes to work");
+    t.keys("1");
+    let answered = wait_for("the key arrived", || did(&home, "permission").pop());
+    assert_eq!(answered["key"], "1");
+    assert!(did(&home, "asked").is_empty(), "the other CLI got no key");
+    t.shows("completed");
+
+    t.keys("\u{1b}3");
+    t.shows("Which colour?");
+    t.keys("a");
+    t.shows("answer: _");
+    t.keys("a calm blue\r");
+    let asked = wait_for("the answer arrived", || did(&home, "asked").pop());
+    assert!(asked["answer"].as_str().unwrap().contains("a calm blue"));
+    t.shows("completed");
+    t.keys("\u{1b}");
+    std::thread::sleep(Duration::from_millis(300));
+    for start in did(&home, "start") {
+        link_is_gone(&start);
+        process_is_gone(&start);
+    }
+}
+
+#[test]
+fn issue_800_a_person_fails_one_stop_and_stops_another_and_the_rest_goes_on() {
+    let home = home();
+    ready(&home, "alpha", "wait: never\n{{input}}");
+    ready(&home, "beta", "wait: go\n{{input}}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    start(&mut t, "beta", "two");
+    wait_for("both wait", || {
+        (did(&home, "waiting").len() == 2).then_some(())
+    });
+    t.keys("\u{1b}2");
+    t.shows("Up/Down CLI");
+    t.keys("x");
+    t.shows("press x again");
+    t.keys("n");
+    t.until("the question is gone", |s| !s.contains("press x again"));
+    assert!(journeys(&home)
+        .iter()
+        .all(|(_, dir)| read_live(dir).is_some()));
+    t.keys("x");
+    t.shows("press x again");
+    t.keys("x");
+    t.shows("a person stopped this stop");
+    let ended: Vec<Value> = did(&home, "start")
+        .into_iter()
+        .filter(|s| {
+            did(&home, "waiting")
+                .iter()
+                .any(|w| w["session"] == s["session"] && w["for"] == "never")
+        })
+        .collect();
+    link_is_gone(&ended[0]);
+    process_is_gone(&ended[0]);
+    std::fs::write(home.path().join("go"), "").unwrap();
+    t.keys("\u{1b}3");
+    t.shows("completed");
+}
+
+#[test]
+fn issue_800_a_crash_of_the_cli_fails_the_stop_and_closes_its_link() {
+    let home = home();
+    ready(&home, "alpha", "crash");
+    output(&home, &["--json", "route", "run", "alpha", "x"]);
+    let starts = did(&home, "start");
+    assert!(!starts.is_empty());
+    for start in &starts {
+        link_is_gone(start);
+    }
+    let (id, dir) = journeys(&home).remove(0);
+    let journey: Journey =
+        serde_json::from_slice(&std::fs::read(dir.join("live.json")).unwrap()).unwrap();
+    let rows = telemetry(id, &journey, u64::MAX);
+    let crashed = |f: &Option<String>| f.as_ref().is_some_and(|f| f.contains("crashed"));
+    assert!(rows.iter().all(|r| crashed(&r.failure)), "{rows:?}");
+}
+
+#[test]
+fn issue_800_a_turn_without_a_result_is_reminded_once_and_then_waits_for_a_person() {
+    let home = home();
+    ready(&home, "alpha", "nothing");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "x");
+    let reminded = wait_for("the reminder", || did(&home, "prompt").into_iter().nth(1));
+    assert!(reminded["prompt"]
+        .as_str()
+        .unwrap()
+        .contains("without a stop_result call"));
+    wait_for("the result after the reminder", || {
+        did(&home, "result").pop()
+    });
+    assert_eq!(did(&home, "start").len(), 1);
+}
+
+#[test]
+fn issue_800_the_limits_hold_across_every_journey_of_the_program() {
+    let home = home();
+    std::fs::create_dir_all(&paths(&home).config).unwrap();
+    std::fs::write(
+        paths(&home).config.join("config.toml"),
+        "[limits]\nmax_live_journeys = 2\nmax_clis_per_account = 1\n",
+    )
+    .unwrap();
+    for name in ["alpha", "beta", "gamma"] {
+        ready(&home, name, "wait: go\n{{input}}");
+    }
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    wait_for("the first CLI", || did(&home, "waiting").pop());
+    start(&mut t, "beta", "two");
+    t.shows("3 beta");
+    t.keys("\u{1b}3");
+    t.shows("work waits");
+    t.keys("\u{1b}1");
+    start(&mut t, "gamma", "three");
+    t.shows("2 journeys are running and the limit is 2");
+    assert_eq!(did(&home, "start").len(), 1, "one CLI for the account");
+    std::fs::write(home.path().join("go"), "").unwrap();
+    wait_for("the second CLI had its turn", || {
+        (did(&home, "waiting").len() == 2).then_some(())
+    });
+    assert_eq!(did(&home, "start").len(), 2, "the third never started");
+}
+
+#[test]
+fn issue_800_after_a_crash_one_yes_goes_on_in_the_same_session_and_sends_no_task_again() {
+    let home = home();
+    ready(&home, "alpha", "wait: go\n{{input}}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    let waiting = wait_for("the stop works", || did(&home, "waiting").pop());
+    let pid = rustix::process::Pid::from_child(&t.child);
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    t.child.wait().unwrap();
+    drop(t);
+
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(did(&home, "start").len(), 1, "nothing goes on by itself");
+    t.keys("\u{1b}2");
+    t.shows("y goes on with all of it");
+    t.keys("y");
+    let prompts = wait_for("the resumed session has its prompt", || {
+        let prompts = did(&home, "prompt");
+        (prompts.len() == 2).then_some(prompts)
+    });
+    assert_eq!(prompts[1]["session"], waiting["session"]);
+    let text = prompts[1]["prompt"].as_str().unwrap();
+    assert!(
+        text.contains(RESUMED) && !text.contains("wait: go"),
+        "{text}"
+    );
+    let starts = did(&home, "start");
+    assert_eq!(
+        after(&starts[1], "--resume"),
+        waiting["session"].as_str().unwrap()
+    );
+    process_is_gone(&starts[0]);
+    t.shows("completed");
+}
+
+#[test]
+fn issue_800_a_route_that_changed_since_the_crash_is_not_gone_on_with() {
+    let home = home();
+    ready(&home, "alpha", "wait: go\n{{input}}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    wait_for("the stop works", || did(&home, "waiting").pop());
+    let approvals = paths(&home).state.join("live/approvals.json");
+    drop(t);
+    std::fs::rename(&approvals, approvals.with_extension("gone")).unwrap();
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("y goes on with all of it");
+    t.keys("y");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(did(&home, "start").len(), 1, "{}", t.text());
+    t.keys("\u{1b}");
+    t.shows("busfactory route approve alpha");
+}
+
+#[test]
+fn issue_800_quitting_the_terminal_ui_ends_every_cli_and_leaves_the_journey_to_go_on() {
+    let home = home();
+    ready(&home, "alpha", "wait: go\n{{input}}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    wait_for("the stop works", || did(&home, "waiting").pop());
+    t.keys("\u{3}");
+    std::thread::sleep(Duration::from_millis(300));
+    t.keys("\u{3}");
+    t.ended();
+    let started = did(&home, "start").remove(0);
+    link_is_gone(&started);
+    process_is_gone(&started);
+    std::fs::write(home.path().join("go"), "").unwrap();
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("interrupted");
+    t.keys("y");
+    t.shows("completed");
+    assert_eq!(did(&home, "prompt").len(), 2);
+}
+
+#[test]
+fn issue_800_an_approval_holds_until_the_route_or_a_driver_file_changes() {
+    let home = home();
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    std::fs::create_dir_all(&drivers).unwrap();
+    let driver = |body: &str| {
+        let text = format!("---\nname: painter\ndescription: paints\n---\n{body}\n");
+        std::fs::write(drivers.join("painter.md"), text).unwrap();
+    };
+    driver("You paint walls.");
+    let text = one_stop("paint {{input}}").replace("explore", "painter");
+    route(&home, "alpha", &text);
+
+    let refused = output(&home, &["--json", "route", "run", "alpha", "x"]);
+    assert!(
+        stderr(&refused).contains("route approve alpha"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(
+        did(&home, "start").is_empty(),
+        "nothing of a project starts by itself"
+    );
+    approve(&home, "alpha");
+    for _ in 0..2 {
+        let out = output(&home, &["--json", "route", "run", "alpha", "x"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+    }
+    assert_eq!(did(&home, "start").len(), 2);
+
+    driver("You paint doors.");
+    let refused = output(&home, &["--json", "route", "run", "alpha", "x"]);
+    assert!(
+        stderr(&refused).contains("route approve alpha"),
+        "{}",
+        stderr(&refused)
+    );
+    driver("You paint walls.");
+    let out = output(&home, &["--json", "route", "run", "alpha", "x"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    route(&home, "alpha", &text.replace("paint {{", "repaint {{"));
+    let refused = output(&home, &["--json", "route", "run", "alpha", "x"]);
+    assert!(
+        stderr(&refused).contains("route approve alpha"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(did(&home, "start").len(), 3);
+}
+
+#[test]
+fn issue_800_no_claude_on_the_path_is_refused_before_the_first_stop_and_names_headless() {
+    let home = home();
+    ready(&home, "alpha", "{{input}}");
+    let mut c = program(&home, &["--json", "route", "run", "alpha", "x"]);
+    let out = c.env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(!out.status.success());
+    assert!(did(&home, "start").is_empty() && journeys(&home).is_empty());
+    let said = stderr(&out);
+    assert!(said.contains("no claude program"), "{said}");
+    assert!(said.contains("--headless"), "{said}");
+}
+
+#[test]
+fn issue_800_two_stops_that_may_write_take_turns_in_one_checkout() {
+    let home = home();
+    for name in ["alpha", "beta"] {
+        let text = one_stop("wait: go\n{{input}}").replace("explore", "general");
+        route(&home, name, &text);
+        approve(&home, name);
+    }
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    wait_for("the first CLI", || did(&home, "waiting").pop());
+    start(&mut t, "beta", "two");
+    t.shows("3 beta");
+    t.keys("\u{1b}3");
+    t.shows("work waits");
+    assert_eq!(did(&home, "start").len(), 1);
+    std::fs::write(home.path().join("go"), "").unwrap();
+    t.shows("completed");
+    assert_eq!(did(&home, "start").len(), 2);
+}
+
+#[test]
+fn issue_800_a_result_that_was_in_before_the_crash_is_used_and_no_cli_starts_for_it() {
+    let home = home();
+    ready(&home, "alpha", "linger\n{{input}}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    wait_for("the result is in and the turn goes on", || {
+        did(&home, "lingering").pop()
+    });
+    let pid = rustix::process::Pid::from_child(&t.child);
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    t.child.wait().unwrap();
+    drop(t);
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("y goes on with all of it");
+    t.keys("y");
+    t.shows("completed");
+    assert_eq!(did(&home, "start").len(), 1);
+}
+
+#[test]
+fn issue_800_a_failed_stop_ends_only_its_own_journey() {
+    let home = home();
+    ready(&home, "alpha", "wait: never\n{{input}}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    wait_for("the stop works", || did(&home, "waiting").pop());
+    t.keys("\u{1b}2");
+    t.shows("Up/Down CLI");
+    t.keys("f");
+    t.shows("press f again");
+    t.keys("f");
+    t.shows("a person failed this stop");
+}

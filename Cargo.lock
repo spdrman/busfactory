@@ -511,6 +511,7 @@ dependencies = [
  "tracing-subscriber",
  "ulid",
  "uuid",
+ "vt100",
  "zeroize",
  "zstd",
 ]
