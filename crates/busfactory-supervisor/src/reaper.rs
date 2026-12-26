@@ -64,16 +64,7 @@ pub const MARKER: &str = "--busfactory-internal-subreaper";
 /// path and its arguments.
 /// Returns the exit code, or does not return when the CLI's signal has to be repeated.
 pub fn run(args: Vec<OsString>) -> u8 {
-    let mut args = args.into_iter();
-    let supervisor = args
-        .next()
-        .and_then(|p| p.to_str().and_then(|p| p.parse::<i32>().ok()))
-        .and_then(Pid::from_raw);
-    let (Some(supervisor), Some(program)) = (
-        supervisor,
-        args.next()
-            .filter(|p| std::path::Path::new(p).is_absolute()),
-    ) else {
+    let Some((supervisor, program, args)) = crate::pty::parse(args) else {
         eprintln!("busfactory: internal mode, not a command");
         return 2;
     };
@@ -81,7 +72,14 @@ pub fn run(args: Vec<OsString>) -> u8 {
         eprintln!("busfactory: internal mode, not a command");
         return 2;
     }
+    serve(supervisor, program, args)
+}
 
+pub(crate) fn serve(
+    supervisor: Pid,
+    program: OsString,
+    args: impl Iterator<Item = OsString>,
+) -> u8 {
     let (term, hard) = (
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
