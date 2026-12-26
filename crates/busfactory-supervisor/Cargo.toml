@@ -35,7 +35,7 @@ uuid = { version = "1", features = ["v7"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "process", "fs", "pty", "termios"] }
-vt100 = "0.15"
+vt100 = "0.18"
 
 # Flags set from signal handlers (safe API): the helper (#352) must outlive a TERM to clean up.
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -54,6 +54,23 @@ case "$STANDIN_MODE" in
     sleep 600 &
     echo $! > "$out/escaped";;
   fds) ls /dev/fd > "$out/fds";;
+  wide)
+    printf '漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂'
+    echo 1 > "$out/wide"
+    trap 'echo 1 > "$out/resized"' WINCH
+    while [ ! -f "$out/resized" ]; do sleep 0.02; done
+    printf 'elzodekkdaoytubjaqc\r\n'
+    ( i=0; while [ $i -lt 16 ]; do head -c 262144 /dev/zero | tr '\0' x; i=$((i+1)); done; echo 1 > "$out/flooded" ) &;;
+  wideflow)
+    ( n=0; while :; do printf '漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂漢字🙂\r\n'; n=$((n+1)); echo $n > "$out/beat"; done ) &;;
+  detached)
+    setsid -f sh -c 'echo $$ > "$0/session_child"; trap "" HUP TERM; while :; do sleep 1; done' "$out"
+    ( sh -c 'echo $$ > "$0/orphan"; trap "" HUP TERM; while :; do sleep 1; done' "$out" & )
+    echo 1 > "$out/spawned";;
+  many)
+    d=$(dirname "$settings")
+    seq 1 20000 | sed "s|^|$d/f|" | xargs touch
+    echo 1 > "$out/many";;
   flood)
     ( i=0; while [ $i -lt 400 ]; do head -c 1048576 /dev/zero | tr '\0' x; i=$((i+1)); echo $i > "$out/progress"; done ) &;;
   hello) printf 'hello screen\r\n';;
@@ -104,6 +121,7 @@ async fn begin_with(
     mode: PermissionMode,
     resume: bool,
     env: &[(&str, &str)],
+    (cols, rows): (u16, u16),
 ) -> Result<Run, CliError> {
     let out = b.tmp.path().join(format!("o{n}"));
     std::fs::create_dir_all(&out).unwrap();
@@ -134,8 +152,8 @@ async fn begin_with(
             "mcp__busfactory__stop_result".to_owned(),
             "mcp__busfactory__journey_status".to_owned(),
         ],
-        cols: 100,
-        rows: 30,
+        cols,
+        rows,
     };
     let (tx, rx) = mpsc::channel(4096);
     let cli = b.host.start(launch, tx).await?;
@@ -148,7 +166,7 @@ async fn begin_with(
 }
 
 async fn begin(b: &Bench, n: u128, env: &[(&str, &str)]) -> Run {
-    begin_with(b, n, PermissionMode::Default, false, env)
+    begin_with(b, n, PermissionMode::Default, false, env, (100, 30))
         .await
         .expect("the stand-in starts")
 }
@@ -192,12 +210,12 @@ fn text(run: &Run, name: &str) -> String {
 }
 
 fn alive(pid: &str) -> bool {
-    Command::new("kill")
-        .args(["-0", pid.trim()])
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success()
+    let shown = Command::new("ps")
+        .args(["-p", pid.trim(), "-o", "stat="])
+        .output()
+        .unwrap();
+    let state = String::from_utf8_lossy(&shown.stdout);
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
 fn open_fds() -> usize {
@@ -315,7 +333,7 @@ async fn issue_800_1_the_arguments_always_have_the_permission_mode_and_never_the
         (PermissionMode::DontAsk, "dontAsk", true),
     ];
     for (n, (mode, word, resume)) in cases.into_iter().enumerate() {
-        let run = begin_with(&b, 10 + n as u128, mode, resume, &[])
+        let run = begin_with(&b, 10 + n as u128, mode, resume, &[], (100, 30))
             .await
             .unwrap();
         idle(&run).await;
@@ -384,6 +402,7 @@ async fn issue_800_1_a_missing_flag_refuses_the_start() {
             PermissionMode::Default,
             false,
             &[("STANDIN_OMIT", flag)],
+            (100, 30),
         )
         .await
         .err()
@@ -407,6 +426,7 @@ async fn issue_800_1_a_key_in_the_environment_never_reaches_the_child() {
             PermissionMode::Default,
             false,
             &[(name, "sk-test-value")],
+            (100, 30),
         )
         .await
         .err()
@@ -453,6 +473,7 @@ async fn issue_800_1_a_hook_event_from_outside_the_cli_tree_is_dropped() {
 
 #[test]
 fn issue_800_1_the_hook_mode_exits_zero_with_no_output_when_nobody_listens() {
+    let _share = FDS.blocking_read();
     let mut child = Command::new(HELPER)
         .args(["--busfactory-internal-hook", "/nonexistent/hook.sock"])
         .stdin(Stdio::piped())
@@ -574,7 +595,7 @@ async fn issue_800_1_stopping_leaves_no_process_and_no_terminal_behind() {
     let warm = begin(&b, 70, &[]).await;
     idle(&warm).await;
     warm.cli.stop(Duration::from_millis(300)).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(warm);
     let before = open_fds();
     let run = begin(&b, 71, &[]).await;
     idle(&run).await;
@@ -583,7 +604,6 @@ async fn issue_800_1_stopping_leaves_no_process_and_no_terminal_behind() {
     assert_eq!(end, CliEnd::Stopped);
     until("the process is gone", || !alive(&pid)).await;
     drop(run);
-    tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(open_fds(), before, "a terminal or socket is still open");
     assert!(
         std::fs::read_dir(b.tmp.path().join("h"))
@@ -641,4 +661,144 @@ async fn issue_800_1_a_cli_that_exits_by_itself_is_reported_with_its_end() {
         run.cli.prompt(Uuid::from_u128(1), "build", "go").await,
         Err(CliError::Ended)
     ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn issue_800_3_wide_text_then_a_narrower_window_does_not_stop_the_reader() {
+    let b = bench();
+    let _share = FDS.read().await;
+    let run = begin_with(
+        &b,
+        120,
+        PermissionMode::Default,
+        false,
+        &[("STANDIN_MODE", "wide")],
+        (69, 22),
+    )
+    .await
+    .unwrap();
+    until("the wide line", || run.out.join("wide").exists()).await;
+    until("the reader has the wide line", || {
+        run.cli.screen().revision > 0
+    })
+    .await;
+    run.cli.resize(53, 36).unwrap();
+    until("the flood that follows the narrow window", || {
+        run.out.join("flooded").exists()
+    })
+    .await;
+    until("the flood on the screen", || {
+        run.cli
+            .screen()
+            .lines
+            .iter()
+            .any(|l| l.contains("xxxxxxxxxx"))
+    })
+    .await;
+    run.cli.stop(Duration::from_millis(300)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn issue_800_3_resizing_while_wide_text_flows_never_stops_the_reader() {
+    let b = bench();
+    let _share = FDS.read().await;
+    let run = begin(&b, 121, &[("STANDIN_MODE", "wideflow")]).await;
+    until("the first lines", || {
+        run.cli.screen().lines.iter().any(|l| l.contains("漢字"))
+    })
+    .await;
+    let beat = || text(&run, "beat").trim().parse::<u64>().unwrap_or(0);
+    for step in 0..60u16 {
+        let (cols, rows) = (20 + (step * 37) % 100, 5 + (step * 11) % 40);
+        run.cli.resize(cols, rows).unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let mark = beat();
+    until("the CLI goes on writing after the resizes", || {
+        beat() > mark + 2000
+    })
+    .await;
+    assert!(run.cli.screen().lines.iter().any(|l| l.contains("漢字")));
+    run.cli.stop(Duration::from_millis(300)).await;
+}
+
+async fn detached_pids(run: &Run) -> [String; 3] {
+    until("the detached children", || {
+        run.out.join("spawned").exists()
+            && run.out.join("session_child").exists()
+            && run.out.join("orphan").exists()
+    })
+    .await;
+    let pids = [
+        text(run, "pid"),
+        text(run, "session_child"),
+        text(run, "orphan"),
+    ];
+    assert!(pids.iter().all(|p| alive(p)), "all three run: {pids:?}");
+    pids
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn issue_800_7_stop_ends_a_child_that_left_the_session_and_one_that_was_orphaned() {
+    let b = bench();
+    let _share = FDS.read().await;
+    let run = begin(&b, 130, &[("STANDIN_MODE", "detached")]).await;
+    idle(&run).await;
+    let pids = detached_pids(&run).await;
+    let end = run.cli.stop(Duration::from_millis(300)).await;
+    assert_eq!(end, CliEnd::Stopped);
+    until("everything gone", || pids.iter().all(|p| !alive(p))).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn issue_800_7_dropping_a_running_cli_ends_the_whole_tree() {
+    let b = bench();
+    let _share = FDS.read().await;
+    let run = begin(&b, 131, &[("STANDIN_MODE", "detached")]).await;
+    idle(&run).await;
+    let pids = detached_pids(&run).await;
+    drop(run);
+    until("everything gone", || pids.iter().all(|p| !alive(p))).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn issue_800_12_stop_returns_only_after_the_folder_of_the_cli_is_gone() {
+    let b = bench();
+    let _share = FDS.read().await;
+    let run = begin(&b, 140, &[("STANDIN_MODE", "many")]).await;
+    until("the files", || run.out.join("many").exists()).await;
+    let folder = Path::new(
+        text(&run, "argv")
+            .lines()
+            .skip_while(|l| *l != "--settings")
+            .nth(1)
+            .unwrap(),
+    )
+    .parent()
+    .unwrap()
+    .to_owned();
+    assert!(folder.join("f20000").exists());
+    run.cli.stop(Duration::from_millis(300)).await;
+    assert!(
+        !folder.exists(),
+        "stop returned while the folder was still being removed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn issue_800_12_a_cli_that_ended_holds_no_descriptor_when_stop_returns() {
+    let b = bench();
+    let _alone = FDS.write().await;
+    let warm = begin(&b, 150, &[]).await;
+    idle(&warm).await;
+    warm.cli.stop(Duration::from_millis(300)).await;
+    drop(warm);
+    let before = open_fds();
+    for n in 0..20u128 {
+        let run = begin(&b, 151 + n, &[]).await;
+        idle(&run).await;
+        run.cli.stop(Duration::from_millis(300)).await;
+        drop(run);
+        assert_eq!(open_fds(), before, "round {n}");
+    }
 }

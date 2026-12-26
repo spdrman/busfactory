@@ -1,3 +1,4 @@
+mod buffer;
 mod helper;
 mod hook;
 mod live;
@@ -29,6 +30,7 @@ use crate::descendants::Tracker;
 use live::{accept_hooks, read_terminal, PtyCli, Shared};
 use meter::Meter;
 
+pub use buffer::ScreenBuffer;
 #[cfg(target_os = "linux")]
 pub(crate) use helper::parse;
 pub use helper::{run as run_helper, MARKER as HELPER_MARKER};
@@ -37,6 +39,7 @@ pub use hook::{run as run_hook, MARKER as HOOK_MARKER};
 const HISTORY_LINES: usize = 1000;
 const STARTUP_OVERDUE: Duration = Duration::from_secs(20);
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
+const READER_GIVE_UP: Duration = Duration::from_secs(5);
 const REQUIRED_FLAGS: [&str; 7] = [
     "--session-id",
     "--resume",
@@ -250,7 +253,7 @@ impl PtyHost {
             cli: launch.cli,
             watch: Mutex::new(Watch::new(id)),
             order: tokio::sync::Mutex::new(()),
-            parser: Mutex::new(vt100::Parser::new(launch.rows, launch.cols, HISTORY_LINES)),
+            parser: Mutex::new(ScreenBuffer::new(launch.rows, launch.cols, HISTORY_LINES)),
             revision: AtomicU64::new(0),
             events,
             hook_seq: AtomicU64::new(0),
@@ -258,7 +261,7 @@ impl PtyHost {
             stopped: AtomicBool::new(false),
         });
         let tracker = Arc::new(Tracker::start(pid));
-        std::thread::spawn({
+        let reader = std::thread::spawn({
             let (master, shared) = (master.clone(), shared.clone());
             move || read_terminal(master, shared)
         });
@@ -276,14 +279,30 @@ impl PtyHost {
                 let status = tokio::task::spawn_blocking(move || child.wait()).await;
                 overdue.abort();
                 hooks.abort();
+                let _ = tokio::join!(overdue, hooks);
                 let group = i32::try_from(pid).ok().and_then(Pid::from_raw);
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Some(group) = group {
-                        let _ = kill_process_group(group, Sig::KILL);
+                let _ = tokio::task::spawn_blocking({
+                    let tracker = tracker.clone();
+                    move || {
+                        if let Some(group) = group {
+                            let _ = kill_process_group(group, Sig::KILL);
+                        }
+                        tracker.kill_all();
                     }
-                    tracker.kill_all();
                 })
                 .await;
+                tracker.finish().await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    let began = Instant::now();
+                    while !reader.is_finished() && began.elapsed() < READER_GIVE_UP {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    if reader.is_finished() {
+                        let _ = reader.join();
+                    }
+                })
+                .await;
+                let _ = std::fs::remove_dir_all(&folder);
                 let end = match status {
                     _ if shared.stopped.load(std::sync::atomic::Ordering::Relaxed) => {
                         CliEnd::Stopped
@@ -296,7 +315,6 @@ impl PtyHost {
                     _ => CliEnd::Lost,
                 };
                 shared.signal(Signal::Ended(end)).await;
-                let _ = std::fs::remove_dir_all(folder);
             }
         });
         Ok(Arc::new(PtyCli {

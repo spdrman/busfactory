@@ -13,6 +13,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use super::buffer::ScreenBuffer;
 use super::meter::Meter;
 use super::{term, HookLine};
 use crate::descendants::{descends, Tracker};
@@ -21,11 +22,13 @@ const BODY_MAX: u64 = 1024 * 1024;
 const FLOW_BYTES_PER_SECOND: usize = 8 * 1024 * 1024;
 const QUIET: Duration = Duration::from_millis(150);
 const QUIET_GIVE_UP: Duration = Duration::from_secs(5);
+const HELPER_SWEEP: Duration = Duration::from_secs(3);
+const DROP_SWEEP: Duration = Duration::from_secs(1);
 
 pub(super) struct Shared {
     pub(super) watch: Mutex<Watch>,
     pub(super) order: tokio::sync::Mutex<()>,
-    pub(super) parser: Mutex<vt100::Parser>,
+    pub(super) parser: Mutex<ScreenBuffer>,
     pub(super) revision: AtomicU64,
     pub(super) events: mpsc::Sender<CliEvent>,
     pub(super) hook_seq: AtomicU64,
@@ -197,9 +200,22 @@ impl Drop for PtyCli {
             return;
         }
         self.shared.stopped.store(true, Ordering::Relaxed);
-        if let Some(group) = i32::try_from(self.pid).ok().and_then(Pid::from_raw) {
-            let _ = kill_process_group(group, Sig::KILL);
+        let Some(group) = i32::try_from(self.pid).ok().and_then(Pid::from_raw) else {
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        {
+            let _ = rustix::process::kill_process(group, Sig::USR1);
+            self.tracker.kill_all();
+            let began = Instant::now();
+            while rustix::process::test_kill_process(group).is_ok() && began.elapsed() < DROP_SWEEP
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
+        #[cfg(not(target_os = "linux"))]
+        self.tracker.kill_all();
+        let _ = kill_process_group(group, Sig::KILL);
     }
 }
 
@@ -214,20 +230,16 @@ impl LiveCli for PtyCli {
     }
 
     fn screen(&self) -> Screen {
-        let parser = self
+        let mut parser = self
             .shared
             .parser
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let screen = parser.screen();
-        let (_, cols) = screen.size();
+        let (lines, cursor) = parser.lines_and_cursor();
         Screen {
             revision: self.shared.revision.load(Ordering::Relaxed),
-            lines: screen
-                .rows(0, cols)
-                .map(|line| line.trim_end().to_owned())
-                .collect(),
-            cursor: (!screen.hide_cursor()).then(|| screen.cursor_position()),
+            lines,
+            cursor,
         }
     }
 
@@ -237,7 +249,7 @@ impl LiveCli for PtyCli {
             .parser
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .set_size(rows, cols);
+            .resize(rows, cols);
         Ok(())
     }
 
@@ -309,9 +321,14 @@ impl LiveCli for PtyCli {
         if let Some(end) = self.ended(grace).await {
             return end;
         }
+        #[cfg(target_os = "linux")]
         if let Some(group) = group {
-            #[cfg(target_os = "linux")]
             let _ = rustix::process::kill_process(group, Sig::USR1);
+            if let Some(end) = self.ended(HELPER_SWEEP).await {
+                return end;
+            }
+        }
+        if let Some(group) = group {
             let _ = kill_process_group(group, Sig::KILL);
         }
         let tracker = self.tracker.clone();
