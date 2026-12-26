@@ -15,7 +15,8 @@ const STOP_MAX: usize = 24;
 const STATE_WIDTH: usize = 26;
 
 fn clean(text: &str) -> String {
-    text.chars()
+    text.replace('\u{2800}', " ")
+        .chars()
         .filter(|c| !busfactory_core::shown::is_hidden(*c))
         .collect()
 }
