@@ -543,3 +543,41 @@ fn config_edit_can_never_widen_permissions_mcp_allow_or_credentials() {
     assert_eq!(e.code, -32602);
     client.finish();
 }
+
+#[cfg(unix)]
+#[test]
+fn driver_validate_refuses_a_link_that_leaves_the_project_818() {
+    let home = xdg_temp();
+    let project = home.path().join("proj");
+    fs::create_dir_all(project.join(".busfactory/drivers")).unwrap();
+    let outside = home.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("secret.md"),
+        "---\nname: leaked-name-818\ndescription: x\n---\nbody\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        outside.join("secret.md"),
+        project.join(".busfactory/drivers/link.md"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&outside, project.join(".busfactory/drivers/dir")).unwrap();
+    let mut client = McpClient::v2026_07_28(home.path(), &[]);
+    for path in [
+        ".busfactory/drivers/link.md",
+        ".busfactory/drivers/dir/secret.md",
+    ] {
+        let reply = client.call("driver_validate", json!({ "path": path }));
+        let said = match &reply {
+            Ok(v) => v.to_string(),
+            Err(e) => e.message.clone(),
+        };
+        assert!(
+            reply.as_ref().map_or(true, |v| v["isError"] == true),
+            "{path}: {said}"
+        );
+        assert!(!said.contains("leaked-name-818"), "{path}: {said}");
+    }
+    client.finish();
+}

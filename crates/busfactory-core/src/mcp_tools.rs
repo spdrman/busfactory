@@ -177,6 +177,7 @@ pub struct Row {
     pub needs: Needs,
     pub confirmation: Confirmation,
     pub session_gate: bool,
+    pub person: bool,
     pub cost: Cost,
     pub loop_guard: LoopGuard,
 }
@@ -188,6 +189,7 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
         needs,
         confirmation: Confirmation::None,
         session_gate: false,
+        person: false,
         cost: Cost::None,
         loop_guard: LoopGuard::None,
     }

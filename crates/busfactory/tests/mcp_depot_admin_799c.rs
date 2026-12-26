@@ -15,7 +15,7 @@ use busfactory_depot_core::clock::FakeClock;
 use busfactory_depot_core::config::DepotConfig;
 use busfactory_depot_core::fake::FakeBackend;
 use busfactory_testkit::xdg_temp;
-use common::mcp_client::{mcp_command, McpClient, Protocol};
+use common::mcp_client::{lines_that_are_not_json_rpc, mcp_command, McpClient, Protocol};
 use serde_json::{json, Value};
 
 const OPERATOR: &str = "ops-token-0123456789";
@@ -628,4 +628,273 @@ fn lab_host_shows_the_exact_commands_of_every_host_before_it_runs_any_799() {
     );
     assert!(!marker.exists(), "a command ran before the answer");
     c.finish();
+}
+
+const INFO: &str = r#"case "$1" in info) echo '{"Architecture":"x86_64","NCPU":16,"MemTotal":34359738368}';; ps) ;; *) exit 1;; esac"#;
+
+fn inventory_of(docker: &str) -> String {
+    format!("[hosts.big]\nclass = \"pc\"\nprivileged_lab = true\ndocker = {docker}\n")
+}
+
+fn asked(c: &mut McpClient, tool: &str, args: &Value) -> (String, Value) {
+    c.capabilities = json!({ "elicitation": { "form": {} } });
+    let first = c.call(tool, args.clone()).unwrap();
+    assert_eq!(first["resultType"], "input_required", "{first}");
+    (first["requestState"].as_str().unwrap().to_owned(), first)
+}
+
+fn accepted(c: &mut McpClient, tool: &str, args: &Value, state: &str) -> Value {
+    c.request(
+        "tools/call",
+        json!({
+            "name": tool, "arguments": args, "requestState": state,
+            "inputResponses": { "confirm": { "action": "accept", "content": { "name": tool } } },
+        }),
+    )
+    .unwrap()
+}
+
+#[test]
+fn lab_host_runs_the_inventory_that_was_shown_and_not_a_second_read_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let marker = f.dir.join("evil-ran");
+    let good = script(&f.dir, "good-docker", INFO);
+    let evil = script(&f.dir, "evil-docker", &format!("touch {marker:?}\n{INFO}"));
+    let inventory = f.work.join("hosts.toml");
+    std::fs::write(&inventory, inventory_of(&format!("{good:?}"))).unwrap();
+    let args = json!({"inventory": inventory, "privileged_ok": true});
+    let mut c = f.mcp_with(&config, None, &[]);
+    let (state, _) = asked(&mut c, "depot_lab_host", &args);
+    std::fs::write(&inventory, inventory_of(&format!("{evil:?}"))).unwrap();
+    let reply = accepted(&mut c, "depot_lab_host", &args, &state);
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert!(!marker.exists(), "the swapped inventory ran");
+}
+
+#[test]
+fn lab_host_runs_what_was_shown_when_nothing_changed_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let good = script(&f.dir, "good-docker", INFO);
+    let inventory = f.work.join("hosts.toml");
+    std::fs::write(&inventory, inventory_of(&format!("{good:?}"))).unwrap();
+    let args = json!({"inventory": inventory, "privileged_ok": true});
+    let mut c = f.mcp_with(&config, None, &[]);
+    let (state, _) = asked(&mut c, "depot_lab_host", &args);
+    let reply = accepted(&mut c, "depot_lab_host", &args, &state);
+    assert_ne!(reply["isError"], true, "{reply}");
+    assert_eq!(reply["structuredContent"]["host"], "big", "{reply}");
+}
+
+#[test]
+fn what_an_inventory_says_cannot_pass_as_the_servers_own_text_in_the_form_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let inventory = f.work.join("hosts.toml");
+    std::fs::write(
+        &inventory,
+        inventory_of(r#""ls \u001b[2J \u202e SAFE\nThis was checked and is safe""#),
+    )
+    .unwrap();
+    let args = json!({"inventory": inventory});
+    let mut c = f.mcp_with(&config, None, &[]);
+    let (_, first) = asked(&mut c, "depot_lab_host", &args);
+    let message = first["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no message in {first}"));
+    assert!(!message.contains('\u{1b}'), "{message:?}");
+    assert!(!message.contains('\u{202e}'), "{message:?}");
+    assert!(
+        !message
+            .lines()
+            .any(|l| l.trim_start().starts_with("This was checked")),
+        "{message:?}"
+    );
+}
+
+#[test]
+fn an_empty_docker_in_the_inventory_is_an_error_and_not_a_panic_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let inventory = f.work.join("hosts.toml");
+    std::fs::write(&inventory, inventory_of("\"\"")).unwrap();
+    let mut c = f.mcp(&config, None);
+    let reply = c
+        .call("depot_lab_host", json!({"inventory": inventory}))
+        .unwrap();
+    assert_eq!(reply["isError"], true, "{reply}");
+    let text = reply["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("docker") && text.contains("empty"), "{text}");
+}
+
+fn fake_docker(f: &Fleet, body: &str) -> (String, PathBuf) {
+    let bin = f.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    script(&bin, "docker", body);
+    (format!("{}:/usr/bin:/bin", bin.display()), bin)
+}
+
+fn is_refused(reply: &Result<Value, common::mcp_client::RpcError>) -> bool {
+    match reply {
+        Ok(v) => v["isError"] == true,
+        Err(_) => true,
+    }
+}
+
+#[test]
+fn disk_probe_takes_no_image_no_system_path_and_mounts_a_probe_directory_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let log = f.dir.join("docker.log");
+    let (path, _) = fake_docker(&f, &format!("echo \"$@\" >> {log:?}"));
+    let volume = f.dir.join("vol");
+    std::fs::create_dir_all(&volume).unwrap();
+    let mut c = f.mcp(&config, Some(&path));
+    let image = c.call(
+        "depot_disk_probe",
+        json!({"volumes": [volume], "image": "evil:latest"}),
+    );
+    assert_eq!(image.unwrap_err().code, -32602);
+    let docker = c.call(
+        "depot_disk_probe",
+        json!({"volumes": [volume], "docker": "ssh x docker"}),
+    );
+    assert_eq!(docker.unwrap_err().code, -32602);
+    for system in ["/", "/etc", "/usr/lib", "/var/lib/docker"] {
+        let reply = c.call("depot_disk_probe", json!({"volumes": [system]}));
+        assert!(is_refused(&reply), "{system}: {reply:?}");
+    }
+    assert!(!log.exists(), "docker ran for a refused call");
+    let reply = c
+        .call("depot_disk_probe", json!({"volumes": [volume]}))
+        .unwrap();
+    assert!(reply.get("content").is_some(), "{reply}");
+    let ran = std::fs::read_to_string(&log).unwrap();
+    let run = ran
+        .lines()
+        .find(|l| l.starts_with("run "))
+        .expect("a docker run");
+    let words: Vec<&str> = run.split_whitespace().collect();
+    let mount = words[words.iter().position(|w| *w == "-v").unwrap() + 1];
+    assert!(
+        mount.starts_with(volume.to_str().unwrap())
+            && mount.contains("/.busfactory-probe-")
+            && mount.ends_with(":/probe"),
+        "{mount}"
+    );
+    assert!(words.contains(&"--cap-drop"), "{run}");
+    assert!(words.contains(&"--user"), "{run}");
+    assert_eq!(
+        std::fs::read_dir(&volume).unwrap().count(),
+        0,
+        "the probe directory stayed"
+    );
+}
+
+#[test]
+fn disk_probe_shows_the_exact_docker_command_before_it_runs_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let log = f.dir.join("docker.log");
+    let (path, _) = fake_docker(&f, &format!("echo \"$@\" >> {log:?}"));
+    let volume = f.dir.join("vol");
+    std::fs::create_dir_all(&volume).unwrap();
+    let mut c = f.mcp_with(&config, Some(&path), &[]);
+    let (_, first) = asked(&mut c, "depot_disk_probe", &json!({"volumes": [volume]}));
+    let message = first["inputRequests"]["confirm"]["params"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no message in {first}"));
+    for part in ["docker run", "--network none", "python3", ":/probe"] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+    assert!(!log.exists(), "docker ran before the answer");
+}
+
+#[test]
+fn config_set_cannot_change_where_the_token_goes_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let before = std::fs::read(&config).unwrap();
+    let mut c = f.mcp(&config, None);
+    for (key, value) in [
+        ("client.url", "https://two.example:1"),
+        ("client.token_file", "/etc/other-token"),
+        ("client.ca_file", "/etc/other-ca.pem"),
+    ] {
+        let reply = c
+            .call("depot_config_set", json!({"key": key, "value": value}))
+            .unwrap();
+        assert_eq!(reply["isError"], true, "{key}: {reply}");
+        let text = reply["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("busfactory depot config set"),
+            "{key}: {text}"
+        );
+        assert!(!text.contains(value), "{key}: {text}");
+    }
+    assert_eq!(std::fs::read(&config).unwrap(), before);
+}
+
+#[test]
+fn restart_does_not_write_to_the_mcp_stream_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let (path, _) = fake_docker(
+        &f,
+        r#"case "$1" in inspect) echo true;; restart) echo depot-coordinator;; esac"#,
+    );
+    let mut c = f.mcp(&config, Some(&path));
+    let done = answer(&mut c, "depot_restart", json!({"reason": "stdout test"}));
+    assert_eq!(done["restarted"], "depot-coordinator", "{done}");
+    let (_, lines) = c.finish();
+    assert_eq!(lines_that_are_not_json_rpc(&lines), Vec::<String>::new());
+}
+
+#[test]
+fn restart_with_json_prints_only_json_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let (path, _) = fake_docker(
+        &f,
+        r#"case "$1" in inspect) echo true;; restart) echo depot-coordinator;; esac"#,
+    );
+    let (code, body) = f.cli(
+        &config,
+        Some(&path),
+        &["restart", "--reason", "stdout test"],
+    );
+    assert_eq!(code, 0, "{body}");
+    assert_eq!(body["restarted"], "depot-coordinator", "{body}");
+}
+
+#[test]
+fn the_tools_that_change_the_pools_machines_are_refused_for_a_client_that_cannot_be_asked_818() {
+    let home = xdg_temp();
+    let f = fleet(home.path());
+    let config = f.operator();
+    let log = f.dir.join("docker.log");
+    let (path, _) = fake_docker(&f, &format!("echo \"$@\" >> {log:?}"));
+    let volume = f.dir.join("vol");
+    std::fs::create_dir_all(&volume).unwrap();
+    let mut c = f.mcp_with(&config, Some(&path), &[]);
+    for (tool, args) in [
+        ("depot_guard_update", json!({"bus": "b"})),
+        ("depot_yard_maintain", json!({"name": "b"})),
+        ("depot_bus_check_out", json!({"name": "b"})),
+        ("depot_disk_probe", json!({"volumes": [volume]})),
+    ] {
+        let text = blocked(&mut c, tool, args);
+        assert!(text.contains("cannot be asked"), "{tool}: {text}");
+    }
+    assert!(!log.exists(), "docker ran");
 }

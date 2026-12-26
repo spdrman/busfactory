@@ -617,3 +617,24 @@ fn the_tools_that_destroy_ask_first_and_say_what_they_will_do_799() {
         .confirmation_form("depot_yard_maintain", &json!({ "name": "MARS" }))
         .is_none());
 }
+
+#[test]
+fn a_guard_update_with_a_gpu_image_says_the_service_gets_the_docker_socket_818() {
+    let r = rig();
+    let form = r
+        .server
+        .confirmation_form(
+            "depot_guard_update",
+            &json!({ "bus": "alpha", "gpu_image": "probe:1" }),
+        )
+        .expect("a form");
+    let said = serde_json::to_string(&form).unwrap();
+    assert!(said.contains("Docker socket"), "{said}");
+    let plain = serde_json::to_string(
+        &r.server
+            .confirmation_form("depot_guard_update", &json!({ "bus": "alpha" }))
+            .expect("a form"),
+    )
+    .unwrap();
+    assert!(!plain.contains("Docker socket"), "{plain}");
+}

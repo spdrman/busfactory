@@ -504,3 +504,65 @@ fn j799_5_no_tool_that_changes_an_account_is_ever_listed() {
         );
     }
 }
+
+#[test]
+fn j818_the_form_says_whether_the_program_is_on_the_allowlist_and_which_way() {
+    let (s, home) = server(true);
+    publish(&home, "0.1.0");
+    let said = |spec: &str| {
+        serde_json::to_string(
+            &s.confirmation_form("extension_install", &json!({ "spec": spec }))
+                .unwrap_or_else(|| panic!("{spec}: no form")),
+        )
+        .unwrap()
+    };
+    let off = said(&format!("{ID}@0.1.0"));
+    assert!(
+        off.contains("not on the host's allowlist, so it will not run"),
+        "{off}"
+    );
+    assert!(!off.contains("(on the host's allowlist)"), "{off}");
+
+    let dir = package(&home, "0.2.0");
+    let manifest = dir.join("busfactory-extension.toml");
+    let body = std::fs::read_to_string(&manifest).unwrap().replace(
+        "executable_candidates = [\"examplecli\"]",
+        "executable_candidates = [\"claude\"]",
+    );
+    std::fs::write(&manifest, body).unwrap();
+    Registry::publish(&registry_dir(&home), &dir).unwrap();
+    let on = said(&format!("{ID}@0.2.0"));
+    assert!(
+        on.contains("program claude (on the host's allowlist)"),
+        "{on}"
+    );
+    assert!(!on.contains("so it will not run"), "{on}");
+}
+
+#[test]
+fn j818_a_registry_that_changed_after_the_question_is_not_what_was_approved() {
+    let (s, home) = server(true);
+    publish(&home, "0.1.0");
+    let client = Implementation::new("claude-code", "1");
+    let args = json!({ "spec": ID });
+    let state = s
+        .confirmation_ask("extension_install", &args, Some(&client))
+        .expect("a form")
+        .request_state
+        .expect("a state");
+    let same = s
+        .confirmation_resume("extension_install", &args, Some(&client), &state, None)
+        .unwrap_err();
+    assert!(same.contains("no answer"), "{same}");
+
+    let state = s
+        .confirmation_ask("extension_install", &args, Some(&client))
+        .expect("a form")
+        .request_state
+        .expect("a state");
+    publish(&home, "0.2.0");
+    let changed = s
+        .confirmation_resume("extension_install", &args, Some(&client), &state, None)
+        .unwrap_err();
+    assert!(changed.contains("not valid"), "{changed}");
+}
