@@ -18,6 +18,7 @@ mod depot_fleet;
 mod digest;
 mod extension_tools;
 mod hosts;
+mod journey;
 mod limits;
 mod more;
 mod plan;
@@ -58,6 +59,7 @@ pub use depot::{Depot, Stage, DEPOT_LOG_MAX_BYTES};
 pub use depot_admin::DepotAdmin;
 pub use depot_fleet::{Fleet, GuardPlan};
 pub use hosts::SshShell;
+pub use journey::{journey_tool_names, JourneyAsk, JourneyServer};
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,
@@ -474,7 +476,11 @@ impl Server {
             Some(a) => a.plan().given.clone(),
             None => args.map_or(Value::Null, Value::Object),
         };
-        let (mut run, mut session) = (None, None);
+        let mut session = None;
+        let mut run = run::Called {
+            id: None,
+            max_cost_usd: approved.as_ref().and_then(Approved::max_cost_usd),
+        };
         let who = self.who(client);
         let ticket = self.ticket(name, &args, approved);
         let result = match self.admit(name, &args, now, who) {
@@ -483,7 +489,7 @@ impl Server {
             Err(e) => Err(e),
         };
         let ok = result.as_ref().is_ok_and(|r| r.is_error != Some(true));
-        let run = run.or_else(|| {
+        let run = run.id.or_else(|| {
             let given = args.get("execution")?.as_str()?;
             (given.starts_with("execution-") && given.len() <= 40).then(|| given.to_owned())
         });
@@ -677,7 +683,7 @@ impl Server {
         ticket: &confirm::Ticket,
         client: &str,
         now: Instant,
-        run: &mut Option<String>,
+        run: &mut run::Called,
         session: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
         let (name, args) = (ticket.name(), ticket.args());
@@ -728,7 +734,7 @@ impl Server {
             "route_run" => self.route_run(args, now, run),
             "driver_run" => self.driver_run(args, now, run),
             "journey_resume" => self.journey_resume(args, now, run),
-            "execution_status" | "execution_cancel" => self.run_tool(name, args, run),
+            "execution_status" | "execution_cancel" => self.run_tool(name, args, &mut run.id),
             n if cmd::is_tool(n) => self.command_tool(n, args, now),
             n if more::is_tool(n) => self.more_tool(n, args, now),
             n if extension_tools::is_ours(n) => self.extension_admin_tool(n, args),
@@ -969,7 +975,7 @@ impl ServerHandler for Server {
 
 /// Serves `server` on stdin and stdout until the client closes stdin. Nothing else writes to
 /// stdout.
-pub fn serve_stdio(server: Server) -> Result<(), String> {
+pub fn serve_stdio(server: impl ServerHandler) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

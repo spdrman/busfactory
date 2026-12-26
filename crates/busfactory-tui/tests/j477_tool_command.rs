@@ -52,6 +52,7 @@ fn keyboard(line: &str) -> Result<Vec<Msg>, String> {
         mcp: true,
         account_names: &[],
         attached_routes: &[],
+        without_lead: &[],
     };
     match commands::send(line, &env) {
         Sent::Msgs(m) => Ok(m),

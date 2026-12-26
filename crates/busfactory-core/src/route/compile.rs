@@ -16,9 +16,10 @@ use super::graph::{self, Dag};
 use super::jev::{self, Request};
 use super::{driver_handoff, reads, Capability, Mode, Problem, Route, Runtime};
 use crate::driver::def::{model_str, to_json};
-use crate::driver::{DriverDef, Scope};
+use crate::driver::{DriverDef, Isolation, PermissionMode, Scope, ToolPattern};
 use crate::ids::DriverName;
 use crate::persist::fs::version_refusal;
+use crate::tools::effective_tools;
 use crate::Redactor;
 
 pub const PLAN_VERSION: u32 = 2;
@@ -214,6 +215,104 @@ fn claude_model(def: &DriverDef) -> Option<&str> {
     ["haiku", "sonnet", "opus"].contains(&m).then_some(m)
 }
 
+fn live_invocation(
+    wf: &Route,
+    drivers: &IndexMap<DriverName, DriverDef>,
+    i: usize,
+) -> Result<Value, String> {
+    use crate::live::PermissionMode as Live;
+    let stop = &wf.stops[i];
+    let def = &drivers[&stop.driver];
+    let config = wf.live.clone().unwrap_or_default();
+    let effective = effective_tools(def, def.role, 1, false, u8::MAX);
+    let refused = |p: &ToolPattern| {
+        format!(
+            "driver {} has the tool rule `{p}`, which a live CLI cannot hold: use a driver without it, or leave live out",
+            stop.driver
+        )
+    };
+    let bounded = effective
+        .allow
+        .iter()
+        .find(|p| p.spec.is_some() && claude_tool(&p.tool).is_some());
+    if let Some(p) = bounded {
+        return Err(refused(p));
+    }
+    let mut denied = Vec::new();
+    for p in &effective.deny {
+        match (claude_tool(&p.tool), &p.spec) {
+            (Some("Bash"), Some(spec)) => denied.push(format!("Bash({spec})")),
+            (Some(_), _) => return Err(refused(p)),
+            (None, _) => {}
+        }
+    }
+    let claudes = |m: &str| {
+        let base = m.strip_suffix("[1m]").unwrap_or(m);
+        ["haiku", "sonnet", "opus"].contains(&base) || base.starts_with("claude-")
+    };
+    let mut not_held: Vec<String> = Vec::new();
+    let (model, model_from) = match (&stop.model, model_str(&def.model)) {
+        (Some(m), _) if claudes(m) => (Some(m.clone()), "the stop"),
+        (Some(m), _) => {
+            return Err(format!(
+                "model `{m}` is not one the claude program takes: want haiku, sonnet, opus or a claude- name"
+            ))
+        }
+        (None, m) if claudes(m) => (Some(m.to_owned()), "the driver"),
+        (None, m) => {
+            if m != "inherit" {
+                not_held.push(format!("model {m}"));
+            }
+            (None, "the CLI's own setting")
+        }
+    };
+    let mode = match (def.permission_mode, config.permission_mode) {
+        (PermissionMode::Plan, _) | (_, Live::Plan) => Live::Plan,
+        (PermissionMode::DontAsk, _) | (_, Live::DontAsk) => Live::DontAsk,
+        (_, route) => route,
+    };
+    if wf
+        .stops
+        .iter()
+        .enumerate()
+        .any(|(n, s)| s.parent.as_deref() == Some(wf.key(i)) && wf.native(n))
+    {
+        return Err(
+            "a live CLI starts no native stops: give them a CLI of their own, or leave live out"
+                .into(),
+        );
+    }
+    for (name, asked) in [
+        ("max_turns", def.max_turns.is_some()),
+        ("max_tokens_total", def.max_tokens_total.is_some()),
+        ("hooks", to_json(def).get("hooks").is_some()),
+        ("skills", !def.skills.is_empty()),
+        ("effort", def.effort.is_some()),
+        ("memory", def.memory.is_some()),
+        ("omit_project_rules", def.omit_project_rules),
+        ("isolation", def.isolation != Isolation::None),
+    ] {
+        if asked {
+            not_held.push(name.to_owned());
+        }
+    }
+    Ok(json!({
+        "kind": "live_cli",
+        "driver": stop.driver.as_str(),
+        "child": "an interactive claude in a pty, one CLI per attempt",
+        "prompt_via": "bracketed paste, never an argument",
+        "permission_mode": mode,
+        "mcp_tools": config.mcp,
+        "tools": claude_tools(def, false),
+        "denied_tools": denied,
+        "model": model,
+        "model_from": model_from,
+        "instructions": def.system_prompt.replace("\r\n", "\n"),
+        "max_cost_usd": def.max_cost_usd,
+        "not_held": not_held,
+    }))
+}
+
 /// The native subagents stop `parent` launches, as Claude Code's `--agents` JSON takes them: the
 /// definition's prompt first (stable across routes, so cache friendly) and the stop's after it.
 pub fn native_drivers(
@@ -270,7 +369,7 @@ pub fn compile(
     }
     // A native subagent's definition is copied into the plan as it is, so it is held to the same rule.
     for (i, s) in wf.stops.iter().enumerate() {
-        if let Some(def) = drivers.get(&s.driver).filter(|_| wf.native(i)) {
+        if let Some(def) = drivers.get(&s.driver).filter(|_| wf.native(i) || s.live) {
             for (what, text) in [
                 ("prompt", &def.system_prompt),
                 ("description", &def.description),
@@ -302,6 +401,17 @@ pub fn compile(
         drivers,
         &crate::live_tools::LiveTools::default(),
     ));
+    for (i, s) in wf.stops.iter().enumerate() {
+        if s.live && drivers.contains_key(&s.driver) {
+            if let Err(message) = live_invocation(wf, drivers, i) {
+                problems.push(Problem {
+                    stop: Some(i + 1),
+                    field: Some("live".into()),
+                    message,
+                });
+            }
+        }
+    }
     if !problems.is_empty() {
         return Err(problems);
     }
@@ -507,6 +617,11 @@ pub fn compile(
                     "parent": parent.map(|p| wf.key(p)),
                     "isolation": s.isolation,
                 }),
+                Runtime::ClaudeCli if s.live => {
+                    let mut live = live_invocation(wf, drivers, i).unwrap_or_default();
+                    live["parent"] = json!(parent.map(|p| wf.key(p)));
+                    live
+                }
                 Runtime::ClaudeCli => claude_invocation(wf, drivers, i, &prompt_sha),
                 Runtime::CodexCli | Runtime::GeminiCli => json!({
                     "kind": "cli_shift",
@@ -563,6 +678,9 @@ pub fn compile(
         }
         if let Some(a) = &s.attach_to {
             stop["attach_to"] = json!(a);
+        }
+        if s.live {
+            stop["live"] = json!(true);
         }
         stops.push(stop);
     }
@@ -710,6 +828,9 @@ pub fn compile(
         let widest = crate::attach_pool::widest(wf);
         let lanes = limits.max_parallel.unwrap_or(1).max(1) as usize;
         plan["attached_sessions"] = json!({ "needed": widest.min(lanes), "widest": widest });
+    }
+    if let Some(live) = &wf.live {
+        plan["live"] = json!({ "permission_mode": live.permission_mode, "mcp": live.mcp, "max_cost_usd": live.max_cost_usd });
     }
     let hash = plan_hash(&plan);
     plan["plan_hash"] = json!(hash);

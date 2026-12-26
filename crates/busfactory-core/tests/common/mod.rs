@@ -722,6 +722,7 @@ pub fn cases() -> Vec<Case> {
                     runner: Some("chain".into()),
                     bundle: None,
                     all_attached: false,
+                    without_lead: false,
                 }],
                 shown: Some(RouteShown {
                     name: "review".into(),

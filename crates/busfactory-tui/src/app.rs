@@ -116,6 +116,9 @@ pub struct Options {
     pub remote_kick: Option<tokio::sync::broadcast::Sender<String>>,
     /// The pool of attached sessions the `route` tool queues its attached steps in (#479).
     pub attach_pool: Option<std::sync::Arc<busfactory_core::attach_pool::Shared>>,
+    /// The Journeys of live CLIs this process owns (#800).
+    pub live: Option<std::sync::Arc<busfactory_core::live::Journeys>>,
+    pub ending: Option<tokio_util::sync::CancellationToken>,
 }
 
 /// Validates the driver definition `name` (at `path`, if it has a file) and says what it found.
@@ -721,6 +724,13 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let mut mem = tokio::time::interval(Duration::from_secs(busfactory_core::mem::SAMPLE_SECS));
 
     let size = session.term.size()?;
+    let mut live = opts
+        .live
+        .take()
+        .map(|journeys| crate::journeys::Host::new(journeys, size));
+    let ending = opts.ending.take().unwrap_or_default();
+    let mut live_clock = tokio::time::interval(Duration::from_millis(200));
+    live_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     app.step(Msg::Resize {
         cols: size.width,
         rows: size.height,
@@ -823,6 +833,20 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 std::future::pending().await
             }
         };
+        let live_on = live.is_some();
+        let next_live = async {
+            match live.as_mut() {
+                Some(l) => l.heard().await,
+                None => std::future::pending().await,
+            }
+        };
+        let live_tick = async {
+            if live_on {
+                live_clock.tick().await;
+            } else {
+                std::future::pending().await
+            }
+        };
         let on_depot = Context::read(&app.graph).keys() == Ctx::Depot;
         let next_depot = async {
             match depot.as_mut() {
@@ -858,6 +882,26 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 ui.depot.apply(u);
             }
             _ = depot_tick => {}
+            Some(event) = next_live => {
+                ui.tabs.apply(&event);
+                ui.tabs_rev += 1;
+            }
+            () = live_tick => {
+                if let Some(l) = live.as_mut() {
+                    let idle = ui.tabs.is_empty();
+                    let mut refused = std::collections::BTreeMap::new();
+                    for begun in ui.leadless.iter().flat_map(|(tool, _)| tool.leadless_journeys()) {
+                        match (begun.resumes, begun.error) {
+                            (Some(id), Some(why)) => drop(refused.insert(id, why)),
+                            (Some(id), None) => drop(refused.remove(&id)),
+                            (None, _) => {}
+                        }
+                    }
+                    ui.tabs.set_refused(refused);
+                    l.look(&mut ui.tabs, ui.journals.as_deref(), ui.project.as_deref());
+                    ui.tabs_rev += u64::from(!idle || !ui.tabs.is_empty());
+                }
+            }
             Some(m) = rx.recv() => {
                 input.observe(&m);
                 step_written(&mut app, &mut writer, m)?;
@@ -893,11 +937,26 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                     let Ok(e) = ev_rx.try_recv() else { break };
                     batch.push(e);
                 }
+                if let Some(l) = live.as_mut() {
+                    let leadless = ui.leadless.clone();
+                    let mut decide = |action: &crate::journeys::Action| match (&leadless, action) {
+                        (Some((tool, stop)), crate::journeys::Action::CarryOn { journey }) => {
+                            tool.carry_on(*journey, stop).map(|_| ())
+                        }
+                        (Some((tool, _)), crate::journeys::Action::Discard { journey }) => {
+                            tool.discard(*journey)
+                        }
+                        _ => Err("this session has no route scheduler".to_owned()),
+                    };
+                    batch = l.take(batch, &mut ui.tabs, &mut decide);
+                    ui.tabs_rev += 1;
+                }
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, routes.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 done = terminal_events(
                     batch, &mut app, &mut ui, &mut input, &mut ctrl_c, opts.mouse, Instant::now(), &mut step,
                 )?;
             }
+            () = ending.cancelled() => {}
             () = tip_timer => {}
             _ = sample => {
                 if let Some(mib) = opts.mem.and_then(|f| f()) {
@@ -1004,8 +1063,16 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 let _ = Chrome::read(&app.graph).layout.save(file);
             }
         }
-        if app.should_quit() {
+        if ui.tabs.quit_agreed() || ending.is_cancelled() {
             break;
+        }
+        if app.should_quit() {
+            if !ui.tabs.ask_to_quit() {
+                break;
+            }
+            app.stay()?;
+            ui.tabs_rev += 1;
+            ui.draw(&mut session.term, &app.graph)?;
         }
     }
     if let Some(w) = writer.as_mut() {

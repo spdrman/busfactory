@@ -22,7 +22,7 @@ These are the crates with a `build.rs` (or a proc macro we rely on) in our tree,
 | `icu_normalizer_data`, `icu_properties_data` | `build.rs` only looks at the `ICU4X_DATA_DIR` environment variable (transitive, via `reqwest` and `url`) |
 | `proc-macro2`, `quote` | `build.rs` for compiler feature detection, under every proc macro below |
 | `ts-rs-macros` | proc macro behind `#[derive(TS)]` in `busfactory-bridge` (B1.3): generates the TypeScript DTO files in tests, nothing at run time |
-| `serde_derive`, `thiserror-impl`, `async-trait`, `tokio-macros`, `tracing-attributes`, `clap_derive` | proc macros for the derives and attributes the provider trait, the CLI and the tests use |
+| `serde_derive`, `thiserror-impl`, `async-trait`, `tokio-macros`, `tracing-attributes`, `clap_derive`, `vte_generate_state_changes` | proc macros for the derives and attributes the provider trait, the CLI and the tests use |
 
 `busfactory-graph` (A1.2) adds no row of its own: its `serde`, `serde_derive`, `proc-macro2` and `quote` are the ones above, and `smol_str`, `indexmap` and `base64` have no build script. Its dev-dependency `proptest` pulls in a few more (`getrandom`, `libc`, `zerocopy`, `num-traits`), which only run in tests.
 
@@ -106,4 +106,8 @@ Crates in that set that run code at build time:
 
 ## OTLP export (A3.2)
 
-`busfactory-otel` is the one crate outside the provider crates that opens a socket, and only when the user configures a destination (no `OTEL_*` variable switches it on; reqwest's usual proxy variables still apply to a configured destination). It uses `reqwest` 0.12 with the `blocking` feature and the same rustls setup as the provider crates, on its own thread with a hard timeout. The span mapping itself is pure and lives in `busfactory-trace`, which still has no network code.
+`busfactory-otel` is the one crate outside the provider crates that opens a socket, and only when the user configures a destination (for live journeys, `OTEL_EXPORTER_OTLP_ENDPOINT` in the environment of the process and nothing in a project, https or loopback only, docs/OTEL.md; reqwest's usual proxy variables still apply to a configured destination). It uses `reqwest` 0.12 with the `blocking` feature and the same rustls setup as the provider crates, on its own thread with a hard timeout. The span mapping itself is pure and lives in `busfactory-trace`, which still has no network code.
+
+## The terminal grid of live CLIs (#800.1)
+
+`vt100` 0.15 turns what a live CLI prints into a grid of text with 1,000 lines of scrollback, so a person can look at the CLI in a tab. It is a plain dependency of `busfactory-supervisor` only, and only `crates/busfactory-supervisor/src/pty/` names it. It has no `build.rs`. It brings `vte` (with one proc macro, `vte_generate_state_changes`), `arrayvec` and an older `unicode-width` into the lock. Nothing in busfactory decides anything from the grid: states come from the CLI's hooks (docs/spec/live-clis.md, section 3). The pty itself is opened with `rustix` (features `pty` and `termios`), so the crate keeps `#![forbid(unsafe_code)]`.

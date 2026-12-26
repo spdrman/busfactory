@@ -190,6 +190,8 @@ fn only_accept_with_the_exact_name_goes_on() {
         json!({ "name": "ship" }),
         json!({ "name": "ship", "max_cost_usd": 5.01 }),
         json!({ "name": "ship", "max_cost_usd": 0 }),
+        json!({ "name": "ship", "max_cost_usd": -1 }),
+        json!({ "name": "ship", "max_cost_usd": "2" }),
     ] {
         assert!(
             server

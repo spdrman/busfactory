@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use crate::cli::{DriverCmd, Global};
 use crate::driver_track;
 use crate::providers::{os_factories, provider_configs};
+use crate::startup::warn_once;
 
 /// What every subcommand starts from: where definitions live and the config that says so.
 pub(crate) struct Env {
@@ -35,9 +36,7 @@ impl Env {
             &paths.config_file(),
             Some(&project_dir(&cwd).join("settings.toml")),
         )?;
-        for w in &loaded.warnings {
-            eprintln!("busfactory: warning: {w}");
-        }
+        warn_once(&loaded.warnings);
         Ok(Self {
             user_dir: paths.config.join("drivers"),
             cwd,
@@ -91,9 +90,7 @@ impl Env {
             &self.dirs(&self.config.drivers.trusted_dirs),
         )
         .map_err(|e| BusfactoryError::Usage(e.to_string()))?;
-        for w in &found.warnings {
-            eprintln!("busfactory: warning: {w}");
-        }
+        warn_once(&found.warnings);
         Ok(found)
     }
 }

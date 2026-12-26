@@ -44,6 +44,7 @@ mod approval {
 
     pub struct Approved {
         plan: Plan,
+        max_cost_usd: Option<f64>,
     }
 
     impl std::fmt::Debug for Approved {
@@ -55,8 +56,12 @@ mod approval {
     }
 
     impl Approved {
-        pub(super) fn new(plan: Plan) -> Self {
-            Self { plan }
+        pub(super) fn new(plan: Plan, max_cost_usd: Option<f64>) -> Self {
+            Self { plan, max_cost_usd }
+        }
+
+        pub(crate) fn max_cost_usd(&self) -> Option<f64> {
+            self.max_cost_usd
         }
 
         pub fn tool(&self) -> &str {
@@ -687,7 +692,7 @@ impl Server {
             properties["max_cost_usd"] = json!({
                 "type": "number",
                 "title": "Cost cap (USD)",
-                "description": format!("The most this run may spend, at most {cap} USD."),
+                "description": format!("The run stops once it cost this much, and can go over by one message. {cap} USD is the highest limit you can give."),
                 "minimum": 0,
                 "maximum": cap,
             });
@@ -745,14 +750,12 @@ impl Server {
         own.map(str::to_owned)
     }
 
-    /// Whether the user's answer lets the call go on. `Err` is the sentence for the `isError`
-    /// result and names the user's choice.
     pub fn confirmation_check(
         &self,
         tool: &str,
         args: &Value,
         answer: &ElicitResult,
-    ) -> Result<(), String> {
+    ) -> Result<Option<f64>, String> {
         match answer.action {
             ElicitationAction::Accept => {}
             ElicitationAction::Decline => {
@@ -774,22 +777,18 @@ impl Server {
                 false => "the name typed in the confirmation is not the route's name, so nothing was written or started".into(),
             });
         }
-        if let Some(cap) = self
-            .confirm
-            .config
-            .run_cap_usd
-            .filter(|_| cost_capped(tool))
-        {
-            let cost = content
-                .and_then(|c| c.get("max_cost_usd"))
-                .and_then(Value::as_f64);
-            if !cost.is_some_and(|c| c > 0.0 && c <= cap) {
-                return Err(format!(
-                    "the confirmed cost cap is missing or not between 0 and {cap} USD, so nothing was started"
-                ));
-            }
-        }
-        Ok(())
+        self.confirmed_cost(tool, content.and_then(|c| c.get("max_cost_usd")))
+    }
+
+    fn confirmed_cost(&self, tool: &str, typed: Option<&Value>) -> Result<Option<f64>, String> {
+        let cap = self.confirm.config.run_cap_usd;
+        let Some(cap) = cap.filter(|_| cost_capped(tool)) else {
+            return Ok(None);
+        };
+        let typed = typed.and_then(Value::as_f64);
+        typed.filter(|usd| *usd > 0.0 && *usd <= cap).map(Some).ok_or_else(|| {
+            format!("the confirmed cost cap is missing or not between 0 and {cap} USD, so nothing was started")
+        })
     }
 
     /// The `2026-07-28` first leg: the form and a sealed `requestState`.
@@ -905,9 +904,9 @@ impl Server {
         let answer: ElicitResult = serde_json::from_value(answer.clone()).map_err(|_| {
             "the answer to the confirmation is not an elicitation result".to_owned()
         })?;
-        self.confirmation_check(tool, args, &answer)?;
+        let max_cost_usd = self.confirmation_check(tool, args, &answer)?;
         self.note_answer(tool, args, client, None);
-        Ok(Approved::new(plan))
+        Ok(Approved::new(plan, max_cost_usd))
     }
 
     fn note_answer(
@@ -1049,7 +1048,7 @@ impl Server {
             match context.peer.create_elicitation_with_timeout(form, Some(ASK_TIMEOUT)).await {
                 Ok(answer) => match self.confirmation_check(tool, &args, &answer) {
                     Err(why) => Err(why),
-                    Ok(()) => {
+                    Ok(max_cost_usd) => {
                         self.shared.sync(who);
                         let again = self.world(tool, &args).await;
                         let still_on = self.shared.lists(who, tool);
@@ -1059,7 +1058,7 @@ impl Server {
                             }
                             Ok(now) if now.fingerprint() == plan.fingerprint() => {
                                 self.note_answer(tool, &args, client, addr);
-                                Ok(Approved::new(now))
+                                Ok(Approved::new(now, max_cost_usd))
                             }
                             _ => Err("what the call would do changed after the question was put, so nothing was written or started. Call the tool again to be asked again".to_owned()),
                         }

@@ -104,7 +104,7 @@ fn an_approval_stops_route_run_and_resume_carries_it_on() {
         None,
         &["run", "held", "the bug"],
     );
-    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    assert_eq!(first.status.code(), Some(9), "{}", stderr(&first));
     assert_eq!(drivers(&first), ["lead", "explore"]);
     let journals = named(h, "plan.json");
     assert_eq!(journals.len(), 1, "{journals:?}");
@@ -218,7 +218,7 @@ fn a_vendor_stop_without_its_extension_fails_and_says_what_to_install() {
     route(h, "vendor", VENDOR);
     let bin = stand_in(h);
     let out = scripted(h, &["no"], Some(&bin), &["run", "vendor", "the diff"]);
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(10), "{}", stderr(&out));
     // The run says whose project it is, so another project's screen does not follow it (#518).
     let project = h.join("proj").canonicalize().unwrap();
     for kept in named(h, "project.txt") {
