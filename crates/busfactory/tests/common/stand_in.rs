@@ -29,7 +29,7 @@ exec '{}' --exact stand_in --ignored --nocapture
     );
     let tools = [
         "sh", "stty", "cat", "git", "ps", "kill", "sleep", "printf", "env", "uname", "head", "tr",
-        "sed", "grep", "ls", "rm", "mkdir", "date", "id", "dirname", "basename",
+        "sed", "grep", "ls", "rm", "mkdir", "date", "id", "dirname", "basename", "setsid",
     ];
     for tool in tools {
         let real = ["/usr/bin", "/bin"].map(|dir| Path::new(dir).join(tool));
@@ -40,6 +40,28 @@ exec '{}' --exact stand_in --ignored --nocapture
     let exe = bin.join("claude");
     std::fs::write(&exe, script).unwrap();
     std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+pub fn only_path(home: &Path) -> PathBuf {
+    let bin = home.join("bin");
+    let claude = bin.join("claude");
+    if let Ok(found) = std::fs::symlink_metadata(&claude) {
+        assert!(found.is_file(), "a link could lead to a real claude");
+        let script = std::fs::read_to_string(&claude).expect("a stand-in is a script");
+        assert!(
+            script.starts_with("#!/bin/sh") && script.contains("2.1.311 (Claude Code)"),
+            "only a stand-in may be started: {script}"
+        );
+    }
+    for tool in std::fs::read_dir(&bin).into_iter().flatten().flatten() {
+        let leads_to = tool.path().canonicalize().unwrap();
+        assert!(
+            tool.file_name() == "claude" || !leads_to.to_string_lossy().contains("claude"),
+            "{}",
+            leads_to.display()
+        );
+    }
+    bin
 }
 
 pub fn log(home: &Path) -> Vec<Value> {

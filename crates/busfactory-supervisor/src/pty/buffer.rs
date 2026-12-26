@@ -7,6 +7,8 @@ thread_local! {
     static CONTAINED: Cell<bool> = const { Cell::new(false) };
 }
 
+static QUIET: Once = Once::new();
+
 pub struct ScreenBuffer {
     parser: vt100::Parser,
     rows: NonZeroU16,
@@ -33,7 +35,6 @@ fn read(parser: &mut vt100::Parser) -> (Vec<String>, Option<(u16, u16)>) {
 
 impl ScreenBuffer {
     pub fn new(rows: u16, cols: u16, history: usize) -> Self {
-        static QUIET: Once = Once::new();
         QUIET.call_once(|| {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
@@ -50,6 +51,10 @@ impl ScreenBuffer {
             history,
             rebuilt: 0,
         }
+    }
+
+    pub fn any_yet() -> bool {
+        QUIET.is_completed()
     }
 
     pub fn process(&mut self, bytes: &[u8]) {

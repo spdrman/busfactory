@@ -668,8 +668,27 @@ fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), Busfa
             error: String::new(),
         });
     }
+    #[cfg(unix)]
+    debug_assert!(
+        !busfactory_supervisor::pty::ScreenBuffer::any_yet(),
+        "the terminal UI installs its panic hook before the first screen buffer"
+    );
     let ran = rt.block_on(busfactory_tui::app::run(app, opts));
     if let Some(journeys) = &ctx.journeys {
+        let going = |j: &busfactory_core::live::Journey| {
+            let ended = |s: &busfactory_core::live::CliState| {
+                matches!(s, busfactory_core::live::CliState::Ended { .. })
+            };
+            j.clis.values().filter(|c| !ended(&c.state)).count()
+        };
+        let clis: usize = journeys.snapshot().values().map(going).sum();
+        if clis > 0 {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "busfactory: stopping {clis} live CLIs, which can take a few seconds"
+            );
+        }
         rt.block_on(journeys.quit());
     }
     stop.cancel();

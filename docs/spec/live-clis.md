@@ -91,7 +91,7 @@ The tools passed as allowed are busfactory's own for this CLI. Nothing else is p
 
 ## 6. Stopping
 
-`LiveCli::stop` sends SIGTERM to the process group, waits up to the grace period (5 seconds, `Limits::grace`), then sends SIGKILL and ends what is left with the existing sweep or subreaper. Nothing is typed to stop a CLI. The transcript is written as the session goes, so a stopped session can be resumed.
+`LiveCli::stop` sends SIGTERM to the process group, waits up to the grace period (5 seconds, `Limits::grace`), gives the Linux helper up to 3 seconds to end the tree, then sends SIGKILL and ends what is left with the existing sweep or subreaper. A Stop keeps its place until its CLI's whole tree is gone, so a CLI that ignores SIGTERM can hold it about ten seconds. The terminal UI goes on drawing meanwhile, and quitting says on stderr that it is stopping CLIs. Nothing is typed to stop a CLI. The transcript is written as the session goes, so a stopped session can be resumed.
 
 A Journey stops all its CLIs at the same time. When the terminal UI quits it stops the CLIs the same way and leaves the Journeys interrupted, not cancelled. It asks once while CLIs work (stay, or stop them and keep the Journeys for later). SIGTERM and SIGHUP do the second at once. Ctrl+C on `route run` cancels, as for every route. When busfactory dies, the kernel closes the terminals and the CLIs get SIGHUP. On Linux the subreaper also ends the tree.
 

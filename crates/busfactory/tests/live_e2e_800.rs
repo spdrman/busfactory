@@ -17,7 +17,7 @@ use busfactory_testkit::{xdg_temp, Xdg};
 use busfactory_trace::{otel, otel_cli, TraceStore};
 use common::{command, stderr};
 use serde_json::Value;
-use stand_in_claude::{install, log};
+use stand_in_claude::{install, log, only_path};
 use terminal::{Terminal, PATIENCE};
 use uuid::Uuid;
 
@@ -40,23 +40,6 @@ fn home() -> Xdg {
     home
 }
 
-fn only_the_stand_in(bin: &Path) {
-    let claude = bin.join("claude");
-    if let Ok(found) = std::fs::symlink_metadata(&claude) {
-        assert!(found.is_file(), "a link could lead to a real claude");
-        let script = std::fs::read_to_string(&claude).unwrap();
-        assert!(script.contains("stand_in"), "{script}");
-    }
-    for tool in std::fs::read_dir(bin).into_iter().flatten().flatten() {
-        let leads_to = tool.path().canonicalize().unwrap();
-        assert!(
-            tool.file_name() == "claude" || !leads_to.to_string_lossy().contains("claude"),
-            "{}",
-            leads_to.display()
-        );
-    }
-}
-
 fn paths(home: &Xdg) -> Paths {
     let home = home.path().display().to_string();
     Paths::resolve(|k| (k == "HOME").then(|| home.clone())).unwrap()
@@ -64,9 +47,7 @@ fn paths(home: &Xdg) -> Paths {
 
 fn program(home: &Xdg, args: &[&str]) -> Command {
     let mut c = command(home.path());
-    let bin = home.path().join("bin");
-    only_the_stand_in(&bin);
-    c.args(args).env("PATH", bin);
+    c.args(args).env("PATH", only_path(home.path()));
     c
 }
 

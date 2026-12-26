@@ -18,7 +18,7 @@ use busfactory_core::persist::paths::Paths;
 use busfactory_testkit::{xdg_temp, Xdg};
 use common::{command, stderr};
 use serde_json::Value;
-use stand_in_claude::{install, log};
+use stand_in_claude::{install, log, only_path};
 use terminal::Terminal;
 use uuid::Uuid;
 
@@ -64,8 +64,7 @@ fn home() -> Xdg {
 
 fn program(home: &Xdg, args: &[&str]) -> Command {
     let mut c = command(home.path());
-    let bin = home.path().join("bin");
-    c.args(args).env("PATH", bin);
+    c.args(args).env("PATH", only_path(home.path()));
     c
 }
 

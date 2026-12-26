@@ -12,13 +12,13 @@ use std::time::{Duration, Instant};
 
 use busfactory_testkit::{xdg_temp, Xdg};
 use common::command;
-use stand_in_claude::install;
+use stand_in_claude::{install, only_path};
 use terminal::{Terminal, PATIENCE};
 
 const HELP: &str = r##"#!/bin/sh
 case "$1" in
   --version) echo "2.1.311 (Claude Code)"; exit 0;;
-  --help) for f in --session-id --resume --permission-mode --settings --mcp-config --strict-mcp-config --allowedTools --model; do printf '  %s <value>  text\n' "$f"; done; exit 0;;
+  --help) for f in --session-id --resume --permission-mode --settings --mcp-config --strict-mcp-config --allowedTools --model --tools --disallowedTools --append-system-prompt; do printf '  %s <value>  text\n' "$f"; done; exit 0;;
 esac
 "##;
 
@@ -67,16 +67,18 @@ fn home() -> Xdg {
 
 fn program(home: &Xdg, args: &[&str]) -> Command {
     let mut c = command(home.path());
-    let bin = home.path().join("bin");
-    c.args(args)
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    c.args(args).env("PATH", only_path(home.path()));
     c
 }
 
 fn ready(home: &Xdg, name: &str) {
+    ready_with(home, name, "");
+}
+
+fn ready_with(home: &Xdg, name: &str, limits: &str) {
     let dir = home.path().join("proj/.busfactory/routes");
     std::fs::create_dir_all(&dir).unwrap();
-    let text = "[live]\npermission_mode = \"default\"\n\n[[stop]]\nid = \"work\"\ndriver = \"explore\"\nruntime = \"cli.claude\"\nlive = true\nprompt = '''{{input}}'''\n";
+    let text = format!("{limits}[live]\npermission_mode = \"default\"\n\n[[stop]]\nid = \"work\"\ndriver = \"explore\"\nruntime = \"cli.claude\"\nlive = true\nprompt = '''{{{{input}}}}'''\n");
     std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
     let mut t = Terminal::open(program(home, &["route", "approve", name]), 200, 60);
     t.shows("Type yes to approve");
@@ -222,4 +224,59 @@ fn issue_800_3_resizing_the_window_while_the_cli_prints_wide_text_never_freezes_
         (beat() > mark + 50).then_some(())
     });
     assert!(t.child.try_wait().unwrap().is_none());
+}
+
+#[test]
+fn issue_800_a_cli_that_will_not_stop_freezes_nothing_and_keeps_its_place_until_it_is_gone() {
+    let home = home();
+    let config = home.path().join(".config/busfactory");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("config.toml"),
+        "[limits]\nmax_clis_per_account = 1\n",
+    )
+    .unwrap();
+    ready_with(&home, "alpha", "[limits]\nmax_wall_seconds = 3\n\n");
+    ready(&home, "beta");
+    claude(&home, DETACHING);
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    let first = wait_for("the first three processes", || {
+        let all = pids(&home);
+        (all.len() == 3).then_some(all)
+    });
+    start(&mut t, "beta", "two");
+    t.shows("3 beta");
+    t.keys("\u{1b}3");
+    t.shows("work waits");
+    let mut slowest = Duration::ZERO;
+    let all = loop {
+        let began = Instant::now();
+        t.keys("\u{1b}2");
+        t.until("alpha is in front", |s| s.contains("[2 alpha"));
+        t.keys("\u{1b}3");
+        t.until("beta is in front", |s| s.contains("[3 beta"));
+        slowest = slowest.max(began.elapsed());
+        let all = pids(&home);
+        if all.len() > 3 {
+            break all;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let early = running(&first);
+    assert!(
+        slowest < Duration::from_secs(2),
+        "a tab switch took {slowest:?}"
+    );
+    t.keys("\u{3}");
+    t.shows("Quit busfactory?");
+    t.keys("\u{3}");
+    let began = Instant::now();
+    t.ended();
+    let took = began.elapsed();
+    let left = running(&pids(&home));
+    kill_all(&left);
+    assert!(early.is_empty(), "{early:?} still ran beside {all:?}");
+    assert!(left.is_empty(), "{left:?} still ran after quitting");
+    assert!(took < Duration::from_secs(20), "quitting took {took:?}");
 }
