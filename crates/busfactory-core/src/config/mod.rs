@@ -5,7 +5,9 @@ pub mod edit;
 mod load;
 mod timetable;
 
-pub use load::{find_line, load, parse_file, save_control, ConfigFileError, Loaded};
+pub use load::{
+    find_line, load, load_texts, parse_file, read_text, save_control, ConfigFileError, Loaded,
+};
 pub use timetable::{argv, crontab, env, launchd, systemd, Cron, Timetable};
 
 use std::collections::BTreeMap;

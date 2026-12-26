@@ -45,6 +45,7 @@ pub struct Port {
     pub project_entries: usize,
     pub max_cost_usd: Option<f64>,
     pub run_cost: Option<Arc<RunCost>>,
+    pub pinned: Option<(Uuid, Value)>,
 }
 
 /// The extension's engine, with the CLI's answer kept on the side. The trace itself stays
@@ -117,6 +118,11 @@ impl RoutePort for Port {
 
     fn project_entries(&self) -> usize {
         self.project_entries
+    }
+
+    fn pinned_plan(&self, journey: Uuid) -> Option<Value> {
+        let (id, plan) = self.pinned.as_ref()?;
+        (*id == journey).then(|| plan.clone())
     }
 
     fn max_cost_usd(&self) -> Option<f64> {

@@ -81,6 +81,7 @@ pub struct Ctx {
     pub cwd: PathBuf,
     pub paths: Option<Paths>,
     pub loaded: Option<Loaded>,
+    pub start: Option<crate::start::Start>,
     pub session: Option<Session>,
     pub app: Option<App<MiniGraph>>,
     pub drivers: Option<Discovered>,
@@ -140,6 +141,7 @@ impl Ctx {
             cwd: PathBuf::new(),
             paths: None,
             loaded: None,
+            start: None,
             session: None,
             app: None,
             drivers: None,
@@ -335,7 +337,10 @@ impl Step for LoadConfig {
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
         let paths = ctx.global.paths()?;
         let project = project_dir(&ctx.cwd).join("settings.toml");
-        let mut loaded = config::load(&paths.config_file(), Some(&project))?;
+        let mut loaded = match &ctx.start {
+            Some(start) => start.loaded.clone(),
+            None => config::load(&paths.config_file(), Some(&project))?,
+        };
         warn_once(&loaded.warnings);
         ctx.max_cost_usd = crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
         ctx.run_cost = (!ctx.interactive).then(|| Arc::new(RunCost::new(ctx.max_cost_usd)));
@@ -494,14 +499,17 @@ impl Step for DiscoverDrivers {
             .ok_or_else(|| not_ready("config"))?
             .config;
         let dirs = |v: &[String]| -> Vec<PathBuf> { v.iter().map(|d| ctx.cwd.join(d)).collect() };
-        let found = discover(
-            ctx.global.drivers.as_deref(),
-            &ctx.cwd,
-            Some(&paths.config.join("drivers")),
-            &dirs(&cfg.drivers.extra_dirs),
-            &dirs(&cfg.drivers.trusted_dirs),
-        )
-        .map_err(|e| BusfactoryError::Usage(e.to_string()))?;
+        let found = match &ctx.start {
+            Some(start) => start.drivers.clone(),
+            None => discover(
+                ctx.global.drivers.as_deref(),
+                &ctx.cwd,
+                Some(&paths.config.join("drivers")),
+                &dirs(&cfg.drivers.extra_dirs),
+                &dirs(&cfg.drivers.trusted_dirs),
+            )
+            .map_err(|e| BusfactoryError::Usage(e.to_string()))?,
+        };
         warn_once(&found.warnings);
         let app = ctx.app.as_mut().ok_or_else(|| not_ready("graph"))?;
         app.step(Msg::DriversReloaded {
@@ -584,10 +592,16 @@ impl Step for LoadAccounts {
             .ok_or_else(|| not_ready("config"))?
             .config;
 
-        let script_text = match &ctx.run.script {
-            Some(p) => std::fs::read_to_string(p)?,
-            None => include_str!("../assets/explore.ron").to_owned(),
+        let given = match &ctx.start {
+            Some(start) => start.script.clone(),
+            None => ctx
+                .run
+                .script
+                .as_deref()
+                .map(crate::start::read_script)
+                .transpose()?,
         };
+        let script_text = given.unwrap_or_else(|| include_str!("../assets/explore.ron").to_owned());
         let script = Script::from_ron(&script_text)
             .map_err(|e| BusfactoryError::Usage(format!("script: {e}")))?;
         let mut factories: Vec<Box<dyn ProviderFactory>> =
@@ -785,12 +799,13 @@ impl Step for EnterLoop {
         if let (Some(name), None) = (ctx.run.route.clone(), &resume) {
             // The scheduler runs what the chain runner calls plan-only (#427); what neither can
             // run is refused here, before anything starts.
-            let found = busfactory_core::route::list(&route_dirs)
-                .into_iter()
-                .find(|f| f.name == name)
-                .ok_or_else(|| {
-                    BusfactoryError::Usage(format!("no route named {name} (busfactory route list)"))
-                })?;
+            let listed = match &ctx.start {
+                Some(start) => start.routes.clone(),
+                None => busfactory_core::route::list(&route_dirs),
+            };
+            let found = listed.into_iter().find(|f| f.name == name).ok_or_else(|| {
+                BusfactoryError::Usage(format!("no route named {name} (busfactory route list)"))
+            })?;
             let wf = found.trusted().map_err(BusfactoryError::Usage)?;
             if let Some(why) = busfactory_core::route::host::unhosted(wf) {
                 return Err(BusfactoryError::Usage(why));
@@ -1072,16 +1087,25 @@ impl Step for EnterLoop {
                 max_cost_usd: ctx.max_cost_usd,
                 run_cost: ctx.run_cost.clone(),
                 project_entries: cfg.limits.max_project_entries,
+                pinned: ctx
+                    .start
+                    .as_ref()
+                    .and_then(|s| s.saved.as_ref())
+                    .map(|s| (s.id, s.plan.clone())),
             }),
         };
-        let route = Arc::new(RunRoute::new(
+        let mut route = RunRoute::new(
             orch.clone(),
             hooks.clone(),
             route_dirs.clone(),
             to_attached,
             Some(timetable),
             ctx.attach_pool.clone(),
-        ));
+        );
+        if let Some(start) = &ctx.start {
+            route = route.with_routes(start.routes.clone());
+        }
+        let route = Arc::new(route);
         ctx.route_tool = Some(route.clone());
         registry.register(route);
         registry.register(Arc::new(AssignDriver::new(orch.clone())));
@@ -1357,7 +1381,7 @@ impl Step for EnterLoop {
             }
         }
 
-        if cfg.drivers.reload_on_change {
+        if cfg.drivers.reload_on_change && ctx.start.is_none() {
             let (cli_json, cwd) = (ctx.global.drivers.clone(), ctx.cwd.clone());
             let user_dir = paths.config.join("drivers");
             let dirs = |v: &[String]| -> Vec<PathBuf> { v.iter().map(|d| cwd.join(d)).collect() };
@@ -1628,6 +1652,7 @@ mod tests {
                 approve: Vec::new(),
                 reconcile: Vec::new(),
                 carry_on: None,
+                ask_approval: false,
                 max_parallel: None,
                 headless: false,
             },

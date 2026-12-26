@@ -806,6 +806,7 @@ impl Runs {
                     .or(v.exit_code)
                     .or(Some(if v.cancelled { 7 } else { 1 }));
                 v.status = match v.ended_as.take() {
+                    Some(s) if s == "completed" && v.exit_code == Some(6) => "refused".into(),
                     Some(s) => s,
                     None if v.cancelled => "cancelled".into(),
                     None => "failed".into(),

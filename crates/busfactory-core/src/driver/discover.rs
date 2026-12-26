@@ -12,7 +12,7 @@ use super::roster;
 use super::{DefSource, DriverDef, PermissionMode, Scope};
 use crate::ids::DriverName;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Discovered {
     /// In precedence order: `--drivers`, project, user, extra dirs, built-ins.
     pub drivers: IndexMap<DriverName, DriverDef>,

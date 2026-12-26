@@ -72,6 +72,10 @@ pub trait RoutePort: Send + Sync {
         live::PROJECT_ENTRIES
     }
 
+    fn pinned_plan(&self, _journey: Uuid) -> Option<Value> {
+        None
+    }
+
     fn max_cost_usd(&self) -> Option<f64> {
         None
     }
@@ -177,6 +181,14 @@ pub fn unhosted(wf: &Route) -> Option<String> {
 
 /// The journey id, the route's input and the route's name of a journey in `root`, for a resume.
 pub fn saved(root: &std::path::Path, journey_id: Uuid) -> Result<(String, String), String> {
+    saved_with_plan(root, journey_id).map(|(name, input, _)| (name, input))
+}
+
+/// `saved` and the plan the journey was pinned to, read once.
+pub fn saved_with_plan(
+    root: &std::path::Path,
+    journey_id: Uuid,
+) -> Result<(String, String, Value), String> {
     let dir = root.join(journey_id.to_string());
     let read = |file: &str| {
         std::fs::read_to_string(dir.join(file))
@@ -187,7 +199,8 @@ pub fn saved(root: &std::path::Path, journey_id: Uuid) -> Result<(String, String
     let name = plan["route"]["name"]
         .as_str()
         .ok_or_else(|| format!("journey {journey_id}: the plan names no route"))?;
-    Ok((name.to_owned(), read("input.txt")?))
+    let name = name.to_owned();
+    Ok((name, read("input.txt")?, plan))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -371,9 +384,14 @@ pub async fn run(
     let (mut limit, mut before) = (more, 0.0);
     let mut journey = match grants.resume {
         Some(id) => {
-            let pinned = schedule.root.join(id.to_string()).join("plan.json");
-            let pinned: Value = serde_json::from_slice(&std::fs::read(&pinned).map_err(io)?)
-                .map_err(|e| format!("journey {id}: plan.json: {e}"))?;
+            let pinned = match schedule.port.pinned_plan(id) {
+                Some(pinned) => pinned,
+                None => {
+                    let file = schedule.root.join(id.to_string()).join("plan.json");
+                    serde_json::from_slice(&std::fs::read(&file).map_err(io)?)
+                        .map_err(|e| format!("journey {id}: plan.json: {e}"))?
+                }
+            };
             if pinned["plan_hash"] != plan["plan_hash"] {
                 return Err(format!(
                     "journey {id}: route {} or its drivers changed since it was planned, so it is not carried on",
@@ -381,6 +399,13 @@ pub async fn run(
                 ));
             }
             let mut journey = Run::open(&schedule.root, id).map_err(says)?;
+            if journey.route_scheduler().plan_hash()
+                != pinned["plan_hash"].as_str().unwrap_or_default()
+            {
+                return Err(format!(
+                    "journey {id}: its plan changed on disk after it was compared, so it is not carried on"
+                ));
+            }
             let known =
                 live::journal_path(&schedule.root.join(id.to_string()), journey.attempt_id());
             let known = known.exists();

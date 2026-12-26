@@ -180,6 +180,8 @@ pub struct Global {
     /// For `run`, `route resume` and `driver eval`: refuse unless what resolves now has this fingerprint, and run exactly the definitions that were compared
     #[arg(long, global = true, value_name = "FINGERPRINT")]
     pub expect: Option<String>,
+    #[arg(long, global = true, hide = true, value_name = "FILE")]
+    pub frozen: Option<PathBuf>,
     /// UI theme
     #[arg(long, global = true, value_name = "NAME")]
     pub theme: Option<String>,
@@ -468,6 +470,8 @@ pub struct RunArgs {
     /// `route resume`: the scheduled run to carry on
     #[arg(skip)]
     pub carry_on: Option<Uuid>,
+    #[arg(skip)]
+    pub ask_approval: bool,
     /// `route run|resume --headless`: run the live stops as the headless child
     #[arg(skip)]
     pub headless: bool,

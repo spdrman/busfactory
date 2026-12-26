@@ -82,7 +82,9 @@ fn paused_start(home: &Path, args: &[&str], between: impl FnOnce()) -> std::proc
         .unwrap()
         .write_all(b"x")
         .unwrap();
-    child.wait_with_output().unwrap()
+    let out = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(&fifos).unwrap();
+    out
 }
 
 fn mcp_call(
@@ -102,7 +104,9 @@ fn mcp_call(
         client.call(tool, args.clone())
     } else {
         let first = client.call(tool, args.clone()).unwrap();
-        assert!(!first["requestState"].is_null(), "no form: {first}");
+        if first["requestState"].is_null() {
+            return (first, Value::Null);
+        }
         client.request(
             "tools/call",
             json!({

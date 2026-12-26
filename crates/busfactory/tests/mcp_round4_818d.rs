@@ -1541,7 +1541,7 @@ fn ask_change(
     args: &Value,
     typed: &str,
     mut change: Box<dyn FnMut()>,
-) -> (String, Value) {
+) -> (String, Value, McpClient) {
     let mut cmd = mcp_command(home, flags);
     cmd.env_remove("BUSFACTORY_CONFIG");
     let mut c = McpClient::spawn(cmd, p, home);
@@ -1559,7 +1559,7 @@ fn ask_change(
             .last()
             .map(|e| e["message"].to_string())
             .unwrap_or_default();
-        (form, reply)
+        (form, reply, c)
     } else {
         let first = c.call(tool, args.clone()).unwrap();
         change();
@@ -1568,7 +1568,7 @@ fn ask_change(
             .unwrap_or_default()
             .to_owned();
         let reply = c.request("tools/call", json!({"name":tool,"arguments":args,"requestState":state,"inputResponses":{"confirm":{"action":"accept","content":{"name":typed,"max_cost_usd":1}}}})).unwrap_or_else(|e| json!(e.message));
-        (msg(&first), reply)
+        (msg(&first), reply, c)
     }
 }
 
@@ -1623,7 +1623,8 @@ fn nothing_that_resolves_drivers_at_its_start_runs_what_changed_after_its_questi
                     Attack::Config => put(&cfg, "[drivers]\nextra_dirs = [\"extra\", \"unused\"]\ntrusted_dirs = [\"extra\"]\n"),
                 }
                 });
-                let (form, reply) = ask_change(home.path(), p, &flags, tool, &args, typed, change);
+                let (form, reply, _client) =
+                    ask_change(home.path(), p, &flags, tool, &args, typed, change);
                 let what = format!("{tool} {p:?} {attack:?}: {form} / {reply}");
                 match attack {
                     Attack::Control => {

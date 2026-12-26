@@ -1,11 +1,10 @@
 use busfactory_core::driver::{DefSource, Scope};
-use busfactory_core::persist::paths::project_dir;
-use busfactory_core::{route, BusfactoryError, DriverDef};
+use busfactory_core::{BusfactoryError, DriverDef};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::cli::{Global, RunArgs};
-use crate::driver_cmd::Env;
+use crate::start::Start;
 
 pub(crate) fn sha(parts: &[&[u8]]) -> String {
     let mut hasher = Sha256::new();
@@ -43,6 +42,21 @@ pub(crate) fn scope_name(source: &DefSource) -> &'static str {
     }
 }
 
+const PARTS: [(&str, &str); 6] = [
+    (
+        "config",
+        "the config or the project settings (or which config file is read)",
+    ),
+    (
+        "driver",
+        "a driver definition (or where it is found, or what trust leaves of it)",
+    ),
+    ("cases", "the eval cases or their scripts"),
+    ("route", "the route file or where it is found"),
+    ("journey", "the journey's saved plan or input"),
+    ("script", "the script"),
+];
+
 pub(crate) fn changed(expected: &str, ours: &str) -> Vec<&'static str> {
     let parts = |text: &str| -> std::collections::BTreeMap<String, String> {
         text.split(';')
@@ -51,36 +65,56 @@ pub(crate) fn changed(expected: &str, ours: &str) -> Vec<&'static str> {
             .collect()
     };
     let (theirs, ours) = (parts(expected), parts(ours));
-    [
-        (
-            "config",
-            "the config or the project settings (or which config file is read)",
-        ),
-        (
-            "driver",
-            "a driver definition (or where it is found, or what trust leaves of it)",
-        ),
-        ("cases", "the eval cases"),
-        ("route", "the route file or where it is found"),
-    ]
-    .into_iter()
-    .filter(|(key, _)| theirs.get(*key) != ours.get(*key))
-    .map(|(_, what)| what)
-    .collect()
+    PARTS
+        .into_iter()
+        .filter(|(key, _)| theirs.get(*key) != ours.get(*key))
+        .map(|(_, what)| what)
+        .collect()
 }
 
-pub(crate) fn config_part(env: &Env) -> (String, std::path::PathBuf) {
-    let config_file = env.paths.config_file();
-    let settings = project_dir(&env.cwd).join("settings.toml");
-    let read = |path: &std::path::Path| std::fs::read(path).unwrap_or_default();
-    (
-        sha(&[
-            config_file.to_string_lossy().as_bytes(),
-            &read(&config_file),
-            &read(&settings),
-        ]),
-        config_file,
-    )
+pub(crate) fn refuse_if_changed(
+    expected: &str,
+    fingerprint: &str,
+    nothing: &str,
+) -> Result<(), BusfactoryError> {
+    let moved = changed(expected, fingerprint);
+    if moved.is_empty() {
+        return Ok(());
+    }
+    Err(BusfactoryError::Usage(format!(
+        "changed since you approved: {}. {nothing}",
+        moved.join(", ")
+    )))
+}
+
+pub(crate) fn config_part(start: &Start) -> String {
+    let text = |path: &std::path::Path| {
+        start
+            .loaded
+            .texts
+            .iter()
+            .find(|(p, _)| p == path)
+            .map_or(String::new(), |(_, text)| text.clone())
+    };
+    sha(&[
+        start.config_file.to_string_lossy().as_bytes(),
+        text(&start.config_file).as_bytes(),
+        text(&start.settings_file).as_bytes(),
+    ])
+}
+
+pub(crate) fn drivers_part(start: &Start) -> String {
+    let digests: Vec<String> = start
+        .drivers
+        .drivers
+        .values()
+        .map(|def| driver_part(def).1)
+        .collect();
+    sha(&digests.iter().map(String::as_bytes).collect::<Vec<_>>())
+}
+
+pub(crate) fn script_part(script: Option<&str>) -> String {
+    sha(&[script.unwrap_or_default().as_bytes()])
 }
 
 pub(crate) fn driver_part(def: &DriverDef) -> (Value, String) {
@@ -111,37 +145,17 @@ pub(crate) fn summary(def: &DriverDef) -> Value {
     })
 }
 
-pub(crate) fn pause_after_compare() {
-    #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("BUSFACTORY_PAUSE_AFTER_COMPARE") {
-        use std::io::Write;
-        let dir = std::path::PathBuf::from(dir);
-        let said = std::fs::OpenOptions::new()
-            .write(true)
-            .open(dir.join("compared"));
-        if let Ok(mut said) = said {
-            let _ = said.write_all(b"x");
-        }
-        let _ = std::fs::read(dir.join("go"));
-    }
-}
-
-pub(crate) fn gate(g: &mut Global, args: &RunArgs) -> Result<Option<u8>, BusfactoryError> {
+pub(crate) fn gate(
+    start: &Start,
+    g: &Global,
+    args: &RunArgs,
+) -> Result<Option<u8>, BusfactoryError> {
     if !g.plan && g.expect.is_none() {
         return Ok(None);
     }
-    let env = Env::load(g)?;
-    let found = env.discover(g)?;
-    let (config_digest, config_file) = config_part(&env);
-    let mut every = Vec::new();
-    let mut drivers_digest = Vec::new();
-    for def in found.drivers.values() {
-        let (definition, digest) = driver_part(def);
-        drivers_digest.push(digest);
-        every.push((def.name.as_str().to_owned(), definition));
-    }
     let lead = g.driver.clone().unwrap_or_else(|| "lead".to_owned());
-    let lead_def = found
+    let lead_def = start
+        .drivers
         .drivers
         .iter()
         .find(|(name, _)| name.as_str() == lead)
@@ -151,9 +165,9 @@ pub(crate) fn gate(g: &mut Global, args: &RunArgs) -> Result<Option<u8>, Busfact
     let mut route_digest = String::new();
     let mut route_plan = Value::Null;
     if let Some(name) = &args.route {
-        let dirs = route::dirs(&env.cwd, Some(&env.paths.config));
-        let listed = route::list(&dirs)
-            .into_iter()
+        let listed = start
+            .routes
+            .iter()
             .find(|f| &f.name == name)
             .ok_or_else(|| {
                 BusfactoryError::Usage(format!("no route named {name} (busfactory route list)"))
@@ -167,7 +181,8 @@ pub(crate) fn gate(g: &mut Global, args: &RunArgs) -> Result<Option<u8>, Busfact
         let parsed = listed.trusted().map_err(BusfactoryError::Usage)?;
         let mut stops = Vec::new();
         for stop in &parsed.stops {
-            let def = found
+            let def = start
+                .drivers
                 .drivers
                 .iter()
                 .find(|(n, _)| **n == stop.driver)
@@ -188,15 +203,22 @@ pub(crate) fn gate(g: &mut Global, args: &RunArgs) -> Result<Option<u8>, Busfact
             "scope": listed.source(),
             "stops": stops,
             "approvals": parsed.approvals.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>(),
+            "hooks": serde_json::to_value(&start.loaded.config.hooks).unwrap_or_default(),
         });
     }
 
+    let journey_digest = start.saved.as_ref().map_or(String::new(), |saved| {
+        sha(&[
+            saved.id.to_string().as_bytes(),
+            sorted_json(&saved.plan).as_bytes(),
+            args.prompt.as_deref().unwrap_or_default().as_bytes(),
+        ])
+    });
     let fingerprint = format!(
-        "config={config_digest};driver={};route={route_digest}",
-        sha(&drivers_digest
-            .iter()
-            .map(String::as_bytes)
-            .collect::<Vec<_>>())
+        "config={};driver={};route={route_digest};journey={journey_digest};script={}",
+        config_part(start),
+        drivers_part(start),
+        script_part(start.script.as_deref()),
     );
     if g.plan {
         println!(
@@ -204,24 +226,18 @@ pub(crate) fn gate(g: &mut Global, args: &RunArgs) -> Result<Option<u8>, Busfact
             json!({
                 "lead": summary(lead_def),
                 "route": route_plan,
-                "journey": args.carry_on,
-                "config": config_file,
+                "journey": start.saved.as_ref().map(|s| json!({
+                    "id": s.id,
+                    "input_bytes": args.prompt.as_deref().map_or(0, str::len),
+                })),
+                "config": start.config_file,
                 "fingerprint": fingerprint,
             })
         );
         return Ok(Some(0));
     }
     if let Some(expected) = &g.expect {
-        let moved = changed(expected, &fingerprint);
-        if !moved.is_empty() {
-            return Err(BusfactoryError::Usage(format!(
-                "changed since you approved: {}. Nothing was started",
-                moved.join(", ")
-            )));
-        }
+        refuse_if_changed(expected, &fingerprint, "Nothing was started")?;
     }
-    pause_after_compare();
-    let inline: serde_json::Map<String, Value> = every.into_iter().collect();
-    g.drivers = Some(Value::Object(inline).to_string());
     Ok(None)
 }

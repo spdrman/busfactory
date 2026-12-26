@@ -221,7 +221,7 @@ pub struct Connection {
     pub max_iterations: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 pub enum RouteError {
     #[error("not valid TOML: {0}")]
     Toml(String),
@@ -1260,7 +1260,11 @@ pub fn list(dirs: &[PathBuf]) -> Vec<Found> {
 
 /// The route called `name`, if it may run (`Found::runnable`). `Err` is what to tell the user.
 pub fn load(dirs: &[PathBuf], name: &str) -> Result<Route, String> {
-    match list(dirs).into_iter().find(|f| f.name == name) {
+    runnable_in(list(dirs), name)
+}
+
+pub fn runnable_in(listed: Vec<Found>, name: &str) -> Result<Route, String> {
+    match listed.into_iter().find(|f| f.name == name) {
         None => Err(format!("no route named {name} (busfactory route list)")),
         Some(found) => found
             .runnable()

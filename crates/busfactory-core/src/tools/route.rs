@@ -28,6 +28,9 @@ pub struct RunRoute {
     hooks: Arc<HookRunner>,
     /// Where route files are looked for, project first (`route::dirs`).
     dirs: Vec<PathBuf>,
+    /// The routes of a start that was compared with what a person approved: a headless run lists
+    /// them once and never looks at the directories again.
+    pinned: Option<Vec<route::Found>>,
     /// The session's attachment, when it was started with `--control-attach` (#353).
     attached: Option<tokio::sync::mpsc::Sender<crate::attach::Dispatch>>,
     /// The scheduled path (#427). With none, and for a chain with attached stops, the chain
@@ -65,6 +68,7 @@ impl RunRoute {
             orch,
             hooks,
             dirs,
+            pinned: None,
             attached,
             schedule,
             pool,
@@ -265,8 +269,19 @@ impl RunRoute {
         file.discard().map_err(|e| why(&e))
     }
 
+    pub fn with_routes(mut self, routes: Vec<route::Found>) -> Self {
+        self.pinned = Some(routes);
+        self
+    }
+
+    fn listed(&self) -> Vec<route::Found> {
+        self.pinned
+            .clone()
+            .unwrap_or_else(|| route::list(&self.dirs))
+    }
+
     pub fn runs_beside(&self, name: &str) -> bool {
-        route::list(&self.dirs)
+        self.listed()
             .iter()
             .find(|f| f.name == name)
             .and_then(|f| f.trusted().ok())
@@ -588,7 +603,7 @@ impl Tool for RunRoute {
              ones before it said. You get every stop's report back and can decide what to do next. \
              Available:\n",
         );
-        for found in route::list(&self.dirs) {
+        for found in self.listed() {
             if let Ok(wf) = found.runnable() {
                 let drivers: Vec<&str> = wf.stops.iter().map(|s| s.driver.as_str()).collect();
                 description.push_str(&format!(
@@ -657,9 +672,7 @@ impl RunRoute {
         own: Option<host::Grants>,
     ) -> Result<ToolOutput, ToolError> {
         let i = RouteInput { name, input };
-        let found = route::list(&self.dirs)
-            .into_iter()
-            .find(|f| f.name == i.name);
+        let found = self.listed().into_iter().find(|f| f.name == i.name);
         // The route scheduler takes what the chain runner calls plan-only. An attached chain stays on the
         // chain runner unless there is a pool of sessions to spread it over; `/attach accept` is the
         // person's yes to what it is handed either way.
@@ -674,7 +687,7 @@ impl RunRoute {
                 }
             }
             _ => (
-                route::load(&self.dirs, &i.name).map_err(ToolError::Invalid)?,
+                route::runnable_in(self.listed(), &i.name).map_err(ToolError::Invalid)?,
                 None,
             ),
         };

@@ -124,8 +124,8 @@ fn client(home: &Path, flags: &[&str], cost: Value) -> McpClient {
     let mut client = McpClient::spawn(server, Protocol::V2025_11_25, home);
     client.capabilities = json!({ "elicitation": { "form": {} } });
     client.answer_elicitation = Some(Box::new(move |form| {
-        let about = form["message"].as_str().unwrap();
-        let name = if about.contains("rich") {
+        let title = form["requestedSchema"]["properties"]["name"]["title"].as_str();
+        let name = if title == Some("Driver name") {
             "rich"
         } else {
             "chain"
