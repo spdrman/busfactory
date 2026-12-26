@@ -83,6 +83,10 @@ pub struct CliRow {
     pub stop: String,
     pub attempt: u32,
     pub account: String,
+    #[serde(default)]
+    pub started_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
     pub state: CliState,
     pub since_ms: u64,
     pub heard_ms: u64,
@@ -228,6 +232,8 @@ impl Registry {
                     stop: stop.clone(),
                     attempt: *attempt,
                     account: account.clone(),
+                    started_ms: at,
+                    failure: None,
                     state: CliState::Starting,
                     since_ms: at,
                     heard_ms: at,
@@ -245,9 +251,12 @@ impl Registry {
                             row.since_ms = at;
                         }
                         CliEvent::Usage { usage } => row.usage = Some(usage.clone()),
-                        CliEvent::PromptSeen { .. }
-                        | CliEvent::TurnEnded { .. }
-                        | CliEvent::Session { .. } => {}
+                        CliEvent::TurnEnded { failed } => {
+                            if failed.is_some() {
+                                row.failure.clone_from(failed);
+                            }
+                        }
+                        CliEvent::PromptSeen { .. } | CliEvent::Session { .. } => {}
                     }
                 }
             }

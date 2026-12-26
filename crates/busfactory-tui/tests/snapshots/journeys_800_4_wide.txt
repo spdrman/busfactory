@@ -1,0 +1,40 @@
+ 1 main [2 fix !] 3 review
+fix  running  10m00s  /work/shop
+! needs a person: test waits at a permission prompt
+  stop                     try account    state                      in state time    tokens  tokens (in, out, cache)        cost (est) last failure
+> build                    #1  claude     working                    9m58s    9m59s   45.1k   in 41.2k out 3.9k cache 129.0k ~$0.42     -
+  test                     #1  claude     waiting: permission (Bash) 3m20s    9m59s   ?       ?                              ?          rate_limit
+? test asks: Push the branch to origin?
+screen of build, plain text
+> run the tests
+Running cargo test
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Ctrl+Left/Right tabs  Up/Down CLI  Enter keyboard  w close  Esc main

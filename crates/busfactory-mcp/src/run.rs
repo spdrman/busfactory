@@ -837,6 +837,16 @@ impl Runs {
         if let Some(s) = scheduler {
             body["route_scheduler"] = s;
         }
+        let now_ms = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let live = v.journal.and_then(|j| {
+            let seen = busfactory_core::live::read_live(&self.cfg.journals.join(j.to_string()))?;
+            Some(busfactory_core::live::telemetry(j, &seen, now_ms))
+        });
+        if let Some(clis) = live.filter(|clis| !clis.is_empty()) {
+            body["clis"] = json!(clis);
+        }
         Some(body)
     }
 
