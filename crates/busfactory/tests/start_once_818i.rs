@@ -209,6 +209,8 @@ fn wait_for_journal(home: &Path) -> (PathBuf, String) {
             files
                 .into_iter()
                 .any(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+                && d.join("plan.json").exists()
+                && d.join("input.txt").exists()
         });
         if let Some(dir) = found {
             let id = dir.file_name().unwrap().to_str().unwrap().to_owned();

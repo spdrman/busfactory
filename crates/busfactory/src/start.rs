@@ -70,7 +70,10 @@ pub(crate) fn pause_after_compare() {
 
 pub(crate) fn read_script(path: &Path) -> Result<String, BusfactoryError> {
     let bad = |why: String| BusfactoryError::Usage(format!("{}: {why}", path.display()));
-    let bytes = read_regular(path, SCRIPT_MAX_BYTES).map_err(|e| bad(e.to_string()))?;
+    let bytes = read_regular(path, SCRIPT_MAX_BYTES).map_err(|e| match e {
+        busfactory_core::persist::fs::ReadError::Io(io) => BusfactoryError::Io(io),
+        other => bad(other.to_string()),
+    })?;
     String::from_utf8(bytes).map_err(|_| bad("not UTF-8 text".to_owned()))
 }
 
