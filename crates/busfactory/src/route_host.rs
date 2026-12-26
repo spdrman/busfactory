@@ -400,6 +400,7 @@ mod tests {
             project_entries: 1,
             max_cost_usd: None,
             run_cost: None,
+            pinned: None,
             notes: false,
         };
         let stop = VendorStop {

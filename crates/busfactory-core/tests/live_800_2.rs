@@ -9,6 +9,7 @@ use busfactory_core::live::{
     Ask, Asked, Caps, Change, CliEnd, CliEvent, CliState, JourneyEvent, Journeys, Link, LiveCap,
     LiveCli, PermissionMode, Refusal, Slots, StopRun,
 };
+use busfactory_core::process::Run;
 use busfactory_core::route::sched::{JourneyState, Status};
 use busfactory_core::route::{HostError, StopOutcome};
 use busfactory_core::ShiftStatus;
@@ -463,8 +464,7 @@ fn a_killed_process_gives_its_slots_back() {
             "1",
         ])
         .env("SLOT_HOLDER_STATE", dir.path())
-        .stdout(Stdio::piped())
-        .spawn()
+        .run_spawn(Stdio::null(), Stdio::piped(), Stdio::inherit())
         .unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     assert!(

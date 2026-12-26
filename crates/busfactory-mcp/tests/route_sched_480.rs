@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use busfactory_core::driver::discover::discover;
+use busfactory_core::process::Run as _;
 use busfactory_core::route::compile::compile;
 use busfactory_core::route::durable::{Input, Run};
 use busfactory_core::route::sched::Outcome;
@@ -894,7 +895,7 @@ fn starts_after_a_killed_resume(tune: impl FnOnce(&mut ShiftConfig), spends: f64
     let child = fs::read_to_string(r.fake_dir.join("childpid")).unwrap();
     let killed = std::process::Command::new("kill")
         .args(["-KILL", child.trim()])
-        .status();
+        .run_status();
     assert!(killed.unwrap().success());
     r.status_until(&run, |b| {
         !b["exit_code"].is_null() || b["status"] == "failed"
