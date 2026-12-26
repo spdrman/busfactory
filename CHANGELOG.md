@@ -13,6 +13,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 * The pty host of live CLIs (#800.1): an interactive Claude Code in a terminal busfactory owns, with its hooks and status line wired to a socket of its own, a screen grid for a person to look at, one pasted prompt typed only when the CLI is idle, and a stop that ends the CLI and everything it started on Linux and macOS. Nothing calls it yet, so busfactory behaves as before. It adds two hidden modes of the `busfactory` binary (not commands) and the `vt100` crate.
 
+### Added (live CLIs)
+
+* The facts about a live CLI go to their own journal, `clis-<attempt id>.jsonl` beside the scheduler's, each one synced before the thing it announces, and `resume` turns them into what to do after a restart: nothing goes on without a yes and an approval that still fits, a leftover process with the recorded pid and start time is ended first, and a prompt or result is never sent twice (800.5).
+
 ### Fixed (depot)
 
 * `busfactory depot run` no longer ends with "cannot reach the coordinator" when more uploads start together than `limits.max_concurrent_staging` allows. The coordinator used to answer `quota_exceeded` and close the connection while the client was still sending a big body, so the client saw a broken send and never read the answer (#801). The client now asks first with an empty request, waits with a backoff for up to a minute while the slots are busy and ends with `quota_exceeded` and the limit if they stay busy, and after a broken send it asks again before it reports the coordinator as unreachable. The coordinator reads and drops the body of a refused upload (up to the luggage limit) so older clients get the answer too, and a waiting client now asks again at least every second. Luggage that is already staged is answered without a slot and is not sent again. A refused body is read for at most 30 seconds, and for at most 8 connections at a time. A real network failure keeps its message. Older clients work against the new coordinator, and the new client works against a 0.4.2 coordinator, which only lacks the shortcut for luggage it already has.
