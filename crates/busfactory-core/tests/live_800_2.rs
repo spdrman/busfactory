@@ -123,7 +123,12 @@ fn spawn(r: &Rig, journey: u128, run: StopRun) -> Ran {
     let journeys = r.journeys.clone();
     tokio::spawn(async move {
         journeys
-            .run_stop(Uuid::from_u128(journey), run, &CancellationToken::new())
+            .run_stop(
+                Uuid::from_u128(journey),
+                run,
+                &CancellationToken::new(),
+                &|| Ok(()),
+            )
             .await
     })
 }
@@ -798,7 +803,8 @@ async fn issue_800_a_stop_that_is_dropped_while_it_waits_leaves_no_place_taken()
         started(&r, 1).await;
         let cancel = CancellationToken::new();
         let journeys = r.journeys.clone();
-        let mut waiting = Box::pin(journeys.run_stop(Uuid::from_u128(2), writer.clone(), &cancel));
+        let mut waiting =
+            Box::pin(journeys.run_stop(Uuid::from_u128(2), writer.clone(), &cancel, &|| Ok(())));
         let over = tokio::time::timeout(Duration::from_millis(60), &mut waiting).await;
         assert!(over.is_err(), "it waits for the checkout");
         if granted_first {
@@ -836,7 +842,7 @@ async fn issue_800_what_looks_like_a_key_is_not_kept_with_the_result() {
         dir: kept.clone(),
         journal: CliJournal::open(&kept, Uuid::from_u128(9)).unwrap(),
         plans: Vec::new(),
-        spent_usd: 0.0,
+        spent: BTreeMap::new(),
     };
     r.journeys.keep(Uuid::from_u128(1), keep);
     let task = spawn(&r, 1, run("s0", "/repo/0"));
@@ -1002,4 +1008,72 @@ async fn issue_800_the_limit_of_a_stop_counts_every_try_of_it() {
         panic!("{outs:?}");
     };
     assert!(why.contains("this stop") && why.contains("$1.80"), "{why}");
+}
+
+#[tokio::test]
+async fn issue_800_what_a_stop_cost_before_a_restart_counts_for_its_limit_and_for_no_other() {
+    use busfactory_core::live::{CliJournal, Keep};
+    let (r, dir) = rig(scripts(1), caps(4, 8, 8));
+    begin(&r, 1);
+    let keep = Keep {
+        dir: dir.path().to_owned(),
+        journal: CliJournal::open(dir.path(), Uuid::from_u128(9)).unwrap(),
+        plans: Vec::new(),
+        spent: BTreeMap::from([("s0".to_owned(), 1.2)]),
+    };
+    r.journeys.keep(Uuid::from_u128(1), keep);
+    let mut same = run("s0", "/repo/0");
+    same.max_cost_usd = Some(1.0);
+    let over = waited(spawn(&r, 1, same)).await.unwrap_err();
+    assert!(matches!(&over, HostError::Stop(why) if why.contains("$1.20")));
+    assert!(r.host.started().is_empty());
+    let mut other = run("s1", "/repo/0");
+    other.max_cost_usd = Some(1.0);
+    let task = spawn(&r, 1, other);
+    started(&r, 1).await;
+    complete(&r, cli_id(&r, 0), "ok").await;
+    waited(task).await.unwrap();
+}
+
+#[tokio::test]
+async fn issue_800_a_file_that_changed_while_a_stop_queued_holds_it_before_its_cli_starts() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (r, _dir) = rig(scripts(2), caps(4, 8, 8));
+    begin(&r, 1);
+    let mut writer = run("s0", "/repo/same");
+    writer.writes = true;
+    let first = spawn(&r, 1, writer.clone());
+    started(&r, 1).await;
+    writer.stop = "s1".to_owned();
+    let approved = Arc::new(AtomicBool::new(true));
+    let second = {
+        let (journeys, approved) = (r.journeys.clone(), approved.clone());
+        tokio::spawn(async move {
+            let ready = || {
+                let ok = approved.load(Ordering::SeqCst);
+                ok.then_some(()).ok_or_else(|| "a file changed".to_owned())
+            };
+            let cancel = CancellationToken::new();
+            let id = Uuid::from_u128(1);
+            journeys.run_stop(id, writer, &cancel, &ready).await
+        })
+    };
+    let why = |text: &str| {
+        let waiting = r.journeys.waiting();
+        waiting
+            .iter()
+            .any(|(_, s, w)| s == "s1" && w.to_string().contains(text))
+    };
+    until("it queues for the checkout", || why("/repo/same")).await;
+    approved.store(false, Ordering::SeqCst);
+    complete(&r, cli_id(&r, 0), "ok").await;
+    waited(first).await.unwrap();
+    until("it is held", || why("a file changed")).await;
+    assert_eq!(r.host.started().len(), 1);
+    approved.store(true, Ordering::SeqCst);
+    started(&r, 2).await;
+    let cli = r.host.started()[1].launch.cli;
+    complete(&r, cli, "ok").await;
+    second.await.unwrap().unwrap();
+    assert!(r.journeys.waiting().is_empty());
 }

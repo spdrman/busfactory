@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use busfactory_control::{JourneyLink, Operator};
 use busfactory_core::live::{
-    telemetry, Asked, Caps, Change, CliEnd, CliState, Journey, JourneyEvent, Journeys, Link,
-    LiveCap, LiveFile, PermissionMode, Slots, StopRun, System,
+    telemetry, Asked, Caps, Change, CliEnd, CliEvent, CliState, Journey, JourneyEvent, Journeys,
+    Link, LiveCap, LiveFile, PermissionMode, Slots, StopRun, System,
 };
 use busfactory_core::route::host::LiveSetup;
 use busfactory_core::route::sched::{JourneyState, Status};
@@ -110,6 +110,7 @@ pub fn start(
     state: &Path,
     caps: Caps,
     redactor: &Redactor,
+    unattended: bool,
 ) -> io::Result<(Arc<Journeys>, Option<Arc<Otlp>>)> {
     let dir = crate::journey_cmd::journeys_dir();
     let (lines, heard) = mpsc::channel(256);
@@ -121,6 +122,7 @@ pub fn start(
     };
     let mut journeys = Journeys::new(Arc::new(host), Arc::new(links), Slots::new(state)?, caps);
     journeys.redactor = redactor.clone();
+    journeys.unattended = unattended;
     let journeys = Arc::new(journeys);
     let otlp = Otlp::from_env();
     tokio::spawn(keep_records(
@@ -290,7 +292,7 @@ impl Owned {
             Change::Cli {
                 cli,
                 event:
-                    busfactory_core::live::CliEvent::State {
+                    CliEvent::State {
                         state: CliState::Ended { end },
                     },
             } => {
@@ -383,7 +385,13 @@ async fn keep_records(
                     JourneyState::Completed | JourneyState::Failed | JourneyState::Cancelled | JourneyState::Interrupted
                 ));
                 if let Some(file) = &mut mine.file {
-                    let written = if over {
+                    let at_once = matches!(
+                        event.change,
+                        Change::Held { .. }
+                            | Change::Spent { .. }
+                            | Change::Cli { event: CliEvent::Usage { .. }, .. }
+                    );
+                    let written = if over || at_once {
                         file.write_now(journey, now_ms())
                     } else {
                         file.write(journey, now_ms()).map(|_| ())

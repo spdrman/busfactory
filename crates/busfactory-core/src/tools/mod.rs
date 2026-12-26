@@ -40,7 +40,7 @@ pub use lifecycle::{Fork, ResumeShift, SendMessage};
 pub use memory::{MemoryAppend, MemoryRead, MemoryWrite};
 pub use policy::{normalise_command, spec_matches};
 pub use readonly::{Glob, Grep, Ls, Read};
-pub use route::{LeadlessJourney, RunRoute};
+pub use route::{LeadlessJourney, RouteEnded, RunRoute};
 pub use sandbox::Sandbox;
 pub use shell::split;
 pub use shell::ShellDeny;

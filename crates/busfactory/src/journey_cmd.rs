@@ -106,13 +106,60 @@ pub fn approve(g: &Global, name: &str, redactor: &Redactor) -> Result<u8, Busfac
 }
 
 #[cfg(unix)]
-pub fn ps() -> Result<u8, BusfactoryError> {
-    let going = busfactory_control::Operator::going(&journeys_dir());
-    if going.is_empty() {
+pub fn ps(g: &Global) -> Result<u8, BusfactoryError> {
+    use busfactory_core::live::{read_left, read_live, Journey};
+    use busfactory_core::route::sched::JourneyState;
+
+    let root = g.paths()?.state.join("route-runs");
+    let mut rows: Vec<(Uuid, String, Option<Journey>)> =
+        busfactory_control::Operator::going(&journeys_dir())
+            .into_iter()
+            .map(|(id, route)| (id, route, read_live(&root.join(id.to_string()))))
+            .collect();
+    for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        let id = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| Uuid::parse_str(n).ok());
+        let Some(id) = id.filter(|id| rows.iter().all(|(going, ..)| going != id)) else {
+            continue;
+        };
+        if let Some(left) = read_left(&entry.path()).filter(|left| !left.held.is_empty()) {
+            rows.push((id, left.route.clone(), Some(left)));
+        }
+    }
+    if g.json {
+        let shown: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|(id, route, journey)| {
+                let held = journey.iter().flat_map(|j| &j.held);
+                serde_json::json!({
+                    "journey": id,
+                    "route": route,
+                    "state": journey.as_ref().map_or(JourneyState::Running, |j| j.state),
+                    "waits": held
+                        .map(|(stop, reason)| serde_json::json!({ "stop": stop, "reason": reason }))
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::Value::Array(shown));
+        return Ok(0);
+    }
+    if rows.is_empty() {
         println!("no journey is going in a terminal of this user");
     }
-    for (journey, route) in going {
-        println!("{journey}  {route}");
+    for (id, route, journey) in rows {
+        let left = journey
+            .as_ref()
+            .is_some_and(|j| j.state == JourneyState::Interrupted);
+        println!("{id}  {route}{}", if left { "  interrupted" } else { "" });
+        for (stop, reason) in journey.iter().flat_map(|j| &j.held) {
+            println!("  stop {stop} waits: {reason}");
+        }
+        if left {
+            println!("  then: busfactory route resume {id}");
+        }
     }
     Ok(0)
 }
@@ -126,7 +173,7 @@ pub fn stop(journey: Uuid) -> Result<u8, BusfactoryError> {
 }
 
 #[cfg(not(unix))]
-pub fn ps() -> Result<u8, BusfactoryError> {
+pub fn ps(_g: &Global) -> Result<u8, BusfactoryError> {
     Err(BusfactoryError::Usage(
         "route ps needs Unix sockets, which this platform does not have".into(),
     ))
@@ -134,7 +181,9 @@ pub fn ps() -> Result<u8, BusfactoryError> {
 
 #[cfg(not(unix))]
 pub fn stop(_journey: Uuid) -> Result<u8, BusfactoryError> {
-    ps()
+    Err(BusfactoryError::Usage(
+        "route stop needs Unix sockets, which this platform does not have".into(),
+    ))
 }
 
 #[cfg(unix)]

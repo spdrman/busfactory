@@ -182,6 +182,7 @@ pub fn saved(root: &std::path::Path, journey_id: Uuid) -> Result<(String, String
 pub struct Scheduled {
     pub journey_id: Uuid,
     pub state: JourneyState,
+    pub held: Option<String>,
     pub report: Report,
 }
 
@@ -381,10 +382,11 @@ pub async fn run(
     if let Some(setup) = &setup {
         let project = schedule.port.project().unwrap_or_default();
         let id = journey.journey_id();
-        let spent_usd = std::fs::read(dir.join("live.json"))
+        let spent = std::fs::read(dir.join("live.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<Journey>(&b).ok())
-            .map_or(0.0, |left| left.cost_usd());
+            .map(|left| left.costs())
+            .unwrap_or_default();
         let begun = setup.journeys.begin(id, &wf.name, &project);
         if begun.is_err() && grants.resume.is_none() {
             let by = schedule.by.clone();
@@ -399,7 +401,7 @@ pub async fn run(
                 dir: dir.clone(),
                 journal: kept,
                 plans,
-                spent_usd,
+                spent,
             },
         );
     }
@@ -474,12 +476,36 @@ pub async fn run(
     let mut stopped: Option<(usize, String)> = None;
     let started = Instant::now();
     let mut cancelled = false;
+    let mut held_back: Option<(usize, String)> = None;
+    let fits = || {
+        let project = schedule.port.project().unwrap_or_default();
+        approvals
+            .check(&project, &plan)
+            .map_err(|why| why.asks(&wf.name))
+    };
+    let unattended = setup.as_ref().filter(|s| s.journeys.unattended);
     'journey: loop {
         journey
             .apply(Input::Elapsed {
                 seconds: started.elapsed().as_secs(),
             })
             .map_err(says)?;
+        if let Some(setup) = unattended {
+            let next = journey.route_scheduler().clone().advance();
+            let next = next.into_iter().find_map(|a| match a {
+                Action::Start { stop, .. } if live_of.contains_key(&stop) => Some(stop),
+                _ => None,
+            });
+            if let Some((stop, why)) = next.and_then(|stop| Some((stop, fits().err()?))) {
+                let id = journey.journey_id();
+                setup.journeys.hold(id, &stop, Some(why.clone()));
+                held_back = Some((
+                    wf.index(&stop).map_or(1, |i| i + 1),
+                    format!("stop {stop} did not start: {why}. Then go on: busfactory route resume {id}"),
+                ));
+                break;
+            }
+        }
         let actions = journey.apply(Input::Advance).map_err(says)?;
         let mut tries: BTreeMap<String, u32> = BTreeMap::new();
         let starting: Vec<String> = actions
@@ -561,17 +587,8 @@ pub async fn run(
                             }),
                             ..live.clone()
                         };
-                        let (approvals, plan) = (&approvals, &plan);
-                        let ran: Ran<'_> = Box::pin(async move {
-                            let fits = || {
-                                let project = schedule.port.project().unwrap_or_default();
-                                approvals
-                                    .check(&project, plan)
-                                    .map_err(|why| why.refusal(&wf.name))
-                            };
-                            setup.journeys.wait_until(jid, &run, cancel, &fits).await?;
-                            setup.journeys.run_stop(jid, run, cancel).await
-                        });
+                        let ran: Ran<'_> =
+                            Box::pin(setup.journeys.run_stop(jid, run, cancel, &fits));
                         return ran;
                     }
                     let ran: Ran<'_> = Box::pin(async move {
@@ -710,6 +727,16 @@ pub async fn run(
                     cancelled = true;
                     Some("cancelled".to_owned())
                 }
+                Err(HostError::Stop(why))
+                    if unattended.is_some_and(|s| s.journeys.holds(journey.journey_id(), &key)) =>
+                {
+                    let id = journey.journey_id();
+                    held_back = Some((
+                        i + 1,
+                        format!("stop {key} did not start: {why}. Then go on: busfactory route resume {id} --approve {key}"),
+                    ));
+                    continue;
+                }
                 Err(HostError::Stop(reason)) if live_of.contains_key(&key) => {
                     retryable = false;
                     Some(reason)
@@ -796,12 +823,24 @@ pub async fn run(
                 .apply(Input::Report { stop: key, outcome })
                 .map_err(says)?;
         }
+        if held_back.is_some() {
+            break;
+        }
     }
 
     let sched = journey.route_scheduler();
-    let state = sched.state();
+    let state = if held_back.is_some() && !cancelled {
+        JourneyState::Interrupted
+    } else {
+        sched.state()
+    };
+    let held = held_back.filter(|_| !cancelled);
     live_end.finish(state);
     let ending = match state {
+        JourneyState::Interrupted if held.is_some() => {
+            let (stop, reason) = held.clone().unwrap_or_default();
+            Ending::Stopped { stop, reason }
+        }
         JourneyState::Completed => Ending::Completed,
         JourneyState::Cancelled if stopped.is_none() => Ending::Cancelled,
         _ => {
@@ -873,6 +912,7 @@ pub async fn run(
     Ok(Scheduled {
         journey_id: journey.journey_id(),
         state,
+        held: held.map(|(_, why)| why),
         report: Report { attempts, ending },
     })
 }

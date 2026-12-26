@@ -49,7 +49,11 @@ pub enum Change {
         state: JourneyState,
     },
     Spent {
-        usd: f64,
+        by_stop: BTreeMap<String, f64>,
+    },
+    Held {
+        stop: String,
+        reason: Option<String>,
     },
     Stop {
         stop: String,
@@ -120,13 +124,24 @@ pub struct Journey {
     pub stops: BTreeMap<String, Status>,
     pub clis: BTreeMap<Uuid, CliRow>,
     #[serde(default)]
-    pub spent_usd: f64,
+    pub spent: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub held: BTreeMap<String, String>,
 }
 
 impl Journey {
+    pub fn costs(&self) -> BTreeMap<String, f64> {
+        let mut all = self.spent.clone();
+        for row in self.clis.values() {
+            if let Some(usd) = row.usage.as_ref().and_then(|u| u.estimated_cost_usd) {
+                *all.entry(row.stop.clone()).or_default() += usd;
+            }
+        }
+        all
+    }
+
     pub fn cost_usd(&self) -> f64 {
-        let costs = |row: &CliRow| row.usage.as_ref()?.estimated_cost_usd;
-        self.spent_usd + self.clis.values().filter_map(costs).sum::<f64>()
+        self.costs().values().sum()
     }
 
     pub(super) fn live_clis(&self) -> usize {
@@ -215,7 +230,8 @@ impl Registry {
                     state: JourneyState::Queued,
                     stops: BTreeMap::new(),
                     clis: BTreeMap::new(),
-                    spent_usd: 0.0,
+                    spent: BTreeMap::new(),
+                    held: BTreeMap::new(),
                 });
                 return;
             }
@@ -232,7 +248,15 @@ impl Registry {
         };
         match &event.change {
             Change::State { state } => journey.state = *state,
-            Change::Spent { usd } => journey.spent_usd = *usd,
+            Change::Spent { by_stop } => journey.spent.clone_from(by_stop),
+            Change::Held { stop, reason } => match reason {
+                Some(reason) => {
+                    journey.held.insert(stop.clone(), reason.clone());
+                }
+                None => {
+                    journey.held.remove(stop);
+                }
+            },
             Change::Stop { stop, status } => {
                 journey.stops.insert(stop.clone(), status.clone());
                 let newest = journey.clis.values_mut().rfind(|row| row.stop == *stop);

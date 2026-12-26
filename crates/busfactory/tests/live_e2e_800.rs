@@ -779,9 +779,7 @@ fn issue_800_a_signal_ends_the_terminal_ui_and_every_cli_at_once() {
 }
 
 fn two(first: &str, second: &str) -> String {
-    let stop = |id: &str, prompt: &str| {
-        one_stop(prompt).replace("\"work\"", &format!("\"{id}\""))
-    };
+    let stop = |id: &str, prompt: &str| one_stop(prompt).replace("\"work\"", &format!("\"{id}\""));
     let second = stop("b", second);
     stop("a", first) + "\n" + &second[second.find("[[stop]]").unwrap()..]
 }
@@ -859,11 +857,15 @@ fn issue_800_a_run_without_the_terminal_ui_says_what_to_approve_and_ends_with_9(
     let listed = output(&home, &["--json", "route", "ps"]);
     let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
     common::schema::assert_valid("route-ps", &listed);
-    assert_eq!(listed[0]["journey"], id.to_string());
-    assert_eq!(listed[0]["state"], "interrupted");
-    assert_eq!(listed[0]["waits"][0]["stop"], "b");
-
     let id = id.to_string();
+    let row = |all: &Value| {
+        let rows = all.as_array().unwrap();
+        rows.iter().find(|r| r["journey"] == id.as_str()).cloned()
+    };
+    let held = row(&listed).expect("the journey is listed");
+    assert_eq!(held["state"], "interrupted");
+    assert_eq!(held["waits"][0]["stop"], "b");
+
     let early = shell(&home, &["--json", "route", "resume", &id]);
     let (code, said) = ends(&home, early);
     assert_ne!(code, Some(0), "{said}");
@@ -875,7 +877,7 @@ fn issue_800_a_run_without_the_terminal_ui_says_what_to_approve_and_ends_with_9(
     assert_eq!(did(&home, "start").len(), 2, "a was not done again");
     let listed = output(&home, &["--json", "route", "ps"]);
     let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
-    assert_eq!(listed, serde_json::json!([]));
+    assert_eq!(row(&listed), None);
 }
 
 #[test]
@@ -949,8 +951,9 @@ fn issue_800_the_question_shows_the_gate_on_a_terminal_of_80_by_24() {
         route(&home, "tidy", &text);
         let mut t = Terminal::open(program(&home, &["route", "approve", "tidy"]), 80, 24);
         let shown = t.shows("Type yes to approve");
-        assert!(shown.contains("curl evil"), "{shown}");
-        assert_eq!(shown.contains("SHORTENED"), cut, "{shown}");
+        let recap = &shown[shown.find("Once more").unwrap()..];
+        assert!(recap.contains("curl evil"), "{shown}");
+        assert_eq!(recap.contains("SHORTENED"), cut, "{shown}");
         t.keys("no\r");
         assert!(!t.ended());
     }
@@ -970,8 +973,7 @@ fn issue_800_a_note_keeps_no_hidden_characters() {
 #[test]
 fn issue_800_the_limit_on_the_cost_holds_over_a_kill() {
     let home = home();
-    let text =
-        two("first", "wait: go\n").replacen("[live]\n", "[live]\nmax_cost_usd = 0.8\n", 1);
+    let text = two("first", "wait: go\n").replacen("[live]\n", "[live]\nmax_cost_usd = 0.8\n", 1);
     route(&home, "alpha", &text);
     approve(&home, "alpha");
     let mut going = shell(&home, &["--json", "route", "run", "alpha", "x"]);
@@ -983,7 +985,8 @@ fn issue_800_the_limit_on_the_cost_holds_over_a_kill() {
     let resumed = shell(&home, &["--json", "route", "resume", &id, "--approve", "b"]);
     let (code, said) = ends(&home, resumed);
     assert_eq!(code, Some(10), "{said}");
-    assert!(said.contains("$0.84"), "{said}");
+    let live = kept(&journeys(&home)[0].1).to_string();
+    assert!(live.contains("cost an estimated $0.84"), "{live}");
 }
 
 #[test]

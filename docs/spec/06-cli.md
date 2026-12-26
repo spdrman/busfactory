@@ -122,6 +122,7 @@ Stdin after the prompt is a control channel when `--json` is set: lines like `{"
 | `route diff` | `{same, a, b, changes:[{path, a, b}]}`, `a` and `b` the two plan hashes |
 | `route manifest` | `journey-manifest.json`, `docs/schemas/route/journey-manifest-v2.json` (always JSON) |
 | `route export` | `{dir, files, diff, hash}`, or `{written}` with `--apply` |
+| `route ps` | `[{journey, route, state, waits:[{stop, reason}]}]`, `waits` being the stops that need an approval |
 | `account list` | `[{name, provider, label, auth:"keyring|env|file|none", default_model, status}]` |
 | `account test` | `{name, ok, label, org, models:[..], latency_ms}` or `{name, ok:false, error:{kind, message}}` |
 | `session list` | `[{id, started_at, ended_at, topic, runs, outcome, cost_usd}]` |

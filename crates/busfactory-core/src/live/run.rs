@@ -28,6 +28,7 @@ use crate::redact::Redactor;
 use crate::route::sched::{JourneyState, Status};
 use crate::route::{HostError, StopOutcome};
 use crate::run::ShiftStatus;
+use crate::shown::is_hidden;
 
 pub trait Link: Send + Sync {
     fn open(&self, cli: Uuid, caps: &[LiveCap], asked: mpsc::Sender<Asked>) -> io::Result<PathBuf>;
@@ -42,7 +43,7 @@ pub struct Keep {
     pub dir: PathBuf,
     pub journal: CliJournal,
     pub plans: Vec<Plan>,
-    pub spent_usd: f64,
+    pub spent: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -97,7 +98,6 @@ struct Inner {
     registry: Registry,
     journeys: BTreeMap<Uuid, Entry>,
     waiting: Vec<Waiter>,
-    held: BTreeMap<(Uuid, String), String>,
     gates: BTreeMap<Uuid, oneshot::Sender<String>>,
     running: BTreeMap<Uuid, Running>,
     size: (u16, u16),
@@ -118,6 +118,7 @@ pub struct Journeys {
     pub poll: Duration,
     pub other_shifts: AtomicUsize,
     pub redactor: Redactor,
+    pub unattended: bool,
     quitting: AtomicBool,
     caps: Caps,
     host: Arc<dyn CliHost>,
@@ -137,6 +138,7 @@ impl Journeys {
             poll: Duration::from_millis(250),
             other_shifts: AtomicUsize::new(0),
             redactor: Redactor::new(),
+            unattended: false,
             quitting: AtomicBool::new(false),
             caps,
             host,
@@ -146,7 +148,6 @@ impl Journeys {
                 registry: Registry::new(caps),
                 journeys: BTreeMap::new(),
                 waiting: Vec::new(),
-                held: BTreeMap::new(),
                 gates: BTreeMap::new(),
                 running: BTreeMap::new(),
                 size: (120, 40),
@@ -184,9 +185,12 @@ impl Journeys {
 
     pub fn waiting(&self) -> Vec<(Uuid, String, Refusal)> {
         let inner = self.lock();
-        let held = inner.held.iter().map(|((journey, stop), reason)| {
-            let reason = reason.clone();
-            (*journey, stop.clone(), Refusal::Approval { reason })
+        let journeys = inner.registry.journeys().iter();
+        let held = journeys.flat_map(|(id, journey)| {
+            journey.held.iter().map(|(stop, reason)| {
+                let reason = reason.clone();
+                (*id, stop.clone(), Refusal::Approval { reason })
+            })
         });
         inner
             .waiting
@@ -196,13 +200,10 @@ impl Journeys {
             .collect()
     }
 
-    fn over_cost(&self, journey: Uuid, cli: Option<Uuid>, run: &StopRun) -> Option<String> {
-        let inner = self.lock();
-        let row = inner.registry.journeys().get(&journey)?;
-        let own = cli
-            .and_then(|c| row.clis.get(&c)?.usage.as_ref()?.estimated_cost_usd)
-            .unwrap_or(0.0);
-        let all = row.cost_usd();
+    fn over_cost(&self, journey: Uuid, run: &StopRun) -> Option<String> {
+        let costs = self.lock().registry.journeys().get(&journey)?.costs();
+        let own = costs.get(&run.stop).copied().unwrap_or_default();
+        let all: f64 = costs.values().sum();
         [
             (
                 "this journey",
@@ -233,28 +234,54 @@ impl Journeys {
         cancel: &CancellationToken,
         ready: &(dyn Fn() -> Result<(), String> + Send + Sync),
     ) -> Result<(), HostError> {
-        struct Held<'a>(&'a Journeys, (Uuid, String));
+        struct Held<'a>(&'a Journeys, Uuid, &'a str);
         impl Drop for Held<'_> {
             fn drop(&mut self) {
-                self.0.lock().held.remove(&self.1);
+                self.0.hold(self.1, self.2, None);
             }
         }
-        let held = Held(self, (journey, run.stop.clone()));
+        let Err(mut why) = ready() else {
+            return Ok(());
+        };
+        self.hold(journey, &run.stop, Some(why.clone()));
+        if self.unattended {
+            return Err(HostError::Stop(why));
+        }
+        let held = Held(self, journey, &run.stop);
         let stopped = {
             let inner = self.lock();
             let entry = inner.journeys.get(&journey);
             entry.map(|e| e.cancel.clone()).unwrap_or_default()
         };
-        while let Err(why) = ready() {
-            self.lock().held.insert(held.1.clone(), why);
+        loop {
             tokio::select! {
                 () = sleep(self.poll.max(Duration::from_secs(1))) => {}
                 () = passed(run.until) => return Err(out_of_time()),
-                () = cancel.cancelled() => return self.unless_quitting(Err(HostError::Cancelled)).await,
-                () = stopped.cancelled() => return self.unless_quitting(Err(HostError::Cancelled)).await,
+                () = cancel.cancelled() => break,
+                () = stopped.cancelled() => break,
+            }
+            match ready() {
+                Ok(()) => return Ok(()),
+                Err(now) if now != why => {
+                    self.hold(journey, &run.stop, Some(now.clone()));
+                    why = now;
+                }
+                Err(_) => {}
             }
         }
-        Ok(())
+        drop(held);
+        self.unless_quitting(Err(HostError::Cancelled)).await
+    }
+
+    pub fn holds(&self, journey: Uuid, stop: &str) -> bool {
+        let inner = self.lock();
+        let journey = inner.registry.journeys().get(&journey);
+        journey.is_some_and(|j| j.held.contains_key(stop))
+    }
+
+    pub fn hold(&self, journey: Uuid, stop: &str, reason: Option<String>) {
+        let stop = stop.to_owned();
+        self.emit(&mut self.lock(), journey, Change::Held { stop, reason });
     }
 
     pub fn begin(&self, journey: Uuid, route: &str, project: &Path) -> Result<(), Refusal> {
@@ -295,8 +322,8 @@ impl Journeys {
 
     pub fn keep(&self, journey: Uuid, keep: Keep) {
         let mut inner = self.lock();
-        let usd = keep.spent_usd;
-        self.emit(&mut inner, journey, Change::Spent { usd });
+        let by_stop = keep.spent;
+        self.emit(&mut inner, journey, Change::Spent { by_stop });
         if let Some(entry) = inner.journeys.get_mut(&journey) {
             entry.kept = Some(Kept {
                 dir: keep.dir,
@@ -395,11 +422,11 @@ impl Journeys {
                 {
                     let inner = self.lock();
                     let quiet = inner.registry.journeys().get(&journey).is_none_or(|j| {
-                        j.clis
-                            .values()
-                            .all(|c| matches!(c.state, CliState::Ended { .. }))
-                    }) && inner.waiting.iter().all(|w| w.journey != journey)
-                        && inner.held.keys().all(|(id, _)| *id != journey);
+                        j.held.is_empty()
+                            && j.clis
+                                .values()
+                                .all(|c| matches!(c.state, CliState::Ended { .. }))
+                    }) && inner.waiting.iter().all(|w| w.journey != journey);
                     if quiet {
                         return;
                     }
@@ -562,6 +589,7 @@ impl Journeys {
         journey: Uuid,
         run: StopRun,
         cancel: &CancellationToken,
+        ready: &(dyn Fn() -> Result<(), String> + Send + Sync),
     ) -> Result<StopOutcome, HostError> {
         let journey_cancel = self
             .lock()
@@ -609,18 +637,27 @@ impl Journeys {
             self.settle(journey, &run.stop, &ran);
             return ran;
         }
-        if let Some(why) = self.over_cost(journey, None, &run) {
-            let ran = Err(HostError::Stop(why));
-            self.settle(journey, &run.stop, &ran);
-            return ran;
-        }
-        let (cli, slots) = match self.admit(journey, &run, cancel, &journey_cancel).await {
-            Ok(admitted) => admitted,
-            Err(e) => {
-                let ran = self.unless_quitting(Err(e)).await;
+        let (cli, slots) = loop {
+            if let Some(why) = self.over_cost(journey, &run) {
+                let ran = Err(HostError::Stop(why));
                 self.settle(journey, &run.stop, &ran);
                 return ran;
             }
+            self.wait_until(journey, &run, cancel, ready).await?;
+            let (cli, slots) = match self.admit(journey, &run, cancel, &journey_cancel).await {
+                Ok(admitted) => admitted,
+                Err(e) => {
+                    let ran = self.unless_quitting(Err(e)).await;
+                    self.settle(journey, &run.stop, &ran);
+                    return ran;
+                }
+            };
+            if self.over_cost(journey, &run).is_none() && ready().is_ok() {
+                break (cli, slots);
+            }
+            self.ended(journey, cli, CliEnd::Stopped);
+            drop(slots);
+            self.changed.notify_waiters();
         };
         let ran = {
             let _closing = Closing {
@@ -977,7 +1014,7 @@ impl Journeys {
                             }
                         }
                         CliEvent::Usage { .. } => {
-                            if let Some(why) = self.over_cost(journey, Some(cli), run) {
+                            if let Some(why) = self.over_cost(journey, run) {
                                 break Err(HostError::Stop(why));
                             }
                         }
@@ -1007,7 +1044,7 @@ impl Journeys {
                             }));
                         }
                         Ask::Note { text } => {
-                            let text: String = self.redactor.redact(&text).chars().filter(|c| !c.is_control()).take(200).collect();
+                            let text: String = self.redactor.redact(&text).chars().filter(|c| !is_hidden(*c)).take(200).collect();
                             let mut inner = self.lock();
                             self.emit(&mut inner, journey, Change::Note { cli, text });
                             let _ = reply.send(Ok(json!({ "ok": true })));

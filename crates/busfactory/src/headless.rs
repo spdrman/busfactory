@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 use busfactory_core::persist::fs::{create_private_dir, write_private};
 use busfactory_core::replay::{msg_to_json, replay_hash};
 use busfactory_core::{
-    BusfactoryError, CredentialError, Decision, Msg, PermissionId, Redactor, Roster, ShiftError,
-    ShiftErrorKind, ShiftId, ShiftMail, ShiftResult, ShiftStatus,
+    BusfactoryError, CredentialError, Decision, Msg, PermissionId, Redactor, Roster, RouteEnded,
+    ShiftError, ShiftErrorKind, ShiftId, ShiftMail, ShiftResult, ShiftStatus,
 };
 use busfactory_provider::{ProviderError, ProviderErrorKind};
 use tokio::time::Instant;
@@ -71,9 +71,9 @@ pub fn run(global: Global, args: RunArgs, redactor: Redactor) -> Result<u8, Busf
 
 fn route_verdict(
     route: &str,
-    called: Option<Result<Option<(uuid::Uuid, String)>, String>>,
+    called: Option<Result<Option<RouteEnded>, String>>,
 ) -> Result<(), BusfactoryError> {
-    let (id, state) = match called {
+    let ended = match called {
         None => {
             return Err(BusfactoryError::Denied(format!(
                 "route {route} was not started"
@@ -83,7 +83,8 @@ fn route_verdict(
         Some(Ok(None)) => return Ok(()),
         Some(Ok(Some(ended))) => ended,
     };
-    match state.as_str() {
+    let id = ended.journey;
+    match ended.state.as_str() {
         "completed" => Ok(()),
         "cancelled" => Err(BusfactoryError::Interrupted),
         "failed" => Err(ShiftError {
@@ -92,9 +93,14 @@ fn route_verdict(
             retryable: false,
         }
         .into()),
-        state => Err(BusfactoryError::NeedsPerson(format!(
-            "journey {id} of route {route} is {state}: look at it, then busfactory route resume {id}"
-        ))),
+        state => {
+            let why = ended
+                .held
+                .unwrap_or_else(|| format!("look at it, then busfactory route resume {id}"));
+            Err(BusfactoryError::NeedsPerson(format!(
+                "journey {id} of route {route} is {state}: {why}"
+            )))
+        }
     }
 }
 
@@ -482,7 +488,13 @@ mod tests {
     #[test]
     fn issue_800_a_route_that_did_not_complete_is_never_a_0() {
         let id = uuid::Uuid::from_u128(1);
-        let ended = |state: &str| Some(Ok(Some((id, state.to_owned()))));
+        let ended = |state: &str| {
+            Some(Ok(Some(RouteEnded {
+                journey: id,
+                state: state.to_owned(),
+                held: None,
+            })))
+        };
         let code = |called| route_verdict("fix", called).map_or_else(|e| e.exit_code(), |()| 0);
         assert_eq!(code(ended("completed")), 0);
         assert_eq!(code(Some(Ok(None))), 0);

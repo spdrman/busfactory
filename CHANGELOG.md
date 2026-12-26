@@ -20,7 +20,9 @@ uses as the release notes, so every release needs its entry before it is merged 
 * `busfactory route ps` lists the journeys going now, `busfactory route stop <journey>` stops one, and `busfactory route run|resume --headless` is the one way to run live stops as the headless child.
 * `live.json` next to a journey's journal holds what the tab shows (no prompt, no screen text, no token), `execution_status` has an optional `clis` field built from it, the hook events of a CLI go into the trace, and `busfactory_trace::otel_cli::to_otlp` maps the same rows to OTLP spans.
 * The approval screen shows the gates and the hooks and permission rules of the project first, quotes every text from a file in a frame without control or invisible characters, and says what really holds for each stop. The approval covers what Claude Code loads from the project (`.claude/`, `.mcp.json`, `CLAUDE.md`) and asks again after a change.
-* A live stop keeps its driver's tools, permission mode, model and instructions. `[live] max_cost_usd` ends a journey by Claude Code's own cost estimate, checked between messages.
+* A live stop keeps its driver's tools, permission mode, model and instructions. `[live] max_cost_usd` ends a journey by Claude Code's own cost estimate and a driver's `max_cost_usd` its stop, over all tries and across a restart. Both are checked after each message, so every working CLI can go over by one.
+* The approval question repeats the gates, hooks and permission rules right above it, also those that skills, agents and commands bring along, and takes no yes while a gate or a hook was not on the screen. A route with live stops refuses a gate of more than 200 lines or 8 KiB.
+* A `route run` without the terminal UI whose next stop needs a new approval says so, ends with 9 and can be resumed. `route ps` lists it with the reason and has `--json`, and `execution_status` has an optional `waits` field.
 * Quitting while CLIs work asks once, SIGTERM and SIGHUP end the terminal UI and its CLIs, and `d` twice in a tab discards an interrupted journey.
 
 ### Added (OTLP export of live journeys, #800)

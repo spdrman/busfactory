@@ -268,7 +268,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
         Some(Command::Route(RouteCmd::Approve { name })) => {
             journey_cmd::approve(&cli.global, &name, redactor)
         }
-        Some(Command::Route(RouteCmd::Ps)) => journey_cmd::ps(),
+        Some(Command::Route(RouteCmd::Ps)) => journey_cmd::ps(&cli.global),
         Some(Command::Route(RouteCmd::Stop { journey })) => journey_cmd::stop(journey),
         Some(Command::Route(RouteCmd::Resume {
             journey_id,

@@ -847,6 +847,17 @@ impl Runs {
         if let Some(clis) = live.filter(|clis| !clis.is_empty()) {
             body["clis"] = json!(clis);
         }
+        let held = v.journal.and_then(|j| {
+            use busfactory_core::live::{read_left, read_live};
+            let dir = self.cfg.journals.join(j.to_string());
+            Some(read_live(&dir).or_else(|| read_left(&dir))?.held)
+        });
+        if let Some(held) = held.filter(|held| !held.is_empty()) {
+            let waits = held.iter();
+            body["waits"] = waits
+                .map(|(stop, reason)| json!({ "stop": stop, "reason": reason }))
+                .collect();
+        }
         Some(body)
     }
 

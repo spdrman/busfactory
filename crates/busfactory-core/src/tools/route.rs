@@ -41,8 +41,14 @@ pub struct RunRoute {
     called: std::sync::Mutex<Vec<(String, Call)>>,
 }
 
-type Ended = (uuid::Uuid, String);
-type Call = Result<Option<Ended>, String>;
+#[derive(Clone, Debug)]
+pub struct RouteEnded {
+    pub journey: uuid::Uuid,
+    pub state: String,
+    pub held: Option<String>,
+}
+
+type Call = Result<Option<RouteEnded>, String>;
 
 impl RunRoute {
     /// `attached` lets a stop with `runtime = "attached"` reach the session's attached driver
@@ -133,7 +139,7 @@ impl RunRoute {
                 Ok(out) => (
                     ended
                         .as_ref()
-                        .map_or("finished", |(_, s)| s.as_str())
+                        .map_or("finished", |e| e.state.as_str())
                         .to_owned(),
                     Msg::Said { text: out.content },
                 ),
@@ -166,7 +172,7 @@ impl RunRoute {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some((r, _)) = journeys.iter_mut().find(|(r, _)| r.journey == journey) {
                     r.state = state;
-                    r.journal = ended.map(|(id, _)| id);
+                    r.journal = ended.map(|e| e.journey);
                 }
             }
             let _ = tx.send(said).await;
@@ -626,7 +632,7 @@ impl RunRoute {
         cancel: &CancellationToken,
         name: String,
         input: String,
-        ended: &mut Option<Ended>,
+        ended: &mut Option<RouteEnded>,
         own: Option<host::Grants>,
     ) -> Result<ToolOutput, ToolError> {
         let i = RouteInput { name, input };
@@ -707,10 +713,11 @@ impl RunRoute {
                 let done = host::run(&wf, &text, &i.input, schedule, &host, root, cancel, grants)
                     .await
                     .map_err(ToolError::Invalid)?;
-                *ended = Some((
-                    done.journey_id,
-                    json!(done.state).as_str().unwrap_or_default().to_owned(),
-                ));
+                *ended = Some(RouteEnded {
+                    journey: done.journey_id,
+                    state: json!(done.state).as_str().unwrap_or_default().to_owned(),
+                    held: done.held.clone(),
+                });
                 let content = done.text(&wf);
                 (done.report, content)
             }

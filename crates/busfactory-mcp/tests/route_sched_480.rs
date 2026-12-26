@@ -856,8 +856,18 @@ fn j800_4_status_carries_the_clis_of_a_journey_whose_owner_holds_its_lock() {
     );
     assert!(with["route_scheduler"]["stops"].is_array(), "{with}");
 
+    assert!(with.get("waits").is_none(), "{with}");
+    let reason = Some("run busfactory route approve repo-review".to_owned());
+    let stop = "lead".to_owned();
+    tell(&mut registry, 5_000, Change::Held { stop, reason });
+    owner.write_now(&registry.journeys()[&id], 5_000).unwrap();
+
     drop(owner);
     let gone = r.call("execution_status", json!({ "execution": run }));
-    assert!(gone["structuredContent"].get("clis").is_none(), "{gone}");
+    let gone = &gone["structuredContent"];
+    assert!(gone.get("clis").is_none(), "{gone}");
+    assert_eq!(gone["waits"][0]["stop"], "lead", "{gone}");
+    let why = gone["waits"][0]["reason"].as_str().unwrap();
+    assert!(why.contains("route approve"), "{gone}");
     r.cancel(&run);
 }

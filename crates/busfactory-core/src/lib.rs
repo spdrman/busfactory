@@ -62,8 +62,8 @@ pub use run::*;
 pub use tool::*;
 pub use tools::{
     effective_tools, AssignDriver, Bash, CreateTransfer, EffectiveTools, Fork, Gate, JobView,
-    LogbookUpdate, MemoryAppend, MemoryRead, MemoryWrite, Recall, ResumeShift, RunRoute, Sandbox,
-    SendMessage, ShellDeny, ToolExecutor, ToolRegistry, WebFetch, WebFetcher,
+    LogbookUpdate, MemoryAppend, MemoryRead, MemoryWrite, Recall, ResumeShift, RouteEnded,
+    RunRoute, Sandbox, SendMessage, ShellDeny, ToolExecutor, ToolRegistry, WebFetch, WebFetcher,
 };
 pub use triggers::Triggers;
 pub use worktree::WorktreeInfo;

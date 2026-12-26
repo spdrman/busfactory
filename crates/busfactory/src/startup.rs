@@ -1022,7 +1022,7 @@ impl Step for EnterLoop {
                 shifts: limits.max_concurrent_shifts as usize,
                 clis_per_account: cfg.limits.max_clis_per_account as usize,
             };
-            match crate::live_host::start(&paths.state, caps, &ctx.redactor) {
+            match crate::live_host::start(&paths.state, caps, &ctx.redactor, !ctx.interactive) {
                 Ok((journeys, otlp)) => {
                     let _ = orch.live.set(journeys.clone());
                     ctx.journeys = Some(journeys);
