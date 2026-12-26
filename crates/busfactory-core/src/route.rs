@@ -1539,6 +1539,7 @@ pub struct StopOutcome {
     pub wrapped: String,
     /// Why a journey that did not complete stopped.
     pub error: Option<String>,
+    pub cost_usd: Option<f64>,
 }
 
 /// Why a stop could not be run at all.
@@ -2029,6 +2030,7 @@ on_fail = "retry:2"
                 status,
                 summary,
                 error: None,
+                cost_usd: None,
             })
         }
 

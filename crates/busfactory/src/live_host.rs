@@ -224,9 +224,10 @@ struct Traced {
     end: Option<CliEnd>,
 }
 
-#[derive(Default)]
 struct Owned {
     file: Option<LiveFile>,
+    traces: PathBuf,
+    redactor: Redactor,
     trace: Option<TraceStore>,
     clis: BTreeMap<Uuid, Traced>,
     _operator: Option<Operator>,
@@ -273,6 +274,18 @@ impl Owned {
             Change::CliStarted {
                 cli, stop, attempt, ..
             } => {
+                if self.trace.is_none() {
+                    let opened = TraceStore::open(
+                        &self.traces,
+                        self.redactor.clone(),
+                        PayloadPolicy::MetadataOnly,
+                        StoreLimits::default(),
+                    );
+                    match opened {
+                        Ok((store, _)) => self.trace = Some(store),
+                        Err(e) => tracing::warn!("journey {}: trace: {e}", event.journey),
+                    }
+                }
                 let norm = Normalizer::new(AttemptRef {
                     journey_id: event.journey,
                     attempt_id: *cli,
@@ -314,6 +327,9 @@ impl Owned {
                 }
             }
             _ => {}
+        }
+        if self.clis.is_empty() {
+            self.trace = None;
         }
     }
 }
@@ -361,17 +377,13 @@ async fn keep_records(
                     let said = |what: &str, e: &dyn std::fmt::Display| {
                         tracing::warn!("journey {id}: {what}: {e}");
                     };
-                    let trace = TraceStore::open(
-                        &state.join("traces").join(id.to_string()),
-                        journeys.redactor.clone(),
-                        PayloadPolicy::MetadataOnly,
-                        StoreLimits::default(),
-                    );
                     owned.insert(id, Owned {
                         file: LiveFile::own(&state.join("route-runs").join(id.to_string()))
                             .map_err(|e| said("live.json", &e))
                             .ok(),
-                        trace: trace.map(|(store, _)| store).map_err(|e| said("trace", &e)).ok(),
+                        traces: state.join("traces").join(id.to_string()),
+                        redactor: journeys.redactor.clone(),
+                        trace: None,
                         clis: BTreeMap::new(),
                         _operator: Operator::open(&sockets, id, route, stop.clone())
                             .map_err(|e| said("route stop", &e))

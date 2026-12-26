@@ -230,15 +230,26 @@ impl RunRoute {
         session: &CancellationToken,
     ) -> Result<ShiftId, String> {
         if let Some(root) = self.schedule.as_ref().map(|schedule| &schedule.root) {
-            let plan = std::fs::read(root.join(journal.to_string()).join("plan.json")).ok();
-            let plan = plan.and_then(|plan| serde_json::from_slice(&plan).ok());
-            if plan.is_some_and(|plan| crate::live::needs_approval(&plan)) {
+            let dir = root.join(journal.to_string());
+            let plan = std::fs::read(dir.join("plan.json")).ok();
+            let plan: Value = plan
+                .and_then(|plan| serde_json::from_slice(&plan).ok())
+                .unwrap_or_default();
+            if crate::live::needs_approval(&plan) {
                 if let Some(why) = host::went_headless(root, journal) {
                     return Err(why);
                 }
                 return Err(format!(
-                    "journey {journal} has live stops: only a person goes on with it, with y in its tab or at a keyboard with {}",
-                    crate::route::durable::resume_command(root, journal)
+                    "journey {journal} has live stops, so an attached client does not go on with it. y in its tab does. {}",
+                    host::who_goes_on(root, journal)
+                ));
+            }
+            let mut stops = plan["stops"].as_array().into_iter().flatten();
+            let attached = stops.any(|stop| stop["runtime"] == "attached");
+            if !attached && dir.join(crate::live::KEPT_LIMIT).exists() {
+                return Err(format!(
+                    "journey {journal} has a limit on its cost, and the terminal UI does not count what its stops cost, so it does not go on here. {}",
+                    host::who_goes_on(root, journal)
                 ));
             }
         }
@@ -393,6 +404,7 @@ impl Host<'_> {
                 summary: r.summary.clone(),
                 wrapped: result::wrap(&r),
                 error: r.error.as_ref().map(|e| e.message.clone()),
+                cost_usd: Some(r.usage.cost_usd),
             }),
             Ok(Waited::Detached) => Err(HostError::Stop(
                 "the stop was moved to the background; its report will arrive on its own".into(),
@@ -469,6 +481,7 @@ impl Host<'_> {
             summary: end.summary,
             wrapped,
             error,
+            cost_usd: None,
         }
     }
 }

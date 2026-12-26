@@ -235,6 +235,7 @@ fn done(text: String) -> StopOutcome {
         summary: text.clone(),
         wrapped: text,
         error: None,
+        cost_usd: None,
     }
 }
 

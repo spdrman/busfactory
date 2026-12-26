@@ -1843,6 +1843,21 @@ fn issue_800_y_does_not_go_on_with_a_journey_that_went_on_headless() {
 }
 
 #[test]
+fn issue_800_the_tab_names_no_resume_command_that_is_refused_for_an_unknown_cost() {
+    let home = home();
+    let (_, dir) = left_by_a_client(&home, "wait: go\n");
+    std::fs::write(dir.join("headless"), "").unwrap();
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("y says why it can't go on");
+    t.keys("y");
+    says(&mut t, "never reported a cost");
+    says(&mut t, "busfactory route run alpha --cwd '");
+    assert!(!t.text().contains("route resume"), "{}", t.text());
+}
+
+#[test]
 fn issue_800_a_journey_with_a_typed_limit_does_not_go_on_when_its_cost_is_not_known() {
     let home = home();
     let (id, _) = left_by_a_client(&home, "wait: go\n");

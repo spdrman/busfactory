@@ -269,6 +269,7 @@ impl StandIn {
 
     fn pay(&mut self) {
         self.messages += 1;
+        self.note(json!({ "did": "paid" }));
         self.write_down(json!({
             "type": "assistant",
             "message": {

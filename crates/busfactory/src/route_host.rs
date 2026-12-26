@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use busfactory_core::live::Journeys;
+use busfactory_core::live::{keep_cost, Journeys, ASKED};
 use busfactory_core::route::cost_words::CLI_TRY;
 use busfactory_core::route::host::{LiveSetup, RoutePort, VendorStop};
 use busfactory_core::route::{HostError, Runtime, StopOutcome};
@@ -20,7 +20,9 @@ use busfactory_extension::store::Store;
 use busfactory_provider::ModelRef;
 use busfactory_supervisor::{supervise, Channel, Ending, Engine, Limits};
 use busfactory_trace::view::clean;
-use busfactory_trace::{AttemptRef, AttemptStatus, Batch, PayloadPolicy, StoreLimits, TraceStore};
+use busfactory_trace::{
+    AttemptRef, AttemptStatus, Batch, PayloadPolicy, StoreError, StoreLimits, TraceStore,
+};
 use indexmap::IndexMap;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -55,7 +57,7 @@ struct Answer {
     inner: Box<dyn Engine>,
     runtime: Runtime,
     text: String,
-    cost_usd: f64,
+    cost_usd: Option<f64>,
 }
 
 impl Engine for Answer {
@@ -68,7 +70,7 @@ impl Engine for Answer {
     fn stream_line(&mut self, line: &[u8], at: SystemTime) -> Batch {
         if let Ok(v) = serde_json::from_slice::<Value>(line) {
             if self.runtime == Runtime::ClaudeCli && v["type"] == "result" {
-                self.cost_usd = v["total_cost_usd"].as_f64().unwrap_or(self.cost_usd);
+                self.cost_usd = v["total_cost_usd"].as_f64().or(self.cost_usd);
             }
             // Claude Code ends with one `result`; Codex sends whole driver messages and the last
             // one is the answer; Gemini sends the answer in assistant chunks.
@@ -267,13 +269,22 @@ impl RoutePort for Port {
         if cfg!(all(target_os = "linux", not(test))) {
             prepared.launch.helper = Some(PathBuf::from("/proc/self/exe"));
         }
-        let (mut store, _) = TraceStore::open(
-            &self.traces.join(stop.journey_id.to_string()),
-            self.redactor.clone(),
-            PayloadPolicy::MetadataOnly,
-            StoreLimits::default(),
-        )
-        .map_err(|e| failed(format!("trace: {e}")))?;
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut store = loop {
+            let opened = TraceStore::open(
+                &self.traces.join(stop.journey_id.to_string()),
+                self.redactor.clone(),
+                PayloadPolicy::MetadataOnly,
+                StoreLimits::default(),
+            );
+            match opened {
+                Ok((store, _)) => break store,
+                Err(StoreError::Locked(_)) if tokio::time::Instant::now() < until => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(e) => return Err(failed(format!("trace: {e}"))),
+            }
+        };
         let attempt = AttemptRef {
             journey_id: stop.journey_id,
             attempt_id: Uuid::now_v7(),
@@ -284,11 +295,20 @@ impl RoutePort for Port {
             inner: engine_for(&package, attempt),
             runtime: stop.runtime,
             text: String::new(),
-            cost_usd: 0.0,
+            cost_usd: None,
         };
+        let claude = stop.runtime == Runtime::ClaudeCli;
+        if claude {
+            keep_cost(&stop.dir, &format!("{} {ASKED}", stop.key))
+                .map_err(|e| failed(format!("its cost cannot be kept: {e}")))?;
+        }
         let outcome = supervise(prepared.launch, &mut engine, &mut store, cancel.clone()).await;
-        if let Some(run) = &self.run_cost {
-            run.add_shift(engine.cost_usd);
+        if let (true, Some(usd)) = (claude, engine.cost_usd) {
+            if let Some(run) = &self.run_cost {
+                run.add(usd);
+            }
+            keep_cost(&stop.dir, &format!("{} {usd}", stop.key))
+                .map_err(|e| failed(format!("its cost cannot be kept: {e}")))?;
         }
         let outcome = outcome.map_err(|e| failed(format!("{id}: {e}")))?;
         if outcome.ending == Ending::Cancelled {
@@ -314,6 +334,7 @@ impl RoutePort for Port {
             summary,
             wrapped,
             error,
+            cost_usd: None,
         })
     }
 }
@@ -398,6 +419,7 @@ mod tests {
         };
         let stop = VendorStop {
             journey_id: Uuid::now_v7(),
+            dir: home.clone(),
             key: "a".to_owned(),
             runtime: Runtime::ClaudeCli,
             prompt: "look".to_owned(),

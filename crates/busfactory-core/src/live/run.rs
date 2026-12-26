@@ -1276,5 +1276,6 @@ fn finished(completed: bool, summary: String) -> StopOutcome {
         wrapped: summary.clone(),
         summary,
         error: None,
+        cost_usd: None,
     }
 }
