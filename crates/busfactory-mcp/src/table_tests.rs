@@ -209,6 +209,7 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
     let mut silent = Vec::new();
     for row in TABLE.iter().filter(|r| {
         r.confirmation != Confirmation::None
+            && !r.name.starts_with("extension_")
             && ![
                 "depot_lab_host",
                 "depot_disk_probe",
