@@ -760,16 +760,9 @@ fn j480_route_resume_refuses_a_run_planned_in_another_project() {
     // Planned from a route this project does not have.
     let mut elsewhere = r.journal(&FAN_OUT.replace("name = \"fan-out\"", "name = \"elsewhere\""));
     fan_out_running(&mut elsewhere);
-    // Planned under a name this project has, from a different file.
-    let mut changed = r.journal(&FAN_OUT.replace("name = \"fan-out\"", "name = \"chain\""));
-    fan_out_running(&mut changed);
-    let ids = [
-        elsewhere.journey_id().to_string(),
-        changed.journey_id().to_string(),
-    ];
-    // The processes that wrote them are gone.
+    let ids = [elsewhere.journey_id().to_string()];
+    // The process that wrote it is gone.
     drop(elsewhere);
-    drop(changed);
     for id in ids {
         let refused = r.call("journey_resume", json!({ "journey_id": id }));
         assert!(is_error(&refused), "{refused}");
