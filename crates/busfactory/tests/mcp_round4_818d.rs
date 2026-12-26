@@ -31,6 +31,7 @@ struct Fleet {
     work: PathBuf,
     _runtime: tokio::runtime::Runtime,
     _coordinator: Arc<Coordinator>,
+    backend: Arc<FakeBackend>,
 }
 
 fn write_token(dir: &Path, name: &str, token: &str) -> PathBuf {
@@ -68,7 +69,6 @@ fn fleet(dir: &Path) -> Fleet {
         disk_cache_bytes: None,
         load: None,
     });
-    *BACK.lock().unwrap() = Some(backend.clone());
     let tokens = dir.join("tokens.json");
     std::fs::write(
         &tokens,
@@ -91,7 +91,7 @@ fn fleet(dir: &Path) -> Fleet {
     let mut config = DepotConfig::default();
     config.server.state_dir = state.clone();
     config.server.bus_url = Some(format!("http://{address}"));
-    let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
+    let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
     let served = dir.join("served.toml");
     std::fs::write(
         &served,
@@ -135,6 +135,7 @@ fn fleet(dir: &Path) -> Fleet {
         work,
         _runtime: runtime,
         _coordinator: coordinator,
+        backend,
     }
 }
 
@@ -292,7 +293,6 @@ fn package(dst: &Path) -> PathBuf {
     dst.to_owned()
 }
 
-static BACK: std::sync::Mutex<Option<Arc<FakeBackend>>> = std::sync::Mutex::new(None);
 const EL: &str = r#"{"elicitation":{"form":{}}}"#;
 fn msg(v: &Value) -> String {
     v["inputRequests"]["confirm"]["params"]["message"]
@@ -636,7 +636,7 @@ fn a_bus_label_that_moves_to_another_node_after_the_question_changes_nothing_818
             let f = fleet(home.path());
             let config = f.operator();
             std::thread::sleep(std::time::Duration::from_millis(600));
-            let back = BACK.lock().unwrap().clone().unwrap();
+            let back = f.backend.clone();
             let coordinator = f._coordinator.clone();
             let runtime = f._runtime.handle().clone();
             let relabel = move || {
