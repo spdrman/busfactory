@@ -16,6 +16,7 @@ pub enum Play {
     Screen(Vec<String>),
     AwaitPrompt,
     AwaitPerson,
+    UsageWhileStopping(Usage),
     Exit(CliEnd),
 }
 
@@ -24,6 +25,7 @@ struct Inner {
     screen: Screen,
     prompts: VecDeque<String>,
     keys: Vec<Vec<u8>>,
+    at_the_end: Option<Usage>,
 }
 
 pub struct FakeCli {
@@ -61,6 +63,9 @@ impl FakeCli {
                 Play::Hook(event) => self.hook(event).await,
                 Play::Usage(usage) => {
                     let _ = self.events.send(CliEvent::Usage { usage }).await;
+                }
+                Play::UsageWhileStopping(usage) => {
+                    self.inner.lock().unwrap().at_the_end = Some(usage);
                 }
                 Play::Screen(lines) => {
                     let screen = &mut self.inner.lock().unwrap().screen;
@@ -135,6 +140,10 @@ impl LiveCli for FakeCli {
     }
 
     async fn stop(&self, _grace: Duration) -> CliEnd {
+        let usage = self.inner.lock().unwrap().at_the_end.take();
+        if let Some(usage) = usage {
+            let _ = self.events.send(CliEvent::Usage { usage }).await;
+        }
         self.signal(Signal::Ended(CliEnd::Stopped)).await;
         match self.state() {
             CliState::Ended { end } => end,
@@ -183,6 +192,7 @@ impl CliHost for FakeCliHost {
                 screen: Screen::default(),
                 prompts: VecDeque::new(),
                 keys: Vec::new(),
+                at_the_end: None,
             }),
             wake: Notify::new(),
             events,

@@ -116,6 +116,8 @@ impl RunRoute {
                     route: name.to_owned(),
                     state: "running".into(),
                     journal: None,
+                    resumes: own.as_ref().and_then(|grants| grants.resume),
+                    error: None,
                 },
                 cancel.clone(),
             ));
@@ -135,6 +137,7 @@ impl RunRoute {
                     own,
                 )
                 .await;
+            let mut error = None;
             let (state, said) = match result {
                 Ok(out) => (
                     ended
@@ -154,14 +157,19 @@ impl RunRoute {
                         ToolError::Invalid(why) => why.clone(),
                         e => e.to_string(),
                     };
+                    error = Some(why.clone());
                     let named = format!("route {name}");
                     let context = if why.starts_with(&named) {
                         why
                     } else {
                         format!("{named}: {why}")
                     };
-                    let error = e.to_string();
-                    ("failed".to_owned(), Msg::IoError { context, error })
+                    let source = e.to_string();
+                    let failed = Msg::IoError {
+                        context,
+                        error: source,
+                    };
+                    ("failed".to_owned(), failed)
                 }
             };
             // The listing says it ended before the log does.
@@ -173,6 +181,7 @@ impl RunRoute {
                 if let Some((r, _)) = journeys.iter_mut().find(|(r, _)| r.journey == journey) {
                     r.state = state;
                     r.journal = ended.map(|e| e.journey);
+                    r.error = error;
                 }
             }
             let _ = tx.send(said).await;
@@ -220,14 +229,15 @@ impl RunRoute {
         reconcile: &[(String, bool)],
         session: &CancellationToken,
     ) -> Result<ShiftId, String> {
-        let root = self.schedule.as_ref().map(|schedule| &schedule.root);
-        let plan = root
-            .and_then(|root| std::fs::read(root.join(journal.to_string()).join("plan.json")).ok());
-        let plan = plan.and_then(|plan| serde_json::from_slice(&plan).ok());
-        if plan.is_some_and(|plan| crate::live::needs_approval(&plan)) {
-            return Err(format!(
-                "journey {journal} has live stops: only a person goes on with it, with y in its tab or at a keyboard with busfactory route resume {journal}"
-            ));
+        if let Some(root) = self.schedule.as_ref().map(|schedule| &schedule.root) {
+            let plan = std::fs::read(root.join(journal.to_string()).join("plan.json")).ok();
+            let plan = plan.and_then(|plan| serde_json::from_slice(&plan).ok());
+            if plan.is_some_and(|plan| crate::live::needs_approval(&plan)) {
+                return Err(format!(
+                    "journey {journal} has live stops: only a person goes on with it, with y in its tab or at a keyboard with {}",
+                    crate::route::durable::resume_command(root, journal)
+                ));
+            }
         }
         self.resume_saved(journal, reconcile, session, false)
     }
@@ -312,6 +322,8 @@ pub struct LeadlessJourney {
     pub route: String,
     pub state: String,
     pub journal: Option<uuid::Uuid>,
+    pub resumes: Option<uuid::Uuid>,
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize)]

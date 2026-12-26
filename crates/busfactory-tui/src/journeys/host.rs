@@ -91,7 +91,6 @@ impl Host {
         events: Vec<Event>,
         tabs: &mut Tabs,
         decide: &mut dyn FnMut(&Action) -> Result<(), String>,
-        note: &mut String,
     ) -> Vec<Event> {
         let mut passed = Vec::new();
         for event in events {
@@ -118,17 +117,17 @@ impl Host {
                 }
                 Action::Answer { cli, text } => {
                     if !self.journeys.answer(cli, &text) {
-                        "that CLI asks nothing: give it the keyboard with Enter".clone_into(note);
+                        tabs.say("That CLI asks nothing any more, so nothing was sent.".to_owned());
                     }
                 }
                 Action::CarryOn { .. } => {
                     if let Err(why) = decide(&action) {
-                        *note = why;
+                        tabs.say(why);
                     }
                 }
                 Action::Discard { journey } => match decide(&action) {
                     Ok(()) => tabs.close(journey),
-                    Err(why) => *note = why,
+                    Err(why) => tabs.say(why),
                 },
             }
         }

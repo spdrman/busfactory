@@ -873,11 +873,15 @@ async fn issue_800_what_looks_like_a_key_is_not_kept_with_the_result() {
     assert_eq!(results, 1);
 }
 
-fn costs(usd: f64) -> Play {
-    Play::Usage(busfactory_core::live::Usage {
+fn usage(usd: f64) -> busfactory_core::live::Usage {
+    busfactory_core::live::Usage {
         estimated_cost_usd: Some(usd),
         ..Default::default()
-    })
+    }
+}
+
+fn costs(usd: f64) -> Play {
+    Play::Usage(usage(usd))
 }
 
 #[tokio::test]
@@ -1149,6 +1153,31 @@ async fn issue_800_a_cost_is_in_the_journal_before_anybody_hears_of_it() {
     );
     let text = std::fs::read_to_string(busfactory_core::live::journal_path(dir.path(), attempt));
     assert_eq!(text.unwrap().matches("\"cost\"").count(), 2);
+}
+
+#[tokio::test]
+async fn issue_800_a_cost_that_comes_while_the_cli_is_stopped_is_in_the_journal_too() {
+    let script = vec![
+        hook("SessionStart"),
+        Play::AwaitPrompt,
+        Play::UsageWhileStopping(usage(0.9)),
+        costs(0.5),
+        Play::AwaitPerson,
+    ];
+    let (r, dir) = rig(vec![script], caps(4, 8, 8));
+    begin(&r, 1);
+    kept_in(&r, dir.path());
+    let task = spawn(&r, 1, run("s0", "/repo/0"));
+    until("it costs", || {
+        r.journeys.snapshot()[&Uuid::from_u128(1)].cost_usd() == 0.5
+    })
+    .await;
+    r.journeys.stop(Uuid::from_u128(1)).await;
+    assert!(waited(task).await.is_err());
+    let attempt = Uuid::from_u128(9);
+    let stops = began("s0", Status::Running);
+    let known = busfactory_core::live::spent(dir.path(), attempt, &stops).unwrap();
+    assert_eq!(known["s0"], 0.9);
 }
 
 #[tokio::test]

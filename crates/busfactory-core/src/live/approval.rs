@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::project::{acts, project_files, Act, ActKind};
+use super::project::{acts, project_files, Act, ActKind, PROJECT_ENTRIES};
 use crate::persist::fs::{create_private_dir, write_atomic};
 use crate::route::compile::plan_hash;
-use crate::shown::{boxed, columns, fitted, quoted};
+use crate::shown::{boxed, columns, fitted, for_a_shell, quoted};
 
 const VERSION: u64 = 1;
 const FILE_MAX: u64 = 1024 * 1024;
@@ -29,12 +29,18 @@ pub enum Why {
 }
 
 impl Why {
-    pub fn refusal(&self, route: &str) -> String {
-        format!("{}; nothing was started", self.asks(route))
+    pub fn refusal(&self, route: &str, project: &Path) -> String {
+        format!("{}; nothing was started", self.asks(route, project))
     }
 
-    pub fn asks(&self, route: &str) -> String {
-        let ask = format!("run busfactory route approve {route} at a keyboard, in a terminal");
+    pub fn asks(&self, route: &str, project: &Path) -> String {
+        let project = project
+            .canonicalize()
+            .unwrap_or_else(|_| project.to_owned());
+        let ask = format!(
+            "run busfactory route approve {route} --cwd {} at a keyboard, in a terminal",
+            for_a_shell(&project.to_string_lossy())
+        );
         match self {
             Why::First => format!("route {route} has live stops and nobody approved it here: {ask}"),
             Why::Changed(what) => format!(
@@ -45,7 +51,7 @@ impl Why {
                 "route {route} has live stops, and the approvals cannot be trusted ({why}), so it asks again: {ask}"
             ),
             Why::Project(why) => format!(
-                "route {route} has live stops, and its project cannot be used ({why}): {ask}"
+                "route {route} has live stops, and its project cannot be used ({why}). Once that is fixed, {ask}"
             ),
         }
     }
@@ -73,6 +79,7 @@ struct Entry {
 #[derive(Clone, Debug)]
 pub struct Approvals {
     file: PathBuf,
+    pub entries: usize,
 }
 
 pub fn needs_approval(plan: &Value) -> bool {
@@ -175,8 +182,8 @@ fn project_key(project: &Path) -> Result<String, Why> {
         .map_err(|e| Why::Project(format!("{}: {e}", quoted(&project.to_string_lossy()))))
 }
 
-fn loaded(project: &str) -> Result<BTreeMap<String, String>, Why> {
-    let files = project_files(Path::new(project)).map_err(Why::Project)?;
+fn loaded(project: &str, entries: usize) -> Result<BTreeMap<String, String>, Why> {
+    let files = project_files(Path::new(project), entries).map_err(Why::Project)?;
     Ok(files.into_iter().map(|f| (f.path, f.sha256)).collect())
 }
 
@@ -194,6 +201,7 @@ impl Approvals {
     pub fn in_state(state: &Path) -> Self {
         Self {
             file: state.join("live").join("approvals.json"),
+            entries: PROJECT_ENTRIES,
         }
     }
 
@@ -250,7 +258,7 @@ impl Approvals {
 
     pub fn check(&self, project: &Path, plan: &Value) -> Result<(), Why> {
         let project = project_key(project)?;
-        let files = loaded(&project)?;
+        let files = loaded(&project, self.entries)?;
         let hash = sealed(plan)?;
         let now = digest(&project, &hash, &files);
         let entries = self.load()?;
@@ -284,13 +292,14 @@ impl Approvals {
         }
     }
 
-    pub fn seen(project: &Path, plan: &Value) -> Result<String, Why> {
+    pub fn seen(&self, project: &Path, plan: &Value) -> Result<String, Why> {
         let project = project_key(project)?;
-        Ok(digest(&project, &sealed(plan)?, &loaded(&project)?))
+        let files = loaded(&project, self.entries)?;
+        Ok(digest(&project, &sealed(plan)?, &files))
     }
 
     pub fn digests(&self, project: &Path, plan: &Value) -> Result<(Option<String>, String), Why> {
-        let now = Self::seen(project, plan)?;
+        let now = self.seen(project, plan)?;
         let project = project_key(project)?;
         let route = plan["route"]["name"].as_str().unwrap_or_default();
         let stored = self
@@ -302,22 +311,22 @@ impl Approvals {
     }
 
     pub fn grant(&self, project: &Path, plan: &Value, seen: &str) -> io::Result<()> {
+        let route = plan["route"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let refused =
-            |why: Why| io::Error::new(io::ErrorKind::InvalidInput, why.refusal("this route"));
-        let project = project_key(project).map_err(refused)?;
-        let files = loaded(&project).map_err(refused)?;
+            |why: Why| io::Error::new(io::ErrorKind::InvalidInput, why.refusal(&route, project));
+        let key = project_key(project).map_err(refused)?;
+        let files = loaded(&key, self.entries).map_err(refused)?;
         let hash = sealed(plan).map_err(refused)?;
-        let digest = digest(&project, &hash, &files);
+        let digest = digest(&key, &hash, &files);
         if digest != seen {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a file changed while you were reading, so nothing was approved: look at it again",
             ));
         }
-        let route = plan["route"]["name"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
         let dir = self
             .file
             .parent()
@@ -330,10 +339,10 @@ impl Approvals {
                 Vec::new()
             }
         };
-        entries.retain(|e| !(e.project == project && e.route == route));
+        entries.retain(|e| !(e.project == key && e.route == route));
         entries.push(Entry {
             digest,
-            project,
+            project: key,
             route,
             plan_hash: hash,
             files,
@@ -420,7 +429,7 @@ impl Approvals {
                 text: gate.to_owned(),
             });
         }
-        let files = project_files(Path::new(&shown));
+        let files = project_files(Path::new(&shown), self.entries);
         let from_files = files.as_ref().map(|f| acts(f, most)).unwrap_or_default();
         out.push_str(&from_files.detail);
         let some =

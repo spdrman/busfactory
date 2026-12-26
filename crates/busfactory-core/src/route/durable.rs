@@ -33,6 +33,7 @@ use super::driver_handoff::{self, Context, DriverHandoffError, TransferRecord};
 use super::sched::{Action, JourneyState, Outcome, RouteScheduler, Status};
 use crate::live;
 use crate::persist::fs::{create_private_dir, version_refusal};
+use crate::shown::for_a_shell;
 
 pub const JOURNAL_VERSION: u32 = 2;
 
@@ -423,7 +424,7 @@ pub fn resume_command(root: &Path, journey_id: Uuid) -> String {
     let here = std::env::current_dir().and_then(|here| here.canonicalize());
     if let Ok(project) = fs::read_to_string(dir.join("project.txt")) {
         if here.is_ok_and(|here| here != Path::new(&project)) {
-            command.push_str(&format!(" --cwd '{}'", project.replace('\'', "'\\''")));
+            command.push_str(&format!(" --cwd {}", for_a_shell(&project)));
         }
     }
     command

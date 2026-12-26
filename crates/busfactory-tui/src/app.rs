@@ -883,6 +883,15 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             () = live_tick => {
                 if let Some(l) = live.as_mut() {
                     let idle = ui.tabs.is_empty();
+                    let mut refused = std::collections::BTreeMap::new();
+                    for begun in ui.leadless.iter().flat_map(|(tool, _)| tool.leadless_journeys()) {
+                        match (begun.resumes, begun.error) {
+                            (Some(id), Some(why)) => drop(refused.insert(id, why)),
+                            (Some(id), None) => drop(refused.remove(&id)),
+                            (None, _) => {}
+                        }
+                    }
+                    ui.tabs.set_refused(refused);
                     l.look(&mut ui.tabs, ui.journals.as_deref(), ui.project.as_deref());
                     ui.tabs_rev += u64::from(!idle || !ui.tabs.is_empty());
                 }
@@ -933,7 +942,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                         }
                         _ => Err("this session has no route scheduler".to_owned()),
                     };
-                    batch = l.take(batch, &mut ui.tabs, &mut decide, &mut input.note);
+                    batch = l.take(batch, &mut ui.tabs, &mut decide);
                     ui.tabs_rev += 1;
                 }
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, routes.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);

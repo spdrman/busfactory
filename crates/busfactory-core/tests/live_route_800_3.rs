@@ -302,13 +302,9 @@ impl Setup {
 
     fn approve(&self, text: &str) {
         let plan = plan_of(text);
-        busfactory_core::live::Approvals::in_state(&self.state)
-            .grant(
-                &self.project,
-                &plan,
-                &busfactory_core::live::Approvals::seen(&self.project, &plan).unwrap(),
-            )
-            .unwrap();
+        let approvals = busfactory_core::live::Approvals::in_state(&self.state);
+        let seen = approvals.seen(&self.project, &plan).unwrap();
+        approvals.grant(&self.project, &plan, &seen).unwrap();
     }
 
     async fn start(&self, text: &str, headless: bool) -> Result<(), String> {

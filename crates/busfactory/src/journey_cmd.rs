@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use busfactory_core::live::{needs_approval, Approvals};
+use busfactory_core::persist::paths::project_dir;
 use busfactory_core::{BusfactoryError, Redactor};
 use uuid::Uuid;
 
@@ -25,8 +26,10 @@ fn asked(
 ) -> Result<bool, BusfactoryError> {
     let mut all = false;
     loop {
-        let seen = Approvals::seen(project, plan)
-            .map_err(|why| BusfactoryError::Usage(why.refusal("this route")))?;
+        let route = plan["route"]["name"].as_str().unwrap_or_default();
+        let seen = approvals
+            .seen(project, plan)
+            .map_err(|why| BusfactoryError::Usage(why.refusal(route, project)))?;
         let (text, unseen) = approvals.review(project, plan, all);
         print!("{text}");
         loop {
@@ -61,6 +64,15 @@ fn asked(
     }
 }
 
+fn approvals(g: &Global, project: &Path) -> Result<Approvals, BusfactoryError> {
+    let paths = g.paths()?;
+    let settings = project_dir(project).join("settings.toml");
+    let loaded = busfactory_core::config::load(&paths.config_file(), Some(&settings))?;
+    let mut approvals = Approvals::in_state(&paths.state);
+    approvals.entries = loaded.config.limits.max_project_entries;
+    Ok(approvals)
+}
+
 pub fn ensure_approved(g: &Global, name: &str, redactor: &Redactor) -> Result<(), BusfactoryError> {
     let drivers = route_plan::drivers(g)?;
     let Ok(Ok((_, _, plan))) = route_plan::plan_of(g, name, &drivers, redactor) else {
@@ -70,12 +82,12 @@ pub fn ensure_approved(g: &Global, name: &str, redactor: &Redactor) -> Result<()
         return Ok(());
     }
     let project = g.project_dir()?;
-    let approvals = Approvals::in_state(&g.paths()?.state);
+    let approvals = approvals(g, &project)?;
     let Err(why) = approvals.check(&project, &plan) else {
         return Ok(());
     };
     if !keyboard() || !asked(&approvals, &project, &plan)? {
-        return Err(BusfactoryError::Usage(why.refusal(name)));
+        return Err(BusfactoryError::Usage(why.refusal(name, &project)));
     }
     Ok(())
 }
@@ -96,7 +108,7 @@ pub fn approve(g: &Global, name: &str, redactor: &Redactor) -> Result<u8, Busfac
         return Ok(0);
     }
     let project = g.project_dir()?;
-    let approvals = Approvals::in_state(&g.paths()?.state);
+    let approvals = approvals(g, &project)?;
     if !asked(&approvals, &project, &plan)? {
         println!("not approved");
         return Ok(1);

@@ -36,6 +36,7 @@ use crate::live::{
 };
 use crate::persist::fs::write_private;
 use crate::run::ShiftStatus;
+use crate::shown::for_a_shell;
 use crate::Redactor;
 
 /// One stop for a vendor CLI.
@@ -66,6 +67,10 @@ pub trait RoutePort: Send + Sync {
     /// The provider and account a `busfactory` stop of `driver` runs under. The route scheduler uses it to
     /// decide on OpenRouter approval and on consent for a driver handoff.
     fn account(&self, driver: &DriverName, lead: ShiftId) -> (String, String);
+
+    fn project_entries(&self) -> usize {
+        live::PROJECT_ENTRIES
+    }
 
     async fn live(&self) -> Result<LiveSetup, String> {
         Err("this program has no terminal host for live CLIs".to_owned())
@@ -222,7 +227,8 @@ pub async fn run(
         let why: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
         format!("route {}: {}", wf.name, why.join("; "))
     })?;
-    let approvals = Approvals::in_state(schedule.root.parent().unwrap_or(&schedule.root));
+    let mut approvals = Approvals::in_state(schedule.root.parent().unwrap_or(&schedule.root));
+    approvals.entries = schedule.port.project_entries();
     let mut approval = (None, String::new());
     if live::needs_approval(&plan) {
         let project = schedule.port.project().ok_or_else(|| {
@@ -235,7 +241,7 @@ pub async fn run(
             .check(&project, &plan)
             .and_then(|()| approvals.digests(&project, &plan))
             .map(|found| approval = found)
-            .map_err(|why| why.refusal(&wf.name))?;
+            .map_err(|why| why.refusal(&wf.name, &project))?;
     }
     let marked = |id: Uuid| schedule.root.join(id.to_string()).join("headless").exists();
     let headless = grants.headless || grants.resume.is_some_and(marked);
@@ -286,10 +292,14 @@ pub async fn run(
                 spent = match live::spent(&dir, journey.attempt_id(), &began) {
                     Ok(by_stop) => by_stop,
                     Err(why) if limited => {
+                        let project = schedule.port.project().unwrap_or_default();
                         return Err(format!(
-                            "journey {id} of route {} has a limit on its cost, and what it spent so far is not known ({why}), so it does not go on. Start the route anew with busfactory route run {}, and discard this journey with d in its tab",
-                            wf.name, wf.name
-                        ))
+                            "journey {id} of route {} has a limit on its cost, and what it spent so far is not known ({why}), so it does not go on. Discard it with d in its tab, and start the route anew: busfactory route run {} --cwd {} -- {}",
+                            wf.name,
+                            wf.name,
+                            for_a_shell(&project.to_string_lossy()),
+                            for_a_shell(input)
+                        ));
                     }
                     Err(_) => BTreeMap::new(),
                 };
@@ -511,7 +521,7 @@ pub async fn run(
         let project = schedule.port.project().unwrap_or_default();
         approvals
             .check(&project, &plan)
-            .map_err(|why| why.asks(&wf.name))
+            .map_err(|why| why.asks(&wf.name, &project))
     };
     let unattended = setup.as_ref().filter(|s| s.journeys.unattended);
     'journey: loop {

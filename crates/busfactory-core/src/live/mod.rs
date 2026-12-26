@@ -22,6 +22,7 @@ pub use journal::{
     decode, encode, journal_path, recover, spent, CliFact, CliJournal, CliRecord, Next, Recovered,
     CLI_JOURNAL_VERSION,
 };
+pub use project::PROJECT_ENTRIES;
 pub use registry::{
     Caps, Change, CliRow, Journey, JourneyEvent, Refusal, Registry, STALLED_AFTER_MS,
 };

@@ -274,6 +274,10 @@ fn closing_the_tab_of_a_going_journey_asks_and_keep_is_the_default() {
     );
 
     r.press(ch('w'));
+    for letter in ['s', 'k', 'y', 'w'] {
+        assert_eq!(r.press(ch(letter)), Action::Nothing);
+        assert_eq!(r.0.closing(), Some(id(1)), "{letter} chose something");
+    }
     assert_eq!(r.press(key(KeyCode::Esc)), Action::Nothing);
     assert_eq!(r.0.closing(), None);
     assert!(r.0.titles().iter().any(|t| t.contains("fix")));
@@ -339,7 +343,7 @@ fn stop_and_close_stops_the_journey_and_the_tab_goes_when_it_has_ended() {
 }
 
 #[test]
-fn a_tab_of_a_journey_that_is_over_closes_at_once() {
+fn a_tab_of_a_journey_that_is_over_asks_too_and_stops_nothing() {
     let mut r = busy_rig();
     r.state(
         2,
@@ -359,13 +363,17 @@ fn a_tab_of_a_journey_that_is_over_closes_at_once() {
     r.press(next_tab());
     r.press(next_tab());
     assert_eq!(r.0.selected(), Selected::Journey(id(2)));
-    assert_eq!(r.press(ch('w')), Action::Nothing);
+    r.press(ch('w'));
+    assert_eq!(r.0.closing(), Some(id(2)));
+    assert!(frame_texts(&r, (80, 24)).contains("Close the tab of \"review\"?"));
+    r.press(key(KeyCode::Right));
+    assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
     assert_eq!(r.0.closing(), None);
     assert!(!r.0.titles().iter().any(|t| t.contains("review")));
 }
 
 #[test]
-fn a_read_only_tab_closes_at_once_stops_nothing_and_stays_closed() {
+fn a_read_only_tab_asks_stops_nothing_and_stays_closed() {
     let mut owned = busy_rig();
     let other = {
         let mut o = Rig::new();
@@ -385,7 +393,8 @@ fn a_read_only_tab_closes_at_once_stops_nothing_and_stays_closed() {
     }
     assert_eq!(owned.0.selected(), Selected::Journey(id(9)));
     assert_eq!(owned.press(ch('w')), Action::Nothing);
-    assert_eq!(owned.0.closing(), None, "nothing to ask: it stops nothing");
+    owned.press(key(KeyCode::Right));
+    assert_eq!(owned.press(key(KeyCode::Enter)), Action::Nothing);
     assert!(!owned.0.titles().iter().any(|t| t.contains("nightly")));
     owned.0.follow(other);
     assert!(
@@ -751,7 +760,7 @@ fn every_drawn_character_passes_aa_in_both_themes_at_both_widths() {
     let shown = frame_texts(&all, (160, 40));
     assert!(shown.contains("ship waits: no slot is free"), "{shown}");
     assert!(shown.contains("asks: Push the branch"), "{shown}");
-    assert!(frame_texts(&asked, (160, 40)).contains("answer: _"));
+    assert!(frame_texts(&asked, (160, 40)).contains("answer to test: _"));
     let mut quits = busy_rig();
     assert!(quits.0.ask_to_quit());
     let mut drops = busy_rig();
@@ -759,10 +768,17 @@ fn every_drawn_character_passes_aa_in_both_themes_at_both_widths() {
     let state = JourneyState::Interrupted;
     drops.tell(1, NOW, Change::State { state });
     drops.press(ch('d'));
+    let mut told = tour_rig(false);
+    told.press(ch('a'));
+    let why = "its cost is not known, start it anew".to_owned();
+    told.0.set_refused(std::iter::once((id(1), why)).collect());
+    let shown = frame_texts(&told, (160, 40));
+    assert!(shown.contains("It did not go on: its cost is not known"));
+    assert!(shown.contains("asks you nothing now"));
     let themes = [("dark", Theme::recording()), ("light", Theme::light())];
     for ((name, theme), r) in themes
         .into_iter()
-        .flat_map(|theme| [&r, &asked, &all, &quits, &drops].map(|r| (theme, r)))
+        .flat_map(|theme| [&r, &asked, &all, &quits, &drops, &told].map(|r| (theme, r)))
     {
         for size in [(80, 24), (160, 40)] {
             let buf = draw(&r.0, size, theme);
@@ -1102,7 +1118,7 @@ fn issue_800_ctrl_c_twice_on_the_tab_of_a_journey_quits() {
 }
 
 #[test]
-fn issue_800_an_interrupted_journey_is_discarded_only_after_a_second_d() {
+fn issue_800_an_interrupted_journey_is_discarded_only_by_choosing_it() {
     let mut r = busy_rig();
     r.press(next_tab());
     assert_eq!(r.press(ch('d')), Action::Nothing);
@@ -1114,10 +1130,237 @@ fn issue_800_an_interrupted_journey_is_discarded_only_after_a_second_d() {
     let state = JourneyState::Interrupted;
     r.tell(1, NOW, Change::State { state });
     r.press(ch('d'));
-    assert!(frame_texts(&r, (80, 24)).contains("press d again to discard"));
-    assert_eq!(r.press(ch('k')), Action::Nothing);
+    assert!(frame_texts(&r, (80, 24)).contains("Discard \"fix\" for good?"));
     assert_eq!(r.press(ch('d')), Action::Nothing);
-    assert_eq!(r.press(ch('d')), Action::Discard { journey: id(1) });
+    assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+    assert!(!frame_texts(&r, (80, 24)).contains("Discard \"fix\""));
+    r.press(ch('d'));
+    r.press(key(KeyCode::Right));
+    assert_eq!(
+        r.press(key(KeyCode::Enter)),
+        Action::Discard { journey: id(1) }
+    );
+}
+
+fn tour_rig(asks: bool) -> Rig {
+    let mut r = Rig::new();
+    r.journey(1, "tour");
+    r.cli(1, 11, "read", "claude");
+    let end = CliEnd::Exited { code: 0 };
+    r.state(1, 11, T0 + 2_000, CliState::Ended { end });
+    let second = Change::CliStarted {
+        cli: id(12),
+        stop: "ask".to_owned(),
+        attempt: 1,
+        account: "claude".to_owned(),
+    };
+    r.tell(1, T0 + 2_500, second);
+    r.state(1, 12, T0 + 3_000, CliState::Working);
+    if asks {
+        r.asks(12, Some("Which part?"));
+    }
+    r.press(next_tab());
+    r
+}
+
+impl Rig {
+    fn asks(&mut self, cli: u128, question: Option<&str>) {
+        let question = question.map(str::to_owned);
+        self.tell(
+            1,
+            T0 + 4_000,
+            Change::Asks {
+                cli: id(cli),
+                question,
+            },
+        );
+    }
+
+    fn types(&mut self, text: &str) -> Vec<Action> {
+        let keys = text.chars().map(|c| match c {
+            '\n' => key(KeyCode::Enter),
+            c => ch(c),
+        });
+        keys.collect::<Vec<_>>()
+            .into_iter()
+            .map(|k| self.press(k))
+            .filter(|action| *action != Action::Nothing)
+            .collect()
+    }
+}
+
+#[test]
+fn issue_800_a_answers_the_cli_that_asked_whichever_row_is_chosen() {
+    for steps in [&[][..], &[KeyCode::Down], &[KeyCode::Down, KeyCode::Up]] {
+        for open in [ch('a'), key(KeyCode::Enter)] {
+            let mut r = tour_rig(true);
+            for step in steps {
+                r.press(key(*step));
+            }
+            r.press(open);
+            let shown = frame_texts(&r, (80, 24));
+            assert!(shown.contains("answer to ask: _"), "{shown}");
+            assert!(shown.contains("screen of ask"), "{shown}");
+            assert_eq!(
+                r.types("what was the parser for\n"),
+                [Action::Answer {
+                    cli: id(12),
+                    text: "what was the parser for".to_owned()
+                }]
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_800_the_oldest_question_comes_first_and_the_form_names_who_asked() {
+    let mut r = tour_rig(false);
+    r.tell(
+        1,
+        T0 + 2_600,
+        Change::CliStarted {
+            cli: id(13),
+            stop: "late".to_owned(),
+            attempt: 1,
+            account: "claude".to_owned(),
+        },
+    );
+    r.state(1, 13, T0 + 3_000, CliState::Working);
+    r.asks(13, Some("First?"));
+    r.asks(12, Some("Second?"));
+    r.asks(13, Some("First?"));
+    r.press(ch('a'));
+    assert!(frame_texts(&r, (80, 24)).contains("answer to late: _"));
+    r.press(key(KeyCode::Esc));
+    r.press(key(KeyCode::Up));
+    r.press(ch('a'));
+    assert!(
+        frame_texts(&r, (80, 24)).contains("answer to ask: _"),
+        "the row a person chose comes before the oldest"
+    );
+    r.press(key(KeyCode::Esc));
+    r.press(key(KeyCode::Down));
+    r.asks(13, None);
+    r.press(ch('a'));
+    assert!(frame_texts(&r, (80, 24)).contains("answer to ask: _"));
+}
+
+#[test]
+fn issue_800_a_says_so_when_nobody_asks() {
+    let mut r = tour_rig(false);
+    r.press(ch('a'));
+    let shown = frame_texts(&r, (80, 24));
+    assert!(shown.contains("asks you nothing now"), "{shown}");
+    assert!(!shown.contains("answer to"), "{shown}");
+    r.press(ch('h'));
+    assert!(frame_texts(&r, (80, 24)).contains("asks you nothing now"));
+    r.press(key(KeyCode::Down));
+    assert!(!frame_texts(&r, (80, 24)).contains("asks you nothing now"));
+}
+
+fn tabs_without_an_answer_line() -> [(&'static str, Rig); 4] {
+    let mut over = tour_rig(false);
+    let end = CliEnd::Exited { code: 0 };
+    over.state(1, 12, NOW, CliState::Ended { end });
+    let state = JourneyState::Completed;
+    over.tell(1, NOW, Change::State { state });
+    let mut others = Rig::new();
+    others.0.follow(tour_rig(false).snapshot());
+    others.press(next_tab());
+    let mut left = tour_rig(false);
+    let state = JourneyState::Interrupted;
+    left.tell(1, NOW, Change::State { state });
+    [
+        ("going", tour_rig(false)),
+        ("over", over),
+        ("read-only", others),
+        ("interrupted", left),
+    ]
+}
+
+#[test]
+fn issue_800_a_sentence_typed_into_a_tab_stops_nothing_and_never_reaches_the_lead() {
+    for text in [
+        "what was the parser for\n",
+        "add it, xx, off, dd, ff, ww\nwas\n",
+        "fix all of it\nand then stop\n",
+        "x\ns\nk\nd\n",
+    ] {
+        for (what, mut r) in tabs_without_an_answer_line() {
+            let before = r.snapshot();
+            let typed = r.types(text);
+            assert_eq!(typed, [], "{what}: {text:?}");
+            assert_eq!(r.0.selected(), Selected::Journey(id(1)), "{what}: {text:?}");
+            assert_eq!(r.snapshot(), before, "{what}: {text:?}");
+            assert_eq!(r.0.keyboard(), None, "{what}: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn issue_800_no_three_letters_and_enter_stop_or_close_anything() {
+    let letters = "abdefkswxy0 .";
+    for a in letters.chars() {
+        for b in letters.chars() {
+            for c in letters.chars() {
+                for (what, mut r) in tabs_without_an_answer_line() {
+                    let typed = r.types(&format!("{a}{b}{c}\n"));
+                    let harmless = |action: &Action| matches!(action, Action::CarryOn { .. });
+                    assert!(typed.iter().all(harmless), "{what} {a}{b}{c}: {typed:?}");
+                    assert_eq!(r.0.selected(), Selected::Journey(id(1)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn issue_800_each_question_that_ends_something_names_it_and_needs_a_chosen_button() {
+    let (cli, journey) = (id(12), id(1));
+    for (letter, says, ends) in [
+        (
+            'w',
+            "Stop \"tour\" and close its tab?",
+            Action::Stop { journey },
+        ),
+        (
+            'f',
+            "Fail stop \"ask\"?",
+            Action::EndStop { cli, again: true },
+        ),
+        (
+            'x',
+            "Stop \"ask\" for good?",
+            Action::EndStop { cli, again: false },
+        ),
+    ] {
+        let mut r = tour_rig(false);
+        r.press(key(KeyCode::Down));
+        assert_eq!(r.press(ch(letter)), Action::Nothing);
+        let shown = frame_texts(&r, (80, 24));
+        assert!(
+            shown.contains(says) && shown.contains("[ Keep ]"),
+            "{shown}"
+        );
+        assert_eq!(r.press(key(KeyCode::Enter)), Action::Nothing);
+        assert!(!frame_texts(&r, (80, 24)).contains(says), "Keep is chosen");
+        r.press(ch(letter));
+        r.press(key(KeyCode::Right));
+        assert_eq!(r.press(key(KeyCode::Enter)), ends);
+    }
+    let mut r = tour_rig(false);
+    r.press(ch('x'));
+    let shown = frame_texts(&r, (80, 24));
+    assert!(shown.contains("read has ended"), "{shown}");
+}
+
+#[test]
+fn issue_800_a_letter_never_agrees_to_quit() {
+    let mut r = tour_rig(false);
+    r.press(ctrl('c'));
+    r.types("was stop k");
+    assert!(!r.0.quit_agreed());
+    assert!(frame_texts(&r, (80, 24)).contains("[ Stay ]"));
 }
 
 #[test]

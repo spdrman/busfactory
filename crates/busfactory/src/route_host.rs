@@ -42,6 +42,7 @@ pub struct Port {
     pub traces: PathBuf,
     pub redactor: Redactor,
     pub journeys: Option<Arc<Journeys>>,
+    pub project_entries: usize,
 }
 
 /// The extension's engine, with the CLI's answer kept on the side. The trace itself stays
@@ -106,6 +107,10 @@ impl Engine for Answer {
 impl RoutePort for Port {
     fn project(&self) -> Option<PathBuf> {
         Some(self.cwd.clone())
+    }
+
+    fn project_entries(&self) -> usize {
+        self.project_entries
     }
 
     fn drivers(&self) -> IndexMap<DriverName, DriverDef> {

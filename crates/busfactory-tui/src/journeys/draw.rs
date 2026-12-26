@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use uuid::Uuid;
 
-use super::tabs::{Selected, Tabs};
+use super::tabs::{Ends, Selected, Tabs};
 use crate::theme::Theme;
 
 const STOP_MIN: usize = 10;
@@ -536,21 +536,75 @@ fn going(journey: &Journey) -> usize {
         .count()
 }
 
-fn close_question(tabs: &Tabs, id: Uuid) -> Option<[String; 4]> {
-    let (journey, _) = tabs.journey(id)?;
-    Some([
-        format!("Stop \"{}\" and close its tab?", clean(&journey.route)),
-        format!(
-            "{} CLIs are still going. Stopping ends all of them.",
-            going(journey)
+fn buttons(keep: &str, end: &str, kept: bool) -> String {
+    if kept {
+        format!("[ {keep} ]    {end}")
+    } else {
+        format!("  {keep}    [ {end} ]")
+    }
+}
+
+fn end_question(tabs: &Tabs, ends: Ends, keep: bool) -> Option<[String; 4]> {
+    let route = |id: Uuid| Some(clean(&tabs.journey(id)?.0.route));
+    let stop = |cli: Uuid| {
+        let mut all = tabs.registry.journeys().values();
+        all.find_map(|journey| Some(clean(&journey.clis.get(&cli)?.stop)))
+    };
+    let (asks, about, end) = match ends {
+        Ends::Tab(id) if tabs.registry.may_close(id).is_err() => (
+            format!("Stop \"{}\" and close its tab?", route(id)?),
+            format!(
+                "{} CLIs are still going. Stopping ends all of them.",
+                going(tabs.journey(id)?.0)
+            ),
+            "Stop and close",
         ),
-        if tabs.keep_chosen() {
-            "[ Keep ]    Stop and close".to_owned()
-        } else {
-            "  Keep    [ Stop and close ]".to_owned()
-        },
+        Ends::Tab(id) => (
+            format!("Close the tab of \"{}\"?", route(id)?),
+            "Nothing is stopped by it.".to_owned(),
+            "Close",
+        ),
+        Ends::Try(cli) => (
+            format!("Fail stop \"{}\"?", stop(cli)?),
+            "Its CLI ends, and the route may try it again.".to_owned(),
+            "Fail it",
+        ),
+        Ends::Stop(cli) => (
+            format!("Stop \"{}\" for good?", stop(cli)?),
+            "Its CLI ends, and it is not tried again.".to_owned(),
+            "Stop it",
+        ),
+        Ends::Journey(id) => (
+            format!("Discard \"{}\" for good?", route(id)?),
+            "Nobody can go on with it after that.".to_owned(),
+            "Discard",
+        ),
+    };
+    Some([
+        asks,
+        about,
+        buttons("Keep", end, keep),
         "Left/Right choose, Enter confirms, Esc keeps".to_owned(),
     ])
+}
+
+fn wrapped(text: &str, width: u16) -> Vec<String> {
+    let width = usize::from(width).max(1);
+    let mut rows: Vec<String> = Vec::new();
+    for word in text.split_whitespace().map(clean) {
+        let long: Vec<char> = word.chars().collect();
+        match rows.last_mut() {
+            Some(row) if row.chars().count() + 1 + long.len() <= width => {
+                row.push(' ');
+                row.push_str(&word);
+            }
+            _ => rows.extend(
+                long.chunks(width)
+                    .map(|part| part.iter().collect::<String>()),
+            ),
+        }
+    }
+    rows
 }
 
 fn quit_question(tabs: &Tabs, stay: bool) -> [String; 4] {
@@ -558,11 +612,7 @@ fn quit_question(tabs: &Tabs, stay: bool) -> [String; 4] {
     [
         "Quit busfactory?".to_owned(),
         format!("{clis} CLIs work. Quitting stops them; go on with them later."),
-        if stay {
-            "[ Stay ]    Stop and quit".to_owned()
-        } else {
-            "  Stay    [ Stop and quit ]".to_owned()
-        },
+        buttons("Stay", "Stop and quit", stay),
         "Left/Right choose, Enter confirms, Esc stays, Ctrl+C quits".to_owned(),
     ]
 }
@@ -651,10 +701,17 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
         .iter()
         .find(|row| Some(row.cli) == chosen)
         .and_then(|row| Some(format!("{} failed: {}", row.stop, row.failure.as_ref()?)));
-    for why in failed.into_iter().chain(waits(tabs, id)) {
-        if y < bottom {
-            canvas.put(y, 0, &why, look.dim);
-            y += 1;
+    let refused = tabs.refused.get(&id);
+    let refused = refused.map(|why| (format!("It did not go on: {why}"), look.warn));
+    let notice = tabs.notice.clone().map(|notice| (notice, look.warn));
+    let dim = failed.into_iter().chain(waits(tabs, id));
+    let said = dim.map(|why| (why, look.dim)).chain(refused).chain(notice);
+    for (text, text_style) in said {
+        for row in wrapped(&text, canvas.area.width) {
+            if y < bottom {
+                canvas.put(y, 0, &row, text_style);
+                y += 1;
+            }
         }
     }
 
@@ -683,20 +740,10 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
             y += 1;
         }
     }
-    let line = match (&tabs.answering, tabs.ending) {
-        (Some((_, text)), _) => Some(format!("answer: {text}_  Enter sends, Esc keeps it open")),
-        (None, Some((_, true))) => Some(
-            "press f again to fail this stop (the route may try it again), any other key keeps it"
-                .to_owned(),
-        ),
-        (None, Some((_, false))) => {
-            Some("press x again to stop this stop for good, any other key keeps it".to_owned())
-        }
-        (None, None) => tabs.discarding.map(|_| {
-            "press d again to discard this journey for good, any other key keeps it".to_owned()
-        }),
-    };
-    if let (Some(line), true) = (line, y < bottom) {
+    let answering = tabs.answering.as_ref().filter(|_| y < bottom);
+    if let Some((cli, text)) = answering {
+        let stop = journey.clis.get(cli).map_or("the CLI", |c| c.stop.as_str());
+        let line = format!("answer to {stop}: {text}_  Enter sends, Esc keeps it open");
         canvas.fill(y, look.raised);
         canvas.put(y, 0, &line, look.raised);
         y += 1;
@@ -762,7 +809,9 @@ fn body(tabs: &Tabs, id: Uuid, canvas: &mut Canvas, look: &Look, theme: &Theme, 
     }
     let question = match tabs.quitting {
         Some((_, stay)) => Some(quit_question(tabs, stay)),
-        None => tabs.closing().and_then(|id| close_question(tabs, id)),
+        None => tabs
+            .sure
+            .and_then(|(ends, keep)| end_question(tabs, ends, keep)),
     };
     if let Some(lines) = question {
         dialog(&lines, canvas, look, theme);

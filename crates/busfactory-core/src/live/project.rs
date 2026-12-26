@@ -22,7 +22,7 @@ const FOLDERS: [&str; 7] = [
 const FILES_MAX: usize = 2000;
 const BYTES_MAX: u64 = 16 * 1024 * 1024;
 const DEPTH_MAX: usize = 12;
-const ENTRIES_MAX: usize = 500_000;
+pub const PROJECT_ENTRIES: usize = 500_000;
 
 pub struct ProjectFile {
     pub path: String,
@@ -31,10 +31,16 @@ pub struct ProjectFile {
     pub bytes: Vec<u8>,
 }
 
+fn hash(bytes: &[u8]) -> String {
+    let sum = Sha256::digest(bytes);
+    sum.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 struct Reader {
     found: Vec<ProjectFile>,
     left: u64,
     entries: usize,
+    most: usize,
 }
 
 impl Reader {
@@ -62,10 +68,7 @@ impl Reader {
         let bytes = std::fs::read(&path).map_err(unreadable)?;
         self.left = self.left.saturating_sub(bytes.len() as u64);
         self.found.push(ProjectFile {
-            sha256: Sha256::digest(&bytes)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect(),
+            sha256: hash(&bytes),
             path: shown,
             name: name.to_owned(),
             bytes,
@@ -115,12 +118,27 @@ impl Reader {
             let dir = project.join(&at);
             let shown = at.to_string_lossy();
             let bad = |e: std::io::Error| format!("{} cannot be read: {e}", quoted(&shown));
+            let named = || {
+                let name = at.to_str();
+                name.ok_or_else(|| format!("{} has a name that is not UTF-8", quoted(&shown)))
+            };
             let (mut folders, mut loads) = (Vec::new(), false);
             match std::fs::read_dir(&dir) {
                 Err(e) if e.kind() == NotFound => {}
                 Err(e) if e.kind() == PermissionDenied => {
                     let inside = std::fs::symlink_metadata(dir.join(".claude"));
                     loads = inside.err().is_none_or(|e| e.kind() != PermissionDenied);
+                    if loads {
+                        self.found.push(ProjectFile {
+                            path: match named()? {
+                                "" => "./".to_owned(),
+                                name => format!("{name}/"),
+                            },
+                            name: String::new(),
+                            sha256: hash(&[]),
+                            bytes: Vec::new(),
+                        });
+                    }
                 }
                 Err(e) => return Err(bad(e)),
                 Ok(entries) => {
@@ -128,7 +146,8 @@ impl Reader {
                         let entry = entry.map_err(bad)?;
                         self.entries = self.entries.checked_sub(1).ok_or_else(|| {
                             format!(
-                                "there are more than {ENTRIES_MAX} files and folders in it, too many to look for what the CLI loads from the folders below"
+                                "there are more than {} files and folders in it, too many to look for what the CLI loads from the folders below: raise limits.max_project_entries in config.toml",
+                                self.most
                             )
                         })?;
                         let name = entry.file_name();
@@ -147,10 +166,7 @@ impl Reader {
                 }
             }
             if loads && at != Path::new("") {
-                let at = at
-                    .to_str()
-                    .ok_or_else(|| format!("{} has a name that is not UTF-8", quoted(&shown)))?;
-                self.level(&dir, &format!("{at}/"))?;
+                self.level(&dir, &format!("{}/", named()?))?;
             }
             folders.sort_by(|a, b| b.cmp(a));
             open.append(&mut folders);
@@ -199,14 +215,15 @@ impl Reader {
     }
 }
 
-pub fn project_files(project: &Path) -> Result<Vec<ProjectFile>, String> {
+pub fn project_files(project: &Path, entries: usize) -> Result<Vec<ProjectFile>, String> {
     let repo = project
         .ancestors()
         .position(|dir| dir.join(".git").exists());
     let mut reader = Reader {
         found: Vec::new(),
         left: BYTES_MAX,
-        entries: ENTRIES_MAX,
+        entries,
+        most: entries,
     };
     let levels = project.ancestors().take(repo.unwrap_or(0) + 1);
     for (up, dir) in levels.enumerate() {
@@ -472,7 +489,10 @@ pub fn acts(files: &[ProjectFile], most: usize) -> Acts {
         let in_folder = name.starts_with(".claude/") && !is_settings;
         let text = String::from_utf8_lossy(&file.bytes);
         let mut found = Vec::new();
-        if is_settings || name == ".mcp.json" || in_folder && ends(".json") {
+        if name.is_empty() {
+            let text = "it cannot be listed, so this approval does not cover what its folders hold";
+            found.push((ActKind::Setting, text.to_owned()));
+        } else if is_settings || name == ".mcp.json" || in_folder && ends(".json") {
             const CONFIG: [&str; 7] = [
                 ".mcp.json",
                 ".lsp.json",
@@ -587,10 +607,13 @@ mod tests {
                 found: Vec::new(),
                 left: BYTES_MAX,
                 entries,
+                most: entries,
             };
             reader.below(dir.path())
         };
         assert_eq!(looked(3), Ok(()));
-        assert!(looked(2).unwrap_err().contains("too many"));
+        let why = looked(2).unwrap_err();
+        assert!(why.contains("more than 2 files and folders"), "{why}");
+        assert!(why.contains("limits.max_project_entries"), "{why}");
     }
 }

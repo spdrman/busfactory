@@ -193,13 +193,10 @@ async fn drive_text(
 ) -> Result<busfactory_core::route::host::Scheduled, String> {
     let wf = Route::parse("t", text).unwrap();
     let plan = compile(&wf, text, &schedule.port.drivers(), &schedule.redactor).unwrap();
-    Approvals::in_state(schedule.root.parent().unwrap())
-        .grant(
-            &std::env::temp_dir(),
-            &plan,
-            &Approvals::seen(&std::env::temp_dir(), &plan).unwrap(),
-        )
-        .unwrap();
+    let approvals = Approvals::in_state(schedule.root.parent().unwrap());
+    let project = std::env::temp_dir();
+    let seen = approvals.seen(&project, &plan).unwrap();
+    approvals.grant(&project, &plan, &seen).unwrap();
     run(
         &wf,
         text,

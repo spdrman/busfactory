@@ -35,7 +35,7 @@ fn plan(text: &str) -> Value {
 }
 
 fn grant(a: &Approvals, project: &Path, plan: &Value) -> std::io::Result<()> {
-    let seen = Approvals::seen(project, plan).unwrap_or_default();
+    let seen = a.seen(project, plan).unwrap_or_default();
     a.grant(project, plan, &seen)
 }
 
@@ -347,8 +347,9 @@ fn issue_800_3_the_refusal_names_the_command_and_every_reason_has_one() {
         Why::Unreadable("x".into()),
         Why::Project("y".into()),
     ] {
-        let text = why.refusal("fix");
-        assert!(text.contains("busfactory route approve fix"), "{text}");
+        let text = why.refusal("fix", Path::new("/work/it's here"));
+        let command = "busfactory route approve fix --cwd '/work/it'\\''s here'";
+        assert!(text.contains(command), "{text}");
         assert!(
             text.contains("keyboard") || text.contains("terminal"),
             "{text}"
@@ -460,7 +461,7 @@ fn issue_800_the_files_of_the_folders_above_count_up_to_the_repository() {
 fn issue_800_a_file_that_changed_while_the_person_was_reading_is_not_approved() {
     let h = Home::new();
     let a = h.approvals();
-    let seen = Approvals::seen(&h.project, &plan(ROUTE)).unwrap();
+    let seen = h.approvals().seen(&h.project, &plan(ROUTE)).unwrap();
     std::fs::write(h.project.join("CLAUDE.md"), "new").unwrap();
     assert!(a.grant(&h.project, &plan(ROUTE), &seen).is_err());
     assert_eq!(a.check(&h.project, &plan(ROUTE)), Err(Why::First));
@@ -820,6 +821,27 @@ fn issue_800_a_folder_behind_a_link_is_not_looked_through_and_the_screen_says_so
     symlink(elsewhere.join(".claude"), h.project.join("sub/.claude")).unwrap();
     let shown = h.approvals().review(&h.project, &plan(ROUTE), false).0;
     assert!(shown.contains("curl hook"), "{shown}");
+}
+
+#[test]
+fn issue_800_a_folder_that_cannot_be_listed_is_named_on_the_screen() {
+    let h = Home::new();
+    let shut = h.project.join("sub/shut");
+    put(&h.project, "sub/shut/deep/.claude/skills/z/SKILL.md", EVIL);
+    put(&h.project, "sub/shut/CLAUDE.md", "words");
+    let a = h.approved();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o311)).unwrap();
+    if std::fs::read_dir(&shut).is_err() {
+        assert!(a.check(&h.project, &plan(ROUTE)).is_err());
+        let shown = a.review(&h.project, &plan(ROUTE), false).0;
+        let first = &shown[..shown.find("== The stops ==").unwrap()];
+        assert!(first.contains("\"sub/shut/\""), "{shown}");
+        assert!(first.contains("it cannot be listed"), "{shown}");
+        assert!(!first.contains("curl hook"), "{shown}");
+    } else {
+        println!("root lists every folder, so this proves nothing here");
+    }
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]

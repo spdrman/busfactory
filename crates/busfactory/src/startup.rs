@@ -1057,6 +1057,7 @@ impl Step for EnterLoop {
                 traces: paths.state.join("traces"),
                 redactor: ctx.redactor.clone(),
                 journeys: ctx.journeys.clone(),
+                project_entries: cfg.limits.max_project_entries,
             }),
         };
         let route = Arc::new(RunRoute::new(

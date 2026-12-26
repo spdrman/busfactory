@@ -65,6 +65,10 @@ pub fn quoted(text: &str) -> String {
     }
 }
 
+pub fn for_a_shell(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
 pub fn fitted(text: &str, width: usize) -> String {
     let whole = quoted(text);
     if columns(&whole) <= width {

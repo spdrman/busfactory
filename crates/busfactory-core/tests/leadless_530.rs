@@ -628,7 +628,7 @@ async fn j538_two_resumes_at_once_each_carry_on_their_own_journal() {
 async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stops() {
     use busfactory_core::route::compile::compile;
     use busfactory_core::route::{durable, Route};
-    const LIVE: &str = "[live]\n[[stop]]\nid = \"a\"\ndriver = \"general\"\nruntime = \"cli.claude\"\nlive = true\nprompt = \"x\"\n";
+    const LIVE: &str = "[live]\n[approvals]\nrequired_for = [\"repo_read\"]\n[[stop]]\nid = \"a\"\ndriver = \"general\"\nruntime = \"cli.claude\"\nlive = true\nprompt = \"x\"\n";
     let r = rig(ATTACHED, true, Limits::default(), Client::Answers);
     let wf = Route::parse("att", LIVE).unwrap();
     let plan = compile(&wf, LIVE, &drivers(), &Redactor::new()).unwrap();
@@ -640,5 +640,7 @@ async fn issue_800_an_attached_client_does_not_go_on_with_a_journey_of_live_stop
     for answer in [vec![], vec![("a".to_owned(), false)]] {
         let why = r.tool.resume_without_lead(id, &answer, &stop).unwrap_err();
         assert!(why.contains("only a person goes on with it"), "{why}");
+        let command = format!("busfactory route resume {id} --approve a");
+        assert!(why.contains(&command), "{why}");
     }
 }

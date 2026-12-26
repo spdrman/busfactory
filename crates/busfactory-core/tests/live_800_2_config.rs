@@ -15,4 +15,5 @@ fn the_two_live_limits_default_to_four_and_can_be_set() {
         (2, 3)
     );
     assert_eq!(cfg.limits.max_concurrent_shifts, 8);
+    assert_eq!(cfg.limits.max_project_entries, 500_000);
 }

@@ -31,6 +31,14 @@ pub enum Action {
     Discard { journey: Uuid },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Ends {
+    Tab(Uuid),
+    Try(Uuid),
+    Stop(Uuid),
+    Journey(Uuid),
+}
+
 pub struct Tabs {
     pub(super) registry: Registry,
     pub(super) followed: BTreeMap<Uuid, Journey>,
@@ -39,14 +47,15 @@ pub struct Tabs {
     pub(super) selected: Selected,
     pub(super) chosen: BTreeMap<Uuid, Uuid>,
     pub(super) keyboard: Option<Uuid>,
-    pub(super) closing: Option<(Uuid, bool)>,
+    pub(super) sure: Option<(Ends, bool)>,
+    pub(super) asked: Vec<Uuid>,
+    pub(super) notice: Option<String>,
+    pub(super) refused: BTreeMap<Uuid, String>,
     pub(super) stopping: BTreeSet<Uuid>,
     pub(super) screens: BTreeMap<Uuid, Screen>,
     pub(super) waiting: Vec<(Uuid, String, String)>,
     pub(super) answering: Option<(Uuid, String)>,
     pub(super) over: Option<Uuid>,
-    pub(super) ending: Option<(Uuid, bool)>,
-    pub(super) discarding: Option<Uuid>,
     pub(super) quitting: Option<(Selected, bool)>,
     quit_agreed: bool,
 }
@@ -65,19 +74,23 @@ impl Default for Tabs {
             selected: Selected::Main,
             chosen: BTreeMap::new(),
             keyboard: None,
-            closing: None,
+            sure: None,
+            asked: Vec::new(),
+            notice: None,
+            refused: BTreeMap::new(),
             stopping: BTreeSet::new(),
             screens: BTreeMap::new(),
             waiting: Vec::new(),
             answering: None,
             over: None,
-            ending: None,
-            discarding: None,
             quitting: None,
             quit_agreed: false,
         }
     }
 }
+
+const NOT_HERE: &str =
+    "No CLI of this journey runs in this busfactory, so there is nothing to answer or end here.";
 
 fn is_ctrl_close_bracket(key: KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::CONTROL)
@@ -115,9 +128,8 @@ impl Tabs {
         self.order.retain(|tab| *tab != id);
         self.chosen.remove(&id);
         self.stopping.remove(&id);
-        if self.closing.is_some_and(|(closing, _)| closing == id) {
-            self.closing = None;
-        }
+        self.sure
+            .take_if(|(ends, _)| matches!(ends, Ends::Tab(of) | Ends::Journey(of) if *of == id));
         if self.selected == Selected::Journey(id) {
             self.selected = Selected::Main;
             self.keyboard = None;
@@ -158,7 +170,9 @@ impl Tabs {
             })
         };
         self.answering.take_if(|(cli, _)| !going(cli));
-        self.ending.take_if(|(cli, _)| !going(cli));
+        self.sure
+            .take_if(|(ends, _)| matches!(ends, Ends::Try(cli) | Ends::Stop(cli) if !going(cli)));
+        self.asked.retain(going);
         let known = |cli: &Uuid| {
             let mut all = self.registry.journeys().values();
             all.any(|journey| journey.clis.contains_key(cli))
@@ -192,6 +206,13 @@ impl Tabs {
             self.followed.remove(&event.journey);
             self.order.push(event.journey);
         }
+        if let Change::Asks { cli, question } = &event.change {
+            if question.is_none() {
+                self.asked.retain(|asked| asked != cli);
+            } else if !self.asked.contains(cli) {
+                self.asked.push(*cli);
+            }
+        }
         self.reap();
     }
 
@@ -218,6 +239,14 @@ impl Tabs {
 
     pub fn set_waiting(&mut self, waiting: Vec<(Uuid, String, String)>) {
         self.waiting = waiting;
+    }
+
+    pub fn set_refused(&mut self, refused: BTreeMap<Uuid, String>) {
+        self.refused = refused;
+    }
+
+    pub fn say(&mut self, notice: String) {
+        self.notice = Some(notice);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -268,11 +297,14 @@ impl Tabs {
     }
 
     pub fn closing(&self) -> Option<Uuid> {
-        self.closing.map(|(id, _)| id)
+        match self.sure {
+            Some((Ends::Tab(id), _)) => Some(id),
+            _ => None,
+        }
     }
 
     pub fn keep_chosen(&self) -> bool {
-        self.closing.is_some_and(|(_, keep)| keep)
+        self.sure.is_some_and(|(_, keep)| keep)
     }
 
     fn select(&mut self, index: usize) {
@@ -316,18 +348,33 @@ impl Tabs {
     }
 
     fn answer_dialog(&mut self, key: KeyEvent) -> Action {
-        let Some((id, keep)) = self.closing else {
+        let Some((ends, keep)) = self.sure else {
             return Action::Nothing;
         };
         match key.code {
-            KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
-                self.closing = Some((id, !keep));
+            KeyCode::Left | KeyCode::Right => self.sure = Some((ends, !keep)),
+            KeyCode::Esc => self.sure = None,
+            KeyCode::Enter => {
+                self.sure = None;
+                if !keep {
+                    return self.end(ends);
+                }
             }
-            KeyCode::Char('k') | KeyCode::Esc => self.closing = None,
-            KeyCode::Char('s') => return self.confirm_stop(id),
-            KeyCode::Enter if keep => self.closing = None,
-            KeyCode::Enter => return self.confirm_stop(id),
             _ => {}
+        }
+        Action::Nothing
+    }
+
+    fn end(&mut self, ends: Ends) -> Action {
+        match ends {
+            Ends::Tab(journey) if self.registry.may_close(journey).is_err() => {
+                self.stopping.insert(journey);
+                return Action::Stop { journey };
+            }
+            Ends::Tab(journey) => self.close(journey),
+            Ends::Try(cli) => return Action::EndStop { cli, again: true },
+            Ends::Stop(cli) => return Action::EndStop { cli, again: false },
+            Ends::Journey(journey) => return Action::Discard { journey },
         }
         Action::Nothing
     }
@@ -360,12 +407,9 @@ impl Tabs {
         let ctrl_c = key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c');
         match key.code {
             _ if ctrl_c => self.quit_agreed = true,
-            KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
-                self.quitting = Some((from, !stay));
-            }
-            KeyCode::Char('s') => self.quit_agreed = true,
+            KeyCode::Left | KeyCode::Right => self.quitting = Some((from, !stay)),
             KeyCode::Enter if !stay => self.quit_agreed = true,
-            KeyCode::Char('k') | KeyCode::Esc | KeyCode::Enter => {
+            KeyCode::Esc | KeyCode::Enter => {
                 self.quitting = None;
                 self.selected = from;
             }
@@ -374,21 +418,12 @@ impl Tabs {
         Action::Nothing
     }
 
-    fn confirm_stop(&mut self, journey: Uuid) -> Action {
-        self.closing = None;
-        self.stopping.insert(journey);
-        Action::Stop { journey }
-    }
-
     pub(super) fn close(&mut self, id: Uuid) {
         match self.journey(id) {
             Some((_, false)) => {
                 self.dismissed.insert(id);
                 self.followed.remove(&id);
                 self.remove(id);
-            }
-            Some((_, true)) if self.registry.may_close(id).is_err() => {
-                self.closing = Some((id, true));
             }
             Some((_, true)) => {
                 self.registry.apply(&JourneyEvent {
@@ -437,11 +472,20 @@ impl Tabs {
     }
 
     fn open_answer(&mut self, id: Uuid) {
-        let (Some((journey, true)), Some(cli)) = (self.journey(id), self.chosen_cli(id)) else {
-            return;
+        let Some((journey, true)) = self.journey(id) else {
+            return self.say(NOT_HERE.to_owned());
         };
-        if journey.clis.get(&cli).is_some_and(|c| c.asks.is_some()) {
-            self.answering = Some((cli, String::new()));
+        let asks = |cli: &&Uuid| journey.clis.get(cli).is_some_and(|c| c.asks.is_some());
+        let chosen = self.chosen.get(&id).filter(asks);
+        match chosen.or(self.asked.iter().find(asks)).copied() {
+            Some(cli) => {
+                self.chosen.insert(id, cli);
+                self.answering = Some((cli, String::new()));
+            }
+            None => self.say(
+                "This journey asks you nothing now. Enter gives the keyboard to a CLI that is idle or waits."
+                    .to_owned(),
+            ),
         }
     }
 
@@ -465,18 +509,19 @@ impl Tabs {
         Action::Nothing
     }
 
-    fn end_stop(&mut self, id: Uuid, again: bool) -> Action {
+    fn end_stop(&mut self, id: Uuid, ends: fn(Uuid) -> Ends) {
         let (Some((journey, true)), Some(cli)) = (self.journey(id), self.chosen_cli(id)) else {
-            return Action::Nothing;
+            return self.say(NOT_HERE.to_owned());
         };
-        let going = journey
-            .clis
-            .get(&cli)
-            .is_some_and(|c| !matches!(c.state, CliState::Ended { .. }));
-        if going {
-            self.ending = Some((cli, again));
+        match journey.clis.get(&cli) {
+            Some(row) if matches!(row.state, CliState::Ended { .. }) => {
+                let stop = row.stop.clone();
+                self.say(format!(
+                    "The CLI of {stop} has ended. Up and Down choose one that is going."
+                ));
+            }
+            _ => self.sure = Some((ends(cli), true)),
         }
-        Action::Nothing
     }
 
     fn overview_key(&mut self, key: KeyEvent) {
@@ -540,26 +585,11 @@ impl Tabs {
             }
             return Action::Nothing;
         }
-        if self.closing.is_some() {
+        if self.sure.is_some() {
             return self.answer_dialog(key);
         }
         if self.answering.is_some() {
             return self.write_answer(key);
-        }
-        if let Some((cli, again)) = self.ending.take() {
-            let sure = if again { 'f' } else { 'x' };
-            return if key.code == KeyCode::Char(sure) {
-                Action::EndStop { cli, again }
-            } else {
-                Action::Nothing
-            };
-        }
-        if let Some(journey) = self.discarding.take() {
-            return if key.code == KeyCode::Char('d') {
-                Action::Discard { journey }
-            } else {
-                Action::Nothing
-            };
         }
         if let Some(action) = self.switch(key) {
             return action;
@@ -575,22 +605,25 @@ impl Tabs {
         let interrupted = self
             .journey(id)
             .is_some_and(|(j, _)| j.state == JourneyState::Interrupted);
+        let notice = self.notice.take();
         match key.code {
             KeyCode::Up => self.move_choice(id, false),
             KeyCode::Down => self.move_choice(id, true),
             KeyCode::Enter => self.give_keyboard(id),
-            KeyCode::Char('w') if key.modifiers.is_empty() => self.close(id),
+            KeyCode::Char('w') if key.modifiers.is_empty() => {
+                self.sure = Some((Ends::Tab(id), true));
+            }
             KeyCode::Char('a') if key.modifiers.is_empty() => self.open_answer(id),
-            KeyCode::Char('f') if key.modifiers.is_empty() => return self.end_stop(id, true),
-            KeyCode::Char('x') if key.modifiers.is_empty() => return self.end_stop(id, false),
+            KeyCode::Char('f') if key.modifiers.is_empty() => self.end_stop(id, Ends::Try),
+            KeyCode::Char('x') if key.modifiers.is_empty() => self.end_stop(id, Ends::Stop),
             KeyCode::Char('y') if key.modifiers.is_empty() && interrupted => {
                 return Action::CarryOn { journey: id };
             }
             KeyCode::Char('d') if key.modifiers.is_empty() && interrupted => {
-                self.discarding = Some(id);
+                self.sure = Some((Ends::Journey(id), true));
             }
             KeyCode::Esc => self.selected = Selected::Main,
-            _ => {}
+            _ => self.notice = notice,
         }
         Action::Nothing
     }

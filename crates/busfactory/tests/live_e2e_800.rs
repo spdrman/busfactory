@@ -22,6 +22,7 @@ use terminal::{Terminal, PATIENCE};
 use uuid::Uuid;
 
 const RIGHT: &str = "\u{1b}[1;5C";
+const SURE: &str = "\u{1b}[C\r";
 const RESUMED: &str = "busfactory restarted. Go on with this stop";
 
 #[test]
@@ -83,6 +84,13 @@ fn tui(home: &Xdg) -> Terminal {
     let mut t = Terminal::open(program(home, &[]), 140, 44);
     t.until("the first paint", |s| s.lines().count() > 20);
     t
+}
+
+fn says(t: &mut Terminal, text: &str) {
+    t.until(text, |s| {
+        let words: Vec<&str> = s.split_whitespace().collect();
+        words.join(" ").contains(text)
+    });
 }
 
 fn start(t: &mut Terminal, name: &str, input: &str) {
@@ -313,7 +321,7 @@ fn issue_800_two_routes_two_tabs_one_overview_and_the_keys_go_to_the_right_cli()
     t.keys("\u{1b}3");
     t.shows("Which colour?");
     t.keys("a");
-    t.shows("answer: _");
+    t.shows("answer to work: _");
     t.keys("a calm blue\r");
     let asked = wait_for("the answer arrived", || did(&home, "asked").pop());
     assert!(asked["answer"].as_str().unwrap().contains("a calm blue"));
@@ -340,15 +348,15 @@ fn issue_800_a_person_fails_one_stop_and_stops_another_and_the_rest_goes_on() {
     t.keys("\u{1b}2");
     t.shows("Up/Down CLI");
     t.keys("x");
-    t.shows("press x again");
-    t.keys("n");
-    t.until("the question is gone", |s| !s.contains("press x again"));
+    t.shows("Stop \"work\" for good?");
+    t.keys("\r");
+    t.until("the question is gone", |s| !s.contains("for good?"));
     assert!(journeys(&home)
         .iter()
         .all(|(_, dir)| read_live(dir).is_some()));
     t.keys("x");
-    t.shows("press x again");
-    t.keys("x");
+    t.shows("Stop \"work\" for good?");
+    t.keys(SURE);
     t.shows("a person stopped this stop");
     let ended: Vec<Value> = did(&home, "start")
         .into_iter()
@@ -485,15 +493,12 @@ fn issue_800_a_route_that_changed_since_the_crash_is_not_gone_on_with() {
     t.keys("\u{1b}2");
     t.shows("y goes on with all of it");
     t.keys("y");
-    std::thread::sleep(Duration::from_secs(3));
+    says(&mut t, "busfactory route approve alpha --cwd '");
     assert_eq!(did(&home, "start").len(), 1, "{}", t.text());
-    t.keys("\u{1b}");
-    t.shows("busfactory route approve alpha");
-    t.keys("\u{1b}2");
     t.shows("d discards it");
     t.keys("d");
-    t.shows("press d again");
-    t.keys("d");
+    t.shows("Discard \"alpha\" for good?");
+    t.keys(SURE);
     t.until("the tab is gone", |s| !s.contains("alpha (ro)"));
     drop(t);
     let mut t = tui(&home);
@@ -654,8 +659,8 @@ fn issue_800_a_failed_stop_ends_only_its_own_journey() {
     t.keys("\u{1b}2");
     t.shows("Up/Down CLI");
     t.keys("f");
-    t.shows("press f again");
-    t.keys("f");
+    t.shows("Fail stop \"work\"?");
+    t.keys(SURE);
     t.shows("a person failed this stop");
 }
 
@@ -970,11 +975,30 @@ fn issue_800_a_note_keeps_no_hidden_characters() {
     assert!(!live.contains(['\u{202e}', '\u{3164}']), "{live}");
 }
 
+const INPUT: &str = "it's \"the $HOME\" one";
+const CHEAP: &str = "the limit of the driver";
+
+fn cheap_driver(home: &Xdg) {
+    let drivers = home.path().join("proj/.busfactory/drivers");
+    std::fs::create_dir_all(&drivers).unwrap();
+    std::fs::write(
+        drivers.join("cheap.md"),
+        "---\nname: cheap\ndescription: d\ntools: read\nmax_cost_usd: 0.5\n---\nlook\n",
+    )
+    .unwrap();
+}
+
 fn killed_at_work(home: &Xdg, limit: &str, second: &str) -> (String, PathBuf) {
-    let text = two("first", second).replacen("[live]\n", &format!("[live]\n{limit}"), 1);
+    let mut text = two("first", second);
+    if limit == CHEAP {
+        cheap_driver(home);
+        text = text.replace("\"explore\"", "\"cheap\"");
+    } else {
+        text = text.replacen("[live]\n", &format!("[live]\n{limit}"), 1);
+    }
     route(home, "alpha", &text);
     approve(home, "alpha");
-    let mut going = shell(home, &["--json", "route", "run", "alpha", "x"]);
+    let mut going = shell(home, &["--json", "route", "run", "alpha", INPUT]);
     wait_for("b works", || did(home, "waiting").pop());
     going.kill().unwrap();
     going.wait().unwrap();
@@ -1019,6 +1043,12 @@ fn issue_800_a_journey_with_a_limit_does_not_go_on_when_its_cost_is_not_known() 
             "pay\nwait: go\n",
             "cannot be read",
         ),
+        (
+            "the limit is the driver's",
+            CHEAP,
+            "wait: go\n",
+            "stop b worked and never reported a cost",
+        ),
         ("no limit", "", "wait: go\n", ""),
     ] {
         let home = home();
@@ -1041,12 +1071,141 @@ fn issue_800_a_journey_with_a_limit_does_not_go_on_when_its_cost_is_not_known() 
             said.contains("limit on its cost") && said.contains(says),
             "{what}: {said}"
         );
-        assert!(
-            said.contains("busfactory route run alpha"),
-            "{what}: {said}"
-        );
         assert_eq!(did(&home, "start").len(), 2, "{what}: a CLI started");
+        let old = journeys(&home);
+        let (code, said) = ends(&home, shell(&home, &["route", "resume", &id]));
+        assert_eq!(code, Some(6), "{what}: {said}");
+        let at = said.find("busfactory route run alpha").expect("a command");
+        let line = said[at..].lines().next().unwrap();
+        let out = in_a_shell(&home, home.path(), line, |mut sh| {
+            sh.stdin(Stdio::null()).output().unwrap()
+        });
+        assert_eq!(out.status.code(), Some(0), "{line}\n{}", stderr(&out));
+        let new = journeys(&home).into_iter().find(|j| !old.contains(j));
+        let input = std::fs::read_to_string(new.unwrap().1.join("input.txt")).unwrap();
+        assert_eq!(input, INPUT, "{line}");
     }
+}
+
+#[test]
+fn issue_800_the_tab_says_why_y_does_not_go_on() {
+    let home = home();
+    let text = one_stop("wait: go\n").replacen("[live]\n", "[live]\nmax_cost_usd = 5.0\n", 1);
+    route(&home, "alpha", &text);
+    approve(&home, "alpha");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    wait_for("the stop works", || did(&home, "waiting").pop());
+    quit(&mut t);
+    drop(t);
+    let mut t = tui(&home);
+    t.shows("alpha (ro) !");
+    t.keys("\u{1b}2");
+    t.shows("y goes on with all of it");
+    t.keys("y");
+    says(&mut t, "never reported a cost");
+    says(&mut t, "busfactory route run alpha --cwd '");
+    says(&mut t, "-- 'one'");
+    assert_eq!(did(&home, "start").len(), 1);
+}
+
+#[test]
+fn issue_800_a_answers_the_second_stop_of_the_tour_from_the_first_row() {
+    let home = home();
+    route(&home, "tour", &two("sum it up", "ask: Which part?\n"));
+    approve(&home, "tour");
+    let mut t = tui(&home);
+    start(&mut t, "tour", "README.md");
+    t.shows("tour !");
+    t.keys("\u{1b}2");
+    t.shows("? b asks: Which part?");
+    t.shows("> a ");
+    t.keys("a");
+    t.shows("answer to b: _");
+    t.keys("what was the parser for\r");
+    let asked = wait_for("the answer arrived", || did(&home, "asked").pop());
+    let answer = asked["answer"].as_str().unwrap();
+    assert!(answer.contains("what was the parser for"), "{asked}");
+    t.shows("completed");
+}
+
+#[test]
+fn issue_800_a_sentence_typed_where_nobody_asks_ends_nothing_and_starts_no_turn() {
+    let home = home();
+    route(&home, "tour", &two("sum it up", "wait: go\n"));
+    approve(&home, "tour");
+    let mut t = tui(&home);
+    start(&mut t, "tour", "README.md");
+    wait_for("the second stop works", || did(&home, "waiting").pop());
+    t.keys("\u{1b}2");
+    t.shows("Up/Down CLI");
+    for text in ["awhat was the parser for\r", "fix xx off dd ff\r"] {
+        for c in text.chars() {
+            t.keys(&c.to_string());
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+    t.shows("Up/Down CLI");
+    assert_eq!(read_live(&journeys(&home)[0].1).unwrap().route, "tour");
+    std::fs::write(home.path().join("go"), "").unwrap();
+    t.shows("completed");
+    t.keys("\u{1b}");
+    let main = t.until("the first tab", |s| !s.contains("Up/Down CLI"));
+    assert!(
+        !main.contains("the parser") && !main.contains("hat was"),
+        "{main}"
+    );
+    assert_eq!(journeys(&home).len(), 1);
+}
+
+#[test]
+fn issue_800_the_printed_approval_works_from_another_folder() {
+    let home = home();
+    route(&home, "alpha", &one_stop("look"));
+    let refused = output(&home, &["route", "run", "alpha", "x"]);
+    let said = stderr(&refused);
+    let at = said.find("busfactory route approve").expect("a command");
+    let line = said[at..].split(" at a keyboard").next().unwrap();
+    in_a_shell(&home, home.path(), line, |sh| {
+        let mut t = Terminal::open(sh, 200, 60);
+        t.shows("Type yes to approve");
+        t.keys("yes\r");
+        assert!(t.ended(), "{line}\n{}", t.text());
+    });
+    let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
+    assert_eq!(code, Some(0), "{said}");
+}
+
+#[test]
+fn issue_800_a_project_too_big_to_look_through_names_the_setting_that_lets_it_in() {
+    let home = home();
+    ready(&home, "alpha", "look");
+    let dir = home.path().join(".config/busfactory");
+    std::fs::create_dir_all(&dir).unwrap();
+    let most = |n: usize| {
+        let text = format!("[limits]\nmax_project_entries = {n}\n");
+        std::fs::write(dir.join("config.toml"), text).unwrap();
+    };
+    most(2);
+    let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
+    assert_ne!(code, Some(0), "{said}");
+    assert!(said.contains("limits.max_project_entries"), "{said}");
+    let mut t = Terminal::open(program(&home, &["route", "approve", "alpha"]), 200, 60);
+    assert!(!t.ended());
+    let said = t.text();
+    assert!(said.contains("limits.max_project_entries"), "{said}");
+    assert!(!said.contains("route this route"), "{said}");
+    let mut t = tui(&home);
+    start(&mut t, "alpha", "one");
+    t.shows("alpha has live stops");
+    t.keys("\u{3}");
+    std::thread::sleep(Duration::from_millis(300));
+    t.keys("\u{3}");
+    t.ended();
+    assert!(did(&home, "start").is_empty());
+    most(100);
+    let (code, said) = ends(&home, shell(&home, &["route", "run", "alpha", "x"]));
+    assert_eq!(code, Some(0), "{said}");
 }
 
 fn fan(limits: &str, more: &str, count: usize) -> String {
@@ -1078,6 +1237,16 @@ fn pasted(home: &Xdg, from: &Path, text: &str) -> (Option<i32>, String) {
         .find("busfactory route resume")
         .unwrap_or_else(|| panic!("no command in {text}"));
     let line = text[at..].lines().next().unwrap();
+    in_a_shell(home, from, line, |mut sh| {
+        let file = |n: &str| std::fs::File::create(home.path().join(n)).unwrap();
+        sh.stdin(Stdio::null())
+            .stdout(file("out"))
+            .stderr(file("err"));
+        ends(home, sh.spawn().unwrap())
+    })
+}
+
+fn in_a_shell<T>(home: &Xdg, from: &Path, line: &str, go: impl FnOnce(Command) -> T) -> T {
     let tool = home.path().join("bin/busfactory");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_busfactory"), &tool).unwrap();
     let like = program(home, &[]);
@@ -1088,18 +1257,10 @@ fn pasted(home: &Xdg, from: &Path, text: &str) -> (Option<i32>, String) {
             None => sh.env_remove(key),
         };
     }
-    let file = |n: &str| std::fs::File::create(home.path().join(n)).unwrap();
-    let child = sh
-        .args(["-c", line])
-        .current_dir(from)
-        .stdin(Stdio::null())
-        .stdout(file("out"))
-        .stderr(file("err"))
-        .spawn()
-        .unwrap();
-    let ended = ends(home, child);
+    sh.args(["-c", line]).current_dir(from);
+    let out = go(sh);
     std::fs::remove_file(tool).unwrap();
-    ended
+    out
 }
 
 fn held_late(home: &Xdg, count: usize) -> (String, String) {
@@ -1274,13 +1435,7 @@ fn issue_800_a_changed_driver_file_does_not_hold_a_journey_that_is_going() {
 #[test]
 fn issue_800_the_limit_of_a_driver_counts_every_try_of_its_stop() {
     let home = home();
-    let drivers = home.path().join("proj/.busfactory/drivers");
-    std::fs::create_dir_all(&drivers).unwrap();
-    std::fs::write(
-        drivers.join("cheap.md"),
-        "---\nname: cheap\ndescription: d\ntools: read\nmax_cost_usd: 0.5\n---\nlook\n",
-    )
-    .unwrap();
+    cheap_driver(&home);
     let text = one_stop("look").replace("\"explore\"", "\"cheap\"")
         + "on_fail = \"retry:3\"\ngate = \"exit 2\"\n";
     route(&home, "alpha", &text);
