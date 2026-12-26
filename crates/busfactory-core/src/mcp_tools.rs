@@ -85,13 +85,6 @@ pub enum ToolId {
     DepotSetupPlan,
     DepotSetupApply,
     DepotSetupVerify,
-    DepotYardMaintain,
-    DepotBusCheckIn,
-    DepotBusCheckOut,
-    DepotBusRole,
-    DepotGuardUpdate,
-    DepotCacheStatus,
-    DepotCacheDrop,
     RoutePack,
     RouteInstall,
     RouteDiff,
@@ -124,18 +117,6 @@ pub enum ToolId {
     ExtensionUnpin,
     ExtensionRollback,
     ExtensionPublish,
-    DepotReload,
-    DepotRestart,
-    DepotAudit,
-    DepotReport,
-    DepotTune,
-    DepotStateMove,
-    DepotBackupStatus,
-    DepotBackupDrill,
-    DepotBackupRestore,
-    DepotFailover,
-    DepotLabHost,
-    DepotDiskProbe,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -194,7 +175,7 @@ const fn row(id: ToolId, name: &'static str, needs: Needs) -> Row {
     }
 }
 
-pub static TABLE: [Row; 134] = [
+pub static TABLE: [Row; 115] = [
     row(ToolId::RouteList, "route_list", Needs::Always),
     row(ToolId::RouteGet, "route_get", Needs::Always),
     row(ToolId::RouteExplain, "route_explain", Needs::Always),
@@ -482,53 +463,6 @@ pub static TABLE: [Row; 134] = [
     ),
     Row {
         confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotYardMaintain,
-            "depot_yard_maintain",
-            Needs::DepotCap("depot-control"),
-        )
-    },
-    row(
-        ToolId::DepotBusCheckIn,
-        "depot_bus_check_in",
-        Needs::DepotCap("depot-control"),
-    ),
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotBusCheckOut,
-            "depot_bus_check_out",
-            Needs::DepotCap("depot-control"),
-        )
-    },
-    row(
-        ToolId::DepotBusRole,
-        "depot_bus_role",
-        Needs::DepotCap("depot-control"),
-    ),
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotGuardUpdate,
-            "depot_guard_update",
-            Needs::DepotCap("depot-control"),
-        )
-    },
-    row(ToolId::DepotCacheStatus, "depot_cache_status", Needs::Depot),
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotCacheDrop,
-            "depot_cache_drop",
-            Needs::DepotCap("depot-control"),
-        )
-    },
-    Row {
-        confirmation: Confirmation::Retype,
         ..row(ToolId::RoutePack, "route_pack", Needs::Cap("route-pack"))
     },
     Row {
@@ -707,86 +641,6 @@ pub static TABLE: [Row; 134] = [
         "extension_publish",
         Needs::Cap("tools"),
     ),
-    row(
-        ToolId::DepotReload,
-        "depot_reload",
-        Needs::HostsCap("depot-control"),
-    ),
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotRestart,
-            "depot_restart",
-            Needs::HostsCap("depot-control"),
-        )
-    },
-    row(
-        ToolId::DepotAudit,
-        "depot_audit",
-        Needs::HostsCap("depot-control"),
-    ),
-    row(ToolId::DepotReport, "depot_report", Needs::Hosts),
-    row(
-        ToolId::DepotTune,
-        "depot_tune",
-        Needs::HostsCap("depot-control"),
-    ),
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotStateMove,
-            "depot_state_move",
-            Needs::HostsCap("depot-control"),
-        )
-    },
-    row(
-        ToolId::DepotBackupStatus,
-        "depot_backup_status",
-        Needs::HostsCap("depot-control"),
-    ),
-    row(
-        ToolId::DepotBackupDrill,
-        "depot_backup_drill",
-        Needs::HostsCap("depot-control"),
-    ),
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotBackupRestore,
-            "depot_backup_restore",
-            Needs::HostsCap("depot-control"),
-        )
-    },
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotFailover,
-            "depot_failover",
-            Needs::HostsCap("depot-control"),
-        )
-    },
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotLabHost,
-            "depot_lab_host",
-            Needs::HostsCap("depot-control"),
-        )
-    },
-    Row {
-        confirmation: Confirmation::Retype,
-        person: true,
-        ..row(
-            ToolId::DepotDiskProbe,
-            "depot_disk_probe",
-            Needs::HostsCap("depot-control"),
-        )
-    },
 ];
 
 pub fn by_name(name: &str) -> Option<&'static Row> {

@@ -23,56 +23,23 @@ pub async fn record_intent(client: &HttpClient, reason: &str) -> Option<String> 
     })
 }
 
-pub async fn reload(client: &HttpClient) -> Result<ConfigChanges, DepotError> {
-    client.reload().await.map_err(|e| {
-        if e.code == ErrorCode::CoordinatorUnavailable {
-            DepotError::new(
-                e.code,
-                format!(
-                    "{} (on the manager, docker kill --signal=HUP {CONTAINER} does the same by signal)",
-                    e.message
-                ),
-            )
-        } else {
-            e
-        }
-    })
-}
-
-pub async fn restart(client: &HttpClient, reason: &str) -> Result<serde_json::Value, DepotError> {
-    let here = std::process::Command::new("docker")
-        .args(["inspect", "--format", "{{.State.Running}}", CONTAINER])
-        .run_output();
-    match here {
-        Ok(out) if out.status.success() => {}
-        Ok(_) => {
-            return Err(DepotError::new(
-                ErrorCode::InvalidState,
-                format!("restart runs on the manager, and docker here has no container {CONTAINER}; nothing was recorded or restarted"),
-            ))
-        }
-        Err(e) => {
-            return Err(DepotError::new(
-                ErrorCode::InvalidState,
-                format!("restart runs on the manager, and docker cannot be run here ({e}); nothing was recorded or restarted"),
-            ))
-        }
+pub async fn restart(client: &HttpClient, reason: &str) -> Result<u8, DepotError> {
+    if let Some(warning) = record_intent(client, reason).await {
+        eprintln!("depot: warning: {warning}");
     }
-    let warning = record_intent(client, reason).await;
     match std::process::Command::new("docker")
         .args(["restart", CONTAINER])
-        .run_output()
+        .run_spawn(
+            std::process::Stdio::null(),
+            std::process::Stdio::inherit(),
+            std::process::Stdio::inherit(),
+        )
+        .and_then(|mut child| child.wait())
     {
-        Ok(out) if out.status.success() => {
-            Ok(serde_json::json!({ "restarted": CONTAINER, "reason": reason, "warning": warning }))
-        }
-        Ok(out) => Err(DepotError::new(
+        Ok(status) if status.success() => Ok(0),
+        Ok(status) => Err(DepotError::new(
             ErrorCode::Internal,
-            format!(
-                "docker restart {CONTAINER} exited with {}: {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
+            format!("docker restart {CONTAINER} exited with {status}"),
         )),
         Err(e) => Err(DepotError::new(
             ErrorCode::Internal,

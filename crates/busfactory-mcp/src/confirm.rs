@@ -40,7 +40,7 @@ use busfactory_core::route;
 use busfactory_core::route::cost_words::{stops_once, CostOf};
 use busfactory_core::tools::effective_tools;
 
-use crate::plan::{quote, say, sorted, Plan, World};
+use crate::plan::{say, sorted, Plan, World};
 use crate::Server;
 
 mod approval {
@@ -107,7 +107,6 @@ mod approval {
         name: String,
         args: Value,
         world: Option<World>,
-        resolved: bool,
     }
 
     impl Ticket {
@@ -116,7 +115,6 @@ mod approval {
                 name: name.to_owned(),
                 args,
                 world: None,
-                resolved: false,
             }
         }
 
@@ -125,7 +123,6 @@ mod approval {
                 name: plan.tool,
                 args: plan.args,
                 world: plan.world,
-                resolved: true,
             }
         }
 
@@ -139,10 +136,6 @@ mod approval {
 
         pub(crate) fn world(&self) -> Option<&World> {
             self.world.as_ref()
-        }
-
-        pub(crate) fn resolved(&self) -> bool {
-            self.resolved
         }
     }
 }
@@ -179,7 +172,7 @@ pub(crate) fn outcome(tool: &str, elicit: bool, declared: bool) -> Outcome {
 }
 
 pub(crate) fn names_the_tool(tool: &str) -> bool {
-    crate::depot_admin::is_ours(tool) || tool == crate::setup::APPLY
+    tool == crate::setup::APPLY
 }
 
 fn gated(tool: &str) -> bool {
@@ -320,42 +313,6 @@ impl Server {
             .ok_or("the call names no target the confirmation can ask about")?;
         let n = name.as_str();
         let (resolved, message, world) = match tool {
-            t if crate::depot_fleet::is_ours(t) && t != "depot_guard_update" => {
-                let mut message = crate::depot_fleet::confirm_message(t, args, n);
-                let named = crate::depot_fleet::bus_named(t, args);
-                if let Some(label) = named {
-                    match world.and_then(|w| w.bus.as_ref()) {
-                        Some((id, host)) => {
-                            message.push_str(&say(
-                                " That name is the node {} on the host {}, and that node is the one changed.",
-                                &[id, host],
-                            ));
-                            if t == "depot_bus_check_out" {
-                                let names = if label.eq_ignore_ascii_case(host) {
-                                    host.clone()
-                                } else {
-                                    format!("{label}, {host}")
-                                };
-                                message.push_str(&say(
-                                    " The names it looks for in fleet.expected_buses: {}.",
-                                    &[&names],
-                                ));
-                            }
-                        }
-                        None if t == "depot_cache_drop" => message.push_str(&say(
-                            " {} is not in the fleet now, so what is forgotten is the name as given.",
-                            &[label],
-                        )),
-                        None => {
-                            return Err(format!(
-                                "{} is not a bus of the fleet, so there is nothing to show",
-                                quote(label)
-                            ))
-                        }
-                    }
-                }
-                (args.clone(), message, named.and(world.cloned()))
-            }
             crate::setup::APPLY => {
                 let reports = world
                     .and_then(|w| w.reports.as_deref())
@@ -365,31 +322,6 @@ impl Server {
                     self.setup_message(args, reports)?,
                     world.cloned(),
                 )
-            }
-            "depot_guard_update" => {
-                let guard = world
-                    .and_then(|w| w.guard.clone())
-                    .ok_or("the guard image and command could not be worked out, so there is nothing to show")?;
-                let mut resolved = args.clone();
-                resolved["image"] = json!(guard.image);
-                let message = format!(
-                    "{}{}",
-                    crate::depot_fleet::confirm_message(tool, &resolved, n),
-                    say(" The command it runs here: {}", &[&guard.command])
-                );
-                let message = format!(
-                    "{message} {}",
-                    if guard.image.contains("@sha256:") {
-                        "The image is pinned by its digest."
-                    } else {
-                        "The image is named by a tag, not a digest: the tag can point at another image by the time it is pulled."
-                    }
-                );
-                (resolved, message, world.cloned())
-            }
-            t if crate::depot_admin::is_ours(t) => {
-                let (resolved, message) = self.admin_plan(t, args)?;
-                (resolved, message, None)
             }
             t if t.starts_with("extension_") => {
                 let (resolved, message) = self.extension_plan(t, args)?;
@@ -636,26 +568,6 @@ impl Server {
                     ..World::default()
                 })
             }
-            t if crate::depot_fleet::bus_named(t, args).is_some() => {
-                let label = crate::depot_fleet::bus_named(t, args)?;
-                let buses = self.depot.as_ref()?.client.buses().await.ok()?.buses;
-                let by_hostname = buses
-                    .iter()
-                    .find(|b| b.hostname.eq_ignore_ascii_case(label) || b.id == label);
-                let mut by_label = buses.iter().filter(|b| {
-                    b.host
-                        .as_deref()
-                        .is_some_and(|h| h.eq_ignore_ascii_case(label))
-                });
-                let found = by_hostname.or_else(|| match (by_label.next(), by_label.next()) {
-                    (Some(only), None) => Some(only),
-                    _ => None,
-                });
-                Some(World {
-                    bus: found.map(|b| (b.id.clone(), b.hostname.clone())),
-                    ..World::default()
-                })
-            }
             t if crate::SESSION_PLANNED_TOOLS.contains(&t) => {
                 let (target, input) = match t {
                     "attached_route_run" => (
@@ -724,21 +636,6 @@ impl Server {
                     ..World::default()
                 })
             }
-            "depot_guard_update" => {
-                let fleet = self.fleet.as_ref()?;
-                let bus = args.get("bus")?.as_str()?;
-                let image = args.get("image").and_then(Value::as_str);
-                let gpu = args.get("gpu_image").and_then(Value::as_str).map(|g| {
-                    (
-                        g,
-                        args.get("gpu_expect").and_then(Value::as_u64).unwrap_or(1) as u32,
-                    )
-                });
-                Some(World {
-                    guard: fleet.guard_resolve(bus, image, gpu).await.ok(),
-                    ..World::default()
-                })
-            }
             _ => None,
         }
     }
@@ -756,7 +653,7 @@ impl Server {
                 "Session",
                 "Type the session id shown above again to confirm.",
             ),
-            false if crate::depot_fleet::is_ours(tool) || crate::cmd::changes(tool) => {
+            false if crate::cmd::changes(tool) => {
                 ("Name", "Type the name shown above again to confirm.")
             }
             false if names_the_tool(tool) => (
@@ -810,9 +707,6 @@ impl Server {
     /// What the form asks the user to retype: the route's name, or the last eight characters
     /// (the random part) of the live session's id.
     pub fn confirmation_target(&self, tool: &str, args: &Value) -> Option<String> {
-        if crate::depot_fleet::is_ours(tool) {
-            return crate::depot_fleet::target(tool, args);
-        }
         if session_gated(tool) {
             let id = self.session.as_ref()?.target().ok()?;
             // The tail of a ulid is its random part; the head is a timestamp that sessions
@@ -869,7 +763,6 @@ impl Server {
         if typed.is_none() || typed != want.as_deref() {
             return Err(match session_gated(tool) {
                 true => "the id typed in the confirmation is not the session's, so nothing was sent".into(),
-                false if crate::depot_fleet::is_ours(tool) => "the name typed in the confirmation is not the one asked for, so nothing was changed".into(),
                 false if names_the_tool(tool) => "the tool name typed in the confirmation is not the tool's, so nothing was done".into(),
                 false if crate::cmd::changes(tool) => "the name typed in the confirmation is not the one asked for, so nothing was started".into(),
                 false if tool == "driver_run" => "the name typed in the confirmation is not the driver's name, so nothing was started".into(),

@@ -51,32 +51,7 @@ const RETYPE_COMMAND: [&str; 18] = [
     "session_prune",
     "extensions_test",
 ];
-const RETYPE_DEPOT: [&str; 11] = [
-    "depot_yard_maintain",
-    "depot_bus_check_out",
-    "depot_guard_update",
-    "depot_cache_drop",
-    "depot_restart",
-    "depot_state_move",
-    "depot_backup_restore",
-    "depot_failover",
-    "depot_lab_host",
-    "depot_disk_probe",
-    "depot_setup_apply",
-];
-const DEPOT_ADMIN: [&str; 11] = [
-    "depot_reload",
-    "depot_restart",
-    "depot_audit",
-    "depot_tune",
-    "depot_state_move",
-    "depot_backup_status",
-    "depot_backup_drill",
-    "depot_backup_restore",
-    "depot_failover",
-    "depot_lab_host",
-    "depot_disk_probe",
-];
+const RETYPE_DEPOT: [&str; 1] = ["depot_setup_apply"];
 const EVERY_TIME: [&str; 2] = ["route_create", "route_update"];
 const COST_CAPPED: [&str; 3] = ["route_run", "journey_resume", "driver_run"];
 const LOOP_GUARDED: [&str; 9] = [
@@ -171,24 +146,7 @@ fn needs_today(name: &str) -> Needs {
     if ["capability_allow", "capability_deny"].contains(&name) {
         return Needs::Changeable;
     }
-    if DEPOT_ADMIN.contains(&name) {
-        return Needs::HostsCap("depot-control");
-    }
-    if name == "depot_report" {
-        return Needs::Hosts;
-    }
-    if [
-        "depot_cancel",
-        "depot_retry",
-        "depot_yard_maintain",
-        "depot_bus_check_in",
-        "depot_bus_check_out",
-        "depot_bus_role",
-        "depot_guard_update",
-        "depot_cache_drop",
-    ]
-    .contains(&name)
-    {
+    if ["depot_cancel", "depot_retry"].contains(&name) {
         return Needs::DepotCap("depot-control");
     }
     if name == "depot_probe_hosts" {

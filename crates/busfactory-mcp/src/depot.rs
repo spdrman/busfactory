@@ -158,7 +158,7 @@ pub(crate) fn tools() -> impl Iterator<Item = Tool> {
 }
 
 /// Why a call did not give a result.
-pub(crate) enum Refused {
+enum Refused {
     /// The schema forbids the call.
     Schema(ErrorData),
     Depot(DepotError),
@@ -176,12 +176,12 @@ impl From<DepotError> for Refused {
     }
 }
 
-pub(crate) fn bad(message: String) -> ErrorData {
+fn bad(message: String) -> ErrorData {
     ErrorData::invalid_params(message, None)
 }
 
 /// The optional string at `key`.
-pub(crate) fn string<'a>(
+fn string<'a>(
     tool: &str,
     map: &'a Map<String, Value>,
     key: &str,
@@ -191,11 +191,7 @@ pub(crate) fn string<'a>(
         .transpose()
 }
 
-pub(crate) fn strings(
-    tool: &str,
-    map: &Map<String, Value>,
-    key: &str,
-) -> Result<Vec<String>, ErrorData> {
+fn strings(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Vec<String>, ErrorData> {
     let Some(value) = map.get(key) else {
         return Ok(Vec::new());
     };
@@ -205,14 +201,14 @@ pub(crate) fn strings(
         .ok_or_else(|| bad(format!("{tool}: {key} must be a list of strings")))
 }
 
-pub(crate) fn flag(tool: &str, map: &Map<String, Value>, key: &str) -> Result<bool, ErrorData> {
+fn flag(tool: &str, map: &Map<String, Value>, key: &str) -> Result<bool, ErrorData> {
     map.get(key).map_or(Ok(false), |v| {
         v.as_bool()
             .ok_or_else(|| bad(format!("{tool}: {key} must be true or false")))
     })
 }
 
-pub(crate) fn number(
+fn number(
     tool: &str,
     map: &Map<String, Value>,
     key: &str,
@@ -255,11 +251,7 @@ fn invalid(message: String) -> DepotError {
 }
 
 /// The directory `path` (relative to `project`) really is, which has to be inside a root.
-pub(crate) fn inside_roots(
-    depot: &Depot,
-    project: &Path,
-    path: &Path,
-) -> Result<PathBuf, DepotError> {
+fn inside_roots(depot: &Depot, project: &Path, path: &Path) -> Result<PathBuf, DepotError> {
     let real = project
         .join(path)
         .canonicalize()
@@ -645,11 +637,6 @@ impl Server {
         self
     }
 
-    pub fn with_fleet(mut self, fleet: std::sync::Arc<dyn crate::Fleet>) -> Self {
-        self.fleet = Some(fleet);
-        self
-    }
-
     pub fn with_depot(mut self, depot: Depot) -> Self {
         self.depot = Some(depot);
         self.shared
@@ -701,15 +688,7 @@ impl Server {
                 answered,
             ));
         }
-        if crate::depot_admin::is_ours(name) {
-            return self.admin_tool(depot, ticket).await;
-        }
-        let answered = if crate::depot_fleet::is_ours(name) {
-            crate::depot_fleet::answer(depot, self.fleet.as_ref(), name, args, ticket.world()).await
-        } else {
-            answer(depot, &self.project, client, name, args).await
-        };
-        match answered {
+        match answer(depot, &self.project, client, name, args).await {
             Ok(value) => Ok(self.data_result(
                 "what the depot fleet answered about passengers, written in part by the passengers themselves",
                 value,

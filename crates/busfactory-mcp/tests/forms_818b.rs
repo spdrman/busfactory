@@ -105,11 +105,4 @@ fn the_docs_say_that_a_client_can_answer_its_own_form_and_name_the_lock_that_hol
         docs.contains("sparingly"),
         "the docs do not say which capabilities to give sparingly"
     );
-    let out_on_purpose = docs
-        .lines()
-        .any(|l| l.contains("depot_config_set") && l.contains("out on purpose"));
-    assert!(
-        out_on_purpose,
-        "depot_config_set is not listed as out on purpose"
-    );
 }

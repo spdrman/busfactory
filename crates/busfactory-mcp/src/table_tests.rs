@@ -211,12 +211,7 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
         r.confirmation != Confirmation::None
             && !r.name.starts_with("extension_")
             && ![
-                "depot_lab_host",
-                "depot_disk_probe",
                 "depot_setup_apply",
-                "depot_guard_update",
-                "depot_yard_maintain",
-                "depot_bus_check_out",
                 "driver_eval",
                 "route_install",
                 "driver_import",
@@ -228,10 +223,7 @@ fn every_tool_that_asks_before_it_acts_gets_a_form_for_the_arguments_its_own_sch
             .iter()
             .find(|t| t.name == row.name)
             .unwrap_or_else(|| panic!("{} is in the table and not listed", row.name));
-        let args = match row.name {
-            "depot_cache_drop" => serde_json::json!({ "key": "k" }),
-            _ => sample_arguments(tool, journey),
-        };
+        let args = sample_arguments(tool, journey);
         match server.confirmation_form(row.name, &args) {
             Some(_) => {
                 asked += 1;
