@@ -325,9 +325,9 @@ fn issue_800_3_the_screen_says_what_changed_since_the_last_yes() {
     );
     assert!(shown.contains("changed since"), "{shown}");
     assert!(shown.contains("and push"), "{shown}");
-    let first = h
-        .approvals()
-        .review(&h.project.with_file_name("x"), &plan(ROUTE));
+    let fresh = h.project.with_file_name("x");
+    std::fs::create_dir_all(&fresh).unwrap();
+    let first = h.approvals().review(&fresh, &plan(ROUTE));
     assert!(first.contains("first"), "{first}");
 }
 

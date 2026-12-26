@@ -80,7 +80,11 @@ fn names(s: &JourneyServer) -> Vec<String> {
 }
 
 fn call(s: &JourneyServer, name: &str, args: Value) -> Result<CallToolResult, ErrorData> {
-    s.call(name, args.as_object().cloned())
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(s.call(name, args.as_object().cloned()))
 }
 
 #[test]

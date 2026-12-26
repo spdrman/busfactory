@@ -879,7 +879,7 @@ impl ServerHandler for Server {
 
 /// Serves `server` on stdin and stdout until the client closes stdin. Nothing else writes to
 /// stdout.
-pub fn serve_stdio(server: Server) -> Result<(), String> {
+pub fn serve_stdio(server: impl ServerHandler) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

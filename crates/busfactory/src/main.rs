@@ -19,6 +19,7 @@ mod events;
 mod extensions_cmd;
 mod gcloud;
 mod headless;
+mod journey_cmd;
 mod keychain;
 mod launch;
 mod logfile;
@@ -232,6 +233,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             headless,
             script,
         })) => {
+            journey_cmd::ensure_approved(&cli.global, &name, redactor)?;
             // The same session as `busfactory run --route <name> <input>`.
             let args = RunArgs {
                 prompt: Some(input),
@@ -245,12 +247,10 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             headless::run(cli.global, args, redactor.clone())
         }
         Some(Command::Route(RouteCmd::Approve { name })) => {
-            Err(BusfactoryError::Usage(format!("not built: approve {name}")))
+            journey_cmd::approve(&cli.global, &name, redactor)
         }
-        Some(Command::Route(RouteCmd::Ps)) => Err(BusfactoryError::Usage("not built: ps".into())),
-        Some(Command::Route(RouteCmd::Stop { journey })) => {
-            Err(BusfactoryError::Usage(format!("not built: stop {journey}")))
-        }
+        Some(Command::Route(RouteCmd::Ps)) => journey_cmd::ps(),
+        Some(Command::Route(RouteCmd::Stop { journey })) => journey_cmd::stop(journey),
         Some(Command::Route(RouteCmd::Resume {
             journey_id,
             approve,
@@ -263,6 +263,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             let root = cli.global.paths()?.state.join("route-runs");
             let (name, input) = busfactory_core::route::host::saved(&root, journey_id)
                 .map_err(BusfactoryError::Usage)?;
+            journey_cmd::ensure_approved(&cli.global, &name, redactor)?;
             let reconcile = applied
                 .into_iter()
                 .map(|s| (s, true))

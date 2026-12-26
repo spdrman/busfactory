@@ -1003,7 +1003,7 @@ impl Step for EnterLoop {
                 reconcile: ctx.run.reconcile.clone(),
                 resume: ctx.run.carry_on,
                 max_parallel: ctx.run.max_parallel,
-                headless: false,
+                headless: ctx.run.headless,
             })),
             by: std::env::var("USER")
                 .ok()
@@ -1568,6 +1568,7 @@ mod tests {
                 reconcile: Vec::new(),
                 carry_on: None,
                 max_parallel: None,
+                headless: false,
             },
             Redactor::new(),
         )

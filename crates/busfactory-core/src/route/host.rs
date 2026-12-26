@@ -188,6 +188,18 @@ pub async fn run(
         let why: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
         format!("route {}: {}", wf.name, why.join("; "))
     })?;
+    if crate::live::needs_approval(&plan) {
+        let project = schedule.port.project().ok_or_else(|| {
+            format!(
+                "route {} has live stops and this session has no project, so no approval can apply; nothing was started",
+                wf.name
+            )
+        })?;
+        let state = schedule.root.parent().unwrap_or(&schedule.root);
+        crate::live::Approvals::in_state(state)
+            .check(&project, &plan)
+            .map_err(|why| why.refusal(&wf.name))?;
+    }
     let says = |e: DurableError| format!("route {}: {e}", wf.name);
     let io = |e: std::io::Error| format!("route {}: {e}", wf.name);
     let mut journey = match grants.resume {
@@ -479,6 +491,10 @@ pub async fn run(
                         .await
                 }
                 Runtime::Busfactory => stops.run(&stop.driver, stop.model.as_deref(), prompt).await,
+                _ if stop.live && !grants.headless => Err(HostError::Failed(format!(
+                    "stop {key} is live, and nothing here runs a live CLI yet: busfactory route run --headless {} runs it as the headless child",
+                    wf.name
+                ))),
                 runtime => {
                     let natives = compile::native_drivers(wf, &drivers, i)
                         .into_iter()
