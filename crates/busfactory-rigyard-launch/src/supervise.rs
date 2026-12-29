@@ -26,10 +26,6 @@ use crate::report::{Ending, Oom, Peaks, Report};
 use crate::spec::{LaunchSpec, Level};
 use crate::tree::{descendants, Proc};
 
-const SAMPLE_MS: u16 = 10;
-const STOP_ROUNDS: u32 = 1000;
-const KILL_ROUNDS: u32 = 2000;
-
 pub fn code_of(ending: &Ending) -> i32 {
     match ending {
         Ending::Exited { code } => *code,
@@ -74,6 +70,8 @@ fn stop_all(
     group: Option<&Cgroup>,
     root_exit: &mut Option<Ending>,
 ) -> u32 {
+    const STOP_ROUNDS: u32 = 1000;
+    const KILL_ROUNDS: u32 = 2000;
     let _ = killpg(Pid::from_raw(root), Signal::SIGKILL);
     if let Some(group) = group {
         let _ = group.kill();
@@ -107,33 +105,9 @@ fn stop_all(
     u32::try_from(live(proc_dir, me).len()).unwrap_or(u32::MAX)
 }
 
-fn check_admitted(ledger: &Ledger, spec: &LaunchSpec) -> Result<(), String> {
-    match ledger.status(spec.job_id, spec.attempt, spec.now) {
-        Ok(Status::Admitted(a)) if a.reservation_id == spec.reservation_id => Ok(()),
-        Ok(Status::Admitted(_)) => Err(format!(
-            "job {} attempt {} holds a different reservation than the one given, so nothing starts",
-            spec.job_id, spec.attempt
-        )),
-        Ok(Status::Queued(reason)) => Err(format!(
-            "job {} attempt {} is not admitted: queued, {} ({})",
-            spec.job_id,
-            spec.attempt,
-            reason,
-            reason.code()
-        )),
-        Ok(other) => Err(format!(
-            "job {} attempt {} is not admitted: {other:?}",
-            spec.job_id, spec.attempt
-        )),
-        Err(e) => Err(format!(
-            "job {} attempt {} is not admitted, the ledger says: {e}",
-            spec.job_id, spec.attempt
-        )),
-    }
-}
-
-fn blank_report(spec: &LaunchSpec) -> Report {
-    Report {
+pub fn supervise(spec: &LaunchSpec, report_path: &Path) -> i32 {
+    const SAMPLE_MS: u16 = 10;
+    let mut report = Report {
         job_id: spec.job_id,
         attempt: spec.attempt,
         reservation_id: spec.reservation_id.clone(),
@@ -158,258 +132,7 @@ fn blank_report(spec: &LaunchSpec) -> Report {
         oom: None,
         released: false,
         cgroup: None,
-    }
-}
-
-fn run_job(spec: &LaunchSpec, report: &mut Report, ledger: &mut Option<Ledger>) -> Ending {
-    if let Some(ledger) = ledger.as_ref() {
-        if let Err(reason) = check_admitted(ledger, spec) {
-            return Ending::Refused { reason };
-        }
-    }
-    let host = Host {
-        cgroup_mount: spec.cgroup_mount.clone(),
-        proc_dir: spec.proc_dir.clone(),
     };
-    let found = detect(&host, spec);
-    report.level = found.level;
-    report.why_not_hard = found.reasons.clone();
-    let shown = if found.reasons.is_empty() {
-        "cgroup v2 limits applied".to_owned()
-    } else {
-        found.reasons.join("; ")
-    };
-    eprintln!("rigyard-launch: protection: {} ({shown})", found.level);
-    if found.level < spec.min_level {
-        return Ending::Refused {
-            reason: format!(
-                "this job needs {} protection and this host gives {}: {shown}. Run it on a host that can, or lower the requirement with --min-level {}",
-                spec.min_level, found.level, found.level
-            ),
-        };
-    }
-    let group = found.cgroup;
-    if let Some(group) = &group {
-        report.applied = Some(group.applied());
-        report.cgroup = Some(group.path.display().to_string());
-    }
-    let events_before = group.as_ref().map(Cgroup::events);
-    let tracking = found.level >= Level::Reduced;
-    let proc_dir = spec.proc_dir.as_path();
-    let me = std::process::id() as i32;
-
-    if let Err(e) = fs::create_dir_all(&spec.workdir) {
-        return Ending::Failed {
-            reason: format!("cannot create {}: {e}", spec.workdir.display()),
-        };
-    }
-    let mut signals = match Signals::new([SIGTERM, SIGINT, SIGHUP]) {
-        Ok(s) => s,
-        Err(e) => {
-            return Ending::Failed {
-                reason: format!("cannot watch signals: {e}"),
-            }
-        }
-    };
-    let inherited = std::env::vars().collect();
-    report.args = bound_args(spec.jobs(), &spec.command);
-    let pool = pool_size(
-        spec.jobs(),
-        &bound_env(spec.jobs(), &inherited, None),
-        &report.args,
-    );
-    report.bound_env = bound_env(spec.jobs(), &inherited, Some(pool));
-    let jobserver = match Jobserver::create(
-        &spec.workdir.join(format!("{}.fifo", spec.name())),
-        pool - 1,
-    ) {
-        Ok(js) => js,
-        Err(e) => {
-            return Ending::Failed {
-                reason: format!("cannot create the jobserver: {e}"),
-            }
-        }
-    };
-    if tracking {
-        if let Err(e) = set_child_subreaper(true) {
-            return Ending::Failed {
-                reason: format!("cannot become the subreaper: {e}"),
-            };
-        }
-    }
-    let mut shim =
-        Command::new(std::env::current_exe().unwrap_or_else(|_| "rigyard-launch".into()));
-    shim.arg("enter")
-        .arg("--parent")
-        .arg(me.to_string())
-        .arg("--jobserver")
-        .arg(jobserver.path());
-    if let Some(group) = &group {
-        shim.arg("--procs").arg(group.procs_path());
-    }
-    shim.arg("--").args(&report.args);
-    shim.envs(&report.bound_env)
-        .stdin(Stdio::null())
-        .process_group(0);
-    if let Some(cwd) = &spec.cwd {
-        shim.current_dir(cwd);
-    }
-    let root = match shim.spawn() {
-        Ok(child) => child.id() as i32,
-        Err(e) => {
-            let _ = jobserver.remove();
-            return Ending::Failed {
-                reason: format!("cannot start the command: {e}"),
-            };
-        }
-    };
-
-    let control = std::io::stdin();
-    let mut root_exit: Option<Ending> = None;
-    let mut override_ending: Option<Ending> = None;
-    let mut received: Option<i32> = None;
-    let mut grace = 0u32;
-    let mut seen_connections = BTreeSet::new();
-    let mut stragglers = BTreeSet::new();
-    let mut leftover = 0u32;
-    loop {
-        let mut watch = [PollFd::new(control.as_fd(), PollFlags::POLLIN)];
-        let _ = poll(&mut watch, PollTimeout::from(SAMPLE_MS));
-        let gone = watch[0]
-            .revents()
-            .is_some_and(|r| r.contains(PollFlags::POLLHUP));
-        reap(root, &mut root_exit);
-
-        let all = if tracking {
-            descendants(proc_dir, me)
-        } else {
-            Vec::new()
-        };
-        let tree: Vec<&Proc> = all.iter().filter(|p| p.state != 'Z').collect();
-        if tracking {
-            report.peaks.observe(&all);
-            let mut owners: Vec<(i32, String)> =
-                tree.iter().map(|p| (p.pid, p.comm.clone())).collect();
-            owners.push((me, "rigyard-launch".to_owned()));
-            seen_connections.extend(connections(proc_dir, &owners));
-        }
-
-        for sig in signals.pending() {
-            received.get_or_insert(sig);
-            let signal = Signal::try_from(sig).unwrap_or(Signal::SIGTERM);
-            if tracking {
-                for p in &tree {
-                    let _ = kill(Pid::from_raw(p.pid), signal);
-                }
-            } else {
-                let _ = killpg(Pid::from_raw(root), signal);
-            }
-        }
-
-        let finished = root_exit.is_some() && tree.is_empty();
-        if received.is_some() {
-            grace += 1;
-            if finished {
-                break;
-            }
-            if grace >= spec.grace_samples {
-                leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
-                break;
-            }
-            continue;
-        }
-        if gone {
-            override_ending = Some(Ending::ClientGone);
-            leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
-            break;
-        }
-        if tracking && found.level == Level::Reduced {
-            let rss: u64 = tree.iter().map(|p| p.rss_bytes).sum();
-            let count = u32::try_from(tree.len()).unwrap_or(u32::MAX);
-            if rss > spec.memory_bytes {
-                override_ending = Some(Ending::MemoryLimit {
-                    rss_bytes: rss,
-                    limit_bytes: spec.memory_bytes,
-                });
-            } else if count > spec.pids_limit() {
-                override_ending = Some(Ending::PidsLimit {
-                    count,
-                    limit: spec.pids_limit(),
-                });
-            }
-            if override_ending.is_some() {
-                leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
-                break;
-            }
-        }
-        if root_exit.is_some() {
-            if !finished {
-                stragglers.extend(tree.iter().map(|p| p.comm.clone()));
-                leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
-            }
-            break;
-        }
-    }
-    if tracking {
-        leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
-    } else if root_exit.is_none() {
-        let _ = killpg(Pid::from_raw(root), Signal::SIGKILL);
-        match waitpid(Pid::from_raw(root), None) {
-            Ok(WaitStatus::Exited(_, code)) => root_exit = Some(Ending::Exited { code }),
-            Ok(WaitStatus::Signaled(_, signal, _)) => {
-                root_exit = Some(Ending::Signaled {
-                    signal: signal as i32,
-                })
-            }
-            _ => {}
-        }
-    }
-    report.connections = seen_connections.into_iter().collect();
-    report.stragglers = stragglers.into_iter().collect();
-    report.leftover = leftover;
-    let _ = jobserver.remove();
-
-    let mut oom_kills = 0;
-    if let (Some(group), Some(before)) = (&group, events_before) {
-        let after = group.events();
-        oom_kills = after.oom_kill.saturating_sub(before.oom_kill);
-        report.oom = Some(Oom {
-            job_id: spec.job_id,
-            evidence: if oom_kills > 0 {
-                OomEvidence::Proven
-            } else {
-                OomEvidence::None
-            },
-            oom: after.oom.saturating_sub(before.oom),
-            oom_kill: oom_kills,
-        });
-        let _ = group.kill();
-        let _ = group.remove();
-    }
-    if leftover == 0 {
-        if let Some(ledger) = ledger.as_mut() {
-            report.released = ledger
-                .release(&spec.reservation_id, spec.now)
-                .unwrap_or(false);
-        }
-    }
-
-    if let Some(ending) = override_ending {
-        return ending;
-    }
-    if let Some(signal) = received {
-        return Ending::Terminated { signal };
-    }
-    if oom_kills > 0 {
-        return Ending::OomKilled { kills: oom_kills };
-    }
-    root_exit.unwrap_or(Ending::Failed {
-        reason: "the command left no exit status".into(),
-    })
-}
-
-pub fn supervise(spec: &LaunchSpec, report_path: &Path) -> i32 {
-    let mut report = blank_report(spec);
     let mut ledger = None;
     let mut opened = Ok(());
     if let Some(path) = &spec.ledger {
@@ -418,9 +141,289 @@ pub fn supervise(spec: &LaunchSpec, report_path: &Path) -> i32 {
             Err(e) => opened = Err(format!("cannot open the ledger {}: {e}", path.display())),
         }
     }
-    report.ending = match opened {
-        Ok(()) => run_job(spec, &mut report, &mut ledger),
-        Err(reason) => Ending::Refused { reason },
+    report.ending = 'job: {
+        if let Err(reason) = opened {
+            break 'job Ending::Refused { reason };
+        }
+        if let Some(ledger) = ledger.as_ref() {
+            match ledger.status(spec.job_id, spec.attempt, spec.now) {
+                Ok(Status::Admitted(a)) if a.reservation_id == spec.reservation_id => {}
+                Ok(Status::Admitted(_)) => {
+                    break 'job Ending::Refused {
+                        reason: format!(
+                            "job {} attempt {} holds a different reservation than the one given, so nothing starts",
+                            spec.job_id, spec.attempt
+                        ),
+                    }
+                }
+                Ok(Status::Queued(reason)) => {
+                    break 'job Ending::Refused {
+                        reason: format!(
+                            "job {} attempt {} is not admitted: queued, {} ({})",
+                            spec.job_id,
+                            spec.attempt,
+                            reason,
+                            reason.code()
+                        ),
+                    }
+                }
+                Ok(other) => {
+                    break 'job Ending::Refused {
+                        reason: format!(
+                            "job {} attempt {} is not admitted: {other:?}",
+                            spec.job_id, spec.attempt
+                        ),
+                    }
+                }
+                Err(e) => {
+                    break 'job Ending::Refused {
+                        reason: format!(
+                            "job {} attempt {} is not admitted, the ledger says: {e}",
+                            spec.job_id, spec.attempt
+                        ),
+                    }
+                }
+            }
+        }
+        let host = Host {
+            cgroup_mount: spec.cgroup_mount.clone(),
+            proc_dir: spec.proc_dir.clone(),
+        };
+        let found = detect(&host, spec);
+        report.level = found.level;
+        report.why_not_hard = found.reasons.clone();
+        let shown = if found.reasons.is_empty() {
+            "cgroup v2 limits applied".to_owned()
+        } else {
+            found.reasons.join("; ")
+        };
+        eprintln!("rigyard-launch: protection: {} ({shown})", found.level);
+        if found.level < spec.min_level {
+            break 'job Ending::Refused {
+                reason: format!(
+                    "this job needs {} protection and this host gives {}: {shown}. Run it on a host that can, or lower the requirement with --min-level {}",
+                    spec.min_level, found.level, found.level
+                ),
+            };
+        }
+        let group = found.cgroup;
+        if let Some(group) = &group {
+            report.applied = Some(group.applied());
+            report.cgroup = Some(group.path.display().to_string());
+        }
+        let events_before = group.as_ref().map(Cgroup::events);
+        let tracking = found.level >= Level::Reduced;
+        let proc_dir = spec.proc_dir.as_path();
+        let me = std::process::id() as i32;
+
+        if let Err(e) = fs::create_dir_all(&spec.workdir) {
+            break 'job Ending::Failed {
+                reason: format!("cannot create {}: {e}", spec.workdir.display()),
+            };
+        }
+        let mut signals = match Signals::new([SIGTERM, SIGINT, SIGHUP]) {
+            Ok(s) => s,
+            Err(e) => {
+                break 'job Ending::Failed {
+                    reason: format!("cannot watch signals: {e}"),
+                }
+            }
+        };
+        let inherited = std::env::vars().collect();
+        report.args = bound_args(spec.jobs(), &spec.command);
+        let pool = pool_size(
+            spec.jobs(),
+            &bound_env(spec.jobs(), &inherited, None),
+            &report.args,
+        );
+        report.bound_env = bound_env(spec.jobs(), &inherited, Some(pool));
+        let jobserver = match Jobserver::create(
+            &spec.workdir.join(format!("{}.fifo", spec.name())),
+            pool - 1,
+        ) {
+            Ok(js) => js,
+            Err(e) => {
+                break 'job Ending::Failed {
+                    reason: format!("cannot create the jobserver: {e}"),
+                }
+            }
+        };
+        if tracking {
+            if let Err(e) = set_child_subreaper(true) {
+                break 'job Ending::Failed {
+                    reason: format!("cannot become the subreaper: {e}"),
+                };
+            }
+        }
+        let mut shim =
+            Command::new(std::env::current_exe().unwrap_or_else(|_| "rigyard-launch".into()));
+        shim.arg("enter")
+            .arg("--parent")
+            .arg(me.to_string())
+            .arg("--jobserver")
+            .arg(jobserver.path());
+        if let Some(group) = &group {
+            shim.arg("--procs").arg(group.procs_path());
+        }
+        shim.arg("--").args(&report.args);
+        shim.envs(&report.bound_env)
+            .stdin(Stdio::null())
+            .process_group(0);
+        if let Some(cwd) = &spec.cwd {
+            shim.current_dir(cwd);
+        }
+        let root = match shim.spawn() {
+            Ok(child) => child.id() as i32,
+            Err(e) => {
+                let _ = jobserver.remove();
+                break 'job Ending::Failed {
+                    reason: format!("cannot start the command: {e}"),
+                };
+            }
+        };
+
+        let control = std::io::stdin();
+        let mut root_exit: Option<Ending> = None;
+        let mut override_ending: Option<Ending> = None;
+        let mut received: Option<i32> = None;
+        let mut grace = 0u32;
+        let mut seen_connections = BTreeSet::new();
+        let mut stragglers = BTreeSet::new();
+        let mut leftover = 0u32;
+        loop {
+            let mut watch = [PollFd::new(control.as_fd(), PollFlags::POLLIN)];
+            let _ = poll(&mut watch, PollTimeout::from(SAMPLE_MS));
+            let gone = watch[0]
+                .revents()
+                .is_some_and(|r| r.contains(PollFlags::POLLHUP));
+            reap(root, &mut root_exit);
+
+            let all = if tracking {
+                descendants(proc_dir, me)
+            } else {
+                Vec::new()
+            };
+            let tree: Vec<&Proc> = all.iter().filter(|p| p.state != 'Z').collect();
+            if tracking {
+                report.peaks.observe(&all);
+                let mut owners: Vec<(i32, String)> =
+                    tree.iter().map(|p| (p.pid, p.comm.clone())).collect();
+                owners.push((me, "rigyard-launch".to_owned()));
+                seen_connections.extend(connections(proc_dir, &owners));
+            }
+
+            for sig in signals.pending() {
+                received.get_or_insert(sig);
+                let signal = Signal::try_from(sig).unwrap_or(Signal::SIGTERM);
+                if tracking {
+                    for p in &tree {
+                        let _ = kill(Pid::from_raw(p.pid), signal);
+                    }
+                } else {
+                    let _ = killpg(Pid::from_raw(root), signal);
+                }
+            }
+
+            let finished = root_exit.is_some() && tree.is_empty();
+            if received.is_some() {
+                grace += 1;
+                if finished {
+                    break;
+                }
+                if grace >= spec.grace_samples {
+                    leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
+                    break;
+                }
+                continue;
+            }
+            if gone {
+                override_ending = Some(Ending::ClientGone);
+                leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
+                break;
+            }
+            if tracking && found.level == Level::Reduced {
+                let rss: u64 = tree.iter().map(|p| p.rss_bytes).sum();
+                let count = u32::try_from(tree.len()).unwrap_or(u32::MAX);
+                if rss > spec.memory_bytes {
+                    override_ending = Some(Ending::MemoryLimit {
+                        rss_bytes: rss,
+                        limit_bytes: spec.memory_bytes,
+                    });
+                } else if count > spec.pids_limit() {
+                    override_ending = Some(Ending::PidsLimit {
+                        count,
+                        limit: spec.pids_limit(),
+                    });
+                }
+                if override_ending.is_some() {
+                    leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
+                    break;
+                }
+            }
+            if root_exit.is_some() {
+                if !finished {
+                    stragglers.extend(tree.iter().map(|p| p.comm.clone()));
+                    leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
+                }
+                break;
+            }
+        }
+        if tracking {
+            leftover = stop_all(proc_dir, me, root, group.as_ref(), &mut root_exit);
+        } else if root_exit.is_none() {
+            let _ = killpg(Pid::from_raw(root), Signal::SIGKILL);
+            match waitpid(Pid::from_raw(root), None) {
+                Ok(WaitStatus::Exited(_, code)) => root_exit = Some(Ending::Exited { code }),
+                Ok(WaitStatus::Signaled(_, signal, _)) => {
+                    root_exit = Some(Ending::Signaled {
+                        signal: signal as i32,
+                    })
+                }
+                _ => {}
+            }
+        }
+        report.connections = seen_connections.into_iter().collect();
+        report.stragglers = stragglers.into_iter().collect();
+        report.leftover = leftover;
+        let _ = jobserver.remove();
+
+        let mut oom_kills = 0;
+        if let (Some(group), Some(before)) = (&group, events_before) {
+            let after = group.events();
+            oom_kills = after.oom_kill.saturating_sub(before.oom_kill);
+            report.oom = Some(Oom {
+                job_id: spec.job_id,
+                evidence: if oom_kills > 0 {
+                    OomEvidence::Proven
+                } else {
+                    OomEvidence::None
+                },
+                oom: after.oom.saturating_sub(before.oom),
+                oom_kill: oom_kills,
+            });
+            let _ = group.kill();
+            let _ = group.remove();
+        }
+        if leftover == 0 {
+            if let Some(ledger) = ledger.as_mut() {
+                report.released = ledger
+                    .release(&spec.reservation_id, spec.now)
+                    .unwrap_or(false);
+            }
+        }
+
+        if let Some(ending) = override_ending {
+            break 'job ending;
+        }
+        if let Some(signal) = received {
+            break 'job Ending::Terminated { signal };
+        }
+        if oom_kills > 0 {
+            break 'job Ending::OomKilled { kills: oom_kills };
+        }
+        root_exit.unwrap_or(Ending::Failed {
+            reason: "the command left no exit status".into(),
+        })
     };
     match &report.ending {
         Ending::Refused { reason } => eprintln!("rigyard-launch: refused: {reason}"),

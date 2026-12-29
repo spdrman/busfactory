@@ -5,9 +5,6 @@ use uuid::Uuid;
 
 use crate::model::{Constraint, Fairness, Limits, Probe, Reason, Refusal, Request, Tick, Who};
 
-const GIB: u64 = 1 << 30;
-const NANO: u64 = 1_000_000_000;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
     pub reservation_id: String,
@@ -90,6 +87,8 @@ pub fn usage_keys(who: &Who) -> [String; 3] {
 }
 
 pub fn weight(request: &Request) -> u64 {
+    const GIB: u64 = 1 << 30;
+    const NANO: u64 = 1_000_000_000;
     u64::from(request.slots)
         .max(request.nano_cpus.div_ceil(NANO))
         .max(request.memory_bytes.div_ceil(GIB))
@@ -108,7 +107,7 @@ pub fn blocked(host: &HostState, now: Tick) -> Option<Reason> {
         });
     }
     let age = now.saturating_sub(host.probe.taken);
-    (age > host.limits.max_probe_age).then(|| Reason::ProbeStale {
+    (age > host.limits.max_probe_age).then_some(Reason::ProbeStale {
         age,
         max: host.limits.max_probe_age,
     })
@@ -116,225 +115,6 @@ pub fn blocked(host: &HostState, now: Tick) -> Option<Reason> {
 
 pub fn reservation_id(job_id: Uuid, attempt: u32) -> String {
     format!("{job_id}/{attempt}")
-}
-
-fn judge(host: &HostState, request: &Request, now: Tick) -> Judged {
-    if let Some(reason) = blocked(host, now) {
-        return Judged::Blocked(reason);
-    }
-    let probe = &host.probe;
-    let limits = &host.limits;
-    let allowed_cpu = probe.nano_cpus.saturating_sub(limits.headroom_nano_cpus);
-    let allowed_memory = probe
-        .memory_bytes
-        .saturating_sub(limits.headroom_memory_bytes);
-
-    let mut broken = Vec::new();
-    for label in &request.requires {
-        if !probe.labels.contains(label) {
-            broken.push(Constraint::Label {
-                name: label.clone(),
-            });
-        }
-    }
-    for device in &request.devices {
-        if !probe.devices.contains(device) {
-            broken.push(Constraint::Device {
-                name: device.clone(),
-            });
-        }
-    }
-    if request.gpus > probe.gpus {
-        broken.push(Constraint::Gpus {
-            need: request.gpus,
-            have: probe.gpus,
-        });
-    }
-    if limits.slots > 0 && request.slots > limits.slots {
-        broken.push(Constraint::Slots {
-            need: request.slots,
-            limit: limits.slots,
-        });
-    }
-    if request.nano_cpus > allowed_cpu {
-        broken.push(Constraint::Cpu {
-            need: request.nano_cpus,
-            allowed: allowed_cpu,
-        });
-    }
-    if request.memory_bytes > allowed_memory {
-        broken.push(Constraint::Memory {
-            need: request.memory_bytes,
-            allowed: allowed_memory,
-        });
-    }
-    if !broken.is_empty() {
-        return Judged::Impossible(broken);
-    }
-
-    let in_use: u32 = host.held.iter().map(|h| h.slots).sum();
-    let cpu_held: u64 = host.held.iter().map(|h| h.nano_cpus).sum();
-    let memory_held: u64 = host.held.iter().map(|h| h.memory_bytes).sum();
-    let gpus_held: u32 = host.held.iter().map(|h| h.gpus).sum();
-    let busy = if limits.slots == 0 {
-        Some(Reason::Paused)
-    } else if in_use > limits.slots {
-        Some(Reason::SlotsOverLimit {
-            in_use,
-            limit: limits.slots,
-        })
-    } else if in_use + request.slots > limits.slots {
-        Some(Reason::SlotsFull {
-            in_use,
-            limit: limits.slots,
-        })
-    } else if request.nano_cpus > allowed_cpu.saturating_sub(cpu_held) {
-        Some(Reason::CpuBusy {
-            need: request.nano_cpus,
-            free: allowed_cpu.saturating_sub(cpu_held),
-        })
-    } else if request.memory_bytes > allowed_memory.saturating_sub(memory_held) {
-        Some(Reason::MemoryBusy {
-            need: request.memory_bytes,
-            free: allowed_memory.saturating_sub(memory_held),
-        })
-    } else if request.gpus > probe.gpus.saturating_sub(gpus_held) {
-        Some(Reason::GpusBusy {
-            need: request.gpus,
-            free: probe.gpus.saturating_sub(gpus_held),
-        })
-    } else {
-        request.devices.iter().find_map(|device| {
-            host.held
-                .iter()
-                .find(|h| h.devices.contains(device))
-                .map(|h| Reason::DeviceBusy {
-                    name: device.clone(),
-                    holder: h.reservation_id.clone(),
-                })
-        })
-    };
-    Judged::Open(match busy {
-        Some(reason) => Err(reason),
-        None => Ok(Grant {
-            host_id: host.id.clone(),
-            limit_in_force: limits.slots,
-            running_before: in_use,
-            nano_cpus_before: cpu_held,
-            allowed_nano_cpus: allowed_cpu,
-            memory_before: memory_held,
-            allowed_memory,
-            gpus_before: gpus_held,
-            gpus_have: probe.gpus,
-        }),
-    })
-}
-
-fn decide(
-    world: &World,
-    hosts: &[HostState],
-    waiting: &Waiting,
-    closed: &BTreeMap<String, (Uuid, Tick)>,
-    now: Tick,
-) -> (Decision, Vec<String>) {
-    let request = &waiting.request;
-    let candidates: Vec<&HostState> = match &request.host {
-        Some(alias) => hosts.iter().filter(|h| h.aliases.contains(alias)).collect(),
-        None => hosts.iter().collect(),
-    };
-    if candidates.is_empty() {
-        let reason = match &request.host {
-            Some(alias) => match world.unresolved.get(alias) {
-                Some(Some((tick, error))) => Reason::ProbeFailed {
-                    tick: *tick,
-                    error: error.clone(),
-                },
-                _ => Reason::NeverProbed {
-                    alias: alias.clone(),
-                },
-            },
-            None => Reason::NoHost,
-        };
-        return (Decision::Wait(reason), Vec::new());
-    }
-
-    let judged: Vec<(&HostState, Judged)> = candidates
-        .into_iter()
-        .map(|host| {
-            let verdict = match judge(host, request, now) {
-                Judged::Open(open) => match closed.get(&host.id) {
-                    Some((job, since)) if *job != waiting.job_id => {
-                        Judged::Open(Err(Reason::HeldForAged {
-                            job: *job,
-                            age: now.saturating_sub(*since),
-                        }))
-                    }
-                    _ => Judged::Open(open),
-                },
-                other => other,
-            };
-            (host, verdict)
-        })
-        .collect();
-
-    let mut best: Option<(u64, &Grant)> = None;
-    for (_, verdict) in &judged {
-        if let Judged::Open(Ok(grant)) = verdict {
-            let left = grant
-                .allowed_memory
-                .saturating_sub(grant.memory_before)
-                .saturating_sub(request.memory_bytes);
-            if best.map_or(true, |(score, _)| left > score) {
-                best = Some((left, grant));
-            }
-        }
-    }
-    if let Some((_, grant)) = best {
-        return (Decision::Admit(grant.clone()), Vec::new());
-    }
-
-    if judged
-        .iter()
-        .all(|(_, v)| matches!(v, Judged::Impossible(_)))
-    {
-        let refusals = judged
-            .iter()
-            .flat_map(|(host, v)| match v {
-                Judged::Impossible(list) => list
-                    .iter()
-                    .map(|c| Refusal {
-                        host: host.id.clone(),
-                        constraint: c.clone(),
-                    })
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            })
-            .collect();
-        return (Decision::Refuse(refusals), Vec::new());
-    }
-
-    let busy_hosts: Vec<String> = judged
-        .iter()
-        .filter(
-            |(_, v)| matches!(v, Judged::Open(Err(r)) if !matches!(r, Reason::HeldForAged { .. })),
-        )
-        .map(|(h, _)| h.id.clone())
-        .collect();
-    let first_busy = judged.iter().find_map(|(_, v)| match v {
-        Judged::Open(Err(reason)) => Some(reason.clone()),
-        _ => None,
-    });
-    if let Some(reason) = first_busy {
-        return (Decision::Wait(reason), busy_hosts);
-    }
-    let blocked = judged
-        .iter()
-        .find_map(|(_, v)| match v {
-            Judged::Blocked(reason) => Some(reason.clone()),
-            _ => None,
-        })
-        .unwrap_or(Reason::NoHost);
-    (Decision::Wait(blocked), Vec::new())
 }
 
 pub fn plan(world: &World, now: Tick) -> Vec<Verdict> {
@@ -376,7 +156,218 @@ pub fn plan(world: &World, now: Tick) -> Vec<Verdict> {
             .min_by_key(|(_, w)| key(w))
             .map_or(0, |(i, _)| i);
         let waiting = remaining.remove(at);
-        let (decision, busy_hosts) = decide(world, &hosts, waiting, &closed, now);
+        let (decision, busy_hosts) = 'decide: {
+            let request = &waiting.request;
+            let candidates: Vec<&HostState> = match &request.host {
+                Some(alias) => hosts.iter().filter(|h| h.aliases.contains(alias)).collect(),
+                None => hosts.iter().collect(),
+            };
+            if candidates.is_empty() {
+                let reason = match &request.host {
+                    Some(alias) => match world.unresolved.get(alias) {
+                        Some(Some((tick, error))) => Reason::ProbeFailed {
+                            tick: *tick,
+                            error: error.clone(),
+                        },
+                        _ => Reason::NeverProbed {
+                            alias: alias.clone(),
+                        },
+                    },
+                    None => Reason::NoHost,
+                };
+                break 'decide (Decision::Wait(reason), Vec::new());
+            }
+
+            let judged: Vec<(&HostState, Judged)> = candidates
+                .into_iter()
+                .map(|host| {
+                    let outcome = 'judge: {
+                        if let Some(reason) = blocked(host, now) {
+                            break 'judge Judged::Blocked(reason);
+                        }
+                        let probe = &host.probe;
+                        let limits = &host.limits;
+                        let allowed_cpu = probe.nano_cpus.saturating_sub(limits.headroom_nano_cpus);
+                        let allowed_memory = probe
+                            .memory_bytes
+                            .saturating_sub(limits.headroom_memory_bytes);
+
+                        let mut broken = Vec::new();
+                        for label in &request.requires {
+                            if !probe.labels.contains(label) {
+                                broken.push(Constraint::Label {
+                                    name: label.clone(),
+                                });
+                            }
+                        }
+                        for device in &request.devices {
+                            if !probe.devices.contains(device) {
+                                broken.push(Constraint::Device {
+                                    name: device.clone(),
+                                });
+                            }
+                        }
+                        if request.gpus > probe.gpus {
+                            broken.push(Constraint::Gpus {
+                                need: request.gpus,
+                                have: probe.gpus,
+                            });
+                        }
+                        if limits.slots > 0 && request.slots > limits.slots {
+                            broken.push(Constraint::Slots {
+                                need: request.slots,
+                                limit: limits.slots,
+                            });
+                        }
+                        if request.nano_cpus > allowed_cpu {
+                            broken.push(Constraint::Cpu {
+                                need: request.nano_cpus,
+                                allowed: allowed_cpu,
+                            });
+                        }
+                        if request.memory_bytes > allowed_memory {
+                            broken.push(Constraint::Memory {
+                                need: request.memory_bytes,
+                                allowed: allowed_memory,
+                            });
+                        }
+                        if !broken.is_empty() {
+                            break 'judge Judged::Impossible(broken);
+                        }
+
+                        let in_use: u32 = host.held.iter().map(|h| h.slots).sum();
+                        let cpu_held: u64 = host.held.iter().map(|h| h.nano_cpus).sum();
+                        let memory_held: u64 = host.held.iter().map(|h| h.memory_bytes).sum();
+                        let gpus_held: u32 = host.held.iter().map(|h| h.gpus).sum();
+                        let busy = if limits.slots == 0 {
+                            Some(Reason::Paused)
+                        } else if in_use > limits.slots {
+                            Some(Reason::SlotsOverLimit {
+                                in_use,
+                                limit: limits.slots,
+                            })
+                        } else if in_use + request.slots > limits.slots {
+                            Some(Reason::SlotsFull {
+                                in_use,
+                                limit: limits.slots,
+                            })
+                        } else if request.nano_cpus > allowed_cpu.saturating_sub(cpu_held) {
+                            Some(Reason::CpuBusy {
+                                need: request.nano_cpus,
+                                free: allowed_cpu.saturating_sub(cpu_held),
+                            })
+                        } else if request.memory_bytes > allowed_memory.saturating_sub(memory_held)
+                        {
+                            Some(Reason::MemoryBusy {
+                                need: request.memory_bytes,
+                                free: allowed_memory.saturating_sub(memory_held),
+                            })
+                        } else if request.gpus > probe.gpus.saturating_sub(gpus_held) {
+                            Some(Reason::GpusBusy {
+                                need: request.gpus,
+                                free: probe.gpus.saturating_sub(gpus_held),
+                            })
+                        } else {
+                            request.devices.iter().find_map(|device| {
+                                host.held
+                                    .iter()
+                                    .find(|h| h.devices.contains(device))
+                                    .map(|h| Reason::DeviceBusy {
+                                        name: device.clone(),
+                                        holder: h.reservation_id.clone(),
+                                    })
+                            })
+                        };
+                        Judged::Open(match busy {
+                            Some(reason) => Err(reason),
+                            None => Ok(Grant {
+                                host_id: host.id.clone(),
+                                limit_in_force: limits.slots,
+                                running_before: in_use,
+                                nano_cpus_before: cpu_held,
+                                allowed_nano_cpus: allowed_cpu,
+                                memory_before: memory_held,
+                                allowed_memory,
+                                gpus_before: gpus_held,
+                                gpus_have: probe.gpus,
+                            }),
+                        })
+                    };
+                    let verdict = match outcome {
+                        Judged::Open(open) => match closed.get(&host.id) {
+                            Some((job, since)) if *job != waiting.job_id => {
+                                Judged::Open(Err(Reason::HeldForAged {
+                                    job: *job,
+                                    age: now.saturating_sub(*since),
+                                }))
+                            }
+                            _ => Judged::Open(open),
+                        },
+                        other => other,
+                    };
+                    (host, verdict)
+                })
+                .collect();
+
+            let mut best: Option<(u64, &Grant)> = None;
+            for (_, verdict) in &judged {
+                if let Judged::Open(Ok(grant)) = verdict {
+                    let left = grant
+                        .allowed_memory
+                        .saturating_sub(grant.memory_before)
+                        .saturating_sub(request.memory_bytes);
+                    if best.is_none_or(|(score, _)| left > score) {
+                        best = Some((left, grant));
+                    }
+                }
+            }
+            if let Some((_, grant)) = best {
+                break 'decide (Decision::Admit(grant.clone()), Vec::new());
+            }
+
+            if judged
+                .iter()
+                .all(|(_, v)| matches!(v, Judged::Impossible(_)))
+            {
+                let refusals = judged
+                    .iter()
+                    .flat_map(|(host, v)| match v {
+                        Judged::Impossible(list) => list
+                            .iter()
+                            .map(|c| Refusal {
+                                host: host.id.clone(),
+                                constraint: c.clone(),
+                            })
+                            .collect::<Vec<_>>(),
+                        _ => Vec::new(),
+                    })
+                    .collect();
+                break 'decide (Decision::Refuse(refusals), Vec::new());
+            }
+
+            let busy_hosts: Vec<String> = judged
+        .iter()
+        .filter(
+            |(_, v)| matches!(v, Judged::Open(Err(r)) if !matches!(r, Reason::HeldForAged { .. })),
+        )
+        .map(|(h, _)| h.id.clone())
+        .collect();
+            let first_busy = judged.iter().find_map(|(_, v)| match v {
+                Judged::Open(Err(reason)) => Some(reason.clone()),
+                _ => None,
+            });
+            if let Some(reason) = first_busy {
+                break 'decide (Decision::Wait(reason), busy_hosts);
+            }
+            let blocked = judged
+                .iter()
+                .find_map(|(_, v)| match v {
+                    Judged::Blocked(reason) => Some(reason.clone()),
+                    _ => None,
+                })
+                .unwrap_or(Reason::NoHost);
+            (Decision::Wait(blocked), Vec::new())
+        };
         match &decision {
             Decision::Admit(grant) => {
                 if let Some(host) = hosts.iter_mut().find(|h| h.id == grant.host_id) {

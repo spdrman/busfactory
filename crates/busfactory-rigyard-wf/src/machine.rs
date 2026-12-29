@@ -31,7 +31,42 @@ pub struct Effective {
 impl Machine {
     pub fn parse(text: &str, total: Option<u64>) -> Result<Machine, String> {
         let machine: Machine = toml::from_str(text).map_err(|e| e.to_string())?;
-        machine.check(total)?;
+        if let Some(most) = total
+            .map(|bytes| bytes.div_ceil(GB))
+            .filter(|most| machine.memory_gb > *most)
+        {
+            return Err(format!(
+                "memory_gb = {}: this computer has only {most} GB",
+                machine.memory_gb
+            ));
+        }
+        let reserve = machine.reserve_of(total);
+        if let Some(limit) = machine.limit_of(total).filter(|limit| *limit <= reserve) {
+            return Err(match machine.memory_gb {
+                0 => format!(
+                    "reserve_gb: the memory limit is {} here, so there would never be room",
+                    shown(limit)
+                ),
+                gb => format!(
+                    "memory_gb = {gb} is not above reserve_gb = {}: there would never be room",
+                    shown(reserve)
+                ),
+            });
+        }
+        if machine.slots > MOST_SLOTS {
+            return Err(format!(
+                "slots = {}: want {MOST_SLOTS} at most",
+                machine.slots
+            ));
+        }
+        for project in &machine.projects {
+            if !project.path.is_absolute() {
+                return Err(format!(
+                    "[[project]] path = {:?}: want an absolute path",
+                    project.path.display().to_string()
+                ));
+            }
+        }
         Ok(machine)
     }
 
@@ -50,43 +85,6 @@ impl Machine {
             Ok(machine) => (machine, None),
             Err(why) => (Machine::default(), Some(why)),
         }
-    }
-
-    fn check(&self, total: Option<u64>) -> Result<(), String> {
-        if let Some(most) = total
-            .map(|bytes| bytes.div_ceil(GB))
-            .filter(|most| self.memory_gb > *most)
-        {
-            return Err(format!(
-                "memory_gb = {}: this computer has only {most} GB",
-                self.memory_gb
-            ));
-        }
-        let reserve = self.reserve_of(total);
-        if let Some(limit) = self.limit_of(total).filter(|limit| *limit <= reserve) {
-            return Err(match self.memory_gb {
-                0 => format!(
-                    "reserve_gb: the memory limit is {} here, so there would never be room",
-                    shown(limit)
-                ),
-                gb => format!(
-                    "memory_gb = {gb} is not above reserve_gb = {}: there would never be room",
-                    shown(reserve)
-                ),
-            });
-        }
-        if self.slots > MOST_SLOTS {
-            return Err(format!("slots = {}: want {MOST_SLOTS} at most", self.slots));
-        }
-        for project in &self.projects {
-            if !project.path.is_absolute() {
-                return Err(format!(
-                    "[[project]] path = {:?}: want an absolute path",
-                    project.path.display().to_string()
-                ));
-            }
-        }
-        Ok(())
     }
 
     fn limit_of(&self, total: Option<u64>) -> Option<u64> {
