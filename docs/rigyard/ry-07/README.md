@@ -45,7 +45,9 @@ Depot passengers (project busfactory, cache key ry07):
 - red run 01a2c10c-9116-7655-a079-75bef8400c65 (failing on stubs, committed red first: 5e2741bc)
 - green run 01a2c132-16b6-731a-8030-4d0e33888855 (56 passed)
 - upstream native 01a2c14b-2fe6-779d-b885-b580684a441c, upstream patched 01a2c139-30dc-73e9-a275-6ffcb39d9e59
-- recheck after a last small edit (inlined a one-use helper in paths.rs), rung A switch, settings and install tests: 01a2c155-f8c0-7504-982a-45ff9ea2b1c4 (22 passed). The 56 count above was taken just before that edit; rung B was not re-run after it.
+- first green run 01a2c132-16b6-731a-8030-4d0e33888855 (56 passed, before the one-caller helpers were inlined)
+- final run after the inlining, one job (`docs/rigyard/ry-07/run-gates.sh all`) 01a2c161-af87-754f-9c79-746632c1c433: `cargo +1.99.1 fmt --check` clean, `cargo +1.99.1 clippy --no-deps --all-targets -- -D warnings` clean, and the 56 tests again, rung A and B (admit 15, install 4, settings 6, switch 12, wf 19), all passed
+- lint-only runs that led to it: 01a2c15b-2d7e-7716-8a9f-22fc27b5f717 (all 56 passed; clippy stopped on `busfactory-rigyard-journal` from #887, `journal.rs:85` type_complexity, which is not in this diff; I switched to `--no-deps`), 01a2c15c-cf9c-7539-86c9-fed20b48ff8d and 01a2c15f-2233-7556-a056-1711fd29efa1 (two small findings in my crate, fixed: `sort_by_key` in `holders.rs`, a single-element loop in `tests/wf_859.rs`)
 
 Logs are under `evidence/`.
 
@@ -68,8 +70,8 @@ Logs are under `evidence/`.
 - `Holder`, `Enabled`, `Record`, `Machine`, `Protected`, `Effective`: grouping or conversion of on-disk JSON and TOML.
 - `holders::{dir,write,remove,list,start_time}`, `switch::{enabled,is_on,enable,disable}`, `install::{install,uninstall,record,sha256_file,prepare}`, `machine::{parse,load,in_force,effective,shown,total_memory,cores}`, `paths::{state_dir,machine_toml,write_atomic}`: two or more callers (library, CLI, tests).
 - `admit::run` (contract: the hook protocol), `ledger_file`, `now`, `say`, `refresh`, `patiently`: two or more callers.
-- One-caller helpers with real bodies, kept to keep `run` and `enable` readable and not pass-throughs: `admit::{hold,queue,sweep,host_id,is_busy}`, `install::{check_compiler,check_source}`, `switch::{env_open,fresh,gap_after}`, `paths::config_home`. Happy to inline any of them if you want.
-- Consts `POLL`, `HOLD_POLL`, `REFRESH`, `PROBE_AGE`, `HOST`, `BUSY_TRIES`, `BUSY_PAUSE`, `PIN`, `PATCH`, `GB`, `SHARE`, `MOST_SLOTS`: shared by more than one place or mirrored from Wave Factory's own limits (INSPECTED in `machine/memory.rs` and `slot.rs` at the pin).
+- Inlined into their one caller (behaviour kept, same 56 tests green): `admit::{hold,queue,sweep,host_id,is_busy}` into `run`, `patiently` and `refresh`; `install::check_compiler` into `install`; `switch::{env_open,fresh}` into `insert` and `enable`; `paths::{home,config_home}` into `xdg` and `machine_toml`. The one-use consts moved into their fns too (`POLL`, `HOLD_POLL`, `REFRESH`, `PROBE_AGE`, `HOST`, `BUSY_TRIES`, `BUSY_PAUSE`, `OLDEST_RUSTC`, `SHARE`, `RESERVE`, and `SETTINGS` written out).
+- Still free items: `PIN`, `PATCH`, `GB`, `MOST_SLOTS`, `KEY`, `BY_HAND`, `MARK` have two or more uses or are used by the CLI and tests; `limit_of` and `reserve_of` in `machine.rs` are one-caller helpers I did not touch (they mirror Wave Factory's own functions of the same shape, INSPECTED in `machine/memory.rs` at the pin).
 - Test only items sit in `tests/`.
 
 ## What needs a person or a host

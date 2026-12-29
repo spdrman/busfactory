@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 const GB: u64 = 1 << 30;
-const RESERVE: u64 = 2 * GB;
-const SHARE: u64 = 70;
 const MOST_SLOTS: usize = 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -92,6 +90,7 @@ impl Machine {
     }
 
     fn limit_of(&self, total: Option<u64>) -> Option<u64> {
+        const SHARE: u64 = 70;
         match self.memory_gb {
             0 => total.map(|total| total / 100 * SHARE),
             gb => Some(gb.saturating_mul(GB)),
@@ -99,6 +98,7 @@ impl Machine {
     }
 
     fn reserve_of(&self, total: Option<u64>) -> u64 {
+        const RESERVE: u64 = 2 * GB;
         match self.reserve_gb {
             Some(gb) => gb.saturating_mul(GB),
             None => total.map_or(RESERVE, |total| RESERVE.min(total / 4)),

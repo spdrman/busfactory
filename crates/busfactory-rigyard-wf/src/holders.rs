@@ -51,7 +51,7 @@ pub fn list(state: &Path) -> Vec<Holder> {
         .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
         .filter_map(|text| serde_json::from_str(&text).ok())
         .collect();
-    found.sort_by(|a, b| a.job.cmp(&b.job));
+    found.sort_by_key(|a| a.job);
     found
 }
 

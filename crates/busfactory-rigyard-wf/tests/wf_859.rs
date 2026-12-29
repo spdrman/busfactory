@@ -209,9 +209,7 @@ impl World {
             .env("CARGO_HOME", self.root.join("cargo"))
             .env("CARGO_NET_OFFLINE", "true")
             .stdin(Stdio::null());
-        for key in ["DBUS_SESSION_BUS_ADDRESS"] {
-            command.env_remove(key);
-        }
+        command.env_remove("DBUS_SESSION_BUS_ADDRESS");
     }
 
     pub fn git(&self, at: &Path, args: &[&str]) -> String {

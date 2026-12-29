@@ -14,7 +14,6 @@ pub const PIN: &str = "709816c7d34da9d44b962ac74896719bfb0a7aa1";
 pub const PATCH: &str = include_str!("../patch/wave-factory-admit.patch");
 
 const MARK: &str = ".rigyard-prepared";
-const OLDEST_RUSTC: (u32, u32) = (1, 94);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -170,24 +169,6 @@ fn cargo() -> Command {
     command
 }
 
-fn check_compiler() -> Result<(), String> {
-    let said = run(cargo().arg("--version"), "cargo --version")?;
-    let version = said.split_whitespace().nth(1).unwrap_or("");
-    let mut parts = version
-        .split('.')
-        .filter_map(|part| part.parse::<u32>().ok());
-    let found = (parts.next(), parts.next());
-    if let (Some(major), Some(minor)) = found {
-        if (major, minor) < OLDEST_RUSTC {
-            return Err(format!(
-                "Wave Factory needs Rust {}.{} or newer and `{said}` is older: set RIGYARD_WF_TOOLCHAIN to a toolchain that is new enough",
-                OLDEST_RUSTC.0, OLDEST_RUSTC.1
-            ));
-        }
-    }
-    Ok(())
-}
-
 pub fn install(
     source: &Path,
     bin: &Path,
@@ -213,7 +194,21 @@ pub fn install(
     }
     let tree = target_dir.join("rigyard-tree");
     prepare(source, &tree)?;
-    check_compiler()?;
+    const OLDEST_RUSTC: (u32, u32) = (1, 94);
+    let said = run(cargo().arg("--version"), "cargo --version")?;
+    let version = said.split_whitespace().nth(1).unwrap_or("");
+    let mut parts = version
+        .split('.')
+        .filter_map(|part| part.parse::<u32>().ok());
+    let found = (parts.next(), parts.next());
+    if let (Some(major), Some(minor)) = found {
+        if (major, minor) < OLDEST_RUSTC {
+            return Err(format!(
+                "Wave Factory needs Rust {}.{} or newer and `{said}` is older: set RIGYARD_WF_TOOLCHAIN to a toolchain that is new enough",
+                OLDEST_RUSTC.0, OLDEST_RUSTC.1
+            ));
+        }
+    }
     run(
         cargo()
             .current_dir(&tree)

@@ -9,16 +9,12 @@ fn xdg(name: &str, fallback: &str) -> PathBuf {
     }
 }
 
-pub fn config_home() -> PathBuf {
-    xdg("XDG_CONFIG_HOME", ".config")
-}
-
 pub fn state_dir() -> PathBuf {
     xdg("XDG_STATE_HOME", ".local/state").join("rigyard/wf")
 }
 
 pub fn machine_toml() -> PathBuf {
-    config_home().join("wave-factory/machine.toml")
+    xdg("XDG_CONFIG_HOME", ".config").join("wave-factory/machine.toml")
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {

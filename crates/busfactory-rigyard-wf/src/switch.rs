@@ -10,7 +10,6 @@ use crate::machine::{self, Machine};
 use crate::paths::write_atomic;
 
 const KEY: &str = "WAVE_FACTORY_ADMIT";
-const SETTINGS: &str = ".claude/settings.local.json";
 const BY_HAND: &str = "change it by hand";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,35 +78,6 @@ fn gap_after(text: &str, from: usize) -> (&str, bool) {
     (&rest[..rest.len() - kept.len()], kept.starts_with('}'))
 }
 
-fn env_open(text: &str) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let (mut depth, mut at) = (0usize, 0usize);
-    while at < bytes.len() {
-        match bytes[at] {
-            b'"' => {
-                let start = at + 1;
-                at += 1;
-                while at < bytes.len() && bytes[at] != b'"' {
-                    at += if bytes[at] == b'\\' { 2 } else { 1 };
-                }
-                let end = at.min(bytes.len());
-                at += 1;
-                if depth == 1 && text.get(start..end) == Some("env") {
-                    let rest = text.get(at..)?;
-                    let after = rest.trim_start().strip_prefix(':')?.trim_start();
-                    return after.starts_with('{').then(|| text.len() - after.len());
-                }
-                continue;
-            }
-            b'{' | b'[' => depth += 1,
-            b'}' | b']' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        at += 1;
-    }
-    None
-}
-
 fn insert(text: &str, value: &str) -> Result<(String, String), String> {
     let old: Value = serde_json::from_str(text)
         .map_err(|e| format!("it is not JSON ({e}). Nothing was changed"))?;
@@ -142,7 +112,35 @@ fn insert(text: &str, value: &str) -> Result<(String, String), String> {
             if env.contains_key(KEY) {
                 return Err(format!("it already sets {KEY} in env. Nothing was changed"));
             }
-            let open = env_open(text).ok_or_else(|| {
+            let open = (|| -> Option<usize> {
+                let bytes = text.as_bytes();
+                let (mut depth, mut at) = (0usize, 0usize);
+                while at < bytes.len() {
+                    match bytes[at] {
+                        b'"' => {
+                            let start = at + 1;
+                            at += 1;
+                            while at < bytes.len() && bytes[at] != b'"' {
+                                at += if bytes[at] == b'\\' { 2 } else { 1 };
+                            }
+                            let end = at.min(bytes.len());
+                            at += 1;
+                            if depth == 1 && text.get(start..end) == Some("env") {
+                                let rest = text.get(at..)?;
+                                let after = rest.trim_start().strip_prefix(':')?.trim_start();
+                                return after.starts_with('{').then(|| text.len() - after.len());
+                            }
+                            continue;
+                        }
+                        b'{' | b'[' => depth += 1,
+                        b'}' | b']' => depth = depth.saturating_sub(1),
+                        _ => {}
+                    }
+                    at += 1;
+                }
+                None
+            })()
+            .ok_or_else(|| {
                 format!("its env is written in a way that a program cannot change: {BY_HAND}")
             })?;
             let (gap, empty) = gap_after(text, open + 1);
@@ -176,14 +174,6 @@ fn insert(text: &str, value: &str) -> Result<(String, String), String> {
     }
 }
 
-fn fresh(value: &str) -> String {
-    format!(
-        "{{\n  \"env\": {{\n    {}: {}\n  }}\n}}\n",
-        quoted(KEY),
-        quoted(value)
-    )
-}
-
 pub fn enable(
     state: &Path,
     machine_toml: &Path,
@@ -209,7 +199,7 @@ pub fn enable(
         return Err(format!("{} is already switched on", root.display()));
     }
     let folder = root.join(".claude");
-    let settings = root.join(SETTINGS);
+    let settings = root.join(".claude/settings.local.json");
     for part in [&folder, &settings] {
         if part
             .symlink_metadata()
@@ -229,7 +219,14 @@ pub fn enable(
         Some(text) => {
             insert(text, admit_text).map_err(|why| format!("{}: {why}", settings.display()))?
         }
-        None => (fresh(admit_text), String::new()),
+        None => (
+            format!(
+                "{{\n  \"env\": {{\n    {}: {}\n  }}\n}}\n",
+                quoted(KEY),
+                quoted(admit_text)
+            ),
+            String::new(),
+        ),
     };
     let id = sha(root.to_string_lossy().as_bytes())[..16].to_string();
     let saved = saved_dir(state, &id);
