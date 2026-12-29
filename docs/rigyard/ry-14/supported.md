@@ -1,16 +1,16 @@
 # RY-14: supported versions and gaps
 
-I list here what the L suite ran against, and what it did not. A row is a fact about one run (depot passenger 01a2c1bb-841a-75f6-9c79-e843481f972f, `evidence/depot-run-4.log`), not a promise about other hosts.
+I list here what the L suite ran against, and what it did not. A row is a fact about one run (depot passenger 01a2c1c0-0b6b-723f-88e2-2517e53304ee, `evidence/depot-run-5.log`), not a promise about other hosts.
 
 ## Supported versions
 
 | What | Version | Kind | Where it comes from |
 |---|---|---|---|
-| Wave Factory | pin 709816c7d34da9d44b962ac74896719bfb0a7aa1 (github.com/georgwinter89-cloud/wave-factory), native build sha256 cc823739ada60e3a81d1a0b458ce8a5e5b7864fb519c538604e5f8681e8871da | TESTED | `evidence/depot-run-4.log`, `versions` block (the same hashes in run 3) |
+| Wave Factory | pin 709816c7d34da9d44b962ac74896719bfb0a7aa1 (github.com/georgwinter89-cloud/wave-factory), native build sha256 cc823739ada60e3a81d1a0b458ce8a5e5b7864fb519c538604e5f8681e8871da | TESTED | `evidence/depot-run-5.log`, `versions` block (the same hashes in runs 3 and 4) |
 | Wave Factory, patched | sha256 f0e38af9632b12e03837f6bfb53891045b066be80aa36623a497cef339a39f56, built from the pin with both patches | TESTED | same |
 | admission patch | wave-factory-admit.patch sha256 88fdd02c1cc447b7b9df1a3028b7bc25ce3a3249b0892cfc155b4b15cc88889b | TESTED | same |
 | queue feed patch | wave-factory-queue-feed.patch sha256 3bc52e4ee0e9a95ae1bd579e4742fe82fbc24a8b77b2944dc5566c270086d607 | TESTED | same |
-| Rigyard | the code of commit 0572fcfb of this branch (the passenger gets a copy without .git, so the run could not print it) | TESTED | depot run 4 |
+| Rigyard | the code of commit 87179963 of this branch (the passenger gets a copy without .git, so the run could not print it) | TESTED | depot run 5 |
 | Kernel | Linux 7.0.14-linuxkit aarch64 | TESTED | same |
 | systemd | none (no /run/systemd/system) | TESTED | same |
 | cgroup | cgroup2 mounted read only at /sys/fs/cgroup, uid 10001 | TESTED | same |

@@ -8,7 +8,7 @@ Builds on #897, so it merges together with #897, #898, #896 and the others you r
 
 | Line | Verdict | Evidence |
 |---|---|---|
-| Every L item has a native result, a Rigyard result and a verdict | PASS (the matrix is complete: 29 PASS, 2 GAP named, 5 UNPROVEN named) | `matrix.csv`, depot passenger 01a2c1bb-841a-75f6-9c79-e843481f972f (`evidence/depot-run-4.log`): 27 tests ok, 2 docs tests ok |
+| Every L item has a native result, a Rigyard result and a verdict | PASS (the matrix is complete: 29 PASS, 2 GAP named, 5 UNPROVEN named) | `matrix.csv`, depot passenger 01a2c1c0-0b6b-723f-88e2-2517e53304ee (`evidence/depot-run-5.log`): 27 tests ok, 2 docs tests ok |
 | 20 clients: admitted concurrency never above the limit; after a reduction to one slot no new start until running is below one | PASS | L02 (peak 2 by log and by /proc sampling, both worlds, 20 of 20 ended, ledger check empty), L03 (machine set and hand edit; Rigyard 0 starts while one ran, native started 1, recorded as G06) |
 | Timed lines listed under B2 and UNPROVEN | PASS (listed, not run) | T01, T02 in `matrix.csv`; MERCURY ask below |
 | OOM counters zero for admitted work or attributed to the right job | PASS for zero, UNPROVEN for attribution | L05: host wide `oom_kill` moved by 0 in both worlds; attribution needs hard limits (L06b, #882) |
@@ -21,7 +21,8 @@ I did not use "Closes" because L06b, S01, S02, T01 and T02 stay UNPROVEN until a
 - Run 1, passenger 01a2c1a4-c204-7053-9e15-29d546ae24ff: 19 passed, 8 failed, docs tests 0 of 2 (red as intended: the documents did not exist). `evidence/depot-run-1.log`.
 - Run 2, passenger 01a2c1ab-dc16-73a7-97af-78a08fe4c483: 22 passed, 5 failed. `evidence/depot-run-2.log`.
 - Run 3, passenger 01a2c1b3-8a8c-755b-aede-0cc8182b029d: 27 passed, docs tests 0 of 2 (still red, written after). `evidence/depot-run-3.log`.
-- Run 4, passenger 01a2c1bb-841a-75f6-9c79-e843481f972f: 27 passed, 2 docs tests passed, clippy `--no-deps -D warnings` clean for my crate. `evidence/depot-run-4.log`. The matrix text comes from run 3, run 4 gave the same verdict on all 32 rows it prints.
+- Run 4, passenger 01a2c1bb-841a-75f6-9c79-e843481f972f: 27 passed, 2 docs tests passed, clippy clean. `evidence/depot-run-4.log`.
+- Run 5, the final one, passenger 01a2c1c0-0b6b-723f-88e2-2517e53304ee, after I inlined four more single caller helpers: 27 passed, 2 docs tests passed, clippy `--no-deps --all-targets -D warnings` clean for my crate, same verdict on all 32 rows it prints. `evidence/depot-run-5.log`. The matrix text comes from run 3.
 - The compile check before them: `cargo check --locked --tests -p busfactory-rigyard-compat`, succeeded.
 
 `run-l.sh` builds both Wave Factory binaries from the pin in the passenger, runs the suite, clippy and the docs tests. Run it with `busfactory depot run --project busfactory --profile unit-test --timeout 90m --cache-key ry14 -- sh docs/rigyard/ry-14/run-l.sh`.
