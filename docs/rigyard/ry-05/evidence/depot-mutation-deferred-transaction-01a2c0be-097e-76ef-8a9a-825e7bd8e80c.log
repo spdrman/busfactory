@@ -1,0 +1,211 @@
+depot: packed 3092 files, 21128791 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3092 files, luggage aa2983ca85a1afdb4c93710f42270265c1f42a8e1891840fcfd8abf23f2ab7d5
+depot: passenger 01a2c0be-097e-76ef-8a9a-825e7bd8e80c
+depot: queued: number 9 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 8 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 7 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded bitflags v2.13.2
+  Downloaded cfg-if v1.0.5
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded block-buffer v0.10.4
+  Downloaded dyn-clone v1.0.20
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded ref-cast v1.0.27
+  Downloaded cpufeatures v0.2.17
+  Downloaded itoa v1.0.18
+  Downloaded version_check v0.9.5
+  Downloaded quote v1.0.47
+  Downloaded schemars_derive v1.2.3
+  Downloaded thiserror v2.0.21
+  Downloaded generic-array v0.14.7
+  Downloaded zmij v1.0.23
+  Downloaded foldhash v0.2.0
+  Downloaded sha2 v0.10.9
+  Downloaded schemars v1.2.3
+  Downloaded tempfile v3.27.0
+  Downloaded getrandom v0.4.3
+  Downloaded smallvec v1.16.5
+  Downloaded serde_derive v1.0.230
+  Downloaded serde v1.0.230
+  Downloaded hashlink v0.12.2
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded fastrand v2.5.0
+  Downloaded digest v0.10.7
+  Downloaded once_cell v1.21.4
+  Downloaded fallible-iterator v0.3.0
+  Downloaded crypto-common v0.1.7
+  Downloaded unicode-ident v1.0.27
+  Downloaded thiserror-impl v2.0.21
+  Downloaded shlex v2.0.1
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded uuid v1.29.2
+  Downloaded serde_core v1.0.230
+  Downloaded proc-macro2 v1.0.107
+  Downloaded errno v0.3.14
+  Downloaded pkg-config v0.3.34
+  Downloaded memchr v2.8.3
+  Downloaded typenum v1.20.1
+  Downloaded rusqlite v0.41.1
+  Downloaded serde_json v1.0.157
+  Downloaded hashbrown v0.17.1
+  Downloaded cc v1.11.1
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v3.0.9
+  Downloaded rustix v1.1.6
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling version_check v0.9.5
+   Compiling libc v0.2.191
+   Compiling generic-array v0.14.7
+   Compiling syn v3.0.9
+   Compiling serde_core v1.0.230
+   Compiling find-msvc-tools v0.1.15
+   Compiling typenum v1.20.1
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.1
+   Compiling vcpkg v0.2.15
+   Compiling cfg-if v1.0.5
+   Compiling getrandom v0.4.3
+   Compiling pkg-config v0.3.34
+   Compiling zmij v1.0.23
+   Compiling libsqlite3-sys v0.39.1
+   Compiling bitflags v2.13.2
+   Compiling serde v1.0.230
+   Compiling serde_json v1.0.157
+   Compiling ref-cast v1.0.27
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling itoa v1.0.18
+   Compiling memchr v2.8.3
+   Compiling thiserror v2.0.21
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling smallvec v1.16.5
+   Compiling rustix v1.1.6
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling rusqlite v0.41.1
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c0be-097e-76ef-8a9a-825f123b924e/src/crates/busfactory-rigyard-journal)
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c0be-097e-76ef-8a9a-825f123b924e/src/crates/busfactory-rigyard-admission)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.53s
+     Running tests/procs_857.rs (/tmp/depot/01a2c0be-097e-76ef-8a9a-825f123b924e/target/debug/deps/procs_857-5e73b7d24f31b534)
+
+running 4 tests
+
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+thread 'worker_entry' panicked at crates/busfactory-rigyard-admission/tests/procs_857.rs:24:30:
+called `Result::unwrap()` on an `Err` value: Sqlite(SqliteFailure(Error { code: DatabaseBusy, extended_code: 5 }, Some("database is locked")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'worker_entry' panicked at crates/busfactory-rigyard-admission/tests/procs_857.rs:24:30:
+called `Result::unwrap()` on an `Err` value: Sqlite(SqliteFailure(Error { code: DatabaseBusy, extended_code: 5 }, Some("database is locked")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    worker_entry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+FAILED
+
+failures:
+
+failures:
+    worker_entry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+thread 'worker_entry' panicked at crates/busfactory-rigyard-admission/tests/procs_857.rs:24:30:
+called `Result::unwrap()` on an `Err` value: Sqlite(SqliteFailure(Error { code: DatabaseBusy, extended_code: 5 }, Some("database is locked")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'worker_entry' panicked at crates/busfactory-rigyard-admission/tests/procs_857.rs:24:30:
+called `Result::unwrap()` on an `Err` value: Sqlite(SqliteFailure(Error { code: DatabaseBusy, extended_code: 5 }, Some("database is locked")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    worker_entry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+FAILED
+
+failures:
+
+failures:
+    worker_entry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+test four_processes_never_exceed_the_memory_that_allows_two_857 ... FAILED
+
+running 1 test
+test worker_entry ... 
+running 1 test
+test worker_entry ... 
+thread 'worker_entry' panicked at crates/busfactory-rigyard-admission/tests/procs_857.rs:26:29:
+called `Result::unwrap()` on an `Err` value: Sqlite(SqliteFailure(Error { code: DatabaseBusy, extended_code: 5 }, Some("database is locked")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    worker_entry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.07s
+
+test four_processes_never_exceed_a_limit_of_three_slots_857 has been running for over 60 seconds
+test two_processes_never_exceed_a_limit_of_one_slot_857 has been running for over 60 seconds
+test four_processes_never_exceed_a_limit_of_three_slots_857 ... FAILED
+test worker_entry ... ok
+depot: cancel_requested
+depot: collecting
+depot: passenger 01a2c0be-097e-76ef-8a9a-825e7bd8e80c ended cancelled ended by signal 15

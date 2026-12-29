@@ -1,0 +1,13 @@
+passenger 01a2c04a-0800-70e8-8b67-def74402f7ea
+state succeeded
+exit 0
+command (from the worktree root): busfactory depot run --project busfactory --profile unit-test --timeout 20m --cache-key ry-02-apply-check -- sh -c '<script>'
+git version 2.39.5
+blob slot bb9be1cae8fe375d740ea84160f075bfe1cc7498
+blob runtime ad8a0cba61c2d6c7407b5a27663d03bb463f7806
+Checking patch crates/wave-factory/src/machine/runtime.rs...
+Checking patch crates/wave-factory/src/machine/slot.rs...
+apply-check-exit=0
+ crates/wave-factory/src/machine/runtime.rs |    3 +
+ crates/wave-factory/src/machine/slot.rs    |   59 +++++++++++++++++++++++++++-
+ 2 files changed, 58 insertions(+), 4 deletions(-)
