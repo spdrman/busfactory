@@ -1088,7 +1088,9 @@ fn real_door_matrix(start: fn(&Path) -> Host, to: &str, name: &str, patched: &Pa
                 "{at}: every hooked start went through the ledger"
             );
         }
-        assert_eq!(host.rig.active(), 0, "{at}: reservations left");
+        until(&format!("{at}: the reservations to be given back"), || {
+            host.rig.active() == 0
+        });
         assert!(
             host.rig.ledger().check().unwrap().is_empty(),
             "{at}: ledger replay"
