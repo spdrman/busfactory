@@ -58,7 +58,7 @@ else
   status=1
 fi
 
-for dir in "$here"/fixtures/ok; do
+for dir in "$here"/fixtures/ok "$here"/fixtures/ok-recorded; do
   if check "$dir" >/dev/null; then echo "ok: fixture $(basename "$dir") passes"; else echo "FAIL: fixture $(basename "$dir") should pass"; status=1; fi
 done
 
