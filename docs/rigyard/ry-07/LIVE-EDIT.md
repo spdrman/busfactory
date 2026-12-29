@@ -5,7 +5,7 @@ Ref spdrman/busfactory#859. Kinds as in the EPIC (INSPECTED, TESTED, PROPOSED, U
 Line 2 said "a live edit is shown for slots only", so a live edit of memory_gb and reserve_gb was UNPROVEN. I added three tests to `crates/busfactory-rigyard-wf/tests/wf_859.rs`, against the real patched binary at the pin (709816c), run with `sh docs/rigyard/ry-07/run-live-edit.sh all` (depot, project busfactory, cache key ry07live).
 
 - Red: 4 failed because no Wave Factory binary was given (RIGYARD_WF_REQUIRE set), job 01a2c366-86f1-71dd-a54c-98de4012fcf3.
-- Green: 4 passed, 0 failed (the three new tests and the older slots test), job 01a2c373-6985-73ca-b3df-256faffaedfa. Log in `evidence/`.
+- Green: 4 passed, 0 failed (the three new tests and the older slots test), job 01a2c373-6985-73ca-b3df-256faffaedfa. Final run on the head after I inlined a one-caller helper: 4 passed, 0 failed, job 01a2c38a-659d-7705-ae2f-c1937fb7230e (30526603264 and 30678413312 bytes available of 33483431936, reserve_gb 30 held the command back, reserve_gb 0 let it start, native and hook). Logs in `evidence/`.
 
 ## What each test shows
 
