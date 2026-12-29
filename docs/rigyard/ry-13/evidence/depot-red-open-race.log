@@ -1,0 +1,90 @@
+depot: packed 3158 files, 21835080 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3158 files, luggage 519b40aa60013d1e99bebee604eadc7d944383be065a718c926f9cd7f952d896
+depot: passenger 01a2c127-d6db-72d1-989d-fe8e29b12ade
+depot: queued: number 23 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 23 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); waits for disk on docker-desktop (disk below the free-space floor: 20093420KiB free of 81986968KiB (floor 10% or 20496742KiB))
+depot: queued: number 21 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 0), memory (wants 3GiB, free 2GiB); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 20 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 1); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 20 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 19 in the queue, waiting for room on a bus; colima takes only passengers that require bench; MARS: memory (wants 3GiB, free 1GiB); docker-desktop: cpu (wants 2, free 1); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling syn v3.0.9
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling typenum v1.20.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.1
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling zmij v1.0.23
+   Compiling cfg-if v1.0.5
+   Compiling getrandom v0.4.3
+   Compiling libsqlite3-sys v0.39.1
+   Compiling serde v1.0.230
+   Compiling serde_json v1.0.157
+   Compiling bitflags v2.13.2
+   Compiling ref-cast v1.0.27
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.18
+   Compiling rustix v1.1.6
+   Compiling thiserror v2.0.21
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling linux-raw-sys v0.12.1
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling smallvec v1.16.5
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-iterator v0.3.0
+   Compiling schemars v1.2.3
+   Compiling rusqlite v0.41.1
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c127-d6db-72d1-989d-fe8f9d525c86/src/crates/busfactory-rigyard-journal)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.25s
+     Running tests/open_race_865.rs (/tmp/depot/01a2c127-d6db-72d1-989d-fe8f9d525c86/target/debug/deps/open_race_865-863b4dab4b1e89f3)
+
+running 1 test
+test several_processes_opening_a_fresh_journal_at_once_all_get_it_865 ... FAILED
+
+failures:
+
+---- several_processes_opening_a_fresh_journal_at_once_all_get_it_865 stdout ----
+
+thread 'several_processes_opening_a_fresh_journal_at_once_all_get_it_865' panicked at crates/busfactory-rigyard-journal/tests/open_race_865.rs:21:13:
+assertion `left == right` failed: round 0
+  left: Err("journal: table schema_meta already exists")
+ right: Ok(())
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    several_processes_opening_a_fresh_journal_at_once_all_get_it_865
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-journal --test open_race_865`
+depot: failed
+depot: passenger 01a2c127-d6db-72d1-989d-fe8e29b12ade ended failed 
