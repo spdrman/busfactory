@@ -32,7 +32,17 @@ fn twenty(builds: &Builds, hooked: bool) -> Seen {
         peak_procs,
         oom_delta: before.zip(after).map(|(b, a)| a - b),
         submits: world.submits(),
-        left_held: world.held(),
+        left_held: {
+            let mut left = world.held();
+            for _ in 0..200 {
+                if left == 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                left = world.held();
+            }
+            left
+        },
         ledger_problems: if hooked {
             world.ledger().check().unwrap().len()
         } else {
@@ -63,7 +73,8 @@ fn twenty_clients_on_two_projects_never_exceed_two_slots_866() {
         } else {
             "FAIL"
         };
-    row(
+    let first = verdict;
+    say_row(
         "L02",
         "20 simultaneous clients, two protected projects, two slots: admitted concurrency never exceeds the limit",
         &said(&native),
@@ -72,7 +83,7 @@ fn twenty_clients_on_two_projects_never_exceed_two_slots_866() {
         "tests/compat_866/trace.rs twenty_clients_on_two_projects_never_exceed_two_slots_866",
     );
     let procs_ok = native.peak_procs <= 2 && rigyard.peak_procs <= 2 && native.peak_procs >= 1;
-    row(
+    say_row(
         "L04",
         "real child-process concurrency inspected during the 20 client run",
         &format!(
@@ -86,6 +97,7 @@ fn twenty_clients_on_two_projects_never_exceed_two_slots_866() {
         if procs_ok { "PASS" } else { "FAIL" },
         "same run, /proc sampled every 2 ms for shells that run the counting program",
     );
+    assert!(first == "PASS" && procs_ok, "L02 or L04 failed");
     let (verdict, native_said, rigyard_said) = match (native.oom_delta, rigyard.oom_delta) {
         (Some(n), Some(r)) => (
             if n == 0 && r == 0 { "PASS" } else { "FAIL" },

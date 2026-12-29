@@ -58,5 +58,5 @@ grep -E '^(test |running |test result)' "$OUT/run.log" || true
 echo "=== DOCS TESTS"
 grep -E '^(test |test result)' "$OUT/docs.log" || true
 echo "=== FAILURES"
-grep -n -E 'panicked|FAILED|failed' "$OUT/run.log" "$OUT/docs.log" | head -60 || true
+grep -n -A7 'panicked' "$OUT/run.log" "$OUT/docs.log" | cut -c1-1500 | head -150 || true
 exit $status

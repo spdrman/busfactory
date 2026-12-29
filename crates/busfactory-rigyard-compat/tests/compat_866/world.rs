@@ -18,14 +18,14 @@ pub const WAVE: &str = "001-parser";
 pub const EXTRA: &str = "factory: rigyard: ";
 pub const PATCH_FILE: &str = "../busfactory-rigyard-wf/patch/wave-factory-admit.patch";
 const PLAIN: &str = "[areas.core]\npaths = [\"src/\"]\n[areas.docs]\npaths = [\"docs/\"]\n[gate]\nmin_free_gb = 0\n[[gate.a]]\nname = \"tests\"\nrun = \"echo tested\"\n";
-const PROG: &str = "echo $$ > \"$(dirname \"$0\")/pid-$1\"\nlog=\"$RY14_LOG\"\necho \"S $1\" >> \"$log\"\ncase \"$2\" in\n  ms) sleep \"$3\" ;;\n  until) while [ ! -e \"$3\" ]; do sleep 0.02; done ;;\nesac\necho \"E $1\" >> \"$log\"\n";
+const PROG: &str = "echo $$ > \"${0%/*}/pid-$1\"\nlog=\"$RY14_LOG\"\necho \"S $1\" >> \"$log\"\ncase \"$2\" in\n  ms) sleep \"$3\" ;;\n  until) while [ ! -e \"$3\" ]; do sleep 0.02; done ;;\nesac\necho \"E $1\" >> \"$log\"\n";
 const BUILD_RS: &str = "fn main() {\n    use std::io::Write;\n    if let Some(log) = std::env::var_os(\"RY14_LOG\") {\n        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(log).unwrap();\n        writeln!(file, \"B start\").unwrap();\n    }\n    if let Some(gate) = std::env::var_os(\"RY14_BUILD_GATE\") {\n        while !std::path::Path::new(&gate).exists() {\n            std::thread::sleep(std::time::Duration::from_millis(20));\n        }\n    }\n}\n";
 const MAIN_RS: &str = "fn main() {\n    use std::io::Write;\n    if let Some(log) = std::env::var_os(\"RY14_LOG\") {\n        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(log).unwrap();\n        writeln!(file, \"U up\").unwrap();\n    }\n    if let Some(gate) = std::env::var_os(\"RY14_GATE\") {\n        while !std::path::Path::new(&gate).exists() {\n            std::thread::sleep(std::time::Duration::from_millis(20));\n        }\n    }\n    println!(\"hello\");\n}\n";
 const LIB_RS: &str =
     "/// ```\n/// assert_eq!(tiny::two(), 2);\n/// ```\npub fn two() -> u8 {\n    2\n}\n";
 const TESTS_RS: &str = "#[test]\nfn passes() {\n    assert_eq!(tiny::two(), 2);\n}\n#[test]\n#[ignore]\nfn fails() {\n    assert_eq!(1, 2);\n}\n";
 
-pub fn row(id: &str, item: &str, native: &str, rigyard: &str, verdict: &str, evidence: &str) {
+pub fn say_row(id: &str, item: &str, native: &str, rigyard: &str, verdict: &str, evidence: &str) {
     let clean = |text: &str| text.replace(['|', '\n'], " ");
     eprintln!(
         "ROW {id}|{}|{}|{}|{verdict}|{}",
@@ -34,6 +34,10 @@ pub fn row(id: &str, item: &str, native: &str, rigyard: &str, verdict: &str, evi
         clean(rigyard),
         clean(evidence)
     );
+}
+
+pub fn row(id: &str, item: &str, native: &str, rigyard: &str, verdict: &str, evidence: &str) {
+    say_row(id, item, native, rigyard, verdict, evidence);
     assert_ne!(
         verdict, "FAIL",
         "{id}: native: {native}; rigyard: {rigyard}"

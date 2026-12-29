@@ -156,11 +156,14 @@ fn one_owner_at_a_time_with_a_generation_a_drain_a_fence_a_degraded_mode_and_a_r
     assert_ne!(files(&world), before_cutover, "the cutover changed no file");
     let undone = cli(&world, &["cutover", "--rollback"]);
     assert_eq!(undone.code, Some(0), "{}", undone.said());
-    assert_eq!(
-        files(&world),
-        before_cutover,
-        "the rollback did not restore the files byte for byte"
-    );
+    let after_rollback = files(&world);
+    for (n, (a, b)) in before_cutover.iter().zip(after_rollback.iter()).enumerate() {
+        assert_eq!(
+            String::from_utf8_lossy(a),
+            String::from_utf8_lossy(b),
+            "file {n} (0 alpha settings, 1 beta settings, 2 machine.toml) is not as it was after the rollback"
+        );
+    }
     let (restored_owner, _) = owner(&world);
     assert_eq!(restored_owner, "rigyard");
     assert!(world.ledger().check().unwrap().is_empty());

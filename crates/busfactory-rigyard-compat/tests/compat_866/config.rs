@@ -51,7 +51,7 @@ fn protect_set_status_doctor_and_unprotect_read_and_say_the_same_with_rigyard_in
     let rigyard = World::new(&builds, true, "", &[]);
     let (a, b) = (steps(&native), steps(&rigyard));
     for ((name, x), (_, y)) in a.iter().zip(b.iter()) {
-        assert_eq!(x, y, "{name}");
+        assert_eq!(x, y, "{name}: native {x} / rigyard {y}");
     }
     let codes: Vec<String> = a
         .iter()
@@ -263,7 +263,8 @@ fn only_a_protected_project_is_admitted_and_machine_toml_gains_no_key_866() {
         assert_eq!(
             world.count("S a2"),
             0,
-            "a second client of the protected project ran beside the holder"
+            "hooked {hooked}: a second client of the protected project ran beside the holder: {:?}",
+            world.events()
         );
         fs::write(&gate, "").unwrap();
         assert_eq!(holder.wait().unwrap().code(), Some(0));
@@ -306,7 +307,7 @@ fn rigyard_reads_exactly_the_keys_wave_factory_defines_and_writes_none_866() {
         world.path("alpha").display()
     );
     for (key, defined) in [
-        ("memory_gb = 1", true),
+        ("memory_gb = 3", true),
         ("slots = 2", true),
         ("reserve_gb = 0", true),
         ("rigyard_slots = 2", false),

@@ -83,6 +83,11 @@ fn a_scripted_session_and_the_wave_factory_clients_share_one_ledger_when_pointed
     let waiting = world.outcome(world.rigyard(Some(state.as_path()), &["--json", "status", &id]));
     let status: Value = serde_json::from_str(&waiting.out).unwrap();
     let waits_for_a_slot = status["state"] != "running" && status["state"] != "succeeded";
+    let after_hosts = world.outcome(world.rigyard(Some(state.as_path()), &["--json", "hosts"]));
+    let host_count = serde_json::from_str::<Value>(&after_hosts.out)
+        .ok()
+        .and_then(|v| v.as_array().map(|a| a.len()))
+        .unwrap_or(0);
     fs::write(release.join("h1"), "").unwrap();
     let ended =
         world.outcome(world.rigyard(Some(state.as_path()), &["wait", "--timeout", "60", &id]));
@@ -93,6 +98,7 @@ fn a_scripted_session_and_the_wave_factory_clients_share_one_ledger_when_pointed
     assert!(own.out.contains("slots: 2"), "{}", own.out);
     let verdict = if cli_view == 2
         && hosts == 2
+        && host_count == 1
         && waits_for_a_slot
         && ended.code == Some(0)
         && listed >= 9
@@ -106,7 +112,8 @@ fn a_scripted_session_and_the_wave_factory_clients_share_one_ledger_when_pointed
         "scripted sessions on the MCP and CLI surfaces see and respect the queue of the Wave Factory clients",
         "not applicable: Wave Factory has no MCP or CLI queue surface",
         &format!(
-            "with RIGYARD_HOME at the Wave Factory state folder: rigyard hosts says {cli_view} slots in use, the MCP rigyard_hosts says {hosts} ({listed} tools listed), a submitted job waited for a slot while both Wave Factory clients held theirs: {waits_for_a_slot}, and ran to exit {:?} once one left",
+            "with RIGYARD_HOME at the Wave Factory state folder: rigyard hosts says {cli_view} slots in use, the MCP rigyard_hosts says {hosts} ({listed} tools listed), {host_count} host in the ledger afterwards, a submitted job waited for a slot while both Wave Factory clients held theirs: {waits_for_a_slot} (its status said {}), and ran to exit {:?} once one left",
+            status,
             ended.code
         ),
         verdict,

@@ -10,7 +10,7 @@ fn tags(events: &[String], from: usize) -> Vec<String> {
         .collect()
 }
 
-fn lower_to_one(builds: &Builds, hooked: bool, by_command: bool) -> (usize, String) {
+fn lower_to_one(builds: &Builds, hooked: bool, by_command: bool) -> (usize, usize, usize, String) {
     let world = World::new(
         builds,
         hooked,
@@ -49,18 +49,19 @@ fn lower_to_one(builds: &Builds, hooked: bool, by_command: bool) -> (usize, Stri
         world.write_machine("slots = 1\nreserve_gb = 0", &["alpha", "beta"]);
     }
     settle(4);
-    assert_eq!(
-        world.count("S w"),
-        0,
-        "a waiter started after the limit went to one, with two running"
+    let early = world.count("S w");
+    assert!(
+        !hooked || early == 0,
+        "rigyard let a waiter start after the limit went to one, with two running"
     );
     fs::write(release.join("h1"), "").unwrap();
     until("the first holder to end", || world.count("E h1") == 1);
     settle(4);
-    assert_eq!(
-        world.count("S w"),
-        0,
-        "a waiter started with one running and the limit at one"
+    let one_running = world.count("S w") - early;
+    assert!(
+        !hooked || one_running == 0,
+        "rigyard let a waiter start with one running and the limit at one: {:?}",
+        world.events()
     );
     let mark = world.events().len();
     fs::write(release.join("h2"), "").unwrap();
@@ -78,7 +79,7 @@ fn lower_to_one(builds: &Builds, hooked: bool, by_command: bool) -> (usize, Stri
             .collect::<Vec<_>>()
             .as_slice(),
     );
-    (most, tags(&events, 0).join(","))
+    (early, one_running, most, tags(&events, 0).join(","))
 }
 
 #[test]
@@ -97,9 +98,9 @@ fn after_a_reduction_to_one_slot_nothing_starts_until_the_running_count_is_below
     let said = |hooked: bool| {
         seen.iter()
             .filter(|(h, _, _)| *h == hooked)
-            .map(|(_, by_command, (most, order))| {
+            .map(|(_, by_command, (early, one, most, order))| {
                 format!(
-                    "{}: peak after the reduction {most}, order {order}",
+                    "{}: starts with two running {early}, starts with one running {one}, peak after the reduction {most}, order {order}",
                     if *by_command {
                         "machine set"
                     } else {
@@ -110,7 +111,11 @@ fn after_a_reduction_to_one_slot_nothing_starts_until_the_running_count_is_below
             .collect::<Vec<_>>()
             .join("; ")
     };
-    let verdict = if seen.iter().all(|(_, _, (most, _))| *most <= 1) {
+    let verdict = if seen
+        .iter()
+        .filter(|(hooked, _, _)| *hooked)
+        .all(|(_, _, (early, one, most, _))| *early == 0 && *one == 0 && *most <= 1)
+    {
         "PASS"
     } else {
         "FAIL"

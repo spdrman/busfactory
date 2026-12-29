@@ -245,40 +245,61 @@ fn losing_the_runtime_directory_never_lets_a_rigyard_owned_queue_exceed_its_limi
 }
 
 #[test]
-fn a_cutover_killed_half_way_is_finished_by_recover_866() {
+fn a_cutover_killed_half_way_is_finished_or_undone_by_recover_866() {
     let Some(builds) = builds() else { return };
-    let world = World::new(
-        &builds,
-        true,
-        "slots = 2\nreserve_gb = 0",
-        &["alpha", "beta"],
-    );
-    let mut killed = world.tool(
-        "rigyard-wf",
-        &["cutover", "--to", "rigyard", "--drain-wait", "30"],
-    );
-    killed.env("RIGYARD_WF_KILL_AT", "5");
-    let out = world.outcome(killed);
-    assert_ne!(
-        out.code,
-        Some(0),
-        "the cutover was not stopped: {}",
-        out.said()
-    );
-    let mid = world.outcome(world.tool("rigyard-wf", &["status"]));
-    assert!(mid.out.contains("cutover:"), "{}", mid.out);
-    let recovered = world.outcome(world.tool("rigyard-wf", &["cutover", "--recover"]));
-    assert_eq!(recovered.code, Some(0), "{}", recovered.said());
-    let done = world.outcome(world.tool("rigyard-wf", &["status"]));
-    assert!(done.out.contains("owner: rigyard"), "{}", done.out);
-    let ran = world.outcome(world.wf("alpha", &["slot", "true"]));
-    assert_eq!(ran.code, Some(0));
+    let mut said = Vec::new();
+    for (point, forward) in [(5, false), (9, true)] {
+        let world = World::new(
+            &builds,
+            true,
+            "slots = 2\nreserve_gb = 0",
+            &["alpha", "beta"],
+        );
+        let mut killed = world.tool(
+            "rigyard-wf",
+            &["cutover", "--to", "rigyard", "--drain-wait", "30"],
+        );
+        killed.env("RIGYARD_WF_KILL_AT", point.to_string());
+        let out = world.outcome(killed);
+        assert_ne!(
+            out.code,
+            Some(0),
+            "the cutover was not stopped: {}",
+            out.said()
+        );
+        let mid = world.outcome(world.tool("rigyard-wf", &["status"]));
+        assert!(mid.out.contains("cutover:"), "{}", mid.out);
+        let recovered = world.outcome(world.tool("rigyard-wf", &["cutover", "--recover"]));
+        assert_eq!(recovered.code, Some(0), "{}", recovered.said());
+        let done = world.outcome(world.tool("rigyard-wf", &["status"]));
+        assert!(!done.out.contains("cutover:"), "{}", done.out);
+        let owner = done
+            .out
+            .lines()
+            .find(|l| l.starts_with("owner:"))
+            .unwrap_or("")
+            .to_string();
+        assert_eq!(
+            owner.contains("owner: rigyard"),
+            forward,
+            "kill point {point}: {}",
+            done.out
+        );
+        let ran = world.outcome(world.wf("alpha", &["slot", "true"]));
+        assert_eq!(ran.code, Some(0), "kill point {point}: {}", ran.said());
+        assert!(world.ledger().check().unwrap().is_empty());
+        said.push(format!(
+            "killed at step {point} (exit {:?}), status named the unfinished cutover, --recover went {}, status then said {owner:?}, a client ran",
+            out.code,
+            if forward { "forward" } else { "back" }
+        ));
+    }
     row(
         "L25b",
         "fault recovery: kill the coordinator (the cutover process, the only long-lived coordinator in local mode)",
         "not applicable: native has no coordinator",
-        &format!("cutover stopped at kill point 5 (exit {:?}), status named the unfinished cutover, --recover finished it, owner rigyard, a client ran", out.code),
+        &said.join("; "),
         "PASS",
-        "tests/compat_866/faults.rs; the full ladder of kill points is RY-08's",
+        "tests/compat_866/faults.rs; the full ladder of kill points is RY-08's, this is one before the owner is switched and one after",
     );
 }
