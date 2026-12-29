@@ -82,7 +82,7 @@ pub fn record(value: usize) {
     if let Ok(out) = std::env::var("FIX_OUT") {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out).unwrap();
-        writeln!(f, "{}", value).unwrap();
+        f.write_all(format!("{value}\n").as_bytes()).unwrap();
     }
 }
 "#,
