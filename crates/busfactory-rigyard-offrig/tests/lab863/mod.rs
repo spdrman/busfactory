@@ -232,7 +232,7 @@ impl Lab {
             placement: Placement {
                 platform: None,
                 requires: Vec::new(),
-                pinned_target: None,
+                pinned_target: Some(rig.into()),
                 allow_fallback: false,
             },
             limits: Limits {

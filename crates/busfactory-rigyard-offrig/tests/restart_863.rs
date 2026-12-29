@@ -7,7 +7,9 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use busfactory_rigyard_journal::schema::{DispatchIntent, OutcomeClass, Target, TargetKind};
+use busfactory_rigyard_journal::Journal;
 use busfactory_rigyard_offrig::lifecycle::State;
+use busfactory_rigyard_offrig::store::{Error as StoreError, Refusal};
 use lab863::*;
 use uuid::Uuid;
 
@@ -60,6 +62,15 @@ fn dispatcher_entry() {
         loop {
             sleep(Duration::from_secs(1));
         }
+    }
+    if stop_after == "orphan" {
+        lab.adapter.store.journal = Journal::open(&dir.join("store").join("journal.sqlite"))
+            .unwrap()
+            .with_kill_hook(|point| {
+                if point == "intent:after_commit" {
+                    std::process::exit(137);
+                }
+            });
     }
     let dispatched = lab.dispatch(&admitted, attempt).unwrap();
     fs::write(marker(dir, &format!("{:?}", dispatched.state), attempt), "").unwrap();
@@ -286,6 +297,33 @@ fn two_dispatchers_for_one_attempt_start_one_client_863() {
         .unwrap()
         .state
         == State::Finished));
+    assert_eq!(lab.runs().len(), 1);
+    assert_eq!(lab.effects_of(attempt), 1);
+}
+
+#[test]
+fn a_kill_between_the_journal_intent_and_the_handle_row_is_adopted_on_restart_863() {
+    let mut lab = Lab::new(&[("rig-a", Mode::Far, "m1")], 2);
+    admitted_job(&mut lab, 600, "rig-a", &["ok", "TOKEN-R6", "200"]);
+    let attempt = uid(1600);
+
+    let first = dispatcher(&lab.dir, 600, 1600, "orphan");
+    assert_eq!(wait(first), 137);
+    assert!(lab.adapter.store.journal.attempt(attempt).is_ok());
+    assert!(matches!(
+        lab.adapter.store.status(attempt),
+        Err(StoreError::Refused(Refusal::UnknownAttempt))
+    ));
+    assert!(lab.runs().is_empty());
+
+    let second = dispatcher(&lab.dir, 600, 1600, "finish");
+    assert_eq!(wait(second), 0);
+    assert!(wait_until(30, || lab
+        .adapter
+        .store
+        .status(attempt)
+        .map(|s| s.state == State::Finished)
+        .unwrap_or(false)));
     assert_eq!(lab.runs().len(), 1);
     assert_eq!(lab.effects_of(attempt), 1);
 }

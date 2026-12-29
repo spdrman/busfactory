@@ -1,0 +1,120 @@
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c0e6-71b7-772b-b81c-0986b0bbb9e4/src/crates/busfactory-rigyard-offrig)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 19.45s
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c0e6-71b7-772b-b81c-0986b0bbb9e4/src/crates/busfactory-rigyard-offrig)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.63s
+     Running tests/paths_863.rs (/tmp/depot/01a2c0e6-71b7-772b-b81c-0986b0bbb9e4/target/debug/deps/paths_863-7c2e4466c4e24cda)
+
+running 7 tests
+test every_adapter_name_is_a_lowercase_word_with_a_reason ... ok
+test a_row_has_one_name_once ... ok
+test every_row_has_five_fields_and_no_empty_one ... ok
+test the_argv_rows_are_exactly_the_closed_list_of_the_guard ... ok
+test the_header_names_the_five_columns ... ok
+test the_adapter_rows_are_exactly_the_closed_list_of_the_adapter ... FAILED
+test every_row_names_a_test_that_exists ... ok
+
+failures:
+
+---- the_adapter_rows_are_exactly_the_closed_list_of_the_adapter stdout ----
+
+thread 'the_adapter_rows_are_exactly_the_closed_list_of_the_adapter' panicked at crates/busfactory-rigyard-offrig/tests/paths_863.rs:49:5:
+assertion `left == right` failed
+  left: {"binary_missing", "cwd_escapes", "fallback_allowed", "not_trusted", "pin_mismatch", "port_forward", "reservation_missing", "reserved_env", "rig_disabled", "rig_hosted", "rig_mismatch", "rig_not_reserved", "rig_unknown", "secret_command", "secret_env", "snapshot", "tty_required", "version_mismatch"}
+ right: {"binary_missing", "cwd_escapes", "empty_command", "fallback_allowed", "not_trusted", "pin_mismatch", "port_forward", "reservation_missing", "reserved_env", "rig_disabled", "rig_hosted", "rig_mismatch", "rig_not_reserved", "rig_unknown", "secret_command", "secret_env", "snapshot", "tty_required", "version_mismatch"}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_adapter_rows_are_exactly_the_closed_list_of_the_adapter
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test paths_863`
+     Running tests/restart_863.rs (/tmp/depot/01a2c0e6-71b7-772b-b81c-0986b0bbb9e4/target/debug/deps/restart_863-ba00b3241096c7b4)
+
+running 7 tests
+test dispatcher_entry ... ok
+test a_kill_between_the_journal_intent_and_the_handle_row_is_adopted_on_restart_863 ... FAILED
+test killing_rigyard_in_the_middle_of_the_run_leaves_the_run_alone_863 ... ok
+test a_restart_under_a_newer_owner_generation_cannot_start_the_old_attempt_863 ... ok
+test killing_rigyard_after_the_intent_and_restarting_runs_the_attempt_once_863 ... ok
+test two_dispatchers_for_one_attempt_start_one_client_863 ... FAILED
+test killing_rigyard_right_after_the_wrapper_started_never_gives_a_second_client_863 ... ok
+
+failures:
+
+---- a_kill_between_the_journal_intent_and_the_handle_row_is_adopted_on_restart_863 stdout ----
+
+thread 'a_kill_between_the_journal_intent_and_the_handle_row_is_adopted_on_restart_863' panicked at crates/busfactory-rigyard-offrig/tests/restart_863.rs:320:5:
+assertion `left == right` failed
+  left: 101
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- two_dispatchers_for_one_attempt_start_one_client_863 stdout ----
+
+thread 'two_dispatchers_for_one_attempt_start_one_client_863' panicked at crates/busfactory-rigyard-offrig/tests/restart_863.rs:291:5:
+assertion `left == right` failed
+  left: 101
+ right: 0
+
+
+failures:
+    a_kill_between_the_journal_intent_and_the_handle_row_is_adopted_on_restart_863
+    two_dispatchers_for_one_attempt_start_one_client_863
+
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.16s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test restart_863`
+     Running tests/unsupported_863.rs (/tmp/depot/01a2c0e6-71b7-772b-b81c-0986b0bbb9e4/target/debug/deps/unsupported_863-fc06a4bc32fcf5cb)
+
+running 17 tests
+test a_hosted_rig_is_refused_863 ... ok
+test a_job_that_did_not_pass_the_trust_gate_is_refused_863 ... ok
+test a_job_that_allows_fallback_is_refused_863 ... ok
+test a_job_that_needs_a_port_forward_is_refused_863 ... ok
+test a_job_that_needs_a_tty_is_refused_863 ... ok
+test a_reservation_that_was_edited_is_refused_863 ... ok
+test a_job_that_needs_a_snapshot_or_a_hosted_provider_is_refused_863 ... ok
+test a_known_secret_value_in_the_environment_is_refused_863 ... ok
+test a_reservation_that_was_released_is_refused_863 ... ok
+test a_rig_on_another_host_than_the_one_reserved_is_refused_863 ... ok
+test a_rig_that_is_not_in_the_adapter_config_is_refused_863 ... ok
+test a_rig_whose_flag_is_off_is_refused_863 ... ok
+test a_secret_in_the_command_line_is_refused_863 ... ok
+test a_working_directory_outside_the_workspace_is_refused_863 ... FAILED
+test an_environment_entry_the_trust_policy_denies_is_refused_863 ... FAILED
+test an_environment_name_the_adapter_owns_is_refused_863 ... FAILED
+test a_working_directory_inside_the_workspace_is_the_client_directory_863 ... ok
+
+failures:
+
+---- a_working_directory_outside_the_workspace_is_refused_863 stdout ----
+
+thread 'a_working_directory_outside_the_workspace_is_refused_863' panicked at crates/busfactory-rigyard-offrig/tests/lab863/mod.rs:259:22:
+the job was not admitted: Queued(SlotsFull { in_use: 2, limit: 2 })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- an_environment_entry_the_trust_policy_denies_is_refused_863 stdout ----
+
+thread 'an_environment_entry_the_trust_policy_denies_is_refused_863' panicked at crates/busfactory-rigyard-offrig/tests/lab863/mod.rs:259:22:
+the job was not admitted: Queued(SlotsFull { in_use: 2, limit: 2 })
+
+---- an_environment_name_the_adapter_owns_is_refused_863 stdout ----
+
+thread 'an_environment_name_the_adapter_owns_is_refused_863' panicked at crates/busfactory-rigyard-offrig/tests/lab863/mod.rs:259:22:
+the job was not admitted: Queued(SlotsFull { in_use: 2, limit: 2 })
+
+
+failures:
+    a_working_directory_outside_the_workspace_is_refused_863
+    an_environment_entry_the_trust_policy_denies_is_refused_863
+    an_environment_name_the_adapter_owns_is_refused_863
+
+test result: FAILED. 14 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.03s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test unsupported_863`
+error: 3 targets failed:
+    `-p busfactory-rigyard-offrig --test paths_863`
+    `-p busfactory-rigyard-offrig --test restart_863`
+    `-p busfactory-rigyard-offrig --test unsupported_863`

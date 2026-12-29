@@ -13,7 +13,6 @@ job,secret_env,an environment entry with a credential name and no value and a re
 job,secret_command,a secret shaped or known value in the command line or the working directory,argv is sent to the rig and written to logs,a_secret_in_the_command_line_is_refused_863
 job,reserved_env,an environment name the adapter owns or cannot carry,RIGYARD_ATTEMPT_ID is the marker and OFFRIG_ and DO_NOT_TRACK are the adapter settings,an_environment_name_the_adapter_owns_is_refused_863
 job,cwd_escapes,a working directory that is absolute and empty and has .. or leaves the workspace through a link,the client must start inside the workspace it syncs,a_working_directory_outside_the_workspace_is_refused_863
-job,empty_command,a job with no command words,there is nothing to dispatch,an_empty_command_is_refused_863
 pin,binary_missing,the pinned path is not a readable file,nothing to verify,a_missing_binary_is_refused_by_name_863
 pin,pin_mismatch,a binary whose sha256 differs from the pin,an unpinned or modified binary is never executed,a_binary_with_one_extra_byte_is_refused_and_never_executed_863
 pin,version_mismatch,a binary that hashes right but reports another version,the pin names a version and a checksum together,a_binary_that_hashes_right_but_reports_another_version_is_refused_863

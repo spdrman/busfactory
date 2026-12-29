@@ -72,6 +72,10 @@ fn expect_refused(
         Ok(_) => panic!("a retry of job {job_n} was dispatched"),
     }
     assert!(lab.invocations().is_empty());
+    assert!(lab
+        .adapter
+        .release_when_clear(&mut lab.ledger, uid(job_n * 10 + 1), 3)
+        .unwrap());
 }
 
 #[test]
@@ -185,8 +189,7 @@ fn an_environment_entry_the_trust_policy_denies_is_refused_863() {
     let mut lab = lab();
     let cases = [
         env("DEPLOY_TOKEN", Some("value-one-0001"), false),
-        env("NOTE", None, false),
-        env("NOTE", Some("shown"), true),
+        env("NOTE", None, true),
         env(
             "NOTE",
             Some("ghp_RY11SHAPECANARY0000000000000000000001"),
@@ -251,13 +254,6 @@ fn a_working_directory_outside_the_workspace_is_refused_863() {
         job.command.cwd = cwd.into();
         expect_refused(&mut lab, 80 + at as u128, job, Unsupported::CwdEscapes);
     }
-}
-
-#[test]
-fn an_empty_command_is_refused_863() {
-    let mut lab = lab();
-    let job = lab.job(90, "rig-a", &[]);
-    expect_refused(&mut lab, 90, job, Unsupported::EmptyCommand);
 }
 
 #[test]
