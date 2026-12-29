@@ -1,0 +1,234 @@
+depot: packed 3489 files, 24820875 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3489 files, luggage 5eeabfa2708ec259a45fb23c4c73a51e9605f3095031769b9864783e023d744e
+depot: passenger 01a2c373-6985-73ca-b3df-256faffaedfa
+depot: queued: number 13 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 1)
+depot: queued: number 11 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 1) (held back: colima cpu 82% busy, pressure 8%)
+depot: queued: number 10 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 1%); docker-desktop: cpu (wants 4, free 0); waits for disk on docker-desktop (no load reading since its last heavy passenger started) (held back: colima cpu 88% busy, pressure 9%)
+depot: queued: number 10 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 2%); docker-desktop: cpu (wants 4, free 0) (held back: colima cpu 87% busy, pressure 9%)
+depot: queued: number 10 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 0) (held back: colima cpu 86% busy, pressure 9%)
+depot: queued: number 10 in the queue, waiting for room on a bus; MARS: memory (wants 5GiB, free 5GiB); waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 0) (held back: colima cpu 87% busy, pressure 9%)
+depot: queued: number 7 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 1%); docker-desktop: cpu (wants 4, free 0)
+depot: queued: number 6 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 1) (held back: colima cpu 82% busy, pressure 9%)
+depot: queued: number 4 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 1)
+depot: queued: number 4 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 4, free 1) (held back: colima cpu 86% busy, pressure 9%)
+depot: submitted
+depot: running on macbook (arm64)
+source at 709816c7d34da9d44b962ac74896719bfb0a7aa1
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded anstream v1.0.0
+  Downloaded anstyle-query v1.1.5
+  Downloaded equivalent v1.0.3
+  Downloaded toml v1.1.8+spec-1.1.0
+  Downloaded clap_lex v1.1.1
+  Downloaded serde_core v1.0.230
+  Downloaded strsim v0.11.1
+  Downloaded itoa v1.0.19
+  Downloaded colorchoice v1.0.5
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded serde_spanned v1.1.2
+  Downloaded utf8parse v0.2.2
+  Downloaded anstyle-parse v1.0.0
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded quote v1.0.47
+  Downloaded zmij v1.0.23
+  Downloaded heck v0.5.0
+  Downloaded anstyle v1.0.14
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded unicode-ident v1.0.27
+  Downloaded clap_derive v4.6.7
+  Downloaded proc-macro2 v1.0.107
+  Downloaded serde_derive v1.0.230
+  Downloaded serde v1.0.230
+  Downloaded regex-lite v0.1.9
+  Downloaded memchr v2.8.4
+  Downloaded clap v4.6.7
+  Downloaded indexmap v2.14.2
+  Downloaded hashbrown v0.17.1
+  Downloaded serde_json v1.0.157
+  Downloaded clap_builder v4.6.7
+  Downloaded winnow v1.0.5
+  Downloaded syn v3.0.10
+  Downloaded libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling unicode-ident v1.0.27
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling colorchoice v1.0.5
+   Compiling zmij v1.0.23
+   Compiling anstyle-query v1.1.5
+   Compiling anstyle v1.0.14
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstream v1.0.0
+   Compiling libc v0.2.191
+   Compiling clap_lex v1.1.1
+   Compiling serde_json v1.0.157
+   Compiling syn v3.0.10
+   Compiling strsim v0.11.1
+   Compiling serde v1.0.230
+   Compiling winnow v1.0.5
+   Compiling heck v0.5.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling clap_builder v4.6.7
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.2
+   Compiling memchr v2.8.4
+   Compiling wave-factory v0.1.0 (/tmp/ry07-work/src/crates/wave-factory)
+   Compiling itoa v1.0.19
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling clap_derive v4.6.7
+   Compiling serde_derive v1.0.230
+   Compiling clap v4.6.7
+   Compiling regex-lite v0.1.9
+    Finished `release` profile [optimized] target(s) in 14.76s
+native build: cc823739ada60e3a81d1a0b458ce8a5e5b7864fb519c538604e5f8681e8871da
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded bitflags v2.13.2
+  Downloaded cpufeatures v0.2.17
+  Downloaded block-buffer v0.10.4
+  Downloaded cfg-if v1.0.5
+  Downloaded serde_spanned v0.6.9
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded toml_write v0.1.2
+  Downloaded generic-array v0.14.7
+  Downloaded errno v0.3.14
+  Downloaded version_check v0.9.5
+  Downloaded itoa v1.0.18
+  Downloaded thiserror v2.0.21
+  Downloaded smallvec v1.16.5
+  Downloaded toml v0.8.23
+  Downloaded signal-hook v0.3.18
+  Downloaded uuid v1.29.2
+  Downloaded typenum v1.20.1
+  Downloaded cc v1.11.1
+  Downloaded memchr v2.8.3
+  Downloaded toml_edit v0.22.27
+  Downloaded winnow v0.7.15
+  Downloaded rusqlite v0.41.1
+  Downloaded getrandom v0.4.3
+  Downloaded vcpkg v0.2.15
+  Downloaded schemars_derive v1.2.3
+  Downloaded thiserror-impl v2.0.21
+  Downloaded tempfile v3.27.0
+  Downloaded sha2 v0.10.9
+  Downloaded syn v3.0.9
+  Downloaded schemars v1.2.3
+  Downloaded once_cell v1.21.4
+  Downloaded hashlink v0.12.2
+  Downloaded foldhash v0.2.0
+  Downloaded digest v0.10.7
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded shlex v2.0.1
+  Downloaded rustix v1.1.6
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded pkg-config v0.3.34
+  Downloaded fastrand v2.5.0
+  Downloaded fallible-iterator v0.3.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded dyn-clone v1.0.20
+  Downloaded toml_datetime v0.6.11
+  Downloaded ref-cast v1.0.27
+  Downloaded crypto-common v0.1.7
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.230
+   Compiling version_check v0.9.5
+   Compiling serde v1.0.230
+   Compiling syn v3.0.9
+   Compiling generic-array v0.14.7
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.1
+   Compiling typenum v1.20.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling pkg-config v0.3.34
+   Compiling cc v1.11.1
+   Compiling vcpkg v0.2.15
+   Compiling cfg-if v1.0.5
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.4.3
+   Compiling bitflags v2.13.2
+   Compiling ref-cast v1.0.27
+   Compiling serde_json v1.0.157
+   Compiling libsqlite3-sys v0.39.1
+   Compiling serde_derive_internals v0.30.0
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling itoa v1.0.18
+   Compiling utf8parse v0.2.2
+   Compiling thiserror v2.0.21
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling memchr v2.8.3
+   Compiling schemars_derive v1.2.3
+   Compiling thiserror-impl v2.0.21
+   Compiling anstyle-parse v1.0.0
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling cpufeatures v0.2.17
+   Compiling dyn-clone v1.0.20
+   Compiling anstyle v1.0.14
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling smallvec v1.16.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling equivalent v1.0.3
+   Compiling anstream v1.0.0
+   Compiling indexmap v2.14.2
+   Compiling schemars v1.2.3
+   Compiling toml_datetime v0.6.11
+   Compiling serde_spanned v0.6.9
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling strsim v0.11.1
+   Compiling heck v0.5.0
+   Compiling winnow v0.7.15
+   Compiling clap_lex v1.1.1
+   Compiling toml_write v0.1.2
+   Compiling clap_builder v4.6.7
+   Compiling clap_derive v4.6.7
+   Compiling toml_edit v0.22.27
+   Compiling signal-hook-registry v1.4.8
+   Compiling clap v4.6.7
+   Compiling rustix v1.1.6
+   Compiling toml v0.8.23
+   Compiling rusqlite v0.41.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling once_cell v1.21.4
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c373-6985-73ca-b3df-257009fe752f/src/crates/busfactory-rigyard-journal)
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c373-6985-73ca-b3df-257009fe752f/src/crates/busfactory-rigyard-admission)
+   Compiling busfactory-rigyard-wf v0.4.2 (/tmp/depot/01a2c373-6985-73ca-b3df-257009fe752f/src/crates/busfactory-rigyard-wf)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.17s
+     Running tests/wf_859.rs (/tmp/depot/01a2c373-6985-73ca-b3df-257009fe752f/target/debug/deps/wf_859-eaa76a048d9c0020)
+
+running 4 tests
+test a_live_edit_of_memory_gb_changes_the_limit_both_status_commands_print_859 ... EVIDENCE memory_gb live edit: ["limit: 1.0 GB", "limit: 2.0 GB"]
+ok
+test a_live_edit_of_reserve_gb_lets_a_command_waiting_for_memory_start_natively_859 ... EVIDENCE reserve_gb live edit hook=false: 24073863168 bytes available of 29379211264, reserve_gb 24 held the command back, reserve_gb 0 let it start
+ok
+test a_live_edit_of_reserve_gb_lets_a_command_waiting_for_memory_start_through_the_hook_859 ... EVIDENCE reserve_gb live edit hook=true: 23930130432 bytes available of 29379211264, reserve_gb 24 held the command back, reserve_gb 0 let it start
+ok
+test a_live_edit_of_slots_lets_a_waiting_command_start_with_real_wave_factory_859 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 18.59s
+
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
+EXIT=0
