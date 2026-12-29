@@ -86,12 +86,16 @@ impl State {
                     "cannot read the memory of this machine; set RIGYARD_MEMORY_BYTES",
                 )
             })?;
-        let machine_id = ["/etc/machine-id", "/proc/sys/kernel/random/boot_id"]
-            .iter()
-            .find_map(|p| std::fs::read_to_string(p).ok())
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| LOCAL.to_owned());
+        let machine_id = [
+            "/etc/machine-id",
+            "/var/lib/dbus/machine-id",
+            "/proc/sys/kernel/hostname",
+        ]
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .map(|s| s.trim().to_owned())
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| LOCAL.to_owned());
         let tick = tick();
         self.ledger.record_probe(
             LOCAL,
