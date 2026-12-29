@@ -1,0 +1,656 @@
+depot: packed 3092 files, 21074703 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3092 files, luggage 0cba35e14a612df735693362b061c7e25b57462b16a3d73fd3b6d4c3f412aa75
+depot: passenger 01a2c0a2-bb12-7488-aa46-6b59b12dfa22
+depot: queued: number 22 in the queue, waiting for room on a bus; waits for disk on MARS (no load reading since its last heavy passenger started); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 20 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 27%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 19 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 26%); docker-desktop: cpu (wants 2, free 1); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 19 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 24%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 16 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 28%); docker-desktop: cpu (wants 2, free 1); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 15 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 21%); docker-desktop: cpu (wants 2, free 0); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 14 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 26%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 12 in the queue, waiting for room on a bus; waits for disk on MARS (3/3 heavy, io pressure 27%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 12 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 30%); docker-desktop: cpu (wants 2, free 0)
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+ Downloading crates ...
+  Downloaded foldhash v0.2.0
+  Downloaded fastrand v2.5.0
+  Downloaded errno v0.3.14
+  Downloaded crypto-common v0.1.7
+  Downloaded dyn-clone v1.0.20
+  Downloaded itoa v1.0.18
+  Downloaded digest v0.10.7
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded block-buffer v0.10.4
+  Downloaded cfg-if v1.0.5
+  Downloaded version_check v0.9.5
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded ref-cast v1.0.27
+  Downloaded generic-array v0.14.7
+  Downloaded cpufeatures v0.2.17
+  Downloaded pkg-config v0.3.34
+  Downloaded fallible-iterator v0.3.0
+  Downloaded thiserror-impl v2.0.21
+  Downloaded schemars_derive v1.2.3
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded zmij v1.0.23
+  Downloaded shlex v2.0.1
+  Downloaded unicode-ident v1.0.27
+  Downloaded smallvec v1.16.5
+  Downloaded tempfile v3.27.0
+  Downloaded bitflags v2.13.2
+  Downloaded serde_core v1.0.230
+  Downloaded uuid v1.29.2
+  Downloaded typenum v1.20.1
+  Downloaded serde_derive v1.0.230
+  Downloaded getrandom v0.4.3
+  Downloaded sha2 v0.10.9
+  Downloaded proc-macro2 v1.0.107
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded thiserror v2.0.21
+  Downloaded serde v1.0.230
+  Downloaded memchr v2.8.3
+  Downloaded schemars v1.2.3
+  Downloaded once_cell v1.21.4
+  Downloaded hashlink v0.12.2
+  Downloaded cc v1.11.1
+  Downloaded quote v1.0.47
+  Downloaded serde_json v1.0.157
+  Downloaded rusqlite v0.41.1
+  Downloaded vcpkg v0.2.15
+  Downloaded hashbrown v0.17.1
+  Downloaded syn v3.0.9
+  Downloaded rustix v1.1.6
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling version_check v0.9.5
+   Compiling libc v0.2.191
+   Compiling generic-array v0.14.7
+   Compiling syn v3.0.9
+   Compiling serde_core v1.0.230
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling cc v1.11.1
+   Compiling vcpkg v0.2.15
+   Compiling cfg-if v1.0.5
+   Compiling pkg-config v0.3.34
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.4.3
+   Compiling libsqlite3-sys v0.39.1
+   Compiling bitflags v2.13.2
+   Compiling foldhash v0.2.0
+   Compiling ref-cast v1.0.27
+   Compiling serde_json v1.0.157
+   Compiling serde v1.0.230
+   Compiling hashbrown v0.17.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling thiserror v2.0.21
+   Compiling itoa v1.0.18
+   Compiling memchr v2.8.3
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-iterator v0.3.0
+   Compiling smallvec v1.16.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling rustix v1.1.6
+   Compiling rusqlite v0.41.1
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/src/crates/busfactory-rigyard-journal)
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/src/crates/busfactory-rigyard-admission)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.31s
+     Running unittests src/lib.rs (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/target/debug/deps/busfactory_rigyard_admission-af423b5f2c13d0f0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/fairness_857.rs (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/target/debug/deps/fairness_857-62da9e1bac084171)
+
+running 11 tests
+test a_key_that_comes_back_does_not_bank_credit_857 ... FAILED
+test a_larger_job_that_does_not_fit_does_not_stop_a_smaller_one_behind_it_857 ... FAILED
+test a_project_is_charged_for_the_size_of_what_it_ran_857 ... FAILED
+test a_short_check_goes_before_a_large_job_that_has_not_aged_857 ... FAILED
+test agents_of_one_principal_take_turns_857 ... FAILED
+test an_aged_job_that_waits_for_capacity_closes_the_host_to_the_rest_857 ... FAILED
+test an_aged_large_job_goes_first_whatever_its_priority_857 ... FAILED
+test principals_inside_a_project_take_turns_857 ... FAILED
+test priority_goes_before_the_size_class_and_the_turn_857 ... FAILED
+test projects_take_turns_whatever_the_submission_order_857 ... FAILED
+test the_status_of_a_job_that_will_start_next_round_is_ready_857 ... FAILED
+
+failures:
+
+---- a_key_that_comes_back_does_not_bank_credit_857 stdout ----
+
+thread 'a_key_that_comes_back_does_not_bank_credit_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_larger_job_that_does_not_fit_does_not_stop_a_smaller_one_behind_it_857 stdout ----
+
+thread 'a_larger_job_that_does_not_fit_does_not_stop_a_smaller_one_behind_it_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_project_is_charged_for_the_size_of_what_it_ran_857 stdout ----
+
+thread 'a_project_is_charged_for_the_size_of_what_it_ran_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_short_check_goes_before_a_large_job_that_has_not_aged_857 stdout ----
+
+thread 'a_short_check_goes_before_a_large_job_that_has_not_aged_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- agents_of_one_principal_take_turns_857 stdout ----
+
+thread 'agents_of_one_principal_take_turns_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- an_aged_job_that_waits_for_capacity_closes_the_host_to_the_rest_857 stdout ----
+
+thread 'an_aged_job_that_waits_for_capacity_closes_the_host_to_the_rest_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- an_aged_large_job_goes_first_whatever_its_priority_857 stdout ----
+
+thread 'an_aged_large_job_goes_first_whatever_its_priority_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- principals_inside_a_project_take_turns_857 stdout ----
+
+thread 'principals_inside_a_project_take_turns_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- priority_goes_before_the_size_class_and_the_turn_857 stdout ----
+
+thread 'priority_goes_before_the_size_class_and_the_turn_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- projects_take_turns_whatever_the_submission_order_857 stdout ----
+
+thread 'projects_take_turns_whatever_the_submission_order_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- the_status_of_a_job_that_will_start_next_round_is_ready_857 stdout ----
+
+thread 'the_status_of_a_job_that_will_start_next_round_is_ready_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+
+failures:
+    a_key_that_comes_back_does_not_bank_credit_857
+    a_larger_job_that_does_not_fit_does_not_stop_a_smaller_one_behind_it_857
+    a_project_is_charged_for_the_size_of_what_it_ran_857
+    a_short_check_goes_before_a_large_job_that_has_not_aged_857
+    agents_of_one_principal_take_turns_857
+    an_aged_job_that_waits_for_capacity_closes_the_host_to_the_rest_857
+    an_aged_large_job_goes_first_whatever_its_priority_857
+    principals_inside_a_project_take_turns_857
+    priority_goes_before_the_size_class_and_the_turn_857
+    projects_take_turns_whatever_the_submission_order_857
+    the_status_of_a_job_that_will_start_next_round_is_ready_857
+
+test result: FAILED. 0 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-admission --test fairness_857`
+     Running tests/ledger_857.rs (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/target/debug/deps/ledger_857-d28bc3564d9df650)
+
+running 41 tests
+test a_busy_host_beats_an_impossible_one_for_the_reason_857 ... FAILED
+test a_cancelled_ticket_never_starts_and_an_admitted_one_must_be_released_857 ... FAILED
+test a_failed_probe_is_a_reason_and_a_success_clears_it_857 ... FAILED
+test a_failed_probe_of_an_unknown_alias_is_its_reason_857 ... FAILED
+test a_flapping_probe_admits_only_while_it_is_up_857 ... FAILED
+test a_handle_that_was_fenced_changes_nothing_857 ... FAILED
+test a_job_that_fits_when_the_host_is_empty_waits_instead_of_being_refused_857 ... FAILED
+test a_job_becomes_a_submission_with_labels_devices_and_a_pinned_host_857 ... ok
+test a_missing_device_is_refused_by_name_857 ... FAILED
+test a_missing_label_is_refused_by_name_857 ... FAILED
+test a_probe_exactly_at_the_age_limit_is_still_fresh_857 ... FAILED
+test a_reduction_that_makes_a_queued_job_impossible_refuses_it_with_the_constraint_857 ... FAILED
+test a_slot_limit_of_zero_pauses_instead_of_refusing_857 ... FAILED
+test a_stale_probe_blocks_new_reservations_and_a_fresh_one_resumes_857 ... FAILED
+test a_wait_for_memory_reads_the_way_a_person_would_say_it_857 ... FAILED
+test admission_fills_the_host_limit_counter_with_what_was_in_force_857 ... FAILED
+test an_alias_that_moves_to_another_machine_follows_it_857 ... FAILED
+test an_exclusive_device_is_held_by_one_job_at_a_time_857 ... FAILED
+test an_older_probe_does_not_replace_a_newer_one_857 ... FAILED
+test an_unrelated_alias_gets_its_own_entry_857 ... FAILED
+test check_sees_a_forged_reservation_that_no_one_could_have_been_granted_857 ... FAILED
+test cpu_busy_reads_as_a_count_857 ... FAILED
+test every_failed_constraint_is_named_not_just_the_first_857 ... FAILED
+test exceeds_cpu_is_refused_857 ... FAILED
+test exceeds_gpus_is_refused_857 ... FAILED
+test exceeds_memory_is_refused_at_once_with_the_numbers_857 ... FAILED
+test fairness_settings_survive_a_reopen_857 ... FAILED
+test exceeds_slots_is_refused_857 ... FAILED
+test lowering_the_memory_headroom_limit_stops_new_starts_and_keeps_the_running_job_857 ... FAILED
+test gpus_busy_reads_as_a_count_857 ... FAILED
+test lowering_two_slots_to_one_admits_nothing_new_and_touches_nothing_running_857 ... FAILED
+test never_probed_alias_waits_with_its_name_857 ... FAILED
+test no_host_at_all_waits_857 ... FAILED
+test releasing_frees_everything_and_twice_is_harmless_857 ... FAILED
+test slots_full_reads_as_a_count_857 ... FAILED
+test slots_over_limit_reads_as_a_count_857 ... FAILED
+test submitting_twice_is_the_same_ticket_857 ... FAILED
+test the_counter_goes_into_the_journal_attempt_intent_857 ... FAILED
+test the_host_view_shows_the_headroom_and_the_probe_age_857 ... FAILED
+test two_aliases_of_one_machine_share_one_entry_857 ... FAILED
+test with_no_host_named_a_job_is_refused_only_when_every_host_refuses_it_857 ... FAILED
+
+failures:
+
+---- a_busy_host_beats_an_impossible_one_for_the_reason_857 stdout ----
+
+thread 'a_busy_host_beats_an_impossible_one_for_the_reason_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_cancelled_ticket_never_starts_and_an_admitted_one_must_be_released_857 stdout ----
+
+thread 'a_cancelled_ticket_never_starts_and_an_admitted_one_must_be_released_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_failed_probe_is_a_reason_and_a_success_clears_it_857 stdout ----
+
+thread 'a_failed_probe_is_a_reason_and_a_success_clears_it_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_failed_probe_of_an_unknown_alias_is_its_reason_857 stdout ----
+
+thread 'a_failed_probe_of_an_unknown_alias_is_its_reason_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_flapping_probe_admits_only_while_it_is_up_857 stdout ----
+
+thread 'a_flapping_probe_admits_only_while_it_is_up_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_handle_that_was_fenced_changes_nothing_857 stdout ----
+
+thread 'a_handle_that_was_fenced_changes_nothing_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_job_that_fits_when_the_host_is_empty_waits_instead_of_being_refused_857 stdout ----
+
+thread 'a_job_that_fits_when_the_host_is_empty_waits_instead_of_being_refused_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_missing_device_is_refused_by_name_857 stdout ----
+
+thread 'a_missing_device_is_refused_by_name_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_missing_label_is_refused_by_name_857 stdout ----
+
+thread 'a_missing_label_is_refused_by_name_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_probe_exactly_at_the_age_limit_is_still_fresh_857 stdout ----
+
+thread 'a_probe_exactly_at_the_age_limit_is_still_fresh_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_reduction_that_makes_a_queued_job_impossible_refuses_it_with_the_constraint_857 stdout ----
+
+thread 'a_reduction_that_makes_a_queued_job_impossible_refuses_it_with_the_constraint_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_slot_limit_of_zero_pauses_instead_of_refusing_857 stdout ----
+
+thread 'a_slot_limit_of_zero_pauses_instead_of_refusing_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_stale_probe_blocks_new_reservations_and_a_fresh_one_resumes_857 stdout ----
+
+thread 'a_stale_probe_blocks_new_reservations_and_a_fresh_one_resumes_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- a_wait_for_memory_reads_the_way_a_person_would_say_it_857 stdout ----
+
+thread 'a_wait_for_memory_reads_the_way_a_person_would_say_it_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- admission_fills_the_host_limit_counter_with_what_was_in_force_857 stdout ----
+
+thread 'admission_fills_the_host_limit_counter_with_what_was_in_force_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- an_alias_that_moves_to_another_machine_follows_it_857 stdout ----
+
+thread 'an_alias_that_moves_to_another_machine_follows_it_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- an_exclusive_device_is_held_by_one_job_at_a_time_857 stdout ----
+
+thread 'an_exclusive_device_is_held_by_one_job_at_a_time_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- an_older_probe_does_not_replace_a_newer_one_857 stdout ----
+
+thread 'an_older_probe_does_not_replace_a_newer_one_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- an_unrelated_alias_gets_its_own_entry_857 stdout ----
+
+thread 'an_unrelated_alias_gets_its_own_entry_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- check_sees_a_forged_reservation_that_no_one_could_have_been_granted_857 stdout ----
+
+thread 'check_sees_a_forged_reservation_that_no_one_could_have_been_granted_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- cpu_busy_reads_as_a_count_857 stdout ----
+
+thread 'cpu_busy_reads_as_a_count_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- every_failed_constraint_is_named_not_just_the_first_857 stdout ----
+
+thread 'every_failed_constraint_is_named_not_just_the_first_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- exceeds_cpu_is_refused_857 stdout ----
+
+thread 'exceeds_cpu_is_refused_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- exceeds_gpus_is_refused_857 stdout ----
+
+thread 'exceeds_gpus_is_refused_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- exceeds_memory_is_refused_at_once_with_the_numbers_857 stdout ----
+
+thread 'exceeds_memory_is_refused_at_once_with_the_numbers_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- fairness_settings_survive_a_reopen_857 stdout ----
+
+thread 'fairness_settings_survive_a_reopen_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- exceeds_slots_is_refused_857 stdout ----
+
+thread 'exceeds_slots_is_refused_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- lowering_the_memory_headroom_limit_stops_new_starts_and_keeps_the_running_job_857 stdout ----
+
+thread 'lowering_the_memory_headroom_limit_stops_new_starts_and_keeps_the_running_job_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- gpus_busy_reads_as_a_count_857 stdout ----
+
+thread 'gpus_busy_reads_as_a_count_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- lowering_two_slots_to_one_admits_nothing_new_and_touches_nothing_running_857 stdout ----
+
+thread 'lowering_two_slots_to_one_admits_nothing_new_and_touches_nothing_running_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- never_probed_alias_waits_with_its_name_857 stdout ----
+
+thread 'never_probed_alias_waits_with_its_name_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- no_host_at_all_waits_857 stdout ----
+
+thread 'no_host_at_all_waits_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- releasing_frees_everything_and_twice_is_harmless_857 stdout ----
+
+thread 'releasing_frees_everything_and_twice_is_harmless_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- slots_full_reads_as_a_count_857 stdout ----
+
+thread 'slots_full_reads_as_a_count_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- slots_over_limit_reads_as_a_count_857 stdout ----
+
+thread 'slots_over_limit_reads_as_a_count_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- submitting_twice_is_the_same_ticket_857 stdout ----
+
+thread 'submitting_twice_is_the_same_ticket_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- the_counter_goes_into_the_journal_attempt_intent_857 stdout ----
+
+thread 'the_counter_goes_into_the_journal_attempt_intent_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- the_host_view_shows_the_headroom_and_the_probe_age_857 stdout ----
+
+thread 'the_host_view_shows_the_headroom_and_the_probe_age_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- two_aliases_of_one_machine_share_one_entry_857 stdout ----
+
+thread 'two_aliases_of_one_machine_share_one_entry_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- with_no_host_named_a_job_is_refused_only_when_every_host_refuses_it_857 stdout ----
+
+thread 'with_no_host_named_a_job_is_refused_only_when_every_host_refuses_it_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+
+failures:
+    a_busy_host_beats_an_impossible_one_for_the_reason_857
+    a_cancelled_ticket_never_starts_and_an_admitted_one_must_be_released_857
+    a_failed_probe_is_a_reason_and_a_success_clears_it_857
+    a_failed_probe_of_an_unknown_alias_is_its_reason_857
+    a_flapping_probe_admits_only_while_it_is_up_857
+    a_handle_that_was_fenced_changes_nothing_857
+    a_job_that_fits_when_the_host_is_empty_waits_instead_of_being_refused_857
+    a_missing_device_is_refused_by_name_857
+    a_missing_label_is_refused_by_name_857
+    a_probe_exactly_at_the_age_limit_is_still_fresh_857
+    a_reduction_that_makes_a_queued_job_impossible_refuses_it_with_the_constraint_857
+    a_slot_limit_of_zero_pauses_instead_of_refusing_857
+    a_stale_probe_blocks_new_reservations_and_a_fresh_one_resumes_857
+    a_wait_for_memory_reads_the_way_a_person_would_say_it_857
+    admission_fills_the_host_limit_counter_with_what_was_in_force_857
+    an_alias_that_moves_to_another_machine_follows_it_857
+    an_exclusive_device_is_held_by_one_job_at_a_time_857
+    an_older_probe_does_not_replace_a_newer_one_857
+    an_unrelated_alias_gets_its_own_entry_857
+    check_sees_a_forged_reservation_that_no_one_could_have_been_granted_857
+    cpu_busy_reads_as_a_count_857
+    every_failed_constraint_is_named_not_just_the_first_857
+    exceeds_cpu_is_refused_857
+    exceeds_gpus_is_refused_857
+    exceeds_memory_is_refused_at_once_with_the_numbers_857
+    exceeds_slots_is_refused_857
+    fairness_settings_survive_a_reopen_857
+    gpus_busy_reads_as_a_count_857
+    lowering_the_memory_headroom_limit_stops_new_starts_and_keeps_the_running_job_857
+    lowering_two_slots_to_one_admits_nothing_new_and_touches_nothing_running_857
+    never_probed_alias_waits_with_its_name_857
+    no_host_at_all_waits_857
+    releasing_frees_everything_and_twice_is_harmless_857
+    slots_full_reads_as_a_count_857
+    slots_over_limit_reads_as_a_count_857
+    submitting_twice_is_the_same_ticket_857
+    the_counter_goes_into_the_journal_attempt_intent_857
+    the_host_view_shows_the_headroom_and_the_probe_age_857
+    two_aliases_of_one_machine_share_one_entry_857
+    with_no_host_named_a_job_is_refused_only_when_every_host_refuses_it_857
+
+test result: FAILED. 1 passed; 40 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-admission --test ledger_857`
+     Running tests/procs_857.rs (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/target/debug/deps/procs_857-5e73b7d24f31b534)
+
+running 4 tests
+test four_processes_never_exceed_a_limit_of_three_slots_857 ... FAILED
+test four_processes_never_exceed_the_memory_that_allows_two_857 ... FAILED
+test worker_entry ... ok
+test two_processes_never_exceed_a_limit_of_one_slot_857 ... FAILED
+
+failures:
+
+---- four_processes_never_exceed_a_limit_of_three_slots_857 stdout ----
+
+thread 'four_processes_never_exceed_a_limit_of_three_slots_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- four_processes_never_exceed_the_memory_that_allows_two_857 stdout ----
+
+thread 'four_processes_never_exceed_the_memory_that_allows_two_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- two_processes_never_exceed_a_limit_of_one_slot_857 stdout ----
+
+thread 'two_processes_never_exceed_a_limit_of_one_slot_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+
+failures:
+    four_processes_never_exceed_a_limit_of_three_slots_857
+    four_processes_never_exceed_the_memory_that_allows_two_857
+    two_processes_never_exceed_a_limit_of_one_slot_857
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-admission --test procs_857`
+     Running tests/props_857.rs (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/target/debug/deps/props_857-e980b48440948c94)
+
+running 3 tests
+test random_workloads_stay_inside_the_limit_and_inside_the_starvation_bound_857 ... FAILED
+test random_operations_never_break_the_ledger_and_everything_is_released_857 ... FAILED
+test the_same_operations_give_the_same_ledger_857 ... FAILED
+
+failures:
+
+---- random_workloads_stay_inside_the_limit_and_inside_the_starvation_bound_857 stdout ----
+
+thread 'random_workloads_stay_inside_the_limit_and_inside_the_starvation_bound_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- random_operations_never_break_the_ledger_and_everything_is_released_857 stdout ----
+
+thread 'random_operations_never_break_the_ledger_and_everything_is_released_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- the_same_operations_give_the_same_ledger_857 stdout ----
+
+thread 'the_same_operations_give_the_same_ledger_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+
+failures:
+    random_operations_never_break_the_ledger_and_everything_is_released_857
+    random_workloads_stay_inside_the_limit_and_inside_the_starvation_bound_857
+    the_same_operations_give_the_same_ledger_857
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-admission --test props_857`
+     Running tests/reasons_857.rs (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/target/debug/deps/reasons_857-6e87e8550d4db5ac)
+
+running 1 test
+test the_reason_table_lists_every_wait_and_refusal_with_a_test_that_produces_it_857 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sim_857.rs (/tmp/depot/01a2c0a2-bb13-7076-8aa2-fe1d0dae637f/target/debug/deps/sim_857-78f09726b2383dbf)
+
+running 7 tests
+test a_large_job_among_a_stream_of_small_ones_starts_within_the_stated_bound_857 ... FAILED
+test lowering_from_two_slots_to_one_midway_starts_nothing_over_the_new_limit_857 ... FAILED
+test the_workload_is_the_ry01_trace_of_20_clients_857 ... ok
+test twenty_clients_on_one_slot_never_exceed_one_857 ... FAILED
+test twenty_clients_on_two_slots_never_exceed_two_857 ... FAILED
+test two_projects_with_equal_demand_get_equal_turns_857 ... FAILED
+test with_aging_switched_off_the_large_job_waits_for_the_stream_to_end_857 ... FAILED
+
+failures:
+
+---- a_large_job_among_a_stream_of_small_ones_starts_within_the_stated_bound_857 stdout ----
+
+thread 'a_large_job_among_a_stream_of_small_ones_starts_within_the_stated_bound_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- lowering_from_two_slots_to_one_midway_starts_nothing_over_the_new_limit_857 stdout ----
+
+thread 'lowering_from_two_slots_to_one_midway_starts_nothing_over_the_new_limit_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- twenty_clients_on_one_slot_never_exceed_one_857 stdout ----
+
+thread 'twenty_clients_on_one_slot_never_exceed_one_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- twenty_clients_on_two_slots_never_exceed_two_857 stdout ----
+
+thread 'twenty_clients_on_two_slots_never_exceed_two_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- two_projects_with_equal_demand_get_equal_turns_857 stdout ----
+
+thread 'two_projects_with_equal_demand_get_equal_turns_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+---- with_aging_switched_off_the_large_job_waits_for_the_stream_to_end_857 stdout ----
+
+thread 'with_aging_switched_off_the_large_job_waits_for_the_stream_to_end_857' panicked at crates/busfactory-rigyard-admission/src/ledger.rs:16:9:
+not yet implemented
+
+
+failures:
+    a_large_job_among_a_stream_of_small_ones_starts_within_the_stated_bound_857
+    lowering_from_two_slots_to_one_midway_starts_nothing_over_the_new_limit_857
+    twenty_clients_on_one_slot_never_exceed_one_857
+    twenty_clients_on_two_slots_never_exceed_two_857
+    two_projects_with_equal_demand_get_equal_turns_857
+    with_aging_switched_off_the_large_job_waits_for_the_stream_to_end_857
+
+test result: FAILED. 1 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-admission --test sim_857`
+   Doc-tests busfactory_rigyard_admission
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 5 targets failed:
+    `-p busfactory-rigyard-admission --test fairness_857`
+    `-p busfactory-rigyard-admission --test ledger_857`
+    `-p busfactory-rigyard-admission --test procs_857`
+    `-p busfactory-rigyard-admission --test props_857`
+    `-p busfactory-rigyard-admission --test sim_857`
+depot: passenger 01a2c0a2-bb12-7488-aa46-6b59b12dfa22 ended failed 
