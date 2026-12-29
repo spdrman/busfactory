@@ -28,7 +28,7 @@ busfactory depot run --project busfactory --profile unit-test --timeout 90m --qu
 |---|---|---|
 | Red, tests only, the documents not written yet (commit 68708d4f) | 01a2c356-f849-7477-a37e-9234ac938edd | 8 tests, 1 passed, 7 failed, each on a missing file of this folder. The twelve steps of the rehearsal already ran to the end before the step list was looked for. |
 | Green (commit e98d70c1) | 01a2c35b-e028-7530-a7ef-958f44b8b743 | 8 tests, 8 passed (5 in retire_869, 3 in migration_869) |
-| Final head (one helper of the test moved into its only caller, this file added) | FINAL_ID | FINAL_RESULT |
+| Final head (one helper of the test moved into its only caller, this file added) | 01a2c360-ace1-7503-80c8-6d68a52905e8 | 8 tests, 8 passed, on commit e46cbed7 |
 
 The one test that passed in the red run, `a_retirement_given_up_after_the_drain_needs_no_restart_869`, reads no document. It pins behaviour the Depot already has, so it was never going to be red.
 
