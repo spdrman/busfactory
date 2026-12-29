@@ -186,7 +186,7 @@ fn client(args: &[String]) {
             let _ = fs::write(far.join(format!("term-{marker}")), "");
         }
         ticks += 1;
-        if ticks % 5 == 0 {
+        if ticks.is_multiple_of(5) {
             emit(json!({"type": "stdout", "data": format!("tick {ticks}\n")}));
         }
         pause(20);

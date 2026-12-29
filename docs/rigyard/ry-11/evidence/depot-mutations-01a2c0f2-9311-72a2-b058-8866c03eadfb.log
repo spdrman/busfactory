@@ -1,0 +1,19 @@
+MUTATION|M01|CAUGHT|failed=2|reservation is not checked against the ledger
+MUTATION|M02|CAUGHT|failed=1|a pinned target that differs from the rig is ignored
+MUTATION|M03|CAUGHT|failed=1|the rig need not be an alias of the reserved host
+MUTATION|M04|CAUGHT|failed=1|a job that allows fallback is dispatched
+MUTATION|M05|CAUGHT|failed=1|a credential named variable is forwarded
+MUTATION|M06|CAUGHT|failed=1|a working directory may leave the workspace through a link
+MUTATION|M07|CAUGHT|failed=1|the adapter does not check the pin
+MUTATION|M08|CAUGHT|failed=1|the checksum is not compared
+MUTATION|M09|CAUGHT|failed=1|the wrapper does not check the pin again
+MUTATION|M10|CAUGHT|failed=1|the wrapper does not compare the rig with the persisted intent
+MUTATION|M11|CAUGHT|failed=1|the client inherits the environment of Rigyard
+MUTATION|M12|CAUGHT|failed=3|a quarantined or open attempt gives its reservation back
+MUTATION|M13|CAUGHT|failed=2|a second dispatcher or an orphan intent is an error, not a resume
+MUTATION|M14|CAUGHT|failed=1|the client starts in the directory of the wrapper
+MUTATION|M15|CAUGHT|failed=1|telemetry is not switched off
+MUTATION|M16|CAUGHT|failed=1|a deadline stop is not read as a stop request
+MUTATION|M17|CAUGHT|failed=1|a job may set an OFFRIG_ variable
+MUTATION|M18|CAUGHT|failed=1|a secret in the command line is sent
+MUTATION-TOTAL|18 of 18 caught
