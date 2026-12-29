@@ -530,6 +530,10 @@ fn twenty_clients_on_two_projects_lose_nothing_across_a_cutover_to_native_860() 
     }
     let long: Vec<usize> = (0..20).filter(|i| clients[*i].granted).collect();
     assert_eq!(long.len(), 2);
+    println!(
+        "LEDGER DUMP before the cutover (20 clients, 2 admitted, 18 queued)\n{}",
+        host.rig.dump()
+    );
     let mut cutover = host.cli_spawn(&["cutover", "--to", "native", "--drain-wait", "60"]);
     until("the drain to start", || {
         host.custody().is_some_and(|c| c.draining)
@@ -567,6 +571,10 @@ fn twenty_clients_on_two_projects_lose_nothing_across_a_cutover_to_native_860() 
         }
     }
     assert_eq!(native_grants, 18);
+    println!(
+        "LEDGER DUMP after the cutover (every ticket ended, nothing held)\n{}",
+        host.rig.dump()
+    );
     assert_eq!(host.rig.active(), 0);
     assert_eq!(host.rig.queued(), 0);
     assert!(host.rig.ledger().check().unwrap().is_empty());
