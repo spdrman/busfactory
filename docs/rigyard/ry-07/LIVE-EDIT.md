@@ -17,7 +17,7 @@ A thing I got wrong first, recorded because it is how native works: my first ver
 ## Verdict for line 2
 
 - slots, zero values, printed numbers, live edit of slots: PASS (as before).
-- live edit of reserve_gb takes effect on a waiting command, native and through the hook: PASS (new, job above).
+- live edit of reserve_gb takes effect on a waiting command, native and through the hook: PASS (new, job above). Through the hook it is Wave Factory's own memory check behind the grant that held the command back, not the ledger: the hook asks for 0 bytes and the ledger takes reserve_gb off the computer's total, not off what is free, so it admitted at once (INSPECTED, `refresh` in admit.rs). So the hook test shows the native check still reads a live edit behind the hook; it does not show Rigyard holding anything for memory.
 - live edit of memory_gb: the limit it prints changes and both tools agree (PASS). What memory_gb enforces is the shared slice of the agent sessions, which needs a writable cgroup v2 tree and systemd (#882): UNPROVEN. So the line stays UNPROVEN as a whole, narrowed to that.
 
 Lines 1 and 5 are unchanged: line 1 needs a live agent session to show that the host CLI applies the main checkout's settings to commands in sibling worktrees (UNKNOWN, D8), and line 5 needs #882.
