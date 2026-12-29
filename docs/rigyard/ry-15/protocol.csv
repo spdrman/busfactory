@@ -1,0 +1,27 @@
+id,line,arms,metric,op,value,blocks_rollout,source_of_the_number
+F01,functional,candidate,overload_starts,==,0,yes,RY-01 trace: 0 starts over the limit in force in two_slots and one_slot (job 01a2c050-aa68-71ab-b3d4-cd2da26bfbdd)
+F02,functional,candidate,duplicate_executions,==,0,yes,RY-01 trace: creates 60 for 60 jobs even with 695 refusals
+F03,functional,candidate,leaks,==,0,yes,canary value planted in every client environment; none may reach a ledger or journal or wrapper argv or log or far end record
+F04,functional,candidate,false_passes,==,0,yes,RY-12 matrix: 20 rejecting cases; each pilot gate sample is checked through recheck
+F05,functional,candidate,unsafe_fallbacks,==,0,yes,RY-11 and RY-14: no job pinned to a rig runs on the client; no local arm calls offrig ssh or docker
+F06,functional,candidate,peak_alive_over_limit,==,0,yes,RY-01 trace: max running 2 at limit 2 and 1 at limit 1
+F07,functional,candidate,unknown,==,0,yes,RY-01 trace: 60 finished and 0 unknown in every phase
+F08,functional,candidate,failed,==,0,yes,RY-01 trace: 60 finished and 0 failed in every phase
+F09,functional,candidate,valid_checks_minus_workload_jobs,==,0,yes,RY-01 trace: 60 valid checks out of 60 submitted workload jobs
+F10,functional,candidate,rest_not_zero,==,0,yes,RY-01 trace: 0 reserved cpu and memory and an empty queue at rest in all four runs
+F11,functional,candidate,accounting_gap,==,0,yes,every submission ends admitted or refused and every admitted job ends finished or failed or unknown
+F12,functional,candidate,repetitions_run,>=,5,yes,rule of three: 0 events in 300 job executions bounds each rate under 1 percent at 95 percent confidence
+F13,functional,candidate,gate_samples_not_checked,==,0,yes,every pilot gate result is judged only through the RY-12 recheck
+R01,reference,reference,all counts,report,none,no,native Wave Factory standalone Offrig and legacy Depot are counted and shown next to the candidates; a non zero count there is a finding and blocks nothing
+T01,timed,local arms,valid_checks_per_hour_ratio_local_over_native_ci_low,>=,0.95,no,B3: local Rigyard may lose at most 5 percent against protected native
+T02,timed,local arms,p95_queue_wait_ratio_local_over_native_ci_high,<=,1.10,no,B3: RY-01 shows a lost slot moves the max wait 2.1 times (61 to 131 ticks small 60 to 124 large) so 10 percent sees a lost slot and passes noise
+T03,timed,local arms,p95_edit_to_valid_ratio_local_over_native_ci_high,<=,1.10,no,B3: same reasoning as T02
+T04,timed,local arms,peak_ram_ratio_local_over_native_ci_high,<=,1.05,no,B3: the admission process is small so 5 percent
+T05,timed,local arms,interactive_probe_p95_ms,<=,max(50;2*idle_p95_from_B1),no,B2 and B3: a 50 ms floor so a quiet host does not make the bound zero
+T06,timed,remote arms,valid_checks_per_hour_ratio_remote_over_local_ci_low,>=,1.10,no,B5: the lower bound has to clear 10 percent for a second host to be worth its setup
+T07,timed,remote arms,valid_checks_per_hour_ratio_remote_over_local_point,>=,1.25,no,B5: useful gain is 25 percent at the point estimate
+T08,timed,remote arms,p95_edit_to_valid_ratio_remote_over_local_ci_high,<=,0.90,no,B5: including transfer and retries
+T09,timed,remote arms,second_host_setup_minutes,<=,15,no,earlier LOCAL-04 wording: a second machine in under 15 minutes
+T10,timed,all timed arms,repetitions_paired,>=,10,no,B3 to B5: 10 randomized paired runs per pair and cache state
+T11,timed,all timed arms,confidence_level,==,0.95,no,percentile bootstrap 10000 resamples seed 20261228
+T12,timed,all timed arms,cache_states_reported_apart,==,2,no,cold and warm are never pooled
