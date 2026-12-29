@@ -536,7 +536,7 @@ fn the_installer_refuses_another_commit_and_a_dirty_tree_859() {
     let dir = tempfile::tempdir().unwrap();
     let copy = dir.path().join("copy");
     let clone = Command::new("git")
-        .args(["clone", "--quiet", "--local"])
+        .args(["clone", "--quiet", "--local", "--no-hardlinks"])
         .arg(&wf.src)
         .arg(&copy)
         .status()
