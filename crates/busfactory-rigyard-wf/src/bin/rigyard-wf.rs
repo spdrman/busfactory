@@ -115,7 +115,26 @@ fn main() {
         Cli::Uninstall => install::uninstall(&state),
         Cli::Enable(which) => enable(&state, &machine_toml, &which),
         Cli::Disable(which) => disable(&state, &machine_toml, &which),
-        Cli::Cutover(handover) => handover_command(&state, &machine_toml, &handover),
+        Cli::Cutover(handover) => {
+            let mut run = Run::new(
+                &state,
+                &machine_toml,
+                std::time::Duration::from_secs(handover.drain_wait),
+                std::env::var("RIGYARD_WF_KILL_AT")
+                    .ok()
+                    .and_then(|text| text.parse().ok()),
+            );
+            match (handover.to, handover.rollback, handover.recover) {
+                (Some(Owner::Rigyard), false, false) => install::admit_program(&state)
+                    .and_then(|admit| cutover::cutover(&mut run, Owner::Rigyard, &admit)),
+                (Some(Owner::Native), false, false) => {
+                    cutover::cutover(&mut run, Owner::Native, Path::new(""))
+                }
+                (None, true, false) => cutover::rollback(&mut run),
+                (None, false, true) => cutover::recover(&mut run),
+                _ => Err("give --to native, --to rigyard, --rollback or --recover".into()),
+            }
+        }
         Cli::Status => status(&state, &machine_toml),
     };
     match result {
@@ -124,33 +143,6 @@ fn main() {
             eprintln!("rigyard-wf: {why}");
             std::process::exit(1);
         }
-    }
-}
-
-fn handover_command(
-    state: &Path,
-    machine_toml: &Path,
-    handover: &Handover,
-) -> Result<String, String> {
-    let mut run = Run::new(
-        state,
-        machine_toml,
-        std::time::Duration::from_secs(handover.drain_wait),
-        std::env::var("RIGYARD_WF_KILL_AT")
-            .ok()
-            .and_then(|text| text.parse().ok()),
-    );
-    match (handover.to, handover.rollback, handover.recover) {
-        (Some(Owner::Rigyard), false, false) => {
-            let admit = install::admit_program(state)?;
-            cutover::cutover(&mut run, Owner::Rigyard, &admit)
-        }
-        (Some(Owner::Native), false, false) => {
-            cutover::cutover(&mut run, Owner::Native, Path::new(""))
-        }
-        (None, true, false) => cutover::rollback(&mut run),
-        (None, false, true) => cutover::recover(&mut run),
-        _ => Err("give --to native, --to rigyard, --rollback or --recover".into()),
     }
 }
 

@@ -171,7 +171,164 @@ pub fn run(setup: &Setup, input: impl Read + Send + 'static, out: &mut impl Writ
                     Gate::Rigyard(generation) => Some(generation),
                     _ => None,
                 };
-                match hold(setup, expect, &gone, out, started, limit) {
+                let held = (|| -> Result<Held, Stop> {
+                    const HOLD_POLL: Duration = Duration::from_millis(25);
+                    const REFRESH: Duration = Duration::from_secs(2);
+                    std::fs::create_dir_all(&setup.state)
+                        .map_err(|e| format!("cannot make {}: {e}", setup.state.display()))?;
+                    let file = ledger_file(&setup.state);
+                    let mut ledger = patiently(|| Ledger::open(&file))?;
+                    if let Some(generation) =
+                        expect.filter(|generation| *generation != ledger.generation())
+                    {
+                        return Err(Stop::Broken(format!(
+                            "the ledger is at generation {} but the owner file says {generation}",
+                            ledger.generation()
+                        )));
+                    }
+                    let (job, attempt) = (Uuid::now_v7(), 1);
+                    let pid = std::process::id();
+                    let me = Holder {
+                        pid,
+                        start: holders::start_time(pid).unwrap_or(0),
+                        job,
+                        attempt,
+                        reservation: reservation_id(job, attempt),
+                        what: setup.what.clone(),
+                        kind: setup.kind.clone(),
+                        project: setup.project.clone(),
+                        agent: setup.agent.clone(),
+                    };
+                    holders::write(&setup.state, &me)?;
+                    let queued = (|| -> Result<Queued, Stop> {
+                        refresh(&mut ledger, setup)?;
+                        let submission = Submission {
+                            job_id: me.job,
+                            attempt: me.attempt,
+                            who: Who {
+                                project: me.project.clone(),
+                                principal: setup.principal.clone(),
+                                agent: me.agent.clone(),
+                            },
+                            priority: Priority::Normal,
+                            request: Request {
+                                nano_cpus: 0,
+                                memory_bytes: 0,
+                                slots: 1,
+                                gpus: 0,
+                                devices: Vec::new(),
+                                requires: Vec::new(),
+                                host: None,
+                            },
+                        };
+                        patiently(|| ledger.submit(&submission, now()))?;
+                        let (mut said, mut refreshed, mut told) =
+                            (false, Instant::now(), String::new());
+                        let mut reason = String::new();
+                        loop {
+                            if gone.load(Ordering::SeqCst) {
+                                return Ok(Queued::Gone);
+                            }
+                            if started.elapsed() >= limit {
+                                return Ok(Queued::TimedOut(format!(
+                    "waited {} s for a slot and none became free, which is the limit: nothing was started ({reason})",
+                    limit.as_secs()
+                )));
+                            }
+                            match cutover::gate(&setup.state) {
+                                Gate::Wait(why) => {
+                                    if told != why
+                                        && say(out, &format!("note rigyard: {why}")).is_err()
+                                    {
+                                        return Ok(Queued::Gone);
+                                    }
+                                    told = why;
+                                }
+                                Gate::Rigyard(generation) if expect == Some(generation) => {}
+                                Gate::Legacy if expect.is_none() => {}
+                                _ => return Ok(Queued::Again),
+                            }
+                            if refreshed.elapsed() >= REFRESH {
+                                refresh(&mut ledger, setup)?;
+                                refreshed = Instant::now();
+                            }
+                            holders::sweep(&setup.state, &mut ledger, &me.reservation);
+                            let tick = now();
+                            patiently(|| ledger.admit(tick))?;
+                            match patiently(|| ledger.status(me.job, me.attempt, tick))? {
+                                Status::Admitted(admitted) => return Ok(Queued::Granted(admitted)),
+                                Status::Queued(why) => {
+                                    reason = why.to_string();
+                                    if !said {
+                                        said = true;
+                                        if say(out, &format!("note rigyard: {why}")).is_err() {
+                                            return Ok(Queued::Gone);
+                                        }
+                                    }
+                                }
+                                Status::Refused(list) => {
+                                    let named: Vec<String> =
+                                        list.iter().map(ToString::to_string).collect();
+                                    return Err(Stop::Broken(format!(
+                                        "the ledger refused it: {}",
+                                        named.join("; ")
+                                    )));
+                                }
+                                Status::Cancelled => return Ok(Queued::Again),
+                                Status::Released => {
+                                    return Err(Stop::Broken(
+                                        "another process closed the ticket".into(),
+                                    ));
+                                }
+                                Status::Ready => {}
+                            }
+                            std::thread::sleep(POLL);
+                        }
+                    })();
+                    let settle = |ledger: &mut Ledger| {
+                        let _ = ledger.cancel(job, attempt, now());
+                        let _ = ledger.release(&me.reservation, now());
+                    };
+                    let settle_fresh = || {
+                        if let Ok(mut fresh) = Ledger::open(&file) {
+                            settle(&mut fresh);
+                        }
+                    };
+                    let result = match queued {
+                        Ok(Queued::Granted(admitted)) => {
+                            let told = say(out, "granted");
+                            while told.is_ok() && !gone.load(Ordering::SeqCst) {
+                                std::thread::sleep(HOLD_POLL);
+                            }
+                            if let Err(e) = ledger.release(&admitted.reservation_id, now()) {
+                                eprintln!(
+                                    "rigyard: cannot release {}: {e}",
+                                    admitted.reservation_id
+                                );
+                            }
+                            Ok(Held::Done)
+                        }
+                        Ok(Queued::Gone) => {
+                            settle(&mut ledger);
+                            Ok(Held::Done)
+                        }
+                        Ok(Queued::Again) | Err(Stop::Fenced(_)) => {
+                            settle_fresh();
+                            Ok(Held::Again)
+                        }
+                        Ok(Queued::TimedOut(why)) => {
+                            settle_fresh();
+                            Ok(Held::TimedOut(why))
+                        }
+                        Err(other) => {
+                            settle(&mut ledger);
+                            Err(other)
+                        }
+                    };
+                    holders::remove(&setup.state, &me.reservation);
+                    result
+                })();
+                match held {
                     Ok(Held::Done) => return 0,
                     Ok(Held::TimedOut(why)) => return refuse(out, &why),
                     Ok(Held::Again) | Err(Stop::Fenced(_)) => None,
@@ -232,161 +389,6 @@ pub fn run(setup: &Setup, input: impl Read + Send + 'static, out: &mut impl Writ
         }
         std::thread::sleep(POLL);
     }
-}
-
-fn hold(
-    setup: &Setup,
-    expect: Option<u64>,
-    gone: &AtomicBool,
-    out: &mut impl Write,
-    started: Instant,
-    limit: Duration,
-) -> Result<Held, Stop> {
-    const POLL: Duration = Duration::from_millis(100);
-    const HOLD_POLL: Duration = Duration::from_millis(25);
-    const REFRESH: Duration = Duration::from_secs(2);
-    std::fs::create_dir_all(&setup.state)
-        .map_err(|e| format!("cannot make {}: {e}", setup.state.display()))?;
-    let file = ledger_file(&setup.state);
-    let mut ledger = patiently(|| Ledger::open(&file))?;
-    if let Some(generation) = expect.filter(|generation| *generation != ledger.generation()) {
-        return Err(Stop::Broken(format!(
-            "the ledger is at generation {} but the owner file says {generation}",
-            ledger.generation()
-        )));
-    }
-    let (job, attempt) = (Uuid::now_v7(), 1);
-    let pid = std::process::id();
-    let me = Holder {
-        pid,
-        start: holders::start_time(pid).unwrap_or(0),
-        job,
-        attempt,
-        reservation: reservation_id(job, attempt),
-        what: setup.what.clone(),
-        kind: setup.kind.clone(),
-        project: setup.project.clone(),
-        agent: setup.agent.clone(),
-    };
-    holders::write(&setup.state, &me)?;
-    let queued = (|| -> Result<Queued, Stop> {
-        refresh(&mut ledger, setup)?;
-        let submission = Submission {
-            job_id: me.job,
-            attempt: me.attempt,
-            who: Who {
-                project: me.project.clone(),
-                principal: setup.principal.clone(),
-                agent: me.agent.clone(),
-            },
-            priority: Priority::Normal,
-            request: Request {
-                nano_cpus: 0,
-                memory_bytes: 0,
-                slots: 1,
-                gpus: 0,
-                devices: Vec::new(),
-                requires: Vec::new(),
-                host: None,
-            },
-        };
-        patiently(|| ledger.submit(&submission, now()))?;
-        let (mut said, mut refreshed, mut told) = (false, Instant::now(), String::new());
-        let mut reason = String::new();
-        loop {
-            if gone.load(Ordering::SeqCst) {
-                return Ok(Queued::Gone);
-            }
-            if started.elapsed() >= limit {
-                return Ok(Queued::TimedOut(format!(
-                    "waited {} s for a slot and none became free, which is the limit: nothing was started ({reason})",
-                    limit.as_secs()
-                )));
-            }
-            match cutover::gate(&setup.state) {
-                Gate::Wait(why) => {
-                    if told != why && say(out, &format!("note rigyard: {why}")).is_err() {
-                        return Ok(Queued::Gone);
-                    }
-                    told = why;
-                }
-                Gate::Rigyard(generation) if expect == Some(generation) => {}
-                Gate::Legacy if expect.is_none() => {}
-                _ => return Ok(Queued::Again),
-            }
-            if refreshed.elapsed() >= REFRESH {
-                refresh(&mut ledger, setup)?;
-                refreshed = Instant::now();
-            }
-            holders::sweep(&setup.state, &mut ledger, &me.reservation);
-            let tick = now();
-            patiently(|| ledger.admit(tick))?;
-            match patiently(|| ledger.status(me.job, me.attempt, tick))? {
-                Status::Admitted(admitted) => return Ok(Queued::Granted(admitted)),
-                Status::Queued(why) => {
-                    reason = why.to_string();
-                    if !said {
-                        said = true;
-                        if say(out, &format!("note rigyard: {why}")).is_err() {
-                            return Ok(Queued::Gone);
-                        }
-                    }
-                }
-                Status::Refused(list) => {
-                    let named: Vec<String> = list.iter().map(ToString::to_string).collect();
-                    return Err(Stop::Broken(format!(
-                        "the ledger refused it: {}",
-                        named.join("; ")
-                    )));
-                }
-                Status::Cancelled => return Ok(Queued::Again),
-                Status::Released => {
-                    return Err(Stop::Broken("another process closed the ticket".into()));
-                }
-                Status::Ready => {}
-            }
-            std::thread::sleep(POLL);
-        }
-    })();
-    let settle = |ledger: &mut Ledger| {
-        let _ = ledger.cancel(job, attempt, now());
-        let _ = ledger.release(&me.reservation, now());
-    };
-    let settle_fresh = || {
-        if let Ok(mut fresh) = Ledger::open(&file) {
-            settle(&mut fresh);
-        }
-    };
-    let result = match queued {
-        Ok(Queued::Granted(admitted)) => {
-            let told = say(out, "granted");
-            while told.is_ok() && !gone.load(Ordering::SeqCst) {
-                std::thread::sleep(HOLD_POLL);
-            }
-            if let Err(e) = ledger.release(&admitted.reservation_id, now()) {
-                eprintln!("rigyard: cannot release {}: {e}", admitted.reservation_id);
-            }
-            Ok(Held::Done)
-        }
-        Ok(Queued::Gone) => {
-            settle(&mut ledger);
-            Ok(Held::Done)
-        }
-        Ok(Queued::Again) | Err(Stop::Fenced(_)) => {
-            settle_fresh();
-            Ok(Held::Again)
-        }
-        Ok(Queued::TimedOut(why)) => {
-            settle_fresh();
-            Ok(Held::TimedOut(why))
-        }
-        Err(other) => {
-            settle(&mut ledger);
-            Err(other)
-        }
-    };
-    holders::remove(&setup.state, &me.reservation);
-    result
 }
 
 pub(crate) fn patiently<T>(
