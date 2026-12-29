@@ -93,6 +93,79 @@ impl Rejection {
     }
 }
 
-pub fn vet(_args: &[String], _attempt_id: Uuid) -> Result<(), Rejection> {
-    Ok(())
+pub fn vet(args: &[String], attempt_id: Uuid) -> Result<(), Rejection> {
+    use Rejection as R;
+    let mut it = args.iter().map(String::as_str);
+    match it.next() {
+        Some("run") => {}
+        Some("_loopback") => return Err(R::Loopback),
+        Some("shell" | "mcp") => return Err(R::ShellOrMcp),
+        Some(
+            "attach" | "reattach" | "detach" | "ps" | "kill" | "cancel" | "list" | "status"
+            | "logs",
+        ) => return Err(R::DetachOrReattach),
+        _ => return Err(R::BareOrShimForm),
+    }
+    let (mut rig, mut json, mut report, mut no_daemon, mut marker, mut command) =
+        (false, false, false, false, false, false);
+    while let Some(arg) = it.next() {
+        if arg == "--" {
+            command = it.next().is_some();
+            break;
+        }
+        match arg {
+            "--rig" => match it.next() {
+                Some("local") => return Err(R::RigLocal),
+                Some(name) if !name.is_empty() && !name.starts_with('-') => rig = true,
+                _ => return Err(R::RigMissing),
+            },
+            "--json=stream" => json = true,
+            "--json" | "--json=summary" => return Err(R::JsonNotStream),
+            "--report-file" => match it.next() {
+                Some(path) if !path.is_empty() && !path.starts_with('-') => report = true,
+                _ => return Err(R::ReportFileMissing),
+            },
+            "--no-daemon" => no_daemon = true,
+            "--conflict" => {
+                if it.next() != Some("fail") {
+                    return Err(R::ConflictNotFail);
+                }
+            }
+            "-e" | "--env" => match it.next().and_then(|pair| pair.split_once('=')) {
+                Some((MARKER_ENV, value)) => {
+                    if value == attempt_id.to_string() {
+                        marker = true;
+                    } else {
+                        return Err(R::MarkerMismatch);
+                    }
+                }
+                Some((key, _)) if !key.is_empty() => {}
+                _ => return Err(R::SecretOrInheritedEnv),
+            },
+            "--secret" => return Err(R::SecretOrInheritedEnv),
+            "-t" | "--tty" => return Err(R::Tty),
+            "-p" | "--port" | "-R" | "--reverse-port" => return Err(R::PortForward),
+            "--isolated" | "--recreate" => return Err(R::IsolatedOrRecreate),
+            "-d" | "--detach" | "--background" | "--attach" | "--reattach" => {
+                return Err(R::DetachOrReattach)
+            }
+            "_loopback" => return Err(R::Loopback),
+            _ => return Err(R::UnknownFlag),
+        }
+    }
+    if !rig {
+        Err(R::RigMissing)
+    } else if !json {
+        Err(R::JsonNotStream)
+    } else if !report {
+        Err(R::ReportFileMissing)
+    } else if !no_daemon {
+        Err(R::DaemonMode)
+    } else if !marker {
+        Err(R::MarkerMissing)
+    } else if !command {
+        Err(R::CommandMissing)
+    } else {
+        Ok(())
+    }
 }

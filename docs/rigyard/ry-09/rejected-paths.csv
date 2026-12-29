@@ -1,1 +1,26 @@
 kind,name,path,why,test,upstream_change
+argv,bare_or_shim_form,the shim and the bare offrig form,the shim in auto mode and the bare form can fall back to the host,rejects_bare_or_shim_form,none_needed
+argv,loopback,offrig _loopback,runs the command on the client through a local worker,rejects_loopback,none_needed
+argv,shell_or_mcp,offrig shell and offrig mcp,interactive and agent surfaces have no run to track,rejects_shell_or_mcp,none_needed
+argv,detach_or_reattach,detach or attach or reattach or ps or kill or cancel of a run,there is no run id so a run cannot be looked up or killed or reattached by id,rejects_detach_or_reattach,run_id + status_by_id + kill_by_id
+argv,rig_missing,a run with no explicit rig,a missing rig resolves through config to the implicit local container rig,rejects_rig_missing,none_needed
+argv,rig_local,--rig local,the local rig is the implicit container rig and not a selected target,rejects_rig_local,none_needed
+argv,tty,-t or --tty,a pty merges stdout and stderr so the stream and the exit evidence are lost,rejects_tty,none_needed
+argv,port_forward,-p or -R or --port or --reverse-port,forwards keep a listener on the client after the run,rejects_port_forward,none_needed
+argv,isolated_or_recreate,--isolated or --recreate,sandbox deletion and reset semantics are not proven,rejects_isolated_or_recreate,none_needed
+argv,secret_or_inherited_env,--secret or -e KEY without a value,inherited and secret values bypass the transfer rules of RY-10,rejects_secret_or_inherited_env,none_needed
+argv,json_not_stream,--json or --json=summary or no stream flag,without the event stream there is no run start and no terminal event to classify,rejects_json_not_stream,none_needed
+argv,report_file_missing,a run with no --report-file,the report file is the second witness of the terminal event,rejects_report_file_missing,none_needed
+argv,conflict_not_fail,--conflict with any value but fail,only the fail policy keeps exit 124 distinguishable,rejects_conflict_not_fail,none_needed
+argv,daemon_mode,a run without --no-daemon,what a daemon does to a run when the client dies is not proven and the daemon outlives the client,rejects_daemon_mode,run_id + kill_by_id
+argv,marker_missing,a run without -e RIGYARD_ATTEMPT_ID,without the marker a probe cannot find the run on the rig,rejects_marker_missing,none_needed
+argv,marker_mismatch,a marker that is not this attempt's id,a probe would find or miss the wrong run,rejects_marker_mismatch,none_needed
+argv,unknown_flag,any flag not on the allow list,the allow list is closed,rejects_unknown_flag,none_needed
+argv,command_missing,a run with nothing after the separator,there is nothing to run,rejects_command_missing,none_needed
+start,unknown_attempt,a start with an attempt id nobody issued,there is no row to claim,refuses_a_start_with_an_attempt_id_nobody_issued,none_needed
+start,stale_generation,a start with an old or forged generation,the fence of RY-08 must be able to cut off an old owner,refuses_a_start_with_an_old_generation,none_needed
+start,already_started,a replay of a start that was already claimed,a claim happens once so a replay cannot launch a second client,a_claim_launches_once_and_a_replay_of_the_same_ticket_is_refused,none_needed
+start,attempt_closed,a start with the id of an attempt that ended,an old attempt id must never launch again,refuses_a_start_with_the_id_of_an_attempt_that_already_ended,none_needed
+start,prior_unknown,any second attempt for a job that ever ended unknown even after it was resolved,a probe proves a process gone but never that the command did not run so a retry can duplicate a side effect,an_unknown_attempt_keeps_its_reservation_quarantined_and_blocks_a_second_attempt,run_id + status_by_id
+start,open_attempt,a second attempt while the first is still open,one job runs one attempt at a time,a_second_attempt_is_refused_while_the_first_is_open,none_needed
+start,job_cancelled,an attempt for a job whose cancel was requested,a cancelled job must not start again,a_second_attempt_is_refused_after_a_cancel_was_requested_for_the_job,none_needed
