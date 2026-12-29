@@ -14,7 +14,7 @@ Ref #868, part of #852. Documents only: nothing is renamed, built or tested by t
 
 | Line | Status | Evidence |
 |---|---|---|
-| Name availability table dated and sourced per row, the rubric with its scores, the working name with two runners-up | PASS | Table and transcripts dated 2026-12-29 UTC. Rubric, scores and decision rule in name-availability.md: working name `rigyard` (8), runners-up `yardrig` (9, under the 2-point margin) and `rigyardctl` (8), chosen by the panel rule of #852 and not by the owner. Trademarks, `.io` and Homebrew taps say "not re-checked" and hold nothing up. |
+| Name availability table dated and sourced per row, the rubric with its scores, the working name with two runners-up | PASS | Table and transcripts dated 2026-12-29 UTC. Rubric, scores and decision rule in name-availability.md: working name `rigyard` (8), kept by the ten-seat panel of #852 (7 of 10) and not chosen by the owner, with runners-up `yardrig` (8) and `rigyardctl` (8) after a tie that keeps the name in use; five conditions and the open disagreement are recorded there and at OQ-1. Trademarks, `.io` and Homebrew taps say "not re-checked" and hold nothing up. |
 | Staged plan with a compatibility window for CLI, MCP, config and journal, each with a test idea | PASS | migration-plan.md, "Stages" and "Compatibility window per surface". The test ideas are PROPOSED: none was written or run. |
 | A rollback plan per stage | PASS | The last column of the "Stages" table. |
 | Repository rename listed as a separate step that stays with the owner, not scheduled | PASS | migration-plan.md, "The repository rename is a separate decision and is not scheduled" and decision OQ-6. |

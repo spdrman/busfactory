@@ -38,9 +38,9 @@ Domains and trademarks were not checked for these.
 
 ## Rubric, scores and the working name
 
-**The working name is `rigyard`. It was chosen by the review-panel rule of #852 from the rubric below, not by the owner, and it is not a reservation and not a rename.** The scoring was done in this ticket by its worker from the transcripts above; a re-score by the panel replaces it. Nothing waits for anybody.
+**The working name is `rigyard`. The ten-seat review panel of #852 kept it, 7 seats of 10, with `yardrig` and `rigyardctl` as runners-up ([panel record](https://github.com/spdrman/busfactory/issues/868#issuecomment-8175572800)). The owner did not choose it. It is a working name for my own machines: not a reservation, not a rename, and nothing is published or bought under it.**
 
-The anchors and the decision rule were written down before the scores were added up.
+How the table below came about: my first scoring of this table was done by one person, from the transcripts above, and **no ten-seat session scored it**. It gave yardrig 9, rigyard 8, rigyardctl 8, rigyard-sched 6. The panel then went through the lookups again with the same anchors and equal weights, and the table below is its re-score.
 
 | Criterion | 3 | 2 | 1 | 0 |
 |---|---|---|---|---|
@@ -49,22 +49,58 @@ The anchors and the decision rule were written down before the scores were added
 | C3 how much CLI, MCP, config and doc naming the name forces me to change | nothing beyond the rename itself, derived names are valid identifiers | the command word differs from the product word | every name in the EPIC, the sub-issues and this plan changes, or derived names need a second spelling | both |
 | C4 how it reads next to Offrig and Wave Factory | one short word of the same kind, distinct | readable but easy to mix up with one of them | long or internal sounding | clashes |
 
-**Decision rule:** the highest total is the working name, unless the margin over the name already used in the EPIC is less than 2. One anchor step on a criterion is within what a single scorer can tell apart by judgment, so a lead of one point does not justify moving the EPIC, 18 issue texts and the open pull requests that already carry the name. Ties and one-point margins keep the name in use.
+**Decision rule (equal weights, written before any total was known):** the highest total is the working name, unless its lead over the name already used in the EPIC is less than 2. The rule exists because one anchor step is within what a scorer can tell apart by judgment, and a switch touches the EPIC, the sub-issues and the open pull requests that already carry the name. Ties and one-point leads keep the name in use.
 
 | Name | C1 | C2 | C3 | C4 | Total | Why |
 |---|---|---|---|---|---|---|
-| rigyard | 2 | 0 | 3 | 3 | **8** | C1: free on crates.io, npm and Homebrew, taken on PyPI where I do not publish. C2: the PyPI project is an exact match, runs builds and tests in containers and answers to the command `rigyard`; the active GitHub org `rigyard` is in the same space. C3: the name is already in every planning text, `rigyard_*`, `RIGYARD_*` and `rigyard/` are valid identifiers. C4: rig plus yard, a yard where rigs are scheduled, short like Offrig. |
-| yardrig | 3 | 3 | 1 | 2 | **9** | C1 and C2: free in the five places and no repo of that name. C3: every name in the EPIC, the sub-issues and this plan would change. C4: reads as a rig in a yard, ends in "rig" like Offrig and is easy to mix up with it. |
+| rigyard | 2 | 0 | 3 | 3 | **8** | C1: free on crates.io, npm and Homebrew, taken on PyPI where I do not publish. C2: the PyPI project is an exact match, runs builds and tests in containers and answers to the command `rigyard`; the active GitHub org `rigyard` is in the same space. C3: the name is already in every planning text, and `rigyard_*`, `RIGYARD_*` and `rigyard/` are valid identifiers. C4: rig plus yard, a yard where rigs are scheduled, short like Offrig. |
+| yardrig | 3 | 2 | 1 | 2 | **8** | C1: free in the five places. C2 moved from 3 to 2 in the panel's pass: yardrig is `rigyard` with the two halves swapped, and the PyPI CLI and the GitHub org are in my field, so it fits "only names that share a letter run" better than "nothing found" (four of ten seats would have left it at 3). C3: every name in the EPIC, the sub-issues and this plan would change. C4: reads as a rig in a yard, ends in "rig" like Offrig and is easy to mix up with it. |
 | rigyardctl | 3 | 1 | 2 | 2 | **8** | C1: free. C2: contains `rigyard`, so it reads as a tool of the org and project it collides with. C3: the command differs from the product word. C4: long for a command and sounds like an admin tool. |
 | rigyard-sched | 3 | 1 | 1 | 1 | **6** | C1: free. C2: contains `rigyard`. C3: hyphen and underscore forms both appear (`rigyard_sched_submit`). C4: long, sounds internal. |
 
-**Result:** yardrig leads by one point, which is under the margin, so the working name stays **`rigyard`**. The runners-up are **`yardrig`** (highest raw score) and **`rigyardctl`** (the fallback for the command word only, see below). The scores are mine and a different scorer could move a point either way; the plan is written so that the name is data (see "How the working name is used" in the plan), and a switch costs one search-and-replace pass over the files in this folder plus the rename passes of the other tickets.
+**Result:** rigyard, yardrig and rigyardctl tie at 8, and a tie keeps the name in use, so the working name stays **`rigyard`**. The runners-up are **`yardrig`** and **`rigyardctl`**.
 
 **What this gives up:**
-- `rigyard` is not free: the PyPI project and the active org share the word. If I ever publish a Python wrapper or want the GitHub org, the word is not available.
-- A person who has the Python `rigyard` installed can get the wrong binary on PATH. The plan answers that in the tool, not the name: `rigyard doctor` reports another `rigyard` earlier on PATH (a test idea in the plan). Only if that proves not enough does the command word move to the runner-up `rigyardctl` (a symlink name, no other change).
-- Domains and trademarks were not re-checked. `rigyard.com`, `.net` and `.app` are registered by somebody else, which matters only if I ever want a site, and nothing here buys or publishes a name.
-- If the panel scores C2 as double weight, `yardrig` wins by four points, and the cost is the rename pass above.
+- The word is not mine on PyPI or as a GitHub org and never will be. Anyone searching for it finds two other projects in the same field first. If I ever want a public launch under one name everywhere, I pay for a rename then, and it costs more than the replacements it costs today.
+- A person who has the Python `rigyard` installed can get the wrong binary on PATH. The plan answers that with a required test (condition 3 below) and a prepared fallback (condition 4).
+- Domains and trademarks were not re-checked. `rigyard.com`, `.net` and `.app` are registered by somebody else, which matters only if I ever want a site.
+- **The double weight on C2 was not applied.** Counting same-field collisions twice was suggested after the totals were known, and nothing in the rubric asked for it beforehand, so using it now would be picking the weight to get a result. For the record, it would give yardrig 10 to 8 on the panel's scores (12 to 8 on my first scores), which is a switch.
+
+## Conditions that come with the working name
+
+1. **Re-decide once more at the S2 gate**, before the first release that carries the name. The lookups are rerun then (they are cheap) with the same rubric and rule. After S2 the name only moves for a hard reason: a legal notice, or the PATH clash showing up in practice.
+2. **Nothing is published under `rigyard` on PyPI or npm**: no wrapper, no placeholder. Docs never say `pip install` or `uvx` anywhere near the word. The PyPI project is somebody else's code under my product's name.
+3. **The `rigyard doctor` check for another `rigyard` earlier on PATH is a required test of S2**, not an idea.
+4. **If that check ever fires on a machine I run, or the Python tool is installed where this one runs, the command word becomes `rigyardctl`** (a symlink name, nothing else changes) before S2 ships, not after.
+5. **Using the word as the public name of a release needs the trademark searches done by hand first**, since the Python CLI has used the word in this field since 2026-09-25 (its first PyPI upload).
+
+## Alternatives that were weighed
+
+1. **Switch to `yardrig` now.** Free in all five places, no clash on a PATH. It costs the counts below, while 18 tickets are in flight. Three seats wanted it (the security reviewer, the trademark-minded seat and the skeptic about irreversible costs): today is the cheapest day there will ever be, and C2 at 0 is the worst anchor on the sheet. The majority said no because `yardrig` is a weaker word (it ends like Offrig, it is the taken name backwards, and its domains and marks were never looked up), so I would risk paying for two renames instead of none.
+2. **Keep `rigyard` as the product word and ship the command as `rigyardctl` from the start.** It removes the PATH clash on day one and keeps every issue text as it is. Rejected for now because the command would differ from the product word in every doc line and example, it reads like an admin tool, and it still contains the taken name. It stays the prepared fallback of condition 4.
+
+## What a switch would cost
+
+Counted with `gh` and `rg` (case-insensitive, read only) when the panel met:
+
+| Where | Mentions |
+|---|---|
+| EPIC #852, title and body | 26 |
+| The 18 children #853 to #870, bodies plus the titles of #865 and #868 | 108 |
+| #799, #882 and the comments on #852 | 6 |
+| PR #880 and #881, titles and bodies | 6 |
+| PR #880 files: 39 files, all under `docs/rigyard/ry-16/` | 491 |
+| PR #881 files: 9 paths under `docs/rigyard/`, 8 with the word inside | 100 |
+| PR #884 | 0 |
+| main at `a773aaf` | 0 |
+
+That is 737 mentions today: 146 in tracker text and 591 in 48 files under `docs/rigyard/`, all prose and CSV, no code, nothing released. Branches without a PR were not counted.
+
+After the first release that carries the name (stage S2 of the plan) the same switch is a different animal: 30 CLI actions, 16 MCP tool names plus 3 control ops (and whichever of the 21 admin names get kept), 71 environment variables, the config folder with its table and keys, 2 crates, the formula symlink and the docs folder, and on top of that a second alias window (2 minor releases and 90 days for CLI and MCP, 3 and 180 for config) with three spellings alive in code and tests, plus fresh permission grants for every renamed MCP tool.
+
+## Disagreement that was not settled
+
+The skeptic's point: C3 already charges a challenger for the renames (yardrig scores 1 there), so the margin of 2 counts the same cost twice. Without the margin the first scores give yardrig by 1 and the panel's give a tie, which keeps the name in use anyway, so the outcome hangs on one judgment call (yardrig's C2). That is thin, and it is the reason for the second look at the S2 gate (condition 1) instead of calling the name final.
 
 ## Re-checking
 
