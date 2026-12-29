@@ -3,8 +3,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use busfactory_depot::cleanup::{
-    after_task, ceiling_entries, repo_of, retention_for_ceiling, sweep, trim_images, BusDocker,
-    ImageInfo, Policy, Resource,
+    after_task, repo_of, sweep, trim_images, BusDocker, ImageInfo, Policy, Resource,
 };
 use busfactory_depot::cleanup_docker::is_fleet_service;
 
@@ -281,31 +280,6 @@ fn only_a_service_of_this_fleet_makes_a_container_the_fleets() {
     assert!(!is_fleet_service("local", Some("depot-other-0194-1")));
     assert!(!is_fleet_service("local", Some("postgres")));
     assert!(!is_fleet_service("local", None));
-}
-
-#[test]
-fn the_state_dir_ceiling_shortens_retention_just_enough() {
-    let entries = [(1u64, 10u64), (2, 10), (3, 10), (5, 10), (7, 10)];
-    assert_eq!(retention_for_ceiling(&entries, 1000, 7), 7);
-    assert_eq!(retention_for_ceiling(&entries, 40, 7), 6);
-    assert_eq!(retention_for_ceiling(&entries, 30, 7), 4);
-    assert_eq!(retention_for_ceiling(&entries, 5, 7), 0);
-    assert_eq!(retention_for_ceiling(&[], 0, 7), 7);
-}
-
-#[test]
-fn luggage_count_toward_the_ceiling_along_with_logs_and_parcels() {
-    let day = 86_400_000u64;
-    let now = 10 * day;
-    let trips = [(9 * day, 10u64)];
-    let luggage = [(8 * day, 100u64), (2 * day, 100)];
-    let entries = ceiling_entries(&trips, &luggage, now);
-    assert_eq!(entries, [(1, 10), (2, 100), (8, 100)]);
-    assert_eq!(retention_for_ceiling(&entries, 120, 10), 7);
-    assert_eq!(
-        retention_for_ceiling(&ceiling_entries(&trips, &[], now), 120, 10),
-        10
-    );
 }
 
 #[tokio::test]

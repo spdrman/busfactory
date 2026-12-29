@@ -36,11 +36,12 @@ What the fleet guarantees, and what happens when parts of it break, is in [OPERA
 | `limits.max_execution_timeout_seconds` | 86400 |
 | `limits.max_memory_stall_minutes` | 15 |
 | `limits.retention_days` | 7 |
+| `cleanup.state_dir_ceiling` (output, parcels and luggage together; results younger than 24 hours stay even above it) | 50GiB |
 | `limits.parcel_upload_timeout_seconds` (one upload, start to end) | 900 |
 | `limits.report_settle_seconds` (how long a container may outlive its runner's report) | 120 |
 | `limits.max_concurrent_staging` (source uploads at once; clients wait up to a minute for a slot, and luggage it already has is not sent again) | 4 |
 
-There's no fleet-wide disk quota, so watch the state directory's disk. Retention removes old output, parcels and luggage, not passenger records.
+`cleanup.state_dir_ceiling` is not a hard quota, so watch the state directory's disk. The cleanup removes old output, parcels and luggage, not passenger records.
 
 ## Caching
 
@@ -95,6 +96,7 @@ Every `busfactory doctor --depot` check has a stable id and prints its fix under
 | a profile names an image the fleet does not approve | `profile` | set the profile's image to one the fleet approves, or approve it in the coordinator's config |
 | journal writes are slow and every handler lags | `journal-slow` | busfactory depot disk-probe, then busfactory depot state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer) |
 | passenger output and luggage share the journal's slow volume | `blob-on-journal` | busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart |
+| output, parcels and luggage are over cleanup.state_dir_ceiling and the cleanup can take no more | `state-ceiling` | raise [cleanup] state_dir_ceiling in the coordinator's config when the disk has the room, then busfactory depot reload; otherwise wait for results to pass 24 hours, or send less with each passenger (smaller parcels, a smaller source) |
 | reconcile passes keep running past limits.pass_budget_ms | `pass-over-budget` | busfactory depot queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --depot, journal-slow) |
 | a cancelled passenger stays cancel_requested because the bus never confirms the stop | `stop-unconfirmed` | busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force <passenger> |
 | Docker's data root sits on a network mount and passengers crawl | `docker-root-network` | set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no passengers running (needs root, so doctor only prints it); busfactory depot yard maintain <bus> first |

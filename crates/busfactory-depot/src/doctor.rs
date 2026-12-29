@@ -77,6 +77,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("profile", "a profile names an image the fleet does not approve", "set the profile's image to one the fleet approves, or approve it in the coordinator's config"),
     ("journal-slow", "journal writes are slow and every handler lags", "busfactory depot disk-probe, then busfactory depot state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer)"),
     ("blob-on-journal", "passenger output and luggage share the journal's slow volume", "busfactory depot state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
+    ("state-ceiling", "output, parcels and luggage are over cleanup.state_dir_ceiling and the cleanup can take no more", "raise [cleanup] state_dir_ceiling in the coordinator's config when the disk has the room, then busfactory depot reload; otherwise wait for results to pass 24 hours, or send less with each passenger (smaller parcels, a smaller source)"),
     ("pass-over-budget", "reconcile passes keep running past limits.pass_budget_ms", "busfactory depot queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --depot, journal-slow)"),
     ("stop-unconfirmed", "a cancelled passenger stays cancel_requested because the bus never confirms the stop", "busfactory depot buses for the bus, ssh <bus> docker rm -f <container> if it still runs, then busfactory depot cancel --force <passenger>"),
     ("docker-root-network", "Docker's data root sits on a network mount and passengers crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no passengers running (needs root, so doctor only prints it); busfactory depot yard maintain <bus> first"),
@@ -1033,6 +1034,14 @@ pub async fn examine(config: &DepotConfig) -> Report {
                     seen = Some(reply);
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
                         checks.extend(queue_checks(&queue));
+                    }
+                    if let Ok(Ok(fleet)) = tokio::time::timeout(PROBE, client.fleet_status()).await
+                    {
+                        checks.extend(
+                            fleet
+                                .state_over_ceiling
+                                .map(|why| check("state ceiling", Verdict::Warn, why)),
+                        );
                     }
                     if let Ok(answer) = tokio::time::timeout(PROBE, client.pending_reload()).await {
                         checks.extend(unapplied_check(&answer));

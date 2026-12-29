@@ -97,6 +97,7 @@ pub struct Coordinator {
     pass_window_ms: Mutex<VecDeque<u64>>,
     stale_reads: Mutex<Vec<(String, u64)>>,
     placement_held: Mutex<Option<(u64, String)>>,
+    over_ceiling: Mutex<Option<String>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
     over_budget: Mutex<OverBudget>,
@@ -462,6 +463,7 @@ impl Coordinator {
             pass_window_ms: Mutex::default(),
             stale_reads: Mutex::default(),
             placement_held: Mutex::default(),
+            over_ceiling: Mutex::default(),
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
             over_budget: Mutex::default(),
@@ -2026,17 +2028,12 @@ impl Coordinator {
         max_bytes: u32,
     ) -> Result<LogPage, DepotError> {
         let max = max_bytes.min(MAX_LOG_PAGE_BYTES) as usize;
-        let (record, (mut page, mut end, mut truncated)) = {
+        let (record, purged_by, (mut page, mut end, mut truncated)) = {
             let db = self.readers.get()?;
             let record = owned(&db, who, passenger)?;
-            let kept = store::logs(
-                &db,
-                self.config().server.blob_dir(),
-                &record.passenger.trip.id.to_string(),
-                cursor,
-                max,
-            )?;
-            (record, kept)
+            let trip = record.passenger.trip.id.to_string();
+            let kept = store::logs(&db, self.config().server.blob_dir(), &trip, cursor, max)?;
+            (record, self.purged_by(&db, &trip)?, kept)
         };
         let settled = record.passenger.state.is_settled();
         let engine_only = self.config().server.bus_url.is_none();
@@ -2065,10 +2062,11 @@ impl Coordinator {
         }
         let next_cursor = page.last().map_or(cursor, |c| c.seq);
         Ok(LogPage {
-            eof: settled && next_cursor >= end,
+            eof: settled && (purged_by.is_some() || next_cursor >= end),
             chunks: page,
             next_cursor,
             truncated,
+            purged_by,
         })
     }
 
@@ -2435,6 +2433,7 @@ impl Coordinator {
             .iter()
             .map(|(call, age_ms)| format!("{call} {} s old", age_ms / 1000))
             .collect();
+        status.state_over_ceiling = lock(&self.over_ceiling).clone();
         status.placement_wait = lock(&self.placement_held)
             .as_ref()
             .map(|(since, why)| format!("{why}, for {} s", now.saturating_sub(*since) / 1000));

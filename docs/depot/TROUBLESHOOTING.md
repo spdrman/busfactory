@@ -25,6 +25,7 @@ busfactory depot status <passenger> --json
 | exit 137, `oom` | over the memory limit | use a bigger profile |
 | required parcel missing | the pattern is anchored at the passenger's directory, and a bare directory matches nothing | write `dist/**` |
 | output says truncated | over `max_log_per_passenger`, or the runner lost the coordinator | write big logs to a parcel |
+| "purged by the cleanup, limit ..." | the result is past `limits.retention_days`, or older than 24 hours and the state directory was over `cleanup.state_dir_ceiling` | fetch results sooner, or raise the setting it names |
 | cancel stays `cancel_requested` | the manager can't confirm the task is gone, often an unreachable bus | bring the bus back |
 | a driver says the command wasn't run | a routed command and depot failed | fix depot; see [ROUTING.md](ROUTING.md) |
 

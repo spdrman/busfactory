@@ -254,29 +254,3 @@ pub async fn after_task(bus: &dyn BusDocker, service: &str) -> Result<Freed, Str
         ))
     }
 }
-
-pub fn ceiling_entries(
-    trips: &[(u64, u64)],
-    luggage: &[(u64, u64)],
-    now_ms: u64,
-) -> Vec<(u64, u64)> {
-    trips
-        .iter()
-        .chain(luggage)
-        .map(|(at_ms, bytes)| (now_ms.saturating_sub(*at_ms) / 86_400_000, *bytes))
-        .collect()
-}
-
-pub fn retention_for_ceiling(entries: &[(u64, u64)], ceiling: u64, retention_days: u32) -> u32 {
-    (0..=retention_days)
-        .rev()
-        .find(|days| {
-            entries
-                .iter()
-                .filter(|(age, _)| *age <= u64::from(*days))
-                .map(|(_, bytes)| bytes)
-                .sum::<u64>()
-                <= ceiling
-        })
-        .unwrap_or(0)
-}
