@@ -1,0 +1,75 @@
+kind,old,new,status,reason
+cli,serve,-,dropped,there is no coordinator: every client process drives its own job against the shared journal and ledger
+cli,run,run,carried,same words; output and exit code of the command pass through
+cli,submit,submit,carried,prints the job id and starts a detached driver unless --no-driver is given
+cli,passengers,list,carried,old name still answers with one stderr line
+cli,status,status,carried,one job; with no id the same view as queue
+cli,wait,wait,carried,exit code of the job; 232 when it gave up first
+cli,logs,logs,carried,combined stdout and stderr of the latest attempt
+cli,parcels,-,dropped,luggage and parcel blobs are not carried over (RY-16 import map); receipts list artifacts
+cli,cancel,cancel,carried,a queued job leaves the queue; a running job gets TERM through the launcher
+cli,retry,retry,carried,always a new job; an unknown earlier outcome needs --acknowledge-unknown
+cli,buses,hosts,carried,old name still answers with one stderr line
+cli,reload,-,dropped,no daemon holds configuration; every process reads it when it starts
+cli,restart,-,dropped,no daemon to restart
+cli,bus,-,dropped,Swarm bus roster; RY-01 map retires the code behind it until RY-17
+cli,yard,-,dropped,Swarm maintenance yard; RY-01 map retires the code behind it until RY-17
+cli,cache,-,dropped,Swarm build cache bookkeeping; RY-01 map retires the code behind it until RY-17
+cli,state,-,deferred,the state is two SQLite files in one directory; a move command needs its own verified procedure (RY-08)
+cli,guard,-,dropped,Swarm guard service; RY-01 map retires the code behind it until RY-17
+cli,audit,audit,carried,ledger events in order
+cli,queue,queue,carried,waiting and running jobs with the reason for each wait; and the hosts
+cli,report,report,carried,counts of jobs; attempts; receipts; held attempts and outcomes
+cli,config,-,deferred,Rigyard reads environment variables only so far; a config file is a later piece (RY-16 stage S3)
+cli,lab-host,-,dropped,Swarm lab host; RY-01 map retires the code behind it until RY-17
+cli,backup-drill,-,deferred,backup and restore of the two state files needs its own tested procedure (RY-08 rollback)
+cli,backup-restore,-,deferred,backup and restore of the two state files needs its own tested procedure (RY-08 rollback)
+cli,backup-status,-,deferred,backup and restore of the two state files needs its own tested procedure (RY-08 rollback)
+cli,failover,-,dropped,one coordinator host does not exist here; so there is nothing to fail over
+cli,tune,hosts limit,carried,slots and headroom of a host through the ledger
+cli,disk-probe,-,dropped,Swarm disk probe; RY-01 map retires the code behind it until RY-17
+cli,probe,hosts probe,carried,new code: it probes this machine; not a Swarm bus
+cli,-,doctor,new,checks state; launcher; the command word on PATH; competing wrappers and the routing
+cli,-,route install,new,opt-in routing; nothing is installed without this command
+cli,-,route uninstall,new,restores every file it touched byte for byte
+cli,-,route status,new,what is installed and whether the files still match
+cli,-,mcp,new,the MCP server on stdio
+cli,-,tui,new,the status screen
+mcp,depot_submit,rigyard_submit,carried,needs --allow submit
+mcp,depot_status,rigyard_status,carried,read only
+mcp,depot_passengers,rigyard_list,carried,rigyard_passengers is accepted as a call name; read only
+mcp,depot_wait,rigyard_wait,carried,read only; a notifications/cancelled for the request ends the wait with no answer
+mcp,depot_logs,rigyard_logs,carried,read only; a bounded page by byte offset
+mcp,depot_cancel,rigyard_cancel,carried,needs --allow control
+mcp,depot_retry,rigyard_retry,carried,needs --allow submit
+mcp,depot_buses,rigyard_hosts,carried,rigyard_buses is accepted as a call name; read only
+mcp,depot_queue,rigyard_queue,carried,read only
+mcp,depot_cache_list,-,dropped,Swarm build cache; the code behind it is retired until RY-17
+mcp,depot_parcels,-,dropped,parcel blobs are not carried over; the receipt lists artifacts
+mcp,depot_fetch_parcel,-,dropped,parcel blobs are not carried over; a local job writes its files where it runs
+mcp,depot_setup_plan,-,dropped,Swarm fleet onboarding; retired until RY-17
+mcp,depot_setup_apply,-,dropped,Swarm fleet onboarding; retired until RY-17
+mcp,depot_setup_verify,-,dropped,Swarm fleet onboarding; retired until RY-17
+mcp,depot_probe_hosts,-,dropped,the local probe is the CLI command hosts probe; a tool that writes the ledger on a read only server is not wanted
+mcp,depot_audit,rigyard_audit,carried,read only
+mcp,depot_backup_drill,-,deferred,backup and restore of the two state files needs its own tested procedure (RY-08 rollback)
+mcp,depot_backup_restore,-,deferred,backup and restore of the two state files needs its own tested procedure (RY-08 rollback)
+mcp,depot_backup_status,-,deferred,backup and restore of the two state files needs its own tested procedure (RY-08 rollback)
+mcp,depot_bus_check_in,-,dropped,Swarm bus roster; retired until RY-17
+mcp,depot_bus_check_out,-,dropped,Swarm bus roster; retired until RY-17
+mcp,depot_bus_role,-,dropped,Swarm bus roster; retired until RY-17
+mcp,depot_cache_drop,-,dropped,Swarm build cache; retired until RY-17
+mcp,depot_cache_status,-,dropped,Swarm build cache; retired until RY-17
+mcp,depot_config_set,-,deferred,Rigyard reads environment variables only so far; a config file is a later piece (RY-16 stage S3)
+mcp,depot_disk_probe,-,dropped,Swarm disk probe; retired until RY-17
+mcp,depot_failover,-,dropped,one coordinator host does not exist here; so there is nothing to fail over
+mcp,depot_guard_update,-,dropped,Swarm guard service; retired until RY-17
+mcp,depot_lab_host,-,dropped,Swarm lab host; retired until RY-17
+mcp,depot_probe,-,dropped,Swarm bus probe; the local probe is the CLI command hosts probe
+mcp,depot_reload,-,dropped,no daemon holds configuration; every process reads it when it starts
+mcp,depot_report,rigyard_report,carried,read only
+mcp,depot_restart,-,dropped,no daemon to restart
+mcp,depot_state_move,-,deferred,the state is two SQLite files in one directory; a move needs its own verified procedure (RY-08)
+mcp,depot_tune,rigyard_tune,carried,needs --allow admin
+mcp,depot_yard_maintain,-,dropped,Swarm maintenance yard; retired until RY-17
+mcp,-,rigyard_doctor,new,read only

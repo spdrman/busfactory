@@ -197,7 +197,9 @@ pub fn supervise(spec: &LaunchSpec, report_path: &Path) -> i32 {
         } else {
             found.reasons.join("; ")
         };
-        eprintln!("rigyard-launch: protection: {} ({shown})", found.level);
+        if std::env::var_os("RIGYARD_LAUNCH_QUIET").is_none() {
+            eprintln!("rigyard-launch: protection: {} ({shown})", found.level);
+        }
         if found.level < spec.min_level {
             break 'job Ending::Refused {
                 reason: format!(
@@ -267,6 +269,7 @@ pub fn supervise(spec: &LaunchSpec, report_path: &Path) -> i32 {
         }
         shim.arg("--").args(&report.args);
         shim.envs(&report.bound_env)
+            .env_remove("RIGYARD_LAUNCH_QUIET")
             .stdin(Stdio::null())
             .process_group(0);
         if let Some(cwd) = &spec.cwd {

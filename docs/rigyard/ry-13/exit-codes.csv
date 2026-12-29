@@ -1,0 +1,15 @@
+code,name,meaning,depot_equivalent
+220,usage,bad arguments or a request the command cannot make sense of,201 validation
+221,state,the journal or the ledger could not be opened or written,202 transport
+222,refused,no host can ever run the job; the constraint is named,206 unschedulable
+223,cancelled,the job was cancelled before it ended,203 cancelled
+224,queue_expired,the job waited longer than its queue timeout and was cancelled,-
+225,launch_failed,the launcher could not start or lost the command; the end may be unknown,205 infrastructure
+226,protection_refused,the job needs a protection level this host cannot give; nothing started,-
+227,outcome_unknown,the end of the job is not proven; it is held and never retried by itself,207 unknown
+228,retry_ambiguous,retry refused because the earlier attempt may already have had effects,-
+229,route,installing or removing the opt-in routing failed or found a changed file,-
+230,not_found,no such job,-
+231,doctor,doctor found a problem,-
+232,wait_expired,wait gave up first; the job goes on,209 wait expired
+233,timed_out,the job hit its execution timeout,204 timed out
