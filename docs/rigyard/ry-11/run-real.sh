@@ -16,6 +16,7 @@ stage() {
 }
 
 red() {
+    cargo build --locked -p busfactory-rigyard-offrig --examples || return 1
     RIGYARD_REQUIRE_REAL=1 cargo test --locked -p busfactory-rigyard-offrig --test real_863 --no-fail-fast -- --nocapture --test-threads=1
 }
 
@@ -47,6 +48,7 @@ fetch_release() {
 }
 
 green() {
+    cargo build --locked -p busfactory-rigyard-offrig --examples || return 1
     client="$WORK/target-offrig/release/offrig"
     release=$(ls "$WORK"/rel/x/offrig-"$TAG"-*/bin/offrig 2>/dev/null | head -n1)
     RIGYARD_REQUIRE_REAL=1 RIGYARD_REAL_OFFRIG="$client" RIGYARD_REAL_OFFRIG_RELEASE="$release" \
