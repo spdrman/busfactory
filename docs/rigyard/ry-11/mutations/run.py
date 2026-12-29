@@ -9,7 +9,7 @@ MUTATIONS = [
     ("M01", DISPATCH, "if !ledger.active()?.iter().any(|open| open == admitted) {", "if false {",
      "reservation is not checked against the ledger", ["unsupported_863", "reservation"]),
     ("M02", DISPATCH, ".is_some_and(|p| *p != rig)", ".is_some_and(|_| false)",
-     "a pinned target that differs from the rig is ignored", ["unsupported_863", "another_host_than"]),
+     "a pinned target that differs from the rig is ignored", ["unsupported_863", "alias_on_the_reserved_host"]),
     ("M03", DISPATCH, "if !on_reserved_host\n", "if false\n",
      "the rig need not be an alias of the reserved host", ["unsupported_863", "ledger_placed"]),
     ("M04", DISPATCH, "if job.placement.allow_fallback {", "if false {",
@@ -21,9 +21,9 @@ MUTATIONS = [
     ("M07", DISPATCH, "if let Err(reason) = self.pin.verify(&self.offrig) {", "if let Err(reason) = Ok::<(), Unsupported>(()) {",
      "the adapter does not check the pin", ["pin_863", "extra_byte"]),
     ("M08", DISPATCH, "if !digest.eq_ignore_ascii_case(&self.sha256) {", "if false {",
-     "the checksum is not compared", ["pin_863", "extra_byte", "recheck"]),
+     "the checksum is not compared", ["pin_863", "extra_byte"]),
     ("M09", WRAP, "if let Err(reason) = strict.pin.verify(Path::new(program)) {", "if let Err(reason) = Ok::<(), Unsupported>(()) {",
-     "the wrapper does not check the pin again", ["pin_863", "recheck"]),
+     "the wrapper does not check the pin again", ["pin_863", "checks_the_pin_again"]),
     ("M10", WRAP, "if named != [strict.rig.as_str()] || intended.ok().as_deref() != Some(strict.rig.as_str()) {", "if false {",
      "the wrapper does not compare the rig with the persisted intent", ["pin_863", "persisted_intent"]),
     ("M11", WRAP, ".env_clear()\n            .envs(clean_env());", ".envs(clean_env());",
@@ -50,11 +50,13 @@ def run(test, filters):
     done = subprocess.run(command, capture_output=True, text=True)
     text = done.stdout + done.stderr
     failed = 0
+    ran = 0
     for line in text.splitlines():
         if line.startswith("test result:") and " failed" in line:
+            ran += int(line.split(";")[0].split()[-2]) + int(line.split(";")[1].split()[0])
             failed += int(line.split(";")[1].split()[0])
     built = "could not compile" not in text
-    return done.returncode, failed, built
+    return done.returncode, failed, built, ran
 
 
 def main():
@@ -71,10 +73,10 @@ def main():
         test, filters = selection[0], selection[1:]
         try:
             open(path, "w").write(original.replace(old, new))
-            code, failed, built = run(test, filters)
+            code, failed, built, ran = run(test, filters)
         finally:
             open(path, "w").write(original)
-        result = "BUILD-ERROR" if not built else ("CAUGHT" if code != 0 and failed > 0 else "SURVIVED")
+        result = "BUILD-ERROR" if not built else ("NO-TEST-RAN" if ran == 0 else ("CAUGHT" if code != 0 and failed > 0 else "SURVIVED"))
         total += 1
         caught += result == "CAUGHT"
         print(f"MUTATION|{ident}|{result}|failed={failed}|{what}", flush=True)

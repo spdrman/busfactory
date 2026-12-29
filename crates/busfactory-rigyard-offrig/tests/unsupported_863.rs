@@ -286,3 +286,17 @@ fn a_job_the_ledger_placed_on_another_host_is_not_sent_to_the_rig_it_named_863()
     assert!(lab.invocations().is_empty());
     assert!(lab.effects().is_empty());
 }
+
+#[test]
+fn a_job_pinned_to_another_alias_on_the_reserved_host_is_refused_863() {
+    let mut lab = Lab::new(&[("rig-a", Mode::Far, "m1"), ("rig-b", Mode::Far, "m1")], 2);
+    let mut job = lab.job(97, "rig-a", &["ok", "T"]);
+    job.placement.pinned_target = Some("rig-b".into());
+    let admitted = lab.admit(&job);
+    match lab.dispatch(&admitted, uid(970)) {
+        Err(Error::Unsupported(Unsupported::RigNotReserved)) => {}
+        other => panic!("{:?}", other.map(|d| d.state)),
+    }
+    assert!(lab.invocations().is_empty());
+    assert!(lab.effects().is_empty());
+}

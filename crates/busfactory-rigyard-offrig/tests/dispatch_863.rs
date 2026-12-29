@@ -21,6 +21,7 @@ fn an_admitted_command_runs_once_on_the_reserved_rig_with_an_explicit_rig_863() 
     let runs = lab.runs();
     assert_eq!(runs.len(), 1, "one admitted command is one client run");
     let argv = strings(&runs[0]["argv"]);
+    println!("ARGV|admitted-run|{}", runs[0]["argv"]);
     assert_eq!(argv[0], "run");
     assert_eq!(flag_values(&argv, "--rig"), ["rig-a"]);
     assert!(argv.contains(&"--json=stream".to_string()));
@@ -55,6 +56,13 @@ fn the_client_gets_a_clean_environment_no_stdin_and_its_own_process_group_863() 
     assert_eq!(lab.run(&admitted, uid(1002)), 0);
 
     let run = &lab.runs()[0];
+    println!(
+        "ENV|clean-environment|names={} no_telemetry={} stdin={} pgid_is_pid={}",
+        run["env_names"],
+        run["no_telemetry"],
+        run["stdin"],
+        run["pgid"] == run["pid"]
+    );
     let names = strings(&run["env_names"]);
     assert!(
         !names.contains(&"RY11_CANARY_SECRET".to_string()),
@@ -108,6 +116,7 @@ fn two_rig_names_for_one_host_share_one_slot_and_each_job_keeps_its_own_rig_863(
         .iter()
         .map(|run| flag_values(&strings(&run["argv"]), "--rig"))
         .collect();
+    println!("ARGV|alias-rigs|{rigs:?}");
     assert_eq!(rigs, [["rig-a"], ["rig-b"]]);
     assert_eq!(
         lab.effects(),
@@ -130,6 +139,13 @@ fn a_rig_that_was_removed_ends_rejected_and_nothing_runs_anywhere_863() {
     let seen = sampler.stop();
 
     assert_eq!(code, 10);
+    println!(
+        "PROCS|rig-removed|argv={}|command_processes={}|far_effects={}|client_effects={}",
+        lab.runs()[0]["argv"],
+        seen.len(),
+        lab.effects().len(),
+        lab.ran_on_the_client()
+    );
     let receipts = lab.receipts(attempt);
     assert_eq!(receipts[0].outcome.class, OutcomeClass::Rejected);
     assert_eq!(
@@ -162,6 +178,13 @@ fn a_rig_that_is_unreachable_ends_rejected_and_nothing_runs_anywhere_863() {
     let seen = sampler.stop();
 
     assert_eq!(code, 10);
+    println!(
+        "PROCS|rig-unreachable|argv={}|command_processes={}|far_effects={}|client_effects={}",
+        lab.runs()[0]["argv"],
+        seen.len(),
+        lab.effects().len(),
+        lab.ran_on_the_client()
+    );
     let receipts = lab.receipts(attempt);
     assert_eq!(receipts[0].outcome.class, OutcomeClass::Rejected);
     assert_eq!(
@@ -181,6 +204,11 @@ fn the_detector_sees_a_command_that_runs_on_the_client_863() {
     let sampler = watch("TOKEN-LOCAL");
     assert_eq!(lab.run(&admitted, uid(1007)), 0);
     let seen = sampler.stop();
+    println!(
+        "PROCS|detector-control|command_processes={}|client_effects={}",
+        seen.len(),
+        lab.ran_on_the_client()
+    );
     assert!(
         !seen.is_empty(),
         "the process listing never showed the command"
