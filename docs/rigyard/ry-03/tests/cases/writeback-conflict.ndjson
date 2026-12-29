@@ -1,0 +1,4 @@
+{"type":"sync_complete","schema_version":1,"rig":"syn","sandbox":"syn-sb","sync":{}}
+{"type":"run_start","schema_version":1,"run_id":1,"rig":"syn","sandbox":"syn-sb","argv":["cargo","test"]}
+{"type":"stdout","data":"line\n"}
+{"type":"run_complete","schema_version":1,"exit_code":124,"signal":null,"duration_ms":5,"rig":"syn","sandbox":"syn-sb","sync":null,"writeback":{"files_written":0,"files_deleted":0,"bytes_transferred":0,"duration_ms":1,"policy":"fail","conflicts":[]},"telemetry":{},"error":{"code":"writeback_conflict","message":"Write-back aborted"}}
