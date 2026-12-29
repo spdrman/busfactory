@@ -429,12 +429,20 @@ fn restore(run: &mut Run, ledger: &mut Ledger, journal: &Journal) -> Result<Stri
             file.display()
         )
     };
+    let originals: Vec<Vec<u8>> = fs::read_dir(dir.join("saved"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| fs::read(entry.path().join("settings.local.json")).ok())
+                .collect()
+        })
+        .unwrap_or_default();
     for (i, kept) in journal.projects.iter().enumerate() {
         let settings = kept.root.join(SETTINGS);
         let now_bytes = read_if_there(&settings)?;
-        let ours = now_bytes
-            .as_ref()
-            .is_none_or(|bytes| String::from_utf8_lossy(bytes).contains(KEY));
+        let ours = now_bytes.as_ref().is_none_or(|bytes| {
+            String::from_utf8_lossy(bytes).contains(KEY) || originals.contains(bytes)
+        });
         if kept.existed {
             let copy = fs::read(dir.join(format!("settings-{i}")))
                 .map_err(|e| format!("the copy of {} is gone: {e}", settings.display()))?;
