@@ -118,7 +118,7 @@ fn hide_times(text: &str) -> String {
         if let Some(at) = line.find("finished in ") {
             line = format!("{}finished in <time>", &line[..at]);
         }
-        if line.starts_with("step ") && line.ends_with(" s") {
+        if line.starts_with("factory: step ") && line.ends_with(" s") {
             if let Some(at) = line.rfind(", ") {
                 line = format!("{}, <time> s", &line[..at]);
             }
@@ -170,23 +170,26 @@ impl World {
             &world.root.join("Cargo.toml"),
             "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
         );
-        write(
-            &world.root.join("Cargo.lock"),
-            "version = 4\n\n[[package]]\nname = \"tiny\"\nversion = \"0.1.0\"\n",
-        );
         write(&world.root.join("src/lib.rs"), "pub fn two() -> u8 { 2 }\n");
         write(&world.root.join("tests/it.rs"), TINY_TESTS);
         write(
             &world.root.join("warn/Cargo.toml"),
             "[package]\nname = \"warn\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
         );
-        write(
-            &world.root.join("warn/Cargo.lock"),
-            "version = 4\n\n[[package]]\nname = \"warn\"\nversion = \"0.1.0\"\n",
-        );
         write(&world.root.join("warn/src/lib.rs"), WARNING);
         write(&world.root.join("CHANGELOG.md"), CHANGES);
         write(&world.root.join(".gitignore"), "target/\n.claude/\n");
+        for manifest in ["Cargo.toml", "warn/Cargo.toml"] {
+            let mut lock = Command::new("cargo");
+            lock.current_dir(&world.root).args([
+                "generate-lockfile",
+                "--offline",
+                "--manifest-path",
+                manifest,
+            ]);
+            world.prepare(&mut lock);
+            assert!(lock.output().unwrap().status.success());
+        }
         world.git(&world.root, &["add", "--all"]);
         world.git(&world.root, &["commit", "--quiet", "-m", "start"]);
         let lane = base.join("alpha-lane-1");

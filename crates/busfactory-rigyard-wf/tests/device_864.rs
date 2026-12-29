@@ -100,10 +100,10 @@ fn the_same_device_name_in_two_projects_is_two_devices_864() {
 }
 
 #[test]
-fn a_device_hold_takes_no_slot_so_the_command_inside_it_can_still_be_admitted_864() {
+fn a_device_hold_counts_as_one_slot_and_the_command_inside_it_is_admitted_beside_it_864() {
     let rig = Rig::new();
     let alpha = with_devices(&rig, "alpha");
-    rig.machine("slots = 1", &[&alpha]);
+    rig.machine("slots = 2", &[&alpha]);
     rig.on(&alpha);
     let mut device = hold(&rig, &alpha, "lane A", "phone");
     device.wait_granted();
@@ -117,7 +117,25 @@ fn a_device_hold_takes_no_slot_so_the_command_inside_it_can_still_be_admitted_86
         .iter()
         .map(|h| h.slots_in_use)
         .sum();
-    assert_eq!(in_use, 1);
+    assert_eq!(in_use, 2);
+}
+
+#[test]
+fn with_one_slot_a_command_waits_behind_the_device_hold_and_says_why_864() {
+    let rig = Rig::new();
+    let alpha = with_devices(&rig, "alpha");
+    rig.machine("slots = 1", &[&alpha]);
+    rig.on(&alpha);
+    let mut device = hold(&rig, &alpha, "lane A", "phone");
+    device.wait_granted();
+    let mut compile = rig.spawn(&alpha, "lane A", "crate tiny", "compile");
+    assert!(compile.still_waiting());
+    assert_eq!(
+        compile.notes,
+        ["rigyard: waiting for a slot, 1 of 1 in use"]
+    );
+    device.close();
+    compile.wait_granted();
 }
 
 #[test]
