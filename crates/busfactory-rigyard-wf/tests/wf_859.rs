@@ -1279,3 +1279,31 @@ fn the_cgroup_tree_of_agent_sessions_keeps_its_memory_protection_859() {
         "RIGYARD_REQUIRE_HARD is set, and this check is not written yet"
     );
 }
+
+#[test]
+fn the_installed_build_lists_a_rigyard_waiter_in_the_machine_view_866() {
+    let wf = wf!();
+    let world = World::new(&wf.patched);
+    world.machine("slots = 1\nreserve_gb = 0", &["alpha"]);
+    let pid = std::process::id();
+    busfactory_rigyard_wf::holders::write(
+        &world.state(),
+        &busfactory_rigyard_wf::holders::Holder {
+            pid,
+            start: busfactory_rigyard_wf::holders::start_time(pid).unwrap(),
+            job: uuid::Uuid::now_v7(),
+            attempt: 1,
+            reservation: "waiter-866".to_string(),
+            what: "waiter of 866".to_string(),
+            kind: "test".to_string(),
+            project: world.path("alpha").display().to_string(),
+            agent: "lane".to_string(),
+            since: 1,
+            granted: false,
+        },
+    )
+    .unwrap();
+    let out = world.outcome(world.wf(&world.path("alpha"), &["machine"]));
+    assert_eq!(out.code, Some(0), "{}", describe(&out));
+    assert!(out.out.contains("waiter of 866"), "{}", out.out);
+}
