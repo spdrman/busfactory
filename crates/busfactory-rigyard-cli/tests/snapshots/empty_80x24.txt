@@ -1,0 +1,24 @@
+ rigyard   queued 0   running 0   held 0   settled 0   tick 1000
+┌ Jobs ────────────────────────────────────────────────────────────────────────┐
+│  ID       STATE       PROJECT      REASON OR COMMAND                         │
+│no jobs yet                                                                   │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ Hosts and reservations ──────────────────────────────────────────────────────┐
+│no host has been probed yet; run rigyard hosts probe                          │
+└──────────────────────────────────────────────────────────────────────────────┘
+ q quit   r refresh   up and down select
