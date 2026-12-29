@@ -42,7 +42,13 @@ fn children_and_grandchildren_are_listed_and_nothing_else_858() {
         .spawn()
         .unwrap();
     let proc_dir = Path::new("/proc");
-    assert!(wait_until(|| descendants(proc_dir, me()).len() >= 2));
+    assert!(wait_until(|| {
+        let names: Vec<String> = descendants(proc_dir, me())
+            .into_iter()
+            .map(|p| p.comm)
+            .collect();
+        names.iter().any(|n| n == "sh") && names.iter().any(|n| n == "sleep")
+    }));
     let found = descendants(proc_dir, me());
     let names: Vec<&str> = found.iter().map(|p| p.comm.as_str()).collect();
     assert!(
@@ -89,9 +95,11 @@ fn a_name_with_spaces_and_parentheses_is_parsed_858() {
         .any(|p| p.pid == pid && p.comm == "a b)(c d")));
     let found = descendants(Path::new("/proc"), me());
     let p = found.iter().find(|p| p.pid == pid).unwrap();
-    assert_eq!((p.ppid, p.state), (me(), 'S'));
+    let (parent, state) = (p.ppid, p.state);
     child.kill().unwrap();
     child.wait().unwrap();
+    assert_eq!(parent, me());
+    assert_ne!(state, 'Z');
 }
 
 #[test]

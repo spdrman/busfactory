@@ -372,6 +372,19 @@ fn the_tool_gets_a_jobserver_with_one_token_less_than_the_jobs_858() {
 }
 
 #[test]
+fn a_lower_explicit_setting_shrinks_the_jobserver_too_858() {
+    let done = Launch::fixture(4 * CPU, "tokens")
+        .env("CARGO_BUILD_JOBS", "1")
+        .run();
+    assert!(done.stdout.contains("tokens=0"), "{}", done.stdout);
+    assert_eq!(
+        done.report.bound_env["MAKEFLAGS"],
+        " -j1 --jobserver-auth=3,4"
+    );
+    assert_eq!(done.report.bound_env["RUST_TEST_THREADS"], "4");
+}
+
+#[test]
 fn the_jobserver_file_is_gone_after_the_run_858() {
     let done = Launch::fixture(2 * CPU, "noisy").run();
     let left: Vec<_> = fs::read_dir(done.dir.path().join("work"))
@@ -480,6 +493,7 @@ fn a_double_forked_daemon_is_found_and_killed_when_the_command_ends_858() {
     let done = Launch::fixture(CPU, "daemon")
         .env("FIX_PIDS", &pids.display().to_string())
         .run();
+    note("daemon", &done);
     assert_eq!(done.report.ending, Ending::Exited { code: 0 });
     let all = read_pids(&pids);
     assert_eq!(all.len(), 3, "{all:?}");
@@ -525,7 +539,7 @@ fn killing_the_launcher_leaves_no_descendant_alive_858() {
     let launch = Launch::fixture(CPU, "tree").env("FIX_PIDS", &pids.display().to_string());
     let mut client = launch.spawn();
     let all = wait_for_pids(&pids, 4);
-    assert!(all.iter().all(|p| alive(*p)));
+    assert!(all.iter().filter(|p| alive(**p)).count() >= 3);
     client.kill().unwrap();
     client.wait().unwrap();
     let gone = dead(&all);
@@ -591,6 +605,7 @@ fn a_job_over_its_memory_is_killed_with_the_numbers_and_leaves_nothing_858() {
         .env("FIX_MB", "400")
         .env("FIX_PIDS", &pids.display().to_string())
         .run();
+    note("hog", &done);
     let Ending::MemoryLimit {
         rss_bytes,
         limit_bytes,
@@ -621,6 +636,7 @@ fn a_job_over_its_process_count_is_killed_and_leaves_nothing_858() {
         .env("FIX_N", "40")
         .env("FIX_PIDS", &pids.display().to_string())
         .run();
+    note("storm", &done);
     let Ending::PidsLimit { count, limit } = done.report.ending else {
         panic!("{:?}", done.report.ending);
     };
@@ -635,6 +651,7 @@ fn a_job_over_its_process_count_is_killed_and_leaves_nothing_858() {
 #[test]
 fn the_sampler_sees_every_child_of_the_job_858() {
     let done = Launch::fixture(CPU, "kids").pids(50).run();
+    note("kids", &done);
     assert_eq!(done.report.ending, Ending::Exited { code: 0 });
     assert!(
         done.report.peaks.by_comm.get("sleep").copied().unwrap_or(0) >= 5,

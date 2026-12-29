@@ -6,7 +6,7 @@ use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 
-use busfactory_rigyard_launch::bound::{bound_args, bound_env};
+use busfactory_rigyard_launch::bound::{bound_args, bound_env, pool_size};
 use busfactory_rigyard_launch::jobserver::Jobserver;
 use common::*;
 use nix::fcntl::OFlag;
@@ -63,7 +63,7 @@ fn the_allocation_name_carries_job_and_attempt_858() {
 
 #[test]
 fn every_tool_variable_is_set_from_the_allocation_858() {
-    let env = bound_env(3, &env_of(&[]), false);
+    let env = bound_env(3, &env_of(&[]), None);
     for key in [
         "CARGO_BUILD_JOBS",
         "RUST_TEST_THREADS",
@@ -82,7 +82,7 @@ fn an_explicit_lower_value_wins_over_the_allocation_858() {
         ("RUST_TEST_THREADS", "2"),
         ("NEXTEST_TEST_THREADS", "3"),
     ]);
-    let env = bound_env(4, &inherited, false);
+    let env = bound_env(4, &inherited, None);
     assert_eq!(env["CARGO_BUILD_JOBS"], "1");
     assert_eq!(env["RUST_TEST_THREADS"], "2");
     assert_eq!(env["NEXTEST_TEST_THREADS"], "3");
@@ -96,7 +96,7 @@ fn an_explicit_higher_value_is_cut_to_the_allocation_858() {
         ("RUST_TEST_THREADS", "5"),
         ("NEXTEST_TEST_THREADS", "4"),
     ]);
-    let env = bound_env(4, &inherited, false);
+    let env = bound_env(4, &inherited, None);
     assert_eq!(env["CARGO_BUILD_JOBS"], "4");
     assert_eq!(env["RUST_TEST_THREADS"], "4");
     assert_eq!(env["NEXTEST_TEST_THREADS"], "4");
@@ -115,14 +115,14 @@ fn values_that_are_not_a_positive_number_are_replaced_858() {
         " 2",
         "99999999999999999999",
     ] {
-        let env = bound_env(2, &env_of(&[("CARGO_BUILD_JOBS", bad)]), false);
+        let env = bound_env(2, &env_of(&[("CARGO_BUILD_JOBS", bad)]), None);
         assert_eq!(env["CARGO_BUILD_JOBS"], "2", "value {bad:?}");
     }
 }
 
 #[test]
 fn a_jobserver_goes_into_makeflags_with_the_job_count_858() {
-    let env = bound_env(3, &env_of(&[]), true);
+    let env = bound_env(3, &env_of(&[]), Some(3));
     assert_eq!(env["MAKEFLAGS"], " -j3 --jobserver-auth=3,4");
 }
 
@@ -132,7 +132,7 @@ fn an_inherited_jobserver_is_replaced_by_the_allocations_858() {
         ("MAKEFLAGS", " -j64 --jobserver-auth=3,4"),
         ("MFLAGS", "-j64"),
     ]);
-    let env = bound_env(2, &inherited, true);
+    let env = bound_env(2, &inherited, Some(2));
     assert_eq!(env["MAKEFLAGS"], " -j2 --jobserver-auth=3,4");
     assert_eq!(env["MFLAGS"], "");
 }
@@ -297,4 +297,44 @@ fn two_allocations_get_their_own_jobserver_858() {
     assert_ne!(a.path(), b.path());
     assert_eq!(acquire_all(a.path()).1, 1);
     assert_eq!(acquire_all(b.path()).1, 3);
+}
+
+fn pool(jobs: u32, env: &[(&str, &str)], list: &[&str]) -> u32 {
+    pool_size(jobs, &bound_env(jobs, &env_of(env), None), &args(list))
+}
+
+#[test]
+fn the_pool_is_the_allocation_unless_a_lower_explicit_setting_shrinks_it_858() {
+    assert_eq!(pool(4, &[], &["cargo", "build"]), 4);
+    assert_eq!(
+        pool(4, &[("CARGO_BUILD_JOBS", "1")], &["cargo", "build"]),
+        1
+    );
+    assert_eq!(
+        pool(4, &[("CARGO_BUILD_JOBS", "64")], &["cargo", "build"]),
+        4
+    );
+    assert_eq!(pool(4, &[], &["cargo", "build", "-j", "2"]), 2);
+    assert_eq!(pool(4, &[], &["cargo", "build", "-j3"]), 3);
+    assert_eq!(pool(4, &[], &["cargo", "build", "--jobs", "1"]), 1);
+    assert_eq!(pool(4, &[], &["cargo", "build", "--jobs=2"]), 2);
+    assert_eq!(pool(4, &[], &["make", "-j", "2", "all"]), 2);
+    assert_eq!(
+        pool(
+            4,
+            &[("CARGO_BUILD_JOBS", "3")],
+            &["cargo", "build", "-j", "2"]
+        ),
+        2
+    );
+}
+
+#[test]
+fn flags_that_are_not_build_jobs_leave_the_pool_alone_858() {
+    assert_eq!(
+        pool(4, &[], &["cargo", "test", "--", "--test-threads=1"]),
+        4
+    );
+    assert_eq!(pool(4, &[], &["jq", "-j", "1"]), 4);
+    assert_eq!(pool(4, &[], &["cargo", "build", "-j", "x"]), 4);
 }

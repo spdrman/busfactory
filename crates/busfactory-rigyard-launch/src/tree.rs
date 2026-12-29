@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 
 use crate::report::Peaks;
@@ -12,14 +14,83 @@ pub struct Proc {
     pub threads: u32,
 }
 
+fn parse_stat(text: &str) -> Option<(i32, String, char, i32)> {
+    let open = text.find('(')?;
+    let close = text.rfind(')')?;
+    let pid = text[..open].trim().parse().ok()?;
+    let comm = text[open + 1..close].to_owned();
+    let mut rest = text[close + 1..].split_whitespace();
+    let state = rest.next()?.chars().next()?;
+    let ppid = rest.next()?.parse().ok()?;
+    Some((pid, comm, state, ppid))
+}
+
+fn status_number(status: &str, key: &str) -> u64 {
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix(key))
+        .and_then(|rest| rest.trim_start_matches(':').split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
 pub fn descendants(proc_dir: &Path, root: i32) -> Vec<Proc> {
-    let _ = (proc_dir, root);
-    unimplemented!()
+    let Ok(entries) = fs::read_dir(proc_dir) else {
+        return Vec::new();
+    };
+    let mut children: BTreeMap<i32, Vec<(i32, String, char)>> = BTreeMap::new();
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        if let Some((_, comm, state, ppid)) = parse_stat(&text) {
+            children.entry(ppid).or_default().push((pid, comm, state));
+        }
+    }
+    let mut found = Vec::new();
+    let mut queue = vec![root];
+    while let Some(parent) = queue.pop() {
+        for (pid, comm, state) in children.remove(&parent).unwrap_or_default() {
+            let status = fs::read_to_string(proc_dir.join(pid.to_string()).join("status"))
+                .unwrap_or_default();
+            found.push(Proc {
+                pid,
+                ppid: parent,
+                state,
+                comm,
+                rss_bytes: status_number(&status, "VmRSS") * 1024,
+                threads: u32::try_from(status_number(&status, "Threads")).unwrap_or(u32::MAX),
+            });
+            queue.push(pid);
+        }
+    }
+    found.sort_by_key(|p| p.pid);
+    found
 }
 
 impl Peaks {
     pub fn observe(&mut self, procs: &[Proc]) {
-        let _ = procs;
-        unimplemented!()
+        self.samples += 1;
+        let live: Vec<&Proc> = procs.iter().filter(|p| p.state != 'Z').collect();
+        self.procs = self
+            .procs
+            .max(u32::try_from(live.len()).unwrap_or(u32::MAX));
+        self.threads = self.threads.max(live.iter().map(|p| p.threads).sum());
+        self.rss_bytes = self.rss_bytes.max(live.iter().map(|p| p.rss_bytes).sum());
+        let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
+        for p in live {
+            *counts.entry(p.comm.as_str()).or_default() += 1;
+        }
+        for (comm, count) in counts {
+            let peak = self.by_comm.entry(comm.to_owned()).or_insert(0);
+            *peak = (*peak).max(count);
+        }
     }
 }

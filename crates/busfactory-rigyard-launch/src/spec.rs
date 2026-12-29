@@ -1,3 +1,4 @@
+use std::fmt;
 use std::path::PathBuf;
 
 use busfactory_rigyard_admission::model::Tick;
@@ -14,6 +15,16 @@ pub enum Level {
     None,
     Reduced,
     Hard,
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::None => "none",
+            Self::Reduced => "reduced",
+            Self::Hard => "hard",
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

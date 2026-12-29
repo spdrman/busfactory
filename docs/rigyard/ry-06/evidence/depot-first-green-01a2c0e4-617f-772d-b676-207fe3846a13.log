@@ -1,0 +1,194 @@
+depot: packed 3123 files, 21506452 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3123 files, luggage 70aa9701d75a0aaf8c502f48ea6a5751ba01e4c51a7437a15f20da0a0e6821c2
+depot: passenger 01a2c0e4-617e-77d1-8b4c-bf243f272e9a
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+warning: unused import: `Subcommand`
+  --> crates/busfactory-rigyard-launch/src/main.rs:15:26
+   |
+15 | use clap::{Args, Parser, Subcommand};
+   |                          ^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: `busfactory-rigyard-launch` (bin "rigyard-launch" test) generated 1 warning (run `cargo fix --bin "rigyard-launch" --tests` to apply 1 suggestion)
+warning: `busfactory-rigyard-launch` (bin "rigyard-launch") generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.59s
+     Running unittests src/lib.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/busfactory_rigyard_launch-05c9db44151d202e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/rigyard_launch-37126fb9fdd0f4bc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bounds_858.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/bounds_858-7a8c296e10529abb)
+
+running 17 tests
+test a_jobserver_goes_into_makeflags_with_the_job_count_858 ... ok
+test a_returned_token_can_be_taken_again_and_no_more_appear_858 ... ok
+test a_spec_without_a_pids_limit_gets_the_depot_default_858 ... ok
+test an_explicit_higher_value_is_cut_to_the_allocation_858 ... ok
+test an_explicit_lower_value_wins_over_the_allocation_858 ... ok
+test an_inherited_jobserver_is_replaced_by_the_allocations_858 ... ok
+test arguments_that_are_not_parallelism_flags_pass_through_unchanged_858 ... ok
+test cargo_jobs_flags_are_cut_to_the_allocation_in_every_spelling_858 ... ok
+test every_tool_variable_is_set_from_the_allocation_858 ... ok
+test j_belongs_to_build_tools_only_858 ... ok
+test jobs_follow_whole_cpus_rounded_down_with_a_floor_of_one_858 ... ok
+test removing_the_jobserver_removes_its_file_858 ... ok
+test test_thread_flags_are_cut_before_and_after_the_separator_858 ... ok
+test the_allocation_name_carries_job_and_attempt_858 ... ok
+test the_jobserver_holds_one_token_less_than_the_job_count_858 ... ok
+test two_allocations_get_their_own_jobserver_858 ... ok
+test values_that_are_not_a_positive_number_are_replaced_858 ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cargo_858.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/cargo_858-6207a5d67ea7c672)
+
+running 11 tests
+test a_build_of_many_units_never_runs_more_than_the_allocation_858 ... ok
+test a_custom_test_runner_and_its_children_stay_inside_the_allocation_858 ... ok
+test a_make_build_stays_inside_the_allocation_and_a_wider_one_does_not_858 ... ok
+test an_explicit_lower_setting_and_the_allocation_both_hold_858 ... 
+thread 'an_explicit_lower_setting_and_the_allocation_both_hold_858' panicked at crates/busfactory-rigyard-launch/tests/cargo_858.rs:210:5:
+Peaks { samples: 104, procs: 17, threads: 34, rss_bytes: 656666624, by_comm: {"build-script-bu": 4, "cargo": 1, "cc": 4, "collect2": 4, "ld": 4, "rustc": 4} }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test an_explicit_test_thread_setting_is_honoured_when_it_is_lower_858 ... ok
+test an_sccache_build_started_inside_the_allocation_is_counted_and_cleaned_up_858 ... ok
+test control_a_wider_allocation_runs_more_tests_at_once_858 ... ok
+test control_an_sccache_server_started_outside_compiles_outside_the_allocation_858 ... 
+thread 'control_an_sccache_server_started_outside_compiles_outside_the_allocation_858' panicked at crates/busfactory-rigyard-launch/tests/cargo_858.rs:491:5:
+the compiles ran in the allocation after all: Peaks { samples: 211, procs: 11, threads: 27, rss_bytes: 358187008, by_comm: {"build-script-bu": 2, "cargo": 1, "cc": 2, "collect2": 2, "ld": 2, "rustc": 2, "sccache": 2} }
+FAILED
+test control_the_same_build_with_a_wider_allocation_does_fan_out_858 ... ok
+test nextest_is_bounded_when_it_is_installed_858 ... UNPROVEN nextest: cargo-nextest is not installed in this passenger
+ok
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... ok
+
+failures:
+
+failures:
+    an_explicit_lower_setting_and_the_allocation_both_hold_858
+    control_an_sccache_server_started_outside_compiles_outside_the_allocation_858
+
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.78s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-launch --test cargo_858`
+     Running tests/cgroup_858.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/cgroup_858-9d08bffc4ca68e7f)
+
+running 15 tests
+test a_delegated_cgroup_gets_a_leaf_with_every_limit_written_858 ... ok
+test a_failed_setup_leaves_no_leaf_behind_858 ... ok
+test a_host_without_a_process_table_is_none_858 ... ok
+test a_leaf_that_cannot_be_created_means_reduced_with_the_error_858 ... ok
+test a_missing_memory_controller_means_reduced_and_names_the_file_858 ... ok
+test a_mount_that_is_not_v2_means_reduced_858 ... ok
+test kill_falls_back_to_signalling_every_listed_process_858 ... ok
+test kill_writes_one_to_cgroup_kill_when_the_kernel_has_it_858 ... ok
+test memory_events_are_read_per_allocation_858 ... ok
+test no_cgroup_v2_mount_means_reduced_with_the_path_named_858 ... ok
+test only_the_missing_controllers_are_enabled_for_children_858 ... ok
+test protection_levels_are_ordered_none_reduced_hard_858 ... ok
+test the_applied_limits_are_read_back_from_the_files_858 ... ok
+test the_leaf_goes_under_the_cgroup_the_process_lives_in_858 ... ok
+test the_process_list_comes_from_cgroup_procs_858 ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/hard_858.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/hard_858-d0e7de78a2821cd5)
+
+running 3 tests
+test the_kernel_kills_a_hog_and_the_counter_names_the_job_858 ... UNPROVEN kernel_kills_a_hog: no writable cgroup v2 subtree here: cannot create /sys/fs/cgroup/rigyard-01a2c0e5-c418-7674-b595-102e69b40067-1: Read-only file system (os error 30)
+ok
+test the_kernel_stops_a_fork_storm_at_the_pids_limit_858 ... UNPROVEN kernel_stops_a_fork_storm: no writable cgroup v2 subtree here: cannot create /sys/fs/cgroup/rigyard-01a2c0e5-c428-70c5-b647-0832821c0c67-1: Read-only file system (os error 30)
+ok
+test the_real_cgroup_tree_gives_the_hard_level_with_limits_applied_858 ... UNPROVEN hard_level_with_limits: no writable cgroup v2 subtree here: cannot create /sys/fs/cgroup/rigyard-01a2c0e5-c437-7047-a2f7-8b80c69f6b3f-1: Read-only file system (os error 30)
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/launcher_858.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/launcher_858-399029ed04c62d9c)
+
+running 27 tests
+test a_connection_opened_by_the_job_is_reported_858 ... ok
+test a_double_forked_daemon_is_found_and_killed_when_the_command_ends_858 ... ok
+test a_failed_command_still_releases_its_reservation_858 ... ok
+test a_job_finishes_under_a_stated_limit_without_touching_the_network_858 ... ok
+test a_job_inside_its_memory_is_not_touched_858 ... ok
+test a_job_over_its_memory_is_killed_with_the_numbers_and_leaves_nothing_858 ... ok
+test a_job_over_its_process_count_is_killed_and_leaves_nothing_858 ... ok
+test a_job_that_needs_a_hard_limit_is_refused_on_a_reduced_host_and_never_starts_858 ... ok
+test a_launcher_killed_mid_run_still_releases_once_the_tree_is_gone_858 ... ok
+test a_process_that_ignores_terminate_is_killed_after_the_grace_samples_858 ... ok
+test a_queued_job_is_refused_and_never_starts_858 ... ok
+test a_reservation_that_is_not_the_jobs_is_refused_and_stays_held_858 ... ok
+test a_terminate_signal_reaches_every_process_of_the_job_858 ... ok
+test an_admitted_run_releases_its_reservation_when_the_tree_is_gone_858 ... ok
+test an_unknown_or_already_released_job_is_refused_858 ... ok
+test command_line_parallelism_is_cut_before_the_command_starts_858 ... ok
+test control_a_group_signal_alone_would_miss_the_daemon_858 ... ok
+test fixture_entry_858 ... ok
+test killing_the_launcher_leaves_no_descendant_alive_858 ... 
+thread 'killing_the_launcher_leaves_no_descendant_alive_858' panicked at crates/busfactory-rigyard-launch/tests/launcher_858.rs:528:5:
+assertion failed: all.iter().all(|p| alive(*p))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test the_bounded_variables_reach_the_command_and_the_report_858 ... ok
+test the_command_reads_an_empty_stdin_858 ... ok
+test the_command_runs_in_the_directory_it_was_given_858 ... ok
+test the_exit_code_of_the_command_is_the_exit_code_of_the_launcher_858 ... ok
+test the_jobserver_file_is_gone_after_the_run_858 ... ok
+test the_sampler_sees_every_child_of_the_job_858 ... ok
+test the_tool_gets_a_jobserver_with_one_token_less_than_the_jobs_858 ... ok
+test without_a_process_table_the_level_is_none_and_it_is_said_858 ... ok
+
+failures:
+
+failures:
+    killing_the_launcher_leaves_no_descendant_alive_858
+
+test result: FAILED. 26 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.63s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-launch --test launcher_858`
+     Running tests/net_858.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/net_858-86c0b7892e8235b5)
+
+running 4 tests
+test a_connected_udp_socket_is_seen_858 ... ok
+test a_process_with_no_sockets_adds_nothing_858 ... ok
+test an_open_loopback_connection_is_seen_and_gone_after_it_closes_858 ... ok
+test unix_sockets_are_not_network_connections_858 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/tree_858.rs (/tmp/depot/01a2c0e4-617f-772d-b676-207fe3846a13/target/debug/deps/tree_858-84645a0c80306dec)
+
+running 5 tests
+test a_name_with_spaces_and_parentheses_is_parsed_858 ... ok
+test a_process_that_ended_but_was_not_reaped_shows_as_a_zombie_858 ... ok
+test a_root_that_does_not_exist_has_no_descendants_858 ... ok
+test children_and_grandchildren_are_listed_and_nothing_else_858 ... ok
+test peaks_keep_the_highest_count_per_name_and_ignore_zombies_858 ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests busfactory_rigyard_launch
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 2 targets failed:
+    `-p busfactory-rigyard-launch --test cargo_858`
+    `-p busfactory-rigyard-launch --test launcher_858`
+depot: failed
+depot: passenger 01a2c0e4-617e-77d1-8b4c-bf243f272e9a ended failed 
+

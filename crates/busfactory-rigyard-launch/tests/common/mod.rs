@@ -276,3 +276,21 @@ pub fn spec(nano: u64) -> LaunchSpec {
         grace_samples: 10,
     }
 }
+
+pub fn note(label: &str, done: &Done) {
+    let r = &done.report;
+    eprintln!(
+        "EVIDENCE {label}: level={} jobs={} ending={:?} samples={} peak_procs={} peak_threads={} peak_rss_bytes={} by_comm={:?} connections={} stragglers={:?} leftover={}",
+        r.level,
+        r.jobs,
+        r.ending,
+        r.peaks.samples,
+        r.peaks.procs,
+        r.peaks.threads,
+        r.peaks.rss_bytes,
+        r.peaks.by_comm,
+        r.connections.len(),
+        r.stragglers,
+        r.leftover
+    );
+}
