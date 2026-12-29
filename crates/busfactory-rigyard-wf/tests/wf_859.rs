@@ -1279,3 +1279,99 @@ fn the_cgroup_tree_of_agent_sessions_keeps_its_memory_protection_859() {
         "RIGYARD_REQUIRE_HARD is set, and this check is not written yet"
     );
 }
+
+fn meminfo_bytes(name: &str) -> Option<u64> {
+    let text = fs::read_to_string("/proc/meminfo").ok()?;
+    let rest = text
+        .lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(':'))?;
+    let kb: u64 = rest.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb * 1024)
+}
+
+fn reserve_gb_live_edit(hook: bool) {
+    let wf = wf!();
+    const GB: u64 = 1 << 30;
+    let (Some(available), Some(total)) = (meminfo_bytes("MemAvailable"), meminfo_bytes("MemTotal"))
+    else {
+        eprintln!("UNPROVEN /proc/meminfo cannot be read here");
+        return;
+    };
+    let most = total.div_ceil(GB);
+    let reserve = available / GB + 2;
+    if reserve >= most {
+        eprintln!(
+            "UNPROVEN this host has too much free memory to make a shortage: {available} bytes available of {total}"
+        );
+        return;
+    }
+    let world = World::new(&wf.patched);
+    world.machine(
+        &format!("memory_gb = {most}\nslots = 2\nreserve_gb = {reserve}"),
+        &["alpha"],
+    );
+    if hook {
+        switch::enable(
+            &world.state(),
+            &world.machine_toml(),
+            &world.path("alpha"),
+            Path::new(ADMIT),
+        )
+        .unwrap();
+    }
+    let mut waiting = world.slot(&["slot", "sh", "-c", "echo started"], hook);
+    waiting.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut waiting = waiting.spawn().unwrap();
+    std::thread::sleep(SETTLE);
+    assert!(
+        waiting.try_wait().unwrap().is_none(),
+        "the command started with {available} bytes available and reserve_gb = {reserve}"
+    );
+    world.machine(
+        &format!("memory_gb = {most}\nslots = 2\nreserve_gb = 0"),
+        &["alpha"],
+    );
+    until("the waiting command to start after the edit", || {
+        waiting.try_wait().unwrap().is_some()
+    });
+    assert!(waiting.wait().unwrap().success());
+    eprintln!(
+        "EVIDENCE reserve_gb live edit hook={hook}: {available} bytes available of {total}, reserve_gb {reserve} held the command back, reserve_gb 0 let it start"
+    );
+}
+
+#[test]
+fn a_live_edit_of_reserve_gb_lets_a_command_waiting_for_memory_start_natively_859() {
+    reserve_gb_live_edit(false);
+}
+
+#[test]
+fn a_live_edit_of_reserve_gb_lets_a_command_waiting_for_memory_start_through_the_hook_859() {
+    reserve_gb_live_edit(true);
+}
+
+#[test]
+fn a_live_edit_of_memory_gb_changes_the_limit_both_status_commands_print_859() {
+    let wf = wf!();
+    let world = World::new(&wf.patched);
+    let limit_of = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("limit: "))
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut seen = Vec::new();
+    for gb in [1u64, 2] {
+        world.machine(
+            &format!("memory_gb = {gb}\nslots = 2\nreserve_gb = 0"),
+            &["alpha"],
+        );
+        let native = world.outcome(world.wf(&world.path("alpha"), &["machine"]));
+        let mine = cli(&world, &["status"]);
+        let (theirs, ours) = (limit_of(&native.out), limit_of(&mine.out));
+        assert!(theirs.starts_with(&ours), "{theirs} vs {ours}");
+        seen.push(ours);
+    }
+    assert_ne!(seen[0], seen[1]);
+    eprintln!("EVIDENCE memory_gb live edit: {seen:?}");
+}
