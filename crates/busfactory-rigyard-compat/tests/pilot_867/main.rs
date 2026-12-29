@@ -4,11 +4,11 @@
 #[path = "../compat_866/world.rs"]
 mod world;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use world::*;
@@ -33,9 +33,11 @@ fn arm(builds: &Builds, hooked: bool, rep: usize) {
     );
     let sampler = Sampler::start(world.log());
     let exits: Mutex<Vec<(String, Option<i32>)>> = Mutex::new(Vec::new());
+    let times: Mutex<Vec<(String, u64, u128, u128)>> = Mutex::new(Vec::new());
+    let origin = Instant::now();
     thread::scope(|scope| {
         for client in workload["clients"].as_array().unwrap() {
-            let (world, exits) = (&world, &exits);
+            let (world, exits, times) = (&world, &exits, &times);
             scope.spawn(move || {
                 let project = if client["project"] == "A" {
                     "alpha"
@@ -47,7 +49,14 @@ fn arm(builds: &Builds, hooked: bool, rep: usize) {
                     let hold = format!("{:.2}", job["ticks"].as_u64().unwrap() as f64 * 0.01);
                     let mut command = world.prog(project, token, "ms", &hold);
                     command.env(CANARY_NAME, CANARY_VALUE);
+                    let submit = origin.elapsed().as_micros();
                     let code = command.spawn().unwrap().wait().unwrap().code();
+                    let end = origin.elapsed().as_micros();
+                    let hold_ms = job["ticks"].as_u64().unwrap() * 10;
+                    times
+                        .lock()
+                        .unwrap()
+                        .push((token.to_string(), hold_ms, submit, end));
                     exits.lock().unwrap().push((token.to_string(), code));
                 }
             });
@@ -86,10 +95,12 @@ fn arm(builds: &Builds, hooked: bool, rep: usize) {
     let kind = |wanted: &str| events.iter().filter(|e| e.kind == wanted).count() as u64;
     let seen = |token: &str| per.get(token).copied().unwrap_or((0, 0));
     let started = exits.iter().filter(|(t, _)| seen(t).0 > 0).count() as u64;
-    let finished = exits
+    let valid: BTreeSet<String> = exits
         .iter()
         .filter(|(t, code)| *code == Some(0) && seen(t) == (1, 1))
-        .count() as u64;
+        .map(|(t, _)| t.clone())
+        .collect();
+    let finished = valid.len() as u64;
     let unknown = exits
         .iter()
         .filter(|(t, code)| seen(t).0 > 0 && code.is_none())
@@ -170,13 +181,26 @@ fn arm(builds: &Builds, hooked: bool, rep: usize) {
     for (metric, value) in values {
         emit(name, rep, metric, value);
     }
+    if std::env::var_os("RY15_TIMED").is_some() {
+        for (token, hold_ms, submit, end) in times.into_inner().unwrap() {
+            let ok = u8::from(valid.contains(&token));
+            println!("TIME|{name}|two_slots|{rep}|{token}|{hold_ms}|{submit}|{end}|{ok}");
+        }
+    }
 }
 
 #[test]
 fn the_same_twenty_clients_through_native_wave_factory_and_local_rigyard_are_counted_867() {
     let Some(builds) = builds() else { return };
-    for rep in 0..REPETITIONS {
-        arm(&builds, false, rep);
-        arm(&builds, true, rep);
+    let repetitions = std::env::var("RY15_REPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(REPETITIONS);
+    for rep in 0..repetitions {
+        let flip = std::env::var_os("RY15_TIMED").is_some()
+            && (20261228u64 ^ (rep as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(17) & 1
+                == 1;
+        arm(&builds, flip, rep);
+        arm(&builds, !flip, rep);
     }
 }

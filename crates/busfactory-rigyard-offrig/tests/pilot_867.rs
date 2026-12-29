@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use busfactory_rigyard_admission::model::{Limits as HostLimits, Status, Submission};
 use busfactory_rigyard_journal::schema::OutcomeClass;
@@ -17,7 +17,6 @@ use serde_json::Value;
 use uuid::Uuid;
 
 const WORKLOAD: &str = include_str!("../../../tools/rigyard/ry-01/trace/workload.json");
-const REPETITIONS: usize = 5;
 const TICK_MS: u64 = 10;
 const CANARY_NAME: &str = "RY15_CANARY_SECRET";
 const CANARY_VALUE: &str = "ry15-canary-value-5f3a9c";
@@ -67,6 +66,13 @@ fn clients() -> Vec<Client> {
         });
     }
     all
+}
+
+fn repetitions() -> usize {
+    std::env::var("RY15_REPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5)
 }
 
 fn emit(arm: &str, phase: &str, rep: usize, metric: &str, value: impl std::fmt::Display) {
@@ -184,6 +190,8 @@ fn standalone(rep: usize) {
     let work = clients();
     let sampler = sample(lab.dir.join("far"), Arc::new(AtomicU64::new(2)));
     let exits: Mutex<Vec<(String, i32)>> = Mutex::new(Vec::new());
+    let times: Mutex<Vec<(String, u64, u128, u128)>> = Mutex::new(Vec::new());
+    let origin = Instant::now();
     let (binary, root, reports) = (
         lab.bin().join("offrig"),
         lab.root.clone(),
@@ -191,10 +199,11 @@ fn standalone(rep: usize) {
     );
     thread::scope(|scope| {
         for client in &work {
-            let (binary, root, reports, exits) = (&binary, &root, &reports, &exits);
+            let (binary, root, reports, exits, times) = (&binary, &root, &reports, &exits, &times);
             scope.spawn(move || {
                 for (token, ticks) in &client.jobs {
                     let marker = format!("RIGYARD_ATTEMPT_ID={token}");
+                    let submit = origin.elapsed().as_micros();
                     let code = Command::new(binary)
                         .current_dir(root)
                         .args(["run", "--rig", client.rig, "--json=stream", "--report-file"])
@@ -208,6 +217,12 @@ fn standalone(rep: usize) {
                         .unwrap()
                         .code()
                         .unwrap_or(-1);
+                    let end = origin.elapsed().as_micros();
+                    let hold_ms = ticks * TICK_MS;
+                    times
+                        .lock()
+                        .unwrap()
+                        .push((token.clone(), hold_ms, submit, end));
                     exits.lock().unwrap().push((token.clone(), code));
                 }
             });
@@ -227,6 +242,14 @@ fn standalone(rep: usize) {
         .filter(|(_, code)| *code == 0)
         .map(|(token, _)| token.clone())
         .collect();
+    if std::env::var_os("RY15_TIMED").is_some() {
+        for (token, hold_ms, submit, end) in times.into_inner().unwrap() {
+            let ok = u8::from(passed.contains(&token));
+            println!(
+                "TIME|offrig-standalone|two_slots|{rep}|{token}|{hold_ms}|{submit}|{end}|{ok}"
+            );
+        }
+    }
     let submissions = lab.runs().len() as u64;
     let refused = exits.iter().filter(|(_, code)| *code == 125).count() as u64;
     let failed = exits
@@ -282,8 +305,11 @@ fn rigyard_offrig(phase: &str, rep: usize) {
             to as u32,
         )
     });
+    emit("rigyard-offrig", "meta", rep, "rung", 3);
     let mut lab = Lab::new(&RIGS, limit);
     let work = clients();
+    let origin = Instant::now();
+    let mut times: BTreeMap<String, (u64, u128, u128)> = BTreeMap::new();
     let in_force = Arc::new(AtomicU64::new(limit as u64));
     let sampler = sample(lab.dir.join("far"), in_force.clone());
     let mut stages: Vec<Stage> = work.iter().map(|_| Stage::Idle).collect();
@@ -312,6 +338,10 @@ fn rigyard_offrig(phase: &str, rep: usize) {
             job.principal.name = client.name.clone();
             lab.adapter.store.journal.submit(&job).unwrap();
             submitted.push(job.job_id);
+            times.insert(
+                token.clone(),
+                (ticks * TICK_MS, origin.elapsed().as_micros(), 0),
+            );
             match lab
                 .ledger
                 .submit(&Submission::from_job(&job, 1), tick)
@@ -355,6 +385,8 @@ fn rigyard_offrig(phase: &str, rep: usize) {
                     .release_when_clear(&mut lab.ledger, attempt, tick)
                     .unwrap()
                 {
+                    times.get_mut(&work[i].jobs[next[i]].0).unwrap().2 =
+                        origin.elapsed().as_micros();
                     next[i] += 1;
                     released += 1;
                     *stage = Stage::Idle;
@@ -434,6 +466,12 @@ fn rigyard_offrig(phase: &str, rep: usize) {
         })
         .map(|(token, _)| token.clone())
         .collect();
+    if std::env::var_os("RY15_TIMED").is_some() {
+        for (token, (hold_ms, submit, end)) in &times {
+            let ok = u8::from(passed.contains(token));
+            println!("TIME|rigyard-offrig|{phase}|{rep}|{token}|{hold_ms}|{submit}|{end}|{ok}");
+        }
+    }
     let hosts = lab.ledger.hosts(tick).unwrap();
     let queued = submitted
         .iter()
@@ -494,14 +532,14 @@ fn rigyard_offrig(phase: &str, rep: usize) {
 
 #[test]
 fn standalone_offrig_takes_the_same_inputs_and_is_counted_867() {
-    for rep in 0..REPETITIONS {
+    for rep in 0..repetitions() {
         standalone(rep);
     }
 }
 
 #[test]
 fn rigyard_with_offrig_takes_the_same_inputs_in_every_phase_and_is_counted_867() {
-    for rep in 0..REPETITIONS {
+    for rep in 0..repetitions() {
         for phase in ["two_slots", "one_slot", "reduce"] {
             rigyard_offrig(phase, rep);
         }
