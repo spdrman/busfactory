@@ -4,6 +4,8 @@ Decision: defer
 
 Gate S: UNPROVEN
 
+This is the panel's recommendation to me, not my decision yet: it is in force once I record it on #869, which stays open until then.
+
 Recorded on 2026-12-29 by the ten-seat review panel of #852 (release manager, scheduler engineer, security reviewer, product voice, skeptic for irreversible actions, evidence auditor, developer-experience lead, upstream maintainer, SRE, estimator). I did not make this call and I did not sign it. It is the panel's reading of [parity.csv](parity.csv) and of the rehearsal in [runbook.md](runbook.md). Nothing was removed, stopped or torn down, and nothing in this folder does that.
 
 ## What the decision says
@@ -14,7 +16,7 @@ The vote on the whole question was retire 1, defer 8, keep 1.
 
 ## The evidence it rests on
 
-- **Parity is not there.** Of the 28 workflows in the table, 8 are PASS, 13 are FAIL and 7 are UNPROVEN. Every PASS is for one local Linux host (one depot passenger, see RY-13 and RY-14). The thing I use the Depot for every day is the other half: several machines, images, caches, disk seats, the bench host. That half is FAIL or UNPROVEN in every row (W07 to W13, W16, W21, W27, W28).
+- **Parity is not there.** Of the 28 workflows in the table, 8 are PASS, 13 are FAIL and 7 are UNPROVEN. Every PASS is for one local Linux host (one depot passenger, see RY-13 and RY-14), and every PASS rests on the job of an earlier ticket (RY-04, RY-05, RY-13, RY-14) that was not run again for this one. The thing I use the Depot for every day is the other half: several machines, images, caches, disk seats, the bench host. That half is FAIL or UNPROVEN in every row (W07 to W13, W16, W21, W27, W28).
 - **The remote path has never met a real worker.** Gate R's real worker lines are UNPROVEN because a depot passenger cannot host a two-ended Offrig rig (issue 882, and 879 next to it). What ran is a simulator and a fake Offrig (RY-03, RY-09, RY-11).
 - **The functional line of gate F is not recorded.** RY-15 (#867) is open and has not run. Gate S cannot pass without it, whatever else is true.
 - **The fleet is growing, not shrinking.** My own rule since 2026-12-26 sends every build and test of every repository through `busfactory depot`. Issues 873 to 877, 879, 882, 886 and 900 ask for more from the Depot, and 894 wants the coordinator on a router. Retiring the backend under that would cut the branch I sit on.

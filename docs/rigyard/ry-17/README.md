@@ -1,6 +1,6 @@
 # RY-17: Swarm retirement, the decision and what it rests on
 
-Part of #852, sub-issue #869. The decision is **defer**, gate S is **UNPROVEN**, and nothing was removed. The record is [decision.md](decision.md).
+Part of #852, sub-issue #869. The panel recommends **defer** and I have not recorded my decision yet, gate S is **UNPROVEN**, and nothing was removed. The record is [decision.md](decision.md).
 
 Pins: Depot main `a773aaf17ece85e9f49323e526e1b73f50576d1f`, Offrig v0.11.3 `37fc3e4`, Wave Factory `709816c`. The Rigyard crates do not exist at the Depot pin, so I read them at the base of this branch, main `e52deb1e0456de38cd324c68a4cb2be01e01d111`. Evidence kinds are kept apart: INSPECTED (read in source), TESTED (run through the depot, job id given), PROPOSED, UNKNOWN. No Offrig binary was run for this ticket.
 
