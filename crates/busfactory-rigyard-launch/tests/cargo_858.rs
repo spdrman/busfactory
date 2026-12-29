@@ -75,10 +75,14 @@ pub fn work() {
     let mut child = std::process::Command::new("sleep").arg("0.2").spawn().unwrap();
     child.wait().unwrap();
     ACTIVE.fetch_sub(1, SeqCst);
+    record(MAX.load(SeqCst));
+}
+
+pub fn record(value: usize) {
     if let Ok(out) = std::env::var("FIX_OUT") {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out).unwrap();
-        writeln!(f, "{}", MAX.load(SeqCst)).unwrap();
+        writeln!(f, "{}", value).unwrap();
     }
 }
 "#,
@@ -292,6 +296,39 @@ fn test_threads_and_doctests_stay_inside_the_allocation_858() {
         done.report.peaks
     );
     assert_eq!(done.report.leftover, 0);
+}
+
+#[test]
+fn concurrent_counter_appends_never_merge_lines_858() {
+    const THREADS: usize = 4;
+    const ROUNDS: usize = 500;
+    let dir = tempfile::tempdir().unwrap();
+    many_tests(dir.path());
+    write_file(
+        &dir.path().join("tests/hammer.rs"),
+        &format!(
+            "#[test]\nfn hammer() {{\n    let threads: Vec<_> = (0..{THREADS}).map(|_| std::thread::spawn(|| for _ in 0..{ROUNDS} {{ tt::record(2) }})).collect();\n    for t in threads {{ t.join().unwrap(); }}\n}}\n"
+        ),
+    );
+    let out = dir.path().join("max");
+    let done = Command::new("cargo")
+        .args(["test", "--offline", "--test", "hammer"])
+        .current_dir(dir.path())
+        .env("CARGO_TARGET_DIR", dir.path().join("target"))
+        .env("RUSTUP_TOOLCHAIN", "1.89")
+        .env("CARGO_NET_OFFLINE", "true")
+        .env("FIX_OUT", &out)
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    let text = fs::read_to_string(&out).unwrap();
+    let odd: Vec<&str> = text.lines().filter(|l| *l != "2").take(5).collect();
+    assert_eq!(text.lines().count(), THREADS * ROUNDS);
+    assert!(odd.is_empty(), "lines that are not a whole 2: {odd:?}");
 }
 
 #[test]
