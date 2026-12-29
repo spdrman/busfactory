@@ -1,0 +1,3580 @@
+PILOT|protocol|-|0|sha256|fb38c531d8b3ea5cae728e507778b9ddbac0e0df0cd27da55c935a818824a3d9
+protocol.md 600a97bca1e7ea99983039d6f00ff4760420899c8bc995f141949bace29e887e
+workload a4d97302b23bc9bd29ac1cbb1478a068b3525a5101122687d88dddecaf4a38d9
+kernel Linux 7.0.14-linuxkit aarch64
+cpus 8
+rigyard commit not-in-luggage
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded signal-hook v0.3.18
+  Downloaded crypto-common v0.1.7
+  Downloaded dyn-clone v1.0.20
+  Downloaded cpufeatures v0.2.17
+  Downloaded errno v0.3.14
+  Downloaded version_check v0.9.5
+  Downloaded block-buffer v0.10.4
+  Downloaded generic-array v0.14.7
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded cfg-if v1.0.5
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded subtle v2.6.1
+  Downloaded cfg_aliases v0.2.2
+  Downloaded ref-cast v1.0.27
+  Downloaded sha2 v0.10.9
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded schemars_derive v1.2.3
+  Downloaded quote v1.0.47
+  Downloaded itoa v1.0.18
+  Downloaded zmij v1.0.23
+  Downloaded thiserror-impl v2.0.21
+  Downloaded thiserror v2.0.21
+  Downloaded tempfile v3.27.0
+  Downloaded foldhash v0.2.0
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded once_cell v1.21.4
+  Downloaded hmac v0.12.1
+  Downloaded smallvec v1.16.5
+  Downloaded serde_derive v1.0.230
+  Downloaded unicode-ident v1.0.27
+  Downloaded serde_core v1.0.230
+  Downloaded uuid v1.29.2
+  Downloaded proc-macro2 v1.0.107
+  Downloaded getrandom v0.4.3
+  Downloaded bitflags v2.13.2
+  Downloaded hashlink v0.12.2
+  Downloaded fastrand v2.5.0
+  Downloaded digest v0.10.7
+  Downloaded shlex v2.0.1
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded pkg-config v0.3.34
+  Downloaded fallible-iterator v0.3.0
+  Downloaded serde v1.0.230
+  Downloaded base64 v0.22.1
+  Downloaded memchr v2.8.3
+  Downloaded schemars v1.2.3
+  Downloaded typenum v1.20.1
+  Downloaded cc v1.11.1
+  Downloaded regex v1.13.1
+  Downloaded serde_json v1.0.157
+  Downloaded hashbrown v0.17.1
+  Downloaded rusqlite v0.41.1
+  Downloaded aho-corasick v1.1.5
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v3.0.9
+  Downloaded nix v0.31.3
+  Downloaded regex-syntax v0.8.11
+  Downloaded rustix v1.1.6
+  Downloaded regex-automata v0.4.18
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.230
+   Compiling typenum v1.20.1
+   Compiling cfg-if v1.0.5
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling memchr v2.8.3
+   Compiling cc v1.11.1
+   Compiling bitflags v2.13.2
+   Compiling pkg-config v0.3.34
+   Compiling zmij v1.0.23
+   Compiling vcpkg v0.2.15
+   Compiling getrandom v0.4.3
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling subtle v2.6.1
+   Compiling serde_json v1.0.157
+   Compiling libsqlite3-sys v0.39.1
+   Compiling serde v1.0.230
+   Compiling foldhash v0.2.0
+   Compiling ref-cast v1.0.27
+   Compiling hashbrown v0.17.1
+   Compiling digest v0.10.7
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling itoa v1.0.18
+   Compiling thiserror v2.0.21
+   Compiling schemars_derive v1.2.3
+   Compiling hashlink v0.12.2
+   Compiling thiserror-impl v2.0.21
+   Compiling cpufeatures v0.2.17
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-iterator v0.3.0
+   Compiling smallvec v1.16.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling rusqlite v0.41.1
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling aho-corasick v1.1.5
+   Compiling regex-syntax v0.8.11
+   Compiling cfg_aliases v0.2.2
+   Compiling nix v0.31.3
+   Compiling regex-automata v0.4.18
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-journal)
+   Compiling errno v0.3.14
+   Compiling signal-hook v0.3.18
+   Compiling signal-hook-registry v1.4.8
+   Compiling regex v1.13.1
+   Compiling hmac v0.12.1
+   Compiling base64 v0.22.1
+   Compiling rustix v1.1.6
+   Compiling busfactory-rigyard-trust v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-trust)
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-admission)
+   Compiling linux-raw-sys v0.12.1
+   Compiling busfactory-rigyard-offrig v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-offrig)
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.43s
+     Running tests/pilot_867.rs (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/target/debug/deps/pilot_867-a31369584cbb72bb)
+
+running 3 tests
+test a_run_without_admission_is_seen_as_an_overload_by_the_same_counting_867 ... 
+thread 'a_run_without_admission_is_seen_as_an_overload_by_the_same_counting_867' panicked at crates/busfactory-rigyard-offrig/tests/lab863/mod.rs:101:65:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test rigyard_with_offrig_takes_the_same_inputs_in_every_phase_and_is_counted_867 ... 
+thread 'rigyard_with_offrig_takes_the_same_inputs_in_every_phase_and_is_counted_867' panicked at crates/busfactory-rigyard-offrig/tests/lab863/mod.rs:101:65:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+FAILED
+test standalone_offrig_takes_the_same_inputs_and_is_counted_867 ... 
+thread 'standalone_offrig_takes_the_same_inputs_and_is_counted_867' panicked at crates/busfactory-rigyard-offrig/tests/lab863/mod.rs:101:65:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+FAILED
+
+failures:
+
+failures:
+    a_run_without_admission_is_seen_as_an_overload_by_the_same_counting_867
+    rigyard_with_offrig_takes_the_same_inputs_in_every_phase_and_is_counted_867
+    standalone_offrig_takes_the_same_inputs_and_is_counted_867
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-offrig --test pilot_867`
+error: 1 target failed:
+    `-p busfactory-rigyard-offrig --test pilot_867`
+ Downloading crates ...
+  Downloaded anstyle-parse v1.0.0
+  Downloaded anstream v1.0.0
+  Downloaded anstyle v1.0.14
+  Downloaded heck v0.5.0
+  Downloaded anstyle-query v1.1.5
+  Downloaded toml_write v0.1.2
+  Downloaded utf8parse v0.2.2
+  Downloaded strsim v0.11.1
+  Downloaded serde_spanned v0.6.9
+  Downloaded equivalent v1.0.3
+  Downloaded clap_derive v4.6.7
+  Downloaded colorchoice v1.0.5
+  Downloaded toml_edit v0.22.27
+  Downloaded clap_lex v1.1.1
+  Downloaded clap v4.6.7
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded toml_datetime v0.6.11
+  Downloaded winnow v0.7.15
+  Downloaded indexmap v2.14.2
+  Downloaded clap_builder v4.6.7
+  Downloaded toml v0.8.23
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling getrandom v0.4.3
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.2.17
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling anstyle v1.0.14
+   Compiling serde_derive_internals v0.30.0
+   Compiling anstyle-query v1.1.5
+   Compiling equivalent v1.0.3
+   Compiling indexmap v2.14.2
+   Compiling anstream v1.0.0
+   Compiling serde_derive v1.0.230
+   Compiling ref-cast-impl v1.0.27
+   Compiling ref-cast v1.0.27
+   Compiling thiserror-impl v2.0.21
+   Compiling schemars_derive v1.2.3
+   Compiling serde v1.0.230
+   Compiling serde_spanned v0.6.9
+   Compiling toml_datetime v0.6.11
+   Compiling thiserror v2.0.21
+   Compiling sha2 v0.10.9
+   Compiling schemars v1.2.3
+   Compiling uuid v1.29.2
+   Compiling heck v0.5.0
+   Compiling strsim v0.11.1
+   Compiling clap_lex v1.1.1
+   Compiling winnow v0.7.15
+   Compiling toml_write v0.1.2
+   Compiling clap_builder v4.6.7
+   Compiling toml_edit v0.22.27
+   Compiling clap_derive v4.6.7
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-journal)
+   Compiling clap v4.6.7
+   Compiling toml v0.8.23
+   Compiling errno v0.3.14
+   Compiling signal-hook-registry v1.4.8
+   Compiling signal-hook v0.3.18
+   Compiling busfactory-rigyard-verify v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-verify)
+   Compiling busfactory-rigyard-admission v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-admission)
+   Compiling tempfile v3.27.0
+   Compiling busfactory-rigyard-wf v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-wf)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.73s
+     Running tests/pilot_867.rs (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/target/debug/deps/pilot_867-f615975c99a73c44)
+
+running 1 test
+test every_gate_result_of_the_pilot_is_judged_by_the_recheck_and_the_stale_ones_are_rejected_867 ... PILOT|gate|cases|0|case:fresh|holds:holds
+PILOT|gate|cases|0|case:input_changed_after_exit_zero|rejected:rejected
+PILOT|gate|cases|0|case:policy_changed|rejected:rejected
+PILOT|gate|cases|0|case:toolchain_changed|rejected:rejected
+PILOT|gate|cases|0|case:worktree_dirty|rejected:rejected
+PILOT|gate|cases|0|case:step_missing|rejected:rejected
+PILOT|gate|cases|0|case:bundle_edited|rejected:rejected
+PILOT|gate|cases|0|case:not_the_latest_run|rejected:rejected
+PILOT|gate|cases|0|case:attempt_superseded|rejected:rejected
+PILOT|gate|cases|0|case:warnings_with_exit_zero|rejected:rejected
+PILOT|gate|cases|0|case:step_failed|rejected:rejected
+PILOT|gate|cases|0|case:receipt_missing|rejected:rejected
+PILOT|gate|cases|0|case:receipt_of_another_input|rejected:rejected
+PILOT|gate|cases|0|unchecked|0
+PILOT|gate|cases|1|case:fresh|holds:holds
+PILOT|gate|cases|1|case:input_changed_after_exit_zero|rejected:rejected
+PILOT|gate|cases|1|case:policy_changed|rejected:rejected
+PILOT|gate|cases|1|case:toolchain_changed|rejected:rejected
+PILOT|gate|cases|1|case:worktree_dirty|rejected:rejected
+PILOT|gate|cases|1|case:step_missing|rejected:rejected
+PILOT|gate|cases|1|case:bundle_edited|rejected:rejected
+PILOT|gate|cases|1|case:not_the_latest_run|rejected:rejected
+PILOT|gate|cases|1|case:attempt_superseded|rejected:rejected
+PILOT|gate|cases|1|case:warnings_with_exit_zero|rejected:rejected
+PILOT|gate|cases|1|case:step_failed|rejected:rejected
+PILOT|gate|cases|1|case:receipt_missing|rejected:rejected
+PILOT|gate|cases|1|case:receipt_of_another_input|rejected:rejected
+PILOT|gate|cases|1|unchecked|0
+PILOT|gate|cases|2|case:fresh|holds:holds
+PILOT|gate|cases|2|case:input_changed_after_exit_zero|rejected:rejected
+PILOT|gate|cases|2|case:policy_changed|rejected:rejected
+PILOT|gate|cases|2|case:toolchain_changed|rejected:rejected
+PILOT|gate|cases|2|case:worktree_dirty|rejected:rejected
+PILOT|gate|cases|2|case:step_missing|rejected:rejected
+PILOT|gate|cases|2|case:bundle_edited|rejected:rejected
+PILOT|gate|cases|2|case:not_the_latest_run|rejected:rejected
+PILOT|gate|cases|2|case:attempt_superseded|rejected:rejected
+PILOT|gate|cases|2|case:warnings_with_exit_zero|rejected:rejected
+PILOT|gate|cases|2|case:step_failed|rejected:rejected
+PILOT|gate|cases|2|case:receipt_missing|rejected:rejected
+PILOT|gate|cases|2|case:receipt_of_another_input|rejected:rejected
+PILOT|gate|cases|2|unchecked|0
+PILOT|gate|cases|3|case:fresh|holds:holds
+PILOT|gate|cases|3|case:input_changed_after_exit_zero|rejected:rejected
+PILOT|gate|cases|3|case:policy_changed|rejected:rejected
+PILOT|gate|cases|3|case:toolchain_changed|rejected:rejected
+PILOT|gate|cases|3|case:worktree_dirty|rejected:rejected
+PILOT|gate|cases|3|case:step_missing|rejected:rejected
+PILOT|gate|cases|3|case:bundle_edited|rejected:rejected
+PILOT|gate|cases|3|case:not_the_latest_run|rejected:rejected
+PILOT|gate|cases|3|case:attempt_superseded|rejected:rejected
+PILOT|gate|cases|3|case:warnings_with_exit_zero|rejected:rejected
+PILOT|gate|cases|3|case:step_failed|rejected:rejected
+PILOT|gate|cases|3|case:receipt_missing|rejected:rejected
+PILOT|gate|cases|3|case:receipt_of_another_input|rejected:rejected
+PILOT|gate|cases|3|unchecked|0
+PILOT|gate|cases|4|case:fresh|holds:holds
+PILOT|gate|cases|4|case:input_changed_after_exit_zero|rejected:rejected
+PILOT|gate|cases|4|case:policy_changed|rejected:rejected
+PILOT|gate|cases|4|case:toolchain_changed|rejected:rejected
+PILOT|gate|cases|4|case:worktree_dirty|rejected:rejected
+PILOT|gate|cases|4|case:step_missing|rejected:rejected
+PILOT|gate|cases|4|case:bundle_edited|rejected:rejected
+PILOT|gate|cases|4|case:not_the_latest_run|rejected:rejected
+PILOT|gate|cases|4|case:attempt_superseded|rejected:rejected
+PILOT|gate|cases|4|case:warnings_with_exit_zero|rejected:rejected
+PILOT|gate|cases|4|case:step_failed|rejected:rejected
+PILOT|gate|cases|4|case:receipt_missing|rejected:rejected
+PILOT|gate|cases|4|case:receipt_of_another_input|rejected:rejected
+PILOT|gate|cases|4|unchecked|0
+CONTROL|a recheck that always holds lets 12 stale or invalid results through
+PILOT|control|gate|0|always_holds_caught|1
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+
+ Downloading crates ...
+  Downloaded filetime v0.2.29
+  Downloaded futures-core v0.3.34
+  Downloaded deranged v0.5.9
+  Downloaded cmov v0.5.4
+  Downloaded futures-channel v0.3.34
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded futures-io v0.3.34
+  Downloaded digest v0.11.3
+  Downloaded rand_pcg v0.10.2
+  Downloaded futures-sink v0.3.34
+  Downloaded form_urlencoded v1.2.3
+  Downloaded ident_case v1.0.1
+  Downloaded futures-task v0.3.34
+  Downloaded darling_macro v0.24.1
+  Downloaded hex v0.4.3
+  Downloaded same-file v1.0.6
+  Downloaded atomic-waker v1.1.2
+  Downloaded rand_core v0.10.1
+  Downloaded futures-macro v0.3.34
+  Downloaded http-body v1.1.0
+  Downloaded yoke-derive v0.8.4
+  Downloaded rustls-native-certs v0.8.5
+  Downloaded crypto-common v0.2.2
+  Downloaded try-lock v0.2.5
+  Downloaded utf8_iter v1.1.0
+  Downloaded serde_ignored v0.1.14
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded openssl-probe v0.2.2
+  Downloaded typeid v1.0.3
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded idna_adapter v1.2.1
+  Downloaded tokio-macros v2.7.2
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded httpdate v1.0.3
+  Downloaded zerofrom v0.1.8
+  Downloaded tower-layer v0.3.3
+  Downloaded rustc-hash v2.1.3
+  Downloaded block-buffer v0.12.1
+  Downloaded percent-encoding v2.3.2
+  Downloaded lru-slab v0.1.3
+  Downloaded tower-service v0.3.3
+  Downloaded cpufeatures v0.3.1
+  Downloaded want v0.3.2
+  Downloaded reqwest v0.12.28
+  Downloaded powerfmt v0.2.1
+  Downloaded grep-matcher v0.1.9
+  Downloaded futures-executor v0.3.34
+  Downloaded zeroize v1.9.1
+  Downloaded walkdir v2.5.0
+  Downloaded ulid v1.2.1
+  Downloaded synstructure v0.14.0
+  Downloaded sha2 v0.11.1
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded zstd v0.13.4
+  Downloaded tokio-rustls v0.26.6
+  Downloaded smol_str v0.3.2
+  Downloaded zstd-safe v7.4.0
+  Downloaded rustls-webpki v0.103.16
+  Downloaded hashlink v0.10.0
+  Downloaded fs4 v0.12.0
+  Downloaded termcolor v1.4.1
+  Downloaded sharded-slab v0.1.7
+  Downloaded yoke v0.8.4
+  Downloaded rustls-pki-types v1.15.1
+  Downloaded zerovec-derive v0.11.7
+  Downloaded writeable v0.6.4
+  Downloaded yasna v0.5.2
+  Downloaded tracing-core v0.1.36
+  Downloaded hyper-rustls v0.27.10
+  Downloaded ipnet v2.12.2
+  Downloaded socket2 v0.6.5
+  Downloaded displaydoc v0.2.7
+  Downloaded tar v0.4.46
+  Downloaded autocfg v1.5.1
+  Downloaded xattr v1.7.0
+  Downloaded rand_core v0.9.5
+  Downloaded utf_types v1.0.0
+  Downloaded untrusted v0.9.0
+  Downloaded http-body-util v0.1.5
+  Downloaded arraydeque v0.5.1
+  Downloaded ts-rs v10.1.0
+  Downloaded tinyvec v1.13.3
+  Downloaded zerotrie v0.2.5
+  Downloaded url v2.5.9
+  Downloaded pastey v0.2.3
+  Downloaded rand_chacha v0.9.0
+  Downloaded pem v3.0.6
+  Downloaded yaml-rust2 v0.10.4
+  Downloaded grep-regex v0.1.14
+  Downloaded tracing-attributes v0.1.31
+  Downloaded tinystr v0.8.5
+  Downloaded tower v0.5.3
+  Downloaded quinn-udp v0.5.16
+  Downloaded ron v0.12.3
+  Downloaded jobserver v0.1.35
+  Downloaded hmac v0.13.0
+  Downloaded async-trait v0.1.92
+  Downloaded grep-searcher v0.1.17
+  Downloaded zerovec v0.11.9
+  Downloaded slab v0.4.12
+  Downloaded ryu v1.0.23
+  Downloaded globset v0.4.19
+  Downloaded serde_repr v0.1.21
+  Downloaded tokio-util v0.7.20
+  Downloaded foldhash v0.1.5
+  Downloaded encoding_rs_io v0.1.8
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded tower-http v0.6.11
+  Downloaded litemap v0.8.3
+  Downloaded potential_utf v0.1.6
+  Downloaded num-conv v0.2.2
+  Downloaded hyperlocal v0.9.1
+  Downloaded rcgen v0.13.2
+  Downloaded ts-rs-macros v10.1.0
+  Downloaded memmap2 v0.9.12
+  Downloaded time-core v0.1.9
+  Downloaded thread_local v1.1.10
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded hybrid-array v0.4.15
+  Downloaded pin-project-lite v0.2.19
+  Downloaded getrandom v0.2.17
+  Downloaded httparse v1.10.1
+  Downloaded sync_wrapper v1.0.2
+  Downloaded rmcp-macros v3.9.0
+  Downloaded lazy_static v1.5.1
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded log v0.4.35
+  Downloaded iana-time-zone v0.1.65
+  Downloaded const-oid v0.10.3
+  Downloaded getrandom v0.3.4
+  Downloaded darling v0.24.1
+  Downloaded ignore v0.4.25
+  Downloaded time v0.3.55
+  Downloaded icu_properties v2.1.2
+  Downloaded ctutils v0.4.8
+  Downloaded num-traits v0.2.19
+  Downloaded syn v2.0.119
+  Downloaded zerocopy v0.8.63
+  Downloaded icu_normalizer v2.1.1
+  Downloaded icu_locale_core v2.1.1
+  Downloaded rustls v0.23.46
+  Downloaded darling_core v0.24.1
+  Downloaded rustix v0.38.44
+  Downloaded quinn v0.11.12
+  Downloaded tracing v0.1.44
+  Downloaded rand v0.10.3
+  Downloaded borsh v1.8.1
+  Downloaded hyper-util v0.1.21
+  Downloaded hashbrown v0.15.5
+  Downloaded rand v0.9.5
+  Downloaded mio v1.2.4
+  Downloaded http v1.5.0
+  Downloaded idna v1.1.0
+  Downloaded bollard-stubs v1.57.0-rc.29.10.0
+  Downloaded icu_normalizer_data v2.1.1
+  Downloaded icu_collections v2.1.1
+  Downloaded icu_properties_data v2.1.2
+  Downloaded hyper v1.12.0
+  Downloaded futures-util v0.3.34
+  Downloaded rmcp v3.9.0
+  Downloaded bytes v1.12.1
+  Downloaded chrono v0.4.45
+  Downloaded zstd-sys v2.1.2+zstd.1.5.7
+  Downloaded base64 v0.23.1
+  Downloaded futures v0.3.34
+  Downloaded quinn-proto v0.11.19
+  Downloaded bollard v0.22.0
+  Downloaded icu_provider v2.1.1
+  Downloaded chacha20 v0.10.2
+  Downloaded bstr v1.13.1
+  Downloaded tokio v1.54.1
+  Downloaded ring v0.17.14
+  Downloaded encoding_rs v0.8.35
+  Downloaded linux-raw-sys v0.4.15
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.230
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling syn v3.0.9
+   Compiling serde v1.0.230
+   Compiling memchr v2.8.3
+   Compiling jobserver v0.1.35
+   Compiling cc v1.11.1
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling synstructure v0.14.0
+   Compiling serde_derive v1.0.230
+   Compiling typenum v1.20.1
+   Compiling zerofrom-derive v0.1.8
+   Compiling smallvec v1.16.5
+   Compiling futures-sink v0.3.34
+   Compiling zerofrom v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling bytes v1.12.1
+   Compiling tokio-macros v2.7.2
+   Compiling bitflags v2.13.2
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.4
+   Compiling once_cell v1.21.4
+   Compiling stable_deref_trait v1.2.1
+   Compiling yoke v0.8.4
+   Compiling tokio v1.54.1
+   Compiling zerovec-derive v0.11.7
+   Compiling syn v2.0.119
+   Compiling zerovec v0.11.9
+   Compiling displaydoc v0.2.7
+   Compiling zeroize v1.9.1
+   Compiling log v0.4.35
+   Compiling tracing-core v0.1.36
+   Compiling tracing-attributes v0.1.31
+   Compiling aho-corasick v1.1.5
+   Compiling regex-automata v0.4.18
+   Compiling tracing v0.1.44
+   Compiling tinystr v0.8.5
+   Compiling generic-array v0.14.7
+   Compiling serde_json v1.0.157
+   Compiling futures-channel v0.3.34
+   Compiling thiserror-impl v2.0.21
+   Compiling futures-macro v0.3.34
+   Compiling writeable v0.6.4
+   Compiling getrandom v0.3.4
+   Compiling slab v0.4.12
+   Compiling zerocopy v0.8.63
+   Compiling litemap v0.8.3
+   Compiling futures-task v0.3.34
+   Compiling futures-io v0.3.34
+   Compiling icu_locale_core v2.1.1
+   Compiling futures-util v0.3.34
+   Compiling thiserror v2.0.21
+   Compiling zerotrie v0.2.5
+   Compiling potential_utf v0.1.6
+   Compiling zstd-sys v2.1.2+zstd.1.5.7
+   Compiling ring v0.17.14
+   Compiling icu_properties_data v2.1.2
+   Compiling percent-encoding v2.3.2
+   Compiling rustix v1.1.6
+   Compiling crossbeam-utils v0.8.23
+   Compiling icu_normalizer_data v2.1.1
+   Compiling indexmap v2.14.2
+   Compiling icu_collections v2.1.1
+   Compiling icu_provider v2.1.1
+   Compiling bstr v1.13.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling http v1.5.0
+   Compiling linux-raw-sys v0.12.1
+   Compiling crossbeam-epoch v0.9.21
+   Compiling libsqlite3-sys v0.39.1
+   Compiling digest v0.10.7
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_core v0.9.5
+   Compiling tokio-util v0.7.20
+   Compiling getrandom v0.2.17
+   Compiling zstd-safe v7.4.0
+   Compiling typeid v1.0.3
+   Compiling autocfg v1.5.1
+   Compiling crossbeam-deque v0.8.8
+   Compiling untrusted v0.9.0
+   Compiling num-traits v0.2.19
+   Compiling icu_normalizer v2.1.1
+   Compiling icu_properties v2.1.2
+   Compiling rand_chacha v0.9.0
+   Compiling uuid v1.29.2
+   Compiling toml_datetime v0.6.11
+   Compiling serde_spanned v0.6.9
+   Compiling encoding_rs v0.8.35
+   Compiling utf_types v1.0.0
+   Compiling lazy_static v1.5.1
+   Compiling foldhash v0.1.5
+   Compiling rustix v0.38.44
+   Compiling same-file v1.0.6
+   Compiling walkdir v2.5.0
+   Compiling hashbrown v0.15.5
+   Compiling toml_edit v0.22.27
+   Compiling utf8_iter v1.1.0
+   Compiling sha2 v0.10.9
+   Compiling idna_adapter v1.2.1
+   Compiling rand v0.9.5
+   Compiling http-body v1.1.0
+   Compiling globset v0.4.19
+   Compiling form_urlencoded v1.2.3
+   Compiling smol_str v0.3.2
+   Compiling hybrid-array v0.4.15
+   Compiling async-trait v0.1.92
+   Compiling grep-matcher v0.1.9
+   Compiling base64 v0.23.1
+   Compiling linux-raw-sys v0.4.15
+   Compiling termcolor v1.4.1
+   Compiling httparse v1.10.1
+   Compiling rusqlite v0.41.1
+   Compiling ts-rs-macros v10.1.0
+   Compiling ignore v0.4.25
+   Compiling zstd v0.13.4
+   Compiling ron v0.12.3
+   Compiling ulid v1.2.1
+   Compiling idna v1.1.0
+   Compiling toml v0.8.23
+   Compiling hashlink v0.10.0
+   Compiling sharded-slab v0.1.7
+   Compiling encoding_rs_io v0.1.8
+   Compiling regex v1.13.1
+   Compiling rustls-pki-types v1.15.1
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling thread_local v1.1.10
+   Compiling memmap2 v0.9.12
+   Compiling ident_case v1.0.1
+   Compiling arraydeque v0.5.1
+   Compiling tower-service v0.3.3
+   Compiling try-lock v0.2.5
+   Compiling cmov v0.5.4
+   Compiling want v0.3.2
+   Compiling ctutils v0.4.8
+   Compiling yaml-rust2 v0.10.4
+   Compiling schemars_derive v1.2.3
+   Compiling darling_core v0.24.1
+   Compiling grep-searcher v0.1.17
+   Compiling tracing-subscriber v0.3.23
+   Compiling ref-cast v1.0.27
+   Compiling busfactory-provider v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-provider)
+   Compiling url v2.5.9
+   Compiling chrono v0.4.45
+   Compiling fs4 v0.12.0
+   Compiling ts-rs v10.1.0
+   Compiling grep-regex v0.1.14
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.2.2
+   Compiling busfactory-graph v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-graph)
+   Compiling serde_ignored v0.1.14
+   Compiling const-oid v0.10.3
+   Compiling atomic-waker v1.1.2
+   Compiling httpdate v1.0.3
+   Compiling schemars v1.2.3
+   Compiling hyper v1.12.0
+   Compiling digest v0.11.3
+   Compiling busfactory-core v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-core)
+   Compiling darling_macro v0.24.1
+   Compiling rustls v0.23.46
+   Compiling ipnet v2.12.2
+   Compiling hyper-util v0.1.21
+   Compiling darling v0.24.1
+   Compiling rustls-webpki v0.103.16
+   Compiling xattr v1.7.0
+   Compiling futures-executor v0.3.34
+   Compiling filetime v0.2.29
+   Compiling cpufeatures v0.3.1
+   Compiling rmcp v3.9.0
+   Compiling sha2 v0.11.1
+   Compiling tar v0.4.46
+   Compiling futures v0.3.34
+   Compiling rmcp-macros v3.9.0
+   Compiling busfactory-trace v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-trace)
+   Compiling busfactory-supervisor v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-supervisor)
+   Compiling hmac v0.13.0
+   Compiling http-body-util v0.1.5
+   Compiling hmac v0.12.1
+   Compiling sync_wrapper v1.0.2
+   Compiling num-conv v0.2.2
+   Compiling time-core v0.1.9
+   Compiling powerfmt v0.2.1
+   Compiling deranged v0.5.9
+   Compiling ryu v1.0.23
+   Compiling pastey v0.2.3
+   Compiling tower-layer v0.3.3
+   Compiling openssl-probe v0.2.2
+   Compiling rustls-native-certs v0.8.5
+   Compiling tower v0.5.3
+   Compiling serde_urlencoded v0.7.1
+   Compiling time v0.3.55
+   Compiling busfactory-depot-core v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-depot-core)
+   Compiling busfactory-extension v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-extension)
+   Compiling tokio-rustls v0.26.6
+   Compiling serde_repr v0.1.21
+   Compiling hex v0.4.3
+   Compiling clap_derive v4.6.7
+   Compiling hyperlocal v0.9.1
+   Compiling bollard-stubs v1.57.0-rc.29.10.0
+   Compiling hyper-rustls v0.27.10
+   Compiling busfactory-mcp v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-mcp)
+   Compiling yasna v0.5.2
+   Compiling tower-http v0.6.11
+   Compiling pem v3.0.6
+   Compiling tempfile v3.27.0
+   Compiling rcgen v0.13.2
+   Compiling reqwest v0.12.28
+   Compiling busfactory-control v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-control)
+   Compiling bollard v0.22.0
+   Compiling clap v4.6.7
+   Compiling busfactory-depot v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-depot)
+   Compiling busfactory-rigyard-journal v0.4.2 (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/src/crates/busfactory-rigyard-journal)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 38s
+     Running tests/trace_853.rs (/tmp/depot/01a2c36e-933c-75ce-9b80-d8cf922c3043/target/debug/deps/trace_853-f1ceef9093c6a5f7)
+
+running 5 tests
+test lowering_two_slots_to_one_runs_twice_with_the_same_ledger ... LEDGER {"accepted_cap":null,"at_rest":{"fleet":{"buses":[{"binds_first":null,"capacity":{"memory_bytes":1073741824,"nano_cpus":1000000000},"hostname":"w1","id":"w1","reserved":{"memory_bytes":0,"nano_cpus":0}},{"binds_first":null,"capacity":{"memory_bytes":1073741824,"nano_cpus":1000000000},"hostname":"w2","id":"w2","reserved":{"memory_bytes":0,"nano_cpus":0}}],"cancelled_before_start_day":0,"memory_peak_percent_of_reserved_day":{"count":0,"p50":0,"p95":0},"observed_at_ms":1349000,"oldest_pending_age_ms":null,"placement_wait":null,"queue":{},"queue_wait_ms_day":{"count":60,"p50":110000,"p95":125000},"queue_wait_ms_hour":{"count":60,"p50":110000,"p95":125000},"report_fields":["slow_pass","io_top","reapable","peak_anon_bytes"],"run_time_ms_day":{"count":60,"p50":4000,"p95":12000},"run_time_ms_hour":{"count":60,"p50":4000,"p95":12000},"stale_reads":[],"stuck_removals":0},"outstanding":0,"queued":0},"creates":60,"jobs_finished":60,"jobs_total":60,"limit":2,"lowered_at_tick":23,"max_running":2,"per_client":{"c01":{"admitted":3,"finished":3,"refused":0},"c02":{"admitted":3,"finished":3,"refused":0},"c03":{"admitted":3,"finished":3,"refused":0},"c04":{"admitted":3,"finished":3,"refused":0},"c05":{"admitted":3,"finished":3,"refused":0},"c06":{"admitted":3,"finished":3,"refused":0},"c07":{"admitted":3,"finished":3,"refused":0},"c08":{"admitted":3,"finished":3,"refused":0},"c09":{"admitted":3,"finished":3,"refused":0},"c10":{"admitted":3,"finished":3,"refused":0},"c11":{"admitted":3,"finished":3,"refused":0},"c12":{"admitted":3,"finished":3,"refused":0},"c13":{"admitted":3,"finished":3,"refused":0},"c14":{"admitted":3,"finished":3,"refused":0},"c15":{"admitted":3,"finished":3,"refused":0},"c16":{"admitted":3,"finished":3,"refused":0},"c17":{"admitted":3,"finished":3,"refused":0},"c18":{"admitted":3,"finished":3,"refused":0},"c19":{"admitted":3,"finished":3,"refused":0},"c20":{"admitted":3,"finished":3,"refused":0}},"per_project":{"large":{"starts":30,"wait_ticks_max":124,"wait_ticks_mean_x100":8880},"small":{"starts":30,"wait_ticks_max":131,"wait_ticks_mean_x100":9050}},"phase":"reduce","running_series":[2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0],"start_order":[[0,"c01-1"],[0,"c02-1"],[4,"c03-1"],[8,"c04-1"],[9,"c05-1"],[12,"c06-1"],[20,"c07-1"],[23,"c08-1"],[29,"c09-1"],[33,"c10-1"],[39,"c11-1"],[43,"c12-1"],[52,"c13-1"],[54,"c14-1"],[60,"c15-1"],[64,"c16-1"],[73,"c17-1"],[76,"c18-1"],[88,"c19-1"],[92,"c20-1"],[104,"c01-2"],[108,"c03-2"],[110,"c02-2"],[119,"c05-2"],[122,"c04-2"],[131,"c07-2"],[134,"c06-2"],[146,"c08-2"],[158,"c09-2"],[162,"c10-2"],[168,"c11-2"],[171,"c12-2"],[180,"c13-2"],[183,"c14-2"],[195,"c15-2"],[197,"c16-2"],[203,"c17-2"],[205,"c18-2"],[211,"c19-2"],[213,"c20-2"],[225,"c01-3"],[229,"c03-3"],[233,"c02-3"],[242,"c05-3"],[245,"c04-3"],[257,"c07-3"],[259,"c06-3"],[268,"c08-3"],[277,"c09-3"],[280,"c10-3"],[286,"c11-3"],[290,"c12-3"],[296,"c13-3"],[298,"c14-3"],[307,"c15-3"],[311,"c16-3"],[323,"c17-3"],[327,"c18-3"],[336,"c19-3"],[339,"c20-3"]],"starts_over_limit":1,"ticks":349}
+ok
+test one_slot_runs_twice_with_the_same_ledger ... LEDGER {"accepted_cap":null,"at_rest":{"fleet":{"buses":[{"binds_first":null,"capacity":{"memory_bytes":1073741824,"nano_cpus":1000000000},"hostname":"w1","id":"w1","reserved":{"memory_bytes":0,"nano_cpus":0}}],"cancelled_before_start_day":0,"memory_peak_percent_of_reserved_day":{"count":0,"p50":0,"p95":0},"observed_at_ms":1373000,"oldest_pending_age_ms":null,"placement_wait":null,"queue":{},"queue_wait_ms_day":{"count":60,"p50":114000,"p95":125000},"queue_wait_ms_hour":{"count":60,"p50":114000,"p95":125000},"report_fields":["slow_pass","io_top","reapable","peak_anon_bytes"],"run_time_ms_day":{"count":60,"p50":4000,"p95":12000},"run_time_ms_hour":{"count":60,"p50":4000,"p95":12000},"stale_reads":[],"stuck_removals":0},"outstanding":0,"queued":0},"creates":60,"jobs_finished":60,"jobs_total":60,"limit":1,"lowered_at_tick":null,"max_running":1,"per_client":{"c01":{"admitted":3,"finished":3,"refused":0},"c02":{"admitted":3,"finished":3,"refused":0},"c03":{"admitted":3,"finished":3,"refused":0},"c04":{"admitted":3,"finished":3,"refused":0},"c05":{"admitted":3,"finished":3,"refused":0},"c06":{"admitted":3,"finished":3,"refused":0},"c07":{"admitted":3,"finished":3,"refused":0},"c08":{"admitted":3,"finished":3,"refused":0},"c09":{"admitted":3,"finished":3,"refused":0},"c10":{"admitted":3,"finished":3,"refused":0},"c11":{"admitted":3,"finished":3,"refused":0},"c12":{"admitted":3,"finished":3,"refused":0},"c13":{"admitted":3,"finished":3,"refused":0},"c14":{"admitted":3,"finished":3,"refused":0},"c15":{"admitted":3,"finished":3,"refused":0},"c16":{"admitted":3,"finished":3,"refused":0},"c17":{"admitted":3,"finished":3,"refused":0},"c18":{"admitted":3,"finished":3,"refused":0},"c19":{"admitted":3,"finished":3,"refused":0},"c20":{"admitted":3,"finished":3,"refused":0}},"per_project":{"large":{"starts":30,"wait_ticks_max":124,"wait_ticks_mean_x100":9650},"small":{"starts":30,"wait_ticks_max":131,"wait_ticks_mean_x100":9950}},"phase":"one_slot","running_series":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0],"start_order":[[0,"c01-1"],[4,"c02-1"],[13,"c03-1"],[17,"c04-1"],[29,"c05-1"],[32,"c06-1"],[44,"c07-1"],[47,"c08-1"],[53,"c09-1"],[57,"c10-1"],[63,"c11-1"],[67,"c12-1"],[76,"c13-1"],[78,"c14-1"],[84,"c15-1"],[88,"c16-1"],[97,"c17-1"],[100,"c18-1"],[112,"c19-1"],[116,"c20-1"],[128,"c01-2"],[132,"c02-2"],[141,"c03-2"],[143,"c04-2"],[152,"c05-2"],[155,"c06-2"],[167,"c07-2"],[170,"c08-2"],[182,"c09-2"],[186,"c10-2"],[192,"c11-2"],[195,"c12-2"],[204,"c13-2"],[207,"c14-2"],[219,"c15-2"],[221,"c16-2"],[227,"c17-2"],[229,"c18-2"],[235,"c19-2"],[237,"c20-2"],[249,"c01-3"],[253,"c02-3"],[262,"c03-3"],[266,"c04-3"],[278,"c05-3"],[281,"c06-3"],[290,"c07-3"],[292,"c08-3"],[301,"c09-3"],[304,"c10-3"],[310,"c11-3"],[314,"c12-3"],[320,"c13-3"],[322,"c14-3"],[331,"c15-3"],[335,"c16-3"],[347,"c17-3"],[351,"c18-3"],[360,"c19-3"],[363,"c20-3"]],"starts_over_limit":0,"ticks":373}
+ok
+test refusals_over_the_fleet_cap_are_counted_and_repeat ... LEDGER {"accepted_cap":12,"at_rest":{"fleet":{"buses":[{"binds_first":null,"capacity":{"memory_bytes":1073741824,"nano_cpus":1000000000},"hostname":"w1","id":"w1","reserved":{"memory_bytes":0,"nano_cpus":0}},{"binds_first":null,"capacity":{"memory_bytes":1073741824,"nano_cpus":1000000000},"hostname":"w2","id":"w2","reserved":{"memory_bytes":0,"nano_cpus":0}}],"cancelled_before_start_day":0,"memory_peak_percent_of_reserved_day":{"count":0,"p50":0,"p95":0},"observed_at_ms":1190000,"oldest_pending_age_ms":null,"placement_wait":null,"queue":{},"queue_wait_ms_day":{"count":60,"p50":27000,"p95":33000},"queue_wait_ms_hour":{"count":60,"p50":27000,"p95":33000},"report_fields":["slow_pass","io_top","reapable","peak_anon_bytes"],"run_time_ms_day":{"count":60,"p50":4000,"p95":12000},"run_time_ms_hour":{"count":60,"p50":4000,"p95":12000},"stale_reads":[],"stuck_removals":0},"outstanding":0,"queued":0},"creates":60,"jobs_finished":60,"jobs_total":60,"limit":2,"lowered_at_tick":null,"max_running":2,"per_client":{"c01":{"admitted":3,"finished":3,"refused":0},"c02":{"admitted":3,"finished":3,"refused":0},"c03":{"admitted":3,"finished":3,"refused":0},"c04":{"admitted":3,"finished":3,"refused":0},"c05":{"admitted":3,"finished":3,"refused":0},"c06":{"admitted":3,"finished":3,"refused":0},"c07":{"admitted":3,"finished":3,"refused":0},"c08":{"admitted":3,"finished":3,"refused":0},"c09":{"admitted":3,"finished":3,"refused":0},"c10":{"admitted":3,"finished":3,"refused":0},"c11":{"admitted":3,"finished":3,"refused":0},"c12":{"admitted":3,"finished":3,"refused":0},"c13":{"admitted":3,"finished":3,"refused":74},"c14":{"admitted":3,"finished":3,"refused":77},"c15":{"admitted":3,"finished":3,"refused":80},"c16":{"admitted":3,"finished":3,"refused":85},"c17":{"admitted":3,"finished":3,"refused":89},"c18":{"admitted":3,"finished":3,"refused":92},"c19":{"admitted":3,"finished":3,"refused":97},"c20":{"admitted":3,"finished":3,"refused":101}},"per_project":{"large":{"starts":30,"wait_ticks_max":33,"wait_ticks_mean_x100":2396},"small":{"starts":30,"wait_ticks_max":33,"wait_ticks_mean_x100":2393}},"phase":"two_slots","running_series":[2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,0],"start_order":[[0,"c01-1"],[0,"c02-1"],[4,"c03-1"],[8,"c04-1"],[9,"c05-1"],[12,"c06-1"],[20,"c07-1"],[23,"c08-1"],[24,"c09-1"],[28,"c10-1"],[29,"c11-1"],[33,"c12-1"],[34,"c01-2"],[38,"c03-2"],[40,"c02-2"],[42,"c05-2"],[45,"c04-2"],[49,"c07-2"],[52,"c06-2"],[54,"c09-2"],[58,"c08-2"],[64,"c11-2"],[67,"c10-2"],[70,"c01-3"],[73,"c03-3"],[74,"c12-2"],[77,"c05-3"],[80,"c02-3"],[83,"c07-3"],[85,"c04-3"],[89,"c09-3"],[92,"c06-3"],[97,"c11-3"],[101,"c08-3"],[101,"c10-3"],[107,"c13-1"],[109,"c14-1"],[110,"c15-1"],[114,"c12-3"],[115,"c16-1"],[120,"c17-1"],[123,"c18-1"],[124,"c19-1"],[128,"c20-1"],[135,"c13-2"],[138,"c15-2"],[140,"c14-2"],[140,"c17-2"],[142,"c16-2"],[148,"c19-2"],[150,"c18-2"],[152,"c13-3"],[154,"c15-3"],[156,"c20-2"],[158,"c17-3"],[162,"c16-3"],[168,"c19-3"],[171,"c14-3"],[174,"c18-3"],[180,"c20-3"]],"starts_over_limit":0,"ticks":190}
+ok
+test the_ledger_matches_the_checked_in_golden ... GOLDEN [
+  {
+    "accepted_cap": null,
+    "at_rest": {
+      "fleet": {
+        "buses": [
+          {
+            "binds_first": null,
+            "capacity": {
+              "memory_bytes": 1073741824,
+              "nano_cpus": 1000000000
+            },
+            "hostname": "w1",
+            "id": "w1",
+            "reserved": {
+              "memory_bytes": 0,
+              "nano_cpus": 0
+            }
+          },
+          {
+            "binds_first": null,
+            "capacity": {
+              "memory_bytes": 1073741824,
+              "nano_cpus": 1000000000
+            },
+            "hostname": "w2",
+            "id": "w2",
+            "reserved": {
+              "memory_bytes": 0,
+              "nano_cpus": 0
+            }
+          }
+        ],
+        "cancelled_before_start_day": 0,
+        "memory_peak_percent_of_reserved_day": {
+          "count": 0,
+          "p50": 0,
+          "p95": 0
+        },
+        "observed_at_ms": 1191000,
+        "oldest_pending_age_ms": null,
+        "placement_wait": null,
+        "queue": {},
+        "queue_wait_ms_day": {
+          "count": 60,
+          "p50": 52000,
+          "p95": 60000
+        },
+        "queue_wait_ms_hour": {
+          "count": 60,
+          "p50": 52000,
+          "p95": 60000
+        },
+        "report_fields": [
+          "slow_pass",
+          "io_top",
+          "reapable",
+          "peak_anon_bytes"
+        ],
+        "run_time_ms_day": {
+          "count": 60,
+          "p50": 4000,
+          "p95": 12000
+        },
+        "run_time_ms_hour": {
+          "count": 60,
+          "p50": 4000,
+          "p95": 12000
+        },
+        "stale_reads": [],
+        "stuck_removals": 0
+      },
+      "outstanding": 0,
+      "queued": 0
+    },
+    "creates": 60,
+    "jobs_finished": 60,
+    "jobs_total": 60,
+    "limit": 2,
+    "lowered_at_tick": null,
+    "max_running": 2,
+    "per_client": {
+      "c01": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c02": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c03": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c04": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c05": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c06": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c07": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c08": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c09": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c10": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c11": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c12": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c13": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c14": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c15": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c16": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c17": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c18": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c19": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c20": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      }
+    },
+    "per_project": {
+      "large": {
+        "starts": 30,
+        "wait_ticks_max": 60,
+        "wait_ticks_mean_x100": 4536
+      },
+      "small": {
+        "starts": 30,
+        "wait_ticks_max": 61,
+        "wait_ticks_mean_x100": 4510
+      }
+    },
+    "phase": "two_slots",
+    "running_series": [
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0
+    ],
+    "start_order": [
+      [
+        0,
+        "c01-1"
+      ],
+      [
+        0,
+        "c02-1"
+      ],
+      [
+        4,
+        "c03-1"
+      ],
+      [
+        8,
+        "c04-1"
+      ],
+      [
+        9,
+        "c05-1"
+      ],
+      [
+        12,
+        "c06-1"
+      ],
+      [
+        20,
+        "c07-1"
+      ],
+      [
+        23,
+        "c08-1"
+      ],
+      [
+        24,
+        "c09-1"
+      ],
+      [
+        28,
+        "c10-1"
+      ],
+      [
+        29,
+        "c11-1"
+      ],
+      [
+        33,
+        "c12-1"
+      ],
+      [
+        34,
+        "c13-1"
+      ],
+      [
+        36,
+        "c14-1"
+      ],
+      [
+        42,
+        "c15-1"
+      ],
+      [
+        42,
+        "c16-1"
+      ],
+      [
+        46,
+        "c17-1"
+      ],
+      [
+        49,
+        "c18-1"
+      ],
+      [
+        51,
+        "c19-1"
+      ],
+      [
+        55,
+        "c20-1"
+      ],
+      [
+        61,
+        "c01-2"
+      ],
+      [
+        65,
+        "c03-2"
+      ],
+      [
+        67,
+        "c02-2"
+      ],
+      [
+        67,
+        "c05-2"
+      ],
+      [
+        70,
+        "c04-2"
+      ],
+      [
+        76,
+        "c07-2"
+      ],
+      [
+        79,
+        "c06-2"
+      ],
+      [
+        79,
+        "c09-2"
+      ],
+      [
+        83,
+        "c08-2"
+      ],
+      [
+        91,
+        "c11-2"
+      ],
+      [
+        94,
+        "c10-2"
+      ],
+      [
+        95,
+        "c13-2"
+      ],
+      [
+        98,
+        "c12-2"
+      ],
+      [
+        100,
+        "c14-2"
+      ],
+      [
+        107,
+        "c15-2"
+      ],
+      [
+        109,
+        "c17-2"
+      ],
+      [
+        111,
+        "c16-2"
+      ],
+      [
+        112,
+        "c19-2"
+      ],
+      [
+        114,
+        "c18-2"
+      ],
+      [
+        117,
+        "c01-3"
+      ],
+      [
+        120,
+        "c03-3"
+      ],
+      [
+        121,
+        "c20-2"
+      ],
+      [
+        124,
+        "c05-3"
+      ],
+      [
+        127,
+        "c02-3"
+      ],
+      [
+        133,
+        "c04-3"
+      ],
+      [
+        136,
+        "c07-3"
+      ],
+      [
+        138,
+        "c09-3"
+      ],
+      [
+        141,
+        "c06-3"
+      ],
+      [
+        145,
+        "c11-3"
+      ],
+      [
+        149,
+        "c08-3"
+      ],
+      [
+        150,
+        "c13-3"
+      ],
+      [
+        152,
+        "c10-3"
+      ],
+      [
+        158,
+        "c12-3"
+      ],
+      [
+        158,
+        "c15-3"
+      ],
+      [
+        162,
+        "c17-3"
+      ],
+      [
+        164,
+        "c14-3"
+      ],
+      [
+        166,
+        "c19-3"
+      ],
+      [
+        169,
+        "c16-3"
+      ],
+      [
+        173,
+        "c18-3"
+      ],
+      [
+        181,
+        "c20-3"
+      ]
+    ],
+    "starts_over_limit": 0,
+    "ticks": 191
+  },
+  {
+    "accepted_cap": null,
+    "at_rest": {
+      "fleet": {
+        "buses": [
+          {
+            "binds_first": null,
+            "capacity": {
+              "memory_bytes": 1073741824,
+              "nano_cpus": 1000000000
+            },
+            "hostname": "w1",
+            "id": "w1",
+            "reserved": {
+              "memory_bytes": 0,
+              "nano_cpus": 0
+            }
+          }
+        ],
+        "cancelled_before_start_day": 0,
+        "memory_peak_percent_of_reserved_day": {
+          "count": 0,
+          "p50": 0,
+          "p95": 0
+        },
+        "observed_at_ms": 1373000,
+        "oldest_pending_age_ms": null,
+        "placement_wait": null,
+        "queue": {},
+        "queue_wait_ms_day": {
+          "count": 60,
+          "p50": 114000,
+          "p95": 125000
+        },
+        "queue_wait_ms_hour": {
+          "count": 60,
+          "p50": 114000,
+          "p95": 125000
+        },
+        "report_fields": [
+          "slow_pass",
+          "io_top",
+          "reapable",
+          "peak_anon_bytes"
+        ],
+        "run_time_ms_day": {
+          "count": 60,
+          "p50": 4000,
+          "p95": 12000
+        },
+        "run_time_ms_hour": {
+          "count": 60,
+          "p50": 4000,
+          "p95": 12000
+        },
+        "stale_reads": [],
+        "stuck_removals": 0
+      },
+      "outstanding": 0,
+      "queued": 0
+    },
+    "creates": 60,
+    "jobs_finished": 60,
+    "jobs_total": 60,
+    "limit": 1,
+    "lowered_at_tick": null,
+    "max_running": 1,
+    "per_client": {
+      "c01": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c02": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c03": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c04": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c05": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c06": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c07": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c08": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c09": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c10": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c11": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c12": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c13": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c14": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c15": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c16": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c17": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c18": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c19": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c20": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      }
+    },
+    "per_project": {
+      "large": {
+        "starts": 30,
+        "wait_ticks_max": 124,
+        "wait_ticks_mean_x100": 9650
+      },
+      "small": {
+        "starts": 30,
+        "wait_ticks_max": 131,
+        "wait_ticks_mean_x100": 9950
+      }
+    },
+    "phase": "one_slot",
+    "running_series": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0
+    ],
+    "start_order": [
+      [
+        0,
+        "c01-1"
+      ],
+      [
+        4,
+        "c02-1"
+      ],
+      [
+        13,
+        "c03-1"
+      ],
+      [
+        17,
+        "c04-1"
+      ],
+      [
+        29,
+        "c05-1"
+      ],
+      [
+        32,
+        "c06-1"
+      ],
+      [
+        44,
+        "c07-1"
+      ],
+      [
+        47,
+        "c08-1"
+      ],
+      [
+        53,
+        "c09-1"
+      ],
+      [
+        57,
+        "c10-1"
+      ],
+      [
+        63,
+        "c11-1"
+      ],
+      [
+        67,
+        "c12-1"
+      ],
+      [
+        76,
+        "c13-1"
+      ],
+      [
+        78,
+        "c14-1"
+      ],
+      [
+        84,
+        "c15-1"
+      ],
+      [
+        88,
+        "c16-1"
+      ],
+      [
+        97,
+        "c17-1"
+      ],
+      [
+        100,
+        "c18-1"
+      ],
+      [
+        112,
+        "c19-1"
+      ],
+      [
+        116,
+        "c20-1"
+      ],
+      [
+        128,
+        "c01-2"
+      ],
+      [
+        132,
+        "c02-2"
+      ],
+      [
+        141,
+        "c03-2"
+      ],
+      [
+        143,
+        "c04-2"
+      ],
+      [
+        152,
+        "c05-2"
+      ],
+      [
+        155,
+        "c06-2"
+      ],
+      [
+        167,
+        "c07-2"
+      ],
+      [
+        170,
+        "c08-2"
+      ],
+      [
+        182,
+        "c09-2"
+      ],
+      [
+        186,
+        "c10-2"
+      ],
+      [
+        192,
+        "c11-2"
+      ],
+      [
+        195,
+        "c12-2"
+      ],
+      [
+        204,
+        "c13-2"
+      ],
+      [
+        207,
+        "c14-2"
+      ],
+      [
+        219,
+        "c15-2"
+      ],
+      [
+        221,
+        "c16-2"
+      ],
+      [
+        227,
+        "c17-2"
+      ],
+      [
+        229,
+        "c18-2"
+      ],
+      [
+        235,
+        "c19-2"
+      ],
+      [
+        237,
+        "c20-2"
+      ],
+      [
+        249,
+        "c01-3"
+      ],
+      [
+        253,
+        "c02-3"
+      ],
+      [
+        262,
+        "c03-3"
+      ],
+      [
+        266,
+        "c04-3"
+      ],
+      [
+        278,
+        "c05-3"
+      ],
+      [
+        281,
+        "c06-3"
+      ],
+      [
+        290,
+        "c07-3"
+      ],
+      [
+        292,
+        "c08-3"
+      ],
+      [
+        301,
+        "c09-3"
+      ],
+      [
+        304,
+        "c10-3"
+      ],
+      [
+        310,
+        "c11-3"
+      ],
+      [
+        314,
+        "c12-3"
+      ],
+      [
+        320,
+        "c13-3"
+      ],
+      [
+        322,
+        "c14-3"
+      ],
+      [
+        331,
+        "c15-3"
+      ],
+      [
+        335,
+        "c16-3"
+      ],
+      [
+        347,
+        "c17-3"
+      ],
+      [
+        351,
+        "c18-3"
+      ],
+      [
+        360,
+        "c19-3"
+      ],
+      [
+        363,
+        "c20-3"
+      ]
+    ],
+    "starts_over_limit": 0,
+    "ticks": 373
+  },
+  {
+    "accepted_cap": null,
+    "at_rest": {
+      "fleet": {
+        "buses": [
+          {
+            "binds_first": null,
+            "capacity": {
+              "memory_bytes": 1073741824,
+              "nano_cpus": 1000000000
+            },
+            "hostname": "w1",
+            "id": "w1",
+            "reserved": {
+              "memory_bytes": 0,
+              "nano_cpus": 0
+            }
+          },
+          {
+            "binds_first": null,
+            "capacity": {
+              "memory_bytes": 1073741824,
+              "nano_cpus": 1000000000
+            },
+            "hostname": "w2",
+            "id": "w2",
+            "reserved": {
+              "memory_bytes": 0,
+              "nano_cpus": 0
+            }
+          }
+        ],
+        "cancelled_before_start_day": 0,
+        "memory_peak_percent_of_reserved_day": {
+          "count": 0,
+          "p50": 0,
+          "p95": 0
+        },
+        "observed_at_ms": 1349000,
+        "oldest_pending_age_ms": null,
+        "placement_wait": null,
+        "queue": {},
+        "queue_wait_ms_day": {
+          "count": 60,
+          "p50": 110000,
+          "p95": 125000
+        },
+        "queue_wait_ms_hour": {
+          "count": 60,
+          "p50": 110000,
+          "p95": 125000
+        },
+        "report_fields": [
+          "slow_pass",
+          "io_top",
+          "reapable",
+          "peak_anon_bytes"
+        ],
+        "run_time_ms_day": {
+          "count": 60,
+          "p50": 4000,
+          "p95": 12000
+        },
+        "run_time_ms_hour": {
+          "count": 60,
+          "p50": 4000,
+          "p95": 12000
+        },
+        "stale_reads": [],
+        "stuck_removals": 0
+      },
+      "outstanding": 0,
+      "queued": 0
+    },
+    "creates": 60,
+    "jobs_finished": 60,
+    "jobs_total": 60,
+    "limit": 2,
+    "lowered_at_tick": 23,
+    "max_running": 2,
+    "per_client": {
+      "c01": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c02": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c03": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c04": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c05": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c06": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c07": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c08": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c09": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c10": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c11": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c12": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c13": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c14": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c15": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c16": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c17": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c18": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c19": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c20": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      }
+    },
+    "per_project": {
+      "large": {
+        "starts": 30,
+        "wait_ticks_max": 124,
+        "wait_ticks_mean_x100": 8880
+      },
+      "small": {
+        "starts": 30,
+        "wait_ticks_max": 131,
+        "wait_ticks_mean_x100": 9050
+      }
+    },
+    "phase": "reduce",
+    "running_series": [
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0
+    ],
+    "start_order": [
+      [
+        0,
+        "c01-1"
+      ],
+      [
+        0,
+        "c02-1"
+      ],
+      [
+        4,
+        "c03-1"
+      ],
+      [
+        8,
+        "c04-1"
+      ],
+      [
+        9,
+        "c05-1"
+      ],
+      [
+        12,
+        "c06-1"
+      ],
+      [
+        20,
+        "c07-1"
+      ],
+      [
+        23,
+        "c08-1"
+      ],
+      [
+        29,
+        "c09-1"
+      ],
+      [
+        33,
+        "c10-1"
+      ],
+      [
+        39,
+        "c11-1"
+      ],
+      [
+        43,
+        "c12-1"
+      ],
+      [
+        52,
+        "c13-1"
+      ],
+      [
+        54,
+        "c14-1"
+      ],
+      [
+        60,
+        "c15-1"
+      ],
+      [
+        64,
+        "c16-1"
+      ],
+      [
+        73,
+        "c17-1"
+      ],
+      [
+        76,
+        "c18-1"
+      ],
+      [
+        88,
+        "c19-1"
+      ],
+      [
+        92,
+        "c20-1"
+      ],
+      [
+        104,
+        "c01-2"
+      ],
+      [
+        108,
+        "c03-2"
+      ],
+      [
+        110,
+        "c02-2"
+      ],
+      [
+        119,
+        "c05-2"
+      ],
+      [
+        122,
+        "c04-2"
+      ],
+      [
+        131,
+        "c07-2"
+      ],
+      [
+        134,
+        "c06-2"
+      ],
+      [
+        146,
+        "c08-2"
+      ],
+      [
+        158,
+        "c09-2"
+      ],
+      [
+        162,
+        "c10-2"
+      ],
+      [
+        168,
+        "c11-2"
+      ],
+      [
+        171,
+        "c12-2"
+      ],
+      [
+        180,
+        "c13-2"
+      ],
+      [
+        183,
+        "c14-2"
+      ],
+      [
+        195,
+        "c15-2"
+      ],
+      [
+        197,
+        "c16-2"
+      ],
+      [
+        203,
+        "c17-2"
+      ],
+      [
+        205,
+        "c18-2"
+      ],
+      [
+        211,
+        "c19-2"
+      ],
+      [
+        213,
+        "c20-2"
+      ],
+      [
+        225,
+        "c01-3"
+      ],
+      [
+        229,
+        "c03-3"
+      ],
+      [
+        233,
+        "c02-3"
+      ],
+      [
+        242,
+        "c05-3"
+      ],
+      [
+        245,
+        "c04-3"
+      ],
+      [
+        257,
+        "c07-3"
+      ],
+      [
+        259,
+        "c06-3"
+      ],
+      [
+        268,
+        "c08-3"
+      ],
+      [
+        277,
+        "c09-3"
+      ],
+      [
+        280,
+        "c10-3"
+      ],
+      [
+        286,
+        "c11-3"
+      ],
+      [
+        290,
+        "c12-3"
+      ],
+      [
+        296,
+        "c13-3"
+      ],
+      [
+        298,
+        "c14-3"
+      ],
+      [
+        307,
+        "c15-3"
+      ],
+      [
+        311,
+        "c16-3"
+      ],
+      [
+        323,
+        "c17-3"
+      ],
+      [
+        327,
+        "c18-3"
+      ],
+      [
+        336,
+        "c19-3"
+      ],
+      [
+        339,
+        "c20-3"
+      ]
+    ],
+    "starts_over_limit": 1,
+    "ticks": 349
+  },
+  {
+    "accepted_cap": 12,
+    "at_rest": {
+      "fleet": {
+        "buses": [
+          {
+            "binds_first": null,
+            "capacity": {
+              "memory_bytes": 1073741824,
+              "nano_cpus": 1000000000
+            },
+            "hostname": "w1",
+            "id": "w1",
+            "reserved": {
+              "memory_bytes": 0,
+              "nano_cpus": 0
+            }
+          },
+          {
+            "binds_first": null,
+            "capacity": {
+              "memory_bytes": 1073741824,
+              "nano_cpus": 1000000000
+            },
+            "hostname": "w2",
+            "id": "w2",
+            "reserved": {
+              "memory_bytes": 0,
+              "nano_cpus": 0
+            }
+          }
+        ],
+        "cancelled_before_start_day": 0,
+        "memory_peak_percent_of_reserved_day": {
+          "count": 0,
+          "p50": 0,
+          "p95": 0
+        },
+        "observed_at_ms": 1190000,
+        "oldest_pending_age_ms": null,
+        "placement_wait": null,
+        "queue": {},
+        "queue_wait_ms_day": {
+          "count": 60,
+          "p50": 27000,
+          "p95": 33000
+        },
+        "queue_wait_ms_hour": {
+          "count": 60,
+          "p50": 27000,
+          "p95": 33000
+        },
+        "report_fields": [
+          "slow_pass",
+          "io_top",
+          "reapable",
+          "peak_anon_bytes"
+        ],
+        "run_time_ms_day": {
+          "count": 60,
+          "p50": 4000,
+          "p95": 12000
+        },
+        "run_time_ms_hour": {
+          "count": 60,
+          "p50": 4000,
+          "p95": 12000
+        },
+        "stale_reads": [],
+        "stuck_removals": 0
+      },
+      "outstanding": 0,
+      "queued": 0
+    },
+    "creates": 60,
+    "jobs_finished": 60,
+    "jobs_total": 60,
+    "limit": 2,
+    "lowered_at_tick": null,
+    "max_running": 2,
+    "per_client": {
+      "c01": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c02": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c03": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c04": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c05": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c06": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c07": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c08": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c09": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c10": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c11": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c12": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 0
+      },
+      "c13": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 74
+      },
+      "c14": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 77
+      },
+      "c15": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 80
+      },
+      "c16": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 85
+      },
+      "c17": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 89
+      },
+      "c18": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 92
+      },
+      "c19": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 97
+      },
+      "c20": {
+        "admitted": 3,
+        "finished": 3,
+        "refused": 101
+      }
+    },
+    "per_project": {
+      "large": {
+        "starts": 30,
+        "wait_ticks_max": 33,
+        "wait_ticks_mean_x100": 2396
+      },
+      "small": {
+        "starts": 30,
+        "wait_ticks_max": 33,
+        "wait_ticks_mean_x100": 2393
+      }
+    },
+    "phase": "two_slots",
+    "running_series": [
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0
+    ],
+    "start_order": [
+      [
+        0,
+        "c01-1"
+      ],
+      [
+        0,
+        "c02-1"
+      ],
+      [
+        4,
+        "c03-1"
+      ],
+      [
+        8,
+        "c04-1"
+      ],
+      [
+        9,
+        "c05-1"
+      ],
+      [
+        12,
+        "c06-1"
+      ],
+      [
+        20,
+        "c07-1"
+      ],
+      [
+        23,
+        "c08-1"
+      ],
+      [
+        24,
+        "c09-1"
+      ],
+      [
+        28,
+        "c10-1"
+      ],
+      [
+        29,
+        "c11-1"
+      ],
+      [
+        33,
+        "c12-1"
+      ],
+      [
+        34,
+        "c01-2"
+      ],
+      [
+        38,
+        "c03-2"
+      ],
+      [
+        40,
+        "c02-2"
+      ],
+      [
+        42,
+        "c05-2"
+      ],
+      [
+        45,
+        "c04-2"
+      ],
+      [
+        49,
+        "c07-2"
+      ],
+      [
+        52,
+        "c06-2"
+      ],
+      [
+        54,
+        "c09-2"
+      ],
+      [
+        58,
+        "c08-2"
+      ],
+      [
+        64,
+        "c11-2"
+      ],
+      [
+        67,
+        "c10-2"
+      ],
+      [
+        70,
+        "c01-3"
+      ],
+      [
+        73,
+        "c03-3"
+      ],
+      [
+        74,
+        "c12-2"
+      ],
+      [
+        77,
+        "c05-3"
+      ],
+      [
+        80,
+        "c02-3"
+      ],
+      [
+        83,
+        "c07-3"
+      ],
+      [
+        85,
+        "c04-3"
+      ],
+      [
+        89,
+        "c09-3"
+      ],
+      [
+        92,
+        "c06-3"
+      ],
+      [
+        97,
+        "c11-3"
+      ],
+      [
+        101,
+        "c08-3"
+      ],
+      [
+        101,
+        "c10-3"
+      ],
+      [
+        107,
+        "c13-1"
+      ],
+      [
+        109,
+        "c14-1"
+      ],
+      [
+        110,
+        "c15-1"
+      ],
+      [
+        114,
+        "c12-3"
+      ],
+      [
+        115,
+        "c16-1"
+      ],
+      [
+        120,
+        "c17-1"
+      ],
+      [
+        123,
+        "c18-1"
+      ],
+      [
+        124,
+        "c19-1"
+      ],
+      [
+        128,
+        "c20-1"
+      ],
+      [
+        135,
+        "c13-2"
+      ],
+      [
+        138,
+        "c15-2"
+      ],
+      [
+        140,
+        "c14-2"
+      ],
+      [
+        140,
+        "c17-2"
+      ],
+      [
+        142,
+        "c16-2"
+      ],
+      [
+        148,
+        "c19-2"
+      ],
+      [
+        150,
+        "c18-2"
+      ],
+      [
+        152,
+        "c13-3"
+      ],
+      [
+        154,
+        "c15-3"
+      ],
+      [
+        156,
+        "c20-2"
+      ],
+      [
+        158,
+        "c17-3"
+      ],
+      [
+        162,
+        "c16-3"
+      ],
+      [
+        168,
+        "c19-3"
+      ],
+      [
+        171,
+        "c14-3"
+      ],
+      [
+        174,
+        "c18-3"
+      ],
+      [
+        180,
+        "c20-3"
+      ]
+    ],
+    "starts_over_limit": 0,
+    "ticks": 190
+  }
+]
+ok
+test two_slots_run_twice_with_the_same_ledger ... LEDGER {"accepted_cap":null,"at_rest":{"fleet":{"buses":[{"binds_first":null,"capacity":{"memory_bytes":1073741824,"nano_cpus":1000000000},"hostname":"w1","id":"w1","reserved":{"memory_bytes":0,"nano_cpus":0}},{"binds_first":null,"capacity":{"memory_bytes":1073741824,"nano_cpus":1000000000},"hostname":"w2","id":"w2","reserved":{"memory_bytes":0,"nano_cpus":0}}],"cancelled_before_start_day":0,"memory_peak_percent_of_reserved_day":{"count":0,"p50":0,"p95":0},"observed_at_ms":1191000,"oldest_pending_age_ms":null,"placement_wait":null,"queue":{},"queue_wait_ms_day":{"count":60,"p50":52000,"p95":60000},"queue_wait_ms_hour":{"count":60,"p50":52000,"p95":60000},"report_fields":["slow_pass","io_top","reapable","peak_anon_bytes"],"run_time_ms_day":{"count":60,"p50":4000,"p95":12000},"run_time_ms_hour":{"count":60,"p50":4000,"p95":12000},"stale_reads":[],"stuck_removals":0},"outstanding":0,"queued":0},"creates":60,"jobs_finished":60,"jobs_total":60,"limit":2,"lowered_at_tick":null,"max_running":2,"per_client":{"c01":{"admitted":3,"finished":3,"refused":0},"c02":{"admitted":3,"finished":3,"refused":0},"c03":{"admitted":3,"finished":3,"refused":0},"c04":{"admitted":3,"finished":3,"refused":0},"c05":{"admitted":3,"finished":3,"refused":0},"c06":{"admitted":3,"finished":3,"refused":0},"c07":{"admitted":3,"finished":3,"refused":0},"c08":{"admitted":3,"finished":3,"refused":0},"c09":{"admitted":3,"finished":3,"refused":0},"c10":{"admitted":3,"finished":3,"refused":0},"c11":{"admitted":3,"finished":3,"refused":0},"c12":{"admitted":3,"finished":3,"refused":0},"c13":{"admitted":3,"finished":3,"refused":0},"c14":{"admitted":3,"finished":3,"refused":0},"c15":{"admitted":3,"finished":3,"refused":0},"c16":{"admitted":3,"finished":3,"refused":0},"c17":{"admitted":3,"finished":3,"refused":0},"c18":{"admitted":3,"finished":3,"refused":0},"c19":{"admitted":3,"finished":3,"refused":0},"c20":{"admitted":3,"finished":3,"refused":0}},"per_project":{"large":{"starts":30,"wait_ticks_max":60,"wait_ticks_mean_x100":4536},"small":{"starts":30,"wait_ticks_max":61,"wait_ticks_mean_x100":4510}},"phase":"two_slots","running_series":[2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1,0],"start_order":[[0,"c01-1"],[0,"c02-1"],[4,"c03-1"],[8,"c04-1"],[9,"c05-1"],[12,"c06-1"],[20,"c07-1"],[23,"c08-1"],[24,"c09-1"],[28,"c10-1"],[29,"c11-1"],[33,"c12-1"],[34,"c13-1"],[36,"c14-1"],[42,"c15-1"],[42,"c16-1"],[46,"c17-1"],[49,"c18-1"],[51,"c19-1"],[55,"c20-1"],[61,"c01-2"],[65,"c03-2"],[67,"c02-2"],[67,"c05-2"],[70,"c04-2"],[76,"c07-2"],[79,"c06-2"],[79,"c09-2"],[83,"c08-2"],[91,"c11-2"],[94,"c10-2"],[95,"c13-2"],[98,"c12-2"],[100,"c14-2"],[107,"c15-2"],[109,"c17-2"],[111,"c16-2"],[112,"c19-2"],[114,"c18-2"],[117,"c01-3"],[120,"c03-3"],[121,"c20-2"],[124,"c05-3"],[127,"c02-3"],[133,"c04-3"],[136,"c07-3"],[138,"c09-3"],[141,"c06-3"],[145,"c11-3"],[149,"c08-3"],[150,"c13-3"],[152,"c10-3"],[158,"c12-3"],[158,"c15-3"],[162,"c17-3"],[164,"c14-3"],[166,"c19-3"],[169,"c16-3"],[173,"c18-3"],[181,"c20-3"]],"starts_over_limit":0,"ticks":191}
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.83s
+

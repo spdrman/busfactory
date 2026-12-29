@@ -18,6 +18,7 @@ echo "rigyard commit $(git -C "$HERE" rev-parse HEAD 2>/dev/null || echo not-in-
 status=0
 case "$PART" in
 rust)
+    cargo build --locked -p busfactory-rigyard-offrig --examples --bins
     for crate in busfactory-rigyard-offrig busfactory-rigyard-verify; do
         cargo test --locked -p "$crate" --test pilot_867 --no-fail-fast -- --nocapture --test-threads=1 || status=1
     done
