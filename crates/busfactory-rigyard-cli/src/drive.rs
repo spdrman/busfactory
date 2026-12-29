@@ -279,7 +279,7 @@ pub fn drive(state: &mut State, job_id: Uuid, opts: &Drive) -> Res<i32> {
         if state.journal.cancel_requested_ms(job_id)?.is_some() {
             return Ok(CANCELLED as i32);
         }
-        if pass % 20 == 0 {
+        if pass.is_multiple_of(20) {
             state.probe_local()?;
         }
         pass += 1;
@@ -444,7 +444,7 @@ pub fn drive(state: &mut State, job_id: Uuid, opts: &Drive) -> Res<i32> {
                         }
                     }
                     if !cancel_sent
-                        && round % 5 == 0
+                        && round.is_multiple_of(5)
                         && state.journal.cancel_requested_ms(job.job_id)?.is_some()
                     {
                         let _ = kill(pid, Signal::SIGTERM);

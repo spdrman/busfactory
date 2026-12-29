@@ -476,7 +476,7 @@ fn refresh(ledger: &mut Ledger, setup: &Setup) -> Result<(), Stop> {
     let device_file = setup.state.join("devices.json");
     let device_text = serde_json::to_string(&devices).map_err(|e| e.to_string())?;
     let devices_moved =
-        std::fs::read_to_string(&device_file).ok().as_deref() != Some(device_text.as_str());
+        std::fs::read_to_string(&device_file).unwrap_or_else(|_| "[]".to_string()) != device_text;
     let stale =
         devices_moved || known.is_none_or(|host| host.probe_age.is_none_or(|age| age >= PROBE_AGE));
     if stale {
@@ -490,7 +490,9 @@ fn refresh(ledger: &mut Ledger, setup: &Setup) -> Result<(), Stop> {
             labels: Vec::new(),
         };
         patiently(|| ledger.record_probe(HOST, &ProbeResult::Reported(probe.clone()), tick))?;
-        crate::paths::write_atomic(&device_file, device_text.as_bytes())?;
+        if devices_moved {
+            crate::paths::write_atomic(&device_file, device_text.as_bytes())?;
+        }
     }
     let all = total.unwrap_or(0);
     let held_back = all.saturating_sub(effective.limit.unwrap_or(all));
