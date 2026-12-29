@@ -1,0 +1,22 @@
+direction,step,killed_at,owner_file_then,ledger_closed_then,native_door_exit,native_started,hooked_exits,ledger_admits,owner_after,generation_after,most_running_at_once
+rigyard to native,1,1: start,Rigyard g3 draining=false,false,0,true,0 0 0,3,rigyard,3,2
+rigyard to native,2,2: journal written,Rigyard g3 draining=false,false,0,true,0 0 0,3,rigyard,3,2
+rigyard to native,3,3: ledger closed to new starts,Rigyard g3 draining=false,true,0,true,0 0 0,3,rigyard,3,2
+rigyard to native,4,4: owner marked draining,Rigyard g3 draining=true,true,0,true,0 0 0,3,rigyard,3,2
+rigyard to native,5,5: drained,Rigyard g3 draining=true,true,0,true,0 0 0,3,rigyard,3,2
+rigyard to native,6,6: queued tickets cancelled,Rigyard g3 draining=true,true,0,true,0 0 0,3,rigyard,3,2
+rigyard to native,7,"7: generation claimed, stale reservations released",Rigyard g3 draining=true,true,0,true,0 0 0,3,rigyard,4,2
+rigyard to native,8,8: owner switched,Native g4 draining=false,true,0,true,0 0 0,0,native,4,2
+rigyard to native,9,9: ledger opened or closed for the new owner,Native g4 draining=false,true,0,true,0 0 0,0,native,4,2
+rigyard to native,10,10: settings switched off for alpha,Native g4 draining=false,true,0,true,0 0 0,0,native,4,2
+rigyard to native,11,11: settings switched off for beta,Native g4 draining=false,true,0,true,0 0 0,0,native,4,2
+native to rigyard,1,1: start,Native g2 draining=false,true,0,true,0 0 0,0,native,2,2
+native to rigyard,2,2: journal written,Native g2 draining=false,true,0,true,0 0 0,0,native,2,2
+native to rigyard,3,3: ledger closed to new starts,Native g2 draining=false,true,0,true,0 0 0,0,native,2,2
+native to rigyard,4,4: owner marked draining,Native g2 draining=true,true,0,true,0 0 0,0,native,2,2
+native to rigyard,5,5: drained,Native g2 draining=true,true,0,true,0 0 0,0,native,2,2
+native to rigyard,6,6: settings switched on for alpha,Native g2 draining=true,true,0,true,0 0 0,0,native,2,2
+native to rigyard,7,7: settings switched on for beta,Native g2 draining=true,true,0,true,0 0 0,0,native,2,2
+native to rigyard,8,"8: generation claimed, stale reservations released",Native g2 draining=true,true,0,true,0 0 0,0,native,3,2
+native to rigyard,9,9: owner switched,Rigyard g3 draining=false,true,0,true,0 0 0,3,rigyard,3,2
+native to rigyard,10,10: ledger opened or closed for the new owner,Rigyard g3 draining=false,false,0,true,0 0 0,3,rigyard,3,2
