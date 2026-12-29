@@ -10,9 +10,6 @@ use nix::unistd::Pid;
 use crate::spec::{LaunchSpec, Level};
 
 const NEEDED: [&str; 3] = ["cpu", "memory", "pids"];
-const PERIOD_US: u64 = 100_000;
-const MIN_QUOTA_US: u64 = 1_000;
-const MEMORY_SLACK: u64 = 65_536;
 const EBUSY: i32 = 16;
 
 #[derive(Clone, Debug)]
@@ -85,6 +82,9 @@ fn put(dir: &Path, name: &str, value: &str, required: bool) -> Result<(), String
 
 impl Cgroup {
     pub fn create(host: &Host, spec: &LaunchSpec) -> Result<Cgroup, String> {
+        const PERIOD_US: u64 = 100_000;
+        const MIN_QUOTA_US: u64 = 1_000;
+        const MEMORY_SLACK: u64 = 65_536;
         let mount = &host.cgroup_mount;
         if !mount.join("cgroup.controllers").is_file() {
             return Err(format!("cgroup v2 is not mounted at {}", mount.display()));
@@ -116,59 +116,68 @@ impl Cgroup {
         let leaf = base.join(spec.name());
         fs::create_dir(&leaf).map_err(|e| format!("cannot create {}: {e}", leaf.display()))?;
         let group = Cgroup { path: leaf };
-        match group.configure(&base, spec) {
+        let configure = || -> Result<(), String> {
+            let control = base.join("cgroup.subtree_control");
+            let enabled =
+                words(&control).map_err(|e| format!("cannot read {}: {e}", control.display()))?;
+            let wanted: Vec<String> = NEEDED
+                .iter()
+                .filter(|c| !enabled.iter().any(|e| e == *c))
+                .map(|c| format!("+{c}"))
+                .collect();
+            if !wanted.is_empty() {
+                let line = wanted.join(" ");
+                let mut written = fs::write(&control, &line);
+                if matches!(&written, Err(e) if e.raw_os_error() == Some(EBUSY)) {
+                    let holder = base.join("rigyard-supervisor");
+                    let _ = fs::create_dir(&holder);
+                    let _ = fs::write(holder.join("cgroup.procs"), std::process::id().to_string());
+                    written = fs::write(&control, &line);
+                }
+                written.map_err(|e| {
+                    format!(
+                        "cannot enable {line} in {}: {e} (other processes may live in that cgroup)",
+                        control.display()
+                    )
+                })?;
+            }
+            let quota = (spec.nano_cpus / 10_000).max(MIN_QUOTA_US);
+            put(
+                &group.path,
+                "memory.max",
+                &spec.memory_bytes.to_string(),
+                true,
+            )?;
+            put(&group.path, "memory.swap.max", "0", false)?;
+            put(&group.path, "memory.oom.group", "1", false)?;
+            put(
+                &group.path,
+                "cpu.max",
+                &format!("{quota} {PERIOD_US}"),
+                true,
+            )?;
+            put(
+                &group.path,
+                "pids.max",
+                &spec.pids_limit().to_string(),
+                true,
+            )?;
+            let applied = group.applied();
+            match applied.memory_max_bytes {
+                Some(got) if got.abs_diff(spec.memory_bytes) < MEMORY_SLACK => Ok(()),
+                got => Err(format!(
+                    "memory.max reads back {got:?} in {} after writing {}",
+                    group.path.display(),
+                    spec.memory_bytes
+                )),
+            }
+        };
+        match configure() {
             Ok(()) => Ok(group),
             Err(reason) => {
                 let _ = fs::remove_dir(&group.path);
                 Err(reason)
             }
-        }
-    }
-
-    fn configure(&self, base: &Path, spec: &LaunchSpec) -> Result<(), String> {
-        let control = base.join("cgroup.subtree_control");
-        let enabled =
-            words(&control).map_err(|e| format!("cannot read {}: {e}", control.display()))?;
-        let wanted: Vec<String> = NEEDED
-            .iter()
-            .filter(|c| !enabled.iter().any(|e| e == *c))
-            .map(|c| format!("+{c}"))
-            .collect();
-        if !wanted.is_empty() {
-            let line = wanted.join(" ");
-            let mut written = fs::write(&control, &line);
-            if matches!(&written, Err(e) if e.raw_os_error() == Some(EBUSY)) {
-                let holder = base.join("rigyard-supervisor");
-                let _ = fs::create_dir(&holder);
-                let _ = fs::write(holder.join("cgroup.procs"), std::process::id().to_string());
-                written = fs::write(&control, &line);
-            }
-            written.map_err(|e| {
-                format!(
-                    "cannot enable {line} in {}: {e} (other processes may live in that cgroup)",
-                    control.display()
-                )
-            })?;
-        }
-        let quota = (spec.nano_cpus / 10_000).max(MIN_QUOTA_US);
-        put(
-            &self.path,
-            "memory.max",
-            &spec.memory_bytes.to_string(),
-            true,
-        )?;
-        put(&self.path, "memory.swap.max", "0", false)?;
-        put(&self.path, "memory.oom.group", "1", false)?;
-        put(&self.path, "cpu.max", &format!("{quota} {PERIOD_US}"), true)?;
-        put(&self.path, "pids.max", &spec.pids_limit().to_string(), true)?;
-        let applied = self.applied();
-        match applied.memory_max_bytes {
-            Some(got) if got.abs_diff(spec.memory_bytes) < MEMORY_SLACK => Ok(()),
-            got => Err(format!(
-                "memory.max reads back {got:?} in {} after writing {}",
-                self.path.display(),
-                spec.memory_bytes
-            )),
         }
     }
 
