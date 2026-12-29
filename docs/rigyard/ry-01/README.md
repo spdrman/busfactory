@@ -24,6 +24,8 @@ The check (`check_map.py`) re-reads the source, compares the id set with `map.cs
 
 Command (depot, from the worktree): `busfactory depot run --project busfactory --profile unit-test --timeout 90m --cache-key ry01-map -- python3 -I tools/rigyard/ry-01/check_map.py . docs/rigyard/ry-01/map.csv --self-test`
 
+Runs of that command: red against the header-only map, 01a2c03a-057f-718b-9b77-6d8a01279f17 and 01a2c03b-2b0e-74e2-aa51-47e034323079 (both failed), then green, 01a2c03c-8364-70a2-aa64-72eec1b3f3c1 (succeeded). The checker is my own text scan, so a `pub` item that only a macro expands to is not seen by it; a compiler based listing would be the stronger check.
+
 Limits, all UNKNOWN until a compiler-based listing is run: a `pub` item inside a private module that is never re-exported counts as a row with `module_chain_public` = no in the raw listing; items produced by a macro other than the two above would be missed (the line cross-check and a search for `macro_rules!` found none in the three crates).
 
 ## The 20-client trace
