@@ -1,0 +1,57 @@
+depot: packed 3488 files, 24821998 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3488 files, luggage 51fcdbf4234661c81aa5a63d86429761fbb0021770af599766df0cbe0ce3b240
+depot: passenger 01a2c360-145f-7042-b461-7b70ac357b06
+depot: queued: number 14 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: queued: number 14 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 0)
+depot: queued: number 14 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 13 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); docker-desktop: cpu (wants 2, free 1)
+depot: queued: number 9 in the queue, waiting for room on a bus; colima takes only passengers that require bench; waits for disk on MARS (3/3 heavy, io pressure 0%); waits for disk on docker-desktop (no load reading since its last heavy passenger started)
+depot: submitted
+depot: running on macbook (arm64)
+cargo-nextest 0.9.154 (9849ad241 2026-12-14)
+release: 0.9.154
+commit-hash: 9849ad24192005e6bea8180681ceb80686fcd5ee
+commit-date: 2026-12-14
+host: aarch64-unknown-linux-gnu
+aarch64
+     Running tests/cargo_858.rs (/tmp/depot/01a2c360-145f-7042-b461-7b71dfd88732/target/debug/deps/cargo_858-6207a5d67ea7c672)
+
+running 13 tests
+test a_build_of_many_units_never_runs_more_than_the_allocation_858 ... EVIDENCE build cpus=2 env=[] args=[]: level=reduced jobs=2 ending=Exited { code: 0 } samples=247 peak_procs=9 peak_threads=19 peak_rss_bytes=377671680 by_comm={"build-script-bu": 2, "cargo": 1, "cc": 2, "collect2": 2, "ld": 2, "rustc": 2} connections=0 stragglers=[] leftover=0
+ok
+test a_custom_test_runner_and_its_children_stay_inside_the_allocation_858 ... EVIDENCE control cargo 8 cpus nextest run: level=reduced jobs=8 ending=Exited { code: 0 } samples=88 peak_procs=17 peak_threads=27 peak_rss_bytes=404725760 by_comm={"cargo": 1, "cargo-nextest": 1, "cc": 2, "collect2": 2, "ld": 2, "rustc": 2, "sleep": 8, "spread-70f8e61e": 8} connections=0 stragglers=[] leftover=0
+ok
+test a_make_build_stays_inside_the_allocation_and_a_wider_one_does_not_858 ... ok
+test an_explicit_lower_setting_and_the_allocation_both_hold_858 ... EVIDENCE build cpus=4 env=[("CARGO_BUILD_JOBS", "1")] args=[]: level=reduced jobs=4 ending=Exited { code: 0 } samples=456 peak_procs=5 peak_threads=11 peak_rss_bytes=199827456 by_comm={"build-script-bu": 1, "cargo": 1, "cc": 1, "collect2": 1, "ld": 1, "rustc": 1} connections=0 stragglers=[] leftover=0
+EVIDENCE build cpus=2 env=[("CARGO_BUILD_JOBS", "16")] args=[]: level=reduced jobs=2 ending=Exited { code: 0 } samples=235 peak_procs=9 peak_threads=19 peak_rss_bytes=374923264 by_comm={"build-script-bu": 2, "cargo": 1, "cc": 2, "collect2": 2, "ld": 2, "rustc": 2} connections=0 stragglers=[] leftover=0
+EVIDENCE build cpus=2 env=[] args=["-j", "16"]: level=reduced jobs=2 ending=Exited { code: 0 } samples=230 peak_procs=9 peak_threads=18 peak_rss_bytes=375742464 by_comm={"build-script-bu": 2, "cargo": 1, "cc": 2, "collect2": 2, "ld": 2, "rustc": 2} connections=0 stragglers=[] leftover=0
+EVIDENCE build cpus=4 env=[] args=["--jobs=1"]: level=reduced jobs=4 ending=Exited { code: 0 } samples=450 peak_procs=5 peak_threads=10 peak_rss_bytes=200036352 by_comm={"build-script-bu": 1, "cargo": 1, "cc": 1, "collect2": 1, "ld": 1, "rustc": 1} connections=0 stragglers=[] leftover=0
+ok
+test an_explicit_test_thread_setting_is_honoured_when_it_is_lower_858 ... ok
+test an_sccache_build_started_inside_the_allocation_is_counted_and_cleaned_up_858 ... ok
+test concurrent_counter_appends_never_merge_lines_858 ... ok
+test control_a_wider_allocation_runs_more_tests_at_once_858 ... EVIDENCE cargo 8 cpus &['test', '--offline'] max-in-file: level=reduced jobs=8 ending=Exited { code: 0 } samples=53 peak_procs=26 peak_threads=54 peak_rss_bytes=1134817280 by_comm={"cargo": 1, "cc": 6, "collect2": 6, "ld": 6, "rustc": 6, "rustdoc": 1, "sleep": 8, "spread-70f8e61e": 1} connections=0 stragglers=[] leftover=0
+ok
+test control_an_sccache_server_started_outside_compiles_outside_the_allocation_858 ... ok
+test control_the_same_build_with_a_wider_allocation_does_fan_out_858 ... EVIDENCE build cpus=12 env=[] args=[]: level=reduced jobs=12 ending=Exited { code: 0 } samples=45 peak_procs=46 peak_threads=102 peak_rss_bytes=2143428608 by_comm={"build-script-bu": 12, "cargo": 1, "cc": 11, "collect2": 11, "ld": 11, "rustc": 12} connections=0 stragglers=[] leftover=0
+ok
+test every_compiler_start_and_end_is_logged_and_the_overlap_is_exact_858 ... EVIDENCE overlap cpus=4 jobs=1 round=0 compiles=1 any_invocation=1 sampled=1 build_scripts=1 sampled_build_scripts=1 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+EVIDENCE overlap cpus=4 jobs=1 round=1 compiles=1 any_invocation=1 sampled=1 build_scripts=1 sampled_build_scripts=1 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+EVIDENCE overlap cpus=4 jobs=1 round=2 compiles=1 any_invocation=1 sampled=1 build_scripts=1 sampled_build_scripts=1 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+EVIDENCE overlap cpus=2 jobs=2 round=0 compiles=2 any_invocation=2 sampled=2 build_scripts=2 sampled_build_scripts=2 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+EVIDENCE overlap cpus=2 jobs=2 round=1 compiles=2 any_invocation=2 sampled=2 build_scripts=2 sampled_build_scripts=2 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+EVIDENCE overlap cpus=2 jobs=2 round=2 compiles=2 any_invocation=2 sampled=2 build_scripts=2 sampled_build_scripts=2 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+EVIDENCE overlap cpus=4 jobs=2 round=0 compiles=2 any_invocation=2 sampled=2 build_scripts=2 sampled_build_scripts=2 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+EVIDENCE overlap cpus=4 jobs=2 round=1 compiles=2 any_invocation=2 sampled=2 build_scripts=2 sampled_build_scripts=2 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+EVIDENCE overlap cpus=4 jobs=2 round=2 compiles=2 any_invocation=2 sampled=3 build_scripts=2 sampled_build_scripts=2 kinds={"-": 1, "--crate-name": 24, "-vV": 2, "build-script": 12}
+ok
+test nextest_is_bounded_when_it_is_installed_858 ... EVIDENCE cargo 2 cpus &['nextest', 'run', '--offline'] max-in-file: level=reduced jobs=2 ending=Exited { code: 0 } samples=292 peak_procs=7 peak_threads=19 peak_rss_bytes=391053312 by_comm={"cargo": 1, "cargo-nextest": 1, "cc": 1, "collect2": 1, "exe": 2, "ld": 1, "rustc": 2, "sleep": 2, "spread-70f8e61e": 2} connections=0 stragglers=[] leftover=0
+ok
+test test_threads_and_doctests_stay_inside_the_allocation_858 ... EVIDENCE cargo 2 cpus &['test', '--offline'] max-in-file: level=reduced jobs=2 ending=Exited { code: 0 } samples=304 peak_procs=10 peak_threads=19 peak_rss_bytes=442236928 by_comm={"cargo": 1, "cc": 2, "collect2": 2, "ld": 2, "rustc": 2, "rustdoc": 1, "sleep": 2, "spread-70f8e61e": 1, "t10": 1} connections=0 stragglers=[] leftover=0
+ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 102.34s
+
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded

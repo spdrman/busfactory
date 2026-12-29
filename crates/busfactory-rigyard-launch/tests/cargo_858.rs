@@ -36,7 +36,23 @@ fn many_units(root: &Path) {
         );
         write_file(
             &root.join(format!("c{i}/build.rs")),
-            "fn main() { std::thread::sleep(std::time::Duration::from_millis(400)); }\n",
+            r#"use std::io::Write;
+fn stamp(line: String) {
+    if let Ok(path) = std::env::var("OVERLAP_LOG") {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        f.write_all(line.as_bytes()).unwrap();
+    }
+}
+fn now() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+}
+fn main() {
+    let pid = std::process::id();
+    stamp(format!("S {pid} {} build-script\n", now()));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    stamp(format!("E {pid} {}\n", now()));
+}
+"#,
         );
         write_file(
             &root.join(format!("c{i}/src/lib.rs")),
@@ -194,6 +210,105 @@ fn a_build_of_many_units_never_runs_more_than_the_allocation_858() {
         done.report.connections
     );
     assert_eq!(done.report.leftover, 0);
+}
+
+fn exact_overlap(log: &str, keep: impl Fn(&str) -> bool) -> u32 {
+    let wanted: std::collections::BTreeSet<&str> = log
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            match f.as_slice() {
+                ["S", pid, _, first, ..] if keep(first) => Some(*pid),
+                _ => None,
+            }
+        })
+        .collect();
+    let mut edges: Vec<(u128, i32)> = log
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            match f.as_slice() {
+                ["S", pid, ns, ..] if wanted.contains(pid) => Some((ns.parse().unwrap(), 1)),
+                ["E", pid, ns] if wanted.contains(pid) => Some((ns.parse().unwrap(), -1)),
+                _ => None,
+            }
+        })
+        .collect();
+    edges.sort();
+    let mut now = 0;
+    let mut most = 0;
+    for (_, delta) in edges {
+        now += delta;
+        most = most.max(now);
+    }
+    most as u32
+}
+
+#[test]
+fn every_compiler_start_and_end_is_logged_and_the_overlap_is_exact_858() {
+    let mut rows = Vec::new();
+    for (cpus, jobs) in [(4u64, 1u32), (2, 2), (4, 2)] {
+        for round in 0..3 {
+            let dir = tempfile::tempdir().unwrap();
+            many_units(dir.path());
+            let wrapper = dir.path().join("logwrap");
+            write_file(
+                &wrapper,
+                "#!/bin/sh\nprintf 'S %s %s %s %s\\n' \"$$\" \"$(date +%s%N)\" \"$2\" \"$3\" >> \"$OVERLAP_LOG\"\n\"$@\"\nrc=$?\nprintf 'E %s %s\\n' \"$$\" \"$(date +%s%N)\" >> \"$OVERLAP_LOG\"\nexit $rc\n",
+            );
+            fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+            let log = dir.path().join("overlap.log");
+            let target = dir.path().join("target");
+            let done = cargo(
+                cpus,
+                &[
+                    "build",
+                    "--offline",
+                    "--workspace",
+                    "--jobs",
+                    &jobs.to_string(),
+                ],
+                dir.path(),
+                &target,
+            )
+            .env("RUSTC_WRAPPER", &wrapper.display().to_string())
+            .env("OVERLAP_LOG", &log.display().to_string())
+            .run();
+            assert_eq!(
+                done.report.ending,
+                Ending::Exited { code: 0 },
+                "{}",
+                done.stderr
+            );
+            let text = fs::read_to_string(&log).unwrap();
+            let exact = exact_overlap(&text, |first| first == "--crate-name");
+            let any = exact_overlap(&text, |first| first != "build-script");
+            let scripts = exact_overlap(&text, |first| first == "build-script");
+            let sampled_scripts = peak(&done.report, "build-script");
+            let sampled = peak(&done.report, "rustc");
+            let mut kinds: std::collections::BTreeMap<&str, u32> = Default::default();
+            for first in text.lines().filter_map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                match f.as_slice() {
+                    ["S", _, _, first, ..] => Some(*first),
+                    _ => None,
+                }
+            }) {
+                *kinds.entry(first).or_default() += 1;
+            }
+            eprintln!(
+                "EVIDENCE overlap cpus={cpus} jobs={jobs} round={round} compiles={exact} any_invocation={any} sampled={sampled} build_scripts={scripts} sampled_build_scripts={sampled_scripts} kinds={kinds:?}"
+            );
+            rows.push((jobs, exact.max(scripts), sampled));
+        }
+    }
+    for (jobs, exact, sampled) in rows {
+        assert!(exact >= 1, "no compiler was logged");
+        assert!(
+            exact <= jobs,
+            "exact overlap {exact} above {jobs} jobs (sampled {sampled})"
+        );
+    }
 }
 
 #[test]
@@ -426,6 +541,24 @@ fn a_custom_test_runner_and_its_children_stay_inside_the_allocation_858() {
     assert!(!read_pids(&runs).is_empty(), "the runner never ran");
     assert!(max_in(&out) <= 2, "max concurrent tests {}", max_in(&out));
     assert!(peak(&done.report, "sleep") <= 2, "{:?}", done.report.peaks);
+    assert!(peak(&done.report, "spread") <= 2, "{:?}", done.report.peaks);
+    assert!(peak(&done.report, "spread") >= 1, "{:?}", done.report.peaks);
+
+    let wide_dir = tempfile::tempdir().unwrap();
+    many_tests(wide_dir.path());
+    let wide = cargo(
+        8,
+        &["nextest", "run", "--offline"],
+        wide_dir.path(),
+        &wide_dir.path().join("target"),
+    )
+    .run();
+    note("control cargo 8 cpus nextest run", &wide);
+    assert!(
+        peak(&wide.report, "spread") >= 4,
+        "the sampler never saw nextest fan out: {:?}",
+        wide.report.peaks
+    );
 }
 
 #[test]

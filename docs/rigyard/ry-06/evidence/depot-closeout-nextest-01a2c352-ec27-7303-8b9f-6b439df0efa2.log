@@ -1,0 +1,29 @@
+depot: packed 3488 files, 24817038 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3488 files, luggage 0cab5f997b1ead726fce286d5e49e443c25bf88ad18a0a9027bca9db36d0fd23 (already there)
+depot: passenger 01a2c352-ec27-7303-8b9f-6b439df0efa2
+depot: submitted
++ uname -m
++ U=linux-arm
++ mkdir -p /tmp/nx
++ curl -LsSf https://get.nexte.st/latest/linux-arm
++ tar zxf - -C /tmp/nx
+depot: running on macbook (arm64)
++ export PATH=/tmp/nx:/home/depot/.cargo/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
++ cargo nextest --version
+cargo-nextest 0.9.154 (9849ad241 2026-12-14)
+release: 0.9.154
+commit-hash: 9849ad24192005e6bea8180681ceb80686fcd5ee
+commit-date: 2026-12-14
+host: aarch64-unknown-linux-gnu
++ cargo test --locked -p busfactory-rigyard-launch --test cargo_858 nextest_is_bounded -- --nocapture --test-threads=1
+     Running tests/cargo_858.rs (/tmp/depot/01a2c352-ec27-7303-8b9f-6b445e7808fa/target/debug/deps/cargo_858-6207a5d67ea7c672)
+
+running 1 test
+test nextest_is_bounded_when_it_is_installed_858 ... EVIDENCE cargo 2 cpus &['nextest', 'run', '--offline'] max-in-file: level=reduced jobs=2 ending=Exited { code: 0 } samples=317 peak_procs=7 peak_threads=19 peak_rss_bytes=392613888 by_comm={"cargo": 1, "cargo-nextest": 1, "cc": 1, "collect2": 1, "exe": 4, "ld": 1, "rustc": 2, "sleep": 2, "spread-70f8e61e": 2} connections=0 stragglers=[] leftover=0
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.61s
+
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded
