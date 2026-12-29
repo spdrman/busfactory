@@ -329,6 +329,29 @@ impl Store {
         })
     }
 
+    pub fn adopt(&mut self, attempt_id: Uuid) -> Result<StartTicket> {
+        let attempt = self.journal.attempt(attempt_id)?;
+        if attempt.phase == AttemptPhase::IntentWritten {
+            let generation = self.generation()?;
+            self.table.execute(
+                "INSERT OR IGNORE INTO handles (attempt_id, job_id, generation, state, intent_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    attempt_id.to_string(),
+                    attempt.job_id.to_string(),
+                    ms(generation),
+                    State::IntentPersisted.as_str(),
+                    ms(attempt.intent.recorded_ms)
+                ],
+            )?;
+        }
+        let row = self.fetch(attempt_id)?;
+        Ok(StartTicket {
+            attempt_id,
+            generation: row.generation,
+        })
+    }
+
     pub fn claim(&mut self, ticket: &StartTicket, wrapper_pid: u32, now_ms: u64) -> Result<()> {
         let id = ticket.attempt_id.to_string();
         self.table.execute_batch("BEGIN IMMEDIATE")?;
