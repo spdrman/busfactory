@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -939,6 +940,8 @@ impl Host {
     fn real(self, patched: &Path) -> Host {
         let bin = self.rig.dir.path().join("bin/wave-factory");
         fs::copy(patched, &bin).unwrap();
+        fs::create_dir_all(self.runtime_root()).unwrap();
+        fs::set_permissions(self.runtime_root(), fs::Permissions::from_mode(0o700)).unwrap();
         let record = self.rig.state().join("install.json");
         let mut json: serde_json::Value =
             serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
