@@ -7,6 +7,7 @@ tag=v0.11.3
 repo=https://github.com/spiritledsoftware/offrig
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d /tmp/ry03-offrig-job.XXXXXX)
+tdir=${CARGO_TARGET_DIR:-$work/src/target}
 cd "$work" || exit 2
 
 stage() {
@@ -55,9 +56,9 @@ release_contents() {
 build() {
   env -u OFFRIG_POSTHOG_API_KEY -u OFFRIG_POSTHOG_HOST -u OFFRIG_SENTRY_DSN \
     cargo build --release --locked --manifest-path src/Cargo.toml -p offrig -p offrigd || return 1
-  sha256sum src/target/release/offrig src/target/release/offrigd
-  printf 'source client posthog host strings: %s\n' "$(grep -c -a 'us.i.posthog.com' src/target/release/offrig)"
-  printf 'source client sentry ingest strings: %s\n' "$(grep -c -a 'ingest.*sentry' src/target/release/offrig)"
+  sha256sum $tdir/release/offrig $tdir/release/offrigd
+  printf 'source client posthog host strings: %s\n' "$(grep -c -a 'us.i.posthog.com' $tdir/release/offrig)"
+  printf 'source client sentry ingest strings: %s\n' "$(grep -c -a 'ingest.*sentry' $tdir/release/offrig)"
 }
 
 quiet_env() {
@@ -68,7 +69,7 @@ quiet_env() {
 
 probe_client() {
   quiet_env
-  bin=$work/src/target/release/offrig
+  bin=$tdir/release/offrig
   "$bin" --version
   "$bin" telemetry status
   env -u OFFRIG_NO_TELEMETRY -u DO_NOT_TRACK "$bin" telemetry status
@@ -76,7 +77,7 @@ probe_client() {
 
 probe_no_fallback() (
   quiet_env
-  bin=$work/src/target/release/offrig
+  bin=$tdir/release/offrig
   mkdir -p "$work/proj"
   cd "$work/proj" || return 1
   git init -q . && git config user.email a@b.invalid && git config user.name ry03 && printf 'x\n' > f && git add f && git commit -q -m init
@@ -94,7 +95,7 @@ probe_no_fallback() (
   here=$root
   python3 -I "$here/scripts/classify.py" --exit 125 "$work/unknown.ndjson"
   python3 -I "$here/scripts/classify.py" --exit 125 "$work/gone.ndjson"
-  ps -eo pid,args | grep -c "[t]ouch $marker"
+  ps -eo pid,args | grep -c "[t]ouch $marker" || true
 )
 
 capability_probe() {
@@ -108,8 +109,8 @@ capability_probe() {
 
 loopback_real_worker() (
   quiet_env
-  bin=$work/src/target/release/offrig
-  worker=$work/src/target/release/offrigd
+  bin=$tdir/release/offrig
+  worker=$tdir/release/offrigd
   mkdir -p "$work/fx" && cp -R "$root/fixture/." "$work/fx/"
   cd "$work/fx" || return 1
   printf 'client host: %s\n' "$(cat /proc/sys/kernel/hostname)"
@@ -136,6 +137,22 @@ upstream_integration() {
     fake_e2e sync_m3 daemon_writeback_m3 loopback 2>&1 | grep -E 'test |test result|running|FAILED|failed|panicked|^error' | head -n 60
 }
 
+upstream_failure_detail() {
+  for attempt in 1 2; do
+    printf 'attempt %s\n' "$attempt"
+    cargo test --locked --manifest-path "$work/src/Cargo.toml" -p offrig --test integration -- \
+      writeback_mutations_nonzero_exit --nocapture 2>&1 | grep -E -A8 'panicked|test result' | head -n 30
+  done
+  printf 'umask=%s tmp_fs=%s\n' "$(umask)" "$(stat -f -c %T /tmp)"
+}
+
+upstream_failure_variants() {
+  mkdir -p /dev/shm/ry03-tmp
+  printf 'TMPDIR=/dev/shm/ry03-tmp fs=%s\n' "$(stat -f -c %T /dev/shm/ry03-tmp)"
+  TMPDIR=/dev/shm/ry03-tmp cargo test --locked --manifest-path "$work/src/Cargo.toml" -p offrig --test integration -- \
+    writeback_mutations_nonzero_exit --nocapture 2>&1 | grep -E 'test result|left:|right:|panicked' | head -n 10
+}
+
 stage pin pin_checkout
 stage release_checksums release_checksums
 stage release_contents release_contents
@@ -146,3 +163,5 @@ stage capability_probe capability_probe
 stage loopback_real_worker loopback_real_worker
 stage upstream_unit upstream_unit
 stage upstream_integration upstream_integration
+stage upstream_failure_detail upstream_failure_detail
+stage upstream_failure_variants upstream_failure_variants
