@@ -87,3 +87,7 @@ Make `begin` itself repair the gap, or put both tables into one database. Either
 - `Store::adopt`: invariant (only an IntentWritten attempt, current generation).
 - `refuse` (wrapper): reuse, 2+ callers (guard rejections and strict checks). `Strict`: grouping (rig, pin, cwd).
 - Test-only items live under tests/ and examples/ and are not production code.
+
+## After the RY-09 settle order fix (2026-12-29)
+
+`Store::settle` now writes the receipt before it moves the handle (#889, merged), which fixed the flaky `restart_863`. TESTED on the head with main merged: `cargo test --locked -p busfactory-rigyard-offrig --no-fail-fast -- --test-threads=4 --nocapture`, 172 passed, 0 failed (the 168 of job 01a2c0f9 plus the four settle order tests), and `cargo clippy --locked --all-targets --no-deps -- -D warnings` clean, both in depot job 01a2c22b-1b15-7207-bff2-7e08f00bbedb. Before that, `restart_863` ran 15 times in job 01a2c224-8365-75a8-9db7-716906e0c2bf, 15 of 15 green. All of it is rung 3 (my fake far end): lines 1 and 2 stay UNPROVEN for a real worker and the real client, as above.
