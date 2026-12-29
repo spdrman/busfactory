@@ -58,10 +58,3 @@ pub fn write(state: &Path, custody: &Custody) -> Result<(), String> {
     let text = serde_json::to_string(custody).map_err(|e| e.to_string())?;
     write_atomic(&file(state), text.as_bytes())
 }
-
-pub fn clear(state: &Path) -> Result<(), String> {
-    match fs::remove_file(file(state)) {
-        Err(e) if e.kind() != ErrorKind::NotFound => Err(e.to_string()),
-        _ => Ok(()),
-    }
-}

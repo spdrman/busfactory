@@ -9,13 +9,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::admit::{ledger_file, now, patiently};
+use crate::holders;
 use crate::machine::{self, Machine};
 use crate::owner::{self, Custody, Owner};
-use crate::paths::{self, write_atomic};
-use crate::{holders, switch};
+use crate::paths::write_atomic;
+use crate::switch::{self, KEY};
 
 const SETTINGS: &str = ".claude/settings.local.json";
-const KEY: &str = "WAVE_FACTORY_ADMIT";
 
 pub struct Run<'a> {
     pub state: &'a Path,
@@ -308,18 +308,20 @@ fn go(
             })
             .map(|holder| format!("{} for {}", holder.what, holder.project))
             .collect();
-        let native = match (to, paths::runtime_dir()) {
-            (Owner::Rigyard, Some(dir)) => fs::read_dir(dir).map_or(0, |entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .filter(|entry| entry.file_name().to_string_lossy().starts_with("slot-"))
-                    .filter(|entry| {
-                        File::open(entry.path()).is_ok_and(|slot| {
-                            matches!(slot.try_lock(), Err(TryLockError::WouldBlock))
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty());
+        let native = match (to, runtime) {
+            (Owner::Rigyard, Some(dir)) => fs::read_dir(PathBuf::from(dir).join("wave-factory"))
+                .map_or(0, |entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| entry.file_name().to_string_lossy().starts_with("slot-"))
+                        .filter(|entry| {
+                            File::open(entry.path()).is_ok_and(|slot| {
+                                matches!(slot.try_lock(), Err(TryLockError::WouldBlock))
+                            })
                         })
-                    })
-                    .count()
-            }),
+                        .count()
+                }),
             _ => 0,
         };
         if running.is_empty() && native == 0 {
@@ -507,7 +509,10 @@ fn restore(run: &mut Run, ledger: &mut Ledger, journal: &Journal) -> Result<Stri
                 draining: false,
             },
         )?,
-        None => owner::clear(state)?,
+        None => match fs::remove_file(owner::file(state)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        },
     }
     run.mark("rollback: owner put back");
     ledger
