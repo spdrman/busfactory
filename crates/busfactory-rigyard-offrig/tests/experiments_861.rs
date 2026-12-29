@@ -6,7 +6,7 @@ use busfactory_rigyard_offrig::now_ms;
 use busfactory_rigyard_offrig::store::{Killed, Refusal};
 use common::{
     assert_no_duplicate_tokens, exit_code, far, kill9, listing, partition, probe, reached, record,
-    release, tokens_of, uid, wait_until, Lab,
+    release, tokens_of, wait_until, Lab,
 };
 use std::fs;
 use std::process::Command;
