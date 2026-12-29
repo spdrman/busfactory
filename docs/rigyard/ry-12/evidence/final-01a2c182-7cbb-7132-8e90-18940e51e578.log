@@ -1,0 +1,799 @@
+depot: packed 3180 files, 22026633 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3180 files, luggage 0fff4d72027fae1395b2ea3f1362ff100811a4df89a10e9b07c7e4f3f036c24b
+depot: passenger 01a2c182-7cbb-7132-8e90-18940e51e578
+depot: queued: waits for passenger 01a2c181-efae-7618-974d-d01467f98181 on cache key ry12; submit without the key to run now
+depot: submitted
+depot: starting: starting: the bus is preparing the container
+depot: running on mars (amd64)
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded cc v1.11.1
+  Downloaded bitflags v2.13.2
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded foldhash v0.2.0
+  Downloaded block-buffer v0.10.4
+  Downloaded fallible-iterator v0.3.0
+  Downloaded clap v4.6.7
+  Downloaded zmij v1.0.23
+  Downloaded uuid v1.29.2
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded tempfile v3.27.0
+  Downloaded crypto-common v0.1.7
+  Downloaded colorchoice v1.0.5
+  Downloaded shlex v2.0.1
+  Downloaded strsim v0.11.1
+  Downloaded cpufeatures v0.2.17
+  Downloaded toml_datetime v0.6.11
+  Downloaded ref-cast v1.0.27
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded errno v0.3.14
+  Downloaded generic-array v0.14.7
+  Downloaded itoa v1.0.18
+  Downloaded heck v0.5.0
+  Downloaded version_check v0.9.5
+  Downloaded toml_write v0.1.2
+  Downloaded schemars_derive v1.2.3
+  Downloaded serde_spanned v0.6.9
+  Downloaded hashlink v0.12.2
+  Downloaded utf8parse v0.2.2
+  Downloaded sha2 v0.10.9
+  Downloaded getrandom v0.4.3
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded fastrand v2.5.0
+  Downloaded equivalent v1.0.3
+  Downloaded dyn-clone v1.0.20
+  Downloaded digest v0.10.7
+  Downloaded clap_lex v1.1.1
+  Downloaded thiserror v2.0.21
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded quote v1.0.47
+  Downloaded cfg-if v1.0.5
+  Downloaded anstyle-query v1.1.5
+  Downloaded anstyle-parse v1.0.0
+  Downloaded indexmap v2.14.2
+  Downloaded once_cell v1.21.4
+  Downloaded unicode-ident v1.0.27
+  Downloaded toml v0.8.23
+  Downloaded pkg-config v0.3.34
+  Downloaded smallvec v1.16.5
+  Downloaded thiserror-impl v2.0.21
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded anstyle v1.0.14
+  Downloaded anstream v1.0.0
+  Downloaded serde_derive v1.0.230
+  Downloaded serde_core v1.0.230
+  Downloaded signal-hook v0.3.18
+  Downloaded clap_derive v4.6.7
+  Downloaded proc-macro2 v1.0.107
+  Downloaded toml_edit v0.22.27
+  Downloaded serde v1.0.230
+  Downloaded schemars v1.2.3
+  Downloaded typenum v1.20.1
+  Downloaded memchr v2.8.3
+  Downloaded serde_json v1.0.157
+  Downloaded rusqlite v0.41.1
+  Downloaded clap_builder v4.6.7
+  Downloaded winnow v0.7.15
+  Downloaded hashbrown v0.17.1
+  Downloaded vcpkg v0.2.15
+  Downloaded syn v3.0.9
+  Downloaded rustix v1.1.6
+  Downloaded libc v0.2.191
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+    Checking busfactory-rigyard-journal v0.4.2 (/work/src/crates/busfactory-rigyard-journal)
+    Checking busfactory-rigyard-admission v0.4.2 (/work/src/crates/busfactory-rigyard-admission)
+    Checking busfactory-rigyard-verify v0.4.2 (/work/src/crates/busfactory-rigyard-verify)
+    Checking busfactory-rigyard-wf v0.4.2 (/work/src/crates/busfactory-rigyard-wf)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.69s
+CLIPPY_EXIT=0
+source at 709816c7d34da9d44b962ac74896719bfb0a7aa1
+info: syncing channel updates for 1.99.1-x86_64-unknown-linux-gnu
+info: latest update on 2026-10-15 for version 1.99.1 (58cf8f9c3 2026-10-13)
+info: downloading 3 components
+warn: the missing active toolchain `1.99.1-x86_64-unknown-linux-gnu` has been auto-installed
+warn: this might cause rustup commands to take longer time to finish than expected
+info: you may opt out with `RUSTUP_AUTO_INSTALL=0` or `rustup set auto-install disable`
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded atomic-waker v1.1.2
+  Downloaded axum-core v0.5.6
+  Downloaded bytes v1.12.1
+  Downloaded http-body v1.1.0
+  Downloaded itoa v1.0.19
+  Downloaded httpdate v1.0.3
+  Downloaded form_urlencoded v1.2.2
+  Downloaded percent-encoding v2.3.2
+  Downloaded mime v0.3.18
+  Downloaded futures-task v0.3.34
+  Downloaded futures-core v0.3.34
+  Downloaded http-body-util v0.1.5
+  Downloaded pin-project-lite v0.2.19
+  Downloaded sync_wrapper v1.0.2
+  Downloaded tokio-macros v2.7.2
+  Downloaded tower-layer v0.3.3
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded matchit v0.8.4
+  Downloaded httparse v1.10.1
+  Downloaded serde_spanned v1.1.2
+  Downloaded ryu v1.0.23
+  Downloaded tower-service v0.3.3
+  Downloaded slab v0.4.12
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded serde_path_to_error v0.1.20
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded http v1.5.0
+  Downloaded socket2 v0.6.5
+  Downloaded toml v1.1.8+spec-1.1.0
+  Downloaded toml_edit v0.25.22+spec-1.1.0
+  Downloaded memchr v2.8.4
+  Downloaded mio v1.2.4
+  Downloaded axum v0.8.9
+  Downloaded hyper-util v0.1.21
+  Downloaded regex-lite v0.1.9
+  Downloaded tower v0.5.3
+  Downloaded futures-util v0.3.34
+  Downloaded hyper v1.12.0
+  Downloaded winnow v1.0.5
+  Downloaded syn v3.0.10
+  Downloaded tokio v1.54.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.230
+   Compiling itoa v1.0.19
+   Compiling syn v3.0.10
+   Compiling libc v0.2.191
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling bytes v1.12.1
+   Compiling serde v1.0.230
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling serde_derive v1.0.230
+   Compiling http v1.5.0
+   Compiling http-body v1.1.0
+   Compiling tokio-macros v2.7.2
+   Compiling mio v1.2.4
+   Compiling socket2 v0.6.5
+   Compiling httparse v1.10.1
+   Compiling zmij v1.0.23
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling winnow v1.0.5
+   Compiling anstyle v1.0.14
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling anstream v1.0.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling tokio v1.54.1
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling heck v0.5.0
+   Compiling strsim v0.11.1
+   Compiling tower-service v0.3.3
+   Compiling serde_json v1.0.157
+   Compiling clap_lex v1.1.1
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling memchr v2.8.4
+   Compiling clap_builder v4.6.7
+   Compiling clap_derive v4.6.7
+   Compiling serde_spanned v1.1.2
+   Compiling wave-factory v0.1.0 (/tmp/ry12-work/src/crates/wave-factory)
+   Compiling tower-layer v0.3.3
+   Compiling sync_wrapper v1.0.2
+   Compiling atomic-waker v1.1.2
+   Compiling httpdate v1.0.3
+   Compiling smallvec v1.16.5
+   Compiling percent-encoding v2.3.2
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling futures-util v0.3.34
+   Compiling form_urlencoded v1.2.2
+   Compiling hyper v1.12.0
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling clap v4.6.7
+   Compiling http-body-util v0.1.5
+   Compiling hashbrown v0.17.1
+   Compiling equivalent v1.0.3
+   Compiling ryu v1.0.23
+   Compiling mime v0.3.18
+   Compiling regex-lite v0.1.9
+   Compiling axum-core v0.5.6
+   Compiling serde_urlencoded v0.7.1
+   Compiling indexmap v2.14.2
+   Compiling hyper-util v0.1.21
+   Compiling tower v0.5.3
+   Compiling serde_path_to_error v0.1.20
+   Compiling matchit v0.8.4
+   Compiling axum v0.8.9
+   Compiling toml_edit v0.25.22+spec-1.1.0
+   Compiling wave-viewer v0.1.0 (/tmp/ry12-work/src/crates/wave-viewer)
+    Finished `release` profile [optimized] target(s) in 56.81s
+native wave-factory: 7eee7309027771e36aa7ec602530e4d6b9350faf844328788403d653fb7bc378
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.230
+   Compiling itoa v1.0.19
+   Compiling syn v3.0.10
+   Compiling libc v0.2.191
+   Compiling pin-project-lite v0.2.19
+   Compiling bytes v1.12.1
+   Compiling futures-core v0.3.34
+   Compiling http v1.5.0
+   Compiling utf8parse v0.2.2
+   Compiling serde v1.0.230
+   Compiling anstyle-parse v1.0.0
+   Compiling tokio-macros v2.7.2
+   Compiling http-body v1.1.0
+   Compiling serde_derive v1.0.230
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.4
+   Compiling httparse v1.10.1
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling zmij v1.0.23
+   Compiling winnow v1.0.5
+   Compiling anstyle v1.0.14
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstream v1.0.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling tokio v1.54.1
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling strsim v0.11.1
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling clap_lex v1.1.1
+   Compiling memchr v2.8.4
+   Compiling tower-service v0.3.3
+   Compiling heck v0.5.0
+   Compiling serde_json v1.0.157
+   Compiling clap_derive v4.6.7
+   Compiling clap_builder v4.6.7
+   Compiling serde_spanned v1.1.2
+   Compiling percent-encoding v2.3.2
+   Compiling atomic-waker v1.1.2
+   Compiling httpdate v1.0.3
+   Compiling tower-layer v0.3.3
+   Compiling smallvec v1.16.5
+   Compiling wave-factory v0.1.0 (/tmp/ry12-work/tree-feed/crates/wave-factory)
+   Compiling sync_wrapper v1.0.2
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling futures-util v0.3.34
+   Compiling hyper v1.12.0
+   Compiling form_urlencoded v1.2.2
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling clap v4.6.7
+   Compiling http-body-util v0.1.5
+   Compiling mime v0.3.18
+   Compiling ryu v1.0.23
+   Compiling hashbrown v0.17.1
+   Compiling regex-lite v0.1.9
+   Compiling equivalent v1.0.3
+   Compiling indexmap v2.14.2
+   Compiling serde_urlencoded v0.7.1
+   Compiling axum-core v0.5.6
+   Compiling hyper-util v0.1.21
+   Compiling tower v0.5.3
+   Compiling serde_path_to_error v0.1.20
+   Compiling matchit v0.8.4
+   Compiling axum v0.8.9
+   Compiling toml_edit v0.25.22+spec-1.1.0
+   Compiling wave-viewer v0.1.0 (/tmp/ry12-work/tree-feed/crates/wave-viewer)
+    Finished `release` profile [optimized] target(s) in 52.12s
+patched wave-factory: 23b70457b19732ee2e3b56ddba28c0cda290eef004c6143494c356abbf3bd7ee
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.71s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+     Running unittests src/lib.rs (/work/target/debug/deps/busfactory_rigyard_verify-6044d1e92cf06533)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rigyard-verify.rs (/work/target/debug/deps/rigyard_verify-fda0e0cd21657691)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli_864.rs (/work/target/debug/deps/cli_864-b3641e8f85f608a7)
+
+running 6 tests
+test a_changed_gate_policy_is_rejected_by_the_adapter_864 ... ok
+test a_later_run_folder_makes_the_earlier_one_stale_864 ... ok
+test a_new_commit_after_the_run_is_rejected_with_its_reason_864 ... ok
+test an_edit_that_was_never_committed_is_rejected_864 ... ok
+test bind_writes_the_bundle_next_to_the_run_and_recheck_holds_864 ... ok
+test binding_twice_and_binding_what_never_ended_are_refused_864 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+     Running tests/facts_864.rs (/work/target/debug/deps/facts_864-4d81cfefb3b244c2)
+
+running 9 tests
+test a_modified_or_new_file_makes_the_worktree_unclean_864 ... ok
+test a_part_that_does_not_exist_is_refused_864 ... ok
+test a_worktree_of_the_project_reads_mains_gate_from_the_main_checkout_864 ... ok
+test part_a_runs_the_factorys_own_steps_first_then_the_gates_864 ... ok
+test part_b_has_only_the_gates_steps_864 ... ok
+test steps_that_mains_gate_has_and_this_one_lacks_still_count_as_wave_factory_runs_them_864 ... ok
+test the_input_is_the_committed_tree_so_a_new_message_keeps_it_and_a_new_file_changes_it_864 ... ok
+test the_policy_changes_with_a_step_command_and_with_mains_gate_but_not_with_other_keys_864 ... ok
+test the_toolchain_is_named_by_the_compiler_that_answers_864 ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/recheck_864.rs (/work/target/debug/deps/recheck_864-a5622afabc6d2794)
+
+running 22 tests
+test a_bundle_edited_after_it_was_sealed_is_rejected_864 ... MATRIX|bundle_edited|bundle_tampered
+ok
+test a_bundle_of_a_later_major_version_is_refused_864 ... MATRIX|schema_major|unsupported_schema
+ok
+test a_changed_gate_policy_is_rejected_864 ... MATRIX|policy_changed|policy_changed
+ok
+test a_changed_step_list_names_what_is_missing_and_what_is_new_864 ... MATRIX|step_list_changed|step_list_changed
+ok
+test a_changed_toolchain_is_rejected_864 ... MATRIX|toolchain_changed|toolchain_changed
+ok
+test a_failed_step_is_bound_as_it_was_and_rejected_864 ... MATRIX|step_failed|run_failed,step_not_succeeded
+ok
+test a_green_exit_with_warnings_is_rejected_864 ... MATRIX|warnings|step_warnings
+ok
+test a_green_run_bound_to_what_is_still_current_holds_864 ... MATRIX|fresh_and_green|
+ok
+test a_held_attempt_is_not_evidence_and_a_later_revision_voids_the_bound_one_864 ... MATRIX|step_held_unknown|step_not_succeeded,step_held
+MATRIX|receipt_revised|receipt_revised
+ok
+test a_later_run_of_the_same_part_beats_the_bound_one_864 ... MATRIX|later_run|not_latest_run
+MATRIX|latest_run_unknown|not_latest_run
+ok
+test a_receipt_changed_in_the_store_is_rejected_864 ... MATRIX|receipt_tampered|receipt_tampered
+ok
+test a_receipt_made_for_another_input_is_rejected_even_when_the_bundle_claims_this_one_864 ... MATRIX|receipt_of_another_input|receipt_input_mismatch,receipt_input_mismatch,receipt_input_mismatch,receipt_input_mismatch
+ok
+test a_receipt_that_is_gone_is_rejected_864 ... MATRIX|receipt_missing|receipt_missing
+ok
+test a_required_step_without_a_receipt_is_missing_864 ... MATRIX|step_missing|step_missing
+ok
+test a_run_of_another_commit_is_not_bound_864 ... ok
+test a_run_that_ended_dirty_is_rejected_even_when_every_step_passed_864 ... MATRIX|run_ended_dirty|run_failed,run_dirty
+ok
+test a_run_that_has_not_ended_is_not_bound_864 ... ok
+test a_step_run_again_supersedes_the_bound_attempt_864 ... MATRIX|attempt_superseded|attempt_superseded
+ok
+test a_worktree_that_changed_since_the_run_is_rejected_864 ... MATRIX|worktree_dirty|worktree_dirty
+ok
+test binding_the_same_run_twice_does_not_make_a_second_set_of_receipts_864 ... ok
+test every_rejection_has_its_own_code_and_a_sentence_that_names_what_it_is_about_864 ... REASON|bundle_tampered|the bundle's digest does not match its content
+REASON|unsupported_schema|the bundle is schema 2.0 and this build reads major 1
+REASON|run_not_finished|the run has not ended
+REASON|run_failed|the run ended with exit Some(1), not 0
+REASON|run_dirty|the run changed the worktree while it ran
+REASON|input_changed|the checked out input is not the one the run was bound to, so an exit code of 0 says nothing about it
+REASON|worktree_dirty|the worktree has changes that no commit holds
+REASON|policy_changed|the gate's steps or limits changed since the run
+REASON|step_list_changed|the required steps changed: now required but not bound ["m"], bound but no longer required ["e"]
+REASON|step_missing|step s is required and has no receipt
+REASON|toolchain_changed|the toolchain is not the one the run used
+REASON|not_latest_run|a later run of this part exists: gate-a-2
+REASON|receipt_missing|the journal has no receipt for step s
+REASON|receipt_tampered|the receipt of step s does not match its digest
+REASON|receipt_revised|the receipt of step s was bound at revision 1 and the journal is at 2
+REASON|receipt_input_mismatch|the job of step s was made for another input or toolchain than the bundle names
+REASON|attempt_superseded|step s has attempt 2, which is newer than the bound one
+REASON|step_not_succeeded|step s ended as unknown, not succeeded
+REASON|step_warnings|step s exited 0 with 3 warnings
+REASON|step_held|step s is held with an unknown outcome
+ok
+test exit_zero_never_rescues_a_changed_input_864 ... MATRIX|input_changed_after_exit_zero|input_changed
+ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+     Running tests/replay_864.rs (/work/target/debug/deps/replay_864-847bf6c07b405b54)
+
+running 9 tests
+test a_gate_step_that_warns_is_red_in_both_and_rejected_even_with_exit_zero_864 ... VERDICT|gate a warnings|Some(1)|RED: gate part a: lint (1 warning), <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-a/run.json
+RECHECK|exit 0 with warnings|reject run_failed: the run ended with exit Some(1), not 0 / reject step_warnings: step lint exited 0 with 1 warnings / rejected: 2 reasons
+ok
+test a_held_device_is_held_by_one_job_and_blocks_the_next_with_a_reason_864 ... DEVICE|native|reason=factory: waiting for the device phone: lane-a (pid 3225, since 2026-12-29 11:19:16)
+DEVICE|rigyard|reason=rigyard: waiting for device <W>/alpha#phone, held by 01a2c186-ab68-73fe-ae8a-<hex>/1
+ok
+test approval_policy_files_and_the_merge_path_are_byte_identical_before_and_after_864 ... PATCHED FILES|["crates/wave-factory/src/machine/runtime.rs", "crates/wave-factory/src/machine/slot.rs", "crates/wave-factory/src/machine/state.rs"]
+ok
+test flaky_reruns_give_the_native_verdicts_864 ... VERDICT|reds rerun flaky|Some(1)|factory: real: green only 2 of 3 alone, so the red is its own
+VERDICT|reds rerun steady|Some(0)|factory: load: green 3 of 3 alone, so it is red only beside other work
+ok
+test gate_a_and_gate_b_give_the_native_verdict_the_same_records_and_bound_receipts_864 ... VERDICT|gate a|Some(0)|GREEN: gate part a, <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-a/run.json
+VERDICT|gate b|Some(0)|GREEN: gate part b, <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-b/run.json
+RECORD|gate-a|[("known reds", "wave-factory reds check", 0, 0), ("notes", "wave-factory notes", 0, 0), ("build", "cargo build --offline -q", 0, 0), ("tests", "cargo test --offline -q", 0, 0)]
+RECORD|gate-b|[("release build", "cargo build --offline -q --release", 0, 0)]
+RECHECK|fresh|holds: the receipts match what is checked out, Wave Factory still decides
+RECHECK|after a new commit|reject input_changed: the checked out input is not the one the run was bound to, so an exit code of 0 says nothing about it / rejected: 1 reasons
+ok
+test prechecks_and_lane_work_give_the_native_verdicts_through_admission_864 ... VERDICT|precheck main|Some(0)|GREEN: precheck: 1 step, <W>/state/wave-factory/alpha-<hash>/precheck/alpha.log
+VERDICT|precheck lane|Some(0)|GREEN: precheck: 1 step, <W>/state/wave-factory/alpha-<hash>/precheck/alpha-lane-1.log
+VERDICT|lane work cargo test|Some(0)|test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in <time>
+VERDICT|lane work cargo build|Some(0)|
+EVIDENCE admissions in the hooked world: 8
+ok
+test red_and_warning_gates_are_red_in_both_and_the_bound_receipts_are_rejected_864 ... VERDICT|gate a red|Some(1)|RED: gate part a: tests (exit 101), lint (1 warning), <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-a/run.json
+RECORD|gate-a red|[("known reds", "wave-factory reds check", 0, 0), ("notes", "wave-factory notes", 0, 0), ("tests", "cargo test --offline -q --test it -- --ignored fails", 101, 0), ("lint", "cargo build --offline -q --manifest-path warn/Cargo.toml", 0, 1)]
+RECHECK|red gate|reject run_failed: the run ended with exit Some(1), not 0 / reject step_not_succeeded: step tests ended as command_failed, not succeeded / reject step_warnings: step lint exited 0 with 1 warnings / rejected: 3 reasons
+VERDICT|gate b|Some(0)|GREEN: gate part b, <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-b/run.json
+ok
+test release_dry_gives_the_native_verdict_and_publish_without_the_owners_words_is_refused_the_same_864 ... VERDICT|gate a for the release|Some(0)|GREEN: gate part a, <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-a/run.json
+VERDICT|release dry|Some(0)|GREEN: release 0.2.0 can be published; nothing was changed
+VERDICT|release publish without the owner's words|Some(2)|
+ok
+test the_viewer_and_machine_show_the_same_queue_in_both_modes_864 ... VIEWER|native|holding,waiting=(1, 1)|{"available":21241331712,"holding":[{"mine":true,"project":"alpha","since":1798543164000,"what":"sh","who":"desk"}],"killed":null,"limit":23438402330,"slots":1,"total":33483431936,"used":null,"used_by":[],"waiting":[{"mine":true,"project":"alpha","since":1798543164000,"what":"sh","who":"desk"}]}
+VIEWER|rigyard|holding,waiting=(1, 1)|{"available":21398863872,"holding":[{"mine":true,"project":"alpha","since":1798543172000,"what":"sh","who":"desk"}],"killed":null,"limit":23438402330,"slots":1,"total":33483431936,"used":null,"used_by":[],"waiting":[{"mine":true,"project":"alpha","since":1798543172000,"what":"sh","who":"desk"}]}
+MACHINE|native|limit: 21.8 GB for all protected projects together, from their next command on; none has run one since the login / used: nothing / computer: 19.8 GB free of 31.2 GB; below 0 MB free nothing new starts beside what runs / slots: 1, 1 held, 1 waiting / holds: alpha: sh (pid 4905, since 2026-12-29 11:19:24) / waits: alpha: sh (pid 4915, since 2026-12-29 11:19:24) / project: alpha, protected, <W>/alpha
+MACHINE|rigyard|limit: 21.8 GB for all protected projects together, from their next command on; none has run one since the login / used: nothing / computer: 19.9 GB free of 31.2 GB; below 0 MB free nothing new starts beside what runs / slots: 1, 1 held, 1 waiting / holds: alpha: sh (pid 5028, since 2026-12-29 11:19:32) / waits: alpha: sh (pid 5042, since 2026-12-29 11:19:32) / project: alpha, protected, <W>/alpha
+ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.14s
+
+   Doc-tests busfactory_rigyard_verify
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.16s
+     Running tests/admit_859.rs (/work/target/debug/deps/admit_859-426327df75b42855)
+
+running 15 tests
+test a_holder_killed_for_good_frees_its_place_for_the_next_job_859 ... ok
+test a_job_whose_slot_goes_away_while_it_waits_is_cancelled_859 ... ok
+test a_job_with_room_is_granted_at_once_and_says_nothing_else_859 ... ok
+test a_ledger_that_cannot_be_opened_leaves_the_job_to_native_admission_and_says_so_859 ... ok
+test a_project_that_is_not_switched_on_is_granted_at_once_and_leaves_no_file_859 ... ok
+test a_term_signal_releases_what_the_job_holds_and_cancels_what_it_waits_for_859 ... ok
+test a_waiter_killed_for_good_does_not_block_those_behind_it_859 ... ok
+test a_waiting_job_says_why_once_and_the_ledger_shows_it_queued_859 ... ok
+test jobs_of_one_project_and_agent_are_granted_in_the_order_they_came_859 ... ok
+test lowering_slots_touches_nothing_running_and_holds_new_jobs_back_859 ... ok
+test raising_slots_while_a_job_waits_lets_it_in_without_anybody_leaving_859 ... ok
+test status_names_who_holds_and_who_waits_859 ... ok
+test the_registry_names_who_waits_and_who_holds_and_forgets_them_859 ... ok
+test two_projects_share_one_limit_and_are_granted_in_the_order_they_came_859 ... ok
+test zero_slots_means_one_slot_for_each_core_as_it_does_natively_859 ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.37s
+
+     Running tests/device_864.rs (/work/target/debug/deps/device_864-d054c609a034ea59)
+
+running 10 tests
+test a_device_hold_counts_as_one_slot_and_the_command_inside_it_is_admitted_beside_it_864 ... ok
+test a_device_holder_killed_for_good_frees_the_device_for_the_next_one_864 ... ok
+test a_device_the_project_does_not_list_is_named_and_left_to_wave_factorys_own_hold_864 ... ok
+test a_held_device_blocks_a_second_hold_and_the_note_names_the_device_and_the_holder_864 ... EVIDENCE device_blocked: rigyard: waiting for device <alpha>#phone, held by 01a2c187-2ea6-717c-9d95-aa4b915baad6/1
+ok
+test a_job_without_a_device_never_waits_for_a_held_device_864 ... ok
+test a_project_that_is_not_switched_on_reserves_nothing_864 ... ok
+test the_registry_tells_a_waiting_hold_from_a_granted_one_864 ... ok
+test the_same_device_name_in_two_projects_is_two_devices_864 ... ok
+test two_different_devices_are_held_at_the_same_time_864 ... ok
+test with_one_slot_a_command_waits_behind_the_device_hold_and_says_why_864 ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+
+     Running tests/install_859.rs (/work/target/debug/deps/install_859-51335f388793114a)
+
+running 4 tests
+test a_folder_that_is_no_checkout_is_refused_859 ... ok
+test another_commit_is_refused_before_anything_is_built_or_written_859 ... ok
+test the_patch_carried_here_is_the_file_written_for_the_pin_859 ... ok
+test uninstall_with_nothing_installed_says_so_and_changes_nothing_859 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/settings_859.rs (/work/target/debug/deps/settings_859-2637516c18c7f456)
+
+running 6 tests
+test a_broken_file_means_the_defaults_and_a_reason_and_a_missing_one_means_the_defaults_859 ... ok
+test a_missing_reserve_is_two_gb_or_a_quarter_and_zero_is_zero_859 ... ok
+test the_protected_projects_are_read_as_wave_factory_reads_them_859 ... ok
+test what_wave_factory_refuses_is_refused_here_too_859 ... ok
+test zero_memory_is_seventy_percent_of_the_computer_and_a_number_is_that_many_gb_859 ... ok
+test zero_slots_is_the_number_of_cores_and_any_other_number_is_itself_859 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/switch_859.rs (/work/target/debug/deps/switch_859-ce8d5ccc8f4dd470)
+
+running 12 tests
+test a_change_made_in_between_survives_and_is_reported_859 ... ok
+test a_file_of_other_settings_keeps_them_and_loses_the_env_it_never_had_859 ... ok
+test a_line_that_was_edited_by_hand_is_not_guessed_at_859 ... ok
+test a_missing_file_is_made_and_taken_away_again_with_its_folder_859 ... ok
+test a_project_that_is_not_protected_is_refused_with_the_way_to_protect_it_859 ... ok
+test a_protected_file_gains_exactly_one_line_and_gets_its_bytes_back_859 ... ok
+test a_second_enable_is_refused_and_a_disable_without_enable_is_too_859 ... ok
+test an_empty_object_and_a_one_line_file_both_come_back_byte_for_byte_859 ... ok
+test tabs_are_used_where_the_file_uses_them_859 ... ok
+test the_copies_taken_when_switching_on_are_kept_until_switching_off_859 ... ok
+test two_projects_switch_on_and_off_on_their_own_859 ... ok
+test what_cannot_be_changed_safely_is_refused_and_nothing_is_written_859 ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+ Downloading crates ...
+  Downloaded arraydeque v0.5.1
+  Downloaded approx v0.5.1
+  Downloaded arboard v3.7.0
+  Downloaded allocator-api2 v0.2.21
+  Downloaded aho-corasick v1.1.5
+  Downloaded lock_api v0.4.14
+  Downloaded log v0.4.35
+  Downloaded futures-macro v0.3.34
+  Downloaded ipnet v2.12.2
+  Downloaded encoding_rs_io v0.1.8
+  Downloaded bytemuck v1.25.2
+  Downloaded idna_adapter v1.2.1
+  Downloaded indoc v2.0.8
+  Downloaded jobserver v0.1.35
+  Downloaded lazy_static v1.5.1
+  Downloaded globset v0.4.19
+  Downloaded instability v0.3.7
+  Downloaded foldhash v0.1.5
+  Downloaded fixedbitset v0.4.2
+  Downloaded displaydoc v0.2.7
+  Downloaded deadpool-runtime v0.1.4
+  Downloaded filetime v0.2.29
+  Downloaded convert_case v0.10.0
+  Downloaded castaway v0.2.4
+  Downloaded assert-json-diff v2.0.2
+  Downloaded futures-sink v0.3.34
+  Downloaded form_urlencoded v1.2.3
+  Downloaded fnv v1.0.7
+  Downloaded either v1.19.0
+  Downloaded deranged v0.5.9
+  Downloaded darling v0.20.11
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded tokio-util v0.7.20
+  Downloaded try-lock v0.2.5
+  Downloaded tracing-attributes v0.1.31
+  Downloaded document-features v0.2.12
+  Downloaded deadpool v0.10.0
+  Downloaded critical-section v1.2.0
+  Downloaded ar_archive_writer v0.5.5
+  Downloaded ident_case v1.0.1
+  Downloaded futures-io v0.3.34
+  Downloaded anyhow v1.0.104
+  Downloaded hmac v0.12.1
+  Downloaded grep-matcher v0.1.9
+  Downloaded derive_more v2.1.1
+  Downloaded compact_str v0.9.1
+  Downloaded cpufeatures v0.3.1
+  Downloaded gethostname v1.1.0
+  Downloaded filedescriptor v0.8.3
+  Downloaded darling_macro v0.20.11
+  Downloaded by_address v1.2.1
+  Downloaded line-clipping v0.3.8
+  Downloaded hashlink v0.10.0
+  Downloaded tracing-core v0.1.36
+  Downloaded ts-rs v10.1.0
+  Downloaded ratatui-termina v0.1.0
+  Downloaded cfg_aliases v0.2.2
+  Downloaded lab v0.11.0
+  Downloaded atomic v0.6.1
+  Downloaded hex v0.4.3
+  Downloaded bit-set v0.5.3
+  Downloaded hyper-rustls v0.27.10
+  Downloaded futures-channel v0.3.34
+  Downloaded scopeguard v1.2.0
+  Downloaded bit-vec v0.6.3
+  Downloaded autocfg v1.5.1
+  Downloaded ratatui-macros v0.7.2
+  Downloaded palette_math v0.7.7
+  Downloaded serde_ignored v0.1.14
+  Downloaded same-file v1.0.6
+  Downloaded litrs v1.0.1
+  Downloaded darling_core v0.20.11
+  Downloaded yoke-derive v0.8.4
+  Downloaded icu_normalizer v2.1.1
+  Downloaded siphasher v1.0.4
+  Downloaded futures-executor v0.3.34
+  Downloaded rustversion v1.0.23
+  Downloaded powerfmt v0.2.1
+  Downloaded rustc_version v0.4.1
+  Downloaded vtparse v0.6.2
+  Downloaded fs4 v0.12.0
+  Downloaded memmem v0.1.1
+  Downloaded grep-regex v0.1.14
+  Downloaded litemap v0.8.3
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded signal-hook-mio v0.2.5
+  Downloaded wezterm-dynamic-derive v0.1.1
+  Downloaded csscolorparser v0.6.2
+  Downloaded num-conv v0.2.2
+  Downloaded lru-slab v0.1.3
+  Downloaded euclid v0.22.14
+  Downloaded bitflags v1.3.2
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded borsh v1.8.1
+  Downloaded kasuari v0.4.13
+  Downloaded subtle v2.6.1
+  Downloaded mac_address v1.2.1
+  Downloaded getrandom v0.2.17
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded futures v0.3.34
+  Downloaded tokio-rustls v0.26.6
+  Downloaded strum v0.28.0
+  Downloaded static_assertions v1.1.0
+  Downloaded rustls-native-certs v0.8.5
+  Downloaded thiserror v1.0.69
+  Downloaded semver v1.0.28
+  Downloaded smol_str v0.3.2
+  Downloaded icu_properties v2.1.2
+  Downloaded stacker v0.1.25
+  Downloaded thiserror-impl v1.0.69
+  Downloaded num-derive v0.4.2
+  Downloaded rustc-hash v2.1.3
+  Downloaded thread_local v1.1.10
+  Downloaded ratatui-termwiz v0.1.2
+  Downloaded time-core v0.1.9
+  Downloaded icu_provider v2.1.1
+  Downloaded fancy-regex v0.11.0
+  Downloaded getrandom v0.3.4
+  Downloaded async-trait v0.1.92
+  Downloaded ignore v0.4.25
+  Downloaded grep-searcher v0.1.17
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded finl_unicode v1.5.1
+  Downloaded tinystr v0.8.5
+  Downloaded termcolor v1.4.1
+  Downloaded strum_macros v0.28.0
+  Downloaded base64 v0.22.1
+  Downloaded chacha20 v0.10.2
+  Downloaded rustls-pki-types v1.15.1
+  Downloaded wezterm-dynamic v0.2.1
+  Downloaded termios v0.3.3
+  Downloaded sharded-slab v0.1.7
+  Downloaded utf8_iter v1.1.0
+  Downloaded memoffset v0.9.1
+  Downloaded icu_locale_core v2.1.1
+  Downloaded base64 v0.23.1
+  Downloaded terminfo v0.9.0
+  Downloaded phf_generator v0.11.3
+  Downloaded icu_normalizer_data v2.1.1
+  Downloaded crossterm v0.29.0
+  Downloaded rustls-webpki v0.103.16
+  Downloaded num_cpus v1.17.0
+  Downloaded icu_collections v2.1.1
+  Downloaded derive_more-impl v2.1.1
+  Downloaded hashbrown v0.15.5
+  Downloaded num_threads v0.1.8
+  Downloaded zerofrom v0.1.8
+  Downloaded xattr v1.7.0
+  Downloaded itertools v0.14.0
+  Downloaded termina v0.3.3
+  Downloaded pest_stack_guard v1.0.1
+  Downloaded openssl-probe v0.2.2
+  Downloaded wezterm-color-types v0.3.0
+  Downloaded wezterm-blob-leases v0.1.1
+  Downloaded potential_utf v0.1.6
+  Downloaded want v0.3.2
+  Downloaded typeid v1.0.3
+  Downloaded untrusted v0.9.0
+  Downloaded zeroize v1.9.1
+  Downloaded icu_properties_data v2.1.2
+  Downloaded unicode-truncate v2.0.1
+  Downloaded reqwest v0.12.28
+  Downloaded ron v0.12.3
+  Downloaded phf_shared v0.11.3
+  Downloaded regex v1.13.1
+  Downloaded h2 v0.4.20
+  Downloaded ordered-float v4.6.0
+  Downloaded libm v0.2.16
+  Downloaded idna v1.1.0
+  Downloaded lru v0.18.5
+  Downloaded ratatui-widgets v0.3.2
+  Downloaded syn v1.0.109
+  Downloaded rand_core v0.9.5
+  Downloaded phf v0.11.3
+  Downloaded ulid v1.2.1
+  Downloaded walkdir v2.5.0
+  Downloaded ts-rs-macros v10.1.0
+  Downloaded palette_derive v0.7.7
+  Downloaded utf_types v1.0.0
+  Downloaded phf_codegen v0.11.3
+  Downloaded time v0.3.55
+  Downloaded phf_macros v0.11.3
+  Downloaded psm v0.1.32
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded pest_generator v2.9.6
+  Downloaded pest_derive v2.9.6
+  Downloaded rand_core v0.6.4
+  Downloaded rand_chacha v0.9.0
+  Downloaded syn v2.0.119
+  Downloaded rustix v0.38.44
+  Downloaded regex-syntax v0.8.11
+  Downloaded termwiz v0.23.3
+  Downloaded ratatui-crossterm v0.1.2
+  Downloaded rand_core v0.10.1
+  Downloaded zstd v0.13.4
+  Downloaded bstr v1.13.1
+  Downloaded zstd-safe v7.4.0
+  Downloaded synstructure v0.14.0
+  Downloaded memmap2 v0.9.12
+  Downloaded zerovec-derive v0.11.7
+  Downloaded parking_lot_core v0.9.12
+  Downloaded quinn-udp v0.5.16
+  Downloaded writeable v0.6.4
+  Downloaded wezterm-input-types v0.1.0
+  Downloaded regex-automata v0.4.18
+  Downloaded rand_pcg v0.10.2
+  Downloaded parking_lot v0.12.5
+  Downloaded ucd-trie v0.1.7
+  Downloaded wiremock v0.6.4
+  Downloaded num-traits v0.2.19
+  Downloaded yoke v0.8.4
+  Downloaded pest_meta v2.9.6
+  Downloaded tinyvec v1.13.3
+  Downloaded wezterm-bidi v0.2.3
+  Downloaded zerotrie v0.2.5
+  Downloaded encoding_rs v0.8.35
+  Downloaded tar v0.4.46
+  Downloaded minimal-lexical v0.2.1
+  Downloaded ratatui v0.30.2
+  Downloaded rand v0.8.8
+  Downloaded url v2.5.9
+  Downloaded quinn v0.11.12
+  Downloaded ring v0.17.14
+  Downloaded rand v0.10.3
+  Downloaded yaml-rust2 v0.10.4
+  Downloaded tower-http v0.6.11
+  Downloaded rand v0.9.5
+  Downloaded nom v7.1.3
+  Downloaded deltae v0.3.2
+  Downloaded unicode-segmentation v1.13.3
+  Downloaded zerovec v0.11.9
+  Downloaded linux-raw-sys v0.4.15
+  Downloaded pest v2.9.6
+  Downloaded rataflow v0.1.0
+  Downloaded ratatui-core v0.1.2
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded portable-atomic v1.15.0
+  Downloaded x11rb v0.13.2
+  Downloaded quinn-proto v0.11.19
+  Downloaded unicode-width v0.2.0
+  Downloaded palette v0.7.7
+  Downloaded nix v0.29.0
+  Downloaded zerocopy v0.8.63
+  Downloaded object v0.39.1
+  Downloaded nix v0.31.3
+  Downloaded rustls v0.23.46
+  Downloaded tracing v0.1.44
+  Downloaded x11rb-protocol v0.13.2
+  Downloaded zstd-sys v2.1.2+zstd.1.5.7
+   Compiling busfactory-testkit v0.4.2 (/work/src/crates/busfactory-testkit)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.05s
+     Running tests/workspace.rs (/work/target/debug/deps/workspace-8237bce1e3ad8250)
+
+running 17 tests
+test ci_has_the_capability_matrix_job_and_every_provider_crate ... ok
+test every_crate_forbids_unsafe_code ... ok
+test core_never_sees_ratatui_or_a_concrete_provider ... ok
+test graph_has_no_workspace_deps ... ok
+test msrv_is_pinned_to_1_89 ... ok
+test no_production_tokio_runtime_is_built_without_io ... ok
+test mcp_crate_never_sees_a_transport_or_ui_crate ... ok
+test provider_crate_has_no_network_crates ... ok
+test only_the_provider_http_crates_open_sockets ... ok
+test provider_crates_use_rustls_and_never_openssl ... ok
+test rataflow_is_a_plain_dependency_of_the_tui ... ok
+test rataflow_brings_no_layout_or_network_crates ... ok
+test the_causl_crate_lock_and_deny_follow_the_root ... ok
+test the_lock_holds_no_version_with_a_known_advisory_fix_missed ... ok
+test tui_is_on_ratatui_030_and_crossterm_029 ... ok
+test rataflow_is_in_the_default_build ... ok
+test tui_never_sees_reqwest_or_a_provider_crate ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.39s
+
+depot: succeeded

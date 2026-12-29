@@ -25,6 +25,7 @@ pub struct Setup {
     pub agent: String,
     pub what: String,
     pub kind: String,
+    pub devices: Vec<String>,
 }
 
 impl Setup {
@@ -48,6 +49,12 @@ impl Setup {
             agent: get("WAVE_FACTORY_AGENT"),
             what: get("WAVE_FACTORY_ADMIT_WHAT"),
             kind: get("WAVE_FACTORY_ADMIT_KIND"),
+            devices: get("WAVE_FACTORY_ADMIT_DEVICES")
+                .split(',')
+                .map(str::trim)
+                .filter(|device| !device.is_empty())
+                .map(String::from)
+                .collect(),
         }
     }
 }
@@ -103,6 +110,8 @@ pub fn run(setup: &Setup, input: impl Read + Send + 'static, out: &mut impl Writ
             kind: setup.kind.clone(),
             project: setup.project.clone(),
             agent: setup.agent.clone(),
+            since: now(),
+            granted: false,
         };
         holders::write(&setup.state, &me)?;
         let queued = (|| -> Result<Option<Admitted>, String> {
@@ -121,7 +130,11 @@ pub fn run(setup: &Setup, input: impl Read + Send + 'static, out: &mut impl Writ
                     memory_bytes: 0,
                     slots: 1,
                     gpus: 0,
-                    devices: Vec::new(),
+                    devices: setup
+                        .devices
+                        .iter()
+                        .map(|device| format!("{}#{device}", setup.project))
+                        .collect(),
                     requires: Vec::new(),
                     host: None,
                 },
@@ -176,6 +189,13 @@ pub fn run(setup: &Setup, input: impl Read + Send + 'static, out: &mut impl Writ
         })();
         match queued {
             Ok(Some(admitted)) => {
+                let _ = holders::write(
+                    &setup.state,
+                    &Holder {
+                        granted: true,
+                        ..me.clone()
+                    },
+                );
                 let told = say(out, "granted");
                 while told.is_ok() && !gone.load(Ordering::SeqCst) {
                     std::thread::sleep(HOLD_POLL);
@@ -253,7 +273,32 @@ fn refresh(ledger: &mut Ledger, setup: &Setup) -> Result<(), String> {
     .unwrap_or_else(|| HOST.to_string());
     let hosts = patiently(|| ledger.hosts(tick))?;
     let known = hosts.iter().find(|host| host.host_id == id);
-    let stale = known.is_none_or(|host| host.probe_age.is_none_or(|age| age >= PROBE_AGE));
+    let mut devices: Vec<String> = machine
+        .projects
+        .iter()
+        .flat_map(|project| {
+            let listed = std::fs::read_to_string(project.path.join("wave-factory.toml"))
+                .ok()
+                .and_then(|text| text.parse::<toml::Table>().ok())
+                .and_then(|table| table.get("device").and_then(|d| d.as_array().cloned()))
+                .unwrap_or_default();
+            listed
+                .into_iter()
+                .filter_map(|device| {
+                    let name = device.get("name")?.as_str()?;
+                    Some(format!("{}#{name}", project.path.display()))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    devices.sort();
+    devices.dedup();
+    let device_file = setup.state.join("devices.json");
+    let device_text = serde_json::to_string(&devices).map_err(|e| e.to_string())?;
+    let devices_moved =
+        std::fs::read_to_string(&device_file).unwrap_or_else(|_| "[]".to_string()) != device_text;
+    let stale =
+        devices_moved || known.is_none_or(|host| host.probe_age.is_none_or(|age| age >= PROBE_AGE));
     if stale {
         let probe = Probe {
             machine_id: id.clone(),
@@ -261,10 +306,13 @@ fn refresh(ledger: &mut Ledger, setup: &Setup) -> Result<(), String> {
             nano_cpus: cores as u64 * 1_000_000_000,
             memory_bytes: total.unwrap_or(0),
             gpus: 0,
-            devices: Vec::new(),
+            devices,
             labels: Vec::new(),
         };
         patiently(|| ledger.record_probe(HOST, &ProbeResult::Reported(probe.clone()), tick))?;
+        if devices_moved {
+            crate::paths::write_atomic(&device_file, device_text.as_bytes())?;
+        }
     }
     let all = total.unwrap_or(0);
     let held_back = all.saturating_sub(effective.limit.unwrap_or(all));

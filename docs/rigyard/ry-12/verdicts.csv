@@ -1,0 +1,15 @@
+step,exit_native,exit_rigyard,last_line_of_both,test
+gate a warnings,Some(1),Some(1),"RED: gate part a: lint (1 warning), <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-a/run.json",a_gate_step_that_warns_is_red_in_both_and_rejected_even_with_exit_zero_864
+reds rerun flaky,Some(1),Some(1),"factory: real: green only 2 of 3 alone, so the red is its own",flaky_reruns_give_the_native_verdicts_864
+reds rerun steady,Some(0),Some(0),"factory: load: green 3 of 3 alone, so it is red only beside other work",flaky_reruns_give_the_native_verdicts_864
+gate a,Some(0),Some(0),"GREEN: gate part a, <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-a/run.json",gate_a_and_gate_b_give_the_native_verdict_the_same_records_and_bound_receipts_864
+gate b,Some(0),Some(0),"GREEN: gate part b, <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-b/run.json",gate_a_and_gate_b_give_the_native_verdict_the_same_records_and_bound_receipts_864
+precheck main,Some(0),Some(0),"GREEN: precheck: 1 step, <W>/state/wave-factory/alpha-<hash>/precheck/alpha.log",prechecks_and_lane_work_give_the_native_verdicts_through_admission_864
+precheck lane,Some(0),Some(0),"GREEN: precheck: 1 step, <W>/state/wave-factory/alpha-<hash>/precheck/alpha-lane-1.log",prechecks_and_lane_work_give_the_native_verdicts_through_admission_864
+lane work cargo test,Some(0),Some(0),test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in <time>,prechecks_and_lane_work_give_the_native_verdicts_through_admission_864
+lane work cargo build,Some(0),Some(0),,prechecks_and_lane_work_give_the_native_verdicts_through_admission_864
+gate a red,Some(1),Some(1),"RED: gate part a: tests (exit 101), lint (1 warning), <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-a/run.json",red_and_warning_gates_are_red_in_both_and_the_bound_receipts_are_rejected_864
+gate b,Some(0),Some(0),"GREEN: gate part b, <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-b/run.json",red_and_warning_gates_are_red_in_both_and_the_bound_receipts_are_rejected_864
+gate a for the release,Some(0),Some(0),"GREEN: gate part a, <W>/state/wave-factory/alpha-<hash>/results/001-parser/gate-a/run.json",release_dry_gives_the_native_verdict_and_publish_without_the_owners_words_is_refused_the_same_864
+release dry,Some(0),Some(0),GREEN: release 0.2.0 can be published; nothing was changed,release_dry_gives_the_native_verdict_and_publish_without_the_owners_words_is_refused_the_same_864
+release publish without the owner's words,Some(2),Some(2),,release_dry_gives_the_native_verdict_and_publish_without_the_owners_words_is_refused_the_same_864
