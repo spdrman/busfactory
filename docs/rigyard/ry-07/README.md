@@ -71,7 +71,7 @@ Logs are under `evidence/`.
 - `holders::{dir,write,remove,list,start_time}`, `switch::{enabled,is_on,enable,disable}`, `install::{install,uninstall,record,sha256_file,prepare}`, `machine::{parse,load,in_force,effective,shown,total_memory,cores}`, `paths::{state_dir,machine_toml,write_atomic}`: two or more callers (library, CLI, tests).
 - `admit::run` (contract: the hook protocol), `ledger_file`, `now`, `say`, `refresh`, `patiently`: two or more callers.
 - Inlined into their one caller (behaviour kept, same 56 tests green): `admit::{hold,queue,sweep,host_id,is_busy}` into `run`, `patiently` and `refresh`; `install::check_compiler` into `install`; `switch::{env_open,fresh}` into `insert` and `enable`; `paths::{home,config_home}` into `xdg` and `machine_toml`. The one-use consts moved into their fns too (`POLL`, `HOLD_POLL`, `REFRESH`, `PROBE_AGE`, `HOST`, `BUSY_TRIES`, `BUSY_PAUSE`, `OLDEST_RUSTC`, `SHARE`, `RESERVE`, and `SETTINGS` written out).
-- Still free items: `PIN`, `PATCH`, `GB`, `MOST_SLOTS`, `KEY`, `BY_HAND`, `MARK` have two or more uses or are used by the CLI and tests; `limit_of` and `reserve_of` in `machine.rs` are one-caller helpers I did not touch (they mirror Wave Factory's own functions of the same shape, INSPECTED in `machine/memory.rs` at the pin).
+- Still free items: `PIN`, `PATCH`, `GB`, `MOST_SLOTS`, `KEY`, `BY_HAND`, `MARK` have two or more uses or are used by the CLI and tests; `limit_of` and `reserve_of` in `machine.rs` have two callers each (`check` and `effective`), so they stay under reuse.
 - Test only items sit in `tests/`.
 
 ## What needs a person or a host
