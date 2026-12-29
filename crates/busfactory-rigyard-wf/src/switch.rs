@@ -24,7 +24,7 @@ pub struct Enabled {
     pub id: String,
 }
 
-fn list_file(state: &Path) -> PathBuf {
+pub(crate) fn list_file(state: &Path) -> PathBuf {
     state.join("switch.json")
 }
 

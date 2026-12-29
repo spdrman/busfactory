@@ -132,14 +132,14 @@ fn handover_command(
     machine_toml: &Path,
     handover: &Handover,
 ) -> Result<String, String> {
-    let mut run = Run {
+    let mut run = Run::new(
         state,
         machine_toml,
-        drain_wait: std::time::Duration::from_secs(handover.drain_wait),
-        kill_at: std::env::var("RIGYARD_WF_KILL_AT")
+        std::time::Duration::from_secs(handover.drain_wait),
+        std::env::var("RIGYARD_WF_KILL_AT")
             .ok()
             .and_then(|text| text.parse().ok()),
-    };
+    );
     match (handover.to, handover.rollback, handover.recover) {
         (Some(Owner::Rigyard), false, false) => {
             let admit = install::admit_program(state)?;
