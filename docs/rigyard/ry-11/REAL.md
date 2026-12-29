@@ -26,6 +26,10 @@ Command: `busfactory depot run --project busfactory --profile build --timeout 90
 
 Lines 1 and 3 against a real worker, and a real rig that disappears under a run: a depot passenger with its own container engine or a service next to it (#879, #882). Until then the simulator and the real client's error paths are the proof there is.
 
+## What RY-11 does not do (review note)
+
+RY-03 rung 2 (#906) found two things and pointed at RY-11 for the fix: an untracked, non-ignored `.env` reaches the rig, and write-back can drop a same-size edit without an error. I did not fix either of them here. INSPECTED at e52deb1e: `Adapter::dispatch` hands Offrig the worktree itself (`--cwd` under the project root), so the staging directory and the deny list of #890 are not in the path and the same `.env` would go to a real rig through Rigyard; and nothing compares output digests from the rig side with what came back, so an attempt can end Finished with an edit missing. Both stay open, and no line of RY-11's acceptance covered them.
+
 ## WRAPPER-CHECK
 
 No new fn, struct or const outside tests. In `tests/real_863.rs`: `Spy` (grouping of the stop flag and the thread handle), `spy` and `run_real` (reuse, two callers each), `given`, `sha_of`, `client_home` (reuse, 2 or more callers), the one-caller git setup is inlined into `run_real`.
