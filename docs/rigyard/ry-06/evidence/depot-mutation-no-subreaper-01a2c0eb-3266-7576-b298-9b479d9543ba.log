@@ -1,0 +1,69 @@
+depot: packed 3126 files, 21542473 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3126 files, luggage 4e396c5252032281216e87b1480fe3af2bc364d025c02fb79e8d279b943e8d3f
+depot: passenger 01a2c0eb-3266-7576-b298-9b479d9543ba
+depot: submitted
+    Updating crates.io index
+depot: running on macbook (arm64)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.79s
+     Running tests/launcher_858.rs (/tmp/depot/01a2c0eb-3266-7576-b298-9b48e877352f/target/debug/deps/launcher_858-399029ed04c62d9c)
+
+running 28 tests
+test a_connection_opened_by_the_job_is_reported_858 ... ok
+test a_double_forked_daemon_is_found_and_killed_when_the_command_ends_858 ... EVIDENCE daemon: level=reduced jobs=1 ending=Exited { code: 0 } samples=1 peak_procs=0 peak_threads=0 peak_rss_bytes=0 by_comm={} connections=0 stragglers=[] leftover=0
+
+thread 'a_double_forked_daemon_is_found_and_killed_when_the_command_ends_858' panicked at crates/busfactory-rigyard-launch/tests/launcher_858.rs:500:5:
+alive: [1776]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_failed_command_still_releases_its_reservation_858 ... ok
+test a_job_finishes_under_a_stated_limit_without_touching_the_network_858 ... ok
+test a_job_inside_its_memory_is_not_touched_858 ... ok
+test a_job_over_its_memory_is_killed_with_the_numbers_and_leaves_nothing_858 ... EVIDENCE hog: level=reduced jobs=1 ending=MemoryLimit { rss_bytes: 71700480, limit_bytes: 67108864 } samples=4 peak_procs=1 peak_threads=2 peak_rss_bytes=71700480 by_comm={"launcher_858-39": 1} connections=0 stragglers=[] leftover=0
+ok
+test a_job_over_its_process_count_is_killed_and_leaves_nothing_858 ... EVIDENCE storm: level=reduced jobs=1 ending=PidsLimit { count: 41, limit: 10 } samples=1 peak_procs=41 peak_threads=82 peak_rss_bytes=134594560 by_comm={"launcher_858-39": 41} connections=0 stragglers=[] leftover=0
+ok
+test a_job_that_needs_a_hard_limit_is_refused_on_a_reduced_host_and_never_starts_858 ... ok
+test a_launcher_killed_mid_run_still_releases_once_the_tree_is_gone_858 ... 
+thread 'a_launcher_killed_mid_run_still_releases_once_the_tree_is_gone_858' panicked at crates/busfactory-rigyard-launch/tests/launcher_858.rs:823:5:
+assertion failed: dead(&all)
+FAILED
+test a_lower_explicit_setting_shrinks_the_jobserver_too_858 ... ok
+test a_process_that_ignores_terminate_is_killed_after_the_grace_samples_858 ... ok
+test a_queued_job_is_refused_and_never_starts_858 ... ok
+test a_reservation_that_is_not_the_jobs_is_refused_and_stays_held_858 ... ok
+test a_terminate_signal_reaches_every_process_of_the_job_858 ... ok
+test an_admitted_run_releases_its_reservation_when_the_tree_is_gone_858 ... ok
+test an_unknown_or_already_released_job_is_refused_858 ... ok
+test command_line_parallelism_is_cut_before_the_command_starts_858 ... ok
+test control_a_group_signal_alone_would_miss_the_daemon_858 ... ok
+test fixture_entry_858 ... ok
+test killing_the_launcher_leaves_no_descendant_alive_858 ... 
+thread 'killing_the_launcher_leaves_no_descendant_alive_858' panicked at crates/busfactory-rigyard-launch/tests/launcher_858.rs:548:5:
+orphans left: [1983]
+FAILED
+test the_bounded_variables_reach_the_command_and_the_report_858 ... ok
+test the_command_reads_an_empty_stdin_858 ... ok
+test the_command_runs_in_the_directory_it_was_given_858 ... ok
+test the_exit_code_of_the_command_is_the_exit_code_of_the_launcher_858 ... ok
+test the_jobserver_file_is_gone_after_the_run_858 ... ok
+test the_sampler_sees_every_child_of_the_job_858 ... EVIDENCE kids: level=reduced jobs=1 ending=Exited { code: 0 } samples=66 peak_procs=6 peak_threads=7 peak_rss_bytes=8998912 by_comm={"launcher_858-39": 1, "sleep": 5} connections=0 stragglers=[] leftover=0
+ok
+test the_tool_gets_a_jobserver_with_one_token_less_than_the_jobs_858 ... ok
+test without_a_process_table_the_level_is_none_and_it_is_said_858 ... ok
+
+failures:
+
+failures:
+    a_double_forked_daemon_is_found_and_killed_when_the_command_ends_858
+    a_launcher_killed_mid_run_still_releases_once_the_tree_is_gone_858
+    killing_the_launcher_leaves_no_descendant_alive_858
+
+test result: FAILED. 25 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 105.94s
+
+error: test failed, to rerun pass `-p busfactory-rigyard-launch --test launcher_858`
+error: 1 target failed:
+    `-p busfactory-rigyard-launch --test launcher_858`
+depot: failed
+depot: passenger 01a2c0eb-3266-7576-b298-9b479d9543ba ended failed 
+

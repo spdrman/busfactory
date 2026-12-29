@@ -1,0 +1,58 @@
+depot: packed 3101 files, 21354928 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3101 files, luggage 6136e021eaa6560738e766a208cb5f515cd876f7896daeea250d78a18979a586
+depot: passenger 01a2c0d5-0069-771c-b9a1-1624904d9e56
+depot: submitted
+depot: running on macbook (arm64)
+uid=10001
+Linux 7.0.14-linuxkit
+aarch64
+cgroup-self
+0::/
+controllers
+cpuset cpu io memory hugetlb pids rdma
+subtree
+mounts
+cgroup /sys/fs/cgroup cgroup2 ro,nosuid,nodev,noexec,relatime 0 0
+mkdir
+mkdir: cannot create directory '/sys/fs/cgroup/rigyard-probe': Read-only file system
+rc=1
+procs-in-root
+1
+7
+11
+20
+21
+systemd
+ls: cannot access '/run/systemd': No such file or directory
+tools
+/home/depot/.cargo/bin/cargo
+/home/depot/.cargo/bin/rustc
+no-cargo-nextest
+/usr/local/bin/sccache
+/usr/bin/cc
+/usr/bin/make
+cargo 1.89.0 (c24e10642 2025-06-23)
+8
+MemTotal:       28690636 kB
+MemAvailable:   23870104 kB
+userns
+112216
+unshare: unshare failed: Operation not permitted
+net
+bonding_masters
+erspan0
+eth0
+gre0
+gretap0
+ip6_vti0
+ip6gre0
+ip6tnl0
+ip_vti0
+lo
+sit0
+tunl0
+4194304
+sh: 1: ulimit: Illegal option -u
+depot: failed
+depot: passenger 01a2c0d5-0069-771c-b9a1-1624904d9e56 ended failed 
