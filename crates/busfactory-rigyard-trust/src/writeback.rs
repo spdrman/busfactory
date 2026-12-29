@@ -144,5 +144,163 @@ pub fn apply(
     policy: &Policy,
     redactor: &Redactor,
 ) -> Result<Applied> {
-    todo!()
+    let root = fs::canonicalize(root)?;
+    fs::create_dir_all(preserve)?;
+    let lock: File = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(preserve.join(".lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(Refusal::WriteBackBusy),
+        Err(TryLockError::Error(error)) => return Err(error.into()),
+    }
+
+    let mut applied = Applied::default();
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<&Change> = Vec::new();
+    for change in changes {
+        let path = change.path();
+        let plain = !path.is_empty()
+            && !path.contains('\0')
+            && Path::new(path)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)));
+        if !plain || !seen.insert(path) {
+            return Err(Refusal::BadPath(path.into()));
+        }
+        match policy.verdict(path) {
+            Verdict::Denied => return Err(Refusal::DeniedPath(path.into())),
+            Verdict::NotListed => applied.skipped.push(path.into()),
+            Verdict::Allowed => work.push(change),
+        }
+    }
+
+    let linked_here: BTreeSet<&str> = work
+        .iter()
+        .filter_map(|change| match change {
+            Change::Link { path, .. } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect();
+    for change in &work {
+        let path = change.path();
+        let parts: Vec<&str> = path.split('/').collect();
+        let mut walked = root.clone();
+        for (at, part) in parts.iter().enumerate() {
+            walked.push(part);
+            let last = at + 1 == parts.len();
+            let through_new_link = !last && linked_here.contains(parts[..=at].join("/").as_str());
+            let is_link =
+                fs::symlink_metadata(&walked).is_ok_and(|meta| meta.file_type().is_symlink());
+            if through_new_link || (is_link && (!last || matches!(change, Change::Write { .. }))) {
+                return Err(Refusal::SymlinkEscape(path.into()));
+            }
+        }
+        let scanned = match change {
+            Change::Write { bytes, .. } => String::from_utf8_lossy(bytes).into_owned(),
+            Change::Link { target, .. } => {
+                let parent = root.join(parts[..parts.len() - 1].join("/"));
+                if escapes(&root, &parent, target) {
+                    return Err(Refusal::SymlinkEscape(path.into()));
+                }
+                target.clone()
+            }
+            Change::Delete { .. } => String::new(),
+        };
+        if let Some(kind) = redactor.findings(&scanned).first().copied() {
+            return Err(Refusal::SecretFound {
+                place: path.into(),
+                kind,
+            });
+        }
+        if let Some(kind) = redactor.findings(path).first().copied() {
+            return Err(Refusal::SecretFound {
+                place: "a path name".into(),
+                kind,
+            });
+        }
+    }
+
+    let mut conflicts = Vec::new();
+    for change in &work {
+        let path = change.path();
+        let synced =
+            base.entries
+                .iter()
+                .find(|entry| entry.path == path)
+                .map_or(State::Absent, |entry| match &entry.kind {
+                    Kind::File { digest, .. } => State::File(digest.clone()),
+                    Kind::Link { target } => State::Link(target.clone()),
+                });
+        let remote = match change {
+            Change::Write { bytes, .. } => State::File(Digest::of(bytes)),
+            Change::Delete { .. } => State::Absent,
+            Change::Link { target, .. } => State::Link(target.clone()),
+        };
+        let current = state(&root.join(path))?;
+        if current != synced && current != remote {
+            conflicts.push(path.to_string());
+        }
+    }
+    if !conflicts.is_empty() {
+        let preserved = keep_both(&root, preserve, &work, &conflicts)?;
+        return Err(Refusal::Conflict {
+            paths: conflicts,
+            preserved,
+        });
+    }
+
+    let mut temps = Vec::new();
+    for change in &work {
+        if let Change::Write {
+            path,
+            bytes,
+            executable,
+        } = change
+        {
+            match write_temp(&root, path, bytes, *executable, temps.len()) {
+                Ok(pair) => temps.push(pair),
+                Err(error) => {
+                    for (temp, _) in &temps {
+                        let _ = fs::remove_file(temp);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+    }
+    for (temp, target) in temps {
+        fs::rename(temp, target)?;
+    }
+    for change in &work {
+        match change {
+            Change::Write { path, .. } => applied.written.push(path.clone()),
+            Change::Delete { path } => {
+                match fs::remove_file(root.join(path)) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error.into())
+                    }
+                    _ => {}
+                }
+                applied.deleted.push(path.clone());
+            }
+            Change::Link { path, target } => {
+                let at = root.join(path);
+                if let Some(parent) = at.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                match fs::remove_file(&at) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error.into())
+                    }
+                    _ => {}
+                }
+                std::os::unix::fs::symlink(target, &at)?;
+                applied.linked.push(path.clone());
+            }
+        }
+    }
+    Ok(applied)
 }

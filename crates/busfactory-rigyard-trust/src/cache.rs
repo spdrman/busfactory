@@ -30,7 +30,11 @@ pub struct Cache {
 
 impl Cache {
     pub fn open(root: &Path, key: [u8; 32]) -> Result<Self> {
-        todo!()
+        fs::create_dir_all(root)?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            key,
+        })
     }
 
     fn scope_dir(&self, scope: &Scope) -> PathBuf {
@@ -57,7 +61,23 @@ impl Cache {
     }
 
     pub fn put(&self, scope: &Scope, inputs: &Digest, bytes: &[u8]) -> Result<()> {
-        todo!()
+        let mut header = Header {
+            project: scope.project.clone(),
+            principal: scope.principal.clone(),
+            inputs: inputs.as_str().into(),
+            content: Digest::of(bytes).as_str().into(),
+            mac: String::new(),
+        };
+        header.mac = self.mac(&header);
+        let mut raw = serde_json::to_vec(&header).map_err(|e| Refusal::Io(e.to_string()))?;
+        raw.push(b'\n');
+        raw.extend_from_slice(bytes);
+        let path = self.entry_path(scope, inputs);
+        fs::create_dir_all(self.scope_dir(scope))?;
+        let temp = path.with_extension("tmp");
+        fs::write(&temp, raw)?;
+        fs::rename(temp, path)?;
+        Ok(())
     }
 
     fn verified(&self, scope: &Scope, inputs: &Digest, raw: &[u8]) -> Option<Vec<u8>> {
@@ -73,10 +93,34 @@ impl Cache {
     }
 
     pub fn get(&self, scope: &Scope, inputs: &Digest) -> Result<Option<Vec<u8>>> {
-        todo!()
+        let path = self.entry_path(scope, inputs);
+        let raw = match fs::read(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(body) = self.verified(scope, inputs, &raw) {
+            return Ok(Some(body));
+        }
+        let aside = self.root.join("quarantine");
+        fs::create_dir_all(&aside)?;
+        let name = format!(
+            "{}-{}",
+            hex(&Sha256::digest(&raw))[..16].to_owned(),
+            inputs.as_str().replace(':', "-")
+        );
+        fs::rename(&path, aside.join(name))?;
+        Err(Refusal::CacheTampered(inputs.as_str().into()))
     }
 
     pub fn purge(&self, scope: &Scope) -> Result<usize> {
-        todo!()
+        let dir = self.scope_dir(scope);
+        let count = match fs::read_dir(&dir) {
+            Ok(listing) => listing.count(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error.into()),
+        };
+        fs::remove_dir_all(dir)?;
+        Ok(count)
     }
 }

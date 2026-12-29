@@ -62,7 +62,9 @@ fn resolve(base: PathBuf, target: &Path, depth: u32) -> Option<PathBuf> {
 }
 
 pub fn escapes(root: &Path, link_parent: &Path, target: &str) -> bool {
-    todo!()
+    Path::new(target).is_absolute()
+        || resolve(link_parent.to_path_buf(), Path::new(target), 0)
+            .is_none_or(|real| !real.starts_with(root))
 }
 
 struct Walk<'a> {
@@ -152,5 +154,34 @@ impl Walk<'_> {
 }
 
 pub fn stage(root: &Path, policy: &Policy, redactor: &Redactor) -> Result<Staged> {
-    todo!()
+    let root = fs::canonicalize(root)?;
+    let mut walk = Walk {
+        root: &root,
+        policy,
+        redactor,
+        entries: Vec::new(),
+        left_out: Vec::new(),
+        total: 0,
+    };
+    walk.directory(&root, "")?;
+    for required in &policy.required_paths {
+        if !walk.entries.iter().any(|entry| &entry.path == required) {
+            return Err(Refusal::RequiredInputDenied(required.clone()));
+        }
+    }
+    let listing: String = walk
+        .entries
+        .iter()
+        .map(|entry| match &entry.kind {
+            Kind::File {
+                digest, executable, ..
+            } => format!("{}\0f\0{}\0{executable}\n", entry.path, digest.as_str()),
+            Kind::Link { target } => format!("{}\0l\0{target}\n", entry.path),
+        })
+        .collect();
+    Ok(Staged {
+        entries: walk.entries,
+        left_out: walk.left_out,
+        tree_digest: Digest::of(listing.as_bytes()),
+    })
 }

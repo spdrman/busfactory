@@ -32,7 +32,21 @@ static SHAPES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 });
 
 pub fn credential_name(name: &str) -> bool {
-    todo!()
+    let upper = name.to_ascii_uppercase();
+    upper.ends_with("_KEY")
+        || [
+            "TOKEN",
+            "SECRET",
+            "PASSWORD",
+            "PASSWD",
+            "CREDENTIAL",
+            "PRIVATE_KEY",
+            "API_KEY",
+            "APIKEY",
+            "ACCESS_KEY",
+        ]
+        .iter()
+        .any(|word| upper.contains(word))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -42,14 +56,46 @@ pub struct Redactor {
 
 impl Redactor {
     pub fn learn<S: AsRef<str>>(&mut self, values: impl IntoIterator<Item = S>) {
-        todo!()
+        for value in values {
+            let value = value.as_ref();
+            if value.len() < 8 {
+                continue;
+            }
+            for form in [
+                value.to_string(),
+                STANDARD.encode(value),
+                hex(value.as_bytes()),
+            ] {
+                if !self.exact.contains(&form) {
+                    self.exact.push(form);
+                }
+            }
+        }
+        self.exact.sort_by_key(|form| Reverse(form.len()));
     }
 
     pub fn findings(&self, text: &str) -> Vec<&'static str> {
-        todo!()
+        let mut found = Vec::new();
+        if self.exact.iter().any(|form| text.contains(form.as_str())) {
+            found.push("known secret value");
+        }
+        found.extend(
+            SHAPES
+                .iter()
+                .filter(|(_, shape)| shape.is_match(text))
+                .map(|(kind, _)| *kind),
+        );
+        found
     }
 
     pub fn redact(&self, text: &str) -> String {
-        todo!()
+        let mut out = text.to_string();
+        for form in &self.exact {
+            out = out.replace(form.as_str(), "[redacted]");
+        }
+        for (_, shape) in SHAPES.iter() {
+            out = shape.replace_all(&out, "[redacted]").into_owned();
+        }
+        out
     }
 }

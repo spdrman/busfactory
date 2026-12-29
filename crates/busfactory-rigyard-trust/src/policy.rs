@@ -83,10 +83,25 @@ fn reaches(pattern: &[&str], dir: &[&str]) -> bool {
 
 impl Policy {
     pub fn verdict(&self, relative: &str) -> Verdict {
-        todo!()
+        let path: Vec<&str> = relative.split('/').collect();
+        let matches = |pattern: &str| glob(&pattern.split('/').collect::<Vec<_>>(), &path);
+        if SECRET_LOCATIONS.iter().any(|pattern| matches(*pattern)) {
+            Verdict::Denied
+        } else if self
+            .allow_paths
+            .iter()
+            .any(|pattern| matches(pattern.as_str()))
+        {
+            Verdict::Allowed
+        } else {
+            Verdict::NotListed
+        }
     }
 
     pub fn reaches_into(&self, directory: &str) -> bool {
-        todo!()
+        let dir: Vec<&str> = directory.split('/').collect();
+        self.allow_paths
+            .iter()
+            .any(|pattern| reaches(&pattern.split('/').collect::<Vec<_>>(), &dir))
     }
 }

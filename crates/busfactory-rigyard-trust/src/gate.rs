@@ -39,7 +39,76 @@ impl Gate {
         lane: Option<&Lane>,
         now_ms: u64,
     ) -> Result<Sent> {
-        todo!()
+        let rig = job
+            .trust
+            .rig
+            .as_ref()
+            .map(|rig| rig.name.clone())
+            .ok_or(Refusal::NotCovered("rig"))?;
+        let (caller, trusted) =
+            self.authority
+                .authorize(token, grant, &job.trust.project, &rig, now_ms)?;
+        if job.principal.name != caller.name {
+            return Err(Refusal::SpoofedIdentity {
+                claimed: job.principal.name,
+                actual: caller.name,
+            });
+        }
+        if lane.is_some_and(|lane| job.lane.as_deref() != Some(lane.name.as_str())) {
+            return Err(Refusal::NotCovered("lane"));
+        }
+        self.redactor.learn(
+            client_env
+                .iter()
+                .filter(|(name, _)| credential_name(name))
+                .map(|(_, value)| value),
+        );
+        for word in job.command.argv.iter().chain([&job.command.cwd]) {
+            if let Some(kind) = self.redactor.findings(word).first().copied() {
+                return Err(Refusal::SecretFound {
+                    place: "the command line".into(),
+                    kind,
+                });
+            }
+        }
+        let staged = stage(root, &self.policy, &self.redactor)?;
+        let forwarded: BTreeMap<&String, &String> = client_env
+            .iter()
+            .filter(|(name, _)| self.policy.allow_env.contains(name))
+            .map(|(name, value)| (name, value))
+            .collect();
+        for (name, value) in &forwarded {
+            if credential_name(name) || !self.redactor.findings(value).is_empty() {
+                return Err(Refusal::DeniedEnv((*name).clone()));
+            }
+        }
+        job.env = forwarded
+            .iter()
+            .map(|(name, value)| EnvEntry {
+                name: (*name).clone(),
+                value: Some((*value).clone()),
+                redacted: false,
+            })
+            .collect();
+        let mut env: Vec<(String, String)> = forwarded
+            .iter()
+            .map(|(name, value)| ((*name).clone(), (*value).clone()))
+            .collect();
+        if let Some(lane) = lane {
+            env.extend(lane.env());
+        }
+        job.trust.project_trust_digest = Some(trusted.project_digest);
+        if let Some(rig) = job.trust.rig.as_mut() {
+            rig.trust_digest = trusted.rig_digest;
+        }
+        job.input.kind = InputKind::Tree;
+        job.input.digest = Some(staged.tree_digest.clone());
+        let submitted = self.journal.submit(&job)?;
+        Ok(Sent {
+            submitted,
+            staged,
+            env,
+        })
     }
 
     fn owned(&self, token: &str, job_id: Uuid) -> Result<Job> {
@@ -53,15 +122,26 @@ impl Gate {
     }
 
     pub fn cancel(&mut self, token: &str, job_id: Uuid, now_ms: u64) -> Result<bool> {
-        todo!()
+        self.owned(token, job_id)?;
+        Ok(self.journal.request_cancel(job_id, now_ms)?)
     }
 
     pub fn read_log(&self, token: &str, job_id: Uuid) -> Result<String> {
-        todo!()
+        self.owned(token, job_id)?;
+        match fs::read_to_string(self.logs.join(format!("{job_id}.log"))) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            other => Ok(other?),
+        }
     }
 
     pub fn append_log(&self, job_id: Uuid, stream: &str, text: &str) -> Result<()> {
-        todo!()
+        fs::create_dir_all(&self.logs)?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.logs.join(format!("{job_id}.log")))?;
+        writeln!(file, "{stream}: {}", self.redactor.redact(text))?;
+        Ok(())
     }
 
     pub fn close(
@@ -70,6 +150,10 @@ impl Gate {
         now_ms: u64,
         mut evidence: Evidence,
     ) -> Result<Receipt> {
-        todo!()
+        evidence.outcome.message = evidence
+            .outcome
+            .message
+            .map(|message| self.redactor.redact(&message));
+        Ok(self.journal.close(attempt_id, now_ms, &evidence)?)
     }
 }

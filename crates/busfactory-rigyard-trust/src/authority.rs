@@ -46,7 +46,7 @@ pub struct Authority {
 }
 
 pub fn worker_proof(rig_key: &[u8; 32], rig: &str, nonce: &[u8]) -> String {
-    todo!()
+    tag(rig_key, &[b"worker", rig.as_bytes(), nonce])
 }
 
 impl Authority {
@@ -63,7 +63,17 @@ impl Authority {
     }
 
     pub fn enroll(&mut self, name: &str, operator: bool, token: &str) -> Result<()> {
-        todo!()
+        if token.len() < 16 || name.is_empty() {
+            return Err(Refusal::WeakSecret("token"));
+        }
+        self.callers.push((
+            Sha256::digest(token.as_bytes()).into(),
+            Caller {
+                name: name.into(),
+                operator,
+            },
+        ));
+        Ok(())
     }
 
     pub fn register_rig(&mut self, name: &str, key: [u8; 32]) {
@@ -71,7 +81,19 @@ impl Authority {
     }
 
     pub fn authenticate(&self, token: &str) -> Result<Caller> {
-        todo!()
+        let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+        self.callers
+            .iter()
+            .fold(None, |found, (known, who)| {
+                if bool::from(known.ct_eq(&digest)) {
+                    Some(who)
+                } else {
+                    found
+                }
+            })
+            .filter(|who| !self.revoked_principals.contains(&who.name))
+            .cloned()
+            .ok_or(Refusal::Unauthenticated)
     }
 
     fn seal(&self, grant: &Grant) -> String {
@@ -96,7 +118,19 @@ impl Authority {
         rig: &str,
         expires_ms: u64,
     ) -> Result<SealedGrant> {
-        todo!()
+        if !self.authenticate(operator_token)?.operator {
+            return Err(Refusal::OperatorOnly("issue a grant"));
+        }
+        self.last_serial += 1;
+        let grant = Grant {
+            serial: self.last_serial,
+            principal: principal.into(),
+            project: project.into(),
+            rig: rig.into(),
+            expires_ms,
+        };
+        let mac = self.seal(&grant);
+        Ok(SealedGrant { grant, mac })
     }
 
     pub fn authorize(
@@ -107,11 +141,49 @@ impl Authority {
         rig: &str,
         now_ms: u64,
     ) -> Result<(Caller, Trusted)> {
-        todo!()
+        let caller = self.authenticate(token)?;
+        let grant = &sealed.grant;
+        if !same(&self.seal(grant), &sealed.mac) {
+            return Err(Refusal::SpoofedGrant);
+        }
+        if self.revoked_serials.contains(&grant.serial) {
+            return Err(Refusal::RevokedGrant);
+        }
+        if now_ms >= grant.expires_ms {
+            return Err(Refusal::ExpiredGrant);
+        }
+        if grant.principal != caller.name {
+            return Err(Refusal::NotCovered("principal"));
+        }
+        if grant.project != project {
+            return Err(Refusal::NotCovered("project"));
+        }
+        if grant.rig != rig || !self.rigs.contains_key(rig) || self.revoked_rigs.contains(rig) {
+            return Err(Refusal::NotCovered("rig"));
+        }
+        let digest = |kind: &str, name: &str| {
+            Digest::of(format!("{kind}\0{name}\0{}\0{}", grant.serial, sealed.mac).as_bytes())
+        };
+        Ok((
+            caller,
+            Trusted {
+                project_digest: digest("project", project),
+                rig_digest: digest("rig", rig),
+            },
+        ))
     }
 
     pub fn verify_worker(&self, rig: &str, nonce: &[u8], proof: &str) -> Result<()> {
-        todo!()
+        let unproven = || Refusal::WorkerUnproven(rig.into());
+        let key = self.rigs.get(rig).ok_or_else(unproven)?;
+        if nonce.len() < 16 || self.revoked_rigs.contains(rig) {
+            return Err(unproven());
+        }
+        if same(&worker_proof(key, rig, nonce), proof) {
+            Ok(())
+        } else {
+            Err(unproven())
+        }
     }
 
     pub fn revoke_principal(&mut self, name: &str) {
