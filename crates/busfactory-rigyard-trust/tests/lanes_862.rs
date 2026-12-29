@@ -204,6 +204,10 @@ fn l20_a_second_write_to_the_same_path_is_refused_and_both_versions_are_kept() {
         "L25 the rest of the refused batch is not applied",
         !world.root.join("src/new_b.rs").exists(),
     );
+    record(
+        "L27 the whole remote batch is kept so one conflict costs no re-run",
+        fs::read_to_string(preserved.join("src/new_b.rs.remote")).unwrap() == "only in two",
+    );
     let leftovers = fs::read_dir(world.root.join("src"))
         .unwrap()
         .filter(|e| {
@@ -334,19 +338,25 @@ fn l40_unconflicted_changes_apply_in_full_and_convergent_writes_are_not_conflict
 #[test]
 fn l50_two_write_backs_at_once_do_not_interleave() {
     let (world, sent) = base();
-    let preserve = world.dir.path().join("preserve");
-    fs::create_dir_all(&preserve).unwrap();
-    let held = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(preserve.join(".lock"))
-        .unwrap();
+    let held = fs::File::open(&world.root).unwrap();
     held.lock().unwrap();
     let refusal = run(&world, &sent, &[put("src/lib.rs", "blocked")]).err();
     record(
         "L50 a write-back is refused while another holds the workspace",
         refusal == Some(Refusal::WriteBackBusy),
+    );
+    let elsewhere = apply(
+        &world.root,
+        &sent.staged,
+        &[put("src/lib.rs", "blocked")],
+        &world.dir.path().join("another-preserve"),
+        &world.gate.policy,
+        &world.gate.redactor,
+    )
+    .err();
+    record(
+        "L52 a different preserve directory does not get around the lock",
+        elsewhere == Some(Refusal::WriteBackBusy),
     );
     held.unlock().unwrap();
     record(
@@ -363,5 +373,40 @@ fn l60_the_default_deny_policy_lets_no_write_back_land() {
     record(
         "L60 nothing is written under the default policy",
         applied.written.is_empty() && applied.skipped == ["src/lib.rs"],
+    );
+}
+
+#[test]
+fn l70_a_job_cannot_run_in_a_lane_claimed_for_another_project() {
+    let mut world = World::new();
+    let lanes = Lanes::new(world.dir.path().join("lanes"), 40_000, 10, 4);
+    let mine = lanes.claim("busfactory", "lane-a").unwrap();
+    let theirs = lanes.claim("other-project", "lane-b").unwrap();
+    let mut job = job("alice", "key-lane", 90);
+    job.lane = Some("lane-a".into());
+    let root = world.root.clone();
+    let alice = world.alice.clone();
+    let wrong_project = world
+        .gate
+        .submit(
+            ALICE,
+            &alice,
+            job.clone(),
+            &root,
+            &client_env(),
+            Some(&theirs),
+            NOW,
+        )
+        .err();
+    record(
+        "L70 a lane of another project is refused",
+        wrong_project == Some(Refusal::NotCovered("lane")),
+    );
+    let right = world
+        .gate
+        .submit(ALICE, &alice, job, &root, &client_env(), Some(&mine), NOW);
+    record(
+        "L71 the lane of the job's own project is accepted",
+        right.is_ok(),
     );
 }

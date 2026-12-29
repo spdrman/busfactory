@@ -257,6 +257,26 @@ fn s20_write_back_refuses_paths_that_are_not_plain_or_are_denied_and_applies_not
             Refusal::BadPath("./src/x.rs".into()),
         ),
         (
+            "dot segment inside",
+            "src/./x.rs",
+            Refusal::BadPath("src/./x.rs".into()),
+        ),
+        (
+            "dot segment ahead of a denied name",
+            ".docker/./config.json",
+            Refusal::BadPath(".docker/./config.json".into()),
+        ),
+        (
+            "empty segment",
+            "src//x.rs",
+            Refusal::BadPath("src//x.rs".into()),
+        ),
+        (
+            "git directory in other letters",
+            ".GIT/hooks/pre-commit",
+            Refusal::DeniedPath(".GIT/hooks/pre-commit".into()),
+        ),
+        (
             "git hook",
             ".git/hooks/pre-commit",
             Refusal::DeniedPath(".git/hooks/pre-commit".into()),
@@ -305,5 +325,31 @@ fn s30_remote_output_holding_a_credential_is_not_written_back() {
     record(
         "S31 and not written",
         !world.root.join("src/generated.rs").exists(),
+    );
+}
+
+#[test]
+fn s40_two_links_made_in_one_batch_cannot_be_composed_into_an_escape() {
+    let (world, sent, out) = world_with_base();
+    let batch = vec![
+        Change::Link {
+            path: "src/d".into(),
+            target: ".".into(),
+        },
+        Change::Link {
+            path: "src/up".into(),
+            target: "d/../..".into(),
+        },
+    ];
+    let refusal = try_apply(&world, &sent, &batch).err().expect("refused");
+    record(
+        "S40 a link whose target runs through a link of the same batch is refused",
+        refusal == Refusal::SymlinkEscape("src/up".into()),
+    );
+    record(
+        "S41 and neither link was made",
+        !world.root.join("src/d").exists()
+            && !world.root.join("src/up").exists()
+            && untouched(&out),
     );
 }

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use busfactory_rigyard_journal::schema::Digest;
 
@@ -77,7 +77,7 @@ fn write_temp(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let temp = parent.join(format!(".{name}.rigyard-{n}"));
+    let temp = parent.join(format!(".{name}.rigyard-{}-{n}", std::process::id()));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -98,10 +98,7 @@ fn keep_both(
     conflicts: &[String],
 ) -> Result<PathBuf> {
     let mut seed = Vec::new();
-    for change in changes
-        .iter()
-        .filter(|c| conflicts.iter().any(|p| p == c.path()))
-    {
+    for change in changes {
         seed.extend_from_slice(change.path().as_bytes());
         if let Change::Write { bytes, .. } = change {
             seed.extend_from_slice(bytes);
@@ -109,23 +106,22 @@ fn keep_both(
     }
     let id = Digest::of(&seed);
     let dir = preserve.join(format!("conflict-{}", &id.as_str()[7..23]));
-    for change in changes
-        .iter()
-        .filter(|c| conflicts.iter().any(|p| p == c.path()))
-    {
+    for change in changes {
         let path = change.path();
-        let local = root.join(path);
         let kept = dir.join(path);
         if let Some(parent) = kept.parent() {
             fs::create_dir_all(parent)?;
         }
         let beside = |suffix: &str| PathBuf::from(format!("{}.{suffix}", kept.display()));
-        match state(&local)? {
-            State::File(_) => {
-                fs::copy(&local, beside("local"))?;
+        if conflicts.iter().any(|conflict| conflict == path) {
+            let local = root.join(path);
+            match state(&local)? {
+                State::File(_) => {
+                    fs::copy(&local, beside("local"))?;
+                }
+                State::Link(target) => fs::write(beside("local-link"), target)?,
+                State::Absent | State::Other => fs::write(beside("local-absent"), b"")?,
             }
-            State::Link(target) => fs::write(beside("local-link"), target)?,
-            State::Absent | State::Other => fs::write(beside("local-absent"), b"")?,
         }
         match change {
             Change::Write { bytes, .. } => fs::write(beside("remote"), bytes)?,
@@ -146,11 +142,7 @@ pub fn apply(
 ) -> Result<Applied> {
     let root = fs::canonicalize(root)?;
     fs::create_dir_all(preserve)?;
-    let lock: File = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(preserve.join(".lock"))?;
+    let lock = File::open(&root)?;
     match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return Err(Refusal::WriteBackBusy),
@@ -162,11 +154,9 @@ pub fn apply(
     let mut work: Vec<&Change> = Vec::new();
     for change in changes {
         let path = change.path();
-        let plain = !path.is_empty()
-            && !path.contains('\0')
-            && Path::new(path)
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)));
+        let plain = !path.contains('\0')
+            && !path.starts_with('/')
+            && path.split('/').all(|part| !matches!(part, "" | "." | ".."));
         if !plain || !seen.insert(path) {
             return Err(Refusal::BadPath(path.into()));
         }
@@ -201,8 +191,21 @@ pub fn apply(
         let scanned = match change {
             Change::Write { bytes, .. } => String::from_utf8_lossy(bytes).into_owned(),
             Change::Link { target, .. } => {
+                let mut prefix = String::new();
+                let mut crosses_new_link = false;
+                for part in parts[..parts.len() - 1]
+                    .iter()
+                    .copied()
+                    .chain(target.split('/'))
+                {
+                    if !prefix.is_empty() {
+                        prefix.push('/');
+                    }
+                    prefix.push_str(part);
+                    crosses_new_link |= linked_here.contains(prefix.as_str());
+                }
                 let parent = root.join(parts[..parts.len() - 1].join("/"));
-                if escapes(&root, &parent, target) {
+                if crosses_new_link || escapes(&root, &parent, target) {
                     return Err(Refusal::SymlinkEscape(path.into()));
                 }
                 target.clone()

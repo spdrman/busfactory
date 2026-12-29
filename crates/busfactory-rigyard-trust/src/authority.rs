@@ -43,6 +43,8 @@ pub struct Authority {
     revoked_principals: BTreeSet<String>,
     revoked_rigs: BTreeSet<String>,
     last_serial: u64,
+    last_nonce: u64,
+    issued_nonces: BTreeSet<String>,
 }
 
 pub fn worker_proof(rig_key: &[u8; 32], rig: &str, nonce: &[u8]) -> String {
@@ -59,6 +61,8 @@ impl Authority {
             revoked_principals: BTreeSet::new(),
             revoked_rigs: BTreeSet::new(),
             last_serial: 0,
+            last_nonce: 0,
+            issued_nonces: BTreeSet::new(),
         }
     }
 
@@ -173,13 +177,21 @@ impl Authority {
         ))
     }
 
-    pub fn verify_worker(&self, rig: &str, nonce: &[u8], proof: &str) -> Result<()> {
+    pub fn challenge(&mut self) -> String {
+        self.last_nonce += 1;
+        let nonce = tag(&self.grant_key, &[b"nonce", &self.last_nonce.to_be_bytes()]);
+        self.issued_nonces.insert(nonce.clone());
+        nonce
+    }
+
+    pub fn verify_worker(&mut self, rig: &str, nonce: &str, proof: &str) -> Result<()> {
         let unproven = || Refusal::WorkerUnproven(rig.into());
+        let issued = self.issued_nonces.remove(nonce);
         let key = self.rigs.get(rig).ok_or_else(unproven)?;
-        if nonce.len() < 16 || self.revoked_rigs.contains(rig) {
+        if !issued || self.revoked_rigs.contains(rig) {
             return Err(unproven());
         }
-        if same(&worker_proof(key, rig, nonce), proof) {
+        if same(&worker_proof(key, rig, nonce.as_bytes()), proof) {
             Ok(())
         } else {
             Err(unproven())

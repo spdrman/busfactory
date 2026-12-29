@@ -134,47 +134,67 @@ fn i10_only_an_operator_issues_and_revocation_takes_effect() {
 }
 
 #[test]
-fn i20_a_worker_has_to_prove_its_identity_with_the_rig_key() {
+fn i20_a_worker_has_to_prove_its_identity_with_the_rig_key_on_a_nonce_we_issued() {
     let (mut authority, _alice, _bob) = authority();
-    let nonce = [7u8; 16];
-    let proof = worker_proof(&RIG_KEY, "build-box", &nonce);
+    let nonce = authority.challenge();
+    let proof = worker_proof(&RIG_KEY, "build-box", nonce.as_bytes());
     record(
         "I20 the right key proves the rig",
         authority.verify_worker("build-box", &nonce, &proof).is_ok(),
     );
-    let spoof = worker_proof(&[0x55; 32], "build-box", &nonce);
     record(
-        "I21 a worker with another key is rejected",
-        authority.verify_worker("build-box", &nonce, &spoof).err()
+        "I21 the same proof cannot be replayed",
+        authority.verify_worker("build-box", &nonce, &proof).err()
             == Some(Refusal::WorkerUnproven("build-box".into())),
     );
+    let nonce = authority.challenge();
+    let spoof = worker_proof(&[0x55; 32], "build-box", nonce.as_bytes());
     record(
-        "I22 a proof for one nonce does not pass for another",
+        "I22 a worker with another key is rejected",
         authority
-            .verify_worker("build-box", &[8u8; 16], &proof)
+            .verify_worker("build-box", &nonce, &spoof)
             .is_err(),
     );
+    let (first, second) = (authority.challenge(), authority.challenge());
+    let for_first = worker_proof(&RIG_KEY, "build-box", first.as_bytes());
     record(
-        "I23 a proof for another rig name does not pass",
+        "I23 a proof for one nonce does not pass for another",
         authority
-            .verify_worker("other-box", &nonce, &proof)
+            .verify_worker("build-box", &second, &for_first)
             .is_err(),
     );
+    let invented = "0".repeat(32);
     record(
-        "I24 a short nonce is refused",
+        "I24 a nonce this coordinator never issued is refused",
         authority
             .verify_worker(
                 "build-box",
-                &[7u8; 4],
-                &worker_proof(&RIG_KEY, "build-box", &[7u8; 4]),
+                &invented,
+                &worker_proof(&RIG_KEY, "build-box", invented.as_bytes()),
+            )
+            .is_err(),
+    );
+    let nonce = authority.challenge();
+    record(
+        "I25 a proof for another rig name does not pass",
+        authority
+            .verify_worker(
+                "other-box",
+                &nonce,
+                &worker_proof(&RIG_KEY, "other-box", nonce.as_bytes()),
             )
             .is_err(),
     );
     authority.revoke_rig("build-box");
+    let nonce = authority.challenge();
     record(
-        "I25 a revoked rig fails even with the right key",
+        "I26 a revoked rig fails even with the right key",
         authority
-            .verify_worker("build-box", &nonce, &proof)
+            .verify_worker(
+                "build-box",
+                &nonce,
+                &worker_proof(&RIG_KEY, "build-box", nonce.as_bytes()),
+            )
             .is_err(),
     );
 }

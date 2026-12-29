@@ -61,6 +61,11 @@ const SECRET_LOCATIONS: &[&str] = &[
     "**/.boto",
     "**/.terraformrc",
     "**/.htpasswd",
+    "**/.envrc",
+    "**/*.pfx",
+    "**/id_ecdsa*",
+    "**/id_dsa*",
+    "**/.pgpass",
 ];
 
 fn segment(pattern: &str, text: &str) -> bool {

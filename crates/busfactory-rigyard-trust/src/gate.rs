@@ -54,7 +54,9 @@ impl Gate {
                 actual: caller.name,
             });
         }
-        if lane.is_some_and(|lane| job.lane.as_deref() != Some(lane.name.as_str())) {
+        if lane.is_some_and(|lane| {
+            job.lane.as_deref() != Some(lane.name.as_str()) || lane.project != job.trust.project
+        }) {
             return Err(Refusal::NotCovered("lane"));
         }
         self.redactor.learn(
@@ -150,10 +152,14 @@ impl Gate {
         now_ms: u64,
         mut evidence: Evidence,
     ) -> Result<Receipt> {
-        evidence.outcome.message = evidence
-            .outcome
-            .message
-            .map(|message| self.redactor.redact(&message));
+        let clean = |text: &String| self.redactor.redact(text);
+        evidence.outcome.message = evidence.outcome.message.as_ref().map(clean);
+        evidence.outcome.error_code = evidence.outcome.error_code.as_ref().map(clean);
+        evidence.artifacts.missing = evidence.artifacts.missing.iter().map(clean).collect();
+        evidence.artifacts.left_out = evidence.artifacts.left_out.iter().map(clean).collect();
+        for artifact in &mut evidence.artifacts.files {
+            artifact.name = clean(&artifact.name);
+        }
         Ok(self.journal.close(attempt_id, now_ms, &evidence)?)
     }
 }

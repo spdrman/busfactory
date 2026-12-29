@@ -44,6 +44,8 @@ pub fn credential_name(name: &str) -> bool {
             "API_KEY",
             "APIKEY",
             "ACCESS_KEY",
+            "PASSPHRASE",
+            "COOKIE",
         ]
         .iter()
         .any(|word| upper.contains(word))
