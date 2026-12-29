@@ -1,6 +1,7 @@
 import fcntl
 import json
 import os
+import time
 
 
 def append_event(path, **fields):
@@ -9,6 +10,8 @@ def append_event(path, **fields):
         fh.seek(0)
         seq = sum(1 for _ in fh) + 1
         record = {"seq": seq}
+        if os.environ.get("RY01_TIMED") == "1":
+            record["t_ns"] = time.monotonic_ns()
         record.update(fields)
         fh.write(json.dumps(record, sort_keys=True) + "\n")
         fh.flush()
@@ -86,4 +89,36 @@ def analyze(events, jobs_expected=None):
         "queue_wait_events_by_project_max": {p: max(v) for p, v in sorted(by_project.items())},
         "jobs_by_project": {p: len(v) for p, v in sorted(by_project.items())},
         "excess_detail": excess[:5],
+    }
+
+
+def percentile(values, pct):
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    return ordered[max(0, -(-len(ordered) * pct // 100) - 1)]
+
+
+def timed_summary(events, latencies_ns):
+    submit = {}
+    admit_kind = "ADMIT" if any(e["ev"] == "ADMIT" for e in events) else "START"
+    waits_ms = {}
+    last_end = {}
+    client_of = {}
+    first_t = min(e["t_ns"] for e in events)
+    peak_rss = 0
+    for e in events:
+        if e["ev"] == "SUBMIT":
+            submit[e["job"]] = e["t_ns"]
+            client_of[e["job"]] = e["client"]
+        elif e["ev"] == admit_kind:
+            waits_ms.setdefault(e.get("project", "?"), []).append((e["t_ns"] - submit[e["job"]]) / 1e6)
+        elif e["ev"] == "END":
+            last_end[client_of.get(e["job"], "?")] = e["t_ns"]
+            peak_rss = max(peak_rss, e.get("maxrss_kb", 0))
+    return {
+        "queue_wait_ms_p50_p95_by_project": {p: [percentile(v, 50), percentile(v, 95)] for p, v in sorted(waits_ms.items())},
+        "edit_to_valid_result_ms_p50_p95": [percentile([(t - first_t) / 1e6 for t in last_end.values()], 50), percentile([(t - first_t) / 1e6 for t in last_end.values()], 95)],
+        "peak_job_rss_kb_max": peak_rss,
+        "interactive_probe_ms_p50_p95_max": [percentile([x / 1e6 for x in latencies_ns], 50), percentile([x / 1e6 for x in latencies_ns], 95), max(latencies_ns) / 1e6 if latencies_ns else None],
     }
