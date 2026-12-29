@@ -63,7 +63,23 @@ fn resolve(base: PathBuf, target: &Path, depth: u32) -> Option<PathBuf> {
 }
 
 pub fn escapes(root: &Path, link_parent: &Path, target: &str) -> bool {
-    Path::new(target).is_absolute()
+    let mut depth = link_parent
+        .strip_prefix(root)
+        .map_or(0, |inside| inside.components().count());
+    let climbs_out = Path::new(target).components().any(|part| match part {
+        Component::ParentDir if depth == 0 => true,
+        Component::ParentDir => {
+            depth -= 1;
+            false
+        }
+        Component::Normal(_) => {
+            depth += 1;
+            false
+        }
+        _ => false,
+    });
+    climbs_out
+        || Path::new(target).is_absolute()
         || resolve(link_parent.to_path_buf(), Path::new(target), 0)
             .is_none_or(|real| !real.starts_with(root))
 }

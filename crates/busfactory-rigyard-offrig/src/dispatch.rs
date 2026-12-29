@@ -124,7 +124,7 @@ impl Unsupported {
             Self::VersionMismatch => "the Offrig binary does not report the pinned version",
             Self::RigMismatch => "the rig is not the rig in the persisted intent of the attempt",
             Self::StagingRefused => {
-                "the worktree holds something that cannot be handed to the rig, a secret shaped value, a link that leaves it, or a required input the deny list holds back"
+                "the worktree holds something that cannot be handed to the rig, a secret shaped value, a link that leaves it, or a required input the deny list holds back, or a git repository sits above the staged copy"
             }
         }
     }
@@ -479,6 +479,17 @@ impl Adapter {
             .map_err(|e| Error::Os(e.to_string()))?;
         let stage_dir = dir.join("stage");
         let staging = (|| {
+            if let Some(above) = stage_dir
+                .ancestors()
+                .skip(1)
+                .map(|dir| dir.join(".git"))
+                .find(|marker| fs::symlink_metadata(marker).is_ok())
+            {
+                return Err(busfactory_rigyard_trust::Refusal::DeniedPath(format!(
+                    "{} sits above the staged copy, so Offrig would take that repository as the project root",
+                    above.display()
+                )));
+            }
             let _ = fs::remove_dir_all(&stage_dir);
             let staged = stage::stage(root, &self.policy, redactor)?;
             stage::materialize(root, &staged, &stage_dir)?;
