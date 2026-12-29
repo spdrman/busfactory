@@ -1,0 +1,498 @@
+depot: packed 3258 files, 23016819 bytes (limits.max_luggage is 1073741824 bytes)
+depot: left out 2 paths (secret patterns, nested repositories): desktop/.npmrc, shared-ui/.npmrc
+depot: source: 3258 files, luggage 7212c399a28c54f73dc22397c1a7e0c48c11c2e360deeac55a9751416dc73ab9
+depot: passenger 01a2c1bb-841a-75f6-9c79-e843481f972f
+depot: submitted
+depot: running on macbook (arm64)
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded clap_derive v4.6.7
+  Downloaded clap_lex v1.1.1
+  Downloaded colorchoice v1.0.5
+  Downloaded anstyle-query v1.1.5
+  Downloaded equivalent v1.0.3
+  Downloaded strsim v0.11.1
+  Downloaded heck v0.5.0
+  Downloaded utf8parse v0.2.2
+  Downloaded itoa v1.0.19
+  Downloaded serde_spanned v1.1.2
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded anstyle v1.0.14
+  Downloaded zmij v1.0.23
+  Downloaded anstyle-parse v1.0.0
+  Downloaded quote v1.0.47
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded anstream v1.0.0
+  Downloaded memchr v2.8.4
+  Downloaded unicode-ident v1.0.27
+  Downloaded toml_parser v1.1.7+spec-1.1.0
+  Downloaded serde_derive v1.0.230
+  Downloaded serde_core v1.0.230
+  Downloaded toml v1.1.8+spec-1.1.0
+  Downloaded proc-macro2 v1.0.107
+  Downloaded clap v4.6.7
+  Downloaded regex-lite v0.1.9
+  Downloaded serde v1.0.230
+  Downloaded indexmap v2.14.2
+  Downloaded hashbrown v0.17.1
+  Downloaded serde_json v1.0.157
+  Downloaded clap_builder v4.6.7
+  Downloaded winnow v1.0.5
+  Downloaded syn v3.0.10
+  Downloaded libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.230
+   Compiling syn v3.0.10
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling zmij v1.0.23
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling anstyle v1.0.14
+   Compiling anstream v1.0.0
+   Compiling clap_lex v1.1.1
+   Compiling serde_json v1.0.157
+   Compiling heck v0.5.0
+   Compiling strsim v0.11.1
+   Compiling libc v0.2.191
+   Compiling winnow v1.0.5
+   Compiling serde v1.0.230
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling clap_builder v4.6.7
+   Compiling clap_derive v4.6.7
+   Compiling serde_derive v1.0.230
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.2
+   Compiling memchr v2.8.4
+   Compiling wave-factory v0.1.0 (/tmp/ry14-work/src/crates/wave-factory)
+   Compiling itoa v1.0.19
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling clap v4.6.7
+   Compiling regex-lite v0.1.9
+    Finished `release` profile [optimized] target(s) in 19.04s
+   Compiling proc-macro2 v1.0.107
+   Compiling serde_core v1.0.230
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling anstyle v1.0.14
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling zmij v1.0.23
+   Compiling anstream v1.0.0
+   Compiling serde_json v1.0.157
+   Compiling serde v1.0.230
+   Compiling winnow v1.0.5
+   Compiling heck v0.5.0
+   Compiling strsim v0.11.1
+   Compiling clap_lex v1.1.1
+   Compiling libc v0.2.191
+   Compiling clap_builder v4.6.7
+   Compiling clap_derive v4.6.7
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling serde_derive v1.0.230
+   Compiling serde_spanned v1.1.2
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling wave-factory v0.1.0 (/tmp/ry14-work/tree-feed/crates/wave-factory)
+   Compiling itoa v1.0.19
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling memchr v2.8.4
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling clap v4.6.7
+   Compiling regex-lite v0.1.9
+    Finished `release` profile [optimized] target(s) in 19.01s
+pin 709816c7d34da9d44b962ac74896719bfb0a7aa1
+native cc823739ada60e3a81d1a0b458ce8a5e5b7864fb519c538604e5f8681e8871da
+patched f0e38af9632b12e03837f6bfb53891045b066be80aa36623a497cef339a39f56
+admit.patch 88fdd02c1cc447b7b9df1a3028b7bc25ce3a3249b0892cfc155b4b15cc88889b
+fatal: not a git repository (or any of the parent directories): .git
+queue-feed.patch 3bc52e4ee0e9a95ae1bd579e4742fe82fbc24a8b77b2944dc5566c270086d607
+rigyard commit 
+kernel Linux 7.0.14-linuxkit aarch64
+systemd none, /run/systemd/system: no
+cgroup cgroup /sys/fs/cgroup cgroup2 ro,nosuid,nodev,noexec,relatime 0 0
+uid 10001
+rustc rustc 1.99.1 (58cf8f9c3 2026-10-13)
+cargo-nextest absent
+cpus 8
+oom_kill oom_kill 48
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded dyn-clone v1.0.20
+  Downloaded powerfmt v0.2.1
+  Downloaded darling_macro v0.20.11
+  Downloaded digest v0.10.7
+  Downloaded errno v0.3.14
+  Downloaded ident_case v1.0.1
+  Downloaded document-features v0.2.12
+  Downloaded ref-cast v1.0.27
+  Downloaded either v1.19.0
+  Downloaded rustc_version v0.4.1
+  Downloaded phf_shared v0.11.3
+  Downloaded generic-array v0.14.7
+  Downloaded by_address v1.2.1
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded ratatui-termina v0.1.0
+  Downloaded num-conv v0.2.2
+  Downloaded num_threads v0.1.8
+  Downloaded crypto-common v0.1.7
+  Downloaded atomic v0.6.1
+  Downloaded castaway v0.2.4
+  Downloaded bit-set v0.5.3
+  Downloaded phf_generator v0.11.3
+  Downloaded phf_codegen v0.11.3
+  Downloaded ratatui-macros v0.7.2
+  Downloaded itoa v1.0.18
+  Downloaded instability v0.3.7
+  Downloaded filedescriptor v0.8.3
+  Downloaded toml_write v0.1.2
+  Downloaded memoffset v0.9.1
+  Downloaded rand_core v0.6.4
+  Downloaded mac_address v1.2.1
+  Downloaded ratatui-crossterm v0.1.2
+  Downloaded pest_stack_guard v1.0.1
+  Downloaded fixedbitset v0.4.2
+  Downloaded block-buffer v0.10.4
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded cfg-if v1.0.5
+  Downloaded num-derive v0.4.2
+  Downloaded palette_math v0.7.7
+  Downloaded memmem v0.1.1
+  Downloaded lazy_static v1.5.1
+  Downloaded cpufeatures v0.2.17
+  Downloaded approx v0.5.1
+  Downloaded hex v0.4.3
+  Downloaded siphasher v1.0.4
+  Downloaded lab v0.11.0
+  Downloaded wezterm-color-types v0.3.0
+  Downloaded ordered-float v4.6.0
+  Downloaded serde_spanned v0.6.9
+  Downloaded fnv v1.0.7
+  Downloaded foldhash v0.2.0
+  Downloaded pkg-config v0.3.34
+  Downloaded phf_macros v0.11.3
+  Downloaded wezterm-blob-leases v0.1.1
+  Downloaded vtparse v0.6.2
+  Downloaded signal-hook-mio v0.2.5
+  Downloaded line-clipping v0.3.8
+  Downloaded version_check v0.9.5
+  Downloaded scopeguard v1.2.0
+  Downloaded fallible-iterator v0.3.0
+  Downloaded darling v0.20.11
+  Downloaded pest_generator v2.9.6
+  Downloaded time-core v0.1.9
+  Downloaded bit-vec v0.6.3
+  Downloaded toml_datetime v0.6.11
+  Downloaded indoc v2.0.8
+  Downloaded wezterm-dynamic v0.2.1
+  Downloaded csscolorparser v0.6.2
+  Downloaded bitflags v1.3.2
+  Downloaded convert_case v0.10.0
+  Downloaded critical-section v1.2.0
+  Downloaded wezterm-dynamic-derive v0.1.1
+  Downloaded psm v0.1.32
+  Downloaded lock_api v0.4.14
+  Downloaded strum v0.28.0
+  Downloaded rustversion v1.0.23
+  Downloaded thiserror-impl v2.0.21
+  Downloaded ratatui-termwiz v0.1.2
+  Downloaded strum_macros v0.28.0
+  Downloaded thiserror-impl v1.0.69
+  Downloaded thiserror v1.0.69
+  Downloaded wezterm-input-types v0.1.0
+  Downloaded unicode-truncate v2.0.1
+  Downloaded hashlink v0.12.2
+  Downloaded schemars_derive v1.2.3
+  Downloaded autocfg v1.5.1
+  Downloaded anyhow v1.0.104
+  Downloaded allocator-api2 v0.2.21
+  Downloaded phf v0.11.3
+  Downloaded pest_derive v2.9.6
+  Downloaded parking_lot_core v0.9.12
+  Downloaded parking_lot v0.12.5
+  Downloaded palette_derive v0.7.7
+  Downloaded lru v0.18.5
+  Downloaded kasuari v0.4.13
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded deranged v0.5.9
+  Downloaded cfg_aliases v0.2.2
+  Downloaded num-traits v0.2.19
+  Downloaded ar_archive_writer v0.5.5
+  Downloaded aho-corasick v1.1.5
+  Downloaded getrandom v0.3.4
+  Downloaded bytemuck v1.25.2
+  Downloaded bitflags v2.13.2
+  Downloaded log v0.4.35
+  Downloaded pest_meta v2.9.6
+  Downloaded toml v0.8.23
+  Downloaded terminfo v0.9.0
+  Downloaded smallvec v1.16.5
+  Downloaded base64 v0.22.1
+  Downloaded thiserror v2.0.21
+  Downloaded termios v0.3.3
+  Downloaded static_assertions v1.1.0
+  Downloaded stacker v0.1.25
+  Downloaded litrs v1.0.1
+  Downloaded ryu v1.0.23
+  Downloaded getrandom v0.4.3
+  Downloaded derive_more v2.1.1
+  Downloaded minimal-lexical v0.2.1
+  Downloaded rand v0.8.8
+  Downloaded ucd-trie v0.1.7
+  Downloaded cc v1.11.1
+  Downloaded semver v1.0.28
+  Downloaded signal-hook v0.3.18
+  Downloaded libm v0.2.16
+  Downloaded uuid v1.29.2
+  Downloaded ratatui v0.30.2
+  Downloaded pest v2.9.6
+  Downloaded itertools v0.14.0
+  Downloaded crossterm v0.29.0
+  Downloaded nom v7.1.3
+  Downloaded mio v1.2.4
+  Downloaded toml_edit v0.22.27
+  Downloaded memchr v2.8.3
+  Downloaded palette v0.7.7
+  Downloaded schemars v1.2.3
+  Downloaded wezterm-bidi v0.2.3
+  Downloaded object v0.39.1
+  Downloaded nix v0.29.0
+  Downloaded nix v0.31.3
+  Downloaded finl_unicode v1.5.1
+  Downloaded fancy-regex v0.11.0
+  Downloaded derive_more-impl v2.1.1
+  Downloaded compact_str v0.9.1
+  Downloaded euclid v0.22.14
+  Downloaded darling_core v0.20.11
+  Downloaded signal-hook-registry v1.4.8
+  Downloaded shlex v2.0.1
+  Downloaded sha2 v0.10.9
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded typenum v1.20.1
+  Downloaded termina v0.3.3
+  Downloaded unicode-segmentation v1.13.3
+  Downloaded portable-atomic v1.15.0
+  Downloaded regex v1.13.1
+  Downloaded deltae v0.3.2
+  Downloaded rusqlite v0.41.1
+  Downloaded ratatui-core v0.1.2
+  Downloaded winnow v0.7.15
+  Downloaded libsqlite3-sys v0.39.1
+  Downloaded linux-raw-sys v0.12.1
+  Downloaded vcpkg v0.2.15
+  Downloaded ratatui-widgets v0.3.2
+  Downloaded unicode-width v0.2.0
+  Downloaded time v0.3.55
+  Downloaded syn v2.0.119
+  Downloaded syn v3.0.9
+  Downloaded syn v1.0.109
+  Downloaded regex-syntax v0.8.11
+  Downloaded termwiz v0.23.3
+  Downloaded rustix v1.1.6
+  Downloaded regex-automata v0.4.18
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling syn v3.0.9
+   Compiling foldhash v0.2.0
+   Compiling cfg-if v1.0.5
+   Compiling allocator-api2 v0.2.21
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.1
+   Compiling bitflags v2.13.2
+   Compiling serde_core v1.0.230
+   Compiling itoa v1.0.18
+   Compiling thiserror v2.0.21
+   Compiling strsim v0.11.1
+   Compiling thiserror-impl v2.0.21
+   Compiling syn v2.0.119
+   Compiling serde v1.0.230
+   Compiling heck v0.5.0
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling serde_derive v1.0.230
+   Compiling smallvec v1.16.5
+   Compiling typenum v1.20.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.1
+   Compiling errno v0.3.14
+   Compiling zmij v1.0.23
+   Compiling vcpkg v0.2.15
+   Compiling pkg-config v0.3.34
+   Compiling signal-hook v0.3.18
+   Compiling libsqlite3-sys v0.39.1
+   Compiling signal-hook-registry v1.4.8
+   Compiling unicode-segmentation v1.13.3
+   Compiling getrandom v0.4.3
+   Compiling ref-cast v1.0.27
+   Compiling serde_json v1.0.157
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling utf8parse v0.2.2
+   Compiling rustversion v1.0.23
+   Compiling memchr v2.8.3
+   Compiling anstyle-parse v1.0.0
+   Compiling schemars_derive v1.2.3
+   Compiling digest v0.10.7
+   Compiling hashlink v0.12.2
+   Compiling cpufeatures v0.2.17
+   Compiling colorchoice v1.0.5
+   Compiling fnv v1.0.7
+   Compiling dyn-clone v1.0.20
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling anstyle v1.0.14
+   Compiling fallible-iterator v0.3.0
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling ident_case v1.0.1
+   Compiling anstyle-query v1.1.5
+   Compiling anstream v1.0.0
+   Compiling rusqlite v0.41.1
+   Compiling darling_core v0.20.11
+   Compiling schemars v1.2.3
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.2
+   Compiling clap_lex v1.1.1
+   Compiling either v1.19.0
+   Compiling itertools v0.14.0
+   Compiling castaway v0.2.4
+   Compiling clap_builder v4.6.7
+   Compiling busfactory-rigyard-journal v0.4.2 (crates/busfactory-rigyard-journal)
+   Compiling darling_macro v0.20.11
+   Compiling strum_macros v0.28.0
+   Compiling clap_derive v4.6.7
+   Compiling parking_lot_core v0.9.12
+   Compiling static_assertions v1.1.0
+   Compiling ryu v1.0.23
+   Compiling unicode-width v0.2.0
+   Compiling clap v4.6.7
+   Compiling unicode-truncate v2.0.1
+   Compiling compact_str v0.9.1
+   Compiling strum v0.28.0
+   Compiling darling v0.20.11
+   Compiling busfactory-rigyard-admission v0.4.2 (crates/busfactory-rigyard-admission)
+   Compiling convert_case v0.10.0
+   Compiling kasuari v0.4.13
+   Compiling lru v0.18.5
+   Compiling cfg_aliases v0.2.2
+   Compiling scopeguard v1.2.0
+   Compiling critical-section v1.2.0
+   Compiling log v0.4.35
+   Compiling rustix v1.1.6
+   Compiling indoc v2.0.8
+   Compiling instability v0.3.7
+   Compiling mio v1.2.4
+   Compiling ratatui-core v0.1.2
+   Compiling lock_api v0.4.14
+   Compiling nix v0.31.3
+   Compiling derive_more-impl v2.1.1
+   Compiling num-conv v0.2.2
+   Compiling num_threads v0.1.8
+   Compiling litrs v1.0.1
+   Compiling deranged v0.5.9
+   Compiling powerfmt v0.2.1
+   Compiling time-core v0.1.9
+   Compiling linux-raw-sys v0.12.1
+   Compiling time v0.3.55
+   Compiling document-features v0.2.12
+   Compiling parking_lot v0.12.5
+   Compiling derive_more v2.1.1
+   Compiling signal-hook-mio v0.2.5
+   Compiling toml_datetime v0.6.11
+   Compiling serde_spanned v0.6.9
+   Compiling line-clipping v0.3.8
+   Compiling indexmap v2.14.2
+   Compiling winnow v0.7.15
+   Compiling toml_write v0.1.2
+   Compiling ratatui-widgets v0.3.2
+   Compiling toml_edit v0.22.27
+   Compiling crossterm v0.29.0
+   Compiling busfactory-rigyard-launch v0.4.2 (crates/busfactory-rigyard-launch)
+   Compiling toml v0.8.23
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui-macros v0.7.2
+   Compiling ratatui v0.30.2
+   Compiling busfactory-rigyard-wf v0.4.2 (crates/busfactory-rigyard-wf)
+   Compiling busfactory-rigyard-cli v0.4.2 (crates/busfactory-rigyard-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.54s
+=== MATRIX
+G02|named gap: rigyard-wf install applies the admission patch only, so an installed build has no viewer feed for Rigyard waiters|not applicable|install::PATCH is the admission patch; wave-factory-queue-feed.patch is applied by the run script of RY-12 and by this suite's script, not by the installer|GAP|tests/compat_866/config.rs; first named by RY-12 (#897) as its gap 1
+L04|real child-process concurrency inspected during the 20 client run|peak 2 programs alive at once (limit 2)|peak 2 programs alive at once (limit 2)|PASS|same run, /proc sampled every 2 ms for shells that run the counting program
+L05|OOM counters are zero for admitted work|host oom_kill counter moved by 0|host oom_kill counter moved by 0|PASS|host wide counter before and after the 20 client run. Attribution of a kill to one job needs a writable cgroup tree: see L06
+L06b|with hard limits (writable cgroup v2 subtree): kill by memory limit, OOM counter names the job, memory protection of the agent cgroup tree|needs a passenger with a writable cgroup v2 tree and systemd|this host has hard protection: false. Run the hard_858 tests of RY-06 and test the_cgroup_tree_of_agent_sessions_keeps_its_memory_protection_859 of RY-07 with RIGYARD_REQUIRE_HARD set there|UNPROVEN|#882 (a passenger with a writable cgroup v2 subtree). Nothing in this suite stands in for it
+L14|sccache (RUSTC_WRAPPER) is still called, as often as natively|wrapper called 5 times|wrapper called 5 times, outcome equal to native: true|PASS|tests/compat_866/programs.rs, a stub sccache on PATH that records each call and execs the compiler
+L25a|fault recovery: kill a holder, kill waiting clients|holder killed for good: exactly 1 of 3 waiters took the place; 2 killed waiters left nothing behind; held 0; a new client ran at once; ledger problems 0|holder killed for good: exactly 1 of 3 waiters took the place; 2 killed waiters left nothing behind; held 0; a new client ran at once; ledger problems 0|PASS|tests/compat_866/faults.rs killed_holders_and_killed_clients_give_their_places_back_866
+=== TEST RESULT LINES
+running 27 tests
+test config::defaults_and_zero_values_of_machine_toml_mean_what_they_mean_natively_866 ... ROW L09|machine.toml defaults and zero values (0 slots is one per core, 0 memory is a share, no reserve key is the default reserve)|wave-factory machine prints the limit, slots and reserve|empty file: wave-factory exit Some(0) limit: 19.2 GB for all protected projects together, from their next command on; none has run one since the login slots: 2, 0 held, 0 waiting; rigyard limit: 19.2 GB slots: 2 reserve 2.0 GB    zero values: wave-factory exit Some(0) limit: 19.2 GB for all protected projects together, from their next command on; none has run one since the login slots: 2, 0 held, 0 waiting; rigyard limit: 19.2 GB slots: 2 reserve 0 MB    set values: wave-factory exit Some(0) limit: 3.0 GB for all protected projects together, from their next command on; none has run one since the login slots: 7, 0 held, 0 waiting; rigyard limit: 3.0 GB slots: 7 reserve 1.0 GB    broken file: wave-factory exit Some(2)  ; rigyard limit: 19.2 GB slots: 2 reserve 2.0 GB    missing file: wave-factory exit Some(0) limit: 19.2 GB for all protected projects together, from their next command on; none has run one since the login slots: 2, 0 held, 0 waiting; rigyard limit: 19.2 GB slots: 2 reserve 2.0 GB|PASS|tests/compat_866/config.rs. Where wave-factory itself refuses the file (broken), it exits non-zero and only Rigyard's own line is recorded
+test config::enable_status_disable_and_uninstall_leave_the_native_files_as_they_were_866 ... ROW L07b|rigyard-wf enable, status, disable and uninstall around the native commands|not applicable: no Rigyard step|enable, status (slots 3), disable, uninstall: exit 0 each; settings.local.json of 2 projects and machine.toml byte equal before and after; native binary cc823739ada6 back, kept copy gone|PASS|tests/compat_866/config.rs. The installer itself (build from the pinned source) is RY-07 job 01a2c161-af87-754f-9c79-746632c1c433 and is not re-run here: this world carries a constructed install record
+test config::only_a_protected_project_is_admitted_and_machine_toml_gains_no_key_866 ... ROW L10|project scope: only projects on the protected list are admitted|unprotected project ran beside the full slot, protected one started beside the holder within 2 s|unprotected project ran beside the full slot, protected one waited, 2 ledger submissions for 2 protected clients|PASS|tests/compat_866/config.rs only_a_protected_project_is_admitted_and_machine_toml_gains_no_key_866
+test config::protect_set_status_doctor_and_unprotect_read_and_say_the_same_with_rigyard_in_place_866 ... ROW L07a|machine protect, machine set, status, doctor, unprotect|protect alpha: code Some(0); protect beta: code Some(0); set: code Some(0); status: code Some(0); doctor: code Some(1); unprotect beta: code Some(0); unprotect all: code Some(0); status after: code Some(0)|8 steps, every code and line equal to native|PASS|tests/compat_866/config.rs; lines that carry live memory figures (computer:, used:) are left out of the comparison
+test config::rigyard_reads_exactly_the_keys_wave_factory_defines_and_writes_none_866 ... ROW L19|no TOML key is used that upstream does not define (upstream settings.rs: deny_unknown_fields, keys memory_gb, slots, reserve_gb, project.path)|wave-factory refuses a key it does not define|rigyard accepts and refuses the same keys: memory_gb = 3: wave-factory exit Some(0), rigyard says wrong: false; slots = 2: wave-factory exit Some(0), rigyard says wrong: false; reserve_gb = 0: wave-factory exit Some(0), rigyard says wrong: false; rigyard_slots = 2: wave-factory exit Some(2), rigyard says wrong: true; hard_limits = true: wave-factory exit Some(2), rigyard says wrong: true; offrig = "x": wave-factory exit Some(2), rigyard says wrong: true|PASS|tests/compat_866/config.rs; machine.toml is never written by rigyard-wf (byte equality asserted in L07b and L10)
+test config::state_and_config_follow_xdg_and_fall_back_to_the_home_folder_866 ... ROW L08|XDG paths: with XDG_STATE_HOME and XDG_CONFIG_HOME unset everything falls back to the home folder|machine.toml read from ~/.config/wave-factory, 4 clients peak 1, ledger at ~/.local/state/rigyard/wf: false|machine.toml read from ~/.config/wave-factory, 4 clients peak 1, ledger at ~/.local/state/rigyard/wf: true|PASS|tests/compat_866/config.rs; the XDG-set case is every other test of this suite
+test config::the_installer_refuses_a_wave_factory_that_is_not_the_pin_and_applies_only_the_first_patch_866 ... ROW S03|parity is claimed for the patched build at the pin only: the installer refuses any other commit|not applicable|install from a checkout that is not 709816c7d34da9d44b962ac74896719bfb0a7aa1: exit Some(1), nothing installed, said "rigyard-wf: refusing to build 9b44fa85d7e1fa725ae960225279f39901821eab: the patch is written for 709816c7d34da9d44b962ac74896719bfb0a7aa1 only, and nothing else is built"|PASS|tests/compat_866/config.rs; RY-07 tests the same refusal and the dirty-tree refusal in install_859
+test config::unrelated_settings_of_the_agent_survive_protect_enable_disable_and_unprotect_866 ... ROW L18|unrelated Claude settings (permissions, hooks, env, model) survive protect, enable, disable, unprotect|after protect and unprotect the file equals the original: true|after protect, enable, disable and unprotect the file equals native's: true; equals the original: true; while switched on every unrelated key was intact|PASS|tests/compat_866/config.rs unrelated_settings_of_the_agent_survive_protect_enable_disable_and_unprotect_866
+test faults::a_cutover_killed_half_way_is_finished_or_undone_by_recover_866 ... ROW L25b|fault recovery: kill the coordinator (the cutover process, the only long-lived coordinator in local mode)|not applicable: native has no coordinator|killed at step 5 (exit None), status named the unfinished cutover, --recover went back, status then said "owner: none recorded (no cutover has run: a project that is switched on goes through Rigyard, the others stay native)", a client ran; killed at step 8 (exit None), status named the unfinished cutover, --recover went forward, status then said "owner: rigyard (generation 2)", a client ran|PASS|tests/compat_866/faults.rs; the full ladder of kill points is RY-08's, this is two of its kill points
+test faults::a_full_disk_stops_a_rigyard_owned_start_and_never_lets_it_run_unmanaged_866 ... ROW L25c|fault recovery: fill the disk|write limit of one block: exit Some(0), program ran: true|write limit of one block: exit Some(75), program ran: false|PASS|tests/compat_866/faults.rs, ulimit -f 1 with SIGXFSZ ignored stands in for a full disk (no mount is possible in a passenger). Under a Rigyard owner the job is refused, never started unmanaged
+test faults::a_stuck_queue_ends_with_a_bounded_refusal_where_native_starts_beside_the_holder_866 ... ROW L20|unsafe deadlock escape replaced by bounded progress|with one slot held and nobody using CPU the waiter started beside the holder (native standstill escape): true, peak 2|waiter ended 75 after the 3 s limit, nothing started, ticket cancelled, peak 1|PASS|tests/compat_866/faults.rs; the native escape is the standstill rule of the pin (queue.rs), the Rigyard bound is RIGYARD_WF_WAIT_SECS (900 by default, 3 here)
+test faults::killed_holders_and_killed_clients_give_their_places_back_866 ... kill: failed to parse argument: '$'
+test faults::losing_the_runtime_directory_never_lets_a_rigyard_owned_queue_exceed_its_limit_866 ... ROW L25d|fault recovery: lose the runtime directory|runtime folder removed under a running holder: 2 clients started beside it, overall peak 2, exits [Some(0), Some(0)]|runtime folder removed under a running holder: 0 clients started beside it, overall peak 1, exits [Some(0), Some(0)]|PASS|tests/compat_866/faults.rs; natively the lock files are gone and a new arrival may start beside the holder, which is recorded, not asserted. Under Rigyard the ledger sits in the state folder and holds the limit
+test owner::one_owner_at_a_time_with_a_generation_a_drain_a_fence_a_degraded_mode_and_a_rollback_866 ... ROW L21|host-wide owner generation, drain, fencing, degraded mode, recoverable rollback|native owner: a client is granted at once and the ledger is not touched (submissions unchanged at the check)|generation 2 then 3 then 4; a request under a wrong generation ended 75 and made no ticket; with 2 running, a cutover to native drained, 3 new clients waited (0 started in 3 s of watching) and ran after it; a ledger that cannot be opened ended a job with 75 and started nothing; the job ran again once it was back; a rollback with no cutover under way changed nothing (said: "no cutover was left unfinished"); a round trip to native and back put 2 settings files and machine.toml back byte for byte; ledger check empty|PASS|tests/compat_866/owner.rs; RY-08 (#898) walks every kill point of the cutover, this is the same ladder with real Wave Factory clients. A rollback of a cutover that has finished is a no-op (the journal is gone): the byte for byte check is the round trip
+test programs::a_command_that_is_not_a_cargo_program_is_not_queued_in_either_world_866 ... ROW L22|paths the patch cannot cover: a plain command in a protected shell is not queued (named gap, same as native)|exit Some(0), ran beside a full slot: true|exit Some(0), ran beside a full slot: true|PASS|tests/compat_866/programs.rs. Admission is per compiler or test program, never per command (RY-02 B01 and S-D). Listed as a gap in docs/rigyard/ry-14/supported.md
+test programs::a_custom_runner_and_sccache_are_called_as_often_as_natively_866 ... ROW L13|custom runners (target runner in cargo config) are still called, once per test program|runner called 4 times, outcome equal below|runner called 4 times, outcome equal to native: true|PASS|tests/compat_866/programs.rs, a stub runner script that records each call
+test programs::a_long_lived_cargo_process_holds_no_slot_and_blocks_nobody_866 ... ROW L17|long-lived Cargo processes (cargo run that stays up)|0 slots held while it ran, another client finished beside it, then exit Some(0) "hello"|0 slots held while it ran, another client finished beside it, then exit Some(0) "hello"|PASS|tests/compat_866/programs.rs a_long_lived_cargo_process_holds_no_slot_and_blocks_nobody_866
+test programs::a_native_build_script_holds_the_same_slots_as_natively_866 ... ROW L16|native build scripts (build.rs programs)|a client started beside a running build script with one slot: true|a client started beside a running build script with one slot: true|PASS|tests/compat_866/programs.rs. Parity with native, which does not slot the build script program either (U03 of RY-02): a named gap in both, not a Rigyard difference
+test programs::doctests_end_the_same_way_and_go_through_admission_866 ... ROW L15|doctests|1 doctest passed: true|1 doctest passed: true, outcome equal to native: true, 2 ledger submissions|PASS|tests/compat_866/programs.rs doctests_end_the_same_way_and_go_through_admission_866
+test programs::identical_inputs_end_the_same_way_offline_and_without_offrig_866 ... ROW L01|identical inputs, offline, no Offrig: exit code, signal, stdout and stderr equal|8 commands, 0 calls to offrig, ssh or docker, 0 slots held at the end|8 commands equal to native, 0 calls to offrig, ssh or docker, 0 slots held at the end, 14 ledger submissions|PASS|tests/compat_866/programs.rs identical_inputs_end_the_same_way_offline_and_without_offrig_866; stub offrig, ssh and docker on PATH record every call; CARGO_NET_OFFLINE=true
+test programs::test_records_of_a_wave_are_the_same_through_rigyard_866 ... ROW L12|nextest timing records: the record of each test program kept in a slot|3 records: null "it" passed 1 failed 0 ignored 1  ; null "tiny" passed 0 failed 0 ignored 0  ; null "tiny" passed 0 failed 0 ignored 0 |3 records: null "it" passed 1 failed 0 ignored 1  ; null "tiny" passed 0 failed 0 ignored 0  ; null "tiny" passed 0 failed 0 ignored 0 |PASS|tests/compat_866/programs.rs test_records_of_a_wave_are_the_same_through_rigyard_866. cargo nextest itself is not on the passenger: the records come from cargo test, which is the same code path (testlog, NEXTEST unset)
+test reduce::a_raised_limit_lets_a_waiting_client_in_without_anybody_leaving_866 ... ROW L11|live edit of slots with a client waiting takes effect without a restart|waiter ran while the holder still held its slot, order start h1,start w1,end w1,end h1|waiter ran while the holder still held its slot, order start h1,start w1,end w1,end h1|PASS|tests/compat_866/reduce.rs a_raised_limit_lets_a_waiting_client_in_without_anybody_leaving_866
+test reduce::after_a_reduction_to_one_slot_nothing_starts_until_the_running_count_is_below_one_866 ... ROW L03|reduce to one slot: no new start until the running count is below one|machine set: starts with two running 0, starts with one running 1, peak after the reduction 1, order start h2,start h1,end h1,start w1,end h2,end w1,start w0,end w0,start w2,end w2,start w3,end w3; hand edit: starts with two running 0, starts with one running 1, peak after the reduction 1, order start h2,start h1,end h1,start w0,end h2,end w0,start w2,end w2,start w3,end w3,start w1,end w1|machine set: starts with two running 0, starts with one running 0, peak after the reduction 1, order start h2,start h1,end h1,end h2,start w0,end w0,start w3,end w3,start w2,end w2,start w1,end w1; hand edit: starts with two running 0, starts with one running 0, peak after the reduction 1, order start h1,start h2,end h1,end h2,start w0,end w0,start w1,end w1,start w2,end w2,start w3,end w3|PASS|tests/compat_866/reduce.rs: 2 holders and 4 waiters, limit lowered by machine set and by hand edit, observation windows of 2 and 4 s with no start, then holders released one at a time
+test session::a_job_that_needs_a_hard_limit_is_refused_and_a_plain_one_says_it_ran_reduced_866 ... ROW L06a|without hard limits: reduced protection is reported and a job that needs a hard limit is refused before it starts|not applicable: Wave Factory has no protection levels of its own beyond the systemd slice|this host: cgroup /sys/fs/cgroup cgroup2 ro,nosuid,nodev,noexec,relatime 0 0; systemd present: false; run --min-level hard exit Some(226) with nothing on stdout, job state "rejected"; plain run exit Some(0), protection reported: reduced|PASS|tests/compat_866/session.rs; if the host gives a hard level the first run succeeds and the job says hard
+test session::a_scripted_session_and_the_wave_factory_clients_share_one_ledger_when_pointed_at_it_866 ... ROW L24|scripted sessions on the MCP and CLI surfaces see and respect the queue of the Wave Factory clients|not applicable: Wave Factory has no MCP or CLI queue surface|with RIGYARD_HOME at the Wave Factory state folder: rigyard hosts says 2 slots in use, the MCP rigyard_hosts says 2 (12 tools listed), 1 host in the ledger afterwards, a submitted job waited for a slot while both Wave Factory clients held theirs: true (its status said {"attempts":0,"cancel_requested":false,"client":null,"command":["true"],"cpus":"1 CPU","cwd":"<W>","detail":null,"exit_code":null,"host":null,"job_id":"01a2c1be-c437-703d-9439-ab47b0ae6ad2","memory":"1 GiB","principal":"unknown","priority":"normal","project":".tmphRFmHq","protection":null,"reason":"waiting for a slot, 2 of 2 in use","reason_code":"slots_full","refusals":[],"reservation":null,"retry_of":null,"signal":null,"state":"queued","submitted_ms":1798546834487,"why_not_hard":[]}), and ran to exit Some(0) once one left|PASS|tests/compat_866/session.rs; the sessions are scripted (a JSON-RPC protocol written by hand), a real Claude Code or Codex session stays UNPROVEN
+test session::by_default_the_cli_and_the_wave_factory_adapter_keep_two_ledgers_866 ... ROW G01|named gap: with no RIGYARD_HOME the rigyard CLI opens $XDG_STATE_HOME/rigyard and the Wave Factory adapter $XDG_STATE_HOME/rigyard/wf, two ledgers|not applicable|with one slot held by a Wave Factory client the default CLI sees 0 in use and ran a job beside it: true; pointed at the adapter's folder it sees 1|GAP|tests/compat_866/session.rs by_default_the_cli_and_the_wave_factory_adapter_keep_two_ledgers_866; the supported setting is RIGYARD_HOME=the adapter's state folder
+test trace::twenty_clients_on_two_projects_never_exceed_two_slots_866 ... ROW L02|20 simultaneous clients, two protected projects, two slots: admitted concurrency never exceeds the limit|20 clients on 2 projects, 2 slots: 20 started, 20 ended, all exit 0: true, peak by log 2, peak real shells by /proc sampling 2, held at the end 0, ledger submits 0, ledger problems 0|20 clients on 2 projects, 2 slots: 20 started, 20 ended, all exit 0: true, peak by log 2, peak real shells by /proc sampling 2, held at the end 0, ledger submits 20, ledger problems 0|PASS|tests/compat_866/trace.rs twenty_clients_on_two_projects_never_exceed_two_slots_866
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 144.49s
+=== CLIPPY
+    Checking sha2 v0.10.9
+    Checking uuid v1.29.2
+    Checking serde_spanned v0.6.9
+    Checking toml_datetime v0.6.11
+    Checking errno v0.3.14
+    Checking toml_write v0.1.2
+    Checking clap_lex v1.1.1
+    Checking winnow v0.7.15
+    Checking strsim v0.11.1
+    Checking clap_builder v4.6.7
+    Checking toml_edit v0.22.27
+    Checking signal-hook-registry v1.4.8
+    Checking busfactory-rigyard-journal v0.4.2 (crates/busfactory-rigyard-journal)
+    Checking linux-raw-sys v0.12.1
+    Checking busfactory-rigyard-admission v0.4.2 (crates/busfactory-rigyard-admission)
+    Checking rustix v1.1.6
+    Checking toml v0.8.23
+    Checking signal-hook v0.3.18
+    Checking clap v4.6.7
+    Checking once_cell v1.21.4
+    Checking fastrand v2.5.0
+    Checking busfactory-rigyard-wf v0.4.2 (crates/busfactory-rigyard-wf)
+    Checking tempfile v3.27.0
+    Checking busfactory-rigyard-compat v0.4.2 (crates/busfactory-rigyard-compat)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.52s
+=== DOCS TESTS
+test every_line_of_gate_l_has_a_native_result_a_rigyard_result_a_verdict_and_evidence_866 ... ok
+test the_supported_versions_table_names_the_pins_the_hashes_and_the_gaps_866 ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+=== FAILURES
+depot: collecting: the command ended; waiting for its container to stop
+depot: succeeded

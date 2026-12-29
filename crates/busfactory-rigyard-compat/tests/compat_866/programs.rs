@@ -10,65 +10,6 @@ fn both<T>(builds: &Builds, settings: &str, run: impl Fn(&World) -> T) -> (T, T)
     (native, rigyard)
 }
 
-fn lines(world: &World, project: &str, list: &[&str]) -> Vec<(String, String)> {
-    list.iter()
-        .map(|line| {
-            (
-                line.to_string(),
-                world.outcome(world.shell(project, line)).said(),
-            )
-        })
-        .collect()
-}
-
-fn records(world: &World) -> Vec<String> {
-    fn walk(at: &Path, out: &mut Vec<String>) {
-        for entry in fs::read_dir(at).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.ends_with(
-                Path::new(WAVE)
-                    .join("tests")
-                    .join(path.file_name().unwrap()),
-            ) {
-                let Ok(json) =
-                    serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap())
-                else {
-                    continue;
-                };
-                let names: Vec<String> = json["tests"]
-                    .as_array()
-                    .map(|all| {
-                        all.iter()
-                            .map(|t| {
-                                format!(
-                                    "{}={}",
-                                    t["name"].as_str().unwrap_or(""),
-                                    t["outcome"].as_str().unwrap_or("")
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                out.push(format!(
-                    "{} {} passed {} failed {} ignored {} {}",
-                    json["package"],
-                    json["target"],
-                    json["passed"],
-                    json["failed"],
-                    json["ignored"],
-                    names.join(",")
-                ));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(&world.base.join("state"), &mut out);
-    out.sort();
-    out
-}
-
 #[test]
 fn identical_inputs_end_the_same_way_offline_and_without_offrig_866() {
     let Some(builds) = builds() else { return };
@@ -83,7 +24,15 @@ fn identical_inputs_end_the_same_way_offline_and_without_offrig_866() {
         "sh -c 'kill -ABRT $$'",
     ];
     let (native, rigyard) = both(&builds, "slots = 2\nreserve_gb = 0", |world| {
-        let done = lines(world, "alpha", &list);
+        let done: Vec<(String, String)> = list
+            .iter()
+            .map(|line| {
+                (
+                    line.to_string(),
+                    world.outcome(world.shell("alpha", line)).said(),
+                )
+            })
+            .collect();
         (
             done,
             world.calls(),
@@ -125,7 +74,53 @@ fn test_records_of_a_wave_are_the_same_through_rigyard_866() {
         command.env("WAVE_FACTORY_WAVE", WAVE);
         let out = world.outcome(command);
         assert_eq!(out.code, Some(0), "{}", out.said());
-        records(world)
+        {
+            fn walk(at: &Path, out: &mut Vec<String>) {
+                for entry in fs::read_dir(at).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        walk(&path, out);
+                    } else if path.ends_with(
+                        Path::new(WAVE)
+                            .join("tests")
+                            .join(path.file_name().unwrap()),
+                    ) {
+                        let Ok(json) =
+                            serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap())
+                        else {
+                            continue;
+                        };
+                        let names: Vec<String> = json["tests"]
+                            .as_array()
+                            .map(|all| {
+                                all.iter()
+                                    .map(|t| {
+                                        format!(
+                                            "{}={}",
+                                            t["name"].as_str().unwrap_or(""),
+                                            t["outcome"].as_str().unwrap_or("")
+                                        )
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        out.push(format!(
+                            "{} {} passed {} failed {} ignored {} {}",
+                            json["package"],
+                            json["target"],
+                            json["passed"],
+                            json["failed"],
+                            json["ignored"],
+                            names.join(",")
+                        ));
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            walk(&world.base.join("state"), &mut out);
+            out.sort();
+            out
+        }
     });
     let verdict = if native == rigyard && !native.is_empty() {
         "PASS"

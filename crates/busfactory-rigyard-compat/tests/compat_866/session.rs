@@ -6,35 +6,6 @@ use serde_json::{json, Value};
 
 use crate::world::*;
 
-fn mcp(world: &World, home: &std::path::Path, calls: &[(&str, Value)]) -> Vec<Value> {
-    let mut lines = vec![
-        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"codex","version":"1.0.0"}}}),
-        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
-    ];
-    for (n, (name, arguments)) in calls.iter().enumerate() {
-        lines.push(json!({"jsonrpc":"2.0","id":10 + n,"method":"tools/call","params":{"name":name,"arguments":arguments}}));
-    }
-    let mut command = world.rigyard(Some(home), &["mcp", "--allow", "submit,control"]);
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    for line in &lines {
-        writeln!(stdin, "{line}").unwrap();
-    }
-    drop(stdin);
-    let replies: Vec<Value> = BufReader::new(child.stdout.take().unwrap())
-        .lines()
-        .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
-        .collect();
-    child.wait().unwrap();
-    replies
-}
-
 fn in_use(world: &World, home: Option<&std::path::Path>) -> u64 {
     let out = world.outcome(world.rigyard(home, &["--json", "hosts"]));
     assert_eq!(out.code, Some(0), "{}", out.said());
@@ -63,7 +34,36 @@ fn a_scripted_session_and_the_wave_factory_clients_share_one_ledger_when_pointed
     until("both holders to run", || world.count("S h") == 2);
     let state = world.state();
     let cli_view = in_use(&world, Some(state.as_path()));
-    let replies = mcp(&world, &state, &[("rigyard_hosts", json!({}))]);
+    let calls = [("rigyard_hosts", json!({}))];
+    let replies: Vec<Value> = {
+        let mut lines = vec![
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"codex","version":"1.0.0"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        ];
+        for (n, (name, arguments)) in calls.iter().enumerate() {
+            lines.push(json!({"jsonrpc":"2.0","id":10 + n,"method":"tools/call","params":{"name":name,"arguments":arguments}}));
+        }
+        let mut command =
+            world.rigyard(Some(state.as_path()), &["mcp", "--allow", "submit,control"]);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        for line in &lines {
+            writeln!(stdin, "{line}").unwrap();
+        }
+        drop(stdin);
+        let replies: Vec<Value> = BufReader::new(child.stdout.take().unwrap())
+            .lines()
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .collect();
+        child.wait().unwrap();
+        replies
+    };
     let listed = replies.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"]
         .as_array()
         .unwrap()

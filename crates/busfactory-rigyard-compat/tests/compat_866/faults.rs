@@ -3,10 +3,6 @@ use std::process::Command;
 
 use crate::world::*;
 
-fn kill(pid: &str) {
-    let _ = Command::new("kill").args(["-KILL", pid]).status();
-}
-
 #[test]
 fn a_stuck_queue_ends_with_a_bounded_refusal_where_native_starts_beside_the_holder_866() {
     let Some(builds) = builds() else { return };
@@ -97,7 +93,9 @@ fn killed_holders_and_killed_clients_give_their_places_back_866() {
                 .map(|t| !t.trim().is_empty())
                 .unwrap_or(false)
         });
-        kill(fs::read_to_string(&pid_file).unwrap().trim());
+        let _ = Command::new("kill")
+            .args(["-KILL", fs::read_to_string(&pid_file).unwrap().trim()])
+            .status();
         holder.kill().unwrap();
         holder.wait().unwrap();
         until("a waiter to take the freed place", || {
