@@ -30,7 +30,7 @@ Rungs: A = no Wave Factory binary (admit process, switch, settings, installer re
 | # | Line | Result | What ran |
 |---|------|--------|----------|
 | 1 | Opt-in on: unchanged prompt and command go through admission on both projects; off: native; reversible with no residue | UNPROVEN as a whole. PASS at rung B for the command path | Two projects with lanes ran `cargo build` and `cargo test` and shell lines through the hook (14 admissions in the parity run, 20 in the two-project run, none left held), then switched back with no residue (switch_859, byte-exact restore). A live agent session (D8) and lanes picking up the new settings were not run |
-| 2 | `slots`, `memory_gb`, `reserve_gb` keep their meaning, zero included; live edit takes effect | PASS for slots and for the numbers; memory and reserve enforcement is native and unchanged | Rung B: three configs (3/7/1, 0/0, 0/0/0) print the same limit, slots and reserve in `machine` and in `rigyard-wf status`; live raise and lower of slots with a waiting command, with the real binary and with the admit process alone |
+| 2 | `slots`, `memory_gb`, `reserve_gb` keep their meaning, zero included; live edit takes effect | PASS for slots and for the printed numbers. A live edit is shown for `slots` only, so a live edit of `memory_gb` and `reserve_gb` is UNPROVEN; their enforcement stays native | Rung B: three configs (3/7/1, 0/0, 0/0/0) print the same limit, slots and reserve in `machine` and in `rigyard-wf status`; live raise and lower of slots with a waiting command, with the real binary and with the admit process alone |
 | 3 | Exit codes, signals, stdout, stderr match native except documented extra lines | PASS | Rung B: 26 recordings equal between native and hook set, with 2 documented extra stderr lines (`factory: rigyard: waiting for a slot, ...`), including an abort (SIGABRT) and a TERM while waiting |
 | 4 | A command waiting for Rigyard holds no native slot | PASS | Rung B: slot directory while waiting: native waiter leaves `wait-N.lock`, a waiter behind Rigyard leaves none and the held count stays 1 |
 | 5 | Memory protection holds in the same cgroup tree | UNPROVEN | The passenger has no writable cgroup v2 subtree and no systemd (#882). The test prints `UNPROVEN` and fails only when `RIGYARD_REQUIRE_HARD` is set. The patch does not touch the slice code (INSPECTED), which is not a run |
@@ -81,3 +81,9 @@ Logs are under `evidence/`.
 - Anything timed (queue wait or admit latency) waits for the final phase and a MERCURY turn through `bench-queue.sh`; I wrote no benchmark.
 
 No UI exists in this change, so no contrast figures apply.
+
+## Review, 2026-12-29
+
+- The installer test cloned the pinned source with hard links and died in one passenger with "Invalid cross-device link" (job 01a2c188-66a3-711a-b8f2-93548daad239 in #898). It clones with `--no-hardlinks` now, so line 6 no longer depends on where the temp folder sits.
+- With #887 fixed, clippy -D warnings runs without `--no-deps` on the whole stack; the review run is job 01a2c1ea-a265-766a-bdfa-76eeb2e68ff0, the tests of every Rigyard crate are job 01a2c1ea-a4f8-71b1-86f6-5debe54d8808.
+- The fail-open gap stays a named gap, decided in the review: a program that falls back to native after admission loses its reservation at exec. The fix is patch v2 (keep the lease across the exec, or run the program as a child while the lease is held), and it needs a rebuild of the patched binary and a new line 6 run, so it is PROPOSED here and not done.
