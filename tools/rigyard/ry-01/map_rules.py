@@ -100,7 +100,7 @@ rule(D, r"coordinator/drives.rs", None, None, "retire", "host-probing", "yes", "
 rule(D, r"coordinator/headroom.rs", None, None, "adapt", "admission", "no", "records the host memory reading used by the headroom rule")
 rule(D, r"coordinator/reap.rs", None, None, "retire", "swarm-only", "yes", "reaps services and buses of the Swarm")
 rule(D, r"coordinator/runner.rs", None, None, "adapt", "receipts", "no", "coordinator end of the runner protocol: manifests, logs, parcels and the final report")
-rule(D, r"coordinator/seat_reservations.rs", None, None, "adapt", "admission", "no", "reserved against measured report")
+rule(D, r"coordinator/seat_reservations.rs", None, None, "adapt", "admission", "no", "serves the reserved against measured seat report of the fleet")
 rule(D, r"coordinator.rs", r"^Coordinator\.(set_role|lease_role|set_bus|roster|refuse_another_coordinator|post_audit|restage|has_luggage|staging_dir|stage)$", None, "retire", "swarm-only", "yes", "bus role, roster or luggage staging of the Swarm fleet")
 rule(D, r"coordinator.rs", r"^(Coordinator|Told)$", None, "adapt", "queue-journal", "no", "the single owner of the queue; durable dispatch loop that Rigyard keeps and renames")
 rule(D, r"coordinator.rs", r"^Coordinator\.(report_disk|report_load|report_io_top|sampling_io|report_hardware|report_gpu|buses)$", None, "adapt", "host-probing", "no", "accepts host readings used by admission")
